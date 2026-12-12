@@ -191,7 +191,8 @@ Put the steps in a JSON file, for example `steps.json`:
 |---|---|
 | `name` | Name of the step, unique within the goal. Same format as a goal ID, up to 24 characters |
 | `type` | `agent` (a work step, the default) or `gate`. The first step must be a work step |
-| `prompt` | The request. Required for a work step. The goal's own `prompt` is sent before it |
+| `prompt` | The request. A work step needs this or `prompt_file`. The goal's own `prompt` is sent before it |
+| `prompt_file` | A file with the request, looked up in `$PEFLEET_HOME/prompts/` and then in `prompts/` next to `pefleet.sh` |
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
@@ -203,6 +204,19 @@ Put the steps in a JSON file, for example `steps.json`:
 `push` changes what the request says. It does not enforce anything: an agent that has the credentials can push in any step.
 
 In a goal with steps, only the artifacts listed on the steps count. `--artifact` applies to goals without steps.
+
+### Prompt files and rules
+
+A prompt file is read when the step starts, so an edit applies to the next request without restarting the daemon. It can contain these placeholders:
+
+| Placeholder | Becomes |
+|---|---|
+| `{{id}}` | The goal ID |
+| `{{branch}}` | The branch of the goal |
+| `{{base}}` | The commit the branch started from |
+| `{{state}}` | `$PEFLEET_HOME/goals/<goal ID>`, a directory for files that do not belong in the repository |
+
+Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders.
 
 ### Approving and rejecting
 
@@ -439,7 +453,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `done <id>` | Mark a goal as done, whatever its state |
 | `reset <id>` | Set a goal back to pending at its first step |
-| `rm <id>` | Remove a goal that is not running |
+| `rm <id>` | Remove a goal that is not running. Its directory under `goals/` is deleted |
 | `clean [id...]` | Remove the worktrees of finished goals |
 | `help` | Show the usage |
 

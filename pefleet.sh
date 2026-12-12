@@ -12,6 +12,17 @@ set -uo pipefail
 PEFLEET_HOME="${PEFLEET_HOME:-$PWD/.pefleet}"
 case "$PEFLEET_HOME" in /*) ;; *) PEFLEET_HOME="$PWD/$PEFLEET_HOME" ;; esac
 
+# Where pefleet and the files that come with it are. The daemon runs from a snapshot elsewhere, so it
+# gets the location from the process that made the snapshot.
+if [ -z "${PEFLEET_SNAPSHOT:-}" ] || [ -z "${PEFLEET_DIR:-}" ]; then
+  src="$0"
+  while [ -L "$src" ]; do
+    link=$(readlink "$src")
+    case "$link" in /*) src="$link" ;; *) src="$(dirname "$src")/$link" ;; esac
+  done
+  PEFLEET_DIR=$(cd "$(dirname "$src")" && pwd -P)
+fi
+
 # --- snapshot self-exec -----------------------------------------------------
 # bash reads a script while it runs it. Editing the script under a running daemon makes bash continue
 # from the middle of the edited file. The daemon therefore execs a copy of itself, and edits take
@@ -20,7 +31,7 @@ if [ -z "${PEFLEET_SNAPSHOT:-}" ] && [ "${1:-}" = "run" ]; then
   mkdir -p "$PEFLEET_HOME/snapshots" || exit 1
   snap="$PEFLEET_HOME/snapshots/pefleet.$$.sh"
   cp "$0" "$snap" || exit 1
-  PEFLEET_SNAPSHOT="$snap" exec bash "$snap" "$@"
+  PEFLEET_SNAPSHOT="$snap" PEFLEET_DIR="$PEFLEET_DIR" exec bash "$snap" "$@"
 fi
 
 # --- Settings ---------------------------------------------------------------
@@ -76,6 +87,18 @@ log() { mkdir -p "$(dirname "$PEFLEET_LOG")"; printf '%s %s\n' "$(date '+%Y-%m-%
 die() { printf 'pefleet: %s\n' "$*" >&2; exit 1; }
 case " $BACKENDS " in *" $PEFLEET_BACKEND "*) ;; *) die "invalid PEFLEET_BACKEND: ${PEFLEET_BACKEND} (use one of: ${BACKENDS})" ;; esac
 need_queue() { [ -f "$PEFLEET_QUEUE" ] || die "no queue at ${PEFLEET_QUEUE} (create it with: pefleet.sh init)"; }
+# Find a file by name: first the user's own in PEFLEET_HOME, then the one that comes with pefleet.
+# An absolute path stands for itself.
+find_file() {
+  local f
+  case "$2" in /*) [ -f "$2" ] && printf '%s' "$2"; return ;; esac
+  for f in "$PEFLEET_HOME/$1/$2" "$PEFLEET_DIR/$1/$2"; do
+    [ -f "$f" ] && { printf '%s' "$f"; return 0; }
+  done
+  return 1
+}
+# The directory where the worker and the checks of a goal keep files that do not belong in the repository
+goal_state() { mkdir -p "$PEFLEET_HOME/goals/$1" && printf '%s' "$PEFLEET_HOME/goals/$1"; }
 
 # --- File lock and queue access ----------------------------------------------
 # mkdir creates a directory atomically or fails, so it works as a lock where flock is missing.
@@ -248,7 +271,9 @@ def problems:
                  ($s[] | select((.type // "agent") | IN("agent", "gate") | not) | "\($g): step \(.name) has an invalid type: \(.type)"),
                  ($s[] | select([.push, .any_branch] | any(.[]; . != null and (type != "boolean"))) | "\($g): step \(.name): push and any_branch must be true or false"),
                  ($s[0] | select((.type // "agent") != "agent") | "\($g): the first step must be a work step"),
-                 ($s[] | select((.type // "agent") == "agent" and (.prompt // "") == "") | "\($g): step \(.name) has no prompt") )
+                 ($s[] | select((.type // "agent") == "agent" and (.prompt // "") == "" and (.prompt_file // "") == "") | "\($g): step \(.name) has no prompt"),
+                 ($s[] | select((.prompt // "") != "" and (.prompt_file // "") != "") | "\($g): step \(.name) has both prompt and prompt_file"),
+                 ($s[] | select(.prompt_file != null and ((.prompt_file | type) != "string" or (.prompt_file | test("(^|/)\\.\\.(/|$)")))) | "\($g): step \(.name): malformed prompt_file: \(.prompt_file)") )
           end),
       # Whichever step a dependency names, the other goal has to have started. A cycle between steps
       # therefore always shows up as a cycle between goals.
@@ -729,15 +754,39 @@ run_setup() {
   return 1
 }
 
+# Replace the placeholders in a prompt file or a rule. Text in the queue is never changed.
+fill_in() {
+  jq -Rrs --arg id "$1" --arg state "$(goal_state "$1")" \
+    --arg branch "$(get_field "$1" '.branch // empty')" --arg base "$(get_field "$1" '.base_commit // empty')" '
+    split("{{id}}") | join($id) | split("{{branch}}") | join($branch)
+    | split("{{base}}") | join($base) | split("{{state}}") | join($state) | sub("\n+$"; "")' "$2"
+}
+
 # The request for the current step. A goal with steps puts its own prompt before that of the step,
-# so that a replaced worker has the full context at any step.
+# so that a replaced worker has the full context at any step. Files are read now, not when the goal
+# was added, so edits apply to the next request without a restart.
+# On failure print the reason and return 1.
 step_body() {
-  get_field "$1" '(if has_steps
-    then .prompt + "\n\n--- This step (" + step_label + ") ---\n" + cur_step.prompt
-    else .prompt end)
-    + (pending_feedback | if length == 0 then "" else
-        "\n\n--- Feedback ---\nThis step was rejected. Continue from your earlier work and address the following.\n"
-        + (map("- (from " + .from + ") " + .text) | join("\n")) end)'
+  local id="$1" step file path rules=""
+  step=$(get_field "$id" cur_step.name)
+  if [ "$(get_field "$id" has_steps)" = true ]; then
+    get_field "$id" '.prompt + "\n\n--- This step (" + step_label + ") ---"'
+    file=$(get_field "$id" 'cur_step.prompt_file // empty')
+    if [ -z "$file" ]; then get_field "$id" cur_step.prompt
+    elif path=$(find_file prompts "$file"); then fill_in "$id" "$path"
+    else printf 'the prompt file does not exist: %s' "$file"; return 1; fi
+  else
+    get_field "$id" .prompt
+  fi
+  for file in all "$step"; do
+    path="$PEFLEET_HOME/rules/$file.md"
+    [ ! -f "$path" ] || rules="$rules
+$(fill_in "$id" "$path")"
+  done
+  [ -z "$rules" ] || printf '\n%s%s\n' "--- Rules ---" "$rules"
+  get_field "$id" 'pending_feedback | if length == 0 then empty else
+    "\n--- Feedback ---\nThis step was rejected. Continue from your earlier work and address the following.\n"
+    + (map("- (from " + .from + ") " + .text) | join("\n")) end'
 }
 
 # Give the current step to the worker. Every step and every attempt gets a new token.
@@ -747,7 +796,7 @@ start_step() {
   name=$(agent_name "$id"); token=$(new_token)
   qset --arg id "$id" --arg t "$token" --arg n "$name" \
     '(.goals[] | select(.id == $id)) |= (.token = $t | .agent = $n | .nudges = 0 | del(.idle_since, .park_reason, .nudged_at, .command_wait))' || return 1
-  body=$(step_body "$id")
+  body=$(step_body "$id") || { park "$id" "cannot build the request: $(tail -1 <<<"$body")"; return 1; }
   [ -z "$extra" ] || body="$body
 
 --- Additional instructions ---
@@ -1271,6 +1320,24 @@ cmd_init() {
 
 csv_json() { jq -cn --arg s "$1" '$s | split(",") | map(select(length > 0))'; }
 
+# Print the files that goals refer to and that do not exist. Reads an array of goals.
+# This is checked when a goal is added, because otherwise it would come up hours later.
+missing_files() {
+  local id kind name
+  jq -r '.[] | select(.status != "done") | .id as $g | (.steps // [])[]
+      | (.prompt_file // empty | [$g, "prompts", .]) | @tsv' \
+    | while IFS="$(printf '\t')" read -r id kind name; do
+        find_file "$kind" "$name" >/dev/null || printf '%s: no such file in %s: %s\n' "$id" "$kind" "$name"
+      done
+}
+
+cmd_check() {
+  local out
+  need_queue; validate_queue || exit 1
+  out=$(q .goals | missing_files); [ -z "$out" ] || die "$out"
+  echo "OK"
+}
+
 cmd_add() {
   need_queue
   local id="${1:-}" prompt="${2:-}" after="" res="" tmo="null" cwd="$PWD" arts="[]" base="" steps="null" copy="[]" setup="null" backend="" branch="" agent_args=""
@@ -1309,6 +1376,7 @@ cmd_add() {
   # Add and validate under one lock. Nothing is written if there is a problem.
   lock_acquire
   problems=$(q -r --argjson g "$goal" "$JQ_DEFS .goals += [\$g] | problems | .[]")
+  [ -n "$problems" ] || problems=$(jq -cn --argjson g "$goal" '[$g]' | missing_files)
   if [ -n "$problems" ]; then lock_release; printf '%s\n' "$problems" >&2; exit 1; fi
   _qwrite --argjson g "$goal" '.goals += [$g]'
   lock_release
@@ -1349,7 +1417,9 @@ cmd_rm() {
     launching|running) die "$id is running. Stop it first (done or reset)" ;;
   esac
   local wt; wt=$(get_field "$id" '.worktree // empty')
-  qset --arg id "$id" 'del(.goals[] | select(.id == $id))' && echo "Removed $id"
+  qset --arg id "$id" 'del(.goals[] | select(.id == $id))' || die "cannot write the queue"
+  rm -rf "${PEFLEET_HOME:?}/goals/$id"
+  echo "Removed $id"
   [ -z "$wt" ] || echo "The worktree and its branch are kept: $wt"
 }
 
@@ -1521,7 +1591,7 @@ case "$cmd" in
   init) cmd_init ;;
   add) cmd_add "$@" ;;
   list|ls) cmd_list ;;
-  check) need_queue; validate_queue && echo "OK" ;;
+  check) cmd_check ;;
   next) need_queue; q -r --argjson ph "$(ph)" "$JQ_DEFS claimable(\$ph) | .[].id" ;;
   tick) need_queue; validate_queue || die "queue.json has problems"; tick ;;
   run) cmd_run ;;

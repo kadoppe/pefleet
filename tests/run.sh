@@ -1200,6 +1200,63 @@ test_dependents_wait_for_all_steps() {
   eq "done" "$(status a)"; eq running "$(status b)"
 }
 
+# --- Prompt files and rules -----------------------------------------------------
+home_file() { mkdir -p "$(dirname "$PEFLEET_HOME/$1")" && cat > "$PEFLEET_HOME/$1"; }
+
+test_prompt_file_is_read_when_the_step_starts() {
+  setup_repo
+  echo "old text" | home_file prompts/impl.md
+  quiet p add a "The goal" --steps-file "$(steps_file '[{"name": "impl", "prompt_file": "impl.md"}]')"
+  echo 'Work on {{id}} in {{branch}} from {{base}}. Notes go to {{state}}. Keep {{other}}.' | home_file prompts/impl.md
+  behave a working; quiet p tick
+  has "$(last_request a)" "The goal"
+  has "$(last_request a)" "Work on a in pefleet/a from $(git rev-parse main). Notes go to $PEFLEET_HOME/goals/a. Keep {{other}}."
+  ok test -d "$PEFLEET_HOME/goals/a"
+}
+
+test_rules_are_added_to_every_step_and_to_the_named_one() {
+  echo "Rule for all, goal {{id}}" | home_file rules/all.md
+  echo "Rule for review" | home_file rules/review.md
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I {{id}}"}, {"name": "review", "prompt": "R"}]')"
+  quiet p tick
+  has "$(last_request a)" "Rule for all, goal a"; has "$(last_request a)" "I {{id}}" "text in the queue is sent as it is"
+  case "$(last_request a)" in *"Rule for review"*) fail "a rule for another step" ;; esac
+  behave a working; quiet p tick
+  has "$(last_request a)" "Rule for all, goal a"; has "$(last_request a)" "Rule for review"
+}
+
+test_missing_prompt_file_is_refused_at_add_and_parks_later() {
+  local s; s=$(steps_file '[{"name": "impl", "prompt_file": "impl.md"}]')
+  ng quiet p add a "A" --steps-file "$s"
+  eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
+  echo text | home_file prompts/impl.md
+  quiet p add a "A" --steps-file "$s"; ok quiet p check
+  rm "$PEFLEET_HOME/prompts/impl.md"; ng quiet p check
+  quiet p tick
+  eq park "$(status a)"; has "$(field a .park_reason)" "impl.md"; eq 0 "$(calls '^agent prompt')"
+}
+
+test_prompt_file_is_validated() {
+  echo text | home_file prompts/x.md
+  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "p", "prompt_file": "x.md"}]')"
+  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt_file": "../prompts/x.md"}]')"
+}
+
+test_rm_forgets_the_files_of_the_goal() {
+  echo "{{state}}" | home_file rules/all.md
+  quiet p add a "A"; quiet p tick; quiet p tick
+  ok test -d "$PEFLEET_HOME/goals/a"; quiet p rm a; ng test -e "$PEFLEET_HOME/goals/a"
+}
+
+test_daemon_finds_shipped_files_from_its_snapshot() {
+  # A copy of the script with a prompt next to it, started through a symlink
+  mkdir -p "$T/dist/prompts" "$T/bin"; cp "$PEFLEET" "$T/dist/pefleet.sh"; echo "shipped text" > "$T/dist/prompts/impl.md"
+  ln -s ../dist/pefleet.sh "$T/bin/pefleet"; PEFLEET="$T/bin/pefleet"
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt_file": "impl.md"}]')"
+  quiet p run
+  eq "done" "$(status a)"; has "$(cat "$STUB/out/pf-a")" "shipped text"
+}
+
 # --- Gates and rejections -----------------------------------------------------
 # Add a goal with three steps: design, review (gate), implementation
 add_gated() { # add_gated <id> [more arguments for add...]
