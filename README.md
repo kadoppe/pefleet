@@ -416,6 +416,7 @@ A stalled worker gets one **nudge**, a message asking it to carry on. Each reque
 
 - A worker counts as waiting for a command when the transcript has a tool call without a result, or a background command that has not ended, and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)`, or `(in the background)`, once the silence exceeds the limit that would otherwise apply.
 - pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
+- Another agent that the worker has started in the background counts in the same way, without a process to look for.
 - A server that a worker starts in the background and leaves running also counts as a running command. If such a worker then stalls, it is noticed only after `PEFLEET_STALL_COMMAND_SECS`.
 - A worker can still look busy after its last reply. Its declaration counts once the transcript has been silent for `PEFLEET_IDLE_GRACE_SECS`, with no open tool call and no command in the background.
 - A long reply without tool calls also leaves the transcript silent. Raise `PEFLEET_STALL_SECS` if your goals often need one.

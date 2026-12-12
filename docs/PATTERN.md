@@ -646,6 +646,11 @@ The reverse also happens. The terminal reports an agent as busy although it has 
 reply. If it has declared completion and the transcript is silent, without an open tool call or a
 background command, the declaration counts.
 
+Agents started in the background are recorded in the same way, but they run inside the process of
+the worker. The second source does not exist for them, so the record alone decides. In 238 such
+agents in real transcripts, every one had an end record. 13 of them were silent for more than two
+minutes while they ran.
+
 ### A dialog is not a stall
 
 A worker that stopped at an approval or a settings dialog writes nothing to the transcript either.

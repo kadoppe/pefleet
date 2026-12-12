@@ -1007,12 +1007,14 @@ command_procs() {
 # The call that starts one returns at once, with an id. A notification with this id, or a call that
 # stops the command, marks the end. The start can be far back, so this reads the whole transcript.
 open_background() {
-  grep -F -e backgroundTaskId -e '<task-id>' -e TaskStop "$1" 2>/dev/null | jq -R -n -r '
+  grep -F -e backgroundTaskId -e '<task-id>' -e TaskStop -e '"isAsync"' "$1" 2>/dev/null | jq -R -n -r '
     [inputs | fromjson? | objects] as $recs
     | ([$recs[] | tostring | scan("<task-id>([^<]+)</task-id>")[0]]
        + [$recs[] | select(.type == "assistant") | .message.content? | arrays | .[] | objects
           | select(.type == "tool_use" and .name == "TaskStop") | .input.task_id]) as $ended
-    | [$recs[] | .toolUseResult? | objects | .backgroundTaskId // empty | select(IN($ended[]) | not)]
+    | [$recs[] | .toolUseResult? | objects
+       | (.backgroundTaskId // empty), (select(.isAsync == true) | .agentId // empty | "agent:" + .)
+       | select(ltrimstr("agent:") | IN($ended[]) | not)]
     | unique | join(",")' 2>/dev/null
 }
 
@@ -1022,10 +1024,12 @@ open_background() {
 # itself when that ends. The terminal then shows it as idle or still as busy (both observed). Here, too,
 # both sources have to agree: idle agents can have helper processes that never end (observed).
 waiting_on_command() {
-  local id="$1" tr="$2" tools n
+  local id="$1" tr="$2" tools open n
   [ "$PEFLEET_COMMAND_WAIT" = 1 ] || return 1
-  tools=$(transcript_pending_tools "$tr")
-  [ -n "$tools" ] || [ -z "$(open_background "$tr")" ] || tools="in the background"
+  tools=$(transcript_pending_tools "$tr"); open=$(open_background "$tr")
+  # An agent in the background is part of the worker's process, so there is no process to look for.
+  if [ -z "$tools" ]; then case "$open" in *agent:*) printf 'an agent in the background'; return 0 ;; esac; fi
+  [ -n "$tools" ] || [ -z "$open" ] || tools="in the background"
   [ -n "$tools" ] || return 1
   n=$(command_procs "$id") || return 1
   [ "$n" -gt 0 ] || return 1
@@ -1627,7 +1631,7 @@ cmd_list() {
     if quiet=$(quiet_secs "$id"); then
       quiet="${quiet%% *}"
       limit="$PEFLEET_STALL_SECS"
-      [ "$(get_field "$id" '.command_wait // empty')" != "in the background" ] || limit="$PEFLEET_IDLE_GRACE_SECS"
+      case "$(get_field "$id" '.command_wait // empty')" in *"in the background") limit="$PEFLEET_IDLE_GRACE_SECS" ;; esac
       if [ "$quiet" -gt "$limit" ]; then quiet="$(fmt_secs "$quiet") *"; else quiet=$(fmt_secs "$quiet"); fi
     else quiet="?"; fi
     qmap=$(jq -c --arg id "$id" --arg v "$quiet" '.[$id] = $v' <<<"$qmap")

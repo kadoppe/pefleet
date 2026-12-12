@@ -2702,6 +2702,41 @@ test_check_leaves_no_process_behind() {
   sleep 0.5; ng kill -0 "$(cat "$T/child")" 2>/dev/null
 }
 
+# --- Agents in the background ---
+# Like transcript_background, but the worker has started another agent. $3: "ended" once it is finished
+transcript_agent() {
+  local id="$1" age="$2" ended="${3:-}" type="${4:-reviewer}" dir
+  dir=$(transcript_dir "$id"); mkdir -p "$dir"
+  jq -cn --arg id "$id" --arg tok "$(field "$id" .token)" --argjson age "$age" --arg e "$ended" --arg type "$type" '
+    def ts($a): (now - $a | floor | todate | sub("Z$"; ".000Z"));
+    {type: "user", timestamp: ts($age + 30), message: {role: "user", content: "request `\($id)` and `\($tok)`"}},
+    {type: "assistant", timestamp: ts($age + 1), message: {role: "assistant", content: [{type: "tool_use", id: "toolu_fixture_1", name: "Agent", input: {subagent_type: $type, prompt: "look"}}]}},
+    {type: "user", timestamp: ts($age), toolUseResult: {isAsync: true, status: "async_launched", agentId: "afixture1"},
+     message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_fixture_1", content: "launched"}]}},
+    (if $e == "ended" then {type: "queue-operation", timestamp: ts($age), content: "<task-notification>\n<task-id>afixture1</task-id>"} else empty end)' > "$dir/session-$id.jsonl"
+}
+
+test_worker_waiting_for_an_agent_is_not_nudged() {
+  export PEFLEET_IDLE_GRACE_SECS=60
+  quiet p add a "A"; behave a silent; quiet p tick; age_start a
+  transcript_agent a 700; quiet p tick
+  eq 1 "$(calls '^agent prompt pf-a')"; has "$(p list)" "waiting for a command (an agent in the background)"
+  transcript_agent a 700 ended; quiet p tick
+  eq 2 "$(calls '^agent prompt pf-a')" "a stall once the agent has ended"
+}
+
+test_agent_that_never_ends_is_a_stall() {
+  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_COMMAND_SECS=600
+  quiet p add a "A"; behave a silent; quiet p tick; age_start a
+  transcript_agent a 700; quiet p tick; eq 2 "$(calls '^agent prompt pf-a')"
+}
+
+test_declaration_of_a_busy_worker_waits_for_its_agent() {
+  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_SECS=600
+  declared_but_busy a; transcript_agent a 100; quiet p tick; eq running "$(status a)"
+  transcript_agent a 100 ended; quiet p tick; eq "done" "$(status a)"
+}
+
 # --- Completion after parking -------------------------------------------------
 # Park the goal through a timeout. The worker declares completion afterwards
 park_by_timeout() { quiet p tick; sleep 1; quiet p tick; eq park "$(status "$1")"; }
