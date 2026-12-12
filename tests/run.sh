@@ -1257,6 +1257,23 @@ test_daemon_finds_shipped_files_from_its_snapshot() {
   eq "done" "$(status a)"; has "$(cat "$STUB/out/pf-a")" "shipped text"
 }
 
+# --- Pipelines ------------------------------------------------------------------
+test_pipeline_is_copied_into_the_goal() {
+  echo '[{"name": "design", "prompt": "D"}, {"name": "check", "type": "gate"}]' | home_file pipelines/night.json
+  quiet p add a "A" --pipeline night
+  echo '[{"name": "other", "prompt": "O"}]' | home_file pipelines/night.json
+  eq "design check" "$(field a '.steps | map(.name) | join(" ")')" "later edits do not change goals already added"
+}
+
+test_unknown_or_broken_pipeline_is_refused() {
+  ng quiet p add a "A" --pipeline nope
+  ng quiet p add a "A" --pipeline ../queue
+  echo '[{"name": "x"' | home_file pipelines/broken.json; ng quiet p add a "A" --pipeline broken
+  echo '[{"name": "x", "prompt": "p"}]' | home_file pipelines/fine.json
+  ng quiet p add a "A" --pipeline fine --steps-file "$(steps_file '[{"name": "y", "prompt": "q"}]')"
+  eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
+}
+
 # --- Gates and rejections -----------------------------------------------------
 # Add a goal with three steps: design, review (gate), implementation
 add_gated() { # add_gated <id> [more arguments for add...]

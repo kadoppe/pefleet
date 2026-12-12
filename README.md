@@ -464,6 +464,7 @@ Options of `add`:
 | `--after a,b@STEP` | Dependencies, separated by commas |
 | `--resources r,s` | Resources, separated by commas |
 | `--steps-file JSON` | File with the steps |
+| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, or next to `pefleet.sh`. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
 | `--timeout-min N` | Timeout in minutes |
 | `--cwd DIR` | Working directory. Defaults to the current one |

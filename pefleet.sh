@@ -1340,8 +1340,8 @@ cmd_check() {
 
 cmd_add() {
   need_queue
-  local id="${1:-}" prompt="${2:-}" after="" res="" tmo="null" cwd="$PWD" arts="[]" base="" steps="null" copy="[]" setup="null" backend="" branch="" agent_args=""
-  [ -n "$id" ] && [ -n "$prompt" ] || die "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON]"
+  local id="${1:-}" prompt="${2:-}" after="" res="" tmo="null" cwd="$PWD" arts="[]" base="" steps="null" copy="[]" setup="null" backend="" branch="" agent_args="" file
+  [ -n "$id" ] && [ -n "$prompt" ] || die "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]"
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1350,7 +1350,13 @@ cmd_add() {
       --timeout-min) tmo="$2"; shift 2 ;;
       --cwd) cwd="$2"; shift 2 ;;
       --base) base="$2"; shift 2 ;;
-      --steps-file) steps=$(jq -c . "$2" 2>/dev/null) || die "cannot read the step definitions: $2"; shift 2 ;;
+      --pipeline)
+        [ "$steps" = null ] || die "use either --pipeline or --steps-file"
+        case "$2" in *[!a-z0-9-]*|"") die "malformed pipeline name: $2" ;; esac
+        file=$(find_file pipelines "$2.json") || die "no such pipeline: $2"
+        steps=$(jq -c . "$file" 2>/dev/null) || die "cannot read the pipeline: $file"; shift 2 ;;
+      --steps-file) [ "$steps" = null ] || die "use either --pipeline or --steps-file"
+        steps=$(jq -c . "$2" 2>/dev/null) || die "cannot read the step definitions: $2"; shift 2 ;;
       --artifact) arts=$(jq -c --arg a "$2" '. + [$a]' <<<"$arts"); shift 2 ;;
       --copy) copy=$(jq -c --arg a "$2" '. + [$a]' <<<"$copy"); shift 2 ;;
       --setup) setup=$(jq -cn --arg a "$2" '$a'); shift 2 ;;
@@ -1561,6 +1567,7 @@ Usage: pefleet.sh <command> [arguments]
                              --after a,b@STEP    wait for goal a, and for b to reach STEP
                              --resources r,s     never run together with goals that use r or s
                              --steps-file JSON   steps and gates
+                             --pipeline NAME     steps from pipelines/NAME.json
                              --artifact PATH     a file that must exist at the end (repeatable)
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend herdr|rex
