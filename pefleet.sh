@@ -74,8 +74,10 @@ fi
 : "${PEFLEET_BASE:=HEAD}"              # where goals start from, unless they have a base or an after
 : "${PEFLEET_BRANCH_PREFIX:=pefleet/}" # prefix of the goals' branch names
 : "${PEFLEET_REQUIRE_COMMIT:=1}"       # a goal is not done while its worktree has uncommitted changes (1/0)
+: "${PEFLEET_EXTENSION_TIMEOUT_SECS:=60}" # time limit for one run of an extension in seconds. 0 means no limit
 
 BACKENDS="herdr rex"
+CHECK_WAITS_MAX=10   # rounds in a row in which a check may put off its answer
 DONE_MARK="PEFLEET_DONE"
 HUMAN_MARK="PEFLEET_NEED_HUMAN"
 STALL_IDLE_TEXT="Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format."
@@ -157,6 +159,7 @@ def has_steps: ((.steps // []) | length) > 0;
 def step_idx: .step // 0;
 def cur_step: steps_of[step_idx];
 def step_label: if has_steps then "\(step_idx + 1)/\(steps_of | length) \(cur_step.name)" else "-" end;
+def warned: [(.warnings // [])[].check] | unique | if length == 0 then "" else "warnings from " + join(", ") end;
 def is_gate: (cur_step.type // "agent") == "gate";
 # Positions of the work steps (type agent) before $i. These are the steps a rejection can go back to.
 def agent_idxs_before($i): steps_of as $s | [range(0; $i) | select(($s[.].type // "agent") == "agent")];
@@ -270,6 +273,13 @@ def problems:
                  ($s[] | select((.name // "") | test("^[a-z][a-z0-9-]{0,23}$") | not) | "\($g): malformed step name: \(.name)"),
                  ($s[] | select((.type // "agent") | IN("agent", "gate") | not) | "\($g): step \(.name) has an invalid type: \(.type)"),
                  ($s[] | select([.push, .any_branch] | any(.[]; . != null and (type != "boolean"))) | "\($g): step \(.name): push and any_branch must be true or false"),
+                 ($s[] | select(.checks != null) | .name as $n
+                   | if (.type // "agent") != "agent" then "\($g): \($n) is a gate and cannot have checks"
+                     elif (.checks | type) != "array" then "\($g): step \($n): checks must be an array"
+                     else (.checks[] | . as $c | (if type == "string" then {run: .} elif type == "object" then . else {} end)
+                       | select(((.run | type) == "string" and (.run | test("^[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*$"))
+                           and ((.on_fail // "park") | IN("park", "warn"))) | not)
+                       | "\($g): step \($n) has an invalid check: \($c | tojson)") end),
                  ($s[0] | select((.type // "agent") != "agent") | "\($g): the first step must be a work step"),
                  ($s[] | select((.type // "agent") == "agent" and (.prompt // "") == "" and (.prompt_file // "") == "") | "\($g): step \(.name) has no prompt"),
                  ($s[] | select((.prompt // "") != "" and (.prompt_file // "") != "") | "\($g): step \(.name) has both prompt and prompt_file"),
@@ -313,9 +323,10 @@ notify_human() { "${PEFLEET_NOTIFY:-${PEFLEET_BACKEND}_notify}" "$1" "$2" >/dev/
 
 # park: stop driving the goal and leave it to a person. The worker stays alive for inspection.
 park() {
-  local id="$1" reason="$2"
-  qset --arg id "$id" --arg r "$reason" --argjson now "$(now)" \
-    '(.goals[] | select(.id == $id)) |= (.status = "park" | .park_reason = $r | .parked_at = $now | del(.idle_since, .done_ready_at))'
+  local id="$1" reason="$2" by="${3:-}"
+  qset --arg id "$id" --arg r "$reason" --arg by "$by" --argjson now "$(now)" \
+    '(.goals[] | select(.id == $id)) |= (.status = "park" | .park_reason = $r | .parked_at = $now | del(.idle_since, .done_ready_at)
+      | if $by == "" then del(.parked_by) else .parked_by = $by end)'
   log "PARK $id: $reason"
   notify_human "pefleet: $id is parked" "$reason"
 }
@@ -794,8 +805,10 @@ $(fill_in "$id" "$path")"
 start_step() {
   local id="$1" extra="${2:-}" name token body
   name=$(agent_name "$id"); token=$(new_token)
-  qset --arg id "$id" --arg t "$token" --arg n "$name" \
-    '(.goals[] | select(.id == $id)) |= (.token = $t | .agent = $n | .nudges = 0 | del(.idle_since, .park_reason, .nudged_at, .command_wait))' || return 1
+  qset --arg id "$id" --arg t "$token" --arg n "$name" "$JQ_DEFS"'
+    (.goals[] | select(.id == $id)) |= (cur_step.name as $s | .token = $t | .agent = $n | .nudges = 0 | .attempts[$s] += 1
+      | (if .warnings then .warnings |= map(select(.step != $s)) else . end)
+      | del(.idle_since, .park_reason, .nudged_at, .command_wait, .check_state))' || return 1
   body=$(step_body "$id") || { park "$id" "cannot build the request: $(tail -1 <<<"$body")"; return 1; }
   [ -z "$extra" ] || body="$body
 
@@ -804,7 +817,7 @@ $extra"
   deliver "$id" "$(build_prompt "$id" "$token" "$body")" || return 1
   # Mark the feedback in this request as delivered, so that the next one does not repeat it.
   qset --arg id "$id" --argjson now "$(now)" "$JQ_DEFS"'
-    (.goals[] | select(.id == $id)) |= (cur_step.name as $n | .status = "running" | .started_at = $now | .prompted_step = step_idx
+    (.goals[] | select(.id == $id)) |= (cur_step.name as $n | .status = "running" | .started_at = $now | .step_started_at = $now | .prompted_step = step_idx
       | if .feedback then .feedback |= map(if .step == $n and .delivered_at == null then .delivered_at = $now else . end) else . end)'
   log "START $id: ${name}$(get_field "$id" 'if has_steps then " (step " + step_label + ")" else "" end')"
 }
@@ -962,6 +975,51 @@ fmt_secs() {
   else printf '%sh%02dm' $(($1 / 3600)) $(($1 % 3600 / 60)); fi
 }
 
+# --- Extensions -------------------------------------------------------------------
+# An extension is an executable that answers one question about a goal. It runs in the goal's worktree,
+# without standard input, and answers with its exit code:
+#   0   fine
+#   10  the worker has something to fix. The output says what
+#   20  a person has to decide. The output says why
+#   30  cannot tell yet, ask again in the next round
+# Anything else means that the extension itself is broken. An ordinary failure such as 1 must not mean
+# "fix this", because the output of a crashed script would then reach the worker as an instruction.
+
+# Export what an extension may want to know. Call this in a subshell.
+# shellcheck disable=SC2034
+goal_env() {
+  local id="$1"
+  PEFLEET_GOAL_ID="$id"; PEFLEET_GOAL_STATE=$(goal_state "$id")
+  PEFLEET_GOAL_BRANCH=$(get_field "$id" '.branch // empty'); PEFLEET_GOAL_REPO=$(get_field "$id" '.repo // empty')
+  PEFLEET_GOAL_WORKTREE=$(get_field "$id" '.worktree // empty'); PEFLEET_GOAL_WORKDIR=$(get_field "$id" '.workdir // empty')
+  PEFLEET_GOAL_BASE=$(get_field "$id" '.base_commit // empty'); PEFLEET_GOAL_TRANSCRIPT=$(find_transcript "$id")
+  PEFLEET_STEP=$(get_field "$id" cur_step.name); PEFLEET_STEP_STARTED_AT=$(get_field "$id" '.step_started_at // empty')
+  PEFLEET_STEP_ATTEMPT=$(get_field "$id" '.attempts[cur_step.name] // 1')
+  unset PEFLEET_SNAPSHOT
+  # All of these, and the settings from pefleet.conf
+  # shellcheck disable=SC2086,SC2163
+  export ${!PEFLEET_@}
+}
+
+# run_extension ID NAME: print the message. Return 0, 10, 20 or 30 as above, or 1 if it is broken.
+run_extension() {
+  local id="$1" name="$2" path dir base msg rc
+  path=$(find_file extensions "$name") || { printf 'there is no such extension'; return 1; }
+  dir=$(get_field "$id" '.worktree // .workdir // .cwd // "."')
+  mkdir -p "$PEFLEET_HOME/extension-logs"
+  base="$PEFLEET_HOME/extension-logs/$id.$(tr / . <<<"$name")"
+  : > "$base.out"; : > "$base.err"
+  ( cd "$dir" && goal_env "$id" && run_limited "$PEFLEET_EXTENSION_TIMEOUT_SECS" "$base.out" "$base.err" "$path" ); rc=$?
+  msg=$(jq -Rrs '.[:4000] | sub("\\s+$"; "")' "$base.out")
+  case "$rc" in
+    0|20|30) printf '%s' "$msg"; return "$rc" ;;
+    10) [ -z "$msg" ] || { printf '%s' "$msg"; return 10; }
+        printf 'it asked for a fix without saying what'; return 1 ;;
+    124) printf 'it took longer than %ss' "$PEFLEET_EXTENSION_TIMEOUT_SECS"; return 30 ;;
+    *) printf 'it is broken (exit code %s): %s' "$rc" "$(tail -3 "$base.err" | tr '\n' ' ' | cut -c1-200)"; return 1 ;;
+  esac
+}
+
 # --- Collecting results (deciding completion) ------------------------------------
 # The last line that contains the text (0 if none)
 last_line() { grep -n -F -- "$2" <<<"$1" | tail -1 | cut -d: -f1 | grep . || echo 0; }
@@ -996,6 +1054,71 @@ nudge() {
   deliver "$id" "$text" || true
 }
 
+check_field() { get_field "$1" "cur_step.checks[$2] | if type == \"string\" then {run: .} else . end | $3"; }
+add_warning() {
+  qset --arg id "$1" --arg c "$2" --arg t "$3" --argjson now "$(now)" \
+    "$JQ_DEFS"'(.goals[] | select(.id == $id)) |= (cur_step.name as $s
+      | .warnings = ((.warnings // []) | map(select(.step != $s or .check != $c))) + [{step: $s, check: $c, text: $t, at: $now}])'
+  log "WARN $1: going on although the check $2 fails: $(head -1 <<<"$3")"
+}
+
+# A message on one line, short enough for a notification and for list. The full one is in extension-logs/.
+brief() { tr '\n' ' ' <<<"$1" | cut -c1-300; }
+
+# Run the checks of the current step in order. Succeeds if all pass. Otherwise it has already done
+# what follows from the answer. Each check can send the worker back once per attempt at the step.
+run_checks() {
+  local id="$1" i=0 n name msg rc token
+  n=$(get_field "$id" '(cur_step.checks // []) | length')
+  while [ "$i" -lt "$n" ]; do
+    name=$(check_field "$id" "$i" .run)
+    msg=$(run_extension "$id" "$name"); rc=$?
+    if [ "$rc" -eq 10 ] && [ "$(get_field "$id" ".check_state[\"$name\"].sent == true")" = true ]; then
+      [ "$(check_field "$id" "$i" '.on_fail // "park"')" = warn ] || { park "$id" "the check $name still fails: $(brief "$msg")" check; return 1; }
+      add_warning "$id" "$name" "$msg"; rc=0
+    fi
+    case "$rc" in
+      0)
+        # Only answers put off in a row count.
+        [ "$(get_field "$id" ".check_state[\"$name\"].waits // 0")" -eq 0 ] \
+          || qset --arg id "$id" --arg n "$name" 'del(.goals[] | select(.id == $id) | .check_state[$n].waits)'
+        i=$((i + 1)); continue ;;
+      10)
+        # A new token, because the declaration that was just checked is still on the screen.
+        token=$(new_token)
+        qset --arg id "$id" --arg t "$token" --arg n "$name" '(.goals[] | select(.id == $id))
+          |= (.token = $t | .nudges = 0 | .check_state[$n] = {sent: true} | del(.idle_since, .nudged_at, .command_wait))' || return 1
+        log "CHECK $id: $name asks for a fix: $(head -1 <<<"$msg")"
+        deliver "$id" "$(build_prompt "$id" "$token" "You declared completion, but a check found something to fix. Fix it, then declare completion again.
+
+$msg")" && set_field "$id" started_at "$(now)"
+        return 1 ;;
+      20) park "$id" "the check $name needs a person: $(brief "$msg")" check; return 1 ;;
+      30)
+        qset --arg id "$id" --arg n "$name" '(.goals[] | select(.id == $id)).check_state[$n].waits += 1' || return 1
+        n=$(get_field "$id" ".check_state[\"$name\"].waits")
+        [ "$n" -gt 1 ] || log "CHECK $id: $name cannot tell yet: $(head -1 <<<"$msg")"
+        [ "$n" -lt "$CHECK_WAITS_MAX" ] || park "$id" "the check $name could not answer ${n} times: $(brief "$msg")" check
+        return 1 ;;
+      *) park "$id" "cannot use the check $name: $(brief "$msg")" check; return 1 ;;
+    esac
+  done
+  return 0
+}
+
+# The same checks for a person who wants to accept a goal. Nothing is sent to the worker.
+checks_pass() {
+  local id="$1" i=0 n name msg rc
+  n=$(get_field "$id" '(cur_step.checks // []) | length')
+  while [ "$i" -lt "$n" ]; do
+    name=$(check_field "$id" "$i" .run)
+    msg=$(run_extension "$id" "$name"); rc=$?
+    if [ "$rc" -eq 10 ] && [ "$(check_field "$id" "$i" '.on_fail // "park"')" = warn ]; then add_warning "$id" "$name" "$msg"
+    elif [ "$rc" -ne 0 ]; then printf '%s: %s' "$name" "$msg"; return 1; fi
+    i=$((i + 1))
+  done
+}
+
 # Check whether a parked goal meets the completion conditions of its current step.
 # Succeeds if it does. Otherwise prints the reason and fails. The conditions are the same as for a
 # running goal: a declaration with the current token, the artifacts, and the commits.
@@ -1022,6 +1145,8 @@ park_ready() {
 # whether it counts.
 watch_parked() {
   local id="$1" was ready=0
+  # The declaration of a goal parked by a check is in order, so there is nothing new to announce.
+  [ "$(get_field "$id" '.parked_by // empty')" != check ] || return 0
   was=$(get_field "$id" '.done_ready_at // 0')
   park_ready "$id" >/dev/null && ready=1
   if [ "$ready" = 1 ] && [ "$was" -eq 0 ]; then
@@ -1044,7 +1169,7 @@ head_commit() {
 
 announce_gate() {
   log "GATE $1: waiting for a person at $(get_field "$1" step_label)"
-  notify_human "pefleet: $1 is waiting at a gate" "$(get_field "$1" 'step_label + (if cur_step.note then "  " + cur_step.note else "" end)')"
+  notify_human "pefleet: $1 is waiting at a gate" "$(get_field "$1" 'step_label + (if cur_step.note then "  " + cur_step.note else "" end) + (if warned != "" then "  (" + warned + ")" else "" end)')"
 }
 
 # Follow up on the result of advance. If the goal moves on to a work step, give it that step now.
@@ -1078,6 +1203,7 @@ reap_goal() {
     if [ "$dline" -gt 0 ]; then
       miss=$(unmet_conditions "$id")
       if [ -z "$miss" ]; then
+        run_checks "$id" || return
         qset --arg id "$id" --argjson ph "$(ph)" --argjson now "$(now)" --arg sha "$(head_commit "$id")" \
           "$JQ_DEFS advance(\$id; \$ph; \$now) | mark_reached(\$id; \$sha; \$now)"
         after_advance "$id"; return
@@ -1325,7 +1451,8 @@ csv_json() { jq -cn --arg s "$1" '$s | split(",") | map(select(length > 0))'; }
 missing_files() {
   local id kind name
   jq -r '.[] | select(.status != "done") | .id as $g | (.steps // [])[]
-      | (.prompt_file // empty | [$g, "prompts", .]) | @tsv' \
+      | ((.prompt_file // empty | [$g, "prompts", .]),
+         ((.checks // [])[] | [$g, "extensions", (if type == "string" then . else .run end)])) | @tsv' \
     | while IFS="$(printf '\t')" read -r id kind name; do
         find_file "$kind" "$name" >/dev/null || printf '%s: no such file in %s: %s\n' "$id" "$kind" "$name"
       done
@@ -1410,9 +1537,11 @@ cmd_list() {
           then "meets its completion conditions (check, then accept or done). Parked because: " + .park_reason else null end)
          // .park_reason
          // (if .status == "gate" then "waiting for review" + (if cur_step.hold == true then " (holding resources)" else "" end)
-                                       + (if cur_step.note then ": " + cur_step.note else "" end) else null end)
+                                       + (if cur_step.note then ": " + cur_step.note else "" end)
+                                       + (if warned != "" then " (" + warned + ")" else "" end) else null end)
          // (if .status == "waiting" and (pending_feedback | length) > 0 then "has feedback to address" else null end)
          // (if .status == "running" and .command_wait != null and ($qt | endswith("*")) then "waiting for a command (" + .command_wait + ")" else null end)
+         // (if .status == "done" and warned != "" then warned else null end)
          // "-") ] | @tsv)' | column -t -s "$(printf '\t')"
 }
 
@@ -1458,7 +1587,7 @@ cmd_mark() {
   [ -n "$(get_field "$id" .status)" ] || die "no such goal: $id"
   qset --arg id "$id" --arg st "$st" --argjson now "$(now)" \
     '(.goals[] | select(.id == $id)) |= (.status = $st | .marked_by_human_at = $now | del(.idle_since, .park_reason, .done_ready_at)
-                                           | if $st == "pending" then del(.step, .reached) else . end)'
+                                           | if $st == "pending" then del(.step, .reached, .attempts, .check_state, .warnings) else . end)'
   log "MARK $id: set to $st by a person"
 }
 
@@ -1491,7 +1620,7 @@ cmd_continue() {
   fi
   token=$(new_token)
   qset --arg id "$id" --arg t "$token" \
-    '(.goals[] | select(.id == $id)) |= (.token = $t | .nudges = 0 | del(.idle_since, .park_reason, .nudged_at))'
+    '(.goals[] | select(.id == $id)) |= (.token = $t | .nudges = 0 | del(.idle_since, .park_reason, .nudged_at, .check_state))'
   deliver "$id" "$(build_prompt "$id" "$token" "${msg:-Carry on from where you stopped.}")" || exit 1
   qset --arg id "$id" --argjson now "$(now)" '(.goals[] | select(.id == $id)) |= (.status = "running" | .started_at = $now)'
   log "CONTINUE $id"
@@ -1518,6 +1647,7 @@ cmd_accept() {
   need_queue; local id="${1:?usage: accept <id>}" why
   [ "$(get_field "$id" .status)" = "park" ] || die "$id is not parked"
   why=$(park_ready "$id") || die "$id does not meet its completion conditions: ${why} (use done to finish it anyway, or continue to resume the work)"
+  why=$(checks_pass "$id") || die "$id does not pass its checks: ${why} (use done to finish it anyway, or continue to resume the work)"
   # If a work step follows, let the normal selection give it resources and a slot (as approve does).
   qset --arg id "$id" --argjson ph "$(ph)" --argjson now "$(now)" --arg sha "$(head_commit "$id")" "$JQ_DEFS"'
     ([.goals[] | select(.id == $id) | holds($ph)[]]) as $kept | held_except($id; $ph) as $h

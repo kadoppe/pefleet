@@ -33,7 +33,7 @@ setup() {
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"
   # The process list also comes only from a table the test writes
   export PEFLEET_PS="$ROOT/tests/fake-ps"
-  unset PEFLEET_COMMAND_WAIT PEFLEET_STALL_COMMAND_SECS
+  unset PEFLEET_COMMAND_WAIT PEFLEET_STALL_COMMAND_SECS PEFLEET_EXTENSION_TIMEOUT_SECS
   mkdir -p "$STUB/behavior"
   p init >/dev/null
 }
@@ -1272,6 +1272,145 @@ test_unknown_or_broken_pipeline_is_refused() {
   echo '[{"name": "x", "prompt": "p"}]' | home_file pipelines/fine.json
   ng quiet p add a "A" --pipeline fine --steps-file "$(steps_file '[{"name": "y", "prompt": "q"}]')"
   eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
+}
+
+# --- Checks -----------------------------------------------------------------------
+# Write an extension into PEFLEET_HOME. Its script comes from standard input
+ext() { { echo '#!/usr/bin/env bash'; cat; } | home_file "extensions/$1"; chmod +x "$PEFLEET_HOME/extensions/$1"; }
+checked() { steps_file "[{\"name\": \"impl\", \"prompt\": \"I\", \"checks\": $1}]"; }
+# The check passes once fixed.txt exists
+ext_wants_file() { echo 'test -e fixed.txt || { echo "please create fixed.txt"; exit 10; }' | ext team/file; }
+
+test_failed_check_sends_the_reason_and_passes_after_the_fix() {
+  ext_wants_file; quiet p add a "A" --steps-file "$(checked '["team/file"]')"
+  quiet p tick; local before; before=$(field a .token)
+  behave a make:fixed.txt; quiet p tick
+  eq running "$(status a)"; has "$(last_request a)" "please create fixed.txt"
+  ng test "$before" = "$(field a .token)"
+  quiet p tick; eq "done" "$(status a)"
+}
+
+test_declaration_from_before_the_check_does_not_count_again() {
+  ext_wants_file; quiet p add a "A" --steps-file "$(checked '["team/file"]')"
+  quiet p tick; behave a silent; quiet p tick
+  quiet p tick; sleep 1; quiet p tick   # idle without a transcript: the first round starts the clock
+  ng test "$(field a .parked_by)" = check
+  has "$(plog)" "NUDGE a" "the worker has to declare completion again"
+}
+
+test_check_that_fails_again_parks_and_accept_runs_it() {
+  ext_wants_file; quiet p add a "A" --steps-file "$(checked '["team/file"]')"
+  quiet p tick; quiet p tick; quiet p tick
+  eq park "$(status a)"; has "$(field a .park_reason)" "team/file"; has "$(field a .park_reason)" "please create fixed.txt"
+  quiet p tick; eq "null" "$(field a .done_ready_at)" "a goal parked by a check is not announced as ready"
+  ng quiet p accept a; eq park "$(status a)"
+  touch fixed.txt; ok quiet p accept a; eq "done" "$(status a)"
+}
+
+test_continue_gives_a_check_another_try() {
+  ext_wants_file; quiet p add a "A" --steps-file "$(checked '["team/file"]')"
+  quiet p tick; quiet p tick; quiet p tick; eq park "$(status a)"
+  quiet p continue a; quiet p tick
+  eq running "$(status a)" "the reason is sent once more"
+}
+
+test_warning_lets_the_goal_pass_and_is_shown_at_the_gate() {
+  ext_wants_file
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I", "checks": [{"run": "team/file", "on_fail": "warn"}]}, {"name": "look", "type": "gate"}]')"
+  quiet p tick; quiet p tick; quiet p tick
+  eq gate "$(status a)"; eq "please create fixed.txt" "$(field a '.warnings[0].text')"
+  has "$(p list)" "warnings from team/file"
+  quiet p reject a "again"; quiet p tick
+  eq 0 "$(field a '.warnings | length')" "a new attempt starts without warnings"
+}
+
+test_warning_is_recorded_once_while_another_check_waits() {
+  ext_wants_file; echo 'exit 30' | ext later
+  quiet p add a "A" --steps-file "$(checked '[{"run": "team/file", "on_fail": "warn"}, "later"]')"
+  local i; for i in 1 2 3 4; do quiet p tick; done
+  eq running "$(status a)"; eq 1 "$(field a '.warnings | length')"
+}
+
+test_long_message_is_shortened_for_the_person() {
+  echo 'for i in 1 2 3 4 5 6 7 8 9 10; do printf "%0100d\n" "$i"; done; exit 20' | ext long
+  quiet p add a "A" --steps-file "$(checked '["long"]')"; quiet p tick; quiet p tick
+  [ "$(field a '.park_reason | length')" -lt 400 ] || fail "too long for a notification"
+  eq 10 "$(wc -l < "$PEFLEET_HOME/extension-logs/a.long.out" | tr -d ' ')"
+}
+
+test_every_check_has_its_own_try_and_all_run_again_after_a_fix() {
+  ext_wants_file
+  echo 'echo run >> "$PEFLEET_GOAL_STATE/second"; test -e fixed.txt && test -e more.txt || { echo "please create more.txt"; exit 10; }' | ext second
+  quiet p add a "A" --steps-file "$(checked '["team/file", "second"]')"
+  quiet p tick; behave a make:fixed.txt; quiet p tick; ng test -e "$PEFLEET_HOME/goals/a/second"
+  behave a make:more.txt; quiet p tick; has "$(last_request a)" "please create more.txt"
+  quiet p tick; eq "done" "$(status a)"
+}
+
+test_check_can_ask_for_a_person_or_for_time() {
+  echo 'echo "the numbers look odd"; exit 20' | ext person
+  echo 'echo run >> "$PEFLEET_GOAL_STATE/runs"; echo "service is down"; exit 30' | ext later
+  quiet p add a "A" --steps-file "$(checked '["person"]')"; quiet p add b "B" --steps-file "$(checked '["later"]')"
+  quiet p tick; quiet p tick
+  eq park "$(status a)"; has "$(field a .park_reason)" "the numbers look odd"
+  eq running "$(status b)"; eq 1 "$(calls '^agent prompt pf-b')" "nothing is sent to the worker"
+  local i; for i in 2 3 4 5 6 7 8 9 10; do eq running "$(status b)"; quiet p tick; done
+  eq park "$(status b)"; has "$(field b .park_reason)" "service is down"
+  eq 10 "$(wc -l < "$PEFLEET_HOME/goals/b/runs" | tr -d ' ')"
+}
+
+test_broken_check_goes_to_a_person_not_to_the_worker() {
+  echo 'echo "half a message"; no_such_command; exit 1' | ext crash
+  echo 'exit 10' | ext mute
+  echo 'exit 0' | home_file extensions/plain
+  quiet p add a "A" --steps-file "$(checked '["crash"]')"; quiet p add b "B" --steps-file "$(checked '["mute"]')"
+  quiet p tick; quiet p tick
+  eq park "$(status a)"; has "$(field a .park_reason)" "no_such_command"; eq 1 "$(calls '^agent prompt pf-a')"
+  eq park "$(status b)"; has "$(field b .park_reason)" "without saying what"; eq 1 "$(calls '^agent prompt pf-b')"
+  quiet p add c "C" --steps-file "$(checked '["plain"]')"; quiet p tick; quiet p tick
+  eq park "$(status c)" "a file that is not executable does not pass"
+}
+
+test_slow_check_is_stopped_and_tried_again() {
+  export PEFLEET_EXTENSION_TIMEOUT_SECS=1
+  echo 'sleep 60' | ext slow
+  quiet p add a "A" --steps-file "$(checked '["slow"]')"; quiet p tick
+  local t0; t0=$(date +%s); quiet p tick
+  [ $(( $(date +%s) - t0 )) -lt 20 ] || fail "not stopped at the time limit"
+  eq running "$(status a)"; eq 1 "$(field a '.check_state.slow.waits')"
+}
+
+test_check_receives_context_and_settings() {
+  setup_repo
+  cat > "$PEFLEET_HOME/pefleet.conf" <<< 'PEFLEET_EXAMPLE_NAME="from conf"'
+  echo 'echo "$PWD|$PEFLEET_GOAL_ID|$PEFLEET_GOAL_BRANCH|$PEFLEET_GOAL_WORKTREE|$PEFLEET_GOAL_REPO|$PEFLEET_GOAL_BASE|$PEFLEET_STEP|$PEFLEET_STEP_ATTEMPT|$PEFLEET_GOAL_STATE|$PEFLEET_EXAMPLE_NAME|${PEFLEET_SNAPSHOT:-}" > "$PEFLEET_GOAL_STATE/env"
+echo "$PEFLEET_STEP_STARTED_AT" > "$PEFLEET_GOAL_STATE/started"' | ext context
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I", "checks": ["context"]}, {"name": "look", "type": "gate"}]')"
+  quiet p tick; quiet p tick
+  local s="$PEFLEET_HOME/goals/a"
+  eq "$WT/a|a|pefleet/a|$WT/a|$T/repo|$(git rev-parse main)|impl|1|$s|from conf|" "$(cat "$s/env")"
+  [ "$(cat "$s/started")" -gt 1000000000 ] || fail "the start of the step is missing"
+  quiet p reject a "again"; quiet p tick; quiet p tick
+  has "$(cat "$s/env")" "|impl|2|" "the attempt is counted"
+}
+
+test_own_extension_replaces_the_shipped_one() {
+  mkdir -p "$T/dist/extensions"; cp "$PEFLEET" "$T/dist/pefleet.sh"; PEFLEET="$T/dist/pefleet.sh"
+  printf '#!/bin/sh\necho shipped; exit 20\n' > "$T/dist/extensions/same"; chmod +x "$T/dist/extensions/same"
+  quiet p add a "A" --steps-file "$(checked '["same"]')"; quiet p tick; quiet p tick
+  has "$(field a .park_reason)" "shipped"
+  echo 'exit 0' | ext same; ok quiet p accept a
+}
+
+test_checks_are_validated() {
+  echo 'exit 0' | ext fine
+  ok quiet p add z "Z" --steps-file "$(checked '["fine"]')"
+  local bad
+  for bad in '"fine"' '[1]' '["../fine"]' '["missing"]' '[{"on_fail": "warn"}]' '[{"run": "fine", "on_fail": "ignore"}]'; do
+    ng quiet p add a "A" --steps-file "$(checked "$bad")"
+  done
+  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "p"}, {"name": "g", "type": "gate", "checks": ["fine"]}]')"
+  eq 1 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
 }
 
 # --- Gates and rejections -----------------------------------------------------

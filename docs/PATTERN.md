@@ -209,6 +209,24 @@ first would hand a finished goal to a person. The orchestrator therefore checks 
 the artifacts first, and the status after that. The exception is a worker whose status is "working":
 it is still writing, so its output is not searched yet.
 
+### Checks from outside
+
+The conditions above are the same for every project. Most projects have more, such as tests that
+pass or a pull request that exists, and the orchestrator cannot know them. A step can therefore name
+programs that run after the other conditions are met.
+
+Their answer is the exit code. Fixing, deciding, waiting and a broken check are different situations
+with different addressees, so each has its own code. The code for "fix this" is deliberately not 1.
+A script that crashes also ends with 1, and its error message would reach the worker as an
+instruction.
+
+A check sends the worker back once. A worker that did not fix the problem after being told what it is
+rarely does so the second time. The request carries a new token: the declaration that was just checked
+is still on the screen, and with the old token it would count as the next one.
+
+Checks run inside the round. This keeps the order of events simple, at the price that a slow check
+delays all goals, which is why there is a time limit.
+
 ## A separate working directory for each goal
 
 Parallel workers in one checkout read each other's half-edited files and overwrite the same ones.

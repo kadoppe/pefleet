@@ -106,6 +106,7 @@ All of these must hold:
 - The worker wrote the **declaration**, a line in an agreed format. It contains a **token** that changes with every request, so an old declaration does not count.
 - The **artifacts** exist. These are the files you listed with `--artifact` or `done_when.artifacts`.
 - The worktree is on the goal's branch and has no uncommitted changes.
+- The **checks** of the step pass, if it has any. See [Checks](#checks).
 
 If a worker declares completion too early, pefleet tells it once what is missing. The next time, the goal is parked.
 
@@ -195,6 +196,7 @@ Put the steps in a JSON file, for example `steps.json`:
 | `prompt_file` | A file with the request, looked up in `$PEFLEET_HOME/prompts/` and then in `prompts/` next to `pefleet.sh` |
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
+| `checks` | Programs that decide whether the step is complete. See [Checks](#checks) |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
 | `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
 | `any_branch` | `true` lets the step end on a branch other than that of the goal, for example to split the work. Everything still has to be committed |
@@ -217,6 +219,47 @@ A prompt file is read when the step starts, so an edit applies to the next reque
 | `{{state}}` | `$PEFLEET_HOME/goals/<goal ID>`, a directory for files that do not belong in the repository |
 
 Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders.
+
+### Checks
+
+A check is a program of yours that looks at the result of a step after the worker has declared completion. If it finds something wrong, its output goes back to the worker.
+
+```json
+{ "name": "impl", "prompt": "Implement the design.",
+  "checks": ["tests", { "run": "docs/links", "on_fail": "warn" }] }
+```
+
+Each name is an executable file in `$PEFLEET_HOME/extensions/`, or in `extensions/` next to `pefleet.sh`. It runs at the top of the goal's worktree without standard input, and answers with its exit code:
+
+| Exit code | Meaning | What pefleet does |
+|---|---|---|
+| `0` | Fine | Goes on |
+| `10` | The worker has something to fix | Sends the output to the worker, once. If the check fails again, parks the goal, or goes on with a warning if `on_fail` is `warn` |
+| `20` | A person has to decide | Parks the goal with the output as the reason |
+| `30` | Cannot tell yet | Asks again in the next round. Parks the goal after 10 rounds |
+| Other | The check itself is broken | Parks the goal. The worker gets nothing |
+
+```bash
+#!/usr/bin/env bash
+# .pefleet/extensions/tests
+out=$(make test 2>&1) && exit 0
+echo "The tests fail:"; tail -30 <<<"$out"; exit 10
+```
+
+A check that runs longer than `PEFLEET_EXTENSION_TIMEOUT_SECS` is stopped and counts as `30`. All rounds wait while a check runs, so keep checks short. `accept` runs them too, and `done` does not. The full output of the last run is in `$PEFLEET_HOME/extension-logs/`.
+
+Checks get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
+
+| Variable | Meaning |
+|---|---|
+| `PEFLEET_GOAL_ID`, `PEFLEET_GOAL_BRANCH` | The goal and its branch |
+| `PEFLEET_GOAL_WORKTREE`, `PEFLEET_GOAL_WORKDIR`, `PEFLEET_GOAL_REPO` | The worktree, the directory the worker started in, and the main checkout |
+| `PEFLEET_GOAL_BASE` | The commit the branch started from |
+| `PEFLEET_GOAL_STATE` | A directory for files of this goal outside the repository |
+| `PEFLEET_GOAL_TRANSCRIPT` | The transcript of the worker, if there is one |
+| `PEFLEET_STEP`, `PEFLEET_STEP_ATTEMPT`, `PEFLEET_STEP_STARTED_AT` | The step, how often it has been started, and when (epoch seconds) |
+
+**The output of a check is an instruction to an agent.** Do not print text that strangers can write, such as comments on a public pull request.
 
 ### Approving and rejecting
 
@@ -507,6 +550,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached |
+| `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `feedback`, `approvals` | Rejections and approvals, with who decided |
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
@@ -529,6 +573,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_TIMEOUT_MIN` | `60` | Default timeout in minutes |
 | `PEFLEET_WAIT_HUMAN` | `1` | Keep the daemon running while goals wait for a person |
 | `PEFLEET_PARK_HOLDS` | `1` | Parked goals keep their resources |
+| `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check in seconds. `0` means no limit |
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr` or `rex` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](#terminals-and-agents) |
@@ -572,7 +617,7 @@ For settings that are on or off, `1` means on and `0` means off.
 - Nobody is reminded about a goal that has waited for a person for a long time, and there is no limit to that wait.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
-- All rounds stop while a setup command runs.
+- All rounds stop while a setup command or a check runs.
 - A command that never ends looks the same as a slow one.
 
 The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
