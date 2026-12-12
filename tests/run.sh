@@ -1226,14 +1226,14 @@ test_rules_are_added_to_every_step_and_to_the_named_one() {
 }
 
 test_missing_prompt_file_is_refused_at_add_and_parks_later() {
-  local s; s=$(steps_file '[{"name": "impl", "prompt_file": "impl.md"}]')
+  local s; s=$(steps_file '[{"name": "impl", "prompt_file": "own.md"}]')
   ng quiet p add a "A" --steps-file "$s"
   eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
-  echo text | home_file prompts/impl.md
+  echo text | home_file prompts/own.md
   quiet p add a "A" --steps-file "$s"; ok quiet p check
-  rm "$PEFLEET_HOME/prompts/impl.md"; ng quiet p check
+  rm "$PEFLEET_HOME/prompts/own.md"; ng quiet p check
   quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "impl.md"; eq 0 "$(calls '^agent prompt')"
+  eq park "$(status a)"; has "$(field a .park_reason)" "own.md"; eq 0 "$(calls '^agent prompt')"
 }
 
 test_prompt_file_is_validated() {
@@ -2755,7 +2755,7 @@ test_home_with_an_ampersand() {
   quiet p tick; eq "done" "$(status a)"
 }
 
-# --- Shipped extensions ---
+# --- Shipped extensions and pipelines ---
 # Run a shipped extension for the goal a. Sets OUT and RC
 run_ext() {
   OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$PEFLEET_HOME/goals/a" \
@@ -2834,6 +2834,14 @@ test_review_ran_check() {
   STARTED=0; export PEFLEET_REVIEW_AGENT=reviewer; run_ext review/ran; answers 0
   export PEFLEET_REVIEW_AGENT=other; run_ext review/ran; answers 10 "No other agent"
   TRANSCRIPT=""; run_ext review/ran; answers 20
+}
+
+test_shipped_pipelines_are_valid() {
+  setup_repo; local f name n=0
+  for f in "$ROOT"/pipelines/*.json; do
+    name=$(basename "$f" .json); n=$((n + 1)); ok quiet p add "g$n" "G" --pipeline "$name"
+  done
+  ok quiet p check
 }
 
 # --- Completion after parking -------------------------------------------------

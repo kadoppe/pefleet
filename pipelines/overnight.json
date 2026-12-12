@@ -1,0 +1,10 @@
+[
+  { "name": "requirements", "prompt_file": "requirements.md", "done_when": { "artifacts": ["{{state}}/design.md"] } },
+  { "name": "design", "prompt_file": "design.md" },
+  { "name": "impl", "prompt_file": "impl.md", "timeout_min": 180, "checks": ["review/ran"] },
+  { "name": "split", "prompt_file": "split.md", "any_branch": true, "checks": ["split/check"] },
+  { "name": "pr", "prompt_file": "pr.md", "any_branch": true, "push": true, "checks": ["github/pr"] },
+  { "name": "verify", "prompt_file": "verify.md", "any_branch": true, "push": true, "timeout_min": 180,
+    "checks": ["split/check", "github/pr", { "run": "github/screenshots", "on_fail": "warn" }] },
+  { "name": "await-review", "type": "gate", "note": "review the design and the pull requests" }
+]

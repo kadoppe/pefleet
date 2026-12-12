@@ -262,6 +262,30 @@ Checks get these variables, and every `PEFLEET_*` setting, including your own fr
 
 **The output of a check is an instruction to an agent.** Do not print text that strangers can write, such as comments on a public pull request.
 
+### Shipped pipelines and checks
+
+| Pipeline | Steps |
+|---|---|
+| `overnight` | `requirements`, `design`, `impl`, `split`, `pr`, `verify`, and the gate `await-review` |
+| `quick` | `impl`, `pr` |
+
+```bash
+./pefleet.sh add search "Build the search API" --pipeline overnight
+```
+
+Both end in draft pull requests on GitHub. They need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. The design goes to `{{state}}/design.md`, outside the repository, so the agent also needs permission to write there.
+
+Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough.
+
+| Check | Sends the worker back when | Settings |
+|---|---|---|
+| `review/ran` | no other agent has reviewed the work since the step started | `PEFLEET_REVIEW_AGENT`: the type of agent that has to run. Any by default |
+| `split/check` | `segments.json` is malformed, or the last branch does not have the same files as the branch of the goal | |
+| `github/pr` | a branch has no pull request, or the pull request is at another commit | `PEFLEET_GITHUB_CLOSE_STALE=1`: close drafts of this goal that a new split left behind |
+| `github/screenshots` | the goal changes certain files, and no pull request has an uploaded picture | `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`: regular expressions. Without the first, the check always passes |
+
+`github/pr` and `github/screenshots` ask again later when GitHub cannot be reached.
+
 ### Approving and rejecting
 
 ```bash
@@ -632,6 +656,8 @@ The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
 
 ```text
 pefleet.sh                   the whole program
+extensions/                  checks that come with pefleet
+pipelines/, prompts/         pipelines and their requests
 docs/PATTERN.md              the design and its reasons
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
