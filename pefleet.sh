@@ -246,6 +246,7 @@ def problems:
           else ( ($s | map(.name) | group_by(.) | map(select(length > 1) | "\($g): duplicate step name: \(.[0])"))[],
                  ($s[] | select((.name // "") | test("^[a-z][a-z0-9-]{0,23}$") | not) | "\($g): malformed step name: \(.name)"),
                  ($s[] | select((.type // "agent") | IN("agent", "gate") | not) | "\($g): step \(.name) has an invalid type: \(.type)"),
+                 ($s[] | select([.push, .any_branch] | any(.[]; . != null and (type != "boolean"))) | "\($g): step \(.name): push and any_branch must be true or false"),
                  ($s[0] | select((.type // "agent") != "agent") | "\($g): the first step must be a work step"),
                  ($s[] | select((.type // "agent") == "agent" and (.prompt // "") == "") | "\($g): step \(.name) has no prompt") )
           end),
@@ -433,7 +434,7 @@ new_token() { printf '%04x%04x' "$RANDOM" "$RANDOM"; }
 # echoes the prompt, and the echo would be mistaken for a declaration. The token changes with every
 # attempt, so a declaration from an earlier attempt does not count.
 build_prompt() {
-  local id="$1" token="$2" body="$3" arts branch
+  local id="$1" token="$2" body="$3" arts branch wt rule cur
   arts=$(get_field "$id" '(cur_step.done_when.artifacts // []) | map("  - " + .) | join("\n")')
   branch=$(get_field "$id" '.branch // empty')
   printf '%s\n\n' "$body"
@@ -443,8 +444,23 @@ build_prompt() {
   if [ "$(get_field "$id" has_steps)" = true ]; then
     printf '%s\n' "- Do only what this step asks for. Do not go on to the work of later steps."
   fi
-  if [ -n "$branch" ]; then
-    printf '%s\n' "- The working directory is a git worktree used only for this goal (branch ${branch}). Commit your changes to this branch. Do not switch branches, push, or remove the worktree."
+  wt=$(get_field "$id" '.worktree // empty')
+  if [ -n "$wt" ]; then
+    rule="- The working directory is a git worktree used only for this goal (branch ${branch})."
+    if [ "$(get_field "$id" 'cur_step.any_branch == true')" = true ]; then
+      rule="$rule Commit your changes. In this step you may create and switch to other branches."
+    else
+      rule="$rule Commit your changes to this branch. Do not switch branches."
+      # An earlier step with any_branch may have left the worktree elsewhere.
+      cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
+      [ "$cur" = "$branch" ] || rule="$rule The worktree is on ${cur:-a detached HEAD} now, so switch back to ${branch} first."
+    fi
+    if [ "$(get_field "$id" 'cur_step.push == true')" = true ]; then
+      rule="$rule You may push, but push only what this step asks for."
+    else
+      rule="$rule Do not push."
+    fi
+    printf '%s\n' "$rule Do not remove the worktree."
     [ "$PEFLEET_REQUIRE_COMMIT" = 1 ] && printf '%s\n' "- The work does not count as finished while there are uncommitted changes."
   fi
   if [ -n "$arts" ]; then
@@ -618,7 +634,8 @@ prepare_worktree() {
 
   if git -C "$top" worktree list --porcelain | grep -F -x "worktree $wt" >/dev/null; then
     cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
-    [ "$cur" = "$branch" ] || { park "$id" "the existing worktree is on another branch: ${wt} (${cur:-detached})"; return 1; }
+    [ "$cur" = "$branch" ] || { [ -n "$cur" ] && [ "$(get_field "$id" 'cur_step.any_branch == true')" = true ]; } \
+      || { park "$id" "the existing worktree is on another branch: ${wt} (${cur:-detached})"; return 1; }
     log "INFO $id: reusing the existing worktree $wt"
     fresh=0
   elif [ -e "$wt" ]; then
@@ -913,7 +930,10 @@ unmet_conditions() {
   # Later goals start from this branch. They cannot see uncommitted changes.
   branch=$(get_field "$id" .branch)
   cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
-  [ "$cur" = "$branch" ] || printf 'the worktree is not on the branch of the goal (%s) but on %s\n' "$branch" "${cur:-detached}"
+  if [ -z "$cur" ]; then printf 'the worktree is not on any branch (detached HEAD)\n'
+  elif [ "$cur" != "$branch" ] && [ "$(get_field "$id" 'cur_step.any_branch == true')" != true ]; then
+    printf 'the worktree is not on the branch of the goal (%s) but on %s\n' "$branch" "$cur"
+  fi
   n=$(git -C "$wt" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
   [ "$n" -eq 0 ] || printf 'uncommitted changes: %s\n' "$n"
 }

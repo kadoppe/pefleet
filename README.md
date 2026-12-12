@@ -9,7 +9,7 @@ Use it when you have more work than you want to hand out one prompt at a time, a
 - **Trouble comes to you.** When a goal times out, stalls or needs an answer, pefleet parks it and sends a notification.
 - **The control is plain code.** pefleet is one bash script. It never calls an LLM itself; locks, timeouts and completion checks are deterministic.
 
-The results stay on local branches. pefleet does not push, open pull requests or merge into your own branches.
+pefleet itself never pushes, opens pull requests or merges into your own branches. It tells the agents not to push either, except in steps that you mark with `push`.
 
 [docs/PATTERN.md](docs/PATTERN.md) explains the design and the reasons behind it.
 
@@ -195,8 +195,12 @@ Put the steps in a JSON file, for example `steps.json`:
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
+| `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
+| `any_branch` | `true` lets the step end on a branch other than that of the goal, for example to split the work. Everything still has to be committed |
 | `hold` | For a gate: `true` keeps resources while it waits |
 | `note` | For a gate: a short note shown to the person |
+
+`push` changes what the request says. It does not enforce anything: an agent that has the credentials can push in any step.
 
 In a goal with steps, only the artifacts listed on the steps count. `--artifact` applies to goals without steps.
 

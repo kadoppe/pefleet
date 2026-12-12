@@ -1043,6 +1043,61 @@ test_each_step_requires_commit_in_worktree() {
   eq 1 "$(git worktree list | grep -c "$WT/a")" "all steps use the same worktree"
 }
 
+# The last request a stub worker received
+last_request() { tac_ "$STUB/out/pf-$1" | sed '/^❯ /q' | tac_ /dev/stdin; }
+tac_() { awk '{ l[NR] = $0 } END { for (i = NR; i > 0; i--) print l[i] }' "$1"; }
+
+test_only_a_step_with_push_may_push() {
+  setup_repo
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "pr", "prompt": "P", "push": true}]')"
+  behave a commit:one.txt; quiet p tick
+  has "$(last_request a)" "Do not push."
+  behave a working; quiet p tick
+  has "$(last_request a)" "push only what this step asks for"
+  case "$(last_request a)" in *"Do not push."*) fail "the step may push" ;; esac
+}
+
+test_a_step_can_end_on_another_branch_if_allowed() {
+  setup_repo
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "split", "prompt": "S", "any_branch": true}, {"name": "fix", "prompt": "F"}]')"
+  behave a branch:part-1; quiet p tick
+  has "$(last_request a)" "may create and switch to other branches"
+  behave a "done"; quiet p tick
+  eq "2/2 fix" "$(field_def a step_label)"
+  has "$(last_request a)" "Do not switch branches."
+  has "$(last_request a)" "on part-1 now, so switch back to pefleet/a first"
+  quiet p tick
+  has "$(last_request a)" "not on the branch of the goal" "the next step is back to the rule"
+}
+
+test_a_detached_head_is_never_complete() {
+  setup_repo
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "split", "prompt": "S", "any_branch": true}]')"
+  behave a "done"; quiet p tick
+  git -C "$WT/a" checkout -q --detach; quiet p tick
+  eq running "$(status a)"; has "$(last_request a)" "detached"
+}
+
+test_lost_worker_resumes_on_another_branch_if_allowed() {
+  setup_repo
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "split", "prompt": "S", "any_branch": true}, {"name": "fix", "prompt": "F"}]')"
+  behave a human; quiet p tick; git -C "$WT/a" switch -q -c part-1; quiet p tick
+  eq park "$(status a)"; rm "$STUB/agents/pf-a"
+  behave a working; quiet p continue a; quiet p tick
+  eq running "$(status a)" "the worktree is reused as it is"
+}
+
+test_branch_name_without_a_worktree_is_not_mentioned() {
+  quiet p add a "A" --branch me/feature; quiet p tick
+  case "$(last_request a)" in *"git worktree"*|*me/feature*) fail "there is no worktree" ;; esac
+  quiet p tick; eq "done" "$(status a)"
+}
+
+test_step_permissions_must_be_booleans() {
+  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "p", "push": "yes"}]')"
+  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "p", "any_branch": 1}]')"
+}
+
 test_continue_resumes_the_parked_step() {
   quiet p add a "A" --steps-file "$(steps_file '[
     {"name": "design", "prompt": "design"}, {"name": "impl", "prompt": "implement"}]')"

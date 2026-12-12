@@ -314,6 +314,10 @@ then the goal is parked, just as with a missing artifact.
 The prompt tells the worker that its directory is a worktree used only for this goal, that changes
 have to be committed to its branch, and that it must not switch branches or push.
 
+Some steps need more. One that opens a pull request has to push, and one that splits the work ends on
+another branch. Both are permissions of a single step, so that the rule stays in force everywhere
+else. If the next step does not have the permission, its request says to switch back first. A detached HEAD is never accepted, because commits made there are easily lost.
+
 ### Reuse and records
 
 The location of the worktree and the name of the branch follow from the goal ID. If the worktree

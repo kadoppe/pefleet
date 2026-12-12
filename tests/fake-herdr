@@ -13,6 +13,7 @@
 #   done          declare completion and go idle
 #   make:<path>   create a file in the working directory, then done
 #   commit:<path> create a file and commit it, then done
+#   branch:<name> create a branch and switch to it, then done
 #   human         ask for a human decision and go idle
 #   human-done    ask for a human decision, then declare completion
 #   silent        go idle without declaring anything
@@ -71,9 +72,10 @@ case "${1:-} ${2:-}" in
       make:*) mkdir -p "$(dirname "$cwd/${b#make:}")"; echo made > "$cwd/${b#make:}" ;;
       commit:*) f="${b#commit:}"; mkdir -p "$(dirname "$cwd/$f")"; echo "made by $name" > "$cwd/$f"
         git -C "$cwd" add -A >/dev/null && git -C "$cwd" commit -q -m "stub: $f" ;;
+      branch:*) git -C "$cwd" switch -q -c "${b#branch:}" ;;
     esac
     case "$b" in
-      done|make:*|commit:*) echo "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
+      done|make:*|commit:*|branch:*) echo "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
       human) echo "⏺ PEFLEET_NEED_HUMAN: $token please choose an approach" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
       human-done) printf '%s\n' "⏺ PEFLEET_NEED_HUMAN: $token not sure" "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
       silent) bump "$name" idle 2 ;;
