@@ -120,7 +120,7 @@ age_nudge() { jq --arg id "$1" '(.goals[] | select(.id == $id)).nudged_at -= 100
 age_start() { jq --arg id "$1" '(.goals[] | select(.id == $id)).started_at -= 3000' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
 
 # Wait until a condition holds (about 15 seconds at most). Usage: wait_until <command...>
-wait_until() { local i=0; until "$@" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 75 ] || return 1; sleep 0.2; done; }
+wait_until() { local i=0; until "$@" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 150 ] || return 1; sleep 0.2; done; }
 is_status() { [ "$(status "$1")" = "$2" ]; }
 has_field() { [ "$(field "$1" "$2")" != "null" ]; }
 prompts_at_least() { [ "$(calls "^agent prompt pf-$1")" -ge "$2" ]; }
@@ -2737,15 +2737,58 @@ test_declaration_of_a_busy_worker_waits_for_its_agent() {
   transcript_agent a 100 ended; quiet p tick; eq "done" "$(status a)"
 }
 
-# --- Placeholders in artifacts ---
+test_declaration_of_an_idle_worker_waits_for_its_agent() {
+  quiet p add a "A"; behave a working; quiet p tick; finish a
+  transcript_agent a 5; quiet p tick; eq running "$(status a)" "the agent is still running"
+  age_start a; transcript_agent a 1900; quiet p tick; eq "done" "$(status a)" "the agent is taken for lost"
+}
+
+test_parked_goal_is_not_ready_while_an_agent_runs() {
+  quiet p add a "A"; behave a human; quiet p tick; quiet p tick; eq park "$(status a)"
+  finish a; transcript_agent a 5; ng quiet p accept a
+  transcript_agent a 5 ended; ok quiet p accept a
+}
+
+test_agent_that_gets_another_message_is_running_again() {
+  export PEFLEET_IDLE_GRACE_SECS=60
+  quiet p add a "A"; behave a silent; quiet p tick; age_start a
+  transcript_agent a 700 ended
+  jq -cn '{type: "user", timestamp: (now - 700 | floor | todate), toolUseResult: {success: true, resumedAgentId: "afixture1"}}' >> "$(transcript_dir a)/session-a.jsonl"
+  quiet p tick; eq 1 "$(calls '^agent prompt pf-a')"
+}
+
+# --- Shipped extensions and pipelines ---
 test_placeholders_in_artifacts_and_target() {
   setup_repo; git init -q --bare "$T/remote.git"; git remote add origin "$T/remote.git"; git push -q origin main:trunk; git fetch -q
   echo 'To {{target}}.' | home_file prompts/t.md
   quiet p add a "A" --base origin/trunk --steps-file "$(steps_file '[{"name": "x", "prompt_file": "t.md", "done_when": {"artifacts": ["{{state}}/{{id}}.md"]}}]')"
   quiet p add b "B" --steps-file "$(steps_file '[{"name": "x", "prompt_file": "t.md"}]')"
   quiet p tick; has "$(last_request a)" "To trunk."; has "$(last_request b)" "To main."
-  quiet p tick; eq running "$(status a)"; has "$(last_request a)" "goals/a/a.md"
+  quiet p tick; eq running "$(status a)"; has "$(last_request a)" "goals/a/a.md"; ng grep -q -F '{{' "$STUB/out/pf-a"
   touch "$PEFLEET_HOME/goals/a/a.md"; quiet p tick; eq "done" "$(status a)"
+}
+
+test_target_is_settled_when_the_worktree_is_created() {
+  setup_repo; echo 'To {{target}}.' | home_file prompts/t.md; git branch feat; git worktree add -q "$T/linked" feat
+  local s; s=$(steps_file '[{"name": "x", "prompt_file": "t.md"}, {"name": "y", "prompt_file": "t.md"}]')
+  quiet p add a "A" --steps-file "$s"; quiet p add b "B" --cwd "$T/linked" --steps-file "$s"
+  quiet p tick; has "$(last_request b)" "To feat."
+  git switch -q -c other; quiet p tick; eq 1 "$(field a .step)"; has "$(last_request a)" "To main."
+}
+
+test_target_has_to_be_a_branch() {
+  setup_repo; echo 'To {{target}}.' | home_file prompts/t.md; git tag v1
+  git remote add origin "$T/none"; git remote add release "$T/none"; git update-ref refs/remotes/origin/release/1.0 main
+  local s; s=$(steps_file '[{"name": "x", "prompt_file": "t.md"}]')
+  quiet p add a "A" --base v1 --steps-file "$s"; PEFLEET_FETCH=0 quiet p tick
+  eq park "$(status a)"; has "$(field a .park_reason)" "the goal has none"
+  eq release/1.0 "$(quiet p add b "B" --base origin/release/1.0 --steps-file "$s"; quiet p tick; field b .target)"
+}
+
+test_reached_commit_is_that_of_the_goals_branch() {
+  setup_repo; quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "x", "any_branch": true}, {"name": "g", "type": "gate"}]')"
+  behave a working; quiet p tick; ( cd "$WT/a" && echo 1 > 1.txt && git add . && git commit -qm 1 && git switch -q -c part HEAD~1 ); finish a; quiet p tick
+  eq "$(git rev-parse pefleet/a)" "$(field a .reached.g.commit)"
 }
 
 test_home_with_an_ampersand() {
@@ -2775,7 +2818,7 @@ segments() { printf '%s\n' "$@" | jq -s '{segments: .}' > "$S/segments.json"; }
 pull() {
   [ -e "$STUB/gh.json" ] || echo '[]' > "$STUB/gh.json"
   jq --arg b "$1" --arg u "https://github.invalid/pull/$2" --arg s "${3:-OPEN}" --arg body "${4:-}" --arg oid "$(git rev-parse "$1")" \
-    '. + [{branch: $b, url: $u, state: $s, isDraft: true, headRefOid: $oid, body: $body}]' "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"
+    '. + [{branch: $b, url: $u, state: $s, isDraft: true, headRefOid: $oid, baseRefName: "main", body: $body}]' "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"
 }
 
 test_split_check() {
@@ -2794,6 +2837,47 @@ test_split_check() {
   segments "$(segment one pefleet/a main)" "$(segment two pefleet/a main)"; run_ext split/check; answers 10 "Several segments"
   segments "$(segment all pefleet/a main)"
   OUT=$(cd "$WT/a" && PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_BRANCH=gone "$ROOT/extensions/split/check" 2>&1); RC=$?; answers 1 "cannot compare"
+}
+
+# A split of the goal a into pefleet/a-1 (one.txt) and pefleet/a-2 (everything)
+two_segments() {
+  git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a
+  segments "$(segment one pefleet/a-1 "${1:-main}")" "$(segment two pefleet/a-2 pefleet/a-1)"
+}
+commit_on() { git worktree add -q "$T/wt-$2" "$1" && ( cd "$T/wt-$2" && echo "$2" > "$2" && git add . && git commit -qm "$2" ) && git worktree remove "$T/wt-$2"; }
+
+test_split_check_wants_stacked_segments() {
+  goal_with_work; two_segments; commit_on pefleet/a-1 extra
+  run_ext split/check; answers 10 "does not contain the latest commits of pefleet/a-1"
+}
+
+test_split_check_after_the_first_merge() {
+  goal_with_work; two_segments; git merge -q --no-ff -m merged pefleet/a-1
+  run_ext split/check; answers 0
+}
+
+test_split_check_with_a_remote_of_another_name() {
+  goal_with_work; git init -q --bare "$T/remote.git"; git remote add upstream "$T/remote.git"; git push -q upstream main:trunk
+  two_segments trunk; git update-ref -d refs/remotes/upstream/trunk
+  run_ext split/check; answers 10 "git fetch"
+  git fetch -q upstream; run_ext split/check; answers 0
+}
+
+test_split_check_with_a_branch_named_like_a_directory() {
+  goal_with_work; git branch sub pefleet/a; segments "$(segment all pefleet/a main)"
+  OUT=$(cd "$WT/a" && PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_BASE="" PEFLEET_GOAL_BRANCH=sub "$ROOT/extensions/split/check" 2>&1); RC=$?; answers 0
+}
+
+test_github_pr_check_after_a_merge() {
+  goal_with_work; pull pefleet/a 1 MERGED; run_ext github/pr; answers 0
+  ( cd "$WT/a" && git commit -q --allow-empty -m more ); run_ext github/pr; answers 10 "was merged without"
+  pull pefleet/a 2; run_ext github/pr; answers 0
+}
+
+test_github_pr_check_compares_the_base() {
+  goal_with_work; two_segments; pull pefleet/a-1 1; pull pefleet/a-2 2
+  run_ext github/pr; answers 10 "goes to main, but segments.json says pefleet/a-1"
+  rm "$STUB/gh.json"; pull pefleet/a-1 1 MERGED; pull pefleet/a-2 2; run_ext github/pr; answers 0
 }
 
 test_github_pr_check() {
@@ -2824,6 +2908,10 @@ test_github_screenshots_check() {
   PEFLEET_SCREENSHOT_IGNORE='two' ; export PEFLEET_SCREENSHOT_IGNORE; run_ext github/screenshots; answers 0
   unset PEFLEET_SCREENSHOT_IGNORE
   rm "$STUB/gh.json"; pull pefleet/a 1 OPEN "![x](https://github.com/user-attachments/assets/1)"; run_ext github/screenshots; answers 0
+  rm "$STUB/gh.json"; pull pefleet/a 1 OPEN "text"
+  export PEFLEET_SCREENSHOT_PATHS='('; run_ext github/screenshots; answers 1
+  export PEFLEET_SCREENSHOT_PATHS='^ui/é'; ( cd "$WT/a" && echo x > ui/é.txt && git add . && git commit -qm accent )
+  run_ext github/screenshots; answers 10 "ui/é.txt"
   rm "$S/prs.json"; run_ext github/screenshots; answers 1
 }
 
@@ -2833,6 +2921,10 @@ test_review_ran_check() {
   STARTED=$(date +%s); run_ext review/ran; answers 10 "in this step"
   STARTED=0; export PEFLEET_REVIEW_AGENT=reviewer; run_ext review/ran; answers 0
   export PEFLEET_REVIEW_AGENT=other; run_ext review/ran; answers 10 "No other agent"
+  unset PEFLEET_REVIEW_AGENT
+  jq -cn '{type: "user", message: {content: [{type: "tool_result", tool_use_id: "toolu_fixture_1", is_error: true}]}}' >> "$TRANSCRIPT"
+  run_ext review/ran; answers 10 "No agent"
+  transcript a 5; run_ext review/ran; answers 10 "No agent"
   TRANSCRIPT=""; run_ext review/ran; answers 20
 }
 

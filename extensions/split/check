@@ -16,25 +16,33 @@ twice=$(jq -r '[.segments[].branch] | group_by(.)[] | select(length > 1) | .[0]'
 [ -z "$twice" ] || fix "Several segments use the branch $twice."
 
 # A segment builds on an earlier one or on a branch that is not part of the split.
-resolve() { git rev-parse -q --verify "refs/heads/$1^{commit}" || git rev-parse -q --verify "refs/remotes/origin/$1^{commit}"; }
+# If it exists both here and on a remote, the one on the remote is newer.
+resolve() {
+  local remote
+  for remote in $(git remote); do git rev-parse -q --verify "refs/remotes/$remote/$1^{commit}" && return; done
+  git rev-parse -q --verify "refs/heads/$1^{commit}"
+}
 earlier=" "; last=""
 while IFS=$'\t' read -r name branch base; do
   git rev-parse -q --verify "refs/heads/$branch" >/dev/null || fix "Segment $name: there is no branch $branch."
   case "$earlier" in
-    *" $base "*) from="refs/heads/$base" ;;
+    *" $base "*) from="refs/heads/$base"
+       git merge-base --is-ancestor "$from" "refs/heads/$branch" \
+         || fix "Segment $name: $branch does not contain the latest commits of $base. Merge $base into it." ;;
     *) [ -z "$(jq -r --arg b "$base" '.segments[] | select(.branch == $b) | .name' "$file")" ] \
          || fix "Segment $name builds on $base, which comes later. List the segments in the order in which they can be merged."
-       # The remote branch is the newer one if both exist.
-       from=$(git rev-parse -q --verify "refs/remotes/origin/$base" || resolve "$base") \
-         || fix "Segment $name: the base $base is neither an earlier segment nor an existing branch." ;;
+       from=$(resolve "$base") \
+         || fix "Segment $name: the base $base is neither an earlier segment nor an existing branch. If it exists on the remote, run git fetch."
+       git merge-base "$from" "refs/heads/$branch" >/dev/null || fix "Segment $name: $branch and $base have no common history."
+       # Once a segment is merged, it no longer differs from its base.
+       from="${PEFLEET_GOAL_BASE:-$from}" ;;
   esac
-  git merge-base "$from" "$branch" >/dev/null || fix "Segment $name: $branch and $base have no common history."
-  ! git diff --quiet "$from...$branch" || fix "Segment $name is empty: $base and $branch do not differ."
+  ! git diff --quiet "$from...refs/heads/$branch" -- || fix "Segment $name is empty: $base and $branch do not differ."
   earlier="$earlier$branch "; last="$branch"
 done <<<"$(jq -r '.segments[] | [.name, .branch, .base] | @tsv' "$file")"
 
-git diff --quiet "$PEFLEET_GOAL_BRANCH" "$last"
+git diff --quiet "refs/heads/$PEFLEET_GOAL_BRANCH" "refs/heads/$last" --
 case $? in 0) exit 0 ;; 1) ;; *) echo "cannot compare $PEFLEET_GOAL_BRANCH and $last" >&2; exit 1 ;; esac
-changed=$(git diff --stat "$PEFLEET_GOAL_BRANCH" "$last" | head -30)
+changed=$(git diff --stat "refs/heads/$PEFLEET_GOAL_BRANCH" "refs/heads/$last" -- | head -30)
 fix "The last segment ($last) has to contain the same files as $PEFLEET_GOAL_BRANCH. They differ:
 $changed"

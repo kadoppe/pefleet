@@ -8,12 +8,12 @@ set -uo pipefail
 segments="$PEFLEET_GOAL_STATE/segments.json"; prs="$PEFLEET_GOAL_STATE/prs.json"
 later() { echo "cannot ask GitHub: $(tail -1 <<<"$1")"; exit 30; }
 
-if [ -s "$segments" ]; then branches=$(jq -r '.segments[].branch' "$segments") || exit 1
+if [ -s "$segments" ]; then branches=$(jq -r '.segments[] | [.branch, .base] | @tsv' "$segments") || exit 1
 else branches="$PEFLEET_GOAL_BRANCH"; fi
 
 found="[]"; problems=""
-while IFS= read -r branch; do
-  out=$("$PEFLEET_GH" pr list --head "$branch" --state all --json url,state,isDraft,headRefOid 2>&1) || later "$out"
+while IFS=$'\t' read -r branch base; do
+  out=$("$PEFLEET_GH" pr list --head "$branch" --state all --json url,state,isDraft,headRefOid,baseRefName 2>&1) || later "$out"
   # A closed pull request does not count. An open one is more interesting than a merged one.
   pr=$(jq -c --arg b "$branch" '[.[] | select(.state != "CLOSED")] | sort_by(.state == "MERGED") | .[0] // empty | {branch: $b} + .' <<<"$out") || later "$out"
   if [ -z "$pr" ]; then
@@ -22,9 +22,19 @@ while IFS= read -r branch; do
     continue
   fi
   found=$(jq -c --argjson p "$pr" '. + [$p]' <<<"$found")
-  if [ "$(jq -r .state <<<"$pr")" = OPEN ] && [ "$(jq -r .headRefOid <<<"$pr")" != "$(git rev-parse -q --verify "refs/heads/$branch")" ]; then
+  url=$(jq -r .url <<<"$pr"); state=$(jq -r .state <<<"$pr"); to=$(jq -r .baseRefName <<<"$pr")
+  if [ "$(jq -r .headRefOid <<<"$pr")" != "$(git rev-parse -q --verify "refs/heads/$branch")" ]; then
+    if [ "$state" = OPEN ]; then problems="$problems
+- The branch $branch here and its pull request $url are at different commits. Push your commits, without force."
+    else problems="$problems
+- The pull request $url was merged without the latest commits of $branch. Push them and open another pull request."
+    fi
+  fi
+  # GitHub changes the base of a pull request when the one below it is merged.
+  if [ "$state" = OPEN ] && [ -n "$base" ] && [ "$to" != "$base" ] \
+    && ! jq -e --arg b "$base" 'any(.[]; .branch == $b and .state == "MERGED")' <<<"$found" >/dev/null; then
     problems="$problems
-- The branch $branch here and its pull request $(jq -r .url <<<"$pr") are at different commits. Push your commits, without force."
+- The pull request $url goes to $to, but segments.json says $base. Change one of them."
   fi
 done <<<"$branches"
 if [ -n "$problems" ]; then printf 'The pull requests are not complete:%s\n' "$problems"; exit 10; fi

@@ -647,7 +647,8 @@ reply. If it has declared completion and the transcript is silent, without an op
 background command, the declaration counts.
 
 Agents started in the background are recorded in the same way, but they run inside the process of
-the worker. The second source does not exist for them, so the record alone decides. In 238 such
+the worker. The second source does not exist for them, so the record alone decides. While such an
+agent runs, a declaration does not count, even if the terminal shows the worker as idle. In 238 such
 agents in real transcripts, every one had an end record. 13 of them were silent for more than two
 minutes while they ran.
 

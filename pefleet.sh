@@ -493,13 +493,21 @@ rex_notify() {
 # --- Building and sending prompts ---------------------------------------------
 new_token() { printf '%04x%04x' "$RANDOM" "$RANDOM"; }
 
+# Print the files that the current step has to leave, one per line.
+artifacts_of() {
+  local a
+  get_field "$1" '(cur_step.done_when.artifacts // [])[]' | while IFS= read -r a; do
+    a="${a//"{{state}}"/$(goal_state "$1")}"; printf '%s\n' "${a//"{{id}}"/$1}"
+  done
+}
+
 # Add the completion protocol to the prompt of a goal.
 # The prompt never contains the finished declaration (mark, id and token in a row). The terminal
 # echoes the prompt, and the echo would be mistaken for a declaration. The token changes with every
 # attempt, so a declaration from an earlier attempt does not count.
 build_prompt() {
   local id="$1" token="$2" body="$3" arts branch wt rule cur
-  arts=$(get_field "$id" '(cur_step.done_when.artifacts // []) | map("  - " + .) | join("\n")')
+  arts=$(artifacts_of "$id" | sed 's/^/  - /')
   branch=$(get_field "$id" '.branch // empty')
   printf '%s\n\n' "$body"
   printf '%s\n' "--- Ground rules (from the orchestrator) ---"
@@ -528,7 +536,7 @@ build_prompt() {
     [ "$PEFLEET_REQUIRE_COMMIT" = 1 ] && printf '%s\n' "- The work does not count as finished while there are uncommitted changes."
   fi
   if [ -n "$arts" ]; then
-    printf '%s\n%s\n' "- These files must exist in the working directory. The declaration alone does not count:" "$arts"
+    printf '%s\n%s\n' "- These files must exist. The declaration alone does not count. A relative path starts at the working directory:" "$arts"
   fi
 }
 
@@ -739,6 +747,7 @@ prepare_worktree() {
       '(.goals[] | select(.id == $id)) |= (.base_commit = $sha | .base_ref = $ref)'
     log "INFO $id: created the worktree ${wt} (branch ${branch}, from ${labels})"
   fi
+  set_field "$id" target "$(jq -n --arg t "$(target_of "$id")" '$t')"
   [ -d "$wt/$prefix" ] || { park "$id" "the working directory does not exist in the worktree: $prefix"; return 1; }
   # Copy only into a new worktree. A reused one may hold unfinished work.
   [ "$fresh" = 0 ] || supply_untracked "$id" "$top" "$wt"
@@ -802,14 +811,22 @@ run_setup() {
   return 1
 }
 
-# The branch that the work of a goal is meant for: its base or that of the setting, without the remote.
+# The branch that the work of a goal is meant for: the one it starts from, or PEFLEET_BASE for a goal that
+# builds on others, without the name of the remote. Empty if that is not a branch. It is settled when the
+# worktree is created, because a person may switch branches in the original checkout later.
 target_of() {
-  local ref repo remote
-  ref=$(get_field "$1" '.base // empty'); ref="${ref:-$PEFLEET_BASE}"
-  repo=$(get_field "$1" '.repo // .cwd // "."')
-  [ "$ref" != HEAD ] || ref=$(git -C "$repo" symbolic-ref -q --short HEAD 2>/dev/null)
-  for remote in $(git -C "$repo" remote 2>/dev/null); do ref="${ref#"$remote"/}"; done
-  printf '%s' "$ref"
+  local ref dir remote
+  ref=$(get_field "$1" '.target // empty'); [ -z "$ref" ] || { printf '%s' "$ref"; return; }
+  ref=$(get_field "$1" '.base // empty'); dir=$(get_field "$1" '.cwd // "."')
+  ref=$(git -C "$dir" rev-parse --symbolic-full-name "${ref:-$PEFLEET_BASE}" 2>/dev/null)
+  case "$ref" in
+    refs/heads/*) printf '%s' "${ref#refs/heads/}" ;;
+    refs/remotes/*)
+      ref="${ref#refs/remotes/}"
+      for remote in $(git -C "$dir" remote); do
+        case "$ref" in "$remote"/*) printf '%s' "${ref#"$remote"/}"; return ;; esac
+      done ;;
+  esac
 }
 
 # Replace the placeholders in a prompt file or a rule. Text in the queue is never changed.
@@ -1021,15 +1038,24 @@ command_procs() {
 # The call that starts one returns at once, with an id. A notification with this id, or a call that
 # stops the command, marks the end. The start can be far back, so this reads the whole transcript.
 open_background() {
-  grep -F -e backgroundTaskId -e '<task-id>' -e TaskStop -e '"isAsync"' "$1" 2>/dev/null | jq -R -n -r '
-    [inputs | fromjson? | objects] as $recs
-    | ([$recs[] | tostring | scan("<task-id>([^<]+)</task-id>")[0]]
-       + [$recs[] | select(.type == "assistant") | .message.content? | arrays | .[] | objects
-          | select(.type == "tool_use" and .name == "TaskStop") | .input.task_id]) as $ended
-    | [$recs[] | .toolUseResult? | objects
-       | (.backgroundTaskId // empty), (select(.isAsync == true) | .agentId // empty | "agent:" + .)
-       | select(ltrimstr("agent:") | IN($ended[]) | not)]
-    | unique | join(",")' 2>/dev/null
+  grep -F -e backgroundTaskId -e '<task-id>' -e TaskStop -e '"isAsync"' -e resumedAgentId "$1" 2>/dev/null | jq -R -n -r '
+    reduce (inputs | fromjson? | objects) as $r ({};
+      reduce ($r | tostring | scan("<task-id>([^<]+)</task-id>")[0]) as $t (.; del(.[$t]))
+      | reduce ($r | select(.type == "assistant") | .message.content? | arrays | .[] | objects
+          | select(.type == "tool_use" and .name == "TaskStop") | .input.task_id | strings) as $t (.; del(.[$t]))
+      | reduce ($r | .toolUseResult? | objects | .backgroundTaskId | strings) as $t (.; .[$t] = $t)
+      # An agent that has ended goes on when it gets another message.
+      | reduce ($r | .toolUseResult? | objects | (select(.isAsync == true) | .agentId), .resumedAgentId | strings) as $t (.; .[$t] = "agent:" + $t))
+    | [.[]] | unique | join(",")' 2>/dev/null
+}
+
+# Does the worker still wait for an agent in the background? Its declaration does not count until then.
+# After PEFLEET_STALL_COMMAND_SECS of silence the agent is taken for lost.
+agent_running() {
+  local quiet
+  [ "$PEFLEET_COMMAND_WAIT" = 1 ] && quiet=$(quiet_secs "$1") || return 1
+  case "$(open_background "${quiet#* }")" in *agent:*) ;; *) return 1 ;; esac
+  [ "$PEFLEET_STALL_COMMAND_SECS" -le 0 ] || [ "${quiet%% *}" -le "$PEFLEET_STALL_COMMAND_SECS" ]
 }
 
 # If the worker waits for a command, print the names of the tools and succeed.
@@ -1040,9 +1066,10 @@ open_background() {
 waiting_on_command() {
   local id="$1" tr="$2" tools open n
   [ "$PEFLEET_COMMAND_WAIT" = 1 ] || return 1
-  tools=$(transcript_pending_tools "$tr"); open=$(open_background "$tr")
+  open=$(open_background "$tr")
   # An agent in the background is part of the worker's process, so there is no process to look for.
-  if [ -z "$tools" ]; then case "$open" in *agent:*) printf 'an agent in the background'; return 0 ;; esac; fi
+  case "$open" in *agent:*) printf 'an agent in the background'; return 0 ;; esac
+  tools=$(transcript_pending_tools "$tr")
   [ -n "$tools" ] || [ -z "$open" ] || tools="in the background"
   [ -n "$tools" ] || return 1
   n=$(command_procs "$id") || return 1
@@ -1142,8 +1169,7 @@ last_line() { grep -n -F -- "$2" <<<"$1" | tail -1 | cut -d: -f1 | grep . || ech
 unmet_conditions() {
   local id="$1" dir a wt branch cur n
   dir=$(get_field "$id" '.workdir // .cwd // "."')
-  get_field "$id" '(cur_step.done_when.artifacts // [])[]' | while IFS= read -r a; do
-    a="${a//"{{state}}"/$(goal_state "$id")}"; a="${a//"{{id}}"/$id}"
+  artifacts_of "$id" | while IFS= read -r a; do
     case "$a" in /*) ;; *) a="$dir/$a" ;; esac
     [ -e "$a" ] || printf 'missing artifact: %s\n' "$a"
   done
@@ -1257,6 +1283,7 @@ park_ready() {
   hline=$(last_line "$out" "$HUMAN_MARK: $token")
   [ "$dline" -gt 0 ] || { echo "there is no declaration of completion"; return 1; }
   [ "$dline" -gt "$hline" ] || { echo "the worker asked for a human decision after declaring completion"; return 1; }
+  ! agent_running "$id" || { echo "an agent of the worker is still running"; return 1; }
   miss=$(unmet_conditions "$id")
   [ -z "$miss" ] || { tr '\n' ' ' <<<"$miss"; return 1; }
 }
@@ -1282,10 +1309,10 @@ watch_parked() {
   fi
 }
 
-# The current commit of the goal's worktree (empty without a worktree)
+# The current commit of the goal's branch (empty without a worktree). The worktree may be on another one.
 head_commit() {
   local wt; wt=$(get_field "$1" '.worktree // empty')
-  [ -z "$wt" ] || git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null
+  [ -z "$wt" ] || git -C "$wt" rev-parse -q --verify "refs/heads/$(get_field "$1" .branch)" 2>/dev/null
 }
 
 announce_gate() {
@@ -1323,7 +1350,7 @@ reap_goal() {
       reason=$(sed -n "${hline}p" <<<"$out" | sed "s/.*$HUMAN_MARK: $token *//" | cut -c1-200)
       park "$id" "needs a human decision: $reason"; return
     fi
-    if [ "$dline" -gt 0 ]; then
+    if [ "$dline" -gt 0 ] && ! agent_running "$id"; then
       miss=$(unmet_conditions "$id")
       if [ -z "$miss" ]; then
         run_checks "$id" || return 0

@@ -216,7 +216,7 @@ A prompt file is read when the step starts, so an edit applies to the next reque
 | `{{id}}` | The goal ID |
 | `{{branch}}` | The branch of the goal |
 | `{{base}}` | The commit the branch started from. For a branch that already existed, the commit it shares with the starting point of the goal |
-| `{{target}}` | The branch the work is meant for: the goal's `base` or `PEFLEET_BASE`, without the name of the remote. With `HEAD`, the branch checked out in the repository |
+| `{{target}}` | The branch the work is meant for, for example as the base of a pull request: the goal's `base` or `PEFLEET_BASE`, without the name of the remote. With `HEAD`, the branch that is checked out in `cwd` when the worktree is created. Tags and commits are not branches, so the goal has none then |
 | `{{state}}` | `$PEFLEET_HOME/goals/<goal ID>`, a directory for files that do not belong in the repository |
 
 Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders.
@@ -273,18 +273,20 @@ Checks get these variables, and every `PEFLEET_*` setting, including your own fr
 ./pefleet.sh add search "Build the search API" --pipeline overnight
 ```
 
-Both end in draft pull requests on GitHub. They need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. The design goes to `{{state}}/design.md`, outside the repository, so the agent also needs permission to write there.
+Both end in draft pull requests on GitHub. They need worktrees, Claude Code, the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. The design goes to `{{state}}/design.md`, outside the repository, so the agent also needs permission to write there.
 
 Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough.
 
 | Check | Sends the worker back when | Settings |
 |---|---|---|
-| `review/ran` | no other agent has reviewed the work since the step started | `PEFLEET_REVIEW_AGENT`: the type of agent that has to run. Any by default |
-| `split/check` | `segments.json` is malformed, or the last branch does not have the same files as the branch of the goal | |
-| `github/pr` | a branch has no pull request, or the pull request is at another commit | `PEFLEET_GITHUB_CLOSE_STALE=1`: close drafts of this goal that a new split left behind |
+| `review/ran` | it has not started another agent in this step | `PEFLEET_REVIEW_AGENT`: the type of agent that has to run. By default any agent counts, whatever its task was |
+| `split/check` | `segments.json` is malformed, a branch lacks commits of the one before it, or the last branch does not have the same files as the branch of the goal | |
+| `github/pr` | a branch has no pull request, or the pull request is at another commit or goes to another branch | `PEFLEET_GITHUB_CLOSE_STALE=1`: close drafts of this goal that a new split left behind |
 | `github/screenshots` | the goal changes certain files, and no pull request has an uploaded picture | `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`: regular expressions. Without the first, the check always passes |
 
-`github/pr` and `github/screenshots` ask again later when GitHub cannot be reached.
+`github/pr` and `github/screenshots` ask again later when GitHub cannot be reached. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `overnight`, a missing screenshot is only a warning.
+
+The pull request of a goal that builds on another one with `--after` goes to the same branch. Until the other goal is merged, it contains that goal's changes too.
 
 ### Approving and rejecting
 
@@ -441,7 +443,7 @@ A stalled worker gets one **nudge**, a message asking it to carry on. Each reque
 
 - A worker counts as waiting for a command when the transcript has a tool call without a result, or a background command that has not ended, and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)`, or `(in the background)`, once the silence exceeds the limit that would otherwise apply.
 - pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
-- Another agent that the worker has started in the background counts in the same way, without a process to look for.
+- Another agent that the worker has started in the background counts in the same way, without a process to look for. Until it ends, a declaration does not count either.
 - A server that a worker starts in the background and leaves running also counts as a running command. If such a worker then stalls, it is noticed only after `PEFLEET_STALL_COMMAND_SECS`.
 - A worker can still look busy after its last reply. Its declaration counts once the transcript has been silent for `PEFLEET_IDLE_GRACE_SECS`, with no open tool call and no command in the background.
 - A long reply without tool calls also leaves the transcript silent. Raise `PEFLEET_STALL_SECS` if your goals often need one.

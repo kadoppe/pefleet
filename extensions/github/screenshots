@@ -10,9 +10,11 @@ set -uo pipefail
 prs="$PEFLEET_GOAL_STATE/prs.json"
 [ -s "$prs" ] || { echo "there is no $prs (run github/pr first)" >&2; exit 1; }
 
-files=$(git diff --name-only "$PEFLEET_GOAL_BASE...$PEFLEET_GOAL_BRANCH") || exit 1
-files=$(grep -E -e "$PEFLEET_SCREENSHOT_PATHS" <<<"$files")
-[ -z "$PEFLEET_SCREENSHOT_IGNORE" ] || files=$(grep -v -E -e "$PEFLEET_SCREENSHOT_IGNORE" <<<"$files")
+# Without this setting, git puts names with other than ASCII letters in quotes.
+files=$(git -c core.quotePath=false diff --name-only "$PEFLEET_GOAL_BASE...refs/heads/$PEFLEET_GOAL_BRANCH" --) || exit 1
+# grep fails with 1 if nothing matches, and with more if the expression is wrong.
+files=$(grep -E -e "$PEFLEET_SCREENSHOT_PATHS" <<<"$files"); [ $? -le 1 ] || exit 1
+[ -z "$PEFLEET_SCREENSHOT_IGNORE" ] || files=$(grep -v -E -e "$PEFLEET_SCREENSHOT_IGNORE" <<<"$files"); [ $? -le 1 ] || exit 1
 [ -n "$files" ] || exit 0
 
 for url in $(jq -r '.[].url' "$prs"); do
