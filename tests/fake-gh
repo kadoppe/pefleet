@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stand-in for the GitHub CLI. The pull requests are in $STUB/gh.json, and calls go to $STUB/gh-calls.log.
+# If $STUB/gh-down exists, every call fails.
+echo "$*" >> "$STUB/gh-calls.log"
+[ ! -e "$STUB/gh-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+prs="$STUB/gh.json"; [ -e "$prs" ] || echo '[]' > "$prs"
+case "$1 $2" in
+  "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select(.branch == $b) | del(.body, .branch))' "$prs" ;;
+  "pr view")
+    if [ "${6:-}" = --jq ]; then jq -r --arg u "$3" ".[] | select(.url == \$u) | $7" "$prs"
+    else jq --arg u "$3" '.[] | select(.url == $u)' "$prs"; fi ;;
+  "pr close") jq --arg u "$3" 'map(if .url == $u then .state = "CLOSED" else . end)' "$prs" > "$prs.tmp" && mv "$prs.tmp" "$prs" ;;
+  *) echo "fake-gh: unsupported: $*" >&2; exit 2 ;;
+esac

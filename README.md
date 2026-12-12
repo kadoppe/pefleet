@@ -638,6 +638,7 @@ examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 tests/run.sh                 the test suite
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
+tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
 tests/fake-notify            stand-in for the notification program
 ```

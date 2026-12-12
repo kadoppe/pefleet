@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Check that the worker had another agent review its work during this step. A review from before the
+# step, for example before a rejection, does not count.
+#   PEFLEET_REVIEW_AGENT   the type of agent that has to run. Empty: any agent
+set -uo pipefail
+: "${PEFLEET_REVIEW_AGENT:=}"
+[ -n "$PEFLEET_GOAL_TRANSCRIPT" ] && [ -f "$PEFLEET_GOAL_TRANSCRIPT" ] \
+  || { echo "cannot tell whether a review ran, because there is no transcript"; exit 20; }
+
+n=$(grep -F '"tool_use"' "$PEFLEET_GOAL_TRANSCRIPT" | jq -R -n --arg type "$PEFLEET_REVIEW_AGENT" --argjson since "${PEFLEET_STEP_STARTED_AT:-0}" '
+  [inputs | fromjson? | objects | select(.type == "assistant")
+    | select((.timestamp // "" | sub("\\.[0-9]+Z$"; "Z") | (try fromdateiso8601 catch 0)) >= $since)
+    | .message.content? | arrays | .[] | objects
+    | select(.type == "tool_use" and (.name == "Agent" or .name == "Task"))
+    | select($type == "" or .input.subagent_type == $type)] | length') || exit 1
+[ "$n" -eq 0 ] || exit 0
+echo "No ${PEFLEET_REVIEW_AGENT:+$PEFLEET_REVIEW_AGENT }agent has reviewed your changes in this step. Start ${PEFLEET_REVIEW_AGENT:-a fresh agent} with the Agent tool to review them, address its findings, and commit."
+exit 10

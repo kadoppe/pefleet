@@ -2755,6 +2755,87 @@ test_home_with_an_ampersand() {
   quiet p tick; eq "done" "$(status a)"
 }
 
+# --- Shipped extensions ---
+# Run a shipped extension for the goal a. Sets OUT and RC
+run_ext() {
+  OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$PEFLEET_HOME/goals/a" \
+    PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TRANSCRIPT="${TRANSCRIPT:-}" \
+    PEFLEET_STEP_STARTED_AT="${STARTED:-0}" "$ROOT/extensions/$1" 2>&1); RC=$?
+}
+answers() { eq "$1" "$RC" "exit code ($OUT)"; [ -z "${2:-}" ] || has "$OUT" "$2"; }
+# The goal a with two commits on its branch: one.txt and ui/two.txt
+goal_with_work() {
+  setup_repo; quiet p add a "A"; behave a working; quiet p tick
+  ( cd "$WT/a" && mkdir ui && echo 1 > one.txt && git add . && git commit -qm one && echo 2 > ui/two.txt && git add . && git commit -qm two )
+  S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
+}
+segment() { jq -n --arg n "$1" --arg b "$2" --arg base "$3" '{name: $n, branch: $b, base: $base, releasable_why: "w"}'; }
+segments() { printf '%s\n' "$@" | jq -s '{segments: .}' > "$S/segments.json"; }
+# $1 branch, $2 number, $3 state, $4 body
+pull() {
+  [ -e "$STUB/gh.json" ] || echo '[]' > "$STUB/gh.json"
+  jq --arg b "$1" --arg u "https://github.invalid/pull/$2" --arg s "${3:-OPEN}" --arg body "${4:-}" --arg oid "$(git rev-parse "$1")" \
+    '. + [{branch: $b, url: $u, state: $s, isDraft: true, headRefOid: $oid, body: $body}]' "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"
+}
+
+test_split_check() {
+  goal_with_work
+  run_ext split/check; answers 10 "There is no"
+  echo '{"segments": []}' > "$S/segments.json"; run_ext split/check; answers 10 "non-empty array"
+  segments '{"name": "x"}'; run_ext split/check; answers 10 "segments[0] has no branch"
+  segments "$(segment all pefleet/a main)"; run_ext split/check; answers 0
+  git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a
+  segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)"; run_ext split/check; answers 0
+  segments "$(segment two pefleet/a-2 pefleet/a-1)" "$(segment one pefleet/a-1 main)"; run_ext split/check; answers 10 "comes later"
+  segments "$(segment one pefleet/a-1 nowhere)"; run_ext split/check; answers 10 "neither an earlier segment"
+  segments "$(segment one pefleet/a-9 main)"; run_ext split/check; answers 10 "no branch pefleet/a-9"
+  segments "$(segment one pefleet/a-1 main)"; run_ext split/check; answers 10 "ui/two.txt"
+  segments "$(segment one pefleet/a-2 main)" "$(segment two pefleet/a pefleet/a-2)"; run_ext split/check; answers 10 "is empty"
+  segments "$(segment one pefleet/a main)" "$(segment two pefleet/a main)"; run_ext split/check; answers 10 "Several segments"
+  segments "$(segment all pefleet/a main)"
+  OUT=$(cd "$WT/a" && PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_BRANCH=gone "$ROOT/extensions/split/check" 2>&1); RC=$?; answers 1 "cannot compare"
+}
+
+test_github_pr_check() {
+  goal_with_work
+  run_ext github/pr; answers 10 "no pull request for the branch pefleet/a"
+  pull pefleet/a 1 CLOSED; run_ext github/pr; answers 10 "no pull request"
+  pull pefleet/a 2; run_ext github/pr; answers 0
+  eq "https://github.invalid/pull/2" "$(jq -r '.[].url' "$S/prs.json")"
+  ( cd "$WT/a" && git commit -q --allow-empty -m more ); run_ext github/pr; answers 10 "different commits"
+  touch "$STUB/gh-down"; run_ext github/pr; answers 30 "error connecting"
+}
+
+test_github_pr_closes_stale_drafts_only_if_asked() {
+  goal_with_work; git branch pefleet/a-1 pefleet/a
+  pull pefleet/a 1; run_ext github/pr; answers 0
+  pull pefleet/a-1 2; segments "$(segment one pefleet/a-1 main)"
+  cp "$S/prs.json" "$T/before"; run_ext github/pr; answers 0
+  eq OPEN "$(jq -r '.[0].state' "$STUB/gh.json")" "nothing is closed by default"
+  cp "$T/before" "$S/prs.json"; export PEFLEET_GITHUB_CLOSE_STALE=1; run_ext github/pr; answers 0
+  eq "CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$STUB/gh.json")"
+}
+
+test_github_screenshots_check() {
+  goal_with_work; pull pefleet/a 1 OPEN "text"; run_ext github/pr
+  run_ext github/screenshots; answers 0
+  export PEFLEET_SCREENSHOT_PATHS='^ui/'; run_ext github/screenshots; answers 10 "ui/two.txt"
+  ng grep -q one.txt <<<"$OUT"
+  PEFLEET_SCREENSHOT_IGNORE='two' ; export PEFLEET_SCREENSHOT_IGNORE; run_ext github/screenshots; answers 0
+  unset PEFLEET_SCREENSHOT_IGNORE
+  rm "$STUB/gh.json"; pull pefleet/a 1 OPEN "![x](https://github.com/user-attachments/assets/1)"; run_ext github/screenshots; answers 0
+  rm "$S/prs.json"; run_ext github/screenshots; answers 1
+}
+
+test_review_ran_check() {
+  goal_with_work; transcript_agent a 100; TRANSCRIPT="$(transcript_dir a)/session-a.jsonl"
+  run_ext review/ran; answers 0
+  STARTED=$(date +%s); run_ext review/ran; answers 10 "in this step"
+  STARTED=0; export PEFLEET_REVIEW_AGENT=reviewer; run_ext review/ran; answers 0
+  export PEFLEET_REVIEW_AGENT=other; run_ext review/ran; answers 10 "No other agent"
+  TRANSCRIPT=""; run_ext review/ran; answers 20
+}
+
 # --- Completion after parking -------------------------------------------------
 # Park the goal through a timeout. The worker declares completion afterwards
 park_by_timeout() { quiet p tick; sleep 1; quiet p tick; eq park "$(status "$1")"; }

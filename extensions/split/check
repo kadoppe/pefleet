@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Check the split of a goal into branches. The worker describes it in segments.json in the state
+# directory of the goal, and the branches have to add up to the branch of the goal.
+set -uo pipefail
+file="$PEFLEET_GOAL_STATE/segments.json"
+fix() { printf '%s\n' "$*"; exit 10; }
+
+[ -s "$file" ] || fix "There is no $file. Write it as described in the request."
+jq -e '.segments | type == "array" and length > 0 and all(.[]; type == "object")' "$file" >/dev/null 2>&1 \
+  || fix "$file has to be a JSON object with a non-empty array \"segments\"."
+gaps=$(jq -r '.segments | to_entries[] | .key as $i | .value as $s | ("name", "branch", "base", "releasable_why")
+  | select(($s[.] | type) != "string" or $s[.] == "") | "segments[\($i)] has no \(.)"' "$file")
+[ -z "$gaps" ] || fix "$file is incomplete:
+$gaps"
+twice=$(jq -r '[.segments[].branch] | group_by(.)[] | select(length > 1) | .[0]' "$file")
+[ -z "$twice" ] || fix "Several segments use the branch $twice."
+
+# A segment builds on an earlier one or on a branch that is not part of the split.
+resolve() { git rev-parse -q --verify "refs/heads/$1^{commit}" || git rev-parse -q --verify "refs/remotes/origin/$1^{commit}"; }
+earlier=" "; last=""
+while IFS=$'\t' read -r name branch base; do
+  git rev-parse -q --verify "refs/heads/$branch" >/dev/null || fix "Segment $name: there is no branch $branch."
+  case "$earlier" in
+    *" $base "*) from="refs/heads/$base" ;;
+    *) [ -z "$(jq -r --arg b "$base" '.segments[] | select(.branch == $b) | .name' "$file")" ] \
+         || fix "Segment $name builds on $base, which comes later. List the segments in the order in which they can be merged."
+       # The remote branch is the newer one if both exist.
+       from=$(git rev-parse -q --verify "refs/remotes/origin/$base" || resolve "$base") \
+         || fix "Segment $name: the base $base is neither an earlier segment nor an existing branch." ;;
+  esac
+  git merge-base "$from" "$branch" >/dev/null || fix "Segment $name: $branch and $base have no common history."
+  ! git diff --quiet "$from...$branch" || fix "Segment $name is empty: $base and $branch do not differ."
+  earlier="$earlier$branch "; last="$branch"
+done <<<"$(jq -r '.segments[] | [.name, .branch, .base] | @tsv' "$file")"
+
+git diff --quiet "$PEFLEET_GOAL_BRANCH" "$last"
+case $? in 0) exit 0 ;; 1) ;; *) echo "cannot compare $PEFLEET_GOAL_BRANCH and $last" >&2; exit 1 ;; esac
+changed=$(git diff --stat "$PEFLEET_GOAL_BRANCH" "$last" | head -30)
+fix "The last segment ($last) has to contain the same files as $PEFLEET_GOAL_BRANCH. They differ:
+$changed"

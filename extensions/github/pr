@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Check that every branch of a goal has a pull request and that it is up to date. The branches are
+# those in segments.json in the state directory, or the branch of the goal if there is no such file.
+# Writes the pull requests to prs.json in the same directory.
+#   PEFLEET_GITHUB_CLOSE_STALE=1   close draft pull requests of this goal that a new split left behind
+set -uo pipefail
+: "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_CLOSE_STALE:=0}"
+segments="$PEFLEET_GOAL_STATE/segments.json"; prs="$PEFLEET_GOAL_STATE/prs.json"
+later() { echo "cannot ask GitHub: $(tail -1 <<<"$1")"; exit 30; }
+
+if [ -s "$segments" ]; then branches=$(jq -r '.segments[].branch' "$segments") || exit 1
+else branches="$PEFLEET_GOAL_BRANCH"; fi
+
+found="[]"; problems=""
+while IFS= read -r branch; do
+  out=$("$PEFLEET_GH" pr list --head "$branch" --state all --json url,state,isDraft,headRefOid 2>&1) || later "$out"
+  # A closed pull request does not count. An open one is more interesting than a merged one.
+  pr=$(jq -c --arg b "$branch" '[.[] | select(.state != "CLOSED")] | sort_by(.state == "MERGED") | .[0] // empty | {branch: $b} + .' <<<"$out") || later "$out"
+  if [ -z "$pr" ]; then
+    problems="$problems
+- There is no pull request for the branch $branch."
+    continue
+  fi
+  found=$(jq -c --argjson p "$pr" '. + [$p]' <<<"$found")
+  if [ "$(jq -r .state <<<"$pr")" = OPEN ] && [ "$(jq -r .headRefOid <<<"$pr")" != "$(git rev-parse -q --verify "refs/heads/$branch")" ]; then
+    problems="$problems
+- The branch $branch here and its pull request $(jq -r .url <<<"$pr") are at different commits. Push your commits, without force."
+  fi
+done <<<"$branches"
+if [ -n "$problems" ]; then printf 'The pull requests are not complete:%s\n' "$problems"; exit 10; fi
+
+if [ "$PEFLEET_GITHUB_CLOSE_STALE" = 1 ] && [ -s "$prs" ]; then
+  for url in $(jq -r --argjson now "$found" '.[].url | select(IN($now[].url) | not)' "$prs"); do
+    out=$("$PEFLEET_GH" pr view "$url" --json state,isDraft 2>&1) || later "$out"
+    # One that is ready for review is left to a person.
+    jq -e '.state == "OPEN" and .isDraft' <<<"$out" >/dev/null || continue
+    out=$("$PEFLEET_GH" pr close "$url" --comment "Closed because this work was split differently. It is now in $(jq -r 'map(.url) | join(" ")' <<<"$found")" 2>&1) || later "$out"
+  done
+fi
+printf '%s\n' "$found" > "$prs.tmp" && mv "$prs.tmp" "$prs"

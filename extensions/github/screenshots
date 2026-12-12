@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Check that a pull request of the goal shows a picture if the goal changes certain files. Needs the
+# prs.json of github/pr, so list that check first.
+#   PEFLEET_SCREENSHOT_PATHS    extended regular expression for the paths that need one. Empty: never
+#   PEFLEET_SCREENSHOT_IGNORE   extended regular expression for paths among them that do not
+set -uo pipefail
+: "${PEFLEET_GH:=gh}" "${PEFLEET_SCREENSHOT_PATHS:=}" "${PEFLEET_SCREENSHOT_IGNORE:=}"
+[ -n "$PEFLEET_SCREENSHOT_PATHS" ] || exit 0
+[ -n "$PEFLEET_GOAL_BASE" ] || { echo "the goal has no base commit" >&2; exit 1; }
+prs="$PEFLEET_GOAL_STATE/prs.json"
+[ -s "$prs" ] || { echo "there is no $prs (run github/pr first)" >&2; exit 1; }
+
+files=$(git diff --name-only "$PEFLEET_GOAL_BASE...$PEFLEET_GOAL_BRANCH") || exit 1
+files=$(grep -E -e "$PEFLEET_SCREENSHOT_PATHS" <<<"$files")
+[ -z "$PEFLEET_SCREENSHOT_IGNORE" ] || files=$(grep -v -E -e "$PEFLEET_SCREENSHOT_IGNORE" <<<"$files")
+[ -n "$files" ] || exit 0
+
+for url in $(jq -r '.[].url' "$prs"); do
+  body=$("$PEFLEET_GH" pr view "$url" --json body --jq .body 2>&1) || { echo "cannot ask GitHub: $(tail -1 <<<"$body")"; exit 30; }
+  # This is where GitHub puts pictures that are uploaded into a description.
+  ! grep -q 'github\.com/user-attachments/assets/' <<<"$body" || exit 0
+done
+echo "These files change what people see, but no pull request of this goal has a screenshot in its description:"
+head -10 <<<"$files"
+echo "Take screenshots of the running application and upload them into the description."
+exit 10
