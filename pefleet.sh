@@ -8,6 +8,8 @@
 # off, so work that should stop at a failure would silently carry on. Failures are checked explicitly.
 # shellcheck disable=SC2016  # $var inside a jq filter is not a shell variable
 set -uo pipefail
+# Newer versions of bash read "&" in the text of ${var//pattern/text} as the match.
+shopt -u patsub_replacement 2>/dev/null
 
 PEFLEET_HOME="${PEFLEET_HOME:-$PWD/.pefleet}"
 case "$PEFLEET_HOME" in /*) ;; *) PEFLEET_HOME="$PWD/$PEFLEET_HOME" ;; esac
@@ -800,20 +802,32 @@ run_setup() {
   return 1
 }
 
+# The branch that the work of a goal is meant for: its base or that of the setting, without the remote.
+target_of() {
+  local ref repo remote
+  ref=$(get_field "$1" '.base // empty'); ref="${ref:-$PEFLEET_BASE}"
+  repo=$(get_field "$1" '.repo // .cwd // "."')
+  [ "$ref" != HEAD ] || ref=$(git -C "$repo" symbolic-ref -q --short HEAD 2>/dev/null)
+  for remote in $(git -C "$repo" remote 2>/dev/null); do ref="${ref#"$remote"/}"; done
+  printf '%s' "$ref"
+}
+
 # Replace the placeholders in a prompt file or a rule. Text in the queue is never changed.
 # On failure print the reason and return 1.
 fill_in() {
-  local name
+  local name value branch base target
+  branch=$(get_field "$1" '.branch // empty'); base=$(get_field "$1" '.base_commit // empty'); target=$(target_of "$1")
   [ -r "$2" ] || { printf 'cannot read %s' "$2"; return 1; }
   # A command with a gap in it, such as "git diff ..HEAD", would mislead the worker.
-  for name in branch base; do
-    [ -n "$(get_field "$1" "(if \"$name\" == \"base\" then .base_commit else .branch end) // empty")" ] || ! grep -q -F "{{$name}}" "$2" \
+  for name in branch base target; do
+    value="${!name}"
+    [ -n "$value" ] || ! grep -q -F "{{$name}}" "$2" \
       || { printf '%s uses {{%s}}, but the goal has none' "$2" "$name"; return 1; }
   done
   jq -Rrs --arg id "$1" --arg state "$(goal_state "$1")" \
-    --arg branch "$(get_field "$1" '.branch // empty')" --arg base "$(get_field "$1" '.base_commit // empty')" '
+    --arg target "$target" --arg branch "$branch" --arg base "$base" '
     split("{{id}}") | join($id) | split("{{branch}}") | join($branch)
-    | split("{{base}}") | join($base) | split("{{state}}") | join($state) | sub("\n+$"; "")' "$2"
+    | split("{{base}}") | join($base) | split("{{target}}") | join($target) | split("{{state}}") | join($state) | sub("\n+$"; "")' "$2"
 }
 
 # The request for the current step. A goal with steps puts its own prompt before that of the step,
@@ -1129,6 +1143,7 @@ unmet_conditions() {
   local id="$1" dir a wt branch cur n
   dir=$(get_field "$id" '.workdir // .cwd // "."')
   get_field "$id" '(cur_step.done_when.artifacts // [])[]' | while IFS= read -r a; do
+    a="${a//"{{state}}"/$(goal_state "$id")}"; a="${a//"{{id}}"/$id}"
     case "$a" in /*) ;; *) a="$dir/$a" ;; esac
     [ -e "$a" ] || printf 'missing artifact: %s\n' "$a"
   done

@@ -205,7 +205,7 @@ Put the steps in a JSON file, for example `steps.json`:
 
 `push` changes what the request says. It does not enforce anything: an agent that has the credentials can push in any step.
 
-In a goal with steps, only the artifacts listed on the steps count. `--artifact` applies to goals without steps.
+The paths in `done_when.artifacts` can contain `{{state}}` and `{{id}}`. In a goal with steps, only the artifacts listed on the steps count. `--artifact` applies to goals without steps.
 
 ### Prompt files and rules
 
@@ -216,6 +216,7 @@ A prompt file is read when the step starts, so an edit applies to the next reque
 | `{{id}}` | The goal ID |
 | `{{branch}}` | The branch of the goal |
 | `{{base}}` | The commit the branch started from. For a branch that already existed, the commit it shares with the starting point of the goal |
+| `{{target}}` | The branch the work is meant for: the goal's `base` or `PEFLEET_BASE`, without the name of the remote. With `HEAD`, the branch checked out in the repository |
 | `{{state}}` | `$PEFLEET_HOME/goals/<goal ID>`, a directory for files that do not belong in the repository |
 
 Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders.

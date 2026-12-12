@@ -2737,6 +2737,24 @@ test_declaration_of_a_busy_worker_waits_for_its_agent() {
   transcript_agent a 100 ended; quiet p tick; eq "done" "$(status a)"
 }
 
+# --- Placeholders in artifacts ---
+test_placeholders_in_artifacts_and_target() {
+  setup_repo; git init -q --bare "$T/remote.git"; git remote add origin "$T/remote.git"; git push -q origin main:trunk; git fetch -q
+  echo 'To {{target}}.' | home_file prompts/t.md
+  quiet p add a "A" --base origin/trunk --steps-file "$(steps_file '[{"name": "x", "prompt_file": "t.md", "done_when": {"artifacts": ["{{state}}/{{id}}.md"]}}]')"
+  quiet p add b "B" --steps-file "$(steps_file '[{"name": "x", "prompt_file": "t.md"}]')"
+  quiet p tick; has "$(last_request a)" "To trunk."; has "$(last_request b)" "To main."
+  quiet p tick; eq running "$(status a)"; has "$(last_request a)" "goals/a/a.md"
+  touch "$PEFLEET_HOME/goals/a/a.md"; quiet p tick; eq "done" "$(status a)"
+}
+
+test_home_with_an_ampersand() {
+  mkdir -p "$T/a & b"; export PEFLEET_HOME="$T/a & b/state"; p init >/dev/null; setup_repo
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "x", "done_when": {"artifacts": ["{{state}}/a.md"]}}]')"
+  quiet p tick; mkdir -p "$PEFLEET_HOME/goals/a"; touch "$PEFLEET_HOME/goals/a/a.md"
+  quiet p tick; eq "done" "$(status a)"
+}
+
 # --- Completion after parking -------------------------------------------------
 # Park the goal through a timeout. The worker declares completion afterwards
 park_by_timeout() { quiet p tick; sleep 1; quiet p tick; eq park "$(status "$1")"; }
