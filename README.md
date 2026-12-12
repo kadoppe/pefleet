@@ -189,7 +189,7 @@ Put the steps in a JSON file, for example `steps.json`:
 
 | Key | Meaning |
 |---|---|
-| `name` | Name of the step, unique within the goal. Same format as a goal ID |
+| `name` | Name of the step, unique within the goal. Same format as a goal ID, up to 24 characters |
 | `type` | `agent` (a work step, the default) or `gate`. The first step must be a work step |
 | `prompt` | The request. Required for a work step. The goal's own `prompt` is sent before it |
 | `done_when.artifacts` | Files that must exist for this step to be complete |
@@ -258,7 +258,7 @@ Each goal works in a git worktree of its own, created from the repository in its
 | | |
 |---|---|
 | Location | `<repository>.worktrees/<goal ID>`, next to the repository. If `cwd` is a subdirectory, the worker starts in the same subdirectory of the worktree |
-| Branch | `pefleet/<goal ID>` |
+| Branch | `pefleet/<goal ID>`, or the one you set with `--branch` |
 | Reuse | An existing worktree is used as it is. If only the branch is left, the new worktree continues from that branch |
 | Cleanup | Only when you run `clean` |
 
@@ -448,6 +448,8 @@ Options of `add`:
 | `--timeout-min N` | Timeout in minutes |
 | `--cwd DIR` | Working directory. Defaults to the current one |
 | `--base REF` | Starting point of the branch |
+| `--branch NAME` | Branch of the goal. Defaults to `pefleet/<goal ID>`. If the branch exists, the goal continues from it |
+| `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` |
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex` | Terminal for this goal |
@@ -458,12 +460,14 @@ You can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your
 
 | Key | Meaning |
 |---|---|
-| `id` | Up to 24 lowercase letters, digits and hyphens, starting with a letter |
+| `id` | Up to 29 lowercase letters, digits and hyphens, starting with a letter |
 | `prompt` | The request. In a goal with steps, it comes before the request of each step |
 | `cwd` | Working directory. The worktree is made from the repository it is in |
 | `after` | Array of dependencies: `"<id>"` or `"<id>@<step>"` |
 | `resources` | Array of resource names |
 | `base` | Ref the branch starts from |
+| `branch` | Branch of the goal. Without it, pefleet records the default name here at launch |
+| `agent_args` | Extra arguments for the agent of this goal, separated by spaces |
 | `timeout_min` | Timeout in minutes. Defaults to `PEFLEET_TIMEOUT_MIN` |
 | `done_when.artifacts` | Array of files that must exist, relative to the directory the worker starts in. Ignored if the goal has steps |
 | `copy` | Array of untracked paths to copy, relative to the top of the repository |
@@ -476,7 +480,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 
 | Keys | Meaning |
 |---|---|
-| `worktree`, `branch`, `repo`, `workdir` | The worktree, its branch, the main checkout, and the directory the worker started in |
+| `worktree`, `repo`, `workdir` | The worktree, the main checkout, and the directory the worker started in |
 | `base_commit`, `base_ref` | The starting point and where it came from |
 | `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason |
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |

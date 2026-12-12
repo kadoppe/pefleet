@@ -222,7 +222,11 @@ def pending_feedback: cur_step.name as $n | [(.feedback // [])[] | select(.step 
 def problems:
   [.goals[].id] as $ids
   | [ ($ids | group_by(.) | map(select(length > 1) | "duplicate ID: \(.[0])"))[],
-      (.goals[] | select(.id | test("^[a-z][a-z0-9-]{0,23}$") | not) | "malformed ID: \(.id)"),
+      (.goals[] | select(.id | test("^[a-z][a-z0-9-]{0,28}$") | not) | "malformed ID: \(.id)"),
+      (.goals[] | select(.branch != null and ((.branch | type) != "string" or (.branch | test("^[A-Za-z0-9][A-Za-z0-9._/-]*$") | not)))
+        | "\(.id): malformed branch: \(.branch)"),
+      ([.goals[] | .branch // empty] | group_by(.) | map(select(length > 1) | "several goals use the branch \(.[0])"))[],
+      (.goals[] | select(has("agent_args") and (.agent_args | type) != "string") | "\(.id): agent_args must be a string"),
       (.goals[] | .id as $g | (.copy // [])[] | select(. == "" or test("^/") or test("(^|/)\\.\\.(/|$)") or test("^\\.git(/|$)"))
         | "\($g): copy accepts only relative paths inside the repository: \(.)"),
       (.goals[] | select(has("backend") and (.backend | IN("herdr", "rex") | not)) | "\(.id): invalid backend: \(.backend)"),
@@ -289,7 +293,14 @@ park() {
 }
 
 # --- Workers ------------------------------------------------------------------
+# Herdr allows 32 characters for this name, which is where the limit on goal IDs comes from.
 agent_name() { printf 'pf-%s' "$1"; }
+# Arguments for the agent: those of the setting, then those of the goal, so that the goal can override.
+agent_args_of() {
+  local own; own=$(get_field "$1" '.agent_args // empty')
+  printf '%s' "$PEFLEET_AGENT_ARGS${own:+ $own}"
+}
+branch_of() { local b; b=$(get_field "$1" '.branch // empty'); printf '%s' "${b:-$PEFLEET_BRANCH_PREFIX$1}"; }
 
 # --- Terminal backends --------------------------------------------------------
 # Everything that touches a terminal goes through the term_* functions. Each one forwards to
@@ -328,9 +339,10 @@ herdr_open() {
   set_field "$id" pane "\"$pane\""; set_field "$id" workspace "\"$ws\""
 }
 herdr_start() {
-  local id="$1" out code
+  local id="$1" out code args
+  args=$(agent_args_of "$id")
   # shellcheck disable=SC2086
-  out=$(herdr_cli agent start "$(agent_name "$id")" --kind "$PEFLEET_AGENT_KIND" --pane "$(get_field "$id" .pane)" ${PEFLEET_AGENT_ARGS:+-- $PEFLEET_AGENT_ARGS} 2>&1) && return 0
+  out=$(herdr_cli agent start "$(agent_name "$id")" --kind "$PEFLEET_AGENT_KIND" --pane "$(get_field "$id" .pane)" ${args:+-- $args} 2>&1) && return 0
   code=$(jq -r '.error.code // empty' <<<"$out" 2>/dev/null)
   # The agent is up but sits at a dialog. Retrying would type into that dialog.
   if [ "$code" = "agent_not_ready" ]; then printf '%s' "the agent stopped at a dialog right after it started"; return 2; fi
@@ -360,8 +372,8 @@ rex_open() {
   # --keep-open leaves the session of an agent that has exited. Nobody needs it once a new one starts.
   old=$(get_field "$id" '.workspace // empty')
   case "$old" in session:*) rex_alive "$id" || rex_cli kill "$old" >/dev/null 2>&1 ;; esac
-  # shellcheck disable=SC2086
-  out=$(rex_cli new "pefleet:$id" --cwd "$2" --keep-open --json -- "$PEFLEET_AGENT_KIND" $PEFLEET_AGENT_ARGS 2>&1)
+  # shellcheck disable=SC2046
+  out=$(rex_cli new "pefleet:$id" --cwd "$2" --keep-open --json -- "$PEFLEET_AGENT_KIND" $(agent_args_of "$id") 2>&1)
   block=$(jq -r '.initial_windows[0].block_ids[0] // empty' <<<"$out" 2>/dev/null)
   [ -n "$block" ] || { printf '%s' "cannot create a Rex session: $(head -c 200 <<<"$out")"; return 1; }
   set_field "$id" pane "\"$block\""; set_field "$id" workspace "$(jq -c .session_id <<<"$out")"
@@ -495,9 +507,9 @@ base_plan() {
     reached=$(q -r --arg dep "$dep" "$JQ_DEFS"'($dep | dep_step) as $s
       | .goals[] | select(.id == ($dep | dep_goal)) | if $s == null then empty else .reached[$s].commit // empty end')
     if [ -n "$reached" ] && sha=$(git -C "$top" rev-parse -q --verify "$reached^{commit}" 2>/dev/null); then
-      label="${PEFLEET_BRANCH_PREFIX}${dep}"
-    elif sha=$(git -C "$top" rev-parse -q --verify "refs/heads/${PEFLEET_BRANCH_PREFIX}${dep%%@*}^{commit}" 2>/dev/null); then
-      label="${PEFLEET_BRANCH_PREFIX}${dep%%@*}"
+      label="$(branch_of "${dep%%@*}")@${dep#*@}"
+    elif label=$(branch_of "${dep%%@*}") && sha=$(git -C "$top" rev-parse -q --verify "refs/heads/$label^{commit}" 2>/dev/null); then
+      :
     else
       continue
     fi
@@ -559,7 +571,7 @@ prepare_worktree() {
   root="$PEFLEET_WORKTREE_ROOT"; [ -n "$root" ] || root="$(dirname "$main")/$(basename "$main").worktrees"
   if ! mkdir -p "$root" 2>/dev/null; then park "$id" "cannot create the directory for worktrees: $root"; return 1; fi
   root=$(cd "$root" && pwd -P)
-  wt="$root/$id"; branch="${PEFLEET_BRANCH_PREFIX}$id"
+  wt="$root/$id"; branch=$(branch_of "$id")
 
   if git -C "$top" worktree list --porcelain | grep -F -x "worktree $wt" >/dev/null; then
     cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
@@ -1211,8 +1223,8 @@ csv_json() { jq -cn --arg s "$1" '$s | split(",") | map(select(length > 0))'; }
 
 cmd_add() {
   need_queue
-  local id="${1:-}" prompt="${2:-}" after="" res="" tmo="null" cwd="$PWD" arts="[]" base="" steps="null" copy="[]" setup="null" backend=""
-  [ -n "$id" ] && [ -n "$prompt" ] || die "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON]"
+  local id="${1:-}" prompt="${2:-}" after="" res="" tmo="null" cwd="$PWD" arts="[]" base="" steps="null" copy="[]" setup="null" backend="" branch="" agent_args=""
+  [ -n "$id" ] && [ -n "$prompt" ] || die "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON]"
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -1226,16 +1238,20 @@ cmd_add() {
       --copy) copy=$(jq -c --arg a "$2" '. + [$a]' <<<"$copy"); shift 2 ;;
       --setup) setup=$(jq -cn --arg a "$2" '$a'); shift 2 ;;
       --backend) backend="$2"; shift 2 ;;
+      --branch) branch="$2"; shift 2 ;;
+      --agent-args) agent_args="$2"; shift 2 ;;
       *) die "unknown option: $1" ;;
     esac
   done
   local goal problems
-  goal=$(jq -cn --arg id "$id" --arg p "$prompt" --arg cwd "$cwd" --arg base "$base" --arg backend "$backend" --argjson tmo "$tmo" \
+  goal=$(jq -cn --arg id "$id" --arg p "$prompt" --arg cwd "$cwd" --arg base "$base" --arg backend "$backend" --arg branch "$branch" --arg args "$agent_args" --argjson tmo "$tmo" \
     --argjson after "$(csv_json "$after")" --argjson res "$(csv_json "$res")" --argjson arts "$arts" --argjson steps "$steps" --argjson copy "$copy" --argjson setup "$setup" \
     '{id: $id, prompt: $p, cwd: $cwd, after: $after, resources: $res, status: "pending"}
      + (if $tmo != null then {timeout_min: $tmo} else {} end)
      + (if $base != "" then {base: $base} else {} end)
      + (if $backend != "" then {backend: $backend} else {} end)
+     + (if $branch != "" then {branch: $branch} else {} end)
+     + (if $args != "" then {agent_args: $args} else {} end)
      + (if $steps != null then {steps: $steps} else {} end)
      + (if ($copy | length) > 0 then {copy: $copy} else {} end)
      + (if $setup != null then {setup: $setup} else {} end)
@@ -1428,6 +1444,7 @@ Usage: pefleet.sh <command> [arguments]
                              --artifact PATH     a file that must exist at the end (repeatable)
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend herdr|rex
+                             --branch NAME       --agent-args ARGS
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   next                     print the goals that could start or resume now, without starting them

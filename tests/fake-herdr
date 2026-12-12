@@ -47,6 +47,7 @@ case "${1:-} ${2:-}" in
   "agent start")
     name="$3"; pane=""; shift 3
     while [ $# -gt 0 ]; do case "$1" in --pane) pane="$2"; shift 2 ;; *) shift ;; esac; done
+    [[ "$name" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || err invalid_agent_name
     case "$(behavior "$name")" in
       start-fail) err pane_not_available ;;
       start-blocked) echo "blocked 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"; err agent_not_ready ;;

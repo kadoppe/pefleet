@@ -155,6 +155,39 @@ test_add_rejects_invalid_goals() {
   eq 1 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")" "a rejected goal is not left in the queue"
 }
 
+test_id_length_follows_the_limit_for_agent_names() {
+  # Herdr accepts 32 characters, and the name of the agent is pf-<id>
+  local max="abcdefghij-abcdefghij-abcdefg"
+  ok quiet p add "$max" "A"; ng quiet p add "${max}x" "too long"
+  quiet p tick; eq running "$(status "$max")"
+}
+
+test_agent_args_are_per_goal_and_follow_the_setting() {
+  export PEFLEET_AGENT_ARGS="--verbose"
+  quiet p add a "A" --agent-args "--model opus"; quiet p add b "B"
+  quiet p tick
+  eq 1 "$(cat "$STUB"/*calls.log | grep -c -- '-- .*--verbose --model opus')"
+  eq 2 "$(cat "$STUB"/*calls.log | grep -c -- '-- .*--verbose')" "a goal without its own arguments uses the setting alone"
+}
+
+test_goal_can_name_its_branch() {
+  setup_repo
+  quiet p add a "A" --branch me/feature-a; behave a commit:from-a.txt
+  quiet p add b "B" --after a; behave b working
+  quiet p tick; quiet p tick
+  eq "done" "$(status a)"; ok git rev-parse -q --verify refs/heads/me/feature-a
+  eq me/feature-a "$(field b .base_ref)" "a later goal finds the branch by its name"
+  ok test -e "$WT/b/from-a.txt"
+}
+
+test_branch_names_are_validated() {
+  quiet p add a "A" --branch me/one
+  ng quiet p add b "B" --branch me/one
+  ng quiet p add c "C" --branch "two words"
+  ng quiet p add d "D" --branch "-x"
+  eq 1 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
+}
+
 test_check_detects_dependency_cycle() {
   echo '{"version":1,"goals":[{"id":"a","prompt":"x","after":["b"],"status":"pending"},{"id":"b","prompt":"x","after":["a"],"status":"pending"}]}' \
     > "$PEFLEET_HOME/queue.json"
