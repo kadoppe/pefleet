@@ -10,7 +10,7 @@ PEFLEET="$ROOT/pefleet.sh"
 FILTER="${1:-}"
 
 # --- The environment of each test ---------------------------------------------
-# Tests run one at a time, each in a subshell with a temporary directory of its own as the working directory.
+# Each test runs in a subshell with a temporary directory of its own as the working directory.
 setup() {
   T=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-test.XXXXXX") || exit 1
   T=$(cd "$T" && pwd -P)
@@ -2751,19 +2751,17 @@ test_custom_notifier_receives_title_and_body() {
 
 # --- Running the tests --------------------------------------------------------
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
-pass=0; failed=""
-for t in $(declare -F | awk '{print $3}' | grep '^test_'); do
-  case "$t" in *"$FILTER"*) ;; *) continue ;; esac
-  out=$( ( setup; "$t" ) 2>&1 ); rc=$?
-  # Remove the temporary directories whatever the result (their names are chosen in the subshell, so match a pattern)
-  if [ "$rc" -eq 0 ]; then
-    pass=$((pass + 1)); echo "ok    $t"
-  else
-    failed="$failed $t"; echo "FAIL  $t"; printf '%s\n' "$out" | sed 's/^/      /'
-  fi
-done
-rm -rf "${TMPDIR:-/tmp}"/pefleet-test.??????
-n_failed=$(wc -w <<<"$failed" | tr -d ' ')
+# Each test runs in a process of its own (--one NAME), so that several can run at the same time.
+if [ "$FILTER" = --one ]; then
+  if out=$( ( setup; "$2" ) 2>&1 ); then printf 'ok    %s\n' "$2"
+  else printf 'FAIL  %s\n%s\n' "$2" "$(sed 's/^/      /' <<<"$out")"; fi
+  exit 0
+fi
+export TMPDIR; TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-tests.XXXXXX") || exit 1
+trap 'rm -rf "$TMPDIR"' EXIT
+declare -F | awk '{print $3}' | grep '^test_' | grep -F -- "$FILTER" \
+  | xargs -P "${TEST_JOBS:-8}" -n 1 "$BASH" "$0" --one | tee "$TMPDIR/results"
+n_failed=$(grep -c '^FAIL  ' "$TMPDIR/results")
 echo "---"
-echo "$pass passed, $n_failed failed"
+echo "$(grep -c '^ok    ' "$TMPDIR/results") passed, $n_failed failed"
 [ "$n_failed" -eq 0 ]

@@ -650,6 +650,9 @@ TEST_BACKEND=rex tests/run.sh
 
 # Only tests with "park" in their name
 tests/run.sh park
+
+# One at a time instead of eight, if a slow machine makes tests fail
+TEST_JOBS=1 tests/run.sh
 ```
 
 The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
