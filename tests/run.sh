@@ -1266,11 +1266,12 @@ test_pipeline_is_copied_into_the_goal() {
 }
 
 test_unknown_or_broken_pipeline_is_refused() {
-  ng quiet p add a "A" --pipeline nope
-  ng quiet p add a "A" --pipeline ../queue
-  echo '[{"name": "x"' | home_file pipelines/broken.json; ng quiet p add a "A" --pipeline broken
+  has "$(p add a "A" --pipeline nope 2>&1)" "no such pipeline: nope"
+  has "$(p add a "A" --pipeline ../queue 2>&1)" "malformed pipeline name"
+  echo '[{"name": "x"' | home_file pipelines/broken.json
+  has "$(p add a "A" --pipeline broken 2>&1)" "cannot read the pipeline"
   echo '[{"name": "x", "prompt": "p"}]' | home_file pipelines/fine.json
-  ng quiet p add a "A" --pipeline fine --steps-file "$(steps_file '[{"name": "y", "prompt": "q"}]')"
+  has "$(p add a "A" --pipeline fine --steps-file "$(steps_file '[{"name": "y", "prompt": "q"}]')" 2>&1)" "use either"
   eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
 }
 
@@ -2761,18 +2762,24 @@ test_custom_notifier_receives_title_and_body() {
 }
 
 # --- Running the tests --------------------------------------------------------
+# A round survives a crash while it handles one goal, and only the log tells.
+no_crash() { if grep crashed "$PEFLEET_HOME/pefleet.log" 2>/dev/null; then fail "pefleet crashed"; fi; }
+
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 # Each test runs in a process of its own (--one NAME), so that several can run at the same time.
 if [ "$FILTER" = --one ]; then
-  if out=$( ( setup; "$2" ) 2>&1 ); then printf 'ok    %s\n' "$2"
+  if out=$( ( setup; "$2"; no_crash ) 2>&1 ); then printf 'ok    %s\n' "$2"
   else printf 'FAIL  %s\n%s\n' "$2" "$(sed 's/^/      /' <<<"$out")"; fi
   exit 0
 fi
 export TMPDIR; TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-tests.XXXXXX") || exit 1
 trap 'rm -rf "$TMPDIR"' EXIT
-declare -F | awk '{print $3}' | grep '^test_' | grep -F -- "$FILTER" \
-  | xargs -P "${TEST_JOBS:-8}" -n 1 "$BASH" "$0" --one | tee "$TMPDIR/results"
-n_failed=$(grep -c '^FAIL  ' "$TMPDIR/results")
+declare -F | awk '{print $3}' | grep '^test_' | grep -F -- "$FILTER" > "$TMPDIR/selected" \
+  || { echo "no test matches: $FILTER" >&2; exit 2; }
+< "$TMPDIR/selected" xargs -P "${TEST_JOBS:-8}" -n 1 "$BASH" "$0" --one | tee "$TMPDIR/results"
+n_failed=$(grep -c '^FAIL  ' "$TMPDIR/results"); n_passed=$(grep -c '^ok    ' "$TMPDIR/results")
+n_lost=$(( $(wc -l < "$TMPDIR/selected") - n_passed - n_failed ))
 echo "---"
-echo "$(grep -c '^ok    ' "$TMPDIR/results") passed, $n_failed failed"
-[ "$n_failed" -eq 0 ]
+echo "$n_passed passed, $n_failed failed"
+[ "$n_lost" -eq 0 ] || echo "$n_lost ended without a result"
+[ "$n_failed" -eq 0 ] && [ "$n_lost" -eq 0 ]
