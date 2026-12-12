@@ -2506,6 +2506,80 @@ test_blocked_agent_is_parked_even_if_command_is_running() {
   has "$(field a .park_reason)" "an approval or an answer"
 }
 
+# Write a made-up transcript of a worker that started a command in the background and ended its turn.
+# Usage: transcript_background <id> <seconds> [notified|stopped]   With the third argument, the command has ended
+transcript_background() {
+  local id="$1" age="$2" ended="${3:-}" dir
+  dir=$(transcript_dir "$id"); mkdir -p "$dir"
+  jq -cn --arg id "$id" --arg tok "$(field "$id" .token)" --argjson age "$age" --arg e "$ended" '
+    def ts($a): (now - $a | floor | todate | sub("Z$"; ".000Z"));
+    {type: "user", timestamp: ts($age + 30), message: {role: "user", content: "request `\($id)` and `\($tok)`"}},
+    {type: "assistant", timestamp: ts($age + 1), message: {role: "assistant", content: [{type: "tool_use", id: "toolu_fixture_1", name: "Bash", input: {command: "make slow-check", run_in_background: true}}]}},
+    {type: "user", timestamp: ts($age), toolUseResult: {stdout: "", backgroundTaskId: "bfixture1"},
+     message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_fixture_1", content: "Command running in background with ID: bfixture1"}]}},
+    (if $e == "notified" then {type: "queue-operation", timestamp: ts($age), content: "<task-notification>\n<task-id>bfixture1</task-id>"}
+     elif $e == "stopped" then
+       {type: "assistant", timestamp: ts($age), message: {role: "assistant", content: [{type: "tool_use", id: "toolu_fixture_2", name: "TaskStop", input: {task_id: "bfixture1"}}]}},
+       {type: "user", timestamp: ts($age), message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_fixture_2", content: "ok"}]}}
+     else empty end)' > "$dir/session-$id.jsonl"
+}
+
+test_idle_worker_with_a_background_command_is_not_nudged() {
+  export PEFLEET_IDLE_GRACE_SECS=60
+  quiet p add a "A"; behave a silent
+  quiet p tick; age_start a
+  transcript_background a 700; procs a running
+  quiet p tick; quiet p tick
+  eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')"
+  has "$(p list | grep '^a ')" "waiting for a command (in the background)"
+  eq 1 "$(grep -c 'still running' "$PEFLEET_HOME/pefleet.log")" "logged only once"
+}
+
+test_background_command_needs_both_signs() {
+  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_MAX_PARALLEL=4
+  local g; for g in a b c d; do quiet p add "$g" "G"; behave "$g" silent; done
+  quiet p tick; for g in a b c d; do age_start "$g"; done
+  transcript_background a 700 notified; transcript_background b 700 stopped
+  transcript_tool c 700 resolved; transcript_background d 700
+  for g in a b c d; do procs "$g" running; done; rm "$STUB/procinfo/$(field d .pane)"
+  quiet p tick
+  eq 2 "$(calls '^agent prompt pf-a')" "the command has ended by itself"
+  eq 2 "$(calls '^agent prompt pf-b')" "the worker has stopped the command"
+  eq 2 "$(calls '^agent prompt pf-c')" "a helper process alone is no command"
+  eq 2 "$(calls '^agent prompt pf-d')" "the processes are unknown"
+}
+
+test_background_command_that_never_ends_is_a_stall() {
+  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_COMMAND_SECS=650
+  quiet p add a "A"; behave a silent
+  quiet p tick; age_start a
+  transcript_background a 700; procs a running
+  quiet p tick; eq 2 "$(calls '^agent prompt pf-a')"
+  age_nudge a; quiet p tick; eq park "$(status a)"
+}
+
+# A worker that has declared completion but still looks busy
+declared_but_busy() {
+  quiet p add "$1" "A"; behave "$1" working; quiet p tick; age_start "$1"
+  echo "⏺ PEFLEET_DONE: $1 $(cat "$STUB/token.pf-$1")" >> "$STUB/out/pf-$1"
+}
+
+test_declaration_counts_when_the_worker_only_looks_busy() {
+  export PEFLEET_IDLE_GRACE_SECS=60
+  declared_but_busy a; transcript_tool a 100 resolved; procs a running
+  quiet p tick; eq "done" "$(status a)" "a helper process does not keep the goal open"
+}
+
+test_declaration_waits_while_there_are_signs_of_work() {
+  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_SECS=600
+  declared_but_busy a; transcript_tool a 5 resolved; quiet p tick
+  eq running "$(status a)" "something was recorded a moment ago"
+  transcript_tool a 100; quiet p tick
+  eq running "$(status a)" "a tool call has no result yet"
+  transcript_background a 100; quiet p tick
+  eq running "$(status a)" "a background command has not ended"
+}
+
 # --- Completion after parking -------------------------------------------------
 # Park the goal through a timeout. The worker declares completion afterwards
 park_by_timeout() { quiet p tick; sleep 1; quiet p tick; eq park "$(status "$1")"; }

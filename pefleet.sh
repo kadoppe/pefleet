@@ -969,6 +969,42 @@ waiting_on_command() {
   printf '%s' "$tools"
 }
 
+# Print the background commands of the worker that have not ended, separated by commas (empty if none).
+# The call that starts one returns at once, with an id. A notification with this id, or a call that
+# stops the command, marks the end. The start can be far back, so this reads the whole transcript.
+open_background() {
+  grep -F -e backgroundTaskId -e '<task-id>' -e TaskStop "$1" 2>/dev/null | jq -R -n -r '
+    [inputs | fromjson? | objects] as $recs
+    | ([$recs[] | tostring | scan("<task-id>([^<]+)</task-id>")[0]]
+       + [$recs[] | select(.type == "assistant") | .message.content? | arrays | .[] | objects
+          | select(.type == "tool_use" and .name == "TaskStop") | .input.task_id]) as $ended
+    | [$recs[] | .toolUseResult? | objects | .backgroundTaskId // empty | select(IN($ended[]) | not)]
+    | unique | join(",")' 2>/dev/null
+}
+
+# The agent can end its turn while a command it started goes on in the background. It continues by
+# itself when the command ends, so the worker is idle but not stalled. As above, both sources have to
+# agree: idle agents can have helper processes that never end (observed).
+# $2: the transcript, $3: seconds of silence
+background_command() {
+  local n
+  [ "$PEFLEET_COMMAND_WAIT" = 1 ] || return 1
+  [ -n "$(open_background "$2")" ] || return 1
+  n=$(command_procs "$1") || return 1
+  [ "$n" -gt 0 ] || return 1
+  [ "$PEFLEET_STALL_COMMAND_SECS" -le 0 ] || [ "$3" -le "$PEFLEET_STALL_COMMAND_SECS" ]
+}
+
+# Does a worker that looks busy show no sign of work? The status of an agent can stay "working" after
+# its last reply (observed). Processes do not help here, because helpers may live on. The transcript
+# has to be silent, without an open tool call and without a background command.
+settled() {
+  local quiet
+  quiet=$(quiet_secs "$1") || return 1
+  [ "${quiet%% *}" -gt "$PEFLEET_IDLE_GRACE_SECS" ] || return 1
+  [ -z "$(transcript_pending_tools "${quiet#* }")" ] && [ -z "$(open_background "${quiet#* }")" ]
+}
+
 fmt_secs() {
   if [ "$1" -lt 60 ]; then printf '%ss' "$1"
   elif [ "$1" -lt 3600 ]; then printf '%sm%02ds' $(($1 / 60)) $(($1 % 60))
@@ -1191,7 +1227,7 @@ reap_goal() {
 
   # Look at the evidence first. After finishing and declaring, an agent can end up blocked by a dialog
   # that has nothing to do with the work (observed). Evidence outranks the status.
-  if [ "$ast" != "working" ]; then
+  if [ "$ast" != "working" ] || settled "$id"; then
     out=$(term_read "$id")
     dline=$(last_line "$out" "$DONE_MARK: $id $token")
     hline=$(last_line "$out" "$HUMAN_MARK: $token")
@@ -1237,6 +1273,13 @@ $miss" "declared completion without meeting the conditions: $(tr '\n' ' ' <<<"$m
     case "$ast" in
       idle|"done")
         [ "$quiet" -gt "$PEFLEET_IDLE_GRACE_SECS" ] || return 0
+        if background_command "$id" "$tr" "$quiet"; then
+          [ "$(get_field "$id" '.command_wait // empty')" != "" ] || {
+            set_field "$id" command_wait '"in the background"'
+            log "INFO $id: idle, but a command it started is still running"
+          }
+          return 0
+        fi
         nudge "$id" "$STALL_IDLE_TEXT" "stalled: idle without a declaration, and the transcript has been silent for $(fmt_secs "$quiet")" ;;
       working)
         if [ "$PEFLEET_STALL_SECS" -le 0 ] || [ "$quiet" -le "$PEFLEET_STALL_SECS" ]; then

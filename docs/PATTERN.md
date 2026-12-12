@@ -636,6 +636,16 @@ for a command. The longer limit or the timeout catches it. Also, telling process
 group comes from observing the current Claude Code, and may change. If it does, no live command is
 found any more, and the normal rule applies.
 
+A command started in the background leaves no open tool call: the call returns at once with an id,
+the turn ends, and the agent continues when the command does. For an idle worker, the first source is
+therefore an id without a later notification or a call that stops the command. The second source stays
+necessary and stays insufficient. Idle agents were seen with helper processes that never end, and
+taking those for commands would delay the detection of a stall until the longer limit.
+
+The reverse also happens. The terminal reports an agent as busy although it has written its last
+reply. If it has declared completion and the transcript is silent, without an open tool call or a
+background command, the declaration counts.
+
 ### A dialog is not a stall
 
 A worker that stopped at an approval or a settings dialog writes nothing to the transcript either.
