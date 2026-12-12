@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# A stand-in for the rex CLI. It covers only what pefleet.sh calls.
+#
+# The agent itself is played by fake-herdr, so a test describes the worker once
+# ($STUB/behavior/<name>) and runs against either backend. calls.log therefore holds
+# "agent start" and "agent prompt" lines for Rex too. The Rex calls go to rex-calls.log.
+#
+#   blocks/<block>   the agent's name. Gone once the session is killed
+#   typed/<block>    text written but not submitted yet
+set -u
+STUB="${STUB:?STUB is not set}"
+HERDR="$(dirname "$0")/fake-herdr"
+mkdir -p "$STUB/blocks" "$STUB/typed" "$STUB/panes" "$STUB/agents"
+echo "$*" | head -1 >> "$STUB/rex-calls.log"
+fail() { echo "rex: $1" >&2; exit 1; }
+
+# Options come before "--", in any order
+words=(); block=""; cwd=""
+all=("$@"); i=0
+while [ "$i" -lt "${#all[@]}" ]; do
+  case "${all[$i]}" in
+    --) break ;;
+    -b) i=$((i + 1)); block="${all[$i]}" ;;
+    -s|--cwd) [ "${all[$i]}" = "-s" ] || cwd="${all[$((i + 1))]}"; i=$((i + 1)) ;;
+    -*) ;;
+    *) words+=("${all[$i]}") ;;
+  esac
+  i=$((i + 1))
+done
+name=""; [ -z "$block" ] || name=$(cat "$STUB/blocks/$block" 2>/dev/null) || fail "no such block: $block"
+
+case "${words[*]:0:1}" in
+  new)
+    n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
+    name="pf-${words[1]#pefleet:}"
+    echo "$name" > "$STUB/blocks/block:$n"; echo "$cwd" > "$STUB/panes/block:$n"
+    rm -f "$STUB/agents/$name"
+    "$HERDR" agent start "$name" --pane "block:$n" >/dev/null 2>&1
+    echo "{\"session_id\":\"session:$n\",\"initial_windows\":[{\"block_ids\":[\"block:$n\"]}]}" ;;
+  kill)
+    rm -f "$STUB/blocks/block:${words[1]#session:}" ;;
+  block)
+    case "${words[2]}" in
+      process)
+        if [ -f "$STUB/agents/$name" ]; then
+          echo "{\"last_exit\":null,\"child\":{\"pid\":100},\"foreground\":$(pid=$(cat "$STUB/procinfo/$block" 2>/dev/null) && echo "{\"pid\":$pid}" || echo null)}"
+        else echo '{"last_exit":{"exit_code":1}}'; fi ;;
+      program_status)
+        if [ -f "$STUB/agents/$name" ] && [ ! -f "$STUB/mute/$name" ]; then
+          read -r st seq < "$STUB/agents/$name"
+          echo "{\"records\":[{\"state\":\"$st\",\"updated_at\":\"t$seq\"}]}"
+        else echo '{"records":[]}'; fi ;;
+      *) fail "unsupported method: ${words[2]}" ;;
+    esac ;;
+  send) cat >> "$STUB/typed/$block" ;;
+  send-key)
+    [ "${words[1]}" = "enter" ] || fail "unsupported key: ${words[1]}"
+    "$HERDR" agent prompt "$name" "$(cat "$STUB/typed/$block")"; rm -f "$STUB/typed/$block" ;;
+  capture) cat "$STUB/out/$name" 2>/dev/null ;;
+  *) fail "unsupported call: $*" ;;
+esac

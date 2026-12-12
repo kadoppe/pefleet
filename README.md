@@ -1,0 +1,585 @@
+# pefleet
+
+pefleet runs several coding agents in parallel from a queue of goals. You write down the work, what depends on what, and which goals must never run together. pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
+
+Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose.
+
+- **Agents do not grade themselves.** A goal is done when the agent has declared it, the files you named exist, and everything is committed.
+- **You decide where to look.** A goal can have steps, with gates between them where it waits for your approval.
+- **Trouble comes to you.** When a goal times out, stalls or needs an answer, pefleet parks it and sends a notification.
+- **The control is plain code.** pefleet is one bash script. It never calls an LLM itself; locks, timeouts and completion checks are deterministic.
+
+The results stay on local branches. pefleet does not push, open pull requests or merge into your own branches.
+
+[docs/PATTERN.md](docs/PATTERN.md) explains the design and the reasons behind it.
+
+> **Status:** a personal project, published as a small reference implementation. There is no promise of support. It depends on details of Herdr, Rex and Claude Code that can change and break it. See [What has been tested](#what-has-been-tested).
+
+## Before you run it
+
+**Agents run with whatever permissions you configure.** pefleet adds no sandbox. A worktree keeps goals out of each other's files, but it does not restrict what an agent can do on your machine.
+
+**pefleet never answers a permission dialog.** When an agent asks for an approval, a folder trust confirmation or an answer, pefleet parks the goal and leaves the dialog to you. Work that should run unattended has to be allowed in the agent's own settings beforehand.
+
+## Requirements
+
+You need one of these two terminals. The workers run in it.
+
+| Terminal | What must hold |
+|---|---|
+| [Herdr](https://herdr.dev) (default) | Run pefleet inside a Herdr pane |
+| [Rex](https://www.superlogical.com/rex) | The `rex` CLI works. You can run pefleet from any terminal |
+
+You also need:
+
+- [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
+- bash 3.2 or later, jq 1.6 or later, and git.
+- macOS. Linux has not been tried.
+
+Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
+
+## Quick start
+
+This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking.
+
+```bash
+git clone https://github.com/kadoppe/pefleet.git
+mkdir pefleet-demo && cd pefleet-demo && git init
+
+mkdir .claude
+echo '{"permissions": {"allow": ["Edit", "Write", "Bash(git add:*)", "Bash(git commit:*)"]}}' > .claude/settings.json
+echo '.pefleet/' > .gitignore
+git add -A && git commit -m "Initial commit"
+
+../pefleet/pefleet.sh init
+../pefleet/pefleet.sh add hello "Write a short greeting in hello.txt and commit it" --artifact hello.txt
+```
+
+If you use Rex, say so in the settings file:
+
+```bash
+echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf
+```
+
+Start the daemon. It stays in the foreground and exits when every goal is done.
+
+```bash
+../pefleet/pefleet.sh run
+```
+
+From a second terminal, in the same directory, see how it is going:
+
+```bash
+../pefleet/pefleet.sh list
+```
+
+Claude Code may ask whether you trust the new folder. The goal is then parked. Answer the dialog in the worker's terminal and resume the goal:
+
+```bash
+../pefleet/pefleet.sh continue hello
+```
+
+When the goal is done, look at the result and remove the worktree:
+
+```bash
+git show pefleet/hello
+../pefleet/pefleet.sh clean
+```
+
+The state lives in `./.pefleet`, so run every command from the same directory, or set `PEFLEET_HOME`. The examples below write `./pefleet.sh` for wherever you put the script.
+
+## How it works
+
+A **goal** is a piece of work with a prompt. The **daemon** (`run`) repeats a **round** every 20 seconds. In each round it:
+
+1. applies gate verdicts that arrived from outside,
+2. checks the running goals: finished, waiting for an answer, timed out or stalled,
+3. checks whether parked goals have met their completion conditions since,
+4. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time.
+
+To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace or a Rex session), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal.
+
+### When a goal is complete
+
+All of these must hold:
+
+- The worker wrote the **declaration**, a line in an agreed format. It contains a **token** that changes with every request, so an old declaration does not count.
+- The **artifacts** exist. These are the files you listed with `--artifact` or `done_when.artifacts`.
+- The worktree is on the goal's branch and has no uncommitted changes.
+
+If a worker declares completion too early, pefleet tells it once what is missing. The next time, the goal is parked.
+
+### Goal status
+
+| Status | Meaning |
+|---|---|
+| `pending` | Not started |
+| `launching` | Being started, or being given a step |
+| `running` | The worker is on it |
+| `waiting` | Under way, and will resume when a slot and its resources are free |
+| `gate` | Stopped at a gate, waiting for a person |
+| `park` | Stopped because pefleet cannot go on by itself, waiting for a person |
+| `done` | Complete |
+
+`list` shows the status, the current step, how long the worker has been silent, and what the goal waits for:
+
+```text
+ID           STATUS   STEP        QUIET  WAITING-ON               NOTE
+tags-schema  running  -           12s    -                        -
+tags-api     pending  -           -      after:tags-schema        -
+search       running  1/4 design  2m05s  -                        -
+search-docs  pending  -           -      after:search@acceptance  -
+```
+
+## Dependencies and resources
+
+```bash
+./pefleet.sh add tags-schema "Write a migration that adds a tags table" \
+  --resources db-schema --artifact notes/tags-schema.md
+./pefleet.sh add tags-api "Implement the API for tags" --after tags-schema
+```
+
+**`after`** lists what must happen first. It has two forms:
+
+| Form | Met when |
+|---|---|
+| `"<id>"` | That goal is done |
+| `"<id>@<step>"` | That goal has reached that step, so every step before it is complete |
+
+**`resources`** are names you make up, such as `db-schema`. Two goals that declare the same name never run at the same time.
+
+### Starting at a reached step
+
+With `--after search@acceptance`, a goal starts as soon as `search` arrives at its `acceptance` step. It does not wait for the review there. `search` has to be in the queue already.
+
+- The new goal starts from the commit at which the other goal reached that step, even if that goal has moved on. To start from the final result, use the form with only the ID.
+- If the other goal is rejected back to an earlier step, goals that have not started wait until it arrives again. Goals that have already started keep running.
+- The step must exist and cannot be the first one. `add` refuses other values, and it refuses cycles.
+
+The work you build on may still change. Use this form only where that is acceptable.
+
+### How long resources are held
+
+- A goal's `resources` are held while it runs. A step's `resources` are held only during that step.
+- If another goal holds what the next step needs, the goal becomes `waiting` and releases everything, including its own `resources`. This avoids deadlocks.
+- At a gate, everything is released. A gate with `"hold": true` keeps the goal's resources and those of the work step before it.
+- A parked goal keeps its resources, unless `PEFLEET_PARK_HOLDS=0`. With that setting, `continue` refuses while another goal has them.
+- When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, it releases everything and waits.
+
+## Steps and gates
+
+A goal can have steps that run in order. A **work step** gives the worker a request, and is checked for completion like a goal. A **gate** stops the goal until a person approves. The same worker does all the steps.
+
+Put the steps in a JSON file, for example `steps.json`:
+
+```json
+[
+  { "name": "design", "prompt": "Write a design note in notes/search.md. Do not implement anything yet.",
+    "done_when": { "artifacts": ["notes/search.md"] } },
+  { "name": "design-review", "type": "gate", "note": "read notes/search.md" },
+  { "name": "impl", "prompt": "Implement the design in notes/search.md.", "resources": ["db-schema"] },
+  { "name": "acceptance", "type": "gate", "hold": true, "note": "try it out" }
+]
+```
+
+```bash
+./pefleet.sh add search "Add full-text search for bookmarks" --steps-file steps.json
+./pefleet.sh add search-docs "Write docs/search.md about the search" --after search@acceptance
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | Name of the step, unique within the goal. Same format as a goal ID |
+| `type` | `agent` (a work step, the default) or `gate`. The first step must be a work step |
+| `prompt` | The request. Required for a work step. The goal's own `prompt` is sent before it |
+| `done_when.artifacts` | Files that must exist for this step to be complete |
+| `resources` | Resources held only during this step |
+| `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
+| `hold` | For a gate: `true` keeps resources while it waits |
+| `note` | For a gate: a short note shown to the person |
+
+In a goal with steps, only the artifacts listed on the steps count. `--artifact` applies to goals without steps.
+
+### Approving and rejecting
+
+```bash
+# Go on to the next step
+./pefleet.sh approve search
+
+# Go back to the work step before the gate
+./pefleet.sh reject search "Include tags in the search"
+
+# Go back to a step you name
+./pefleet.sh reject search "Compare the options again" --to design
+
+# Read the feedback from standard input
+./pefleet.sh reject search - < review.txt
+```
+
+- Both commands only change the queue. The next round gives the work to the worker, so you can run them while the daemon is running.
+- The feedback is saved in the queue and goes into the next request to the worker.
+- A rejection leaves the files and commits alone. The worker addresses the feedback on top of its earlier work.
+- The goal goes through all steps after that point again, including the gates.
+- `reject` also works on a parked goal. Without `--to` it goes back to the work step before the current one.
+
+## When a goal waits for a person
+
+You get a notification when a goal reaches a gate, when it is parked, and when a parked goal turns out to meet its completion conditions after all.
+
+While any goal is at a gate or parked, the daemon keeps running, so your decision takes effect in the next round. Stop it with `./pefleet.sh stop` or Ctrl-C. The workers and the queue stay as they are, and `run` picks them up again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person.
+
+### Dealing with a parked goal
+
+Look at the worker in its terminal, then choose:
+
+| Command | What it does |
+|---|---|
+| `continue <id> [text]` | Resumes the same step, with extra instructions if you give any |
+| `accept <id>` | Checks the completion conditions again. If they hold, moves on to the next step, or finishes the goal after the last one. Otherwise changes nothing |
+| `reject <id> <feedback>` | Sends the goal back to an earlier work step |
+| `done <id>` | Marks the whole goal as done without checking anything. Remaining steps are skipped |
+| `reset <id>` | Sets the goal back to pending at its first step. The worktree and its commits stay |
+
+If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, `continue` sends all of it again, with any feedback. If the worker is gone, the next round starts a new one.
+
+A parked worker may still finish. pefleet sends it nothing, but keeps watching. When the conditions are met, `list` says so:
+
+```text
+ID           STATUS  STEP  QUIET  WAITING-ON  NOTE
+tags-schema  park    -     -      -           meets its completion conditions (check, then accept or done). Parked because: timed out (60 min, agent status: working)
+```
+
+The goal stays parked, and the goals after it stay pending, until you decide.
+
+## Worktrees
+
+Each goal works in a git worktree of its own, created from the repository in its `cwd` (by default, the directory where you ran `add`). A goal whose `cwd` is not in a git repository is parked. Set `PEFLEET_WORKTREE=0` to let the workers run directly in `cwd` instead.
+
+| | |
+|---|---|
+| Location | `<repository>.worktrees/<goal ID>`, next to the repository. If `cwd` is a subdirectory, the worker starts in the same subdirectory of the worktree |
+| Branch | `pefleet/<goal ID>` |
+| Reuse | An existing worktree is used as it is. If only the branch is left, the new worktree continues from that branch |
+| Cleanup | Only when you run `clean` |
+
+### Starting point
+
+When pefleet creates the branch of a goal, it starts from the first of these that applies:
+
+1. The goal's `base`, if set.
+2. The results of the goals in `after`. With several, pefleet merges them in the order you wrote them. `PEFLEET_MERGE_AFTER=0` turns the merge off, and such a goal then starts from `HEAD`.
+3. `HEAD` of the checkout in `cwd`.
+
+pefleet does not resolve merge conflicts. It undoes the merge, removes the new worktree and branch, and parks the goal with the names of the conflicting files. To go on, prepare a merged branch and set it as the goal's `base` in `queue.json`, or fix the branches of the earlier goals. Then use `continue`.
+
+### Cleaning up
+
+```bash
+# All finished goals
+./pefleet.sh clean
+
+# Only this one
+./pefleet.sh clean tags-schema
+```
+
+`clean` removes the worktree of a finished goal and closes the worker's place. It keeps a worktree that has uncommitted changes or untracked files. Files that git ignores are deleted with the worktree. Branches are always kept. `rm` removes a goal from the queue and keeps both its worktree and its branch.
+
+### Copying untracked files
+
+A new worktree contains only the files git tracks. Local settings and installed packages are missing. You can list files or directories to copy. Nothing is copied by default.
+
+```bash
+# For every goal, in pefleet.conf
+PEFLEET_WORKTREE_COPY=".env.local:config/local.json"
+
+# For one goal, in addition to the setting
+./pefleet.sh add tags-api "Implement the API for tags" --copy vendor-cache
+```
+
+- Write paths relative to the top of the repository. Patterns do not work. A directory is copied with its contents.
+- A path is copied only if it exists in the original checkout, git ignores it, and the worktree does not have it yet. A file that git does not ignore could end up in the worker's commits.
+- Absolute paths, paths with `..` and anything in `.git` are never copied. `add --copy` refuses them.
+- A path that cannot be copied does not stop the goal. The log and the goal's `copy_skipped` say why.
+- Files are copied only into a newly created worktree.
+
+The agent can read everything you copy. Keep that in mind for files with secrets.
+
+### Running a setup command
+
+To install packages or generate code before the worker starts, give pefleet a command. Nothing runs by default.
+
+```bash
+# For every goal, in pefleet.conf
+PEFLEET_WORKTREE_SETUP="./scripts/prepare-worktree.sh"
+
+# A different command for one goal
+./pefleet.sh add tags-api "Implement the API for tags" --setup "./scripts/prepare-worktree.sh --with-fixtures"
+
+# No setup for this goal
+./pefleet.sh add tags-notes "Write a design note about tags" --setup ""
+```
+
+`prepare-worktree.sh` stands for a script in your own repository.
+
+- **How it runs:** with `bash -c`, at the top of the worktree, without standard input. It runs after merges and copies, and before the worker starts.
+- **Permissions:** it runs with the same permissions as pefleet. The agent's permission settings do not apply.
+- **Failure:** a nonzero exit code, or running longer than `PEFLEET_SETUP_TIMEOUT_SECS`, parks the goal before the worker starts. The time limit also stops the processes the command started. The full output is in `$PEFLEET_HOME/setup/<goal ID>.log`.
+- **Repeats:** after a failure, fix the cause and use `continue`. The setup runs again, so write it in a way that allows this. After a success it does not run again in the same worktree.
+- **Files it creates:** git should ignore them. Otherwise they get into the worker's commits or block completion. pefleet logs a warning and records them in `setup_run.dirty`.
+- **Other goals wait:** rounds stop while a setup runs. `stop` also takes effect only after the setup and the launch of that goal have finished.
+- **Without worktrees** (`PEFLEET_WORKTREE=0`), no setup runs.
+
+The command gets these variables:
+
+| Variable | Meaning |
+|---|---|
+| `PEFLEET_GOAL_ID` | ID of the goal |
+| `PEFLEET_GOAL_WORKTREE` | The goal's worktree |
+| `PEFLEET_GOAL_WORKDIR` | The directory the worker will start in |
+| `PEFLEET_GOAL_BRANCH` | The goal's branch |
+| `PEFLEET_GOAL_REPO` | The main checkout of the repository |
+
+## Stall detection
+
+pefleet measures how long a running worker has been silent. It uses the newest timestamp in the **transcript**, the session file that Claude Code writes, including those of subagents. `list` shows this time under QUIET.
+
+| Worker | Counts as a **stall** after |
+|---|---|
+| Idle, without a declaration | `PEFLEET_IDLE_GRACE_SECS` of silence |
+| Looks busy | `PEFLEET_STALL_SECS` of silence |
+| Looks busy and waits for a command | `PEFLEET_STALL_COMMAND_SECS` of silence |
+
+A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message and is parked at once.
+
+- A worker counts as waiting for a command when the transcript has a tool call without a result and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)` once the silence exceeds `PEFLEET_STALL_SECS`.
+- pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
+- A long reply without tool calls also leaves the transcript silent. Raise `PEFLEET_STALL_SECS` if your goals often need one.
+- Without a transcript, QUIET shows `?`. pefleet then only notices workers that stay idle. The timeout covers a worker that looks busy but is stuck.
+
+The timeout applies to each step, and starts again with each new request and with `continue`.
+
+## Terminals and agents
+
+`PEFLEET_BACKEND` chooses the terminal: `herdr` (default) or `rex`. A goal can have its own, with `add --backend rex` or `"backend": "rex"` in `queue.json`. Goals on different terminals can run side by side. The backend is written to the goal at launch, so changing the setting later does not affect workers that already exist.
+
+| | Herdr | Rex |
+|---|---|---|
+| The worker's place | A workspace labeled `pefleet:<id>` | A session labeled `pefleet:<id>`, with the worker as its only block |
+| `PEFLEET_AGENT_KIND` | Passed to `herdr agent start --kind` | The command to run |
+| Which agents can work | Those Herdr supports | Those that report their state to Rex |
+| Notifications | Herdr's own | The desktop: `osascript` on macOS, `notify-send` elsewhere |
+
+Neither opens a new place in front of what you are looking at.
+
+Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, and its goal is parked. Claude Code is the only agent checked.
+
+To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
+
+## Gate verdicts from other tools
+
+A review tool can approve or reject a gate by writing a file. pefleet does not know or call any particular tool.
+
+1. Read which gates are waiting. `gates` prints one JSON object per line:
+
+   ```bash
+   ./pefleet.sh gates
+   ```
+
+   ```json
+   {"goal":"search","gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a..."}
+   ```
+
+2. Write the verdict to a file in `$PEFLEET_HOME/verdicts/`. Use another name first, then rename it to `*.json` with `mv`, so that pefleet never reads half a file.
+
+   ```json
+   {"goal": "search", "gate": "design-review", "since": 1795400000, "verdict": "reject",
+    "feedback": "The note does not say how the index is updated", "to": "design", "source": "example-review"}
+   ```
+
+3. The next round applies it.
+
+| Key | Meaning |
+|---|---|
+| `goal`, `gate`, `since` | Which stop the verdict is for. Copy them from `gates`. Required |
+| `verdict` | `approve` or `reject`. Required |
+| `feedback` | What to fix. Required for `reject` |
+| `to` | The work step to go back to. Defaults to the one before the gate |
+| `source` | Who decided. Kept in the queue and the log |
+
+A verdict has the same effect as the `approve` and `reject` commands. Applied files move to `verdicts/applied/`. A file that is malformed, or is for another gate or an earlier stop at the same gate, changes nothing. It moves to `verdicts/ignored/`, with the reason in a `.reason` file next to it.
+
+Any program that can write to this directory can pass a gate, and its feedback goes into the worker's prompt. Decide in your adapter whose verdicts to forward.
+
+[examples/verdict-adapter.sh](examples/verdict-adapter.sh) is an adapter for a made-up review tool. For a real one, change the part that reads the result.
+
+## Reference
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `init` | Create an empty queue |
+| `add <id> <prompt> [options]` | Add a goal |
+| `list` | Show all goals |
+| `check` | Validate `queue.json` |
+| `next` | Print the goals that could start or resume now, without starting them |
+| `run` | Run rounds until every goal is done |
+| `tick` | Run a single round |
+| `stop` | Stop the daemon. Workers and the queue stay |
+| `gates` | Print the goals waiting at a gate as JSON |
+| `approve <id>` | Approve a gate |
+| `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step. `-` reads the feedback from standard input |
+| `continue <id> [text]` | Resume a parked goal |
+| `accept <id>` | Accept a parked goal that now meets its conditions |
+| `done <id>` | Mark a goal as done, whatever its state |
+| `reset <id>` | Set a goal back to pending at its first step |
+| `rm <id>` | Remove a goal that is not running |
+| `clean [id...]` | Remove the worktrees of finished goals |
+| `help` | Show the usage |
+
+Options of `add`:
+
+| Option | Meaning |
+|---|---|
+| `--after a,b@STEP` | Dependencies, separated by commas |
+| `--resources r,s` | Resources, separated by commas |
+| `--steps-file JSON` | File with the steps |
+| `--artifact PATH` | A file that must exist at the end. Repeatable |
+| `--timeout-min N` | Timeout in minutes |
+| `--cwd DIR` | Working directory. Defaults to the current one |
+| `--base REF` | Starting point of the branch |
+| `--copy PATH` | Untracked file or directory to copy. Repeatable |
+| `--setup CMD` | Setup command. An empty string turns setup off |
+| `--backend herdr\|rex` | Terminal for this goal |
+
+### queue.json
+
+You can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `./pefleet.sh check` afterwards. [examples/queue.sample.json](examples/queue.sample.json) shows a complete queue.
+
+| Key | Meaning |
+|---|---|
+| `id` | Up to 24 lowercase letters, digits and hyphens, starting with a letter |
+| `prompt` | The request. In a goal with steps, it comes before the request of each step |
+| `cwd` | Working directory. The worktree is made from the repository it is in |
+| `after` | Array of dependencies: `"<id>"` or `"<id>@<step>"` |
+| `resources` | Array of resource names |
+| `base` | Ref the branch starts from |
+| `timeout_min` | Timeout in minutes. Defaults to `PEFLEET_TIMEOUT_MIN` |
+| `done_when.artifacts` | Array of files that must exist, relative to the directory the worker starts in. Ignored if the goal has steps |
+| `copy` | Array of untracked paths to copy, relative to the top of the repository |
+| `setup` | Setup command. Replaces `PEFLEET_WORKTREE_SETUP`. An empty string turns setup off |
+| `backend` | `herdr` or `rex`. Defaults to `PEFLEET_BACKEND` and is fixed at launch |
+| `steps` | Array of steps. Without it, the goal is a single step |
+| `status` | See [Goal status](#goal-status) |
+
+pefleet adds keys of its own while it works. These are the ones worth knowing when you look into a goal:
+
+| Keys | Meaning |
+|---|---|
+| `worktree`, `branch`, `repo`, `workdir` | The worktree, its branch, the main checkout, and the directory the worker started in |
+| `base_commit`, `base_ref` | The starting point and where it came from |
+| `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason |
+| `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
+| `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
+| `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached |
+| `feedback`, `approvals` | Rejections and approvals, with who decided |
+| `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
+| `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
+
+### Settings
+
+Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That file is a shell script that pefleet reads at startup, so restart the daemon after a change.
+
+A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| **General** | | |
+| `PEFLEET_HOME` | `./.pefleet` | Where pefleet keeps its state |
+| `PEFLEET_QUEUE` | `$PEFLEET_HOME/queue.json` | The queue |
+| `PEFLEET_LOG` | `$PEFLEET_HOME/pefleet.log` | The log |
+| `PEFLEET_VERDICT_DIR` | `$PEFLEET_HOME/verdicts` | Where other tools put gate verdicts |
+| `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time |
+| `PEFLEET_TICK_SECS` | `20` | Seconds between rounds |
+| `PEFLEET_TIMEOUT_MIN` | `60` | Default timeout in minutes |
+| `PEFLEET_WAIT_HUMAN` | `1` | Keep the daemon running while goals wait for a person |
+| `PEFLEET_PARK_HOLDS` | `1` | Parked goals keep their resources |
+| **Terminal and agent** | | |
+| `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr` or `rex` |
+| `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](#terminals-and-agents) |
+| `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces |
+| `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
+| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change after sending a prompt |
+| `PEFLEET_READ_LINES` | `400` | Lines of output to search for the declaration |
+| `PEFLEET_REX_READY_SECS` | `60` | Rex: seconds to wait until a started agent accepts input |
+| `PEFLEET_REX_ENTER_DELAY` | `1` | Rex: seconds between writing a prompt and pressing Enter |
+| **Worktrees** | | |
+| `PEFLEET_WORKTREE` | `1` | Create a worktree for each goal |
+| `PEFLEET_WORKTREE_ROOT` | empty | Where worktrees go. Empty means `<repository>.worktrees` next to the repository |
+| `PEFLEET_BRANCH_PREFIX` | `pefleet/` | Prefix of the branch names |
+| `PEFLEET_MERGE_AFTER` | `1` | Start a goal with several `after` entries from a merge of their results |
+| `PEFLEET_REQUIRE_COMMIT` | `1` | A goal is not complete while its worktree has uncommitted changes |
+| `PEFLEET_WORKTREE_COPY` | empty | Untracked paths to copy, separated by colons |
+| `PEFLEET_WORKTREE_SETUP` | empty | Setup command |
+| `PEFLEET_SETUP_TIMEOUT_SECS` | `600` | Time limit of the setup in seconds. `0` means no limit |
+| **Stall detection** | | |
+| `PEFLEET_IDLE_GRACE_SECS` | `120` | Seconds of silence before an idle worker counts as stalled |
+| `PEFLEET_STALL_SECS` | `300` | Seconds of silence before a busy worker counts as stalled. `0` turns this off |
+| `PEFLEET_COMMAND_WAIT` | `1` | Tell a worker that waits for a command apart from a stalled one |
+| `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command counts as a stall. `0` means no limit |
+| `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript |
+| `PEFLEET_TRANSCRIPT_ROOT` | `~/.claude/projects` | Where Claude Code keeps its transcripts. With `CLAUDE_CONFIG_DIR` set, `projects` in that directory |
+| `PEFLEET_TRANSCRIPT_TAIL` | `200` | Lines to read from the end of a transcript |
+
+For settings that are on or off, `1` means on and `0` means off.
+
+## What has been tested
+
+- **Stub tests:** the test suite covers the features above on both backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
+- **Real runs on Herdr with Claude Code:** steps, gates, approval, completion after park, starting at a reached step, and stall detection. Each was tried once, on macOS, before the prompts were translated into English. With the English prompts, one goal with two work steps and a gate has run to the end.
+- **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
+- **Never tried for real:** the setup command, gate verdicts from a real review tool, and Linux.
+
+## Known limits
+
+- There is no adapter for a real review tool.
+- Nobody is reminded about a goal that has waited for a person for a long time, and there is no limit to that wait.
+- A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
+- Merge conflicts between earlier goals are left to a person.
+- All rounds stop while a setup command runs.
+- A command that never ends looks the same as a slow one.
+
+The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
+
+## Files
+
+```text
+pefleet.sh                   the whole program
+docs/PATTERN.md              the design and its reasons
+examples/queue.sample.json   a sample queue for a made-up project
+examples/verdict-adapter.sh  a sample adapter for a made-up review tool
+tests/run.sh                 the test suite
+tests/fake-herdr             stand-in for the herdr CLI and the agent
+tests/fake-rex               stand-in for the rex CLI
+tests/fake-ps                stand-in for ps
+tests/fake-notify            stand-in for the notification program
+```
+
+## Running the tests
+
+```bash
+# On the Herdr stand-in
+tests/run.sh
+
+# The same suite on the Rex stand-in
+TEST_BACKEND=rex tests/run.sh
+
+# Only tests with "park" in their name
+tests/run.sh park
+```
+
+The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
+
+## License
+
+[MIT License](LICENSE)

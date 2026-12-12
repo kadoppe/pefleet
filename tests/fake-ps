@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# A stand-in for ps. Prints the table in $STUB/ps (pid ppid pgid stat) as it is, or fails without one.
+set -u
+cat "${STUB:?STUB is not set}/ps" 2>/dev/null

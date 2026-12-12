@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# A stand-in for the herdr CLI. It covers only the subcommands pefleet.sh calls, with its state in files.
+#
+# State, under $STUB:
+#   agents/<name>    "<agent_status> <state_change_seq>"
+#   out/<name>       the agent's terminal output (returned by agent read)
+#   cwd/<name>       the directory the agent started in
+#   behavior/<name>  what to do with the next prompt (written by the test, "done" by default)
+#   procinfo/<pane>  the foreground process group of the pane (written by the test; without it the call fails)
+#   calls.log        every call
+#
+# Behaviors:
+#   done          declare completion and go idle
+#   make:<path>   create a file in the working directory, then done
+#   commit:<path> create a file and commit it, then done
+#   human         ask for a human decision and go idle
+#   human-done    ask for a human decision, then declare completion
+#   silent        go idle without declaring anything
+#   working       stay busy
+#   blocked       become blocked without a declaration
+#   done-blocked  declare completion, then become blocked
+#   nodeliver     never receive the prompt (the status does not move)
+# agent start behaves differently only for start-blocked and start-fail.
+set -u
+STUB="${STUB:?STUB is not set}"
+mkdir -p "$STUB/agents" "$STUB/out" "$STUB/cwd" "$STUB/behavior" "$STUB/panes"
+echo "$*" | head -1 >> "$STUB/calls.log"
+err() { echo "{\"error\":{\"code\":\"$1\",\"message\":\"stub\"}}" >&2; exit 1; }
+behavior() { cat "$STUB/behavior/$1" 2>/dev/null || echo "done"; }
+bump() { # bump <name> <status> <increment>
+  local st seq; read -r st seq < "$STUB/agents/$1"; echo "$2 $((seq + $3))" > "$STUB/agents/$1"
+}
+
+case "${1:-} ${2:-}" in
+  "workspace create")
+    n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
+    cwd=""; shift 2
+    while [ $# -gt 0 ]; do case "$1" in --cwd) cwd="$2"; shift 2 ;; --label) shift 2 ;; *) shift ;; esac; done
+    echo "$cwd" > "$STUB/panes/w$n:p1"
+    echo "{\"result\":{\"workspace\":{\"workspace_id\":\"w$n\"},\"root_pane\":{\"pane_id\":\"w$n:p1\"}}}" ;;
+  "workspace close")
+    echo '{"result":{"type":"ok"}}' ;;
+  "agent get")
+    [ -f "$STUB/agents/$3" ] || err agent_not_found
+    read -r st seq < "$STUB/agents/$3"
+    echo "{\"result\":{\"agent\":{\"name\":\"$3\",\"agent_status\":\"$st\",\"state_change_seq\":$seq}}}" ;;
+  "agent start")
+    name="$3"; pane=""; shift 3
+    while [ $# -gt 0 ]; do case "$1" in --pane) pane="$2"; shift 2 ;; *) shift ;; esac; done
+    case "$(behavior "$name")" in
+      start-fail) err pane_not_available ;;
+      start-blocked) echo "blocked 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"; err agent_not_ready ;;
+    esac
+    cat "$STUB/panes/$pane" > "$STUB/cwd/$name"
+    echo "idle 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"
+    echo '{"result":{}}' ;;
+  "agent prompt")
+    name="$3"; text="$4"; id="${name#pf-}"; b=$(behavior "$name")
+    [ -f "$STUB/agents/$name" ] || err agent_not_found
+    read -r st _ < "$STUB/agents/$name"
+    [ "$st" = "blocked" ] && err agent_blocked
+    [ "$b" = "nodeliver" ] && exit 0
+    # The token is in the prompt as `<id>` and `<token>`. A nudge has none, so use the previous one.
+    token=$(sed -n "s/.*\`${id}\` and \`\([0-9a-f]*\)\`.*/\1/p" <<<"$text" | head -1)
+    [ -n "$token" ] || token=$(cat "$STUB/token.$name" 2>/dev/null)
+    echo "$token" > "$STUB/token.$name"
+    printf '❯ %s\n' "$text" >> "$STUB/out/$name"
+    cwd=$(cat "$STUB/cwd/$name")
+    case "$b" in
+      make:*) mkdir -p "$(dirname "$cwd/${b#make:}")"; echo made > "$cwd/${b#make:}" ;;
+      commit:*) f="${b#commit:}"; mkdir -p "$(dirname "$cwd/$f")"; echo "made by $name" > "$cwd/$f"
+        git -C "$cwd" add -A >/dev/null && git -C "$cwd" commit -q -m "stub: $f" ;;
+    esac
+    case "$b" in
+      done|make:*|commit:*) echo "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
+      human) echo "⏺ PEFLEET_NEED_HUMAN: $token please choose an approach" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
+      human-done) printf '%s\n' "⏺ PEFLEET_NEED_HUMAN: $token not sure" "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" idle 2 ;;
+      silent) bump "$name" idle 2 ;;
+      working) bump "$name" working 1 ;;
+      blocked) bump "$name" blocked 2 ;;
+      done-blocked) echo "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" blocked 3 ;;
+      *) echo "stub: unknown behavior $b" >&2; exit 2 ;;
+    esac ;;
+  "pane process-info")
+    [ -f "$STUB/procinfo/$4" ] || err pane_not_found
+    echo "{\"result\":{\"process_info\":{\"pane_id\":\"$4\",\"foreground_process_group_id\":$(cat "$STUB/procinfo/$4")}}}" ;;
+  "agent read")
+    cat "$STUB/out/$3" 2>/dev/null ;;
+  "notification show")
+    echo "$3" >> "$STUB/notify.log" ;;
+  *) echo "stub: unsupported call: $*" >&2; exit 2 ;;
+esac

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Records a notification through fake-herdr
+exec "$(dirname "$0")/fake-herdr" notification show "$1" --body "$2"

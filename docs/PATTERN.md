@@ -1,0 +1,1023 @@
+# Running parallel coding agents from a queue of goals
+
+This document explains the design decisions behind `pefleet.sh`, the minimal implementation in this
+repository, and the reasons for them. The two are meant to be read together.
+
+To run one coding agent, it is enough for a person to watch its terminal. With three or five side by
+side, the person loses track of which ones have finished, which ones are stuck, and what can start
+next. The decisions below hand that tracking over to code.
+
+The setup in mind is several interactive coding agents (here, Claude Code), each running in a
+terminal that programs can control (here, [Herdr](https://herdr.dev) or
+[Rex](https://www.superlogical.com/rex)). The text says "the terminal" where a point holds for both,
+and names one of them where it does not.
+
+Unless the text says otherwise, observations from running the minimal implementation were made on
+Herdr with Claude Code. They explain why a decision was made, and do not claim that Rex behaves the
+same way. The last section lists what is not implemented.
+
+## Overview and terms
+
+There are four parts.
+
+- **Goal**: the unit of work given to one agent. It has a prompt, dependencies, the resources it
+  uses and its completion conditions.
+- **Goal queue**: one JSON file with all goals and their state. It is the only source of truth for
+  state.
+- **Worker**: the agent in charge of one goal, together with its **place**, the workspace or session
+  in the terminal where it runs.
+- **Orchestrator**: the program that goes over the queue at a fixed interval. It starts workers,
+  collects their results and hands goals over to a person. One pass is a **round**, and the process
+  that keeps running rounds is the **daemon**.
+
+The orchestrator never calls an LLM. Workers think about the content of a goal. The orchestrator
+deals with three questions only: when to start, whether the work is finished, and whether to hand
+over to a person. Everything below builds on this split.
+
+A goal moves through these states:
+
+```text
+pending ----> launching ----> running ----> done
+               ^     |        |  |  |
+               |     |        |  |  +-----> gate ---> (a person approves or rejects)
+               |     |        |  +--------> waiting --+
+               |     +--------+-----------> park ---> (a person resumes, accepts, finishes or rejects)
+               |                                      |
+               +--------------------------------------+
+```
+
+`park` means that the goal does not move on by itself and waits for a person. See "Timeouts and
+park". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
+list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
+the goal goes straight from `running` back to `launching`.
+
+## Why dependencies and resources are declared separately
+
+Two different kinds of constraint exist between goals.
+
+One is order. The API cannot be implemented before the schema change is finished. This is declared
+with `after`: a goal does not start until all the goals listed there are done.
+
+The other is exclusion. When two goals change the schema, either may go first, but they must not run
+at the same time. This is declared with `resources`: goals that name the same resource never run
+together.
+
+```json
+{ "id": "tags-schema",  "after": [],              "resources": ["db-schema"] }
+{ "id": "archive-flag", "after": [],              "resources": ["db-schema"] }
+{ "id": "tags-api",     "after": ["tags-schema"], "resources": [] }
+```
+
+Using `after` for exclusion makes a person invent an order that does not exist. Suppose
+`archive-flag` were placed after `tags-schema` in this example. Whenever `tags-schema` stopped to
+wait for a person, the unrelated `archive-flag` would be stuck until it was done, even if the
+resource was free in the meantime. With `resources`, whichever goal can run takes the resource once
+it is free.
+
+The reverse does not work either. Exclusion only promises that two goals do not run at the same
+time. It says nothing about which one goes first.
+
+Which goals can start should be a function of the queue and nothing else. A goal can start when its
+state is `pending`, every entry in `after` is met, and no other goal holds a resource it declares.
+The minimal implementation puts this in one jq filter, `claimable`. Because it is a function, the
+same calculation can also show why a goal has not started (the WAITING-ON column of `list`).
+
+Which states hold resources is a design choice. Running goals obviously do. The open question is
+goals that wait for a person. By default, a parked goal keeps its resources, because parking only
+means that the orchestrator gave up waiting. The worker may still be writing. The cost is that goals
+needing the same resource wait for the person too, and a setting turns this off. At stops that are
+expected to take long, releasing fits better (see "Where to put gates"). When parked goals release
+their resources, resuming one has to check that they are free again. If they are not, the command
+refuses and changes nothing.
+
+When a goal is added, the queue is checked for duplicate IDs, dependencies on unknown goals, and
+cycles. Goals in a cycle never become startable, and nothing reports an error. Once rounds are
+running, that is hard to notice.
+
+### Dependencies that do not wait for completion
+
+`after` waits until the other goal is done. Once goals have steps, this can be too long. Take a
+search feature that goes through design, implementation and acceptance by a person. A goal that
+writes the user guide for search can start when the implementation is finished. There is no reason
+to make it wait for the acceptance, and people take time.
+
+`after` therefore has two forms. One waits for the other goal to finish, the other for it to reach a
+certain step.
+
+```json
+{ "id": "search-docs", "after": ["search@acceptance"] }
+```
+
+`"<goal ID>@<step name>"` is met when the goal reaches that step. The notation is a string so that
+it can sit in the same array as plain IDs and be typed as a command argument. Goal IDs and step
+names contain only lowercase letters, digits and hyphens, so `@` splits them without ambiguity.
+
+**Reaching** a step means that the step begins, that is, every step before it is complete. It does
+not mean that the step itself is complete. This way the name points at the place where the other
+goal stops: `search@acceptance` reads as "once it arrives at the acceptance gate". If it meant
+completion, the same thing would have to be written with the name of the step before. It follows
+that a dependency on the first step is meaningless, because that step counts as reached before the
+goal starts. Validation rejects it.
+
+Whether a dependency is met is decided from the current state of the queue alone. It is met if the
+other goal is done, or its current step is the named one or a later one. Arrivals are not remembered
+for this check. If the other goal is rejected back to an earlier step, the dependency is unmet
+again, and a goal that has not started yet waits until the other one arrives there again.
+
+A goal that has already started is not stopped. This is the risk of this form. It starts before the
+other goal is finished, so the results it builds on may change after a rejection. Use it only where
+a person has decided that the results at that point are good enough to start from. The orchestrator
+neither looks for later goals affected by a rejection nor makes them redo their work.
+
+The cycle check can stay at the level of goals. A dependency only limits when a goal starts, and
+whatever step it names, the other goal has to have started. A cycle across steps is therefore always
+a cycle across goals. A dependency on a step that does not exist would never be met, just like a
+cycle, so it is rejected when the goal is added.
+
+Resources work the same way as before. A goal released early still waits until the resources held by
+the other goal are free.
+
+## What belongs in code
+
+Another possible design puts one agent on top that looks at everything and decides the next move.
+This design does not do that, because control needs properties that agents are not good at.
+Exclusion is worthless unless it holds 100 times out of 100. A timeout has to fire by the same rule
+even after the context of a long session has been summarized. For such decisions the same input
+should give the same result, and in code that can be checked by reading.
+
+Code is in charge of four things.
+
+**One writer at a time.** The daemon and the commands a person types (add, resume) change the same
+file. Everything from reading to writing happens under a file lock, and the write goes to a
+temporary file that then replaces the queue. The lock is made by creating a directory. That either
+creates it or fails, in one operation, and works where no locking command is installed. The lock
+contains the process ID of its owner, and is removed if the owner is dead.
+
+**Choosing and claiming under the same lock.** If the lock were released between choosing a goal and
+marking it as launching, two processes could choose the same goal. Exclusion would break in the same
+place. `claim_next` chooses and marks one goal under one lock, and a round repeats this until no
+goal can start or the limit on parallel goals is reached.
+
+**A limit on time.** Work has a timeout, and exceeding it parks the goal. The clock starts again
+with each step, and a step can have a timeout of its own. An agent can go on believing that it is
+almost finished. A clock cannot.
+
+**Isolation of failures.** Each goal is processed in a subshell. If collecting the result of one
+goal crashes, the round continues with the others. One warning for shell scripts: errexit is off on
+the left side of `( work ) || cleanup`. The minimal implementation does not use errexit and checks
+failures explicitly.
+
+## How completion is decided
+
+Agents sometimes write "done" when the work is not finished. The tests fail, a file was forgotten,
+or the agent stopped in the middle with a question. If that sentence decided completion, later goals
+would start on top of results that do not exist.
+
+Completion therefore has two parts.
+
+1. **Declaration**: the worker has printed a line in an agreed format.
+2. **Artifacts**: the files declared by the goal exist in the working directory.
+
+The declaration signals that the agent believes it is finished. The evidence is the artifacts. If
+there is a declaration but an artifact is missing, the worker is told what is missing and asked once
+to fix it. If that does not help, the goal is parked.
+
+The check on artifacts starts with the weakest form, the existence of a file. Depending on the goal,
+it could be the existence of a pull request, the exit code of a test command, or a certain section
+in a document. In every case the orchestrator looks at the evidence itself.
+
+Reading the declaration had three traps that only showed up in the implementation.
+
+First, the prompt itself looks like a declaration. The prompt explains the format, the terminal
+displays the prompt, and a search of the output finds it. The minimal implementation never writes
+the finished line in the prompt. It describes the parts: this word, then a colon and a space, then
+these two words.
+
+Second, old declarations stay around. When a parked goal is resumed, the declaration of the last
+attempt is still in the terminal's history. Every attempt gets a token that is used once and has to
+be part of the declaration, so only a declaration from this attempt counts.
+
+Third, there can be more than one declaration. A worker can also declare that it needs a human
+decision. If both are in the output, the later one is what the worker finally meant. The order tells
+apart a worker that declared completion, then noticed a problem and asked for a person, from one
+that asked for a person, then solved the problem and finished.
+
+The status shown for an agent is not evidence of completion. When running the minimal implementation
+on Herdr, a worker finished, printed its declaration, and right after that showed a settings dialog
+that had nothing to do with the work. Its status became "blocked". Code that looks at the status
+first would hand a finished goal to a person. The orchestrator therefore checks the declaration and
+the artifacts first, and the status after that. The exception is a worker whose status is "working":
+it is still writing, so its output is not searched yet.
+
+## A separate working directory for each goal
+
+Parallel workers in one checkout read each other's half-edited files and overwrite the same ones.
+`resources` prevents only the conflicts that were declared before the start, and it is hard to
+declare every file a goal will touch. Conflicts between files are therefore not left to
+declarations. Separate working directories keep them from happening.
+
+When a goal starts, the minimal implementation creates a git worktree and starts the worker inside
+it. Goals share the history of the repository, but each has its own working tree and branch.
+
+`resources` is still needed. A worktree separates files only. A shared database, a fixed port or the
+same environment of an external service still exists only once.
+
+### Where worktrees go
+
+A worktree is created at `<repository>.worktrees/<goal ID>`, next to the repository.
+
+It is not inside the repository because copies of the same source would then appear in the main
+checkout. Searches, test discovery and file watchers pick up the copies unless they are told to
+ignore them, and every user would have to set that up. Next to the repository, nothing is added to
+the main checkout.
+
+The location is a setting. If the directory cannot be created, for example because the parent is not
+writable, the goal is parked.
+
+### The starting point of the branch
+
+The branch of a goal is `pefleet/<goal ID>`. Its starting commit is decided in this order.
+
+1. If the goal has a `base`, use that.
+2. If it has `after`, start from the branch of that goal. If there are several, merge their results
+   and start from the merge.
+3. Otherwise, start from `HEAD` of the directory given for the goal.
+
+The second rule became necessary with separate directories. In a shared directory, a later goal
+simply saw the results of earlier ones. With separate directories, the results of a finished goal
+exist only on its branch, and a goal that started from `HEAD` would not see the results it had
+waited for. So with a single predecessor, a goal continues from that branch.
+
+When a dependency names a step, the other goal is not finished yet. The starting point is then the
+commit at which it reached that step. A step is complete only when its work is committed, so the tip
+of the branch at that moment contains the results of every step before it. The orchestrator records
+this commit in the queue each time a goal arrives at a new step.
+
+The recorded commit is used instead of the tip of the branch so that the starting point does not
+depend on when the launch happens. Resources or the limit on parallel goals can delay a start. By
+then the other goal may be in a later step, with half-finished commits at the tip. The declaration
+says "start from the results at this step", so that is the starting point, even if the other goal is
+already done. A goal that should start from the final results waits for completion instead.
+
+If the other goal is rejected and arrives at the same step again, the record is overwritten. Goals
+that start afterwards use the new commit. The starting point of goals that were already running does
+not change.
+
+### Several predecessors
+
+A goal with several entries in `after` builds on the results of several branches. One starting point
+then needs a merge, and merges can conflict. At first, the minimal implementation gave up here and
+started from `HEAD` without choosing any of them. None of the awaited results were visible, and for
+goals that needed them, a person had to prepare a merged branch and set it as `base` every time.
+
+Now the orchestrator tries the merge. What cannot be done deterministically is resolving a conflict,
+not merging. Without a conflict, the result depends only on the input commits. With a conflict, the
+orchestrator stops and does not try to resolve it.
+
+The procedure is:
+
+1. List the results of the predecessors in the order of `after`. For a dependency on completion,
+   that is the tip of the goal's branch. For a dependency on a step, it is the recorded commit.
+2. Create the branch and worktree of the goal from the first one.
+3. Merge the others one after another inside that worktree.
+
+There is no separate branch for the merge. The merge commits become the first commits on the goal's
+own branch. Only this goal uses the result, so there is no reason to keep it elsewhere. The original
+checkout and the branches of the predecessors are not touched.
+
+The order follows `after` so that the same queue gives the same starting point. Merging one at a
+time shows which predecessor could not be merged. If one already contains the other, because the
+predecessors build on each other, there is no merge commit, just a fast-forward or nothing to do.
+
+On a conflict, the merge is aborted, the new worktree and branch are removed, and the goal is
+parked. The reason names the predecessor and the conflicting files. Removing the worktree is an
+exception to the rule that worktrees are not recreated, but at this point it holds no work from a
+worker. If it stayed, resuming would start from a half-merged state. Before resuming, the person
+prepares a merged branch and sets it as `base`, or fixes the branches of the predecessors.
+
+`base` wins over merging. With a `base`, `after` is only a constraint on order and has no effect on
+the starting point.
+
+Merging can be turned off in the settings. A goal with several entries in `after` then starts from
+`HEAD`, as it did before.
+
+The queue records the starting commit and where it came from.
+
+### Commits are part of completion
+
+Later goals start from a branch, so they cannot see changes that were not committed. For a goal with
+a worktree, completion therefore has two more conditions: the worktree is on the goal's branch, and
+there are no uncommitted changes. git can answer both, so they work as a third mechanical check next
+to the declaration and the artifacts. If they are not met, the worker is asked once to fix it, and
+then the goal is parked, just as with a missing artifact.
+
+The prompt tells the worker that its directory is a worktree used only for this goal, that changes
+have to be committed to its branch, and that it must not switch branches or push.
+
+### Reuse and records
+
+The location of the worktree and the name of the branch follow from the goal ID. If the worktree
+already exists at launch, it is used as it is. If only the branch is left, a worktree is created
+that continues from it. Unfinished work therefore survives when a parked goal is reset to pending
+and started again. If something other than a worktree is in that place, or the worktree is on
+another branch, the goal is parked and nothing is touched.
+
+The queue records the worktree, the branch, the starting point and the original repository as facts
+about the run. The working directory that the user declared is not changed. With declarations and
+records kept apart, deleting the records is enough to start over from the same declaration.
+
+### Supplying untracked files
+
+A worktree contains only the files that git tracks. Local settings, installed packages and other
+untracked files that the work needs are missing from a new one. In a repository whose tests need a
+settings file, the worker fails at its first check.
+
+The minimal implementation can copy listed files from the original checkout into the worktree. The
+question to settle is what not to copy. Untracked files often contain secrets such as credentials. A
+copy sits where the agent can read it, and a mistake can put it into a commit. Hence these limits:
+
+- **Nothing is copied by default.** Each path has to be listed, in the settings or in the goal.
+- **No patterns.** Something like `.env*` pulls in files its author did not have in mind. Only the
+  path as written counts. Listing a directory copies its contents.
+- **Nothing outside the repository.** Absolute paths, paths that climb to a parent directory and
+  git's own directory are refused.
+- **Only files that git ignores.** Any other file could be committed when the worker commits all its
+  changes at once. An ignored file does not end up in a commit and does not violate "no uncommitted
+  changes".
+- **Nothing is overwritten.** If the worktree already has a file at that path, for example a tracked
+  one, it stays as it is.
+
+A path that cannot be copied does not stop the goal. What was copied, and what was not and why, is
+recorded in the queue and the log, where a wrong path shows up. The exception is a path outside the
+repository listed in a goal itself: validation already rejects that when the goal is added.
+
+Files are copied only when the worktree is created. A reused one holds the worker's unfinished
+state, and the orchestrator should not quietly bring back a file that the worker deleted.
+
+Files are copied rather than linked to keep the directories separate. With links, a worker that
+replaces a package would change it for other goals and for the original checkout as well. The price
+is that a large directory costs time and disk space for every goal.
+
+Copies disappear when the worktree is removed. git does not refuse to remove a worktree because of
+ignored files.
+
+The agent can read whatever is copied. Keep that in mind when deciding whether to list a file with
+secrets.
+
+### Preparation is left to a command
+
+Some preparation takes more than copying files: installing packages, generating code, creating a
+local database. What is needed depends on the repository, its language, its package manager and how
+it generates code.
+
+If the orchestrator knew about all this, it would need a branch for every kind of repository. The
+list would keep growing and still not fit the one at hand. The agent could do it instead, but then
+every goal would have to explain the preparation in its prompt, and the agent would interpret it
+anew each time. The same preparation could turn out differently from goal to goal.
+
+The minimal implementation knows nothing about the content. The user provides a command, and the
+orchestrator decides where and when to run it. This is the **setup**. Five things are fixed:
+
+- **Where**: the top of the goal's worktree, even if the worker starts in a subdirectory.
+  Preparation belongs to the repository, and the command is easier to write if the place does not
+  change between goals.
+- **When**: after the worktree is ready (starting point merged, untracked files copied) and before
+  the worker starts. The setup can rely on the merged code and the copied settings, and the worker
+  begins in a place that is ready.
+- **How often**: until it succeeds once per worktree.
+- **On failure**: the goal is parked and no worker starts.
+- **How long**: there is a time limit. Exceeding it stops the command and counts as a failure.
+
+A setup can be given in the settings and in a goal. The one in the goal replaces the one in the
+settings. Copied files are the union of both, but commands are not added up. The order of paths does
+not matter, whereas two commands would need rules about which comes first and what happens when one
+fails. With replacement, the goal alone shows which command runs. A goal that needs both can call
+the common script from its own command. An empty setup on a goal turns it off for that goal, which
+suits goals that need no preparation, such as those that only write documents.
+
+The command is one string, handed to a shell. That form fits both the settings file and the queue as
+it is. A long preparation becomes one line that calls a script in the repository, where it is
+versioned with the code.
+
+A setup that succeeded is not repeated in a reused worktree. Reinstalling packages or regenerating
+files could damage the worker's unfinished state. A setup that failed runs again when the goal is
+resumed, because no worker should start in a place that is not ready. If the worktree is created
+anew, there is no earlier result, so the setup runs again. The command therefore has to be safe to
+run again after a failure.
+
+After a failed setup the worktree stays, unlike after a failed merge. A failed merge would leave a
+half-merged state to resume from. After a failed setup, the worktree is the place to look for the
+cause. The park reason contains the command, the exit code and the end of the output, and the full
+output is in a file.
+
+The time limit exists because the setup runs inside the round. Until it ends, no other goal is
+checked for completion and no new goal starts. Running it in the background would have added one
+more state for goals, so it is not done. The pause does not cause wrong decisions, because stalls
+and timeouts are measured as differences between points in time. Decisions only come later. But with
+a long setup and many goals, this delay becomes noticeable. A command that exceeds the limit is
+stopped together with the processes it started.
+
+Whatever a setup creates should be in a place that git ignores. Other files get mixed into the
+results when the worker commits everything, or, if they are not committed, violate "no uncommitted
+changes". The minimal implementation records it when a setup leaves new changes that git does not
+ignore. It does not stop the goal, because some of these changes, such as an updated lock file, may
+well belong in a commit.
+
+The setup runs with the permissions of the orchestrator. The permission settings of the agent do not
+apply. Only someone who can write the settings or the queue can specify it. It cannot be set through
+the directory that receives verdicts from outside.
+
+Without worktrees, there is no setup either. The working directory is then the user's own checkout,
+which should already be prepared.
+
+### Why cleaning up is not automatic
+
+A worktree stays when its goal is done. Completion looks at the declaration, the artifacts and the
+commits, not at what the changes say. Removing the working tree before a person has looked at them
+would remove the place to look. For a parked goal, the working tree itself is what there is to
+examine.
+
+Cleaning up is a separate command, `clean`, that a person runs. It only handles finished goals,
+leaves the removal to git, and never forces it. If there are uncommitted changes or untracked files
+that are not ignored, git refuses and the worktree stays. Branches are never deleted, so the results
+remain on them. The worker's place in the terminal loses its working directory, so it is closed, but
+only if the worktree was removed.
+
+## Confirming that a prompt arrived
+
+Sending a prompt to an interactive agent means typing into a terminal. Even if the command that
+sends it succeeds, the work may not begin: the agent was still starting, or a dialog was in front.
+If nobody notices, the goal does nothing and occupies a slot until its timeout.
+
+The confirmation uses the status of the agent. Before sending, the orchestrator notes a marker that
+changes with every status report. After sending, it waits a limited time for the status to become
+"working" or for the marker to change. The marker matters because a short piece of work can finish
+between two checks, so that "working" is never seen. A status of "blocked" after sending also shows
+that something happened. The next round deals with it.
+
+If no change is seen, the prompt is sent again once. The orchestrator cannot tell "it did not
+arrive" from "it arrived, but we missed it". In the second case, sending again gives the same
+instruction twice, and the agent does the work twice. If two attempts cannot be confirmed, the cause
+is probably not one that more attempts would solve, and the goal is parked.
+
+If the agent is already blocked by an approval or a question, nothing is sent. Text typed into a
+dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
+right after starting is not started again. On Herdr, in a directory that was not trusted yet, the
+agent stopped at the question whether to trust the folder, and the goal was parked this way.
+
+## Keeping the terminal replaceable
+
+Workers can run in Herdr or in Rex. This is cheap to support because the orchestrator needs very
+little from a terminal:
+
+- open a place for a worker in a directory without stealing the focus
+- start the agent there and wait until it accepts input
+- report the agent's state, with a marker that changes
+- send text, and read the recent output
+- name the process group of the agent
+- close the place, and show a notification
+
+Each of these is one function per backend. No other part of the script knows which terminal a goal
+uses.
+
+State is a status plus an opaque marker that changes when the status is reported again. The rest of
+the code only asks whether the marker differs from before. Herdr's counter of state changes and the
+time of the last report in Rex can therefore serve the same check for an arrived prompt.
+
+The backend is written to the goal at launch. If it were read from the settings every time, changing
+the default would orphan the running workers, because the orchestrator would look for them in the
+wrong terminal. It also means that goals on different backends can run side by side.
+
+A live agent that reports nothing counts as blocked. It may be showing a screen that the terminal
+does not recognize. Typing into an unknown screen is worse than stopping, so the goal is parked and
+a person looks. This case comes up under Rex. If no agent is alive either, the worker is gone.
+
+The differences between the two stay inside the backend functions.
+
+- **Sending.** Herdr has one command that submits a prompt. Under Rex, the text and Enter are sent
+  separately, with a moment in between. The agent needs time to take in a long paste, and an Enter
+  that arrives too early is lost.
+- **Starting.** Under Herdr, the agent is started from a shell in the new place. That shell may not
+  be ready yet, so a failed start is worth retrying. Under Rex, the agent is the block's own
+  command. If it exits at startup, there is nothing left to retry in, and the failure is final.
+- **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
+  labels need not be unique. According to its guide, the ID also keeps working after a person moves
+  the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
+
+The same test suite runs against stubs of both terminals. A test describes what the worker does, not
+how the terminal reports it, so the rules in this document are checked on both. Only where the
+backends differ on purpose, as with retries at startup, do the expectations differ.
+
+## Detecting stalls
+
+The timeout is the last safety net and takes tens of minutes to fire. Noticing earlier that nothing
+is happening frees the slot sooner.
+
+There are two kinds of stall. In the first, a worker has gone idle without a declaration. The agent
+thought it was finished and forgot to declare it, or wrote a question as plain text and stopped. In
+the second, a worker still looks busy but makes no progress. The status does not show this.
+
+Both can be decided from how long ago something last happened. The agent's session transcript is a
+log that is only appended to and has a timestamp on each message. The minimal implementation reads
+it and measures the time since the last record. It uses the timestamps inside the records, not the
+modification time of the file. Below, the time since the last record is called **silence**.
+
+### Finding the transcript
+
+Claude Code appends the records of each session to a JSONL file, in a directory that depends on the
+working directory. The directory's name is the path of the working directory with everything but
+letters and digits replaced by `-`. The minimal implementation derives the location from this
+convention, which is internal to Claude Code and may change.
+
+One directory can hold the transcripts of several sessions, because a person used the agent in the
+same place or several goals ran there without worktrees. To avoid mixing them up, only a file that
+contains the token of the current attempt counts. The token is in the prompt, so once the prompt is
+recorded, it is clear which session the file belongs to. The token changes with every attempt, so
+the transcript of an earlier session is not used by mistake. The path is stored in the queue, and
+`list` shows the silence.
+
+### Using the timestamps in the records
+
+Real transcripts show why the modification time is not used. Besides messages and tool results, they
+contain bookkeeping records without a timestamp. When one of those is appended, the modification
+time moves even though the agent did nothing.
+
+The minimal implementation takes the newest timestamp among the records. It does not take the
+timestamp of the last line, because records are not always in order. A real transcript had a later
+line with an earlier time. Records without a timestamp and half-written lines are skipped.
+
+Subagents write to files of their own. Judging by the parent's transcript alone, an agent that waits
+for a subagent looks silent, so the timestamps of subagents count as well.
+
+Two more points in time can start the silence: when the step was given to the worker and when it was
+last nudged. The newest of the three counts. Otherwise the age of older records would look like a
+stall right after a request or a nudge.
+
+### Different limits for idle and busy workers
+
+A worker that went idle will not move by itself. There is little point in waiting, even after a
+short silence. The default limit is 2 minutes.
+
+A worker that looks busy is not necessarily stuck. While it waits for a slow command, nothing is
+written to the transcript. When running on Herdr, an agent was given a command that took 100
+seconds, and no record appeared between its start and its end. With the limit lowered to 30 seconds
+for that run, a worker that was simply waiting was judged to be stalled and got parked. A silent
+transcript and stopped work are not the same thing.
+
+### Telling a running command from a stall
+
+With timestamps alone, the limit would have to be longer than the slowest command a worker runs.
+Noticing a stalled worker that runs no command would then take just as long. So when a transcript
+goes silent, the minimal implementation looks at two more sources to decide whether the worker is
+waiting for a command.
+
+The first is the content of the transcript. When the agent calls a tool (to run a command, or read
+or write a file), the call is recorded, and when the result comes back, so is the result. A call
+without a result means that the agent is waiting for a tool.
+
+The second is the processes. A command run by the agent is a descendant of the agent's process. On
+Herdr, the agent and its helper processes were in the foreground process group of the pane, while
+commands started as tools were children of the agent in other process groups. The minimal
+implementation asks the terminal for the agent's process group, and counts the descendants of that
+group that are in another group and have not ended.
+
+The worker counts as waiting for a command only if both hold, because each source alone can be
+wrong. A pending tool call is not always a command. And if the command has ended but the agent got
+stuck before receiving the result, the transcript looks the same. On the other side, a descendant
+process may be something that the agent keeps running in the background, such as a development
+server. So the wait is accepted only when the transcript says "waiting for a tool" and a process
+that could be the awaited one is really alive.
+
+Other sources were considered. The screen keeps changing while the agent runs, if only because of a
+timer. That shows that the agent's display is alive, but not whether it waits for a command or is
+stuck waiting for a response. CPU use says nothing about commands that mostly wait. The activity of
+subagents is already part of the silence.
+
+A worker that waits for a command is not stalled and gets no nudge. But it does not get forever,
+because a command that waits for input and will never end looks the same as a slow one. A separate,
+longer limit applies. Beyond it, the normal rule takes over: one nudge, then park. The default is 30
+minutes. The limit can be turned off, which leaves these cases to the timeout of the goal.
+
+When the situation is unclear or cannot be checked, the silence counts as a stall. This covers a
+transcript without a pending tool call, no live command, a terminal that does not give the process
+group, and a process list that cannot be read. Calling a person is better than waiting by mistake.
+
+With this distinction, the limit for a worker that runs no command no longer has to allow for slow
+commands. The default went from 15 minutes down to 5. It is not lower because an agent that writes a
+long reply without calling a tool adds no record until the reply is finished. A lower limit notices
+stalls sooner, but nudges more workers that are just writing. The nudge says that a worker that is
+only waiting should keep waiting, so a mistaken one does not interrupt the work. But if no record
+appears for the same time again, the goal is parked.
+
+One gap remains. If the agent is stuck and only its child command is alive, this looks like waiting
+for a command. The longer limit or the timeout catches it. Also, telling processes apart by their
+group comes from observing the current Claude Code, and may change. If it does, no live command is
+found any more, and the normal rule applies.
+
+### A dialog is not a stall
+
+A worker that stopped at an approval or a settings dialog writes nothing to the transcript either.
+Silence alone cannot tell it from a stall, and a nudge would become input for the dialog.
+
+The status makes the difference. Stall detection applies only to a worker that is idle or working.
+If the worker is blocked, the goal is parked before the silence is even looked at, and nothing is
+sent. The status is read again right before a nudge. If it has become blocked by then, the goal is
+parked without sending.
+
+This depends on the terminal reporting dialogs as blocked. Herdr did so for the settings dialog that
+appeared right after a reply. Whether every kind of dialog is reported this way is not known.
+
+### One nudge at most
+
+A stalled worker is nudged once. If it stalls again in the same step, the goal is parked. The limit
+has the same reason as the one on sending prompts again. If a nudge helps, the cause was something
+small like a forgotten declaration. If it does not, the same text is unlikely to work the second
+time, and a person looking at the screen is faster. Stalls and unmet completion conditions share
+this one nudge per step.
+
+The nudge to a worker that looks busy tells it to keep waiting if it is only waiting for something
+slow. If it was not a stall after all, the nudge should not interrupt the work.
+
+### Without a transcript
+
+Sometimes there is no transcript: the prompt is not recorded yet, the agent is not Claude Code, or
+the location has changed. Silence cannot be measured then.
+
+The minimal implementation falls back to a simpler check. It notes when it first saw the worker idle
+without a declaration, and nudges it once that has lasted longer than the same limit. This cannot
+catch a worker that looks busy but is stuck. The timeout covers that. The park reason says which of
+the two checks was used.
+
+## Timeouts and park
+
+There are three things to do with a goal that cannot move on automatically: start it over, drop it
+as failed, or hand it to a person.
+
+Starting over is not the default because the work is half done. Files have changed and the branch
+has commits. Running the same prompt from the beginning would not be a fresh start.
+
+Dropping it is not right either. A worker that timed out may be almost finished, or waiting for the
+answer to a single question. A person can tell by looking at its terminal.
+
+Hence the state **park**. A parked goal has these properties:
+
+- The orchestrator sends it nothing from then on.
+- The worker's place stays open. The screen and the working directory are what the person examines.
+- The reason is recorded in the queue in one line, and a notification is shown.
+- Goals that wait for it through `after` do not start.
+
+A timeout is not the only way there. A goal is also parked when the worker stops at an approval or a
+question, asks for a human decision, cannot be confirmed to have received a prompt, does not move on
+after a nudge, or is gone, and when the daemon died in the middle of a launch. The same goes for the
+failures in preparing a worktree described above. What they have in common is that the orchestrator
+cannot decide deterministically what the right next step is. The rule is not to guess in that case.
+
+Automatic answers to approval dialogs are an example of this rule. A mechanism that answers "yes" to
+"may I run this command?" is easy to build. But whether "yes" is right depends on the content, and
+the orchestrator does not judge content. Operations that are safe to let through belong in the
+permission settings of the agent. If a dialog appears, that means the operation was not allowed in
+advance.
+
+A person chooses the way out of park. There are four: resume the worker, with extra instructions if
+needed; check the results and mark the goal as done; reset it to pending; or reject it back to an
+earlier step with feedback. If the worker meets the completion conditions after it was parked, a
+fifth way accepts that and moves on (see the next section). Resuming issues a new token, so a
+declaration from before the park is not picked up by mistake.
+
+The number of parked goals also says something about the queue. If the same reason keeps coming up,
+the prompts lack instructions, the goals are too large, or too few permissions are granted in
+advance.
+
+### Workers go on after a park
+
+Park is a state of the orchestrator. It does not stop the worker, which may finish and declare
+completion afterwards. On Herdr, a worker that was waiting for a slow command was judged to be
+stalled and parked, and then declared completion. If the orchestrator ignored parked goals, nobody
+would know until a person looked at the terminal.
+
+So every round also looks at parked goals. It only looks and sends nothing. When the completion
+conditions of the current step are met, it records the time in the queue, shows it in the list and
+notifies once. The conditions are the same as for a running goal: a declaration with the current
+token, the artifacts, and the commits. If they stop being met, for example because of new
+uncommitted changes, the record is removed.
+
+Meeting the conditions does not make the goal done. It was parked because the orchestrator gave up
+deciding, and whether a late result from a worker that timed out or ignored a nudge can be taken as
+it is depends on the reason. Code can tell that the conditions are met. A person decides whether to
+take the result, and later goals do not start until then.
+
+There are two commands for taking it. `accept` checks the conditions again, accepts the current step
+as complete and moves on to the next one, so the remaining steps still run. `done` finishes the
+whole goal and ignores the conditions. `accept` was added because `done` alone would skip the
+remaining steps of a goal that was parked in the middle.
+
+## Carrying a goal through a list of steps
+
+A single goal can have stages with an order of its own: design before implementation, implementation
+before review. If all of it goes into one prompt, the orchestrator sees only the final declaration.
+There is no chance for a person to check in between, and no chance to check conditions per stage. So
+a goal can have a list of **steps**. Each is given to the worker, and checked for completion, one at
+a time.
+
+```json
+{
+  "id": "search",
+  "prompt": "Add full-text search to the bookmarks",
+  "steps": [
+    { "name": "design", "prompt": "Write a design note", "done_when": { "artifacts": ["notes/search.md"] } },
+    { "name": "review", "type": "gate", "note": "Review the design" },
+    { "name": "impl",   "prompt": "Implement it according to the design note", "resources": ["db-schema"] }
+  ]
+}
+```
+
+The steps are data in the queue, not code. The orchestrator has a single procedure, "when the
+current step is complete, move on to the next", and more kinds of stages do not add more branches.
+
+A goal without steps is treated as having a single one. How goals worked before steps existed lives
+on as this special case.
+
+### Requests and completion per step
+
+The same worker carries all the steps of a goal. What it learned in one step (code it read,
+decisions it made) is useful in the next.
+
+Still, each request is written so that it works without that context. It contains the prompt of the
+whole goal and the prompt of the current step. A worker can be lost on the way, and its replacement
+does not know what happened in earlier steps.
+
+Completion is decided per step, with the same three conditions: declaration, artifacts, commits.
+Each step has a new token, so the declaration of one step is never read as that of the next.
+
+Moving on after a step is one write that contains both the decision and the change. Under the lock,
+it is decided whether the goal is done (that was the last step), stops (the next is a gate),
+continues (the resources of the next step are free) or waits (they are not). If the lock were
+released in between, another goal could take a resource that had just been found free.
+
+### Resources per step
+
+Resources can be declared on a goal and on a step. Those on the goal are held for as long as the
+goal runs, those on a step only during that step. If only the implementation changes the schema,
+other goals can use that resource during the design.
+
+If another goal holds a resource that the next step needs, the goal waits. While waiting, it
+releases everything it held. It resumes when all the resources of the goal and the next step are
+free, and takes them all at once.
+
+It releases everything to avoid a deadlock. If goal A holds X and waits for Y while goal B holds Y
+and waits for X, neither ever moves. When goals wait with empty hands and take everything at once,
+this cannot happen. The price is that even resources declared on the goal are not held while it
+waits. Between two work steps, that only happens when there is an actual conflict over the next one.
+Otherwise the goal keeps what it has and goes on.
+
+Waiting goals resume before pending ones start. Finishing work that is already under way shortens
+the time that a working tree and a worker are kept around.
+
+### What happened between steps
+
+When running on Herdr, the first step completed unattended and the goal stopped at its gate, but the
+next request could not be sent, neither after a rejection nor after an approval. Right after
+declaring completion, the worker had shown a settings dialog that had nothing to do with the work,
+and was blocked. The step still counted as complete, because the declaration and the artifacts are
+checked before the status. But nothing is sent to a blocked agent, so the goal was parked just
+before the next request.
+
+That park followed the rules, and dialogs are still not answered automatically. What changed is
+resuming. When a goal was parked before a request was sent, resuming now sends the request for the
+step and any feedback that was not delivered, not just an instruction to continue. The queue records
+which step the worker was last given, and resuming compares it with the current one.
+
+A problem that stays hidden in a goal with one step shows up between steps. In an environment where
+the worker asks something after every reply, a goal with steps calls a person at every transition.
+Two ways out worked in such runs. One was to close the blocked worker and resume, which gave a new
+worker the feedback and the remaining steps. The other was to start the agent with permission
+settings under which the dialog does not appear. Then the same worker went through all the steps,
+and the approval at the gate was the only thing a person had to do.
+
+## Where to put gates
+
+Park is an unplanned stop. A **gate** is a planned one: an entry in the list of steps that says
+"stop here and hand over to a person". A goal that reaches a gate sends a notification and does not
+move until a person approves or rejects it. The worker is not asked to do anything.
+
+The criterion for a gate is the same as for completion. If the orchestrator can decide from evidence
+whether the next step may begin, no gate is needed. Gates go where it cannot. There are three
+typical places:
+
+- Between design and implementation. The existence of a file does not show whether a design is
+  sound, and a mistake that gets through here is the most expensive to fix.
+- Before operations that are hard to undo or visible outside, such as merging, publishing, or
+  changing a shared environment.
+- Between splitting up work and running it. If an agent splits a large request into goals, a person
+  should approve the result before it enters the queue. Running an approved goal and creating new
+  goals are not the same, because mistakes have different consequences.
+
+Gates directly reduce what parallel work gains. Five goals with three gates each call a person 15
+times. Adding conditions that can be checked mechanically (tests, lint, the format of artifacts) is
+also a way to need fewer gates.
+
+The first step cannot be a gate. If work needs approval before it begins, that decision comes before
+the goal is queued, and is expressed by not queueing it.
+
+### Resources while stopped at a gate
+
+Resources are handled differently at a gate than in park. A gate is expected to take as long as
+people take, and the worker has finished its work and is waiting. By default, a gate therefore
+releases the goal's resources, and other goals go ahead. After the approval, the goal is treated
+like any goal that waits for resources, and the next step begins once they are free.
+
+At some stops, a rejection is expected to resume the work on the same resources, for example while
+waiting for a review. There the goal should keep them. With `hold` on a gate, it keeps its own
+resources and those of the preceding work step for as long as it is stopped there. At a gate that
+releases them, the rework after a rejection waits until they are free.
+
+In both cases, a verdict makes the goal `waiting` until the next round resumes it. If the gate
+released the resources, another goal may have them by then. If it kept them, the goal must not lose
+them in this short time, or `hold` would be worth little. It therefore reserves what its next step
+needs until it resumes. The same goes for a parked goal that kept its resources.
+
+The reservation is all or nothing. If another goal holds part of what the next step needs, the goal
+releases everything and waits with empty hands, like any other. Holding one resource while waiting
+for another is what leads to deadlocks.
+
+With a fixed rule for each state, it is predictable what goes ahead and what waits while nobody is
+watching.
+
+A gate does not release goals that wait through `after`. They wait for the goal to be done, and the
+gate comes before that. The exception is a dependency that names the gate or an earlier step.
+
+### Approving and rejecting
+
+There are two ways out of a gate.
+
+An approval moves the goal to its next step. If the gate was the last step, the goal is done.
+
+A rejection sends the goal back to an earlier work step with feedback. By default that is the work
+step right before the gate, and an earlier one can be named. All steps after it run again in order.
+If the goal goes back to the design, it passes through the implementation and the gates in between
+again.
+
+A rejection saves the feedback and rewinds the step in a single write. With two writes, a crash in
+between could leave a goal that was rewound but lost its feedback.
+
+The feedback is added to the request when the step is given to the worker again. The time of
+delivery is recorded, so that the next request does not repeat it. Feedback is kept in the queue
+rather than dropped once it is sent to the worker. If the worker is lost before the delivery, its
+replacement gets the same feedback.
+
+The rework also gets a new token. The declaration from before the rejection is still in the
+terminal, but its token does not match.
+
+A rejection does not touch the working tree. No commit is undone and the branch does not move back.
+The worker addresses the feedback on top of its earlier results. Most feedback has the form "fix
+this part", which is closer to a correction than to a fresh start. Rewriting history is hard to
+undo, so a person does it if it is needed.
+
+A parked goal can be sent back to an earlier work step with the same command. This is for cases such
+as a goal parked during the implementation, where it turns out that the design was based on a wrong
+assumption. To continue the same step, resume it instead.
+
+### Receiving verdicts from outside
+
+A verdict on a gate does not always come from a command. If design notes or code are reviewed in a
+review tool, the decision is made there. Typing it again as a command is wasted effort.
+
+At the same time, the orchestrator should not be tied to a particular review tool. Each one has its
+own way to get results, its own authentication and its own idea of an approval. Building that in
+would burden users who do not need it with dependencies and settings.
+
+The minimal implementation defines one directory for verdicts, and every round picks up the files
+there. Everything specific to a tool stays in a small program, the adapter, that reads the tool's
+result and writes the file.
+
+```json
+{ "goal": "search", "gate": "design-review", "since": 1795400000,
+  "verdict": "reject", "feedback": "It does not say how the index is updated", "source": "example-review" }
+```
+
+The orchestrator could also have called an external command. There are three reasons against it. The
+round would wait for that command, and its slowness and failures would affect the round. The
+orchestrator would start programs that hold credentials. And it would not suit tools that push their
+verdicts, for example through a webhook. With files, the adapter can be a scheduled job, a service
+that reacts to notifications, or a person. The orchestrator only reads what is there.
+
+Adapters do not write to the queue directly. That takes the lock and validation, and approvals and
+rejections promise to change the state and save the feedback in one write. Every adapter would have
+to keep that promise. A verdict from the directory is applied with the same write as a person's
+command. Feedback reaches the worker once, and the token is renewed, just the same.
+
+A verdict has to say which stop it is for, with three values: the goal, the name of the gate, and
+the time the goal arrived there. The time is needed because a goal can arrive at the same gate more
+than once. After a rejection and the rework, it comes back. If an approval for the earlier visit
+arrives late, the goal and the gate alone do not distinguish it from one for the current visit, and
+results that nobody reviewed would be approved. The adapter gets the three values from the `gates`
+command, which lists the goals waiting at a gate, and copies them into the verdict.
+
+Nothing that arrives is trusted. The following are not applied. They are moved aside with the reason
+and logged.
+
+- Malformed files: not valid JSON, required fields missing, a rejection without feedback
+- Verdicts for goals that are not stopped at a gate or do not exist
+- Verdicts for another gate, or for an earlier visit to this one
+- Repeats of a verdict that was already applied (the goal has left the gate by then, so the rules
+  above catch them)
+
+The final check whether a verdict applies happens inside the write to the queue. If a person decided
+by command between reading and writing, nothing changes. Each file is claimed by renaming it before
+it is processed, so that a daemon and a manual round running at the same time do not process it
+twice.
+
+Approvals and rejections are recorded with their origin: a person's command, or the verdict of which
+tool in which file.
+
+A program that can write to this directory can pass gates. By default it is in the same place as the
+state of the orchestrator, and whoever can write there can already change the queue, so this does
+not widen any permission. But the feedback of a rejection ends up in the prompt of a worker. Where
+anyone can comment in the review tool, the adapter has to decide whose comments to pass on as
+feedback.
+
+### The daemon while goals wait for a person
+
+There are two views on when the daemon should end: when no goal can move on automatically, or only
+when no goal waits for a person either.
+
+The minimal implementation first did the former. If only goals at gates were left, it ended, and a
+person started it again after an approval or a rejection. One decision, the approval, then came with
+a second task, the restart. If that was forgotten, the goal was approved and nothing happened.
+
+Now it does the latter. As long as a goal is at a gate or parked, the daemon continues its rounds.
+Approving, rejecting and resuming are commands that change the queue. They can be run from another
+terminal, and the daemon carries on from the changed queue in its next round. Parked goals are
+included because a person can send them back to work too, and because the daemon watches whether
+they complete after all.
+
+The daemon ends when no goal waits for a person either, for example when all goals are done. If the
+person does nothing, it never ends. That is acceptable because waiting costs little. For a goal at a
+gate, a round does nothing but look for verdicts. For a parked goal, it reads the state and output
+of the worker. It never calls an agent. To end it earlier, use the stop command or send the process
+a signal. The workers and the queue stay as they are, and a restarted daemon carries on from there.
+
+The interval between rounds stays the same while waiting for a person. A longer one would cost even
+less, but the worker would start later after an approval. The difference does not justify a second
+interval. The wait is logged once, when it begins, and not in every round.
+
+Sometimes the old behavior is what you want: a script that waits for the daemon to end, or a machine
+where no daemon should stay around. A setting brings it back, so that the daemon ends when no goal
+can move on automatically.
+
+## Snapshot self-exec: protection against edits while running
+
+An orchestrator runs for a long time, and people want to improve it in the meantime. In a shell
+script, this causes a peculiar accident. bash reads a script bit by bit while it runs it. If the
+file changes, bash continues from the middle of the changed file. With the lines shifted, it fails
+with a syntax error or runs lines nobody intended.
+
+This is likely when agents work on the orchestrator itself. While the daemon runs, an agent in
+another terminal edits the same file.
+
+The remedy is that the script copies itself when the daemon starts, and then executes the copy.
+
+```bash
+if [ -z "${PEFLEET_SNAPSHOT:-}" ] && [ "${1:-}" = "run" ]; then
+  mkdir -p "$PEFLEET_HOME/snapshots" || exit 1
+  snap="$PEFLEET_HOME/snapshots/pefleet.$$.sh"
+  cp "$0" "$snap" || exit 1
+  PEFLEET_SNAPSHOT="$snap" exec bash "$snap" "$@"
+fi
+```
+
+The copy is what runs, so edits to the original do not affect it. They take effect at the next
+start. The environment variable marks the copy, so that it does not copy itself again forever. The
+copy is deleted when the daemon ends.
+
+Short commands such as `add` and `list` do not make a copy, because an edit is unlikely to hit them
+before they have been read. They can, however, work on the same queue with a different version of
+the code than the daemon. Stop the daemon before a change to the format of the queue.
+
+## What the minimal implementation does not do
+
+`pefleet.sh` implements what is needed to carry goals through their steps and hand them to a person
+at gates. It does not do the following.
+
+- **Adapters for real review tools.** The directory for verdicts exists, but no adapter reads the
+  results of a real tool. There is only an example for a fictional one.
+- **Updating goals that started early.** A goal that started when another one reached a step does
+  not take in the later results of that other goal. It is not told when the other goal is rejected
+  either. A person has to bring the changes in and tell the worker.
+- **Resolving merge conflicts.** When the results of predecessors conflict, a worker could be asked
+  to resolve it. Now the goal is parked and a person merges them.
+- **Running setups alongside rounds.** Rounds stop while a setup runs. It does not run in the
+  background while other goals are checked, setups of several goals do not run at the same time, and
+  their results are not reused between goals.
+- **Judging the progress of a command.** A command that never ends is not told apart from a slow
+  one. There is only the long limit on waiting for a command. An agent that is stuck while its child
+  command is alive also goes unnoticed until that limit or the timeout.
+- **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
+  another notification or end the daemon. The daemon waits until someone acts on the goal or stops
+  it.
+- **Looking after goals at a gate.** Conflicts with the main branch and CI failures are not
+  detected, and no worker is asked to fix them.
+- **Splitting up work.** There is no way to have an agent propose goals from a large request and
+  queue them after validation and approval.
+- **Limits on automatic intake.** If goals were imported from an external task tracker, they would
+  need a cap on unfinished goals or on usage. There is none.

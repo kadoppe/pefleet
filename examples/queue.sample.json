@@ -1,0 +1,81 @@
+{
+  "version": 1,
+  "goals": [
+    {
+      "id": "tags-schema",
+      "prompt": "Write a migration that adds a tags table and a join table, so that bookmarks can have tags. Leave a design note in notes/tags-schema.md.",
+      "cwd": "/path/to/your/repo",
+      "after": [],
+      "resources": ["db-schema"],
+      "timeout_min": 45,
+      "done_when": { "artifacts": ["notes/tags-schema.md"] },
+      "status": "pending"
+    },
+    {
+      "id": "archive-flag",
+      "prompt": "Make it possible to archive bookmarks. Write a migration that adds an archived_at column, and leave archived bookmarks out of the list.",
+      "cwd": "/path/to/your/repo",
+      "after": [],
+      "resources": ["db-schema"],
+      "status": "pending"
+    },
+    {
+      "id": "tags-api",
+      "prompt": "Implement the API for adding tags, removing tags and filtering by tag. Write tests for it.",
+      "cwd": "/path/to/your/repo",
+      "after": ["tags-schema"],
+      "resources": [],
+      "status": "pending"
+    },
+    {
+      "id": "export-csv",
+      "prompt": "Add a command that exports the list of bookmarks as CSV. Describe how to use it in docs/export.md.",
+      "cwd": "/path/to/your/repo",
+      "after": [],
+      "resources": [],
+      "done_when": { "artifacts": ["docs/export.md"] },
+      "status": "pending"
+    },
+    {
+      "id": "search",
+      "prompt": "Add full-text search over the titles and notes of bookmarks.",
+      "cwd": "/path/to/your/repo",
+      "after": ["tags-api"],
+      "resources": [],
+      "steps": [
+        {
+          "name": "design",
+          "prompt": "Compare ways to implement the search. Write down the one you choose and how the index is stored in notes/search.md. Do not implement anything yet.",
+          "done_when": { "artifacts": ["notes/search.md"] },
+          "timeout_min": 30
+        },
+        { "name": "design-review", "type": "gate", "note": "Review notes/search.md" },
+        {
+          "name": "impl",
+          "prompt": "Implement the search as described in notes/search.md, and write tests.",
+          "resources": ["db-schema"]
+        },
+        { "name": "acceptance", "type": "gate", "hold": true, "note": "Check that it works" }
+      ],
+      "status": "pending"
+    },
+    {
+      "id": "search-docs",
+      "prompt": "Describe how to use the search in docs/search.md.",
+      "cwd": "/path/to/your/repo",
+      "after": ["search@acceptance"],
+      "resources": [],
+      "done_when": { "artifacts": ["docs/search.md"] },
+      "status": "pending"
+    },
+    {
+      "id": "release-notes",
+      "prompt": "Summarize the changes so far in CHANGELOG.md.",
+      "cwd": "/path/to/your/repo",
+      "after": ["search", "search-docs", "archive-flag", "export-csv"],
+      "resources": [],
+      "done_when": { "artifacts": ["CHANGELOG.md"] },
+      "status": "pending"
+    }
+  ]
+}
