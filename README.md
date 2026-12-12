@@ -267,8 +267,10 @@ Each goal works in a git worktree of its own, created from the repository in its
 When pefleet creates the branch of a goal, it starts from the first of these that applies:
 
 1. The goal's `base`, if set.
-2. The results of the goals in `after`. With several, pefleet merges them in the order you wrote them. `PEFLEET_MERGE_AFTER=0` turns the merge off, and such a goal then starts from `HEAD`.
-3. `HEAD` of the checkout in `cwd`.
+2. The results of the goals in `after`. With several, pefleet merges them in the order you wrote them. `PEFLEET_MERGE_AFTER=0` turns the merge off, and such a goal then starts from `PEFLEET_BASE`.
+3. `PEFLEET_BASE`, by default `HEAD` of the checkout in `cwd`.
+
+If the starting point is a branch of a remote, such as `origin/main`, pefleet fetches it first. When the remote cannot be reached, the goal starts from the last known commit, and the log has a warning.
 
 pefleet does not resolve merge conflicts. It undoes the merge, removes the new worktree and branch, and parks the goal with the names of the conflicting files. To go on, prepare a merged branch and set it as the goal's `base` in `queue.json`, or fix the branches of the earlier goals. Then use `continue`.
 
@@ -520,6 +522,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | **Worktrees** | | |
 | `PEFLEET_WORKTREE` | `1` | Create a worktree for each goal |
 | `PEFLEET_WORKTREE_ROOT` | empty | Where worktrees go. Empty means `<repository>.worktrees` next to the repository |
+| `PEFLEET_BASE` | `HEAD` | Where goals start from, unless they have a `base` or an `after` |
 | `PEFLEET_BRANCH_PREFIX` | `pefleet/` | Prefix of the branch names |
 | `PEFLEET_MERGE_AFTER` | `1` | Start a goal with several `after` entries from a merge of their results |
 | `PEFLEET_REQUIRE_COMMIT` | `1` | A goal is not complete while its worktree has uncommitted changes |

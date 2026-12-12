@@ -10,6 +10,7 @@
 set -uo pipefail
 
 PEFLEET_HOME="${PEFLEET_HOME:-$PWD/.pefleet}"
+case "$PEFLEET_HOME" in /*) ;; *) PEFLEET_HOME="$PWD/$PEFLEET_HOME" ;; esac
 
 # --- snapshot self-exec -----------------------------------------------------
 # bash reads a script while it runs it. Editing the script under a running daemon makes bash continue
@@ -59,6 +60,7 @@ fi
 : "${PEFLEET_WORKTREE_SETUP:=}"        # a command to run in a new worktree before the worker starts
 : "${PEFLEET_SETUP_TIMEOUT_SECS:=600}" # time limit for that command in seconds. Exceeding it is a failure. 0 means no limit
 : "${PEFLEET_MERGE_AFTER:=1}"          # start a goal with several "after" entries from a merge of their results (1/0)
+: "${PEFLEET_BASE:=HEAD}"              # where goals start from, unless they have a base or an after
 : "${PEFLEET_BRANCH_PREFIX:=pefleet/}" # prefix of the goals' branch names
 : "${PEFLEET_REQUIRE_COMMIT:=1}"       # a goal is not done while its worktree has uncommitted changes (1/0)
 
@@ -485,7 +487,47 @@ deliver() {
   return 1
 }
 
+# --- Running commands with a time limit -----------------------------------------
+# run_limited LIMIT OUT ERR COMMAND...
+# Runs COMMAND in the current directory without standard input, and appends its output to the files
+# OUT and ERR (absolute paths, may be the same). Returns its exit code, or 124 when it exceeded LIMIT
+# seconds (0 means no limit). The command gets its own process group, so that the limit also stops
+# its children. What ignores the request to end is killed after 5 seconds.
+run_limited() {
+  local limit="$1" out="$2" err="$3"; shift 3
+  (
+    mark="$out.limit"; rm -f "$mark"
+    set -m   # give the background command its own process group
+    "$@" </dev/null >>"$out" 2>>"$err" &
+    pid=$!; wd=""
+    trap 'kill -TERM -- "-$pid" 2>/dev/null; exit 143' INT TERM
+    if [ "$limit" -gt 0 ] 2>/dev/null; then
+      ( sleep "$limit"; : > "$mark"; kill -TERM -- "-$pid"; sleep 5; kill -KILL -- "-$pid" ) >/dev/null 2>&1 &
+      wd=$!
+    fi
+    wait "$pid"; rc=$?
+    [ -z "$wd" ] || kill -TERM -- "-$wd" 2>/dev/null
+    # Force whatever survived the time limit, or got stopped for reading the terminal, to end
+    if [ -e "$mark" ] || kill -0 "$pid" 2>/dev/null; then kill -KILL -- "-$pid" 2>/dev/null; [ "$rc" -ne 0 ] || rc=1; fi
+    if [ -e "$mark" ]; then rm -f "$mark"; rc=124; fi
+    exit "$rc"
+  ) 2>/dev/null
+}
+
 # --- Separate working directories (git worktree) ------------------------------
+# If the ref is a branch of a remote (origin/main), get its latest state. A remote that cannot be
+# reached does not stop the goal: it starts from the last known commit, and the log says so.
+fetch_base() {
+  local id="$1" top="$2" ref="$3" remote logf="$PEFLEET_HOME/fetch.log"
+  for remote in $(git -C "$top" remote 2>/dev/null); do
+    case "$ref" in "$remote"/*) ;; *) continue ;; esac
+    : > "$logf"
+    run_limited 60 "$logf" "$logf" env GIT_TERMINAL_PROMPT=0 git -C "$top" fetch -q "$remote" "${ref#"$remote"/}" \
+      || log "WARN $id: cannot fetch ${ref}, using the last known commit ($(tail -1 "$logf"))"
+    return 0
+  done
+}
+
 # Decide what a goal starts from. Prints one "<commit> <label>" per line.
 # The first line is the starting commit. The following ones are merged on top of it in order.
 #   the goal has a base   -> only that (after is ignored)
@@ -518,7 +560,8 @@ base_plan() {
 "
   done
   if [ -n "$lines" ]; then printf '%s' "$lines"; return 0; fi
-  [ -n "$ref" ] || ref="HEAD"
+  [ -n "$ref" ] || ref="$PEFLEET_BASE"
+  fetch_base "$id" "$top" "$ref"
   sha=$(git -C "$top" rev-parse -q --verify "$ref^{commit}" 2>/dev/null) || return 1
   printf '%s %s\n' "$sha" "$ref"
 }
@@ -586,7 +629,7 @@ prepare_worktree() {
       || { park "$id" "cannot create the worktree: $(tail -1 <<<"$out")"; return 1; }
     log "INFO $id: created the worktree $wt from the existing branch $branch"
   else
-    plan=$(base_plan "$id" "$top") || { park "$id" "cannot resolve the starting commit: $(get_field "$id" '.base // "HEAD"')"; return 1; }
+    plan=$(base_plan "$id" "$top") || { branch=$(get_field "$id" '.base // empty'); park "$id" "cannot resolve the starting commit: ${branch:-$PEFLEET_BASE}"; return 1; }
     first=$(sed -n 1p <<<"$plan"); labels="${first#* }"
     out=$(git -C "$top" worktree add -b "$branch" "$wt" "${first%% *}" 2>&1) \
       || { park "$id" "cannot create the worktree: $(tail -1 <<<"$out")"; return 1; }
@@ -624,9 +667,8 @@ prepare_worktree() {
 #   when    after the worktree is ready (merges, copied files) and before the worker starts
 #   repeat  until it succeeds once per worktree. It does not run again when that worktree is reused
 #   failure a nonzero exit or exceeding the time limit parks the goal without starting the worker
-# The command gets its own process group, so that the time limit also stops its children.
 run_setup() {
-  local id="$1" workdir="$2" cmd from="goal" wt limit logf mark start secs rc brief before after dirty="[]" timed_out=false tail_
+  local id="$1" workdir="$2" cmd from="goal" wt limit logf start secs rc brief before after dirty="[]" timed_out=false tail_
   if [ "$(get_field "$id" 'has("setup")')" = true ]; then cmd=$(get_field "$id" .setup)
   else cmd="$PEFLEET_WORKTREE_SETUP"; from="config"; fi
   [ -n "$cmd" ] || return 0
@@ -634,8 +676,8 @@ run_setup() {
     log "INFO $id: setup has already succeeded in this worktree (not run again)"; return 0
   fi
   wt=$(get_field "$id" .worktree); limit="$PEFLEET_SETUP_TIMEOUT_SECS"
-  logf="$PEFLEET_HOME/setup/$id.log"; mark="$logf.timeout"
-  mkdir -p "$PEFLEET_HOME/setup" && rm -f "$mark"
+  logf="$PEFLEET_HOME/setup/$id.log"
+  mkdir -p "$PEFLEET_HOME/setup" && : > "$logf"
   brief=$(tr '\n' ' ' <<<"$cmd" | cut -c1-200)
   before=$(git -C "$wt" status --porcelain 2>/dev/null)
   log "SETUP $id: started (from the ${from}): $brief"
@@ -645,22 +687,10 @@ run_setup() {
     export PEFLEET_GOAL_ID="$id" PEFLEET_GOAL_WORKTREE="$wt" PEFLEET_GOAL_WORKDIR="$workdir"
     PEFLEET_GOAL_BRANCH=$(get_field "$id" .branch); PEFLEET_GOAL_REPO=$(get_field "$id" .repo)
     export PEFLEET_GOAL_BRANCH PEFLEET_GOAL_REPO
-    set -m   # give the background command its own process group
-    bash -c "$cmd" </dev/null >"$logf" 2>&1 &
-    pid=$!; wd=""
-    trap 'kill -TERM -- "-$pid" 2>/dev/null; exit 143' INT TERM
-    if [ "$limit" -gt 0 ] 2>/dev/null; then
-      ( sleep "$limit"; : > "$mark"; kill -TERM -- "-$pid" 2>/dev/null ) >/dev/null 2>&1 &
-      wd=$!
-    fi
-    wait "$pid"; rc=$?
-    [ -z "$wd" ] || kill -TERM -- "-$wd" 2>/dev/null
-    # Force whatever survived the time limit, or got stopped for reading the terminal, to end
-    if [ -e "$mark" ] || kill -0 "$pid" 2>/dev/null; then kill -KILL -- "-$pid" 2>/dev/null; [ "$rc" -ne 0 ] || rc=1; fi
-    exit "$rc"
-  ) 2>/dev/null; rc=$?
+    run_limited "$limit" "$logf" "$logf" bash -c "$cmd"
+  ); rc=$?
   secs=$(( $(now) - start ))
-  if [ -e "$mark" ]; then timed_out=true; rm -f "$mark"; fi
+  [ "$rc" -ne 124 ] || timed_out=true
   # Files made by the setup that git does not ignore end up in the worker's commits or block completion
   # (no uncommitted changes). This does not stop the goal, but it leaves a trace.
   after=$(git -C "$wt" status --porcelain 2>/dev/null)

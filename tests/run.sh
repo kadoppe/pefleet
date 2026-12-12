@@ -25,7 +25,7 @@ setup() {
   export PEFLEET_WORKTREE=0 PEFLEET_REQUIRE_COMMIT=1
   unset PEFLEET_QUEUE PEFLEET_LOG PEFLEET_AGENT_KIND PEFLEET_AGENT_ARGS PEFLEET_SNAPSHOT
   unset PEFLEET_MERGE_AFTER PEFLEET_WORKTREE_COPY PEFLEET_VERDICT_DIR PEFLEET_WORKTREE_SETUP PEFLEET_SETUP_TIMEOUT_SECS
-  unset PEFLEET_WORKTREE_ROOT PEFLEET_BRANCH_PREFIX PEFLEET_STALL_SECS PEFLEET_TRANSCRIPT PEFLEET_TRANSCRIPT_TAIL
+  unset PEFLEET_WORKTREE_ROOT PEFLEET_BASE PEFLEET_BRANCH_PREFIX PEFLEET_STALL_SECS PEFLEET_TRANSCRIPT PEFLEET_TRANSCRIPT_TAIL
   # By default run ends once no goal can progress on its own, so that a test can wait for it to finish.
   # Staying up while goals wait for a person is the real default. Dedicated tests check it with PEFLEET_WAIT_HUMAN=1
   export PEFLEET_WAIT_HUMAN=0
@@ -772,6 +772,17 @@ test_setup_time_limit_can_be_removed() {
   eq running "$(status a)"; eq true "$(field a .setup_run.ok)"; eq false "$(field a .setup_run.timed_out)"
 }
 
+test_setup_that_ignores_termination_is_killed() {
+  setup_repo
+  export PEFLEET_SETUP_TIMEOUT_SECS=1
+  export PEFLEET_WORKTREE_SETUP="trap '' TERM; echo \$\$ > '$T/setup.pid'; sleep 60; sleep 60"
+  quiet p add a "A"
+  local t0; t0=$(date +%s); quiet p tick
+  [ $(( $(date +%s) - t0 )) -lt 20 ] || fail "the round should go on soon after the limit"
+  eq park "$(status a)"; eq true "$(field a .setup_run.timed_out)"
+  ng kill -0 "$(cat "$T/setup.pid")" 2>/dev/null
+}
+
 test_successful_setup_is_not_repeated_on_reused_worktree() {
   setup_repo; ignore_deps
   export PEFLEET_WORKTREE_SETUP="echo run >> '$T/setup-runs'; mkdir -p deps"
@@ -840,6 +851,42 @@ test_explicit_base_takes_precedence() {
   quiet p tick; quiet p tick
   eq "release" "$(field b .base_ref)"
   ng test -e "$WT/b/later.txt"; ng test -e "$WT/b/from-a.txt"
+}
+
+# Give $T/repo a remote whose main is one commit ahead of what the repository knows
+setup_remote() {
+  setup_repo
+  git clone -q --bare "$T/repo" "$T/remote.git"
+  git remote add origin "$T/remote.git" && git fetch -q origin
+  git clone -q "$T/remote.git" "$T/other"
+  ( cd "$T/other" && echo new > from-remote.txt && git add from-remote.txt && git commit -q -m "newer" && git push -q origin main )
+}
+
+test_remote_base_is_fetched_before_the_goal_starts() {
+  setup_remote
+  export PEFLEET_BASE=origin/main
+  quiet p add a "A"; behave a working; quiet p tick
+  eq running "$(status a)"; ok test -e "$WT/a/from-remote.txt"
+  eq origin/main "$(field a .base_ref)"
+  eq "$(git -C "$T/remote.git" rev-parse main)" "$(field a .base_commit)"
+}
+
+test_unreachable_remote_falls_back_to_the_last_known_commit() {
+  setup_remote
+  git remote set-url origin "$T/gone.git"
+  quiet p add a "A" --base origin/main; behave a working; quiet p tick
+  eq running "$(status a)"; ng test -e "$WT/a/from-remote.txt"
+  has "$(plog)" "WARN a: cannot fetch origin/main"
+}
+
+test_default_base_yields_to_after_and_to_the_goal() {
+  setup_repo
+  git branch other && export PEFLEET_BASE=other
+  quiet p add a "A"; behave a commit:from-a.txt
+  quiet p add b "B" --after a; behave b working
+  quiet p add c "C" --base main; behave c working
+  quiet p tick; quiet p tick
+  eq other "$(field a .base_ref)"; eq pefleet/a "$(field b .base_ref)"; eq main "$(field c .base_ref)"
 }
 
 test_unresolvable_base_parks() {
