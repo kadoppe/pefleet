@@ -2592,6 +2592,116 @@ test_declaration_waits_while_there_are_signs_of_work() {
   eq running "$(status a)" "a background command has not ended"
 }
 
+# --- Decisions made while a check runs ---
+# A check that tells that it has started, and then waits until the test lets it go. $1: how it ends
+slow_check() { echo "touch '$T/started'; until [ -e '$T/go' ]; do sleep 0.1; done; $1" | ext slow; }
+two_steps() { steps_file '[{"name": "impl", "prompt": "I", "checks": ["slow"]}, {"name": "two", "prompt": "T"}]'; }
+# Start a command, act once its check runs, and let the check end. Usage: during_check "<command>" <action...>
+during_check() {
+  local pid
+  # shellcheck disable=SC2086
+  quiet p $1 & pid=$!; shift
+  wait_until test -e "$T/started" || fail "the check did not start"
+  quiet "$@"; touch "$T/go"; wait "$pid"
+}
+
+test_done_during_a_check_stands() {
+  local end
+  local sent=0
+  for end in 'exit 0' 'echo no; exit 10' 'echo no; exit 20' 'exit 30' 'exit 1'; do
+    rm -f "$T/started" "$T/go"; slow_check "$end"
+    quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
+    during_check tick p "done" a
+    eq "done" "$(status a)" "after $end"; eq null "$(field a .step)"
+    sent=$((sent + 1)); eq "$sent" "$(calls '^agent prompt pf-a')" "nothing more is sent after $end"
+    quiet p rm a
+  done
+}
+
+test_reset_during_a_check_starts_over() {
+  slow_check 'exit 0'; quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
+  during_check tick p reset a
+  eq null "$(field a .step)" "still at the first step"
+}
+
+test_two_accepts_advance_one_step() {
+  echo 'exit 20' | ext slow
+  quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick; quiet p tick; eq park "$(status a)"
+  slow_check 'exit 0'; during_check "accept a" p "done" a
+  eq "done" "$(status a)" "the later decision of the person stands"
+}
+
+# --- Findings of a review ---
+test_declaration_before_the_nudge_does_not_count() {
+  export PEFLEET_IDLE_GRACE_SECS=60
+  quiet p add a "A" --artifact out.txt; quiet p tick; behave a working; quiet p tick
+  eq 1 "$(field a .nudges)"
+  age_start a; age_nudge a; transcript_tool a 100 resolved; echo partial > out.txt
+  quiet p tick; eq running "$(status a)"
+}
+
+test_recorded_branch_does_not_block_the_queue() {
+  setup_repo; export PEFLEET_BRANCH_PREFIX=_wip/+
+  quiet p add a "A"; behave a working; quiet p tick; eq running "$(status a)"
+  ok quiet p check; ok quiet p tick
+  has "$(p add b "B" --branch _wip/+a 2>&1)" "malformed branch"
+}
+
+test_branch_of_an_unfinished_goal_is_refused() {
+  setup_repo; quiet p add a "A"
+  has "$(p add b "B" --branch pefleet/a 2>&1)" "several goals use the branch pefleet/a: a, b"
+  quiet p "done" a; ok quiet p add b "B" --branch pefleet/a
+}
+
+test_accept_works_while_the_worker_only_looks_busy() {
+  export PEFLEET_IDLE_GRACE_SECS=60; echo 'exit 20' | ext slow
+  quiet p add a "A" --steps-file "$(two_steps)"; behave a working; quiet p tick; age_start a
+  echo "⏺ PEFLEET_DONE: a $(field a .token)" >> "$STUB/out/pf-a"
+  transcript_tool a 100 resolved; quiet p tick; eq park "$(status a)"
+  echo 'exit 0' | ext slow
+  ok quiet p accept a
+}
+
+test_base_of_an_existing_branch() {
+  setup_repo; local sha; sha=$(git rev-parse HEAD)
+  git checkout -q -b feature; git commit -q --allow-empty -m more; git checkout -q -
+  echo 'See {{base}}.' | home_file prompts/r.md
+  quiet p add a "A" --branch feature --steps-file "$(steps_file '[{"name": "r", "prompt_file": "r.md"}]')"
+  quiet p tick; has "$(last_request a)" "See $sha."
+}
+
+test_placeholder_without_a_value_parks() {
+  echo 'See {{base}}.' | home_file prompts/r.md
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "r", "prompt_file": "r.md"}]')"
+  quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "uses {{base}}"
+}
+
+test_new_worker_after_a_step_on_another_branch() {
+  setup_repo
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "split", "prompt": "S", "any_branch": true}, {"name": "g", "type": "gate"}, {"name": "fix", "prompt": "F"}]')"
+  behave a branch:part-1; quiet p tick; quiet p tick; eq gate "$(status a)"
+  rm "$STUB/agents/pf-a"; behave a working; quiet p approve a; quiet p tick
+  eq running "$(status a)"; has "$(last_request a)" "switch back to pefleet/a first"
+}
+
+test_control_characters_of_a_check_are_dropped() {
+  echo 'printf "\033[31mred\033[0m\rnext\033[201~ caf\303\251"; exit 20' | ext slow
+  quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick; quiet p tick
+  eq "the check slow needs a person: red next café" "$(field a '.park_reason | sub(" +$"; "")')"
+}
+
+test_exit_code_124_of_a_check_is_not_a_timeout() {
+  echo 'exit 124' | ext slow
+  quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick; quiet p tick
+  has "$(field a .park_reason)" "it is broken"
+}
+
+test_check_leaves_no_process_behind() {
+  echo "sleep 60 & echo \$! > '$T/child'; exit 0" | ext slow
+  quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick; quiet p tick
+  sleep 0.5; ng kill -0 "$(cat "$T/child")" 2>/dev/null
+}
+
 # --- Completion after parking -------------------------------------------------
 # Park the goal through a timeout. The worker declares completion afterwards
 park_by_timeout() { quiet p tick; sleep 1; quiet p tick; eq park "$(status "$1")"; }

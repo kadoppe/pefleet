@@ -215,7 +215,7 @@ A prompt file is read when the step starts, so an edit applies to the next reque
 |---|---|
 | `{{id}}` | The goal ID |
 | `{{branch}}` | The branch of the goal |
-| `{{base}}` | The commit the branch started from |
+| `{{base}}` | The commit the branch started from. For a branch that already existed, the commit it shares with the starting point of the goal |
 | `{{state}}` | `$PEFLEET_HOME/goals/<goal ID>`, a directory for files that do not belong in the repository |
 
 Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders.
@@ -514,7 +514,7 @@ Options of `add`:
 | `--timeout-min N` | Timeout in minutes |
 | `--cwd DIR` | Working directory. Defaults to the current one |
 | `--base REF` | Starting point of the branch |
-| `--branch NAME` | Branch of the goal. Defaults to `pefleet/<goal ID>`. If the branch exists, the goal continues from it |
+| `--branch NAME` | Branch of the goal. Defaults to `pefleet/<goal ID>`. If the branch exists, the goal continues from it. Two unfinished goals cannot use the same branch, and the worktree of a finished goal has to be removed with `clean` first |
 | `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` |
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
