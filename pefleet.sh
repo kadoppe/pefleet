@@ -958,17 +958,6 @@ command_procs() {
     }' <<<"$table"
 }
 
-# If the worker waits for a command, print the names of the tools and succeed.
-# Fail when that is unclear or cannot be checked. The caller then applies the normal stall rule.
-waiting_on_command() {
-  local id="$1" tr="$2" tools n
-  [ "$PEFLEET_COMMAND_WAIT" = 1 ] || return 1
-  tools=$(transcript_pending_tools "$tr"); [ -n "$tools" ] || return 1
-  n=$(command_procs "$id") || return 1
-  [ "$n" -gt 0 ] || return 1
-  printf '%s' "$tools"
-}
-
 # Print the background commands of the worker that have not ended, separated by commas (empty if none).
 # The call that starts one returns at once, with an id. A notification with this id, or a call that
 # stops the command, marks the end. The start can be far back, so this reads the whole transcript.
@@ -982,16 +971,35 @@ open_background() {
     | unique | join(",")' 2>/dev/null
 }
 
-# The agent can end its turn while a command it started goes on in the background. It continues by
-# itself when the command ends, so the worker is idle but not stalled. As above, both sources have to
-# agree: idle agents can have helper processes that never end (observed).
-# $2: the transcript, $3: seconds of silence
-background_command() {
-  local n
+# If the worker waits for a command, print the names of the tools and succeed.
+# Fail when that is unclear or cannot be checked. The caller then applies the normal stall rule.
+# The agent can also end its turn while a command it started goes on in the background, and continue by
+# itself when that ends. The terminal then shows it as idle or still as busy (both observed). Here, too,
+# both sources have to agree: idle agents can have helper processes that never end (observed).
+waiting_on_command() {
+  local id="$1" tr="$2" tools n
   [ "$PEFLEET_COMMAND_WAIT" = 1 ] || return 1
-  [ -n "$(open_background "$2")" ] || return 1
-  n=$(command_procs "$1") || return 1
+  tools=$(transcript_pending_tools "$tr")
+  [ -n "$tools" ] || [ -z "$(open_background "$tr")" ] || tools="in the background"
+  [ -n "$tools" ] || return 1
+  n=$(command_procs "$id") || return 1
   [ "$n" -gt 0 ] || return 1
+  printf '%s' "$tools"
+}
+
+# Does a command explain the silence of a worker? Keeps .command_wait up to date, which holds what the
+# worker waits for, and fails if it waits for nothing or for longer than the limit.
+# $2: the transcript, $3: seconds of silence
+excused_by_command() {
+  local id="$1" tools
+  if ! tools=$(waiting_on_command "$id" "$2"); then
+    [ "$(get_field "$id" '.command_wait // empty')" = "" ] || qset --arg id "$id" '(.goals[] | select(.id == $id)) |= del(.command_wait)'
+    return 1
+  fi
+  if [ "$(get_field "$id" '.command_wait // empty')" != "$tools" ]; then
+    set_field "$id" command_wait "$(jq -n --arg t "$tools" '$t')"
+    log "INFO $id: the transcript has been silent for $(fmt_secs "$3"), but the worker is waiting for a command (${tools})"
+  fi
   [ "$PEFLEET_STALL_COMMAND_SECS" -le 0 ] || [ "$3" -le "$PEFLEET_STALL_COMMAND_SECS" ]
 }
 
@@ -1239,7 +1247,7 @@ reap_goal() {
     if [ "$dline" -gt 0 ]; then
       miss=$(unmet_conditions "$id")
       if [ -z "$miss" ]; then
-        run_checks "$id" || return
+        run_checks "$id" || return 0
         qset --arg id "$id" --argjson ph "$(ph)" --argjson now "$(now)" --arg sha "$(head_commit "$id")" \
           "$JQ_DEFS advance(\$id; \$ph; \$now) | mark_reached(\$id; \$sha; \$now)"
         after_advance "$id"; return
@@ -1273,29 +1281,18 @@ $miss" "declared completion without meeting the conditions: $(tr '\n' ' ' <<<"$m
     case "$ast" in
       idle|"done")
         [ "$quiet" -gt "$PEFLEET_IDLE_GRACE_SECS" ] || return 0
-        if background_command "$id" "$tr" "$quiet"; then
-          [ "$(get_field "$id" '.command_wait // empty')" != "" ] || {
-            set_field "$id" command_wait '"in the background"'
-            log "INFO $id: idle, but a command it started is still running"
-          }
-          return 0
-        fi
+        if excused_by_command "$id" "$tr" "$quiet"; then return 0; fi
         nudge "$id" "$STALL_IDLE_TEXT" "stalled: idle without a declaration, and the transcript has been silent for $(fmt_secs "$quiet")" ;;
       working)
         if [ "$PEFLEET_STALL_SECS" -le 0 ] || [ "$quiet" -le "$PEFLEET_STALL_SECS" ]; then
           [ "$(get_field "$id" '.command_wait // empty')" = "" ] || qset --arg id "$id" '(.goals[] | select(.id == $id)) |= del(.command_wait)'
           return 0
         fi
-        # The transcript is silent. If the worker waits for a command, apply the other, longer limit.
-        if tools=$(waiting_on_command "$id" "$tr"); then
-          if [ "$(get_field "$id" '.command_wait // empty')" != "$tools" ]; then
-            set_field "$id" command_wait "$(jq -n --arg t "$tools" '$t')"
-            log "INFO $id: the transcript has been silent for $(fmt_secs "$quiet"), but the worker is waiting for a command (${tools})"
-          fi
-          if [ "$PEFLEET_STALL_COMMAND_SECS" -le 0 ] || [ "$quiet" -le "$PEFLEET_STALL_COMMAND_SECS" ]; then return 0; fi
+        if excused_by_command "$id" "$tr" "$quiet"; then return 0; fi
+        tools=$(get_field "$id" '.command_wait // empty')
+        if [ -n "$tools" ]; then
           nudge "$id" "$STALL_WORKING_TEXT" "stalled: waiting for a command (${tools}) for $(fmt_secs "$quiet")"
         else
-          [ "$(get_field "$id" '.command_wait // empty')" = "" ] || qset --arg id "$id" '(.goals[] | select(.id == $id)) |= del(.command_wait)'
           nudge "$id" "$STALL_WORKING_TEXT" "stalled: looks busy, but the transcript has been silent for $(fmt_secs "$quiet")"
         fi ;;
     esac

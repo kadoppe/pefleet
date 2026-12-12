@@ -637,8 +637,8 @@ group comes from observing the current Claude Code, and may change. If it does, 
 found any more, and the normal rule applies.
 
 A command started in the background leaves no open tool call: the call returns at once with an id,
-the turn ends, and the agent continues when the command does. For an idle worker, the first source is
-therefore an id without a later notification or a call that stops the command. The second source stays
+the turn ends, and the agent continues when the command does. Meanwhile the terminal may show the
+worker as idle or as busy. The first source is then an id without a later notification or a call that stops the command. The second source stays
 necessary and stays insufficient. Idle agents were seen with helper processes that never end, and
 taking those for commands would delay the detection of a stall until the longer limit.
 

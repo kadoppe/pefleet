@@ -1288,6 +1288,7 @@ test_failed_check_sends_the_reason_and_passes_after_the_fix() {
   eq running "$(status a)"; has "$(last_request a)" "please create fixed.txt"
   ng test "$before" = "$(field a .token)"
   quiet p tick; eq "done" "$(status a)"
+  ng grep -q ERROR "$PEFLEET_HOME/pefleet.log"
 }
 
 test_declaration_from_before_the_check_does_not_count_again() {
@@ -2532,7 +2533,17 @@ test_idle_worker_with_a_background_command_is_not_nudged() {
   quiet p tick; quiet p tick
   eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')"
   has "$(p list | grep '^a ')" "waiting for a command (in the background)"
-  eq 1 "$(grep -c 'still running' "$PEFLEET_HOME/pefleet.log")" "logged only once"
+  eq 1 "$(grep -c 'waiting for a command' "$PEFLEET_HOME/pefleet.log")" "logged only once"
+}
+
+test_busy_worker_with_a_background_command_is_not_nudged() {
+  export PEFLEET_STALL_SECS=600
+  quiet p add a "A"; behave a working
+  quiet p tick; age_start a
+  transcript_background a 700; procs a running
+  quiet p tick; eq 1 "$(calls '^agent prompt pf-a')"
+  transcript_background a 700 notified; quiet p tick
+  eq 2 "$(calls '^agent prompt pf-a')" "a stall once the command has ended"
 }
 
 test_background_command_needs_both_signs() {

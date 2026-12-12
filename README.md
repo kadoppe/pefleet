@@ -409,13 +409,12 @@ pefleet measures how long a running worker has been silent. It uses the newest t
 | Worker | Counts as a **stall** after |
 |---|---|
 | Idle, without a declaration | `PEFLEET_IDLE_GRACE_SECS` of silence |
-| Idle, without a declaration, while a command it started is running | `PEFLEET_STALL_COMMAND_SECS` of silence |
 | Looks busy | `PEFLEET_STALL_SECS` of silence |
-| Looks busy and waits for a command | `PEFLEET_STALL_COMMAND_SECS` of silence |
+| Waits for a command, idle or busy | `PEFLEET_STALL_COMMAND_SECS` of silence |
 
 A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message and is parked at once.
 
-- A worker counts as waiting for a command when the transcript has a tool call without a result and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)` once the silence exceeds `PEFLEET_STALL_SECS`.
+- A worker counts as waiting for a command when the transcript has a tool call without a result, or a background command that has not ended, and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)` once the silence exceeds `PEFLEET_STALL_SECS`.
 - pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
 - A server that a worker starts in the background and leaves running also counts as a running command. If such a worker then stalls, it is noticed only after `PEFLEET_STALL_COMMAND_SECS`.
 - A worker can still look busy after its last reply. Its declaration counts once the transcript has been silent for `PEFLEET_IDLE_GRACE_SECS`, with no open tool call and no command in the background.
