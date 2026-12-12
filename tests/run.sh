@@ -1460,6 +1460,28 @@ test_run_stays_at_gate_and_picks_up_approve() {
   ng test -e "$PEFLEET_HOME/daemon.pid"
 }
 
+test_goal_handed_back_while_the_daemon_decides_whether_to_stop() {
+  export PEFLEET_WAIT_HUMAN=1
+  local jq; jq=$(command -v jq); mkdir -p "$T/shim"
+  # Hand the goal back right after the daemon has looked whether anything is left to do
+  cat > "$T/shim/jq" <<E
+#!/usr/bin/env bash
+"$jq" "\$@"; rc=\$?
+case "\$*" in *"active + (claimable"*)
+  if [ "\$("$jq" -r '.goals[0].status' "$PEFLEET_HOME/queue.json")" = park ] && mkdir "$T/once" 2>/dev/null; then
+    echo "done" > "$STUB/behavior/pf-a"
+    "$jq" '.goals[0].status = "waiting"' "$PEFLEET_HOME/queue.json" > "$T/q" && mv "$T/q" "$PEFLEET_HOME/queue.json"
+  fi ;;
+esac
+exit "\$rc"
+E
+  chmod +x "$T/shim/jq"
+  quiet p add a "A"; behave a human
+  PATH="$T/shim:$PATH" start_run
+  ok wait_until is_status a "done"
+  ok test -d "$T/once"
+}
+
 test_running_daemon_picks_up_reject() {
   export PEFLEET_WAIT_HUMAN=1
   add_gated a

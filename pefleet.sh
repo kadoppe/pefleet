@@ -1549,15 +1549,19 @@ cmd_run() {
     park "$id" "the last launch was interrupted (the prompt may or may not have been sent)"
   done
   log "RUN started (up to ${PEFLEET_MAX_PARALLEL} goals, every ${PEFLEET_TICK_SECS}s)"
-  local waiting_human=0 summary
+  local waiting_human=0 busy human summary
   while :; do
     tick
-    # With nothing running and nothing to start, there is no more progress without a person.
-    if [ "$(q --argjson ph "$(ph)" "$JQ_DEFS active + (claimable(\$ph) | length)")" -eq 0 ]; then
-      summary=$(q -r '[.goals[].status] | group_by(.) | map("\(.[0])=\(length)") | join(" ")')
+    # With nothing running and nothing to start, there is no more progress without a person. Decide from
+    # a single look at the queue: a person may hand a goal back at any moment, and between two looks it
+    # would be missing from both.
+    read -r busy human summary <<<"$(q -r --argjson ph "$(ph)" "$JQ_DEFS"'
+      "\(active + (claimable($ph) | length)) \([.goals[] | select(.status == "gate" or .status == "park")] | length) "
+      + ([.goals[].status] | group_by(.) | map("\(.[0])=\(length)") | join(" "))')"
+    if [ "$busy" = 0 ]; then
       # A person can hand a gated or parked goal back at any time. Keep going while there are any, so
       # that the next round picks up an approval or a rejection. Log the wait once, when it begins.
-      if [ "$PEFLEET_WAIT_HUMAN" != 1 ] || [ "$(q '[.goals[] | select(.status == "gate" or .status == "park")] | length')" -eq 0 ]; then
+      if [ "$PEFLEET_WAIT_HUMAN" != 1 ] || [ "$human" = 0 ]; then
         log "RUN finished: nothing left to do without a person (${summary})"
         break
       fi
