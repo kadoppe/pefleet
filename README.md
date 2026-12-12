@@ -611,10 +611,12 @@ For settings that are on or off, `1` means on and `0` means off.
 - **Stub tests:** the test suite covers the features above on both backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
 - **Real runs on Herdr with Claude Code:** steps, gates, approval, completion after park, starting at a reached step, and stall detection. Each was tried once, on macOS, before the prompts were translated into English. With the English prompts, one goal with two work steps and a gate has run to the end.
 - **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
+- **Real runs of the newer features, on both terminals:** a check that sent the worker back and passed after the fix, a step that pushed to a local remote, a pipeline with a prompt file and rules, a branch name and a model set for one goal, and a wait for a background command. An agent that stopped without a declaration was nudged on Rex. Each was tried once or twice, on macOS.
 - **Never tried for real:** the setup command, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 
+- The first agent in a repository stops at the folder trust confirmation of Claude Code, and the goal is parked. In our runs, confirming it once covered all later worktrees of that repository.
 - There is no adapter for a real review tool.
 - Nobody is reminded about a goal that has waited for a person for a long time, and there is no limit to that wait.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
