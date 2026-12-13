@@ -537,7 +537,15 @@ fn a_check_that_does_not_end_without_its_pefleet_needs_a_person() {
     add_with_check(&stage, &format!("echo $$ > '{}'; sleep 30", pid.display()));
     let mut second = round(&stage);
     wait_for(&pid);
-    sleep(Duration::from_millis(200)); // pefleet writes the process group after the start
+    // pefleet writes the process group when the check has already started.
+    let file = Locks::new(&stage.home())
+        .dir
+        .join(format!("{}.lock", runs(&stage)[0]));
+    let start = Instant::now();
+    while read(&file).lines().count() < 2 {
+        assert!(start.elapsed() < Duration::from_secs(20), "{}", read(&file));
+        sleep(Duration::from_millis(20));
+    }
     second.kill().unwrap();
     second.wait().unwrap();
     let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
@@ -557,7 +565,9 @@ fn a_check_that_does_not_end_without_its_pefleet_needs_a_person() {
     unsafe { libc::kill(-group.parse::<i32>().unwrap(), libc::SIGKILL) };
     // Nothing of the check is left, so the person can go on without a round in between.
     let held = || Locks::new(&stage.home()).is_held(&runs(&stage)[0]).unwrap();
+    let start = Instant::now();
     while held() {
+        assert!(start.elapsed() < Duration::from_secs(20));
         sleep(Duration::from_millis(20));
     }
     command(&stage, &["continue", "a"]);
