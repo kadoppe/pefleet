@@ -517,7 +517,8 @@ fn the_program_works_in_the_main_checkout() {
     };
     let created = run("linked/sub", &["init"]);
     assert_eq!(
-        created.out, "Created DIR/repo/mine.json\n",
+        created.out,
+        "Created DIR/repo/mine.json\nTo see whether anything is missing for the first goal: pefleet doctor\n",
         "{}",
         created.err
     );

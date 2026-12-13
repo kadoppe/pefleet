@@ -110,6 +110,14 @@ impl Repo<'_> {
         ])
     }
 
+    /// Could somebody commit here? Otherwise git says what it does not know about them.
+    pub fn identity(&self) -> Result<(), String> {
+        match self.git.merged(&self.args(&["var", "GIT_COMMITTER_IDENT"])) {
+            (true, _) => Ok(()),
+            (false, why) => Err(why),
+        }
+    }
+
     pub fn branch_tip(&self, branch: &str) -> Option<String> {
         self.commit(&format!("refs/heads/{branch}"))
     }

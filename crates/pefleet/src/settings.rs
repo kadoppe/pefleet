@@ -18,12 +18,13 @@ use std::time::Duration;
 
 use pefleet_kernel::Config;
 
-use crate::drivers::Terminal;
 use crate::drivers::claude::ClaudeCode;
+use crate::drivers::github::Gh;
 use crate::drivers::herdr::Herdr;
 use crate::drivers::program::Program;
 use crate::drivers::rex::Rex;
-use crate::drivers::worktree::Worktrees;
+use crate::drivers::worktree::{PlainDirectory, Worktrees};
+use crate::drivers::{Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 
@@ -79,7 +80,7 @@ exec 3>&1 1>&2
 PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
 . "$PEFLEET_HOME/pefleet.conf" 3>&-
 {
-  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR; do
+  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR HERDR_ENV; do
     [ -z "${!_pefleet_+x}" ] || printf 'set %s=%s\0' "$_pefleet_" "${!_pefleet_}"
   done
   compgen -e | while IFS= read -r _pefleet_; do printf 'env %s=%s\0' "$_pefleet_" "${!_pefleet_-}"; done
@@ -381,6 +382,7 @@ pub struct Settings {
     transcripts: Option<PathBuf>,
     transcript_tail: usize,
     read_lines: u32,
+    inside_herdr: bool,
     rex_ready_secs: u32,
     rex_enter_delay: Duration,
     values: BTreeMap<String, OsString>,
@@ -466,6 +468,7 @@ impl Settings {
                 .then(|| read.path("PEFLEET_TRANSCRIPT_ROOT")),
             transcript_tail: read.count("PEFLEET_TRANSCRIPT_TAIL")?,
             read_lines: read.count("PEFLEET_READ_LINES")?,
+            inside_herdr: given("HERDR_ENV").is_some_and(|value| value == "1"),
             rex_ready_secs: read.count("PEFLEET_REX_READY_SECS")?,
             rex_enter_delay: read.seconds("PEFLEET_REX_ENTER_DELAY")?,
             home,
@@ -564,6 +567,7 @@ impl Settings {
                 scratch: self.home.clone(),
                 handover_limit: Duration::from_secs(10),
                 stop: self.stop,
+                inside: self.inside_herdr,
             })),
             "rex" => Some(Box::new(Rex {
                 program: self.program("PEFLEET_REX"),
@@ -605,6 +609,28 @@ impl Settings {
             fetch_limit: Duration::from_secs(60),
             stop: self.stop,
         }
+    }
+
+    /// Where workers work
+    pub fn workspace(&self) -> Box<dyn Workspace> {
+        match self.kernel.worktree {
+            true => Box::new(self.worktrees()),
+            false => Box::new(PlainDirectory),
+        }
+    }
+
+    /// A program that an extension needs. The extensions take the one for GitHub from a setting.
+    pub fn tool(&self, name: &str) -> Box<dyn Tool> {
+        if name != "gh" {
+            return Box::new(Program::new(name));
+        }
+        let own = self.program("PEFLEET_GH");
+        let program = if own.path.is_empty() {
+            Program::new(name)
+        } else {
+            own
+        };
+        Box::new(Gh { program })
     }
 
     /// The user's own command for notifications

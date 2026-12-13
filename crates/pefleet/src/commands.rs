@@ -9,7 +9,6 @@ use std::thread;
 use std::time::Duration;
 
 use pefleet_kernel::json::{Map, alt, get, text, truthy};
-use pefleet_kernel::problems::{branch_clashes, problems};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
 use serde_json::{Value, json};
@@ -18,7 +17,9 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, orchestrate, stop, store, times, wait};
+use crate::{
+    adopt, doctor, facts, files, list, orchestrate, queue_check, stop, store, times, wait,
+};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -30,7 +31,7 @@ pub type Done = Result<(), Failure>;
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept"];
+    let waits = ["tick", "run", "accept", "doctor"];
     if words
         .first()
         .is_some_and(|word| waits.contains(&word.as_str()))
@@ -63,6 +64,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "add" => add(engine, rest),
         "list" | "ls" => show_list(engine),
         "check" => check(engine),
+        "doctor" => doctor::run(engine),
         "next" => next(engine),
         "gates" => gates(engine),
         "times" => show_times(engine, rest),
@@ -155,6 +157,10 @@ fn init(engine: &Engine) -> Done {
     file.write_all(empty.as_bytes())
         .map_err(|error| cannot(path, error))?;
     say(&format!("Created {}", path.display()));
+    say(&format!(
+        "To see whether anything is missing for the first goal: {}",
+        engine.settings.command("doctor")
+    ));
     Ok(())
 }
 
@@ -363,17 +369,7 @@ fn show_list(engine: &Engine) -> Done {
 
 fn check(engine: &Engine) -> Done {
     need_queue(engine)?;
-    let json = engine.store.json()?;
-    let cannot = |why| Failure::Told(format!("cannot read queue.json: {why}"));
-    let found = problems(&json).map_err(cannot)?;
-    if !found.is_empty() {
-        return Err(Failure::Lines(found.join("\n")));
-    }
-    let mut found = branch_clashes(&json, &engine.settings.kernel.branch_prefix);
-    let queue = Queue::from_json(json).map_err(cannot)?;
-    // Values of a wrong type stop most commands, whichever goal has them.
-    queue.check_types()?;
-    found.extend(files::missing(&engine.settings, queue.goals()));
+    let (_, found) = queue_check::inspect(engine)?;
     if !found.is_empty() {
         return told(found.join("\n"));
     }
@@ -721,13 +717,14 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
 /// For whoever changes goals without a person: a queue with problems has to be repaired first.
 fn need_sound_queue(engine: &Engine) -> Done {
     need_queue(engine)?;
-    let found = problems(&engine.store.json()?);
-    let found = found.map_err(|why| format!("cannot read queue.json: {why}"))?;
-    if found.is_empty() {
-        return Ok(());
+    match queue_check::sound(engine) {
+        Ok(_) => Ok(()),
+        Err(Failure::Lines(lines)) => {
+            complain(&lines);
+            told("queue.json has problems")
+        }
+        Err(failure) => Err(failure),
     }
-    complain(&found.join("\n"));
-    told("queue.json has problems")
 }
 
 fn tick(engine: &Engine) -> Done {

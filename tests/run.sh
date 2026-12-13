@@ -6,6 +6,7 @@
 #   PEFLEET_UNDER_TEST   path of the executable to test (default: target/release/pefleet of this repository)
 #   TEST_BACKEND         herdr (default) or rex
 #   TEST_JOBS            how many tests run at the same time (default: the number of cores)
+#   TEST_SLOW_SECS       name the tests that took longer at the end, which is no failure (default: 15)
 # Requires bash, jq and git
 #
 # The tests see pefleet from outside: its commands, its files and its environment. The executable has to
@@ -290,7 +291,8 @@ test_next_respects_after_and_resources() {
   quiet p add b "B" --resources db
   quiet p add c "C" --after a,b
   quiet p add d "D"
-  eq "a b d" "$(p next | tr '\n' ' ' | sed 's/ $//')" "resources exclude nothing while no goal has started"
+  eq "a d" "$(p next | tr '\n' ' ' | sed 's/ $//')" "b needs what a, which is ahead in line, needs too"
+  has "$(p list)" "turn:a"
   quiet p tick
   eq running "$(status a)"; eq pending "$(status b)" "b waits for the same resource"; eq running "$(status d)"
   has "$(p list)" "res:db" "the reason for waiting is shown"
@@ -1331,13 +1333,11 @@ test_step_waits_for_resource_held_by_another_goal() {
   quiet p add c "C" --resources shared
   behave c working
   quiet p tick
-  eq running "$(status c)" "a waiting goal has released the goal's resources as well"
+  eq pending "$(status c)" "a new goal does not take what a goal ahead in line needs"; has "$(p list)" "turn:a"
   finish b; quiet p tick
-  eq "done" "$(status b)"; eq waiting "$(status a)" "db is free, but c holds shared, so a keeps waiting"
-  finish c; quiet p tick
-  eq "done" "$(status c)"; eq running "$(status a)" "resume once all resources are free"
+  eq "done" "$(status b)"; eq running "$(status a)" "resume once all resources are free"
   eq 2 "$(tokens a)" "resuming issues a new token as well"
-  quiet p tick; eq "done" "$(status a)"
+  quiet p tick; eq "done" "$(status a)"; eq running "$(status c)"
 }
 
 test_waiting_goal_resumes_before_pending_goal() {
@@ -2340,6 +2340,12 @@ news() { p wait --json --timeout-min 0 | jq -r '"\(.event) \(.goal // "-")"' | p
 start_wait() { "$PEFLEET" wait --json > "$T/news.$1" & WAIT_PID=$!; WAITERS="${WAITERS:-} $WAIT_PID"; trap stop_started EXIT; }
 # Three rounds without a daemon are reported. For tests about something else, this is far away
 no_daemon_needed() { export PEFLEET_TICK_SECS=60; }
+# As if the daemon had been gone for <seconds> more when the last call of wait ended. It fails if that call saw a daemon
+gone_longer() {
+  jq --argjson secs "$1" '.gone_since -= $secs' "$PEFLEET_HOME/wait.json" > "$T/w.tmp" || fail "wait has not seen that the daemon is gone"
+  mv "$T/w.tmp" "$PEFLEET_HOME/wait.json"
+}
+daemons_started() { [ "$(grep -c "RUN started" "$PEFLEET_HOME/pefleet.log")" = "$1" ]; }
 
 test_wait_tells_what_happened_between_two_calls() {
   no_daemon_needed; add_gated a; quiet p add b "B"; behave b human; eq "timeout -" "$(news)"
@@ -2387,18 +2393,21 @@ test_wait_loses_nothing_if_nobody_reads_it_or_the_log_is_new() {
 }
 
 test_wait_reports_a_daemon_that_is_gone_but_no_restart() {
-  export PEFLEET_WAIT_HUMAN=1 PEFLEET_TICK_SECS=2; quiet p add a "A"; behave a working
-  start_run; ok wait_until grep -q "RUN started" "$PEFLEET_HOME/pefleet.log"; start_wait 1
-  sleep 1; quiet p stop; wait "$RUN_PID"; sleep 2; start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"
-  sleep 5; ok kill -0 "$WAIT_PID"; eq "" "$(cat "$T/news.1")" "a restart is not worth a message"
-  quiet p stop; wait "$WAIT_PID"; eq no_daemon "$(jq -r .event "$T/news.1")"
-  start_wait 2; sleep 7; eq "" "$(cat "$T/news.2")" "it is told once"
-  start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"; sleep 2
-  quiet p stop; wait "$WAIT_PID"; eq no_daemon "$(jq -r .event "$T/news.2")" "the next daemon counts again"
+  # Three rounds are 45 s, which pass only with gone_longer. So a slow machine has 10 s to spare
+  export PEFLEET_WAIT_HUMAN=1 PEFLEET_TICK_SECS=15; quiet p add a "A"; behave a working; eq "timeout -" "$(news)"
+  gone_longer 35; eq "timeout -" "$(news)" "a restart is not worth a message"
+  gone_longer 40; start_run; ok wait_until daemons_started 1; eq "timeout -" "$(news)" "it is back"
+  quiet p stop; wait "$RUN_PID"; eq "timeout -" "$(news)" "only the time since the last daemon counts"
+  gone_longer 35; eq "timeout -" "$(news)"; gone_longer 15; eq "no_daemon -" "$(news)" "short calls add up"
+  gone_longer 70; eq "timeout -" "$(news)" "it is told once"
+  start_run; ok wait_until daemons_started 2; quiet p stop; wait "$RUN_PID"; eq "timeout -" "$(news)"
+  gone_longer 70; eq "no_daemon -" "$(news)" "the next daemon counts again, also if nobody has seen it"
 }
 
-test_wait_reports_a_daemon_that_is_gone_also_in_short_calls() {
-  eq "timeout -" "$(news)"; sleep 4; eq "no_daemon -" "$(news)"; eq "timeout -" "$(news)"
+test_wait_ends_when_the_daemon_is_gone() {
+  export PEFLEET_WAIT_HUMAN=1; quiet p add a "A"; behave a working
+  start_run; ok wait_until daemons_started 1; start_wait 1; ok wait_until test -e "$PEFLEET_HOME/wait.json"
+  quiet p stop; ok wait_until test -s "$T/news.1"; wait "$WAIT_PID"; eq 0 "$?"; eq no_daemon "$(jq -r .event "$T/news.1")"
 }
 
 test_wait_reports_goals_that_were_adopted_at_a_stop() {
@@ -2408,8 +2417,8 @@ test_wait_reports_goals_that_were_adopted_at_a_stop() {
 
 test_wait_tells_the_end_of_run_once() {
   quiet p add a "A"; eq "timeout -" "$(news)"; quiet p run
-  eq "done a,run_finished -" "$(news)"; start_wait 1; sleep 5
-  ok kill -0 "$WAIT_PID"; eq "" "$(cat "$T/news.1")" "that the daemon is gone follows from its end"
+  eq "done a,run_finished -" "$(news)"; gone_longer 60
+  eq "timeout -" "$(news)" "that the daemon is gone follows from its end"
 }
 
 # --- Gate verdicts from outside -----------------------------------------------
@@ -4149,6 +4158,22 @@ test_approved_goals_land_one_after_the_other() {
   record b; finish b; quiet p tick; eq "done" "$(status b)"; eq "$(tip pefleet/b)" "$(tip main)"; ok test -f a.txt; ok test -f b.txt
 }
 
+test_landing_goes_beyond_the_limit() {
+  at_trunk_gate a; export PEFLEET_MAX_PARALLEL=1
+  quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working; quiet p approve a
+  has "$(p list | grep '^a ')" "(ready)"; has "$(p list | grep '^more ')" " slot "
+  quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; eq running "$(status busy)"; eq pending "$(status more)" "only a landing goes beyond the limit"
+  finish busy; quiet p tick; eq "done" "$(status busy)"; eq pending "$(status more)" "the landing has the only slot now"
+  finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status more)"
+}
+
+test_goal_under_way_lets_a_landing_pass() {
+  at_trunk_gate a; quiet p add b "B" --pipeline quick-trunk; behave b "commit:b.txt"; quiet p tick; quiet p approve a
+  # In one round, b would be the first to take suite, because the landing starts only at the end
+  quiet p tick; eq "waiting 2/4 suite" "$(status b) $(step b)"; has "$(plog)" "WAIT b: step 2/4 suite waits for its resources (turn:a)"; eq running "$(status a)"
+  has "$(p list | grep '^b ')" "res:suite"; finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status b)"
+}
+
 test_trunk_that_moves_again_and_again_ends_with_a_person() {
   at_trunk_gate a; quiet p approve a; quiet p tick; git commit -q --allow-empty -m one; finish a; quiet p tick
   has "$(last_request a)" "does not contain the latest commits"; ( cd "$WT/a" && git merge -q --no-edit main ); git commit -q --allow-empty -m two
@@ -4779,6 +4804,14 @@ test_suite_lists_the_slowest() {
   suite "$PEFLEET" --slowest 0; answers 2 "usage: "
 }
 
+test_suite_names_tests_that_take_long() {
+  # The test sleeps for a second
+  export TEST_SLOW_SECS=1; suite "$PEFLEET" timeout_parks_working; answers 0 "longer than 1 s"
+  has "$OUT" " test_timeout_parks_working_agent ("
+  export TEST_SLOW_SECS=1000; suite "$PEFLEET" timeout_parks_working; answers 0 "1 passed, 0 failed"
+  ng grep -q "longer than" <<<"$OUT"
+}
+
 # --- The place of the queue ---------------------------------------------------
 # A repository with a linked worktree $T/linked, and pefleet without PEFLEET_HOME. Only the helpers above use that
 # variable. The queue that every test begins with is above the repository, so it must never be used here.
@@ -4791,7 +4824,7 @@ in_dir() { local dir="$1"; shift; ( cd "$T/$dir" && exec env -u PEFLEET_HOME "$P
 
 test_one_queue_for_the_whole_repository() {
   setup_unwrapped
-  eq "Created $T/repo/.pefleet/queue.json" "$(in_dir repo/sub init)"
+  eq "Created $T/repo/.pefleet/queue.json" "$(in_dir repo/sub init | head -1)"
   has "$(in_dir linked init 2>&1)" "already exists: $T/repo/.pefleet/queue.json"
   quiet in_dir repo add a "A"; quiet in_dir repo/sub add b "B"; quiet in_dir linked/sub add c "C"; quiet in_dir linked add d "D" --cwd sub
   for id in a b c; do eq "$T/repo" "$(field "$id" .cwd)" "$id means the same as from the top"; done
@@ -4838,6 +4871,27 @@ test_old_queue_in_a_subdirectory_is_not_lost() {
   ng test -e "$PEFLEET_HOME"
   command=$(sed -n 's/^To use that one in the whole repository: //p' <<< "$out"); ( cd "$T/repo/sub" && ok eval "$command" )
   eq "OK: $T/repo/sub/.pefleet" "$(in_dir linked check 2>&1)"
+}
+
+test_doctor() {
+  setup_repo; export HERDR_ENV=1
+  # There may be no agent on this machine, and a real one must not be called
+  mkdir "$T/bin"; printf '#!/bin/sh\necho "2.1.346 (Claude Code)"\n' > "$T/bin/claude"; chmod +x "$T/bin/claude"
+  PATH="$T/bin:$PATH"
+  local out before; before=$(find "$T" | grep -v "^$STUB" | sort)
+  out=$(p doctor) || fail "doctor fails although nothing is missing: $out"
+  has "$out" "Claude Code 2.1.346"; has "$out" "State: $PEFLEET_HOME"
+  eq "Nothing found that would stop a goal." "$(tail -1 <<< "$out")"
+  eq "$before" "$(find "$T" | grep -v "^$STUB" | sort)" "it leaves nothing behind"
+  # What stops every goal comes before what stops only some
+  p add a "A" --base gone >/dev/null; p add b "B" >/dev/null
+  rm "$T/bin/claude"
+  out=$(PEFLEET_AGENT_KIND="$T/bin/claude" p doctor); eq 1 $?
+  eq "Stops every goal:|Stops only some goals:|pefleet cannot tell whether this is fine, so look yourself:" \
+    "$(grep '^[^-].*:$' <<< "$out" | paste -s -d '|' -)"
+  has "$out" "- a: there is no gone in $T/repo to start from"
+  eq "2 things would stop a goal." "$(tail -1 <<< "$out")"
+  eq pending "$(status a)"; eq 0 "$(opened)"
 }
 
 test_adopt_from_inside_the_worktree() {
@@ -4906,5 +4960,9 @@ echo "$n_passed passed, $n_failed failed"
 times > "$TMPDIR/cpu"
 cpu=$(awk -F '[ms ]+' 'NR == 2 { printf "%d", ($1 + $3) * 60 + $2 + $4 }' "$TMPDIR/cpu")
 echo "$SECONDS s elapsed, $cpu s of CPU time, $jobs at a time"
+# One long test can hold up all the others. On a quiet machine none takes as long as the default
+limit="${TEST_SLOW_SECS:-15}"
+slow=$(sort -rn "$TMPDIR/times" | awk -v limit="$limit" '$1 + 0 > limit + 0 { printf " %s (%.1f s)", $2, $1 }')
+[ -z "$slow" ] || echo "longer than $limit s, so shorten them unless the machine is busy:$slow"
 [ "$slowest" -eq 0 ] || sort -rn "$TMPDIR/times" | head -n "$slowest" | awk '{ printf "%6.1f s  %s\n", $1, $2 }'
 [ "$n_failed" -eq 0 ] && [ "$n_lost" -eq 0 ]
