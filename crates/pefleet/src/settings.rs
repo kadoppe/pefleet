@@ -181,8 +181,15 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     }
     let mut settings = Settings::from_values(place.cwd.clone(), set).map_err(Stop::Failure)?;
     let other = place.other(&settings.home);
-    let note = other.as_ref().map(|it| Place::note(&settings.home, it));
-    if let Some(other) = other
+    let brought = other.as_ref().map(|it| place.tracked(given, it));
+    let brought = brought.transpose().map_err(Stop::Failure)?.flatten();
+    let tell = if brought.is_some() {
+        Place::note_tracked
+    } else {
+        Place::note
+    };
+    let note = other.as_ref().map(|it| tell(&settings.home, it));
+    if let Some(other) = other.filter(|_| brought.is_none())
         && !settings.queue.is_file()
     {
         return Err(Stop::Failure(place.refusal(&settings.home, &other)));

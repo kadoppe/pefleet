@@ -636,7 +636,84 @@ fn a_place_that_was_set_is_refused_too_if_it_is_tracked() {
     link(&start, "bare", "of-bare");
     let home = start.dir.join("of-bare/sub/[a] b");
     set_home(&start, "bare", &home.to_string_lossy());
-    refuses(&mut start, "of-bare", "sub/[a] b/pefleet.conf");
+    link(&start, "bare", "second");
+    for dir in ["of-bare", "second"] {
+        refuses(&mut start, dir, "sub/[a] b/pefleet.conf");
+    }
+    // In a linked worktree of a repository that has a main checkout
+    set_home(&start, "repo", "../linked/tools");
+    bring(&start, &start.dir.join("linked/tools"));
+    commit_all(&start.dir.join("linked"));
+    refuses(&mut start, "repo", "tools/pefleet.conf");
+    // The notes of a person can be in a repository of their own.
+    let notes = start.dir.join("notes");
+    repository(&notes);
+    bring(&start, &notes.join("pefleet"));
+    commit_all(&notes);
+    set_home(&start, "repo", "../notes/pefleet");
+    at(&mut start, "repo");
+}
+
+/// After a clone whose checkout has failed or has not ended, there are files but no index.
+#[test]
+fn a_clone_without_an_index_is_refused() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join(".pefleet"));
+    commit_all(&repo);
+    fs::remove_file(repo.join(".git/index")).unwrap();
+    refuses(&mut start, "repo", ".pefleet/pefleet.conf");
+}
+
+#[test]
+fn a_submodule_that_git_has_left_behind_is_refused() {
+    let mut start = scene();
+    let other = start.dir.join("other");
+    repository(&other);
+    bring(&start, &other);
+    commit_all(&other);
+    let repo = start.dir.join("repo");
+    let local = ["-c", "protocol.file.allow=always"];
+    let add = ["submodule", "add", "-q", "../other", ".pefleet"];
+    run_git(&repo, &[&local[..], &add].concat());
+    run_git(&repo, &["rm", "-q", "--cached", ".pefleet"]);
+    refuses(&mut start, "repo", "README.txt");
+}
+
+/// What the message says has to work as it is, from everywhere.
+#[test]
+fn a_tracked_queue_can_be_taken_out_of_git() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join(".pefleet"));
+    run_git(&repo, &["add", "-A"]);
+    write(&repo.join(".pefleet/pefleet.conf"), "");
+    let why = refused(&mut start, "linked");
+    let command = why.split_once("take it out of git: ").unwrap().1;
+    let command = command.lines().next().unwrap();
+    let words: Vec<_> = command.split(' ').skip(3).collect();
+    assert!(command.starts_with(&format!("git -C {} rm ", repo.display())));
+    run_git(&repo, &words);
+    assert!(repo.join(".pefleet/pefleet.conf").exists());
+    at(&mut start, "linked");
+
+    // That would be the whole repository.
+    set_home(&start, "repo", ".");
+    assert!(!refused(&mut start, "repo").contains("take it out"));
+}
+
+#[test]
+fn another_queue_is_not_suggested_if_it_is_tracked() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join(".pefleet"));
+    commit_all(&repo);
+    set_home(&start, "repo", "../mine");
+    let note = at(&mut start, "repo").note.unwrap();
+    assert!(
+        note.ends_with("but that one is part of the repository."),
+        "{note}"
+    );
 }
 
 #[test]

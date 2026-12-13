@@ -180,10 +180,20 @@ impl Repo<'_> {
         status.lines().map(String::from).collect()
     }
 
-    /// The files that git tracks in this directory and below it, as paths from here. Staged ones count, and a link
-    /// or a submodule is one entry. Fails if git cannot tell, because no files would mean something else.
+    /// The files that git tracks, as paths from the top of the working tree, which this directory has to be. Staged
+    /// ones count, and a link or a submodule is one entry. Fails if git cannot tell, because no files would mean
+    /// something else.
     pub fn tracked(&self) -> Result<Vec<PathBuf>, String> {
-        let args = self.args(&["ls-files", "-z"]);
+        let files = self.paths(&["ls-files", "-z"])?;
+        // While a clone is being checked out, and after that has failed, there are files but no index.
+        if files.is_empty() && self.commit("HEAD").is_some() {
+            return self.paths(&["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
+        }
+        Ok(files)
+    }
+
+    fn paths(&self, args: &[&str]) -> Result<Vec<PathBuf>, String> {
+        let args = self.args(args);
         let (known, files) = self.git.bytes(&args);
         if !known {
             return Err(self.git.merged(&args).1);

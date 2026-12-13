@@ -33,6 +33,8 @@ pub struct Place {
     /// The working tree that `home` may be a part of, as git knows it: the main checkout, or else the one that the
     /// person is in
     checkout: Option<PathBuf>,
+    /// The directory that all working trees of the repository share, with links resolved
+    common: Option<PathBuf>,
     /// `PEFLEET_HOME` as it was given, but absolute
     pub given: Option<PathBuf>,
     /// Was the place found through the repository? Then another queue may have been the one in use before.
@@ -49,6 +51,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
         linked: None,
         main: false,
         checkout: None,
+        common: None,
         given: None,
         found: false,
     };
@@ -72,6 +75,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
     let named = |path: &Path| name(&place.here, path);
     place.top = repository.top.as_deref().map(named);
     place.checkout = repository.main.clone().or(repository.top);
+    place.common = repository.common;
     let wish = wish(&git, &place.here)?;
     let Some(main) = repository.main else {
         place.home = without_main(&place.here, wish)?;
@@ -89,10 +93,22 @@ pub fn find(given: &Given) -> Result<Place, String> {
     Ok(place)
 }
 
+/// Why a directory is part of the repository
+#[derive(Debug)]
+pub struct Tracked {
+    tree: PathBuf,
+    /// A file that git tracks, from the top of the working tree
+    file: PathBuf,
+    /// What git has to forget, as it calls that: the directory, or the link or submodule that leads to it
+    part: PathBuf,
+}
+
 struct Repository {
     top: Option<PathBuf>,
     /// `None` if it is bare, or if git cannot tell
     main: Option<PathBuf>,
+    /// The directory that all working trees share
+    common: Option<PathBuf>,
 }
 
 /// The environment is the given one, because tests do this inside their own process. Variables that tell git about
@@ -161,7 +177,8 @@ fn repository(git: &Program, given: &Given, here: &Path) -> Result<Option<Reposi
         let listed = Repo { git, dir: here }.main_checkout();
         listed.and_then(|dir| Repo { git, dir: &dir }.toplevel())
     };
-    Ok(Some(Repository { top, main }))
+    let common = here.join(common).canonicalize().ok();
+    Ok(Some(Repository { top, main, common }))
 }
 
 /// Without git, only the files can tell. Like git, this does not look into the directories of
@@ -219,37 +236,79 @@ impl Place {
     /// the extensions are programs, and a clone or a pull must not choose what runs here. Nobody is asked about a
     /// directory that a person has named with `PEFLEET_HOME`.
     pub fn refuse_tracked(&self, given: &Given) -> Result<(), String> {
-        let Some(checkout) = self.checkout.as_ref().filter(|_| self.found) else {
-            return Ok(());
-        };
-        // With links resolved as well: the own link of a person can lead to a tracked directory.
-        let ways = [Some(self.home.clone()), self.home.canonicalize().ok()];
-        let ways = ways.into_iter().flatten();
-        let ways: Vec<_> = ways.filter_map(|path| way(checkout, &path)).collect();
-        if ways.is_empty() {
-            return Ok(());
-        }
-        let home = self.home.display();
-        let anyway = format!("PEFLEET_HOME={} pefleet ...", quoted(&self.home));
-        let (git, dir) = (&git(given), &**checkout);
-        let files = Repo { git, dir }.tracked().map_err(|why| {
-            format!(
-                "git cannot tell whether {home} is part of the repository:\n{why}\nTo use it without asking git: {anyway}"
-            )
-        })?;
-        let Some(file) = ways.iter().find_map(|way| first_on(way, checkout, &files)) else {
+        let Some(tracked) = self.tracked(given, &self.home)? else {
             return Ok(());
         };
         // The repository has chosen this name, and it could contain something that changes what a terminal shows.
-        let file = file.to_string_lossy();
-        let file = file.escape_debug();
+        let file = tracked.file.to_string_lossy();
+        let home = self.home.display();
+        let mut why = format!(
+            "{home} is part of the repository, because git tracks {}. pefleet runs programs from this directory, so everybody who can change the repository could run programs on your machine.\n",
+            file.escape_debug()
+        );
+        // Not if the directory is the top of the working tree. That would take everything out.
+        if !tracked.part.as_os_str().is_empty() {
+            // It leaves the files where they are, also with -f, which changed files need.
+            why += &format!(
+                "If you have added it yourself, take it out of git: git -C {} rm -r -f --cached -- {}\nThen put it into .gitignore, and commit both.\n",
+                quoted(&tracked.tree),
+                quoted(&tracked.part)
+            );
+        }
         Err(format!(
-            "{home} is part of the repository, because git tracks {file}. pefleet runs programs from this directory, so everybody who can change the repository could run programs on your machine.\n\
-             If you have added it yourself: take it out of git with `git rm -r --cached {}`, and put it into .gitignore.\n\
-             If it came with the repository, keep your queue elsewhere: git config pefleet.home DIR\n\
-             To use it anyway, read what is in it first: {anyway}",
-            quoted(&self.home)
+            "{why}If it came with the repository, keep your queue elsewhere: git config pefleet.home DIR\n\
+             To use it anyway, read what is in it first: {}",
+            self.anyway(&self.home)
         ))
+    }
+
+    fn anyway(&self, home: &Path) -> String {
+        format!("PEFLEET_HOME={} pefleet ...", quoted(home))
+    }
+
+    /// What makes a directory, if the place was found through the repository, a part of that. Fails if git cannot
+    /// tell.
+    pub fn tracked(&self, given: &Given, path: &Path) -> Result<Option<Tracked>, String> {
+        if !self.found {
+            return Ok(None);
+        }
+        let git = &git(given);
+        // With links resolved as well: the own link of a person can lead to a tracked directory.
+        let resolved = path.canonicalize().ok();
+        let own = resolved.as_ref().and_then(|path| self.tree_of(git, path));
+        let mut trees: Vec<PathBuf> = self.checkout.iter().cloned().chain(own).collect();
+        trees.dedup();
+        for tree in trees {
+            let paths = [Some(path), resolved.as_deref()].into_iter().flatten();
+            let ways: Vec<_> = paths.filter_map(|path| way(&tree, path)).collect();
+            if ways.is_empty() {
+                continue;
+            }
+            let files = Repo { git, dir: &tree }.tracked().map_err(|why| {
+                format!(
+                    "git cannot tell whether {} is part of the repository:\n{why}\nTo use it without asking git: {}",
+                    path.display(),
+                    self.anyway(path)
+                )
+            })?;
+            if let Some((file, part)) = ways.iter().find_map(|way| first_on(way, &tree, &files)) {
+                let file = file.clone();
+                return Ok(Some(Tracked { tree, file, part }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// The working tree that a directory is in, if it belongs to this repository: a worktree, or a submodule, also
+    /// one that git has left behind. Another repository, such as the notes of a person, is theirs.
+    fn tree_of(&self, git: &Program, dir: &Path) -> Option<PathBuf> {
+        let words = ["rev-parse", "--show-toplevel", "--git-common-dir"];
+        let (known, answer) = git.output(&in_dir(dir, &words));
+        let (top, common) = answer.split_once('\n').filter(|_| known)?;
+        let common = dir.join(common).canonicalize().ok()?;
+        common
+            .starts_with(self.common.as_ref()?)
+            .then(|| top.into())
     }
 
     /// Another queue, the nearest from here up to the top of the working tree, or else the one at the usual place.
@@ -274,6 +333,15 @@ impl Place {
             home.display(),
             other.display(),
             quoted(other)
+        )
+    }
+
+    /// The same for a queue that is part of the repository. Nothing here may suggest to use that one.
+    pub fn note_tracked(home: &Path, other: &Path) -> String {
+        format!(
+            "pefleet: using {}. There is another queue in {}, but that one is part of the repository.",
+            home.display(),
+            other.display()
         )
     }
 
@@ -334,21 +402,21 @@ fn way(top: &Path, path: &Path) -> Option<Way> {
 }
 
 /// The first file that is at the end of the way or below, or that is itself a step of it, as a link or a submodule
-/// is. Names are not compared, because the file system can take two different ones for the same: `.Pefleet` and
+/// is. With it comes the part of its path that is on the way. Names are not compared, because the file system can take two different ones for the same: `.Pefleet` and
 /// `.pefleet`, and on macOS many others that git tells apart.
-fn first_on<'a>(way: &Way, top: &Path, files: &'a [PathBuf]) -> Option<&'a Path> {
+fn first_on<'a>(way: &Way, top: &Path, files: &'a [PathBuf]) -> Option<(&'a PathBuf, PathBuf)> {
     let mut before = None;
-    files.iter().map(PathBuf::as_path).find(|file| {
+    files.iter().find_map(|file| {
         let names: Vec<_> = file.components().take(way.len() - 1).collect();
         let depth = names.len();
         let start: PathBuf = names.into_iter().collect();
         // Files are sorted, so those of one directory come one after the other.
         if before.as_ref() == Some(&start) {
-            return false;
+            return None;
         }
         let there = itself(&top.join(&start));
-        before = Some(start);
-        there.is_some() && there == way[depth]
+        before = Some(start.clone());
+        (there.is_some() && there == way[depth]).then_some((file, start))
     })
 }
 
