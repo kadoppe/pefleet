@@ -4,12 +4,25 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+pefleet now finds its state from anywhere in a repository. If you run it at the top of the main checkout, or with `PEFLEET_HOME`, your queue stays where it is. Otherwise look at these:
+
+- **A `.pefleet` in a subdirectory or in another worktree is no longer used by itself.** pefleet uses the one in the main checkout, and says so if it sees another. If there is none in the main checkout, every command stops and names the ways to go on: `git config pefleet.home sub/.pefleet` for the whole repository, or `PEFLEET_HOME`.
+- **In a bare repository, and in a linked worktree of one with `--separate-git-dir`,** set `git config pefleet.home` to an absolute path.
+- **A goal that you add without `--cwd` starts at the top of the main checkout,** and from what is checked out there, also if you are in a subdirectory or another worktree. For a subdirectory, use `--cwd .`. With `PEFLEET_WORKTREE=0`, the worker changes the files of the main checkout.
+- **Relative paths in settings and in the `cwd` of old goals** start at the main checkout, which matters if your `.pefleet` is in a subdirectory.
+- **`check` prints `OK: ` and the directory with the state,** no longer only `OK`.
+
 ### Added
 
+- One queue for the whole repository, from every subdirectory and worktree. Another place can be set with `git config pefleet.home`. A wrapper script that only finds the place is no longer needed, and one that sets `PEFLEET_HOME` goes on working.
+- A setup command gets `PEFLEET_HOME`, also if it is not set in the environment.
 - `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
 
 ### Fixed
 
+- Commands in messages, such as `Stop with: pefleet stop`, begin with `PEFLEET_HOME=...` if that is set. They work when you copy them.
+- What a relative `--cwd` of `add` means no longer depends on where the daemon was started.
+- `help` works with a broken `pefleet.conf`.
 - A goal that moves on to a gate with `hold` no longer takes resources that another goal has by now. This could happen after a gate without `hold`, or after `accept` with `PEFLEET_PARK_HOLDS=0`. It now stops at the gate without them, and the log, the notification and `list` say so.
 - A goal with `after: ["a@step"]` no longer starts from a commit from before a rejection, if `a` was sent back and then marked as `done` before it reached the step again. It starts from the end of the branch of `a`.
 

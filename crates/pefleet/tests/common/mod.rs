@@ -19,7 +19,7 @@ use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::rex::Rex;
 use pefleet::drivers::{Fact, Level};
-use pefleet::settings::Settings;
+use pefleet::settings::{Given, Loaded, Settings, Stop, load};
 use serde_json::{Value, json};
 
 /// The top of this repository
@@ -329,6 +329,49 @@ pub fn repository(path: &Path) {
     run_git(path, &["init", "-q", "-b", "main"]);
     commit(path, "README.txt");
     commit(path, "sub/keep.txt");
+}
+
+/// What a process is started with in a directory of its own, to load the settings without starting one
+pub struct Start {
+    pub dir: Temp,
+    pub given: Given,
+}
+
+impl Start {
+    pub fn new(environment: &[(&str, &str)]) -> Self {
+        let dir = Temp::new();
+        let path = std::env::var_os("PATH").unwrap();
+        let mut given = Given {
+            environment: [("PATH".into(), path), ("HOME".into(), "/somebody".into())].into(),
+            // Any file that has the shipped ones next to it
+            executable: root().join("Cargo.toml"),
+            arguments: vec!["list".into()],
+            dir: dir.to_path_buf(),
+        };
+        for (name, value) in git_env() {
+            given.environment.extend(value.map(|value| (name, value)));
+        }
+        for (name, value) in environment {
+            given.environment.insert(name.into(), value.into());
+        }
+        Start { dir, given }
+    }
+
+    pub fn conf(self, text: &str) -> Self {
+        write(&self.dir.join(".pefleet/pefleet.conf"), text);
+        self
+    }
+
+    pub fn load(&self) -> Loaded {
+        match load(&self.given) {
+            Ok(loaded) => loaded,
+            Err(why) => panic!("{why:?}"),
+        }
+    }
+
+    pub fn stop(&self) -> Stop {
+        load(&self.given).err().expect("there are settings")
+    }
 }
 
 /// A made-up session of Claude Code. Times are in seconds since the beginning of `DAY`.

@@ -11,6 +11,7 @@ pub mod facts;
 pub mod files;
 mod launch;
 mod list;
+mod place;
 pub mod request;
 pub mod rounds;
 pub mod settings;

@@ -13,12 +13,12 @@
 #
 # Usage: verdict-adapter.sh <results directory>
 #   PEFLEET        path of the pefleet executable (default: the one in PATH)
-#   PEFLEET_HOME   where pefleet keeps its state (default: ./.pefleet)
+#   PEFLEET_HOME   where pefleet keeps its state: the directory that "pefleet check" names
 set -uo pipefail
 
 results="${1:?usage: verdict-adapter.sh <results directory>}"
 PEFLEET="${PEFLEET:-pefleet}"
-PEFLEET_HOME="${PEFLEET_HOME:-$PWD/.pefleet}"
+: "${PEFLEET_HOME:?set it to the directory that \"pefleet check\" names}"
 verdicts="${PEFLEET_VERDICT_DIR:-$PEFLEET_HOME/verdicts}"
 export PEFLEET_HOME
 mkdir -p "$verdicts" || exit 1

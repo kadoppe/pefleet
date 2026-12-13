@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::process::ExitCode;
 
 use pefleet::commands;
@@ -9,13 +10,22 @@ fn main() -> ExitCode {
         Ok(given) => given,
         Err(why) => return fail(Failure::Told(why)),
     };
-    // Before the settings, so that it also works with a broken pefleet.conf
+    // This and the help come before the settings, so that they also work with a broken pefleet.conf.
     if given
         .arguments
         .first()
         .is_some_and(|word| word == "--version")
     {
         say(concat!("pefleet ", env!("CARGO_PKG_VERSION")));
+        return ExitCode::SUCCESS;
+    }
+    let for_help = |word: &OsString| {
+        ["", "help", "-h", "--help"]
+            .iter()
+            .any(|help| word == *help)
+    };
+    if given.arguments.first().is_none_or(for_help) {
+        say(commands::USAGE.trim_end());
         return ExitCode::SUCCESS;
     }
     let loaded = match settings::load(&given) {
@@ -32,6 +42,14 @@ fn main() -> ExitCode {
                 None => std::env::remove_var(name),
             }
         }
+    }
+    let cwd = &loaded.settings.cwd;
+    if let Err(error) = std::env::set_current_dir(cwd) {
+        let why = format!("cannot go to {}: {error}", cwd.display());
+        return fail(Failure::Told(why));
+    }
+    if let Some(note) = &loaded.note {
+        complain(note);
     }
     let words: Vec<String> = given
         .arguments

@@ -515,12 +515,12 @@ fn every_command_goes_by_the_file_with_settings() {
     conf("PEFLEET_BACKEND=tmux\n");
     text += &format!(
         "\n=== another backend\n{}",
-        session(&stage, "herdr", &[&["help"]])
+        session(&stage, "herdr", &[&["next"]])
     );
     conf("echo no >&2\nexit 3\n");
     text += &format!(
         "\n=== a file that ends pefleet\n{}",
-        session(&stage, "herdr", &[&["help"]])
+        session(&stage, "herdr", &[&["next"]])
     );
     expect("settings.txt", &text);
     assert!(!stage.queue().exists());

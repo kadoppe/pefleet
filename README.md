@@ -64,7 +64,7 @@ ln -s "$PWD/target/release/pefleet" /usr/local/bin/pefleet    # or another direc
 
 A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet run`. Workers and the queue stay as they are. If `run` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](#when-a-goal-waits-for-a-person) at the next start.
 
-The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is `./.pefleet` by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, or next to the executable.
+The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, or next to the executable.
 
 ## Quick start
 
@@ -94,7 +94,7 @@ Start the daemon. It stays in the foreground and exits when every goal is done.
 pefleet run
 ```
 
-From a second terminal, in the same directory, see how it is going:
+From a second terminal, anywhere in the repository, see how it is going:
 
 ```bash
 pefleet list
@@ -113,7 +113,7 @@ git show pefleet/hello
 pefleet clean
 ```
 
-The state lives in `./.pefleet`, so run every command from the same directory, or set `PEFLEET_HOME`.
+The state lives in `.pefleet` at the top of the main checkout. You can run every command from any directory of the repository, also from a subdirectory or another worktree. See [Where the state is](#where-the-state-is).
 
 ## How it works
 
@@ -444,7 +444,7 @@ The goal stays parked, and the goals after it stay pending, until you decide.
 
 ## Worktrees
 
-Each goal works in a git worktree of its own, created from the repository in its `cwd` (by default, the directory where you ran `add`). A goal whose `cwd` is not in a git repository is parked. Set `PEFLEET_WORKTREE=0` to let the workers run directly in `cwd` instead.
+Each goal works in a git worktree of its own, created from the repository in its `cwd` (by default, the top of the main checkout, wherever in the repository you ran `add`). A goal whose `cwd` is not in a git repository is parked. Set `PEFLEET_WORKTREE=0` to let the workers run directly in `cwd` instead.
 
 | | |
 |---|---|
@@ -532,6 +532,7 @@ The command gets these variables:
 | `PEFLEET_GOAL_WORKDIR` | The directory the worker will start in |
 | `PEFLEET_GOAL_BRANCH` | The goal's branch |
 | `PEFLEET_GOAL_REPO` | The main checkout of the repository |
+| `PEFLEET_HOME` | [Where the state is](#where-the-state-is) |
 
 ## Taking over existing work
 
@@ -681,7 +682,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `add <id> <prompt> [options]` | Add a goal |
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](#taking-over-existing-work) |
 | `list` | Show all goals |
-| `check` | Validate `queue.json` |
+| `check` | Validate `queue.json`, and print the directory with the state |
 | `next` | Print the goals that could start or resume now, without starting them |
 | `run` | Run rounds until every goal is done |
 | `tick` | Run a single round |
@@ -708,7 +709,7 @@ Options of `add`:
 | `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
 | `--timeout-min N` | Timeout in minutes |
-| `--cwd DIR` | Working directory. Defaults to the current one |
+| `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0` |
 | `--base REF` | Starting point of the branch |
 | `--branch NAME` | Branch of the goal. Defaults to `pefleet/<goal ID>`. If the branch exists, the goal continues from it. Two unfinished goals cannot use the same branch, and the worktree of a finished goal has to be removed with `clean` first |
 | `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` |
@@ -758,16 +759,34 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 
+### Where the state is
+
+In a git repository, there is one queue: `.pefleet` in the main checkout, or the place that `git config pefleet.home` names. pefleet works as if you had started it at the top of the main checkout, and only the paths that you type start where you are.
+
+So `pefleet list` shows the same from a subdirectory and from any worktree, and a goal means the same wherever you add it. `pefleet check` prints the directory in use. In this README, `$PEFLEET_HOME` stands for that directory, also if you have not set the variable.
+
+To keep the state elsewhere, say so once per repository. A relative path starts at the main checkout:
+
+```bash
+git config pefleet.home ../notes/pefleet
+```
+
+- Only the configuration of the repository itself counts, not the global one and not a file that it includes.
+- `PEFLEET_HOME` in the environment wins over all of this. A relative path starts at the current directory then, as do the paths in the settings and the default for `--cwd`. The same goes for `./.pefleet` outside of a repository.
+- A `.pefleet` with a queue in a subdirectory or in another worktree is not used, because it could be a copy. pefleet mentions it. If there is no other queue, pefleet stops and says how to go on with that one.
+- A bare repository has no main checkout, so set `pefleet.home` to an absolute path there. The same goes for the other worktrees of a repository that was made with `--separate-git-dir`. A submodule is a repository of its own.
+- pefleet runs `pefleet.conf` in this directory as a script. If a repository that you cloned has one, read it first.
+
 ### Settings
 
 Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That file is a bash script that pefleet runs at startup, so restart the daemon after a change.
 
-A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment.
+A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment. Relative paths start at the top of the main checkout.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | **General** | | |
-| `PEFLEET_HOME` | `./.pefleet` | Where pefleet keeps its state |
+| `PEFLEET_HOME` | `.pefleet` in the main checkout | [Where pefleet keeps its state](#where-the-state-is) |
 | `PEFLEET_QUEUE` | `$PEFLEET_HOME/queue.json` | The queue |
 | `PEFLEET_LOG` | `$PEFLEET_HOME/pefleet.log` | The log |
 | `PEFLEET_VERDICT_DIR` | `$PEFLEET_HOME/verdicts` | Where other tools put gate verdicts |

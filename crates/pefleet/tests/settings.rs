@@ -8,51 +8,9 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{Temp, root, write};
+use common::{Start, Temp, root, write};
 use pefleet::files;
-use pefleet::settings::{Given, Loaded, Stop, load};
-
-struct Start {
-    dir: Temp,
-    given: Given,
-}
-
-impl Start {
-    fn new(environment: &[(&str, &str)]) -> Self {
-        let dir = Temp::new();
-        let path = std::env::var_os("PATH").unwrap();
-        let mut given = Given {
-            environment: [("PATH".into(), path), ("HOME".into(), "/somebody".into())].into(),
-            // Any file that has the shipped ones next to it
-            executable: root().join("Cargo.toml"),
-            arguments: vec!["list".into()],
-            dir: dir.to_path_buf(),
-        };
-        for (name, value) in common::git_env() {
-            given.environment.extend(value.map(|value| (name, value)));
-        }
-        for (name, value) in environment {
-            given.environment.insert(name.into(), value.into());
-        }
-        Start { dir, given }
-    }
-
-    fn conf(self, text: &str) -> Self {
-        write(&self.dir.join(".pefleet/pefleet.conf"), text);
-        self
-    }
-
-    fn load(&self) -> Loaded {
-        match load(&self.given) {
-            Ok(loaded) => loaded,
-            Err(why) => panic!("{why:?}"),
-        }
-    }
-
-    fn stop(&self) -> Stop {
-        load(&self.given).err().expect("there are settings")
-    }
-}
+use pefleet::settings::{Loaded, Stop};
 
 fn value(loaded: &Loaded, name: &str) -> String {
     let value = loaded.settings.values().get(name);
