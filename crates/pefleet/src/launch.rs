@@ -212,7 +212,7 @@ pub(crate) fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf
         base: text_of("base"),
         base_known: goal.text("base_commit").is_some(),
         after: after.collect(),
-        target: text_of("target"),
+        target: goal.get("target").as_str().map(String::from),
         copy: strings(goal.get("copy")),
     }
 }

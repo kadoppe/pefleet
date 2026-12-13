@@ -159,6 +159,33 @@ impl Tool for Program {
     }
 }
 
+/// What a terminal knows after it was told to type a request. Whether the request may be sent again depends on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendAnswer {
+    /// The text is in the terminal. It must not be sent again.
+    Typed,
+    /// Nothing was typed, so another attempt is safe. Herdr and Rex also answer this when their command
+    /// failed, which proves less. A terminal that can tell the difference answers `Unknown` then.
+    NotTyped,
+    /// The agent sits at a dialog, and the terminal has typed nothing for that reason.
+    AtDialog,
+    /// The text may have been typed or not. It must not be sent again.
+    Unknown,
+    /// The command succeeded, and the terminal says no more than that.
+    Accepted,
+}
+
+impl SendAnswer {
+    /// The answer of a terminal whose command only succeeds or fails. A failure counts as "not typed",
+    /// although such a terminal does not promise that.
+    fn from_success(succeeded: bool) -> Self {
+        match succeeded {
+            true => SendAnswer::Accepted,
+            false => SendAnswer::NotTyped,
+        }
+    }
+}
+
 fn not_found(name: &str) -> String {
     if name.contains('/') {
         return format!("there is no program {name}");
@@ -214,8 +241,8 @@ pub trait Terminal: Send + Sync {
 
     fn state(&self, worker: &Worker) -> Presence;
 
-    /// Type a text and press Enter. Success says nothing about whether the agent received it.
-    fn send(&self, worker: &Worker, text: &str) -> bool;
+    /// Type a text and press Enter. None of the answers says whether the agent received it.
+    fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
     /// The recent output with wrapped lines joined. Empty if it cannot be read.
     fn read(&self, worker: &Worker) -> String;
@@ -227,6 +254,15 @@ pub trait Terminal: Send + Sync {
     fn close(&self, workspace: &str) -> bool;
 
     fn notify(&self, title: &str, body: &str);
+
+    /// Name the tab that a process with these variables runs in. `None` if it does not run in this terminal.
+    fn name_tab(
+        &self,
+        _variable: &dyn Fn(&str) -> Option<String>,
+        _name: &str,
+    ) -> Option<Result<(), String>> {
+        None
+    }
 
     /// Taking over an agent that somebody else has started, if the terminal can do that.
     fn handover(&self) -> Option<&dyn Handover> {
@@ -314,6 +350,35 @@ pub trait Harness: Send + Sync {
 
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
+
+    /// The sessions that run now, wherever on this machine.
+    fn running(&self) -> Result<Vec<Running>, String>;
+
+    /// The latest session with this name that was started in this directory and is none of the running ones.
+    fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String>;
+
+    /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
+    fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub id: String,
+    pub name: String,
+    pub dir: PathBuf,
+    /// How a person gets there, in the words of the agent
+    pub how: String,
+}
+
+/// A session in which a person talks to the agent.
+pub struct Conversation<'a> {
+    pub name: &'a str,
+    /// What the agent has to know from the beginning
+    pub briefing: &'a str,
+    /// The id of a session to go on with, unless the words choose one
+    pub resume: Option<&'a str>,
+    /// Arguments from the person
+    pub words: &'a [&'a str],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -382,6 +447,7 @@ pub struct WorkspaceSpec {
     /// The starting commit is settled already.
     pub base_known: bool,
     pub after: Vec<Predecessor>,
+    /// The branch the work is meant for, once that is settled. Empty if there is none.
     pub target: Option<String>,
     /// Untracked files to copy, in addition to those of the setting.
     pub copy: Vec<String>,

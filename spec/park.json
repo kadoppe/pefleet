@@ -688,7 +688,7 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"}
     },
     "refuse": {"kind": "need", "fact": {"check": 0}}
   },
@@ -712,8 +712,8 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
-      "checks": [{"name": "c/a", "answer": "fine"}]
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [{"name": "c/a", "answer": "fine", "commit": "abc", "head": "def"}]
     },
     "refuse": {"kind": "need", "fact": {"check": 1}}
   },
@@ -737,8 +737,8 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
-      "checks": [{"name": "c/a", "answer": "later", "message": "wait\nfor it"}]
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [{"name": "c/a", "answer": "later", "message": "wait\nfor it", "commit": "abc", "head": "def"}]
     },
     "refuse": {
       "kind": "no",
@@ -765,8 +765,8 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
-      "checks": [{"name": "c/a", "answer": "fix", "message": "the tests fail"}]
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [{"name": "c/a", "answer": "fix", "message": "the tests fail", "commit": "abc", "head": "def"}]
     },
     "refuse": {
       "kind": "no",
@@ -774,7 +774,7 @@
     }
   },
   {
-    "name": "a check warns",
+    "name": "a check warns. What another one says has been logged when it ended",
     "now": 10000,
     "queue": {
       "goals": [
@@ -793,8 +793,11 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
-      "checks": [{"name": "c/a", "answer": "fine"}, {"name": "c/b", "answer": "fix", "message": "hm"}]
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [
+        {"name": "c/a", "answer": "fine", "commit": "abc", "head": "def", "message": "moved it"},
+        {"name": "c/b", "answer": "fix", "message": "hm", "commit": "abc", "head": "def"}
+      ]
     },
     "change": {
       "a": {
@@ -982,5 +985,61 @@
     },
     "event": {"type": "observed", "goal": "a", "facts": {}, "token": "t2"},
     "do": []
+  },
+  {
+    "name": "the branch has moved while accept ran the checks",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [
+        {"name": "c/a", "answer": "fine", "commit": "new", "head": "def"},
+        {"name": "c/b", "answer": "fix", "message": "hm", "commit": "abc", "head": "def"}
+      ]
+    },
+    "refuse": {"kind": "no", "text": "the work of a has changed while it was checked, so nothing was done. Use accept again"}
+  },
+  {
+    "name": "the worktree has moved while accept ran the checks",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [
+        {"name": "c/a", "answer": "fine", "commit": "abc", "head": "new"},
+        {"name": "c/b", "answer": "fix", "message": "hm", "commit": "abc", "head": "def"}
+      ]
+    },
+    "refuse": {"kind": "no", "text": "the work of a has changed while it was checked, so nothing was done. Use accept again"}
   }
 ]

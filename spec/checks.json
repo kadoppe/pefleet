@@ -18,13 +18,28 @@
     "event": {
       "type": "observed",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": []},
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "abc"},
       "token": "t2"
     },
-    "do": [{"run_check": {"goal": "a", "index": 0, "name": "c/a"}}]
+    "do": [],
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 10000,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    }
   },
   {
-    "name": "the next check",
+    "name": "the commit of the worktree counts too, because it can be on another branch",
     "now": 10000,
     "queue": {
       "goals": [
@@ -40,16 +55,340 @@
       ]
     },
     "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "refuse": {"kind": "need", "fact": "head"}
+  },
+  {
+    "name": "a check begins, and keeps what the goal holds",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "resources": ["db"],
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 10000,
+            "holds": ["db"]
+          }
+        }
+      }
+    },
+    "do": [{"run_check": {"goal": "a", "run": "r1", "name": "c/a"}}]
+  },
+  {
+    "name": "a check of an errand keeps what the errand holds",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 5,
+          "token": "t1",
+          "started_at": 9900,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"], "resources": ["port"]}
+          ],
+          "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9000, "sent_at": 9001},
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 10000,
+            "holds": ["db"]
+          }
+        }
+      }
+    },
+    "do": [{"run_check": {"goal": "a", "run": "r1", "name": "c/a"}}]
+  },
+  {
+    "name": "the branch has moved while the check waited",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "new", "head": "abc"}},
+    "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "the worktree has moved while the check waited",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "new"}},
+    "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "another process has started it already",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r0",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "a check that could not answer yet does not begin before the next round",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "later",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "an older version has given the goal another request: its record counts for nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t0"
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "a person has changed the list of checks while one waited",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/zzz",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: the list of its checks has changed, so they begin again"}]
+  },
+  {
+    "name": "the next check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
+      "run": "r1",
       "answer": "fine",
       "message": "",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
-    "do": [{"run_check": {"goal": "a", "index": 1, "name": "c/b"}}]
+    "do": [],
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    }
   },
   {
     "name": "the last check passes, and earlier delays are forgotten",
@@ -64,22 +403,37 @@
           "started_at": 9900,
           "prompted_step": 0,
           "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
-          "check_state": {"c/b": {"waits": 3, "sent": true}}
+          "check_state": {"c/b": {"waits": 3, "sent": true}},
+          "check_run": {
+            "phase": "running",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 1,
-      "name": "c/b",
+      "run": "r1",
       "answer": "fine",
-      "message": "",
+      "message": "moved it\nand more",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
-    "change": {"a": {"set": {"status": "done", "done_at": 10000, "check_state": {"c/b": {"sent": true}}}}},
-    "do": [{"log": "DONE a"}]
+    "change": {
+      "a": {"set": {"status": "done", "done_at": 10000, "check_state": {"c/b": {"sent": true}}}, "unset": ["check_run"]}
+    },
+    "do": [{"log": "CHECK a: c/b: moved it"}, {"log": "DONE a"}]
   },
   {
     "name": "a check sends the worker back",
@@ -97,24 +451,37 @@
           "nudges": 1,
           "nudged_at": 5,
           "idle_since": 5,
-          "command_wait": "Bash"
+          "command_wait": "Bash",
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
+      "run": "r1",
       "answer": "fix",
       "message": "line 1\nline 2",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
     "change": {
       "a": {
         "set": {"token": "t2", "nudges": 0, "check_state": {"c/a": {"sent": true}}},
-        "unset": ["nudged_at", "idle_since", "command_wait"]
+        "unset": ["nudged_at", "idle_since", "command_wait", "check_run"]
       }
     },
     "do": [
@@ -181,19 +548,32 @@
           "started_at": 9900,
           "prompted_step": 0,
           "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
-          "check_state": {"c/a": {"sent": true}}
+          "check_state": {"c/a": {"sent": true}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
+      "run": "r1",
       "answer": "fix",
       "message": "line 1\nline 2",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
     "change": {
       "a": {
@@ -202,7 +582,8 @@
           "park_reason": "the check c/a still fails: line 1 line 2 ",
           "parked_at": 10000,
           "parked_by": "check"
-        }
+        },
+        "unset": ["check_run"]
       }
     },
     "do": [
@@ -224,19 +605,32 @@
           "prompted_step": 0,
           "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
           "check_state": {"c/b": {"sent": true}},
-          "warnings": [{"step": "one", "check": "c/b", "text": "old"}, {"step": "zero", "check": "c/b"}]
+          "warnings": [{"step": "one", "check": "c/b", "text": "old"}, {"step": "zero", "check": "c/b"}],
+          "check_run": {
+            "phase": "running",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 1,
-      "name": "c/b",
+      "run": "r1",
       "answer": "fix",
       "message": "line 1\nline 2",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
     "change": {
       "a": {
@@ -244,7 +638,8 @@
           "status": "done",
           "done_at": 10000,
           "warnings": [{"step": "zero", "check": "c/b"}, {"step": "one", "check": "c/b", "text": "line 1\nline 2", "at": 10000}]
-        }
+        },
+        "unset": ["check_run"]
       }
     },
     "do": [{"log": "WARN a: going on although the check c/b fails: line 1"}, {"log": "DONE a"}]
@@ -261,19 +656,32 @@
           "token": "t1",
           "started_at": 9900,
           "prompted_step": 0,
-          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
+      "run": "r1",
       "answer": "person",
       "message": "is this right?",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
     "change": {
       "a": {
@@ -282,7 +690,8 @@
           "park_reason": "the check c/a needs a person: is this right? ",
           "parked_at": 10000,
           "parked_by": "check"
-        }
+        },
+        "unset": ["check_run"]
       }
     },
     "do": [
@@ -302,19 +711,32 @@
           "token": "t1",
           "started_at": 9900,
           "prompted_step": 0,
-          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
+      "run": "r1",
       "answer": "broken",
       "message": "it is broken (exit code 1): x",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
     "change": {
       "a": {
@@ -323,7 +745,8 @@
           "park_reason": "cannot use the check c/a: it is broken (exit code 1): x ",
           "parked_at": 10000,
           "parked_by": "check"
-        }
+        },
+        "unset": ["check_run"]
       }
     },
     "do": [
@@ -345,21 +768,49 @@
           "token": "t1",
           "started_at": 9900,
           "prompted_step": 0,
-          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
+      "run": "r1",
       "answer": "later",
       "message": "still running",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
-    "change": {"a": {"set": {"check_state": {"c/a": {"waits": 1}}}}},
+    "change": {
+      "a": {
+        "set": {
+          "check_state": {"c/a": {"waits": 1}},
+          "check_run": {
+            "phase": "later",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
     "do": [{"log": "CHECK a: c/a cannot tell yet: still running"}]
   },
   {
@@ -375,21 +826,49 @@
           "started_at": 9900,
           "prompted_step": 0,
           "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
-          "check_state": {"c/a": {"waits": 1, "sent": true}}
+          "check_state": {"c/a": {"waits": 1, "sent": true}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
+      "run": "r1",
       "answer": "later",
       "message": "still running",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
-    "change": {"a": {"set": {"check_state": {"c/a": {"waits": 2, "sent": true}}}}},
+    "change": {
+      "a": {
+        "set": {
+          "check_state": {"c/a": {"waits": 2, "sent": true}},
+          "check_run": {
+            "phase": "later",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
     "do": []
   },
   {
@@ -405,19 +884,32 @@
           "started_at": 9900,
           "prompted_step": 0,
           "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
-          "check_state": {"c/a": {"waits": 9}}
+          "check_state": {"c/a": {"waits": 9}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
+      "run": "r1",
       "answer": "later",
       "message": "still running",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
     "change": {
       "a": {
@@ -427,7 +919,8 @@
           "parked_at": 10000,
           "parked_by": "check",
           "check_state": {"c/a": {"waits": 10}}
-        }
+        },
+        "unset": ["check_run"]
       }
     },
     "do": [
@@ -449,24 +942,2547 @@
           "token": "t1",
           "started_at": 9900,
           "prompted_step": 0,
-          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/zzz",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/zzz",
+      "run": "r1",
       "answer": "fine",
       "message": "",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "head": "abc"
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: the list of its checks has changed, so they begin again"}]
+  },
+  {
+    "name": "an answer of an earlier run",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r0",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc"
     },
     "refuse": {"kind": "stale"}
   },
   {
-    "name": "a person has sent the goal back while the check ran",
+    "name": "the worker has committed during the check, so the answer does not count",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "new",
+      "head": "new",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "the same with a check that has changed something",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "moved it",
+      "token": "t2",
+      "commit": "new",
+      "head": "new",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [
+      {"log": "CHECK a: c/a: moved it"},
+      {"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}
+    ]
+  },
+  {
+    "name": "not even one that asks for a fix",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fix",
+      "message": "hm",
+      "token": "t2",
+      "commit": "new",
+      "head": "new",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "the worktree is on another commit after the check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "new",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "git does not say where the branch is, so nobody knows what was checked",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "later",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          },
+          "check_state": {"c/a": {"waits": 1}}
+        }
+      }
+    },
+    "do": [{"log": "CHECK a: c/a cannot tell yet: git does not say at which commit the work is"}]
+  },
+  {
+    "name": "the same before the check begins",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": ""}},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "later",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          },
+          "check_state": {"c/a": {"waits": 1}}
+        }
+      }
+    },
+    "do": [{"log": "CHECK a: c/a cannot tell yet: git does not say at which commit the work is"}]
+  },
+  {
+    "name": "the work has changed for the third time",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_moves": 2,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "new",
+      "head": "new",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "started_at": 9950,
+          "check_moves": 3,
+          "status": "park",
+          "park_reason": "its work has changed 3 times while it was checked",
+          "parked_at": 10000,
+          "parked_by": "check"
+        },
+        "unset": ["check_run"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: its work has changed 3 times while it was checked"},
+      {"notify": {"title": "pefleet: a is parked", "body": "its work has changed 3 times while it was checked"}}
+    ]
+  },
+  {
+    "name": "a new request begins to count from zero",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_moves": 2,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fix",
+      "message": "hm",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {
+      "a": {
+        "set": {"token": "t2", "nudges": 0, "check_state": {"c/a": {"sent": true}}},
+        "unset": ["check_run", "check_moves"]
+      }
+    },
+    "do": [
+      {"log": "CHECK a: c/a asks for a fix: hm"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "fix",
+          "text": "You declared completion, but a check found something to fix. Fix it, then declare completion again.\n\nhm"
+        }
+      }
+    ]
+  },
+  {
+    "name": "uncommitted changes after the check: does the transcript say that they are those of the worker?",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "uncommitted": 2,
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "refuse": {"kind": "need", "fact": "record"}
+  },
+  {
+    "name": "the worker is busy again, so they are its own",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "uncommitted": 2,
+      "facts": {"worker": "working", "record": {"path": "/t", "last": 9990}, "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "the worker has written something since, so they are its own",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "uncommitted": 2,
+      "facts": {"worker": "idle", "record": {"path": "/t", "last": 9951}, "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "the worker has done nothing since, so the check has made them",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "uncommitted": 2,
+      "facts": {"worker": "idle", "record": {"path": "/t", "last": 9950}, "screen": "done"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
+    "do": [{"log": "WARN a: after the check c/a the worktree has changes that git does not ignore: 2"}]
+  },
+  {
+    "name": "there is no transcript, so nothing speaks against the check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "uncommitted": 2,
+      "facts": {"worker": "gone", "record": "none"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
+    "do": [{"log": "WARN a: after the check c/a the worktree has changes that git does not ignore: 2"}]
+  },
+  {
+    "name": "a check that could not answer leaves no warning each time",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          },
+          "check_state": {"c/a": {"waits": 1}}
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "later",
+      "message": "wait",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "uncommitted": 2,
+      "facts": {"worker": "idle", "record": "none", "screen": "done"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "check_state": {"c/a": {"waits": 2}},
+          "check_run": {
+            "phase": "later",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "nobody wants the answer any more: only the record goes away",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          },
+          "marked_by_human_at": 9970
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc"
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+  },
+  {
+    "name": "it may have changed something, so the log has what it said",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          },
+          "marked_by_human_at": 9970
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "moved it\nand more",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc"
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {"log": "CHECK a: c/a: moved it"},
+      {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}
+    ]
+  },
+  {
+    "name": "the same with an answer that asks for a fix",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fix",
+      "message": "hm",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc"
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: c/a: hm"}, {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+  },
+  {
+    "name": "an older version has finished the goal and left the record",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc"
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+  },
+  {
+    "name": "an older version has given the goal another request",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t0",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc"
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+  },
+  {
+    "name": "the next round asks a check again that could not answer, and not the ones before it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "later",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          },
+          "check_state": {"c/b": {"waits": 1}}
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done"}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "also if the worker is gone",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "later",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone"}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "while a check runs, a worker that is gone, a dialog and the time limit do not matter",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 5,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "nor does a dialog",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 5,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "nor does a worker that writes on",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 5,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "record": "none"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "the worker asks for a person after its declaration: the check is cancelled, and its record stays until the program has ended",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": {"human": "which one?", "after_done": true}},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "needs a human decision: which one?",
+          "parked_at": 10000,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      }
+    },
+    "do": [
+      {"log": "PARK a: needs a human decision: which one?"},
+      {"notify": {"title": "pefleet: a is parked", "body": "needs a human decision: which one?"}}
+    ]
+  },
+  {
+    "name": "it has asked while the round waited for the check: not even a good answer lets the goal pass",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": {"human": "which one?", "after_done": true}}
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "needs a human decision: which one?", "parked_at": 10000},
+        "unset": ["check_run"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: needs a human decision: which one?"},
+      {"notify": {"title": "pefleet: a is parked", "body": "needs a human decision: which one?"}}
+    ]
+  },
+  {
+    "name": "the same before the check has begun",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": {"human": "which one?", "after_done": true}},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "needs a human decision: which one?", "parked_at": 10000},
+        "unset": ["check_run"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: needs a human decision: which one?"},
+      {"notify": {"title": "pefleet: a is parked", "body": "needs a human decision: which one?"}}
+    ]
+  },
+  {
+    "name": "a cancelled check is in the way of the worker's next request, also after an older version",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t0",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "pefleet was told to end: the check begins again later",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "lost": 1
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "stopped"},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "lost": 1
+          }
+        }
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "a check has lost its pefleet, and has ended since",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "lost": 1
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. It begins again"
+      }
+    ]
+  },
+  {
+    "name": "the count is kept while it runs again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "lost": 1
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 10000,
+            "holds": [],
+            "lost": 1
+          }
+        }
+      }
+    },
+    "do": [{"run_check": {"goal": "a", "run": "r1", "name": "c/a"}}]
+  },
+  {
+    "name": "an answer ends the count",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "lost": 2
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "so does one that comes later",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "lost": 2
+          },
+          "check_state": {"c/a": {"waits": 1}}
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "later",
+      "message": "wait",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "later",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          },
+          "check_state": {"c/a": {"waits": 2}}
+        }
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "the third time",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "lost": 2
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "the answer of the check c/a was lost 3 times, because pefleet ended or could not write it. The check may be the reason",
+          "parked_at": 10000,
+          "parked_by": "check"
+        },
+        "unset": ["check_run"]
+      }
+    },
+    "do": [
+      {
+        "log": "PARK a: the answer of the check c/a was lost 3 times, because pefleet ended or could not write it. The check may be the reason"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a is parked",
+          "body": "the answer of the check c/a was lost 3 times, because pefleet ended or could not write it. The check may be the reason"
+        }
+      }
+    ]
+  },
+  {
+    "name": "a cancelled check is over (answered)",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"answer": "fine", "message": ""}}},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+  },
+  {
+    "name": "a cancelled check is over (answered), and the log has what it said",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "fine", "message": "moved it\nand more"}}
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {"log": "CHECK a: c/a: moved it"},
+      {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}
+    ]
+  },
+  {
+    "name": "a cancelled check is over (answered), and it did not pass",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "person", "message": "moved it\nand more"}}
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {"log": "CHECK a: c/a: moved it"},
+      {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}
+    ]
+  },
+  {
+    "name": "a check of accept is over (answered)",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"answer": "fine", "message": ""}}},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": []
+  },
+  {
+    "name": "a check of accept is over (answered), and the log has what it said",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "fine", "message": "moved it\nand more"}}
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: c/a: moved it"}]
+  },
+  {
+    "name": "a check of accept is over (answered), and it did not pass",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "person", "message": "moved it\nand more"}}
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": []
+  },
+  {
+    "name": "a cancelled check is over (stopped)",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "stopped"},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
+  },
+  {
+    "name": "a check of accept is over (stopped)",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "stopped"},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
+  },
+  {
+    "name": "a cancelled check is over (crashed)",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
+  },
+  {
+    "name": "a check of accept is over (crashed)",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
+  },
+  {
+    "name": "the end of an earlier run",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r2",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "the end of a check counts although another goal is damaged",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        },
+        {"id": "b", "prompt": "do b", "status": "done", "resources": "db"}
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "lost": 1
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. It begins again"
+      }
+    ]
+  },
+  {
+    "name": "a check runs on without its pefleet, long after its time",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"stuck": 77}},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "stuck": true,
+            "cancelled": true
+          },
+          "status": "park",
+          "park_reason": "the check c/a has lost its pefleet and does not end. End by hand whatever still uses check-runs/r1.lock (process group 77)",
+          "parked_at": 10000,
+          "parked_by": "check"
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PARK a: the check c/a has lost its pefleet and does not end. End by hand whatever still uses check-runs/r1.lock (process group 77)"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a is parked",
+          "body": "the check c/a has lost its pefleet and does not end. End by hand whatever still uses check-runs/r1.lock (process group 77)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "a person hears of it only once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "stuck": true,
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"stuck": 77}},
+    "do": []
+  },
+  {
+    "name": "the same with a done goal, which is not parked",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"stuck": null}},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "stuck": true,
+            "cancelled": true
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "WARN a: the check c/a has lost its pefleet and does not end. End by hand whatever still uses check-runs/r1.lock (process group unknown)"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a needs a person",
+          "body": "the check c/a has lost its pefleet and does not end. End by hand whatever still uses check-runs/r1.lock (process group unknown)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "a done goal keeps its resources until the program of its check has ended",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": ["db"],
+            "cancelled": true
+          }
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "then they are free",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a goal does not start while its own check still runs",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "nor does it resume",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a cancelled check still runs, so an errand has to wait",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 5,
+          "token": "t1",
+          "workdir": "/w",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "k1\nfix this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {"a": {"set": {"errand_wait": true}}},
+    "do": [{"log": "WAIT a: an errand from w/x has to wait"}]
+  },
+  {
+    "name": "accept runs a check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "resources": ["db"]
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "accept": 1},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "since": 10000,
+            "phase": "running",
+            "index": 1,
+            "name": "c/b",
+            "run": "r1",
+            "token": "t1",
+            "started_at": 10000,
+            "holds": ["db"]
+          }
+        }
+      }
+    },
+    "do": [{"run_check": {"goal": "a", "run": "r1", "name": "c/b"}}]
+  },
+  {
+    "name": "accept: another goal has the resources of the step",
+    "now": 10000,
+    "config": {"park_holds": false},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "resources": ["db"]
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "accept": 1},
+    "refuse": {"kind": "no", "text": "a needs resources that another goal holds (res:db). Try again when they are free"}
+  },
+  {
+    "name": "with another setting, they are taken while accept checks the goal",
+    "now": 10000,
+    "config": {"park_holds": false},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "resources": ["db"],
+          "check_run": {
+            "since": 10000,
+            "phase": "running",
+            "index": 1,
+            "name": "c/b",
+            "run": "r1",
+            "token": "t1",
+            "started_at": 10000,
+            "holds": ["db"]
+          }
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "accept: another accept runs a check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "resources": ["db"],
+          "check_run": {
+            "since": 10000,
+            "phase": "running",
+            "index": 1,
+            "name": "c/b",
+            "run": "r0",
+            "token": "t1",
+            "started_at": 10000,
+            "holds": ["db"]
+          }
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "accept": 1},
+    "refuse": {"kind": "no", "text": "the check c/b of a still runs. Try again when it has ended"}
+  },
+  {
+    "name": "accept: the goal is not parked any more",
     "now": 10000,
     "queue": {
       "goals": [
@@ -481,17 +3497,306 @@
         }
       ]
     },
-    "event": {
-      "type": "check_answered",
-      "goal": "a",
-      "index": 0,
-      "name": "c/a",
-      "answer": "fine",
-      "message": "",
-      "token": "t2",
-      "commit": "abc",
-      "seen": ["running", "t0", null, null, null, false]
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "accept": 1},
+    "refuse": {"kind": "no", "text": "a is not parked"}
+  },
+  {
+    "name": "accept: there is no such check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "resources": ["db"]
+        }
+      ]
     },
-    "refuse": {"kind": "stale"}
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "accept": 2},
+    "refuse": {"kind": "no", "text": "a has no check 2"}
+  },
+  {
+    "name": "approved while a cancelled check still runs: the next step waits for its end",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 5,
+          "token": "t1",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "rejected while a check of an errand runs: both are cancelled",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 5,
+          "token": "t1",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9900, "sent_at": 9901},
+          "errands": [{"key": "k"}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}],
+          "errands": [{"key": "k", "result": "cancelled", "ended_at": 10000}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        },
+        "unset": ["gate_since", "errand"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the same before that check has begun",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 5,
+          "token": "t1",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9900, "sent_at": 9901},
+          "errands": [{"key": "k"}],
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}],
+          "errands": [{"key": "k", "result": "cancelled", "ended_at": 10000}]
+        },
+        "unset": ["gate_since", "errand", "check_run"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a parked goal is rejected while its cancelled check still runs",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          },
+          "park_reason": "why"
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}, "to": "one"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "one", "text": "again", "at": 10000, "source": "human", "via": "cli"}],
+          "step": 0
+        },
+        "unset": ["park_reason"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the record of a cancelled check goes away although its goal is damaged, so that the goal can be removed",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "timeout_min": true,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
+  },
+  {
+    "name": "a damaged goal that still needs the check has to be repaired first",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "timeout_min": true,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "refuse": {"kind": "no", "text": "cannot read queue.json: a: timeout_min: not a number"}
   }
 ]

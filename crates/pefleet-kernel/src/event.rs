@@ -69,19 +69,41 @@ pub enum Event {
         facts: Facts,
         token: Token,
     },
+    /// The check that a goal waits for can begin (see [`Queue::next_check`](crate::Queue::next_check)). The caller
+    /// has drawn `run`, and has its lock file already: whoever sees the record must find the file locked.
+    StartCheck {
+        goal: String,
+        run: String,
+        /// The position of the check, if `accept` runs it for a parked goal. Only then, no record waits for it.
+        #[serde(default)]
+        accept: Option<usize>,
+        #[serde(default)]
+        facts: Facts,
+    },
+    /// This has no stamp. It counts if the goal still has the record of this run, and nobody has cancelled it.
     CheckAnswered {
         goal: String,
-        seen: Stamp,
-        /// The position of the check in the duty of the goal, and its name
-        index: usize,
-        name: String,
+        run: String,
         answer: Answer,
         #[serde(default)]
         message: String,
         token: Token,
-        /// The commit of the branch after the check, or nothing
+        /// The commit of the branch after the check, and the one of the worktree, or nothing
         #[serde(default)]
         commit: String,
+        #[serde(default)]
+        head: String,
+        /// How many uncommitted changes there are after the check. 0 if they do not matter
+        #[serde(default)]
+        uncommitted: usize,
+        #[serde(default)]
+        facts: Facts,
+    },
+    /// The program of a check has ended without an answer that counts for a round, or does not end.
+    CheckOver {
+        goal: String,
+        run: String,
+        why: Over,
     },
     /// It may be time to run the watchers of a goal.
     Look {
@@ -199,6 +221,20 @@ pub enum Event {
     },
 }
 
+/// What has become of the program of a check
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Over {
+    /// `accept` has its answer.
+    Answered { answer: Answer, message: String },
+    /// pefleet was told to end, and has ended it.
+    Stopped,
+    /// It has lost its pefleet, and has ended since.
+    Crashed,
+    /// It has lost its pefleet, and still runs long after its time. The number is that of its process group.
+    Stuck(Option<i32>),
+}
+
 /// What a launch finds out or prepares
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
@@ -253,6 +289,9 @@ pub struct Facts {
     /// The commit of the branch of the goal. Empty if there is none
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit: Option<String>,
+    /// The commit that is checked out in the worktree of the goal. Empty if there is none
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
 }
 
 /// What the terminal says about the agent
@@ -334,6 +373,11 @@ pub struct CheckResult {
     pub answer: Answer,
     #[serde(default)]
     pub message: String,
+    /// As in `CheckAnswered`
+    #[serde(default)]
+    pub commit: String,
+    #[serde(default)]
+    pub head: String,
 }
 
 /// Who approved or rejected, for the record

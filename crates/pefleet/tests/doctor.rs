@@ -371,11 +371,18 @@ fn a_base_that_does_not_exist() {
 /// What `doctor` says about a goal, and what a launch does with it, have to agree.
 #[test]
 fn a_launch_agrees() {
-    let quick = read(&root().join("pipelines/quick.json"));
+    let quick = read(&root().join("pipelines/quick-pr.json"));
     let quick: Value = serde_json::from_str(&quick).unwrap();
     let nobody = ("user.useConfigOnly", "true");
     type Scene<'a> = (&'a str, Value, &'a [(&'a str, &'a str)], &'a str);
-    let scenes: [Scene; 9] = [
+    let target = json!([{"name": "one", "prompt_file": "one.md"}]);
+    let scenes: [Scene; 10] = [
+        (
+            "settled without a target",
+            json!({"steps": target, "target": ""}),
+            &[],
+            "there was no branch to aim at",
+        ),
         ("fine", json!({}), &[], ""),
         (
             "branch in use",
@@ -436,6 +443,12 @@ fn a_launch_agrees() {
         let place = stage.dir.join("repo.worktrees/a");
         let mut done = Vec::new();
         match name {
+            "settled without a target" => {
+                write(
+                    &stage.home().join("prompts/one.md"),
+                    "Compare with {{target}}",
+                );
+            }
             "place in use" => write(&place.join("file"), ""),
             "worktree on another branch" => {
                 let place = place.to_str().unwrap();

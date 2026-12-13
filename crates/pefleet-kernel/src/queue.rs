@@ -2,7 +2,7 @@
 //! know, or that only an earlier state needed. The types here are views of it.
 
 use crate::json::{self, Map, get, int, items, truthy};
-use crate::status::{Delivery, Errand, ParkedBy, Request, Status, Time};
+use crate::status::{CheckRun, Delivery, Errand, ParkedBy, Phase, Request, Status, Time};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -104,6 +104,19 @@ const ERRAND_KEYS: &[(&str, Type)] = &[
     ("sent_at", Type::Number),
     ("sender", Type::Number),
 ];
+const CHECK_RUN_KEYS: &[(&str, Type)] = &[
+    ("phase", Type::Text),
+    ("index", Type::Position),
+    ("name", Type::Text),
+    ("since", Type::Number),
+    ("commit", Type::Text),
+    ("head", Type::Text),
+    ("token", Type::Text),
+    ("run", Type::Text),
+    ("started_at", Type::Number),
+    ("holds", Type::Texts),
+    ("lost", Type::Number),
+];
 const STEP_KEYS: &[(&str, Type)] = &[
     ("name", Type::Text),
     ("type", Type::Text),
@@ -143,6 +156,8 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("reached", Type::Object),
     ("watching", Type::Table(&[("told", Type::Texts)])),
     ("check_state", Type::Table(&[("waits", Type::Number)])),
+    ("check_run", Type::Keys(CHECK_RUN_KEYS)),
+    ("check_moves", Type::Number),
     ("adopted", Type::Object),
 ];
 
@@ -338,6 +353,48 @@ impl Goal {
         !get(self.get("errand"), "sent_at").is_null()
     }
 
+    /// The record of the check that is due, or whose program may still be alive
+    pub fn check_run(&self) -> Option<CheckRun> {
+        let record = self.get("check_run");
+        if !record.is_object() {
+            return None;
+        }
+        let text = |key| get(record, key).as_str().unwrap_or_default().to_string();
+        let phase = match get(record, "phase").as_str() {
+            Some("queued") => Phase::Queued,
+            Some("later") => Phase::Later,
+            _ => Phase::Running,
+        };
+        // An older version knows nothing of the record, and goes on without it. `accept` runs the checks of a
+        // parked goal.
+        let accepting = phase == Phase::Running && matches!(self.status(), Status::Park { .. });
+        let current = get(record, "token") == self.get("token") && (self.is_busy() || accepting);
+        let cancelled = *get(record, "cancelled") == true || !current;
+        if cancelled && phase != Phase::Running {
+            return None;
+        }
+        Some(CheckRun {
+            phase,
+            index: int(get(record, "index")).try_into().unwrap_or(0),
+            name: text("name"),
+            since: int(get(record, "since")),
+            commit: text("commit"),
+            head: text("head"),
+            run: text("run"),
+            started_at: int(get(record, "started_at")),
+            holds: items(get(record, "holds")).iter().map(json::text).collect(),
+            cancelled,
+            lost: int(get(record, "lost")),
+            stuck: *get(record, "stuck") == true,
+        })
+    }
+    /// The record of a check whose program may be alive. As long as there is one, the goal does not start or
+    /// resume, and its worker gets no request.
+    pub fn running_check(&self) -> Option<CheckRun> {
+        self.check_run()
+            .filter(|check| check.phase == Phase::Running)
+    }
+
     /// Do the keys that the rules read have the right types? `problems` does not look at all of them.
     pub(crate) fn check_types(&self) -> Result<(), String> {
         match wrong_type(&self.0, GOAL_KEYS) {
@@ -440,12 +497,22 @@ pub struct Duty {
 }
 
 impl Duty {
-    /// The name of a check, and whether the goal goes on without it
-    pub fn check(&self, i: usize) -> Option<(&str, bool)> {
+    pub fn check(&self, i: usize) -> Option<Check<'_>> {
         let check = items(&self.checks).get(i)?;
-        match check {
-            Value::String(run) => Some((run, false)),
-            _ => Some((get(check, "run").as_str()?, get(check, "on_fail") == "warn")),
-        }
+        Some(match check {
+            Value::String(name) => Check { name, warns: false },
+            _ => Check {
+                name: get(check, "run").as_str()?,
+                warns: get(check, "on_fail") == "warn",
+            },
+        })
     }
+}
+
+/// A check that a step or a gate names
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Check<'a> {
+    pub name: &'a str,
+    /// Does the goal go on if it fails?
+    pub warns: bool,
 }

@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::processes::Processes;
 use super::program::{End, Program, text};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Look, Opening, Place, Presence, Probe, StartError, Status, Terminal,
-    Worker, beginning, found, json, last_words, not_found, raw, with_version,
+    AT_A_DIALOG, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
+    Terminal, Worker, beginning, found, json, last_words, not_found, raw, with_version,
 };
 
 pub struct Rex {
@@ -159,16 +159,17 @@ impl Terminal for Rex {
 
     /// Enter goes separately. The agent needs a moment to take in a long paste, and an Enter that
     /// arrives before that is lost.
-    fn send(&self, worker: &Worker, text: &str) -> bool {
+    fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
         let Some(block) = worker.place.pane() else {
-            return false;
+            return SendAnswer::NotTyped;
         };
         if !self.program.feed(&["send", "-s", block, "-b", block], text) {
-            return false;
+            return SendAnswer::NotTyped;
         }
         sleep(self.enter_delay);
-        self.program
-            .succeeds(&["send-key", "-s", block, "-b", block, "enter"])
+        // Without the Enter the text stays in the input, and yet this counts as "not typed", so it is sent again.
+        let enter = ["send-key", "-s", block, "-b", block, "enter"];
+        SendAnswer::from_success(self.program.succeeds(&enter))
     }
 
     fn read(&self, worker: &Worker) -> String {
@@ -190,6 +191,24 @@ impl Terminal for Rex {
 
     fn close(&self, workspace: &str) -> bool {
         self.program.succeeds(&["kill", workspace])
+    }
+
+    /// A tab is a window here. Rex takes the one that contains the block of this variable. Without it, it would
+    /// take one that somebody may be looking at.
+    fn name_tab(
+        &self,
+        variable: &dyn Fn(&str) -> Option<String>,
+        name: &str,
+    ) -> Option<Result<(), String>> {
+        let block = variable("REX_BLOCK").filter(|block| !block.is_empty())?;
+        let mut program = self.program.clone();
+        program.env.push(("REX_BLOCK".into(), Some(block.into())));
+        let (renamed, out) = program.merged(&["window", "rename", name]);
+        Some(if renamed {
+            Ok(())
+        } else {
+            Err(beginning(&out))
+        })
     }
 
     fn notify(&self, title: &str, body: &str) {

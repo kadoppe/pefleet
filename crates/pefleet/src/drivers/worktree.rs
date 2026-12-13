@@ -1,6 +1,7 @@
 //! Where a worker works: a git worktree of its own, or the directory as it is.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -139,7 +140,7 @@ impl Worktrees {
 
     /// The branch that the work is meant for, unless the goal knows it already.
     fn target_of(&self, spec: &WorkspaceSpec) -> Option<String> {
-        let target = spec.target.clone().filter(|target| !target.is_empty());
+        let target = spec.target.clone();
         target.or_else(|| self.repo(&spec.cwd).target_from(self.base_of(spec)))
     }
 
@@ -468,7 +469,12 @@ impl Workspace for Worktrees {
         let (start, own) = self.foresee_start(spec, &top, &main);
         let target = self
             .target_of(spec)
+            .filter(|target| !target.is_empty())
             .ok_or_else(|| match self.base_of(spec) {
+                // `prepare` does not look again.
+                _ if spec.target.is_some() => {
+                    "there was no branch to aim at when the goal first got its worktree".into()
+                }
                 "HEAD" => format!("no branch is checked out in {}", top.display()),
                 base => format!("{base} is not a branch"),
             });
@@ -573,8 +579,34 @@ impl Workspace for Worktrees {
     }
 
     /// git does the removal, without --force: it refuses if there are uncommitted changes or untracked
-    /// files.
+    /// files. It does not mind commits that only a detached HEAD holds, so look for those first.
+    ///
+    /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
+    /// died before it could write that down.
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
+        let asked = self.repo(repo);
+        let listed = asked.worktrees();
+        // It has at least the main checkout. Without an answer, nobody knows what would be lost.
+        if listed.is_empty() {
+            let repo = repo.display();
+            return Err(format!("git does not list the worktrees of {repo}"));
+        }
+        let place = real(dir);
+        match listed.iter().find(|listed| real(&listed.path) == place) {
+            Some(Listed {
+                branch: None, head, ..
+            }) => {
+                let head = head.as_deref().unwrap_or_default();
+                if !asked.is_on_a_ref(head) {
+                    let short = head.get(..7).unwrap_or(head);
+                    return Err(format!(
+                        "its HEAD is detached at {short}, and git finds no branch or tag with that commit"
+                    ));
+                }
+            }
+            None if is_gone(dir) => return Ok(()),
+            _ => {}
+        }
         let dir = dir.to_string_lossy();
         match self.git_in(repo, &["worktree", "remove", &dir]) {
             (true, _) => Ok(()),
@@ -602,6 +634,19 @@ const START: &str = "starting point";
 fn no_directory(dir: &Path) -> Look {
     let why = format!("the working directory does not exist: {}", dir.display());
     Look::obstacle(why, "create it, or give the goal another cwd")
+}
+
+/// The path without symbolic links, also if its last part does not exist.
+fn real(path: &Path) -> PathBuf {
+    let parent = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
+    let real = path.canonicalize().ok().or_else(parent);
+    real.unwrap_or_else(|| path.into())
+}
+
+/// Is there certainly nothing at this path? Not being able to look is no answer.
+fn is_gone(path: &Path) -> bool {
+    let found = path.symlink_metadata();
+    found.is_err_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
 fn last_line(out: &str) -> String {

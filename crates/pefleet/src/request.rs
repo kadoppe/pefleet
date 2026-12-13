@@ -189,8 +189,8 @@ impl Requests<'_> {
     /// The branch that the work is meant for. It is settled when the worktree is created, because a person may
     /// switch branches in the original checkout later.
     fn target(&self, goal: &Goal) -> Option<String> {
-        if let Some(target) = goal.text("target") {
-            return Some(target.into());
+        if let Some(target) = goal.get("target").as_str() {
+            return Some(target.into()).filter(|target: &String| !target.is_empty());
         }
         let repo = Repo {
             git: self.git,

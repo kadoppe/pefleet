@@ -7,7 +7,8 @@ use std::time::Duration;
 use super::program::{End, Program};
 use super::{
     AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Look, Opening, Place, Presence, Probe,
-    StartError, Status, Terminal, Worker, beginning, found, json, not_found, with_version,
+    SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json, not_found,
+    with_version,
 };
 
 pub struct Herdr {
@@ -154,9 +155,9 @@ impl Terminal for Herdr {
         }
     }
 
-    fn send(&self, worker: &Worker, text: &str) -> bool {
-        self.program
-            .succeeds(&["agent", "prompt", worker.name, text])
+    fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
+        let args = ["agent", "prompt", worker.name, text];
+        SendAnswer::from_success(self.program.succeeds(&args))
     }
 
     fn read(&self, worker: &Worker) -> String {
@@ -195,6 +196,18 @@ impl Terminal for Herdr {
             "--sound",
             "request",
         ]);
+    }
+
+    fn name_tab(
+        &self,
+        variable: &dyn Fn(&str) -> Option<String>,
+        name: &str,
+    ) -> Option<Result<(), String>> {
+        let tab = variable("HERDR_TAB_ID").filter(|tab| !tab.is_empty())?;
+        Some(match self.limited(&["tab", "rename", &tab, name]) {
+            (true, _) => Ok(()),
+            (false, out) => Err(error_of(&out)),
+        })
     }
 
     fn handover(&self) -> Option<&dyn Handover> {

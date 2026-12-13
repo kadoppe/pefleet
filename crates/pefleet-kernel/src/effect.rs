@@ -24,10 +24,10 @@ pub enum Effect {
         what: What,
         text: String,
     },
-    /// Answered by `CheckAnswered`
+    /// Answered by `CheckAnswered` or `CheckOver`, which repeat `run`
     RunCheck {
         goal: String,
-        index: usize,
+        run: String,
         name: String,
     },
     /// Answered by `WatchAnswered`, which repeats `waited`
@@ -109,6 +109,8 @@ pub enum Need {
     Commands,
     /// [`crate::Facts::commit`]
     Commit,
+    /// [`crate::Facts::head`]
+    Head,
     /// The answer of the check at this position
     Check(usize),
     /// `arrived` of [`crate::Event::Recovered`]

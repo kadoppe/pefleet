@@ -13,6 +13,7 @@
 #   after-rename     the same, but it runs after the rename. If it fails, the answer is an error although the agent has the name
 #   down             if this file exists, agent get and workspace list fail
 #   hang             if this file exists, workspace list never answers
+#   no-tab-rename    if this file exists, tab rename fails
 # It finds the token of a request by the words "`<id>` and `<token>`", with a token of hexadecimal digits.
 # An agent without a name is stored under its pane ID.
 #
@@ -70,6 +71,9 @@ case "${1:-} ${2:-}" in
     [ ! -f "$STUB/no-worktree-open" ] || err worktree_not_supported
     echo '{"result":{"already_open":true}}' ;;
   "workspace close")
+    echo '{"result":{"type":"ok"}}' ;;
+  "tab rename")
+    [ ! -f "$STUB/no-tab-rename" ] || err tab_not_found
     echo '{"result":{"type":"ok"}}' ;;
   "agent get")
     [ ! -f "$STUB/down" ] || err server_unavailable

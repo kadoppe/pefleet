@@ -400,7 +400,7 @@ fn look_at_places(
                     "{why}, so the work has no branch that it is meant for. Requests with {{{{target}}}} need one, such as those of the pipelines that open pull requests"
                 );
                 let repair =
-                    "check out a branch, or set PEFLEET_BASE or the base of the goal to one".into();
+                    "check out a branch, or set PEFLEET_BASE or the base of the goal to one. If the goal has been launched before, set its target in queue.json".into();
                 report.add(scope, Obstacle { why, repair });
             }
             None => {}
