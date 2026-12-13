@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use super::git::{Listed, Repo};
 use super::program::{End, Program, Run};
-use super::{Fact, Inspection, Level, Made, Prepared, Tell, Workspace, WorkspaceSpec};
+use super::{
+    Fact, Foresight, Inspection, Level, Look, Made, Obstacle, Prepared, Probe, Tell, Workspace,
+    WorkspaceSpec, last_words, version_in,
+};
 
 pub struct Worktrees {
     pub git: Program,
@@ -133,6 +136,146 @@ impl Worktrees {
             starts.extend(repo.commit(&label).map(|commit| Start { commit, label }));
         }
         Ok(starts)
+    }
+
+    /// The branch that the work is meant for, unless the goal knows it already.
+    fn target_of(&self, spec: &WorkspaceSpec) -> Option<String> {
+        let target = spec.target.clone();
+        target.or_else(|| self.repo(&spec.cwd).target_from(self.base_of(spec)))
+    }
+
+    /// The worktree that the goal has already, if it is still there
+    fn recorded(&self, spec: &WorkspaceSpec, listed: &[PathBuf]) -> Option<PathBuf> {
+        let recorded = spec.recorded.clone();
+        recorded.filter(|place| place.is_dir() && listed.contains(place))
+    }
+
+    /// How the goal gets its worktree in this place, or what is in the way
+    fn way(
+        &self,
+        spec: &WorkspaceSpec,
+        repo: &Repo,
+        place: &Path,
+        listed: &[PathBuf],
+    ) -> Result<Way, Obstacle> {
+        let (wt, branch) = (place.display(), &spec.branch);
+        let in_the_way = |why, repair: &str| {
+            let repair = repair.into();
+            Err(Obstacle { why, repair })
+        };
+        if listed.iter().any(|known| known == place) {
+            let current = self.repo(place).current_branch();
+            let usable = match &current {
+                Some(current) => current == branch || spec.may_stray,
+                None => false,
+            };
+            if usable {
+                return Ok(Way::Reuse);
+            }
+            let current = current.as_deref().unwrap_or("detached");
+            return in_the_way(
+                format!("the existing worktree is on another branch: {wt} ({current})"),
+                "switch it to the branch of the goal, or remove it with `git worktree remove`",
+            );
+        }
+        if place.exists() {
+            return in_the_way(
+                format!("something else is in the place of the worktree: {wt}"),
+                "look at what it is, and move it away",
+            );
+        }
+        if repo.branch_tip(branch).is_some() {
+            return Ok(Way::Continue);
+        }
+        if spec.adopted {
+            // A new branch under the name of, say, an open pull request would be a trap.
+            return in_the_way(
+                format!("the branch {branch} was taken over, but it does not exist any more"),
+                "create the branch again, or remove the goal",
+            );
+        }
+        Ok(Way::Create)
+    }
+
+    /// Does the start need a commit that merges the results of several goals?
+    fn merges(&self, spec: &WorkspaceSpec) -> bool {
+        own_base(spec).is_none() && spec.after.len() > 1 && self.merge_after
+    }
+
+    /// Is there something to start from, and is that about the branch or the worktree of this goal? This goes the way of
+    /// `prepare`, but makes nothing and does not fetch.
+    fn foresee_start(&self, spec: &WorkspaceSpec, top: &Path, main: &Path) -> (Look, bool) {
+        let repo = self.repo(top);
+        let worktrees = repo.worktrees();
+        let listed: Vec<PathBuf> = worktrees.iter().map(|known| known.path.clone()).collect();
+        let place = self.recorded(spec, &listed).unwrap_or_else(|| {
+            let root = self.root_of(main);
+            root.canonicalize().unwrap_or(root).join(&spec.id)
+        });
+        // Without an ID it is about a goal that does not exist yet.
+        let way = match spec.id.is_empty() {
+            true => Ok(Way::Create),
+            false => self.way(spec, &repo, &place, &listed),
+        };
+        match way {
+            Err(obstacle) => return (Look::Obstacle(obstacle), true),
+            Ok(Way::Reuse) => return (Look::Fine(START.into()), true),
+            Ok(Way::Continue) => {
+                let branch = &spec.branch;
+                let holds = |known: &&Listed| known.branch.as_ref() == Some(branch);
+                let holder = worktrees.iter().find(holds);
+                if holder.is_none() && !repo.rebasing().contains(branch) {
+                    return (Look::Fine(START.into()), true);
+                }
+                let place = holder.map_or(top, |known| &known.path).display();
+                let look = Look::obstacle(
+                    format!(
+                        "the branch {branch} is in use in {place}, and git gives it to only one worktree"
+                    ),
+                    "switch to another branch there",
+                );
+                return (look, true);
+            }
+            Ok(Way::Create) => {}
+        }
+        (self.foresee_base(spec, top), false)
+    }
+
+    /// Is there something to make a new branch from? This follows `plan`.
+    fn foresee_base(&self, spec: &WorkspaceSpec, top: &Path) -> Look {
+        let repo = self.repo(top);
+        let merging = spec.after.len() <= 1 || self.merge_after;
+        if own_base(spec).is_none() && !spec.after.is_empty() && merging {
+            return Look::Fine(START.into());
+        }
+        let base = self.base_of(spec);
+        if repo.commit(base).is_some() {
+            return Look::Fine(START.into());
+        }
+        let place = top.display();
+        let of_remote = |remote: &String| {
+            let branch = base.strip_prefix(remote.as_str());
+            branch.is_some_and(|branch| branch.starts_with('/'))
+        };
+        if repo.remotes().iter().any(of_remote) {
+            return Look::Unclear(format!(
+                "{base} is not known in {place} yet. The first goal fetches it. See whether `git fetch` can"
+            ));
+        }
+        if repo.commit("HEAD").is_none() {
+            return Look::obstacle(
+                format!("nothing has been committed in {place}, so there is nothing to start from"),
+                "commit something, for example a README",
+            );
+        }
+        let repair = match own_base(spec) {
+            Some(_) => "set another base for the goal",
+            None => "set PEFLEET_BASE to a branch that exists",
+        };
+        Look::obstacle(
+            format!("there is no {base} in {place} to start from"),
+            repair,
+        )
     }
 
     fn base_of<'a>(&'a self, spec: &'a WorkspaceSpec) -> &'a str {
@@ -291,6 +434,68 @@ impl Worktrees {
 }
 
 impl Workspace for Worktrees {
+    fn look(&self, probe: &Probe) -> Option<Look> {
+        Some(match self.git.limited(&["--version"], probe) {
+            (End::Exited(0), answer) => {
+                let version = version_in(&answer).unwrap_or_default();
+                Look::Fine(format!("git {version}").trim_end().into())
+            }
+            // On macOS there is a git that only asks for the installation of the real one.
+            (_, answer) => Look::obstacle(
+                format!("git does not work: {}", last_words(&answer)),
+                "install git, so that `git --version` works",
+            ),
+        })
+    }
+
+    fn foresee(&self, spec: &WorkspaceSpec) -> Foresight {
+        if !spec.cwd.is_dir() {
+            return no_directory(&spec.cwd).into();
+        }
+        let cwd = self.repo(&spec.cwd);
+        let places = cwd.toplevel().and_then(|top| {
+            let main = self.repo(&top).main_checkout()?;
+            Some((top, main))
+        });
+        let Some((top, main)) = places else {
+            let place = spec.cwd.display();
+            let (_, why) = self.git_in(&spec.cwd, &["rev-parse", "--show-toplevel"]);
+            return Look::obstacle(
+                format!("no repository with files to work on: {place} ({})", why.lines().next().unwrap_or_default()),
+                "run `git init` there and commit something, or set PEFLEET_WORKTREE=0 to work without worktrees",
+            )
+            .into();
+        };
+        let (start, own) = self.foresee_start(spec, &top, &main);
+        let target = self
+            .target_of(spec)
+            .filter(|target| !target.is_empty())
+            .ok_or_else(|| match self.base_of(spec) {
+                // `prepare` does not look again.
+                _ if spec.target.is_some() => {
+                    "there was no branch to aim at when the goal first got its worktree".into()
+                }
+                "HEAD" => format!("no branch is checked out in {}", top.display()),
+                base => format!("{base} is not a branch"),
+            });
+        let cannot_commit = cwd.identity().err().map(|why| Obstacle {
+            why: format!(
+                "git does not know who commits in {}: {}",
+                top.display(),
+                last_words(&why)
+            ),
+            repair: "git config --global user.name \"Your Name\", and the same with user.email"
+                .into(),
+        });
+        Foresight {
+            target: matches!(start, Look::Fine(_)).then_some(target),
+            start,
+            own,
+            cannot_commit,
+            merges: self.merges(spec),
+        }
+    }
+
     /// An existing worktree is used as it is, so that unfinished work is not lost. The recorded one
     /// comes first: it may be somewhere else, because it was taken over or the setting for the place
     /// has changed.
@@ -308,9 +513,8 @@ impl Workspace for Worktrees {
         let main = repo.main_checkout().ok_or_else(not_git)?;
         let listed: Vec<PathBuf> = repo.worktrees().into_iter().map(|w| w.path).collect();
 
-        let recorded = spec.recorded.as_ref();
-        let place = match recorded.filter(|place| place.is_dir() && listed.contains(place)) {
-            Some(place) => place.clone(),
+        let place = match self.recorded(spec, &listed) {
+            Some(place) => place,
             None => {
                 let root = self.root_of(&main);
                 let made = fs::create_dir_all(&root).and_then(|()| root.canonicalize());
@@ -323,40 +527,24 @@ impl Workspace for Worktrees {
         };
 
         let (wt, branch) = (place.display(), &spec.branch);
-        let mut fresh = true;
-        if listed.contains(&place) {
-            let current = self.repo(&place).current_branch();
-            let usable = match &current {
-                Some(current) => current == branch || spec.may_stray,
-                None => false,
-            };
-            if !usable {
-                let current = current.as_deref().unwrap_or("detached");
-                return Err(format!(
-                    "the existing worktree is on another branch: {wt} ({current})"
-                ));
+        let way = self.way(spec, &repo, &place, &listed);
+        let fresh = match way.map_err(|obstacle| obstacle.why)? {
+            Way::Reuse => {
+                let text = format!("reusing the existing worktree {wt}");
+                tell(Fact::Log(Level::Info, text));
+                false
             }
-            let text = format!("reusing the existing worktree {wt}");
-            tell(Fact::Log(Level::Info, text));
-            fresh = false;
-        } else if place.exists() {
-            return Err(format!(
-                "something else is in the place of the worktree: {wt}"
-            ));
-        } else if repo.branch_tip(branch).is_some() {
-            self.continue_branch(spec, &top, &place, tell)?;
-        } else if spec.adopted {
-            // A new branch under the name of, say, an open pull request would be a trap.
-            return Err(format!(
-                "the branch {branch} was taken over, but it does not exist any more"
-            ));
-        } else {
-            self.create_branch(spec, &top, &place, tell)?;
-        }
+            Way::Continue => {
+                self.continue_branch(spec, &top, &place, tell)?;
+                true
+            }
+            Way::Create => {
+                self.create_branch(spec, &top, &place, tell)?;
+                true
+            }
+        };
 
-        let target = spec.target.clone();
-        let target = target.or_else(|| cwd.target_from(self.base_of(spec)));
-        tell(Fact::Target(target.unwrap_or_default()));
+        tell(Fact::Target(self.target_of(spec).unwrap_or_default()));
         let dir = if prefix.is_empty() {
             place.clone()
         } else {
@@ -431,6 +619,23 @@ fn own_base(spec: &WorkspaceSpec) -> Option<&str> {
     spec.base.as_deref().filter(|base| !base.is_empty())
 }
 
+/// How a goal gets its worktree
+enum Way {
+    /// It is there already.
+    Reuse,
+    /// Its branch is.
+    Continue,
+    Create,
+}
+
+/// What `foresee` calls the thing that it has found
+const START: &str = "starting point";
+
+fn no_directory(dir: &Path) -> Look {
+    let why = format!("the working directory does not exist: {}", dir.display());
+    Look::obstacle(why, "create it, or give the goal another cwd")
+}
+
 /// The path without symbolic links, also if its last part does not exist.
 fn real(path: &Path) -> PathBuf {
     let parent = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
@@ -452,6 +657,17 @@ fn last_line(out: &str) -> String {
 pub struct PlainDirectory;
 
 impl Workspace for PlainDirectory {
+    fn look(&self, _probe: &Probe) -> Option<Look> {
+        None
+    }
+
+    fn foresee(&self, spec: &WorkspaceSpec) -> Foresight {
+        match spec.cwd.is_dir() {
+            true => Look::Fine("working directory".into()).into(),
+            false => no_directory(&spec.cwd).into(),
+        }
+    }
+
     fn prepare(&self, spec: &WorkspaceSpec, _tell: Tell) -> Result<Prepared, String> {
         Ok(Prepared {
             dir: spec.cwd.clone(),

@@ -19,7 +19,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{files_for, record, seconds, sessions_in};
+use super::{record, seconds, sessions_in, sessions_of};
 use crate::drivers::{Found, Request, Tokens, Usage};
 
 pub fn usage(projects: &Path, requests: &[Request]) -> Vec<Found> {
@@ -37,7 +37,7 @@ pub fn usage(projects: &Path, requests: &[Request]) -> Vec<Found> {
         let marks: Vec<(usize, String)> = here
             .map(|(i, request)| (i, format!("`{}`", request.token)))
             .collect();
-        let files = files_for(projects, dir);
+        let files = sessions_of(projects, dir);
         let mut all_read = !files.is_empty();
         for file in files {
             let session = Session::read(&file, &marks);

@@ -351,6 +351,11 @@
       "refuse": {"kind": "stale"}
     },
     {
+      "event": {"type": "launch_put_off"},
+      "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
       "event": {"type": "launch_failed", "reason": "x"},
       "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
       "refuse": {"kind": "stale"}

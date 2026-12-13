@@ -5,6 +5,7 @@
 # these are built on, such as json.rs and text.rs.
 examine_globs = [
     "crates/pefleet-kernel/src/rules.rs",
+    "crates/pefleet-kernel/src/line.rs",
     "crates/pefleet-kernel/src/decide/**/*.rs",
     "crates/pefleet-kernel/src/problems.rs",
     "crates/pefleet-kernel/src/queue.rs",

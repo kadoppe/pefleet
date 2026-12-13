@@ -1,0 +1,499 @@
+//! The command `doctor`: what would stop a goal here, before one starts. It changes nothing.
+//!
+//! It asks the same questions as a launch, through the same traits. What an answer means for the goals is decided
+//! here: whether it stops all of them, only some, or none.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, DirBuilder};
+use std::io::ErrorKind;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::PathBuf;
+use std::process;
+use std::time::Duration;
+
+use pefleet_kernel::json::items;
+use pefleet_kernel::{Goal, Queue, Status};
+
+use crate::commands::Done;
+use crate::drivers::{Foresight, Harness, Look, Obstacle, Probe, WorkspaceSpec};
+use crate::engine::{Engine, Failure, say};
+use crate::place::logical;
+use crate::request::Requests;
+use crate::{daemon, facts, files, launch, queue_check, stop};
+
+/// How long a terminal, an agent or another program may take to answer. Only the questions about a repository have no
+/// limit, as in a launch.
+const LIMIT: Duration = Duration::from_secs(10);
+
+pub fn run(engine: &Engine) -> Done {
+    let scratch = Scratch::new()?;
+    let report = examine(
+        engine,
+        &Probe {
+            scratch: &scratch.0,
+            limit: LIMIT,
+            stop: engine.settings.stop,
+        },
+    );
+    drop(scratch);
+    // What was cut off says nothing.
+    if engine.settings.stopped() {
+        return Err(Failure::Exit(stop::exit_code()));
+    }
+    say(report.text().trim_end());
+    match report.stops() {
+        0 => Ok(()),
+        _ => Err(Failure::Exit(1)),
+    }
+}
+
+/// A directory of its own outside of the state, which may not exist yet
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Result<Scratch, String> {
+        for n in 0.. {
+            let path = std::env::temp_dir().join(format!("pefleet.{}.{n}.doctor", process::id()));
+            match DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => return Ok(Scratch(path)),
+                // Another process with the same number has left it behind.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(format!("cannot create {}: {error}", path.display())),
+            }
+        }
+        unreachable!("the numbers do not end")
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Which goals something concerns
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Scope {
+    /// Also those that will be added without saying anything else
+    Every,
+    /// Only these. Empty if the text names them
+    Some(BTreeSet<String>),
+    /// None of those in the queue
+    Later,
+}
+
+impl Scope {
+    fn goal(goal: &Goal) -> Scope {
+        Scope::Some([goal.id().to_string()].into())
+    }
+}
+
+/// What was found, for a person
+#[derive(Debug, Default)]
+pub struct Report {
+    obstacles: Vec<(Scope, Obstacle)>,
+    unclear: Vec<String>,
+    fine: Vec<String>,
+    /// About the place and the daemon
+    about: Vec<String>,
+}
+
+impl Report {
+    /// The same obstacle for several goals is one.
+    fn add(&mut self, scope: Scope, obstacle: Obstacle) {
+        let known = self
+            .obstacles
+            .iter_mut()
+            .find(|(_, known)| *known == obstacle);
+        let Some((before, _)) = known else {
+            self.obstacles.push((scope, obstacle));
+            return;
+        };
+        *before = match (before.clone(), scope) {
+            (Scope::Every, _) | (_, Scope::Every) => Scope::Every,
+            (Scope::Some(ids), Scope::Some(more)) => {
+                Scope::Some(ids.union(&more).cloned().collect())
+            }
+            (Scope::Some(ids), Scope::Later) | (Scope::Later, Scope::Some(ids)) => Scope::Some(ids),
+            (Scope::Later, Scope::Later) => Scope::Later,
+        };
+    }
+
+    fn look(&mut self, scope: Scope, look: Look) {
+        let (list, text) = match look {
+            Look::Obstacle(obstacle) => return self.add(scope, obstacle),
+            Look::Fine(text) => (&mut self.fine, text),
+            Look::Unclear(text) => (&mut self.unclear, text),
+        };
+        if !list.contains(&text) {
+            list.push(text);
+        }
+    }
+
+    /// How many things would stop a goal that is here, or any goal at all
+    pub fn stops(&self) -> usize {
+        let stops = |(scope, _): &&(Scope, Obstacle)| *scope != Scope::Later;
+        self.obstacles.iter().filter(stops).count()
+    }
+
+    /// What stops goals comes first, so that a long list of good news does not hide it.
+    pub fn text(&self) -> String {
+        let obstacles = |like: fn(&Scope) -> bool| {
+            let found = self.obstacles.iter().filter(move |(scope, _)| like(scope));
+            let lines = found.map(|(scope, Obstacle { why, repair })| {
+                let ids = match scope {
+                    Scope::Some(ids) if !ids.is_empty() => {
+                        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+                        format!("{}: ", ids.join(", "))
+                    }
+                    _ => String::new(),
+                };
+                let why = why.replace('\n', "\n  ");
+                format!("- {ids}{why}\n  Repair: {repair}\n")
+            });
+            lines.collect::<String>()
+        };
+        let unclear = self.unclear.iter().map(|text| format!("- {text}\n"));
+        let mut text = String::new();
+        for (title, lines) in [
+            (
+                "Stops every goal",
+                obstacles(|scope| *scope == Scope::Every),
+            ),
+            (
+                "Stops only some goals",
+                obstacles(|scope| matches!(scope, Scope::Some(_))),
+            ),
+            (
+                "Stops none of these goals, but worth knowing",
+                obstacles(|scope| *scope == Scope::Later),
+            ),
+            (
+                "pefleet cannot tell whether this is fine, so look yourself",
+                unclear.collect(),
+            ),
+        ] {
+            if !lines.is_empty() {
+                text += &format!("{title}:\n{lines}\n");
+            }
+        }
+        if !self.fine.is_empty() {
+            text += &format!("Fine: {}\n", self.fine.join("; "));
+        }
+        for line in &self.about {
+            text += &format!("{line}\n");
+        }
+        text += &match self.stops() {
+            0 => "\nNothing found that would stop a goal.\n".into(),
+            1 => "\n1 thing would stop a goal.\n".into(),
+            n => format!("\n{n} things would stop a goal.\n"),
+        };
+        text
+    }
+}
+
+/// Look at everything. This writes nothing but short-lived files into the directory of the probe.
+pub fn examine(engine: &Engine, probe: &Probe) -> Report {
+    let settings = &engine.settings;
+    let mut report = Report::default();
+    let queue = look_at_queue(engine, &mut report);
+    let goals = queue.as_ref().map_or(&[][..], |queue| queue.goals());
+    let unfinished = |goal: &&Goal| !matches!(goal.status(), Status::Done { .. });
+    let unfinished: Vec<&Goal> = goals.iter().filter(unfinished).collect();
+
+    look_at_terminals(engine, probe, &unfinished, &mut report);
+    report.look(Scope::Every, settings.harness().look(probe));
+    let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
+    look_at_tools(engine, probe, goals, &mut report);
+
+    if let Some(program) = settings
+        .notifier()
+        .filter(|program| program.find().is_none())
+    {
+        let name = program.path.to_string_lossy();
+        let why = format!(
+            "PEFLEET_NOTIFY is {name}, but there is no such program. Nobody would be told when a goal waits for a person"
+        );
+        let repair = "set it to a program that exists, or leave it empty".into();
+        report.add(Scope::Later, Obstacle { why, repair });
+    }
+    for dir in dirs {
+        report.look(
+            Scope::Every,
+            Look::Unclear(settings.harness().to_look_at(&dir)),
+        );
+    }
+    report
+        .about
+        .push(format!("State: {}", settings.home.display()));
+    report.about.push(match daemon::running(&settings.home) {
+        Some(pid) => format!("The daemon is running (PID {pid})"),
+        None => format!(
+            "No daemon is running. To start it: {}",
+            settings.command("start")
+        ),
+    });
+    report
+}
+
+fn look_at_queue(engine: &Engine, report: &mut Report) -> Option<Queue> {
+    let settings = &engine.settings;
+    let path = engine.store.path.display();
+    if !engine.store.path.is_file() {
+        let why = format!("there is no queue at {path}");
+        let repair = settings.command("init");
+        report.add(Scope::Every, Obstacle { why, repair });
+        return None;
+    }
+    let repair = format!("edit {path}, then: {}", settings.command("check"));
+    match queue_check::inspect(engine) {
+        Ok((queue, lines)) => {
+            let count = queue.goals().len();
+            let goals = if count == 1 { "goal" } else { "goals" };
+            let fine = lines.is_empty();
+            for why in lines {
+                let repair = repair.clone();
+                report.add(Scope::Some(BTreeSet::new()), Obstacle { why, repair });
+            }
+            if fine {
+                let text = format!("settings and queue ({count} {goals})");
+                report.look(Scope::Every, Look::Fine(text));
+            }
+            Some(queue)
+        }
+        Err(Failure::Told(why) | Failure::Lines(why)) => {
+            report.add(Scope::Every, Obstacle { why, repair });
+            None
+        }
+        // It ends with one of those two.
+        Err(Failure::Usage | Failure::Exit(_)) => None,
+    }
+}
+
+/// The terminals of the goals, or the one of the setting if there are no goals
+fn look_at_terminals(engine: &Engine, probe: &Probe, goals: &[&Goal], report: &mut Report) {
+    let settings = &engine.settings;
+    let mut users: BTreeMap<&str, Vec<&Goal>> = BTreeMap::new();
+    for goal in goals {
+        users
+            .entry(facts::backend(settings, goal))
+            .or_default()
+            .push(goal);
+    }
+    if goals.is_empty() {
+        users.insert(&settings.backend, Vec::new());
+    }
+    for (backend, goals) in users {
+        let look = match settings.terminal(backend) {
+            Some(terminal) => match terminal.look(probe) {
+                Look::Obstacle(Obstacle { why, repair }) => {
+                    let other = match backend == settings.backend {
+                        true => "Or choose another terminal with PEFLEET_BACKEND",
+                        false => "Or give the goal another backend",
+                    };
+                    let repair = format!("{repair}. {other}");
+                    Look::Obstacle(Obstacle { why, repair })
+                }
+                look => look,
+            },
+            None => Look::Obstacle(Obstacle {
+                why: format!("there is no terminal called {backend}"),
+                repair: "change the backend of the goal in queue.json".into(),
+            }),
+        };
+        let scope = if backend == settings.backend {
+            Scope::Every
+        } else {
+            Scope::Some(goals.iter().map(|goal| goal.id().into()).collect())
+        };
+        report.look(scope, look);
+    }
+}
+
+/// The places that goals would be given, or the one that the first goal would get if there are none. Returns the
+/// directories, in which the agent can ask for things too.
+fn look_at_places(
+    engine: &Engine,
+    probe: &Probe,
+    queue: Option<&Queue>,
+    goals: &[&Goal],
+    report: &mut Report,
+) -> BTreeSet<PathBuf> {
+    let settings = &engine.settings;
+    let workspace = settings.workspace();
+    let mut dirs = BTreeSet::new();
+    let tool = workspace.look(probe);
+    let works = !matches!(tool, Some(Look::Obstacle(_)));
+    if let Some(look) = tool {
+        report.look(Scope::Every, look);
+    }
+    let git = settings.git();
+    let requests = Requests {
+        settings,
+        git: &git,
+    };
+    // Others are there already. A pending goal can have a worktree from an earlier attempt, and is launched again.
+    let new = |goal: &&&Goal| goal.status() == Status::Pending || goal.text("worktree").is_none();
+    let mut specs: Vec<(Option<&Goal>, WorkspaceSpec)> = Vec::new();
+    for goal in goals.iter().filter(new) {
+        // Like a launch, but absolute, because it is shown to a person in some directory.
+        let cwd = logical(&settings.cwd.join(goal.text("cwd").unwrap_or(".")));
+        if let Some(queue) = queue {
+            specs.push((Some(goal), launch::spec(settings, queue, goal, cwd)));
+        }
+    }
+    if goals.is_empty() {
+        let cwd = settings.cwd.clone();
+        specs.push((
+            None,
+            WorkspaceSpec {
+                cwd,
+                ..WorkspaceSpec::default()
+            },
+        ));
+    }
+    let (mut found, mut all_found) = (None, true);
+    let mut branches = BTreeSet::new();
+    for (goal, spec) in specs {
+        dirs.insert(spec.cwd.clone());
+        if !works {
+            continue;
+        }
+        let only = |own: bool| match goal {
+            Some(goal) if own => Scope::goal(goal),
+            _ => Scope::Every,
+        };
+        let elsewhere = spec.cwd != settings.cwd;
+        let Foresight {
+            start,
+            own,
+            target,
+            cannot_commit,
+            merges,
+        } = workspace.foresee(&spec);
+        match start {
+            Look::Fine(text) => found = Some(text),
+            trouble => {
+                all_found = false;
+                let scope = only(own || elsewhere || spec.base.is_some());
+                report.look(scope, trouble);
+            }
+        }
+        if let Some(obstacle) = cannot_commit {
+            let scope = match settings.require_commit {
+                true => only(elsewhere),
+                false if merges => only(true),
+                false => Scope::Later,
+            };
+            report.add(scope, obstacle);
+        }
+        match target {
+            Some(Ok(branch)) => {
+                branches.insert(branch);
+            }
+            Some(Err(why)) => {
+                let scope = match requests.wants(goal, "target") {
+                    true => only(true),
+                    false => Scope::Later,
+                };
+                let why = format!(
+                    "{why}, so the work has no branch that it is meant for. Requests with {{{{target}}}} need one, such as those of the pipelines that open pull requests"
+                );
+                let repair =
+                    "check out a branch, or set PEFLEET_BASE or the base of the goal to one. If the goal has been launched before, set its target in queue.json".into();
+                report.add(scope, Obstacle { why, repair });
+            }
+            None => {}
+        }
+        // A goal gets its branch and its starting commit with its worktree.
+        let gaps = goal.filter(|_| !settings.kernel.worktree);
+        let gaps = gaps.map_or(Vec::new(), |goal| requests.gaps(goal));
+        if !gaps.is_empty() {
+            let gaps: Vec<String> = gaps.iter().map(|name| format!("{{{{{name}}}}}")).collect();
+            let gaps = gaps.join(" and ");
+            let why =
+                format!("the requests use {gaps}, which the goal does not have without a worktree");
+            let repair = "set PEFLEET_WORKTREE=1, or use steps that do not need this".into();
+            report.add(only(true), Obstacle { why, repair });
+        }
+    }
+    report.fine.extend(found.filter(|_| all_found));
+    if !branches.is_empty() {
+        let target = format!("target branch ({})", joined(&branches));
+        report.fine.push(target);
+    }
+    if dirs.is_empty() {
+        dirs.insert(settings.cwd.clone());
+    }
+    dirs
+}
+
+/// What is known about the use of a program
+#[derive(Default)]
+struct Use {
+    extensions: BTreeSet<String>,
+    goals: BTreeSet<String>,
+    /// Pipelines of the user, with which a goal may be added
+    pipelines: BTreeSet<String>,
+}
+
+/// The programs that the checks and watchers of the goals need. Nobody reads about one that nothing here uses.
+fn look_at_tools(engine: &Engine, probe: &Probe, goals: &[Goal], report: &mut Report) {
+    let settings = &engine.settings;
+    let mut uses: BTreeMap<String, Use> = BTreeMap::new();
+    let mut note = |step: &serde_json::Value, who: &dyn Fn(&mut Use)| {
+        for (kind, name) in files::references(step) {
+            let file = files::find(settings, kind, &name).filter(|_| kind == "extensions");
+            for tool in file.map_or(Vec::new(), |file| files::needs(&file)) {
+                let found = uses.entry(tool).or_default();
+                found.extensions.insert(name.clone());
+                who(found);
+            }
+        }
+    };
+    for goal in goals {
+        let who = |found: &mut Use| found.goals.extend([goal.id().into()]);
+        if matches!(goal.status(), Status::Done { .. }) {
+            // It may still be watched.
+            if let Some(gate) = goal.watch_gate().filter(|_| !goal.watchers().is_empty()) {
+                let step = serde_json::json!({"watch": gate.get("watch"), "watch_checks": gate.get("watch_checks")});
+                note(&step, &who);
+            }
+            continue;
+        }
+        for step in items(goal.get("steps")) {
+            note(step, &who);
+        }
+    }
+    for (name, steps) in files::own_pipelines(settings) {
+        for step in items(&steps) {
+            note(step, &|found| found.pipelines.extend([name.clone()]));
+        }
+    }
+    for (name, found) in uses {
+        let look = match settings.tool(&name).look(probe) {
+            Look::Obstacle(Obstacle { why, repair }) => {
+                let mut users = joined(&found.extensions);
+                if found.goals.is_empty() {
+                    users += &format!(" in your pipelines: {}", joined(&found.pipelines));
+                }
+                let why = format!("{why} (needed by {users})");
+                Look::Obstacle(Obstacle { why, repair })
+            }
+            // Nothing here needs it yet.
+            Look::Fine(_) if found.goals.is_empty() => continue,
+            look => look,
+        };
+        let scope = if found.goals.is_empty() {
+            Scope::Later
+        } else {
+            Scope::Some(found.goals)
+        };
+        report.look(scope, look);
+    }
+}
+
+fn joined(names: &BTreeSet<String>) -> String {
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    names.join(", ")
+}

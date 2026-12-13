@@ -36,6 +36,11 @@ pub enum Event {
         seen: Stamp,
         reason: String,
     },
+    /// The launch ended before the prompt was sent, for a reason that says nothing about the goal. It can begin again.
+    LaunchPutOff {
+        goal: String,
+        seen: Stamp,
+    },
     /// The prompt has arrived, after `sends` attempts.
     Delivered {
         goal: String,

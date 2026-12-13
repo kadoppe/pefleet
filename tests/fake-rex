@@ -7,6 +7,8 @@
 #
 #   blocks/<block>   the agent's name. Gone once the session is killed
 #   typed/<block>    text written but not submitted yet
+#   down             if this file exists, ls finds no server. Without --autostart=false, ls fails here in any case
+#   no-tab-rename    if this file exists, window rename fails
 set -u
 STUB="${STUB:?STUB is not set}"
 HERDR="$(dirname "$0")/fake-herdr"
@@ -30,6 +32,11 @@ done
 name=""; [ -z "$block" ] || name=$(cat "$STUB/blocks/$block" 2>/dev/null) || fail "no such block: $block"
 
 case "${words[*]:0:1}" in
+  version) echo "Rex 1.0.1" ;;
+  ls)
+    [ "$1" = --autostart=false ] || fail "this would start a server"
+    [ ! -f "$STUB/down" ] || { echo "rex: no server is running" >&2; exit 4; }
+    echo '{"sessions":[]}' ;;
   new)
     n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
     name="pf-${words[1]#pefleet:}"
@@ -52,6 +59,11 @@ case "${words[*]:0:1}" in
         else echo '{"records":[]}'; fi ;;
       *) fail "unsupported method: ${words[2]}" ;;
     esac ;;
+  window)
+    # Without this variable, the real one renames a window that somebody else may be looking at.
+    [ "${words[1]}" = "rename" ] && [ -n "${REX_BLOCK:-}" ] || fail "not from a block: $*"
+    [ ! -f "$STUB/no-tab-rename" ] || fail "no such window"
+    echo "renamed the window of $REX_BLOCK" >> "$STUB/rex-calls.log" ;;
   send) cat >> "$STUB/typed/$block" ;;
   send-key)
     [ "${words[1]}" = "enter" ] || fail "unsupported key: ${words[1]}"

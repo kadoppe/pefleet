@@ -8,13 +8,13 @@ side, the person loses track of which ones have finished, which ones are stuck, 
 next. The decisions below hand that tracking over to code.
 
 The setup in mind is several interactive coding agents (here, Claude Code), each running in a
-terminal that programs can control (here, [Herdr](https://herdr.dev) or
-[Rex](https://www.superlogical.com/rex)). The text says "the terminal" where a point holds for both,
-and names one of them where it does not.
+terminal that programs can control (here, [Herdr](https://herdr.dev),
+[Rex](https://www.superlogical.com/rex) or [tmux](https://github.com/tmux/tmux)). The text says "the
+terminal" where a point holds for all of them, and names one where it does not.
 
 Unless the text says otherwise, observations from running the minimal implementation were made on
-Herdr with Claude Code. They explain why a decision was made, and do not claim that Rex behaves the
-same way. The last section lists what is not implemented.
+Herdr with Claude Code. They explain why a decision was made, and do not claim that the others behave
+the same way. The last section lists what is not implemented.
 
 ## Overview and terms
 
@@ -49,7 +49,8 @@ pending ----> launching ----> running ----> done
 `park` means that the goal does not move on by itself and waits for a person. See "Timeouts and
 park". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
 list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
-the goal goes straight from `running` back to `launching`.
+the goal goes straight from `running` back to `launching`. A launch that is put off before its prompt is
+sent goes back to `waiting`.
 
 ## Why dependencies and resources are declared separately
 
@@ -72,13 +73,14 @@ Using `after` for exclusion makes a person invent an order that does not exist. 
 `archive-flag` were placed after `tags-schema` in this example. Whenever `tags-schema` stopped to
 wait for a person, the unrelated `archive-flag` would be stuck until it was done, even if the
 resource was free in the meantime. With `resources`, whichever goal can run takes the resource once
-it is free.
+it is free. If several can, there is an order (see "Who goes first").
 
 The reverse does not work either. Exclusion only promises that two goals do not run at the same
 time. It says nothing about which one goes first.
 
 Which goals can start should be a function of the queue and nothing else. A goal can start when its
-state is `pending`, every entry in `after` is met, and no other goal holds a resource it declares.
+state is `pending`, every entry in `after` is met, no other goal holds a resource it declares, and no
+goal that is ahead of it needs one.
 The minimal implementation puts this in one function, `claimable`. Because it is a function, the
 same calculation can also show why a goal has not started (the WAITING-ON column of `list`).
 
@@ -266,6 +268,11 @@ times a person has to look.
 A check that cannot tell yet is asked again alone. Those before it have already answered for the same
 commit.
 
+A check can need programs that are not there. It names them in a comment, and the command that looks
+for obstacles before the first goal reads it. Nobody else knows: a table in the orchestrator would be
+wrong as soon as somebody copies and changes a check, and a check that is asked could do its work
+instead of answering.
+
 ## A separate working directory for each goal
 
 Parallel workers in one checkout read each other's half-edited files and overwrite the same ones.
@@ -309,6 +316,20 @@ repository, in the main checkout, and every command finds it from everywhere.
 - **The repository cannot say where its queue is.** The settings next to the queue are a script. A tracked
   file that names the place would let a clone or a pull choose which script runs. The configuration
   of git is local, so it can name one. Files that it includes do not count, because they can be tracked.
+- **The repository cannot bring the queue with it.** The directory contains programs: the settings and the
+  checks. If git tracks anything in it, everybody who can change the repository could choose what runs, so
+  the orchestrator stops before it uses any of it. It compares what the file system finds, not names, because
+  two spellings that git tells apart can be the same directory. If git cannot answer, it stops too. A person
+  can still name such a directory in the environment, because then somebody has decided it.
+- **The answer does not last.** A pull can add files while the daemon runs, also where git ignores the
+  directory. So the daemon asks again before it uses a file, and once more when a check or a watcher has
+  ended, because that can take long. Once per round would not be enough for that reason. git writes the files
+  before it lists them, and a lock file shows that it is at work, so the daemon waits for that. A copy of the
+  person's files from the start would not help with the queue itself, which can be replaced too, and an edit
+  of one's own rules would no longer count at once.
+- **After a no, the daemon ends.** It treats that like a signal, so no goal fails, and a launch is put off.
+  It does not wait for a better answer. When git has forgotten the files, they may still be there, and only
+  a person can tell whose they are. Starting the daemon again is that decision.
 - **Where git cannot name the main checkout, it does not guess.** This is so for a bare repository. The
   place has to be set once.
 
@@ -562,6 +583,12 @@ does not know, the orchestrator waits for a change as above, but never sends aga
 waits for a person is better than the same work done twice. If the terminal refused because the
 agent sits at a dialog, the goal is parked at once.
 
+A terminal may also be able to confirm the arrival by itself. The driver for tmux can: a hook in the
+agent reports each request with its text, so no change of status has to be interpreted. If the report
+does not come in time, the goal is parked without another look at the status. A dialog that opened
+between the paste and Enter would look like a change. The report also shows whether a draft in the
+input line was sent along with the request, which nobody can see beforehand.
+
 If the agent is already blocked by an approval or a question, nothing is sent. Text typed into a
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
 right after starting is not started again. On Herdr, in a directory that was not trusted yet, the
@@ -569,7 +596,7 @@ agent stopped at the question whether to trust the folder, and the goal was park
 
 ## Keeping the terminal replaceable
 
-Workers can run in Herdr or in Rex. This is cheap to support because the orchestrator needs very
+Workers can run in Herdr, in Rex or in tmux. This is cheap to support because the orchestrator needs very
 little from a terminal:
 
 - open a place for a worker in a directory without stealing the focus
@@ -592,9 +619,19 @@ wrong terminal. It also means that goals on different backends can run side by s
 
 A live agent that reports nothing counts as blocked. It may be showing a screen that the terminal
 does not recognize. Typing into an unknown screen is worse than stopping, so the goal is parked and
-a person looks. This case comes up under Rex. If no agent is alive either, the worker is gone.
+a person looks. This case comes up under Rex and in tmux. If no agent is alive either, the worker is gone.
 
-The differences between the two stay inside the backend functions.
+The state does not have to come from the terminal. tmux knows which process runs in a pane, and
+nothing about what it does. Reading the screen would be a guess that breaks with the next version of
+the agent, and a wrong guess types into a dialog. So the agent is asked, in two ways. Its hooks say
+exactly when a request arrived, when a turn ended and what the last message was, but not when a
+person has answered a dialog, and nothing after a crash. Its list of sessions knows about dialogs,
+but calls an agent busy while a command runs in the background after the turn. The state needs both.
+If one is missing, nobody knows the state, and the worker counts as blocked. An agent that is too old
+to have all the hooks is refused before it starts, because nothing would show later that one is
+missing.
+
+The differences between the terminals stay inside the backend functions.
 
 - **Sending.** Herdr has one command that submits a prompt. Under Rex, the text and Enter are sent
   separately, with a moment in between. The agent needs time to take in a long paste, and an Enter
@@ -605,9 +642,15 @@ The differences between the two stay inside the backend functions.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
+  In tmux neither would do. A new server gives out the same pane IDs again, and a person can rename a
+  session. So the pane gets a mark of pefleet's own when it is opened, and only the mark counts.
+- **Sharing.** Two queues on one machine can have goals with the same ID. Each queue has a tmux server
+  of its own, with a name derived from its directory. One server with longer session names would also
+  keep them apart, but the configuration of the first queue would count for all, and ending the server
+  of one would end the workers of the others.
 
-The same test suite runs against stubs of both terminals. A test describes what the worker does, not
-how the terminal reports it, so the rules in this document are checked on both. Only where the
+The same test suite runs against stubs of all three terminals. A test describes what the worker does, not
+how the terminal reports it, so the rules in this document are checked on each. Only where the
 backends differ on purpose, as with retries at startup, do the expectations differ.
 
 ## Detecting stalls
@@ -878,9 +921,9 @@ Resources can be declared on a goal and on a step. Those on the goal are held fo
 goal runs, those on a step only during that step. If only the implementation changes the schema,
 other goals can use that resource during the design.
 
-If another goal holds a resource that the next step needs, the goal waits. While waiting, it
-releases everything it held. It resumes when all the resources of the goal and the next step are
-free, and takes them all at once.
+If another goal holds a resource that the next step needs, or needs it and goes first, the goal
+waits. While waiting, it releases everything it held. It resumes when it is its turn and all the
+resources of the goal and the next step are free, and takes them all at once.
 
 It releases everything to avoid a deadlock. If goal A holds X and waits for Y while goal B holds Y
 and waits for X, neither ever moves. When goals wait with empty hands and take everything at once,
@@ -888,8 +931,37 @@ this cannot happen. The price is that even resources declared on the goal are no
 waits. Between two work steps, that only happens when there is an actual conflict over the next one.
 Otherwise the goal keeps what it has and goes on.
 
-Waiting goals resume before pending ones start. Finishing work that is already under way shortens
-the time that a working tree and a worker are kept around.
+### Who goes first
+
+When something becomes free, several goals can be waiting for it. If whoever looks first gets it, a goal
+that needs little passes one that needs more again and again. A running goal has an advantage too: it
+completes a step and takes what the next one needs in the same write, before anybody who waits gets a
+look. Approved goals, which only had to be landed, lost as much time to this as to a lack of slots.
+
+So all goals that could go on stand in one line: first those that only have to land, then those under way,
+then new ones, and within each group in the order of the queue. Nobody takes a resource that somebody
+further ahead needs, whether a goal starts, moves on or is approved. Landings come first because they are
+short and a person has already looked. Goals under way come before new ones because finishing them
+shortens the time that a working tree and a worker are kept around.
+
+Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
+reservation counts. Otherwise the goal ahead would wait for the holder, and the holder for the goal ahead.
+
+The price is that a resource can be idle while the goal ahead waits for a second one. The goal ahead does not
+reserve the first one, because holding one resource while waiting for another leads to deadlocks. Keeping clear
+holds nothing. It is also worth it only if the wait ends by itself. If a goal waits for something that another
+goal holds at a gate or parked, only a person can end that, so it is not in line and nobody keeps clear for it.
+The moment the person does, it is in line again, and the goal that goes on takes nothing new in front of it.
+
+Nobody can take what the first in line needs, and those who hold it get on by themselves, so the first in
+line always gets its turn. One gap remains: goals under way can pass a new goal for as long as somebody
+keeps adding goals that start without the resource that it needs.
+
+The limit on goals at a time protects tokens, the machine and the attention of a person. A landing costs little
+of that, so it does not wait for a slot. The pipeline marks such a step, because the orchestrator
+cannot tell a short last step from a long one. Two conditions keep the mark harmless. It has to be the last
+step, or the surplus would stay. And it has to have resources of its own, or all approved goals could
+land at once. The step still counts once it runs, so no other goal starts until the surplus is gone.
 
 ### What happened between steps
 
@@ -942,7 +1014,7 @@ the goal is queued, and is expressed by not queueing it.
 Resources are handled differently at a gate than in park. A gate is expected to take as long as
 people take, and the worker has finished its work and is waiting. By default, a gate therefore
 releases the goal's resources, and other goals go ahead. After the approval, the goal is treated
-like any goal that waits for resources, and the next step begins once they are free.
+like any goal that waits for resources, and the next step begins once they are free and it is its turn.
 
 At some stops, a rejection is expected to resume the work on the same resources, for example while
 waiting for a review. There the goal should keep them. With `hold` on a gate, it keeps its own
@@ -964,7 +1036,8 @@ released the resources, another goal may have them by then. If it kept them, the
 them in this short time, or `hold` would be worth little. It therefore reserves what its next step
 needs until it resumes. The same goes for a parked goal that kept its resources.
 
-The reservation is all or nothing. If another goal holds part of what the next step needs, the goal
+The reservation is all or nothing. If another goal holds part of what the next step needs, or is ahead in
+line and needs a part that this goal does not hold yet, the goal
 releases everything and waits with empty hands, like any other. Holding one resource while waiting
 for another is what leads to deadlocks.
 
@@ -1041,8 +1114,9 @@ once more before it declares completion, and a check of its own looks after that
 others because a check sends the worker back only once, and a moving trunk is not a mistake of the
 worker. Each has a limit, and after that a person is asked.
 
-One goal lands at a time. The step holds a resource for that, and the one for running all tests too,
-because it may have to. Both are taken at once, so there is no deadlock. A goal that is parked while
+An approved goal does not wait for a slot, and comes before all others (see "Who goes first"). One goal
+lands at a time. The step holds a resource for that, and the one for running all tests too, because it
+may have to. Both are taken at once, so there is no deadlock. A goal that is parked while
 landing keeps them. That holds up the others, but it also means that the result is still up to date when
 the person has made room for it.
 
@@ -1135,6 +1209,24 @@ interval. The wait is logged once, when it begins, and not in every round.
 Sometimes the old behavior is what you want: a script that waits for the daemon to end, or a machine
 where no daemon should stay around. A setting brings it back, so that the daemon ends when no goal
 can move on automatically.
+
+### A daemon that nobody watches
+
+The daemon has little to show, so it should not need a window that somebody could close. It runs in a
+session of its own, and no hangup of a terminal reaches it. But then nobody sees it end either. Three
+things follow.
+
+**Others have to be able to tell whether it runs.** A file with its process ID is no proof. A daemon
+that is killed leaves the file behind, and the system gives the number to another program. Whoever
+then stops "the daemon" ends that one. So the daemon holds a lock of the system for as long as it
+lives. The system releases the lock however the process ends, and says which process holds it. The file
+with the ID stays for older versions, and for file systems without locks.
+
+**Everything it says has to go to the log,** also a crash, and what it says before it is ready. The
+command that starts it waits until it is ready, and passes on the reason if it fails.
+
+**The place where people look at the goals has to say that nothing moves them.** The list does so if a
+daemon would have something to do. It says this apart from the table, because programs read that.
 
 ### Looking after goals while they wait
 
