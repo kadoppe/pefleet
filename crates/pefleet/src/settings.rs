@@ -27,7 +27,7 @@ use crate::drivers::reports::Reports;
 use crate::drivers::rex::Rex;
 use crate::drivers::tmux::{self, Tmux};
 use crate::drivers::worktree::{PlainDirectory, Worktrees};
-use crate::drivers::{Terminal, Tool, Workspace};
+use crate::drivers::{Limits, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
@@ -35,7 +35,7 @@ use crate::project::{self, Allowed, InUse, Standing};
 const BACKENDS: [&str; 3] = ["herdr", "rex", "tmux"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 42] = [
+const DEFAULTS: [(&str, &str); 43] = [
     ("PEFLEET_BACKEND", "herdr"),
     ("PEFLEET_HERDR", "herdr"),
     ("PEFLEET_REX", "rex"),
@@ -77,6 +77,7 @@ const DEFAULTS: [(&str, &str); 42] = [
     ("PEFLEET_EXTENSION_TIMEOUT_SECS", "60"),
     ("PEFLEET_WATCH_SECS", "300"),
     ("PEFLEET_MAX_ERRANDS", "2"),
+    ("PEFLEET_APPROVE_IF", "1"),
     (PROJECT, "1"),
 ];
 
@@ -588,6 +589,7 @@ impl Settings {
                 watch_secs: read.number("PEFLEET_WATCH_SECS")?,
                 max_errands: read.count("PEFLEET_MAX_ERRANDS")?,
                 verify_secs: read.number("PEFLEET_VERIFY_SECS")?,
+                approve_if: read.on("PEFLEET_APPROVE_IF"),
             },
             base: read.text(project::BASE),
             require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),
@@ -793,7 +795,7 @@ impl Settings {
             "herdr" => Some(Box::new(Herdr {
                 program: self.program("PEFLEET_HERDR"),
                 read_lines: self.read_lines,
-                scratch: self.home.clone(),
+                limits: self.limits(),
                 handover_limit: Duration::from_secs(10),
                 stop: self.stop,
                 inside: self.inside_herdr,
@@ -801,6 +803,7 @@ impl Settings {
             "rex" => Some(Box::new(Rex {
                 program: self.program("PEFLEET_REX"),
                 ps: self.ps(),
+                limits: self.limits(),
                 read_lines: self.read_lines as usize,
                 ready_secs: self.rex_ready_secs,
                 enter_delay: self.rex_enter_delay,
@@ -837,6 +840,7 @@ impl Settings {
                 pause: Duration::from_millis(500),
             },
             ps: self.ps(),
+            limits: self.limits(),
             read_lines: self.read_lines as usize,
             ready_secs: self.tmux_ready_secs,
             enter_delay: self.tmux_enter_delay,
@@ -846,6 +850,11 @@ impl Settings {
             osascript: Program::new("osascript"),
             notify_send: Program::new("notify-send"),
         }
+    }
+
+    /// How long a terminal may take, and the user's own command for notifications
+    pub fn limits(&self) -> Limits {
+        Limits::new(self.home.clone())
     }
 
     pub fn harness(&self) -> ClaudeCode {

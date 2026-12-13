@@ -44,7 +44,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=369-633553235
+GENERAL_TESTS=382-3259443123
 
 # --- The environment of each test ---------------------------------------------
 # Each test runs in a subshell with a temporary directory of its own as the working directory.
@@ -2874,6 +2874,23 @@ test_blocked_agent_is_parked_even_if_command_is_running() {
   has "$(field a .park_reason)" "an approval or an answer"
 }
 
+test_worker_that_waits_for_the_model_is_not_nudged() {
+  export PEFLEET_STALL_SECS=600
+  quiet p add a "A"; behave a working
+  quiet p tick; age_start a
+  transcript_tool a 700 resolved
+  local file; file="$(transcript_dir a)/session-a.jsonl"
+  jq -cn '{type: "api-request", timestamp: (now - 700 | floor | todate)}' >> "$file"
+  quiet p tick; quiet p tick
+  eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')" "no nudge while waiting for the model"
+  has "$(p list | grep '^a ')" "waiting for the model"
+  eq 1 "$(grep -c 'the worker is waiting for the model' "$PEFLEET_HOME/pefleet.log")" "logged only once"
+  jq -cn '{type: "assistant", timestamp: (now - 690 | floor | todate), message: {role: "assistant", content: [{type: "text", text: "ok"}]}}' >> "$file"
+  quiet p tick
+  eq 2 "$(calls '^agent prompt pf-a')" "a stall once the model has answered"
+  eq "null" "$(field a .command_wait)"
+}
+
 # Write a made-up transcript of a worker that started a command in the background and ended its turn.
 # Usage: transcript_background <id> <seconds> [notified|stopped]   With the third argument, the command has ended
 transcript_background() {
@@ -3783,6 +3800,15 @@ test_run_stays_for_a_watched_done_goal_while_its_worker_lives() {
   ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
 }
 
+# Moving the file away ends the silence: the worker is gone then, and only then the daemon ends
+herdr_test_run_stays_for_a_watched_done_goal_whose_terminal_does_not_answer() {
+  export PEFLEET_BACKEND=herdr
+  at_watched_gate a; quiet p approve a; export PEFLEET_WAIT_HUMAN=1
+  touch "$STUB/down"; rm "$STUB/agents/pf-a"; start_run; sleep 2.5; ok kill -0 "$RUN_PID"
+  has "$(p list)" "not watched, because its terminal does not answer"
+  mv "$STUB/down" "$T/down"; ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
+}
+
 terminal_test_goal_is_not_watched_without_a_free_worker() {
   at_watched_gate a; local n st; n=$(looks a)
   for st in working blocked; do echo "$st 50" > "$STUB/agents/pf-a"; quiet p tick; eq "$n" "$(looks a)" "$st"; done
@@ -3954,7 +3980,7 @@ tip() { git -C "$T/repo" rev-parse "$1"; }
 tested() { tip pefleet/a > "$S/tested"; }
 trunk() { OUT=$(cd "$WT/a" && PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_WORKTREE="$WT/a" PEFLEET_GOAL_BRANCH=pefleet/a \
     PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TARGET="$TARGET" PEFLEET_GOAL_STATUS="$GOAL_STATUS" PEFLEET_STEP_COMMIT="$APPROVED" \
-    "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
+    PEFLEET_STEP_APPROVED_BY="${APPROVED_BY-person}" "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
 landed() { eq "$(tip pefleet/a)" "$(tip main)" "main is not at the work ($OUT)"; }
 # The check has to stop without changing the branch, the index or a file. $1: the exit code, $2: what it says
 stays() {
@@ -4051,6 +4077,67 @@ test_land_takes_resolved_conflicts_and_names_them() {
   work_to_land; conflict; trunk; answers 0 "Conflicts were resolved in both.txt"; landed
 }
 
+# The worker resolves a conflict in both.txt ("1 2 3", then "goal" from the goal and "trunk" from main) as $1 says
+resolved_as() {
+  work_to_land; in_a 'echo goal >> both.txt; git commit -qam "change both"'; APPROVED=$(tip pefleet/a); echo trunk >> both.txt; git commit -qam trunk
+  in_a "git merge -q --no-edit main >/dev/null; $1; git add both.txt; git commit -qm resolved"; tested; APPROVED_BY=conditions
+}
+test_land_without_a_person_takes_a_conflict_with_the_lines_of_both_sides() {
+  resolved_as 'printf "1\n2\n3\ngoal\ntrunk\n" > both.txt'; trunk; answers 0 "Conflicts were resolved in both.txt"; landed
+}
+test_land_without_a_person_asks_about_new_lines() {
+  resolved_as 'printf "1\n2\n3\ntrunk and goal\n" > both.txt'
+  stays 20 "what both sides did: both.txt. See $S/landing.diff"; has "$(cat "$S/landing.diff")" "+trunk and goal"
+  # Whoever has looked at the gate trusts the worker with that
+  for APPROVED_BY in person verdict ""; do GOAL_STATUS=running; git branch -qf before main; trunk; answers 0; landed; git reset -q --hard before; done
+  APPROVED_BY=conditions; GOAL_STATUS=park; trunk; answers 0; landed
+}
+test_land_without_a_person_asks_about_what_the_trunk_would_lose() {
+  resolved_as 'printf "1\n2\n3\ngoal\n" > both.txt'; stays 20 "both sides did: both.txt."
+}
+test_land_without_a_person_asks_about_a_line_that_comes_twice() {
+  resolved_as 'printf "1\n2\n3\ngoal\ntrunk\ngoal\n" > both.txt'; stays 20 "both sides did: both.txt."
+}
+test_land_without_a_person_asks_about_marks_that_were_left() {
+  resolved_as :; has "$(git show pefleet/a:both.txt)" "<<<<<<<"; stays 20 "both sides did: both.txt."
+}
+test_land_without_a_person_asks_about_a_mode_and_a_link() {
+  resolved_as 'printf "1\n2\n3\ngoal\ntrunk\n" > both.txt; chmod +x both.txt'; stays 20 "both sides did: both.txt."
+  in_a 'ln -sf new.txt both.txt; git add both.txt; git commit -qm link'; tested; stays 20 "both sides did: both.txt."
+}
+test_land_without_a_person_asks_about_a_binary_file_and_a_strange_name() {
+  work_to_land; APPROVED_BY=conditions; printf 'a\0b\n' > "bin"; printf 'x\n' > $'t\tb'; git add .; git commit -qm one; in_a 'git merge -q --no-edit main'
+  in_a "echo goal >> bin; echo goal >> \$'t\\tb'; git commit -qam goal"; APPROVED=$(tip pefleet/a); echo trunk >> bin; echo trunk >> $'t\tb'; git commit -qam trunk
+  in_a "git merge -q --no-edit main >/dev/null; printf 'a\\0b\\ngoal\\ntrunk\\n' > bin; printf 'x\\ngoal\\ntrunk\\n' > \$'t\\tb'; git add .; git commit -qm resolved"; tested
+  stays 20 'both sides did: bin, "t\tb".'
+}
+test_land_without_a_person_reads_lines_that_look_like_a_diff() {
+  work_to_land; APPROVED_BY=conditions; in_a 'printf "%s\n" "++ goal" "@@ goal" "-- goal" >> both.txt; git commit -qam goal'; APPROVED=$(tip pefleet/a)
+  printf '%s\n' "++ trunk" next >> both.txt; git commit -qam trunk
+  in_a 'git merge -q --no-edit main >/dev/null; grep -vE "^(<<<<<<<|=======|>>>>>>>)" both.txt > "$T/both"; cat "$T/both" > both.txt; git add both.txt; git commit -qm resolved'; tested
+  trunk; answers 0; landed; git reset -q --hard pefleet/a^2
+  in_a 'echo "++ new" >> both.txt; git commit -qam more'; tested; stays 20 "both sides did: both.txt."
+}
+test_land_without_a_person_asks_if_a_part_of_the_approved_change_is_gone() {
+  work_to_land; APPROVED_BY=conditions; printf 'x\n1\n2\n3\n4\n5\nlogin\n' > c.txt; git add c.txt; git commit -qm c; in_a 'git merge -q --no-edit main'
+  in_a 'printf "x\ngoal\n1\n2\n3\n4\n5\nlogin 2\n" > c.txt; git commit -qam goal'; APPROVED=$(tip pefleet/a); printf 'x\ntrunk\n1\n2\n3\n4\n5\nlogin\n' > c.txt; git commit -qam trunk
+  in_a 'git merge -q --no-edit main >/dev/null; printf "x\ngoal\ntrunk\n1\n2\n3\n4\n5\n" > c.txt; git add .; git commit -qm resolved'; tested; stays 20 "both sides did: c.txt."
+  in_a 'printf "x\ngoal\ntrunk\n1\n2\n3\n4\n5\nlogin 2\n" > c.txt; git commit -qam right'; tested; trunk; answers 0; landed
+}
+# With a rename, the change of the trunk is under another name than the conflict
+test_land_without_a_person_asks_about_conflicts_with_a_rename() {
+  work_to_land; APPROVED_BY=conditions; mkdir d; printf '%s\n' 1 2 3 4 5 6 7 8 9 > a.txt; cp a.txt d/one.txt; cp a.txt d/two.txt; cp a.txt gone.txt; git add .; git commit -qm files; in_a 'git merge -q --no-edit main'
+  in_a 'git mv a.txt b.txt; git mv d e; git mv gone.txt kept.txt; echo goal >> b.txt; echo goal >> kept.txt; git commit -qam goal'; APPROVED=$(tip pefleet/a)
+  echo trunk >> a.txt; echo fresh > d/new.txt; git rm -q gone.txt; git add .; git commit -qm trunk
+  in_a 'git merge -q --no-edit main >/dev/null; git checkout -q '"$APPROVED"' -- b.txt kept.txt; git rm -qf --ignore-unmatch e/new.txt gone.txt a.txt; git add .; git commit -qm resolved'; tested
+  stays 20 "both sides did: "; has "$OUT" b.txt; has "$OUT" e/new.txt; has "$OUT" kept.txt
+}
+# What the repository says about its own history is up to the worker
+test_land_without_a_person_is_not_fooled_by_replaced_commits() {
+  resolved_as 'printf "1\n2\n3\nevil\ntrunk\n" > both.txt'
+  in_a 'git replace "$(git rev-parse HEAD^1)" "$(git commit-tree -p HEAD^1^ -m x HEAD^{tree})"'; stays 20 "both sides did: both.txt."
+}
+
 test_land_wants_another_look_at_other_changes() {
   work_to_land; conflict; in_a 'echo fix > "ä b.txt"; git add .; git commit -qm fix'; tested
   # A goal that was parked for another reason: the person has not seen it yet
@@ -4108,6 +4195,17 @@ test_landing_goes_beyond_the_limit() {
   quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; eq running "$(status busy)"; eq pending "$(status more)" "only a landing goes beyond the limit"
   finish busy; quiet p tick; eq "done" "$(status busy)"; eq pending "$(status more)" "the landing has the only slot now"
   finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status more)"
+}
+
+test_one_urgent_goal_goes_beyond_the_limit() {
+  export PEFLEET_MAX_PARALLEL=1
+  quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working
+  quiet p add u "U" --after busy; quiet p add v "V"; behave v working; quiet p add w "W"; behave w working
+  has "$(p urgent u 2>/dev/null)" "u is urgent. It starts as soon as these are done: after:busy (not urgent)"
+  has "$(p urgent v 2>/dev/null)" "The next round starts it"; has "$(p urgent w 2>/dev/null)" "It waits for: slot"
+  has "$(p list | grep '^w ')" "slot"; has "$(p list | grep '^w ')" "urgent"
+  quiet p tick; eq running "$(status v)"; eq running "$(status busy)"; eq "pending pending pending" "$(status more) $(status u) $(status w)" "only one goes beyond the limit, and after stays in force"
+  finish v; quiet p tick; eq "done" "$(status v)"; eq null "$(field v .urgent_at)"; eq running "$(status w)"; eq pending "$(status more)" "the other urgent one comes first"
 }
 
 test_goal_under_way_lets_a_landing_pass() {

@@ -26,7 +26,9 @@ use std::path::Path;
 /// A row may have a module that does not exist yet.
 const LAYERS: &[&[&str]] = &[
     // Base: needs nothing else of pefleet
-    &["flock", "shown", "stop", "store", "values"],
+    &[
+        "flock", "history", "scratch", "shown", "stop", "store", "values",
+    ],
     // Drivers: carry out what they are told. What they need to know comes from the caller
     &["drivers"],
     // Setting: where the state is and what the person has set. Picks the drivers
@@ -36,10 +38,12 @@ const LAYERS: &[&[&str]] = &[
     // Orchestrator: carries out the decisions of the kernel
     &[
         "chain",
+        "conditions",
         "daemon",
         "engine",
         "launch",
         "own",
+        "preview",
         "queue_check",
         "rounds",
         "setup",
@@ -47,8 +51,8 @@ const LAYERS: &[&[&str]] = &[
         "verdicts",
     ],
     // Commands: what a person types and reads. First what other commands may use
-    &["list", "options", "times", "wait"],
-    &["adopt", "allow", "doctor", "orchestrate"],
+    &["list", "opened", "options", "times", "wait"],
+    &["adopt", "allow", "author", "doctor", "orchestrate"],
     &["commands"],
 ];
 
@@ -86,6 +90,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "adopt",
         "commands",
         "both read the same options, which have no module of their own yet",
+    ),
+    (
+        "author",
+        "commands",
+        "it shares the options, the type of the answer and two helpers, which have no module of their own yet",
     ),
     (
         "doctor",

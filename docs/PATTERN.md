@@ -273,6 +273,14 @@ for obstacles before the first goal reads it. Nobody else knows: a table in the 
 wrong as soon as somebody copies and changes a check, and a check that is asked could do its work
 instead of answering.
 
+Somebody who writes a check wants to see it run before a goal depends on it. The command for that runs
+the program as it is, in the working tree as it is. A copy of the repository would lack installed
+packages, and people would trust a sandbox that is none. Only the author knows whether a program
+changes something, so the check says it in a comment, and is then not run without a further word. What
+the orchestrator would do with the answer is asked of the same rules that a round uses, about a goal
+that exists only in memory. The state of a real goal is copied for this. Such a run never says that the
+goal is parked, because the check that lands work takes that for a person who has looked.
+
 ## A separate working directory for each goal
 
 Parallel workers in one checkout read each other's half-edited files and overwrite the same ones.
@@ -577,7 +585,7 @@ instruction twice, and the agent does the work twice. If two attempts cannot be 
 is probably not one that more attempts would solve, and the goal is parked.
 
 The drivers for Herdr and Rex only use whether the command succeeded. If it failed, that counts as
-"not typed", and the prompt is sent again at once. A terminal may know more, and then its answer
+"not typed", and the prompt is sent again at once. If it was cut off at its time limit, nobody knows. A terminal may know more, and then its answer
 decides. If nothing was typed, the prompt is sent again at once. If it was typed, or if the terminal
 does not know, the orchestrator waits for a change as above, but never sends again: a goal that
 waits for a person is better than the same work done twice. If the terminal refused because the
@@ -620,6 +628,14 @@ wrong terminal. It also means that goals on different backends can run side by s
 A live agent that reports nothing counts as blocked. It may be showing a screen that the terminal
 does not recognize. Typing into an unknown screen is worse than stopping, so the goal is parked and
 a person looks. This case comes up under Rex and in tmux. If no agent is alive either, the worker is gone.
+
+A terminal that does not answer is a third case, next to a worker that is there and one that is gone. Its
+server may be down, or the call may hang. Every call has a time limit, because one that hangs would hold
+up all goals. If no answer counted as gone, the goal would be parked and resumed with a new agent, while
+the old one still writes in the same worktree. So only a terminal that says that there is no such worker
+makes it gone. Without an answer nothing is concluded: the goal stays as it is and only its timeout
+counts. No agent is started, and a person who resumes the goal is refused. A request whose sending was
+cut off may have arrived, so it is not sent again.
 
 The state does not have to come from the terminal. tmux knows which process runs in a pane, and
 nothing about what it does. Reading the screen would be a guess that breaks with the next version of
@@ -750,7 +766,8 @@ group, and a process list that cannot be read. Calling a person is better than w
 With this distinction, the limit for a worker that runs no command no longer has to allow for slow
 commands. The default went from 15 minutes down to 5. It is not lower because an agent that writes a
 long reply without calling a tool adds no record until the reply is finished. A lower limit notices
-stalls sooner, but nudges more workers that are just writing. The nudge says that a worker that is
+stalls sooner, but nudges more workers that are just writing, unless the transcript shows that they
+wait for the model (see below). The nudge says that a worker that is
 only waiting should keep waiting, so a mistaken one does not interrupt the work. But if no record
 appears for the same time again, the goal is parked.
 
@@ -774,6 +791,31 @@ the worker. The second source does not exist for them, so the record alone decid
 agent runs, a declaration does not count, even if the terminal shows the worker as idle. In 238 such
 agents in real transcripts, every one had an end record. 13 of them were silent for more than two
 minutes while they ran.
+
+### Waiting for the model
+
+While the model thinks for long or consults another model on the server, the transcript is silent too.
+Claude Code writes the answer only when its first tool call or all of it is complete. Workers were
+nudged because of that after 5 minutes, and one goal was parked, although all was well.
+
+But Claude Code records each request to the model at once. If that is the last thing in the
+transcript, the worker is waiting for the model. Bookkeeping, attachments and messages in the queue do
+not count, because they come while the model works. The order of the lines decides and not their
+timestamps, because the answer gets the times at which its parts came. The requests of subagents do
+not count.
+
+This needs no second source like the process of a command, but the terminal has to show the worker as
+busy. An idle one waits for no answer, for example after a person has interrupted it. If the
+connection fails, Claude Code records an error, which ends the waiting, or another request, which
+restarts the silence. If it keeps trying, only the timeout ends that.
+
+The limit is that for commands. In about 50,000 answers in real transcripts, the slowest took 16
+minutes. If the agent hangs without noticing, the limit has to pass twice: once before the nudge, and
+once more before the goal is parked. The timeout may come first.
+
+The format of these records is not promised either. Without them, or if anything else follows the
+request, the normal rule applies. There is one exception: some versions write a prompt after the
+request that it belongs to, but with an earlier time.
 
 ### A dialog is not a stall
 
@@ -938,10 +980,10 @@ that needs little passes one that needs more again and again. A running goal has
 completes a step and takes what the next one needs in the same write, before anybody who waits gets a
 look. Approved goals, which only had to be landed, lost as much time to this as to a lack of slots.
 
-So all goals that could go on stand in one line: first those that only have to land, then those under way,
-then new ones, and within each group in the order of the queue. Nobody takes a resource that somebody
-further ahead needs, whether a goal starts, moves on or is approved. Landings come first because they are
-short and a person has already looked. Goals under way come before new ones because finishing them
+So all goals that could go on stand in one line: first those that a person has marked as urgent, then those that
+only have to land, then those under way, then new ones, and within each group in the order of the queue. Nobody
+takes a resource that somebody further ahead needs, whether a goal starts, moves on or is approved. Landings come
+early because they are short and a person has already looked. Goals under way come before new ones because finishing them
 shortens the time that a working tree and a worker are kept around.
 
 Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
@@ -962,6 +1004,19 @@ of that, so it does not wait for a slot. The pipeline marks such a step, because
 cannot tell a short last step from a long one. Two conditions keep the mark harmless. It has to be the last
 step, or the surplus would stay. And it has to have resources of its own, or all approved goals could
 land at once. The step still counts once it runs, so no other goal starts until the surplus is gone.
+
+A person can put a goal first. This is a mark and no number, because numbers have to be compared and kept up to
+date, and what people need to say is "this one now". An urgent goal comes before a landing: a person has named this
+goal, and the pipeline only names a kind of step. It does not wait for a slot either, but only one at a time, or the
+limit would mean nothing after a few marks. The others are first in line for the next slot. Until they get it,
+everybody keeps clear of what they need, landings too, so a second mark can hold up more than it helps. Any number
+may be marked, because otherwise a second mark would have to be refused, or would silently move the first.
+
+The mark changes the order and nothing else. Nobody is interrupted, no reservation is broken, and `after` stays in
+force. The goals in `after` do not become urgent by themselves. The command names them, and the person decides. There
+is no option for the mark when a goal is added, so that an agent that adds goals does not set it in passing.
+No rule sets it either. That only a person uses the command is an agreement, as with approving a gate: the
+orchestrator cannot tell a worker with a shell from a person.
 
 ### What happened between steps
 
@@ -1450,7 +1505,7 @@ gates. It does not do the following.
   background while other goals are checked, setups of several goals do not run at the same time, and
   their results are not reused between goals.
 - **Judging the progress of a command.** A command that never ends is not told apart from a slow
-  one. There is only the long limit on waiting for a command. An agent that is stuck while its child
+  one. There is only the long limit on waiting for a command or the model. An agent that is stuck while its child
   command is alive also goes unnoticed until that limit or the timeout.
 - **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
   another notification or end the daemon. The daemon waits until someone acts on the goal or stops
