@@ -44,6 +44,12 @@ jobs:
             exit 1
           fi
           packaging/changelog.sh "$VERSION"
+          # Their lines would be missing in the section of the version
+          left=$(git ls-files changelog.d)
+          if [ -n "$left" ]; then
+            printf 'This commit still has changes that are in no version:\n%s\n' "$left" >&2
+            exit 1
+          fi
 
   # Every target is built and tested on machines of its kind. With musl, the executable needs no glibc.
   test:

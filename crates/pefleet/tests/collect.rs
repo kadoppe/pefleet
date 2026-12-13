@@ -88,6 +88,7 @@ fn files_and_lines_under_unreleased_become_a_version() {
     refuses(&dir, "0.2.0", "a section \"## 0.2.0\" already");
     write(&dir.join("changelog.d/a.md"), a);
     refuses(&dir, "0.2.0", "a section \"## 0.2.0\" already");
+    refuses(&dir, "0.2.0", "If a run ended halfway");
 }
 
 #[test]
@@ -139,7 +140,25 @@ fn a_wrong_form_is_named_and_changes_nothing() {
     let dir = scene("", &[good]);
     symlink("nowhere", dir.join("changelog.d/b.md")).unwrap();
     refuses(&dir, "0.2.0", "b.md: not a file that can be read");
-    // A line of an old branch that fits nowhere is not lost either.
-    let dir = scene("## Unreleased\n\n- Lost?\n\n", &[good]);
-    refuses(&dir, "0.2.0", "CHANGELOG.md:7: a heading has to come first");
+}
+
+#[test]
+fn what_a_merge_leaves_behind_is_not_lost() {
+    let good = ("a.md", "### Added\n\n- A.\n");
+    for (unreleased, why) in [
+        ("## Unreleased\n\n- Lost?\n\n", "CHANGELOG.md:7: a heading"),
+        (
+            "### Added\n\n- B.\n\n",
+            "CHANGELOG.md:5: this belongs under",
+        ),
+        ("## [Unreleased]\n\n- B.\n\n", "CHANGELOG.md:5: neither"),
+        (
+            "## Unreleased\n\n### Added\n\n- A.\n\n",
+            "a.md:3: the same line is in CHANGELOG.md already",
+        ),
+    ] {
+        let dir = scene(unreleased, &[good]);
+        refuses(&dir, "0.2.0", why);
+        refuses(&dir, "--check", why);
+    }
 }

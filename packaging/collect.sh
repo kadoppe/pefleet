@@ -34,12 +34,18 @@ text=$(VERSION="$version" DATE="$(date +%Y-%m-%d)" awk '
   { sub(/\r$/, "") }
   FNR == 1 { title = blank = ""; begun = 0; inside = FILENAME != ARGV[1] }
   FILENAME == ARGV[1] && /^## / {
-    if ($2 "" == version "") wrong(FILENAME, "there is a section \"## " version "\" already")
+    if ($2 "" == version "") {
+      wrong(FILENAME, "there is a section \"## " version "\" already")
+      if (ARGC > 2) hint = "If a run ended halfway, take " FILENAME " back with git restore, and begin again\n"
+    }
     inside = $2 == "Unreleased"
+    if (!inside && $2 !~ /^[0-9]/) wrong(FILENAME ":" FNR, "neither \"## Unreleased\" nor a version: " $0)
     title = blank = ""
     if (inside) { unreleased = 1; next }
     versions = 1
   }
+  # A merge can lose the heading and keep the lines.
+  !inside && !versions && /^(###|- )/ { wrong(FILENAME ":" FNR, "this belongs under \"## Unreleased\"") }
   !inside { if (versions) after = after $0 "\n"; else before = before $0 "\n"; next }
 
   /^[ \t]*$/ { blank = blank "\n"; next }
@@ -53,6 +59,8 @@ text=$(VERSION="$version" DATE="$(date +%Y-%m-%d)" awk '
   }
   title == "" { wrong(FILENAME ":" FNR, "a heading has to come first, one of " list); title = "?" }
   /^- +[^ ]/ { if (!begun) blank = ""; begun = 1; points[FILENAME]++; total++ }
+  /^- / && ($0 in seen) { wrong(FILENAME ":" FNR, "the same line is in " seen[$0] " already") }
+  /^- / { seen[$0] = FILENAME }
   !/^- +[^ ]/ && !(begun && /^[ \t]/) {
     wrong(FILENAME ":" FNR, "a line has to begin with \"- \", or with blanks if it goes on with the one before")
   }
@@ -61,7 +69,7 @@ text=$(VERSION="$version" DATE="$(date +%Y-%m-%d)" awk '
   END {
     for (i = 2; i < ARGC; i++) if (!points[ARGV[i]]) wrong(ARGV[i], "it has no line that begins with \"- \"")
     if (!failed && !check && !total) wrong("changelog.d", "nothing is there, and nothing under \"Unreleased\" either")
-    if (failed) { print "Nothing was changed" > "/dev/stderr"; exit 1 }
+    if (failed) { printf "%sNothing was changed\n", hint > "/dev/stderr"; exit 1 }
     if (check) exit
     printf "%s", before
     if (unreleased) print "## Unreleased\n"

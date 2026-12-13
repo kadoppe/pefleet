@@ -95,7 +95,7 @@ Each change that users notice brings a file of its own, `changelog.d/<name>.md`,
 
 The headings are "What you have to do", "Added", "Changed" and "Fixed". Use those that you need. Under "What you have to do" belongs what a person has to change or look at after the update. Each point begins with `- `, and lines that go on with it are indented. `packaging/collect.sh --check` says whether the form is right, and `cargo test` runs it too, so CI notices a mistake.
 
-If your branch still has lines under "Unreleased" in `CHANGELOG.md`, move them into such a file when you merge `main`. Look where the merge has put them, because after a release they can end up in the section of that version.
+If your branch still has lines under "Unreleased" in `CHANGELOG.md`, move them into such a file when you merge `main`. Take only the lines of your own branch, since the others have their files already. If `main` has changed a line that is in your file now, change it there. Also look at `git diff main -- CHANGELOG.md` after the merge: it has to be empty. Git can put your lines into the section of a version that is out, without a conflict.
 
 ## Commits
 
@@ -120,22 +120,20 @@ The repository is public. Keep names of companies and private projects, internal
 
 This is for the maintainer. **A version is one commit.** That commit is pushed and tagged, not "the newest `main`", so other work can go on landing. What lands later belongs to the next version.
 
-1. Be on `main`, up to date with GitHub, and see that CI has passed there. Do steps 2 to 4 while nothing else is landing: that work would have to merge and test again.
+1. Be on `main`, up to date with GitHub, and see that CI has passed there. Let nothing land during steps 2 to 4, for example by stopping the daemon of pefleet. Otherwise its code gets into this version and its file in `changelog.d/` does not, or it has to merge and test again.
 2. Set the version in `Cargo.toml` (`[workspace.package]`) and run `cargo update --workspace`, which brings it into `Cargo.lock`.
-3. Run `packaging/collect.sh 1.2.3`. It makes the section of the version out of the files in `changelog.d/` and removes them. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release.
-4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md` and the removed files as `Release 1.2.3`.
-5. Push this commit and tag it. The commit is named each time, so what lands on your `main` in the meantime stays out:
+3. Run `packaging/collect.sh 1.2.3`. It makes the section of the version out of the files in `changelog.d/` and removes them. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release. With the number of the last version, `git diff v1.2.2 -- CHANGELOG.md` must show nothing new in older sections. If it does, a merge has put lines there that belong to this version.
+4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md` and the removed files as `Release 1.2.3`. From here on, other work can land again.
+5. Push this commit and tag it. It is looked up by its subject, so what has landed on top of it stays out:
 
    ```bash
-   commit=$(git rev-parse HEAD)    # or the hash of the release commit, if something has landed on top
-   git push origin "$commit:main"
-   git tag v1.2.3 "$commit"
-   git push origin v1.2.3
+   commit=$(git log -1 --format=%H --grep='^Release 1.2.3$')
+   git push origin "$commit:main" && git tag v1.2.3 "$commit" && git push origin v1.2.3
    ```
 
-   If GitHub refuses the first push, its `main` has moved on. Do not tag. Take the release commit back, pull, and begin again.
+   If this fails, see what GitHub has before you go on: `git fetch origin && git merge-base --is-ancestor "$commit" origin/main && echo there`. If it says `there`, only the tag is missing, so go on with `git tag`, or with the last push if the tag exists here. If it does not, and the reason is that `main` has moved on at GitHub, undo the release with `git revert "$commit"`, which also brings the files back. Then pull and begin again.
 
-6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, or a version without a section in the changelog. Otherwise it builds and tests, and creates a draft. Read the draft when the run is green.
+6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, a version without a section in the changelog, and a commit that still has files in `changelog.d/`. Otherwise it builds and tests, and creates a draft. Read the draft when the run is green.
 7. Publish the draft. Before that, nobody can download the archives without an account.
 8. Update the formula in the tap, the repository `homebrew-tap` of the same owner. From the top of this repository, with the path of your clone of the tap:
 
