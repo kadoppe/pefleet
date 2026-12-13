@@ -3473,6 +3473,25 @@ test_reset_and_rm_during_an_errand() {
   finish a; behave a silent; quiet p tick; quiet p tick; eq running "$(status a)"; has "$(cat "$STUB/out/pf-a")" "It no longer counts"
 }
 
+test_overnight_gate_watches_the_pull_requests() {
+  setup_repo; export PEFLEET_WATCH_SECS=0 PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GITHUB_RETRY_SECS=0; S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
+  quiet p add a "A" --steps-file "$(steps_file "$(jq '[{name: "pr", prompt: "P", push: true, any_branch: true}, .[-1]]' "$ROOT/pipelines/overnight.json")")"
+  behave a commit:one.txt; quiet p tick
+  segments "$(segment all pefleet/a main)"; pull pefleet/a 1; write_prs; quiet p tick; quiet p tick
+  eq gate "$(status a)"; eq null "$(field a .errands)" "there is nothing to fix"
+  touch "$STUB/gh-down"; quiet p tick; rm "$STUB/gh-down"; eq 1 "$(notices)" "only the gate itself was announced"
+
+  change_pull 1 '.mergeable = "CONFLICTING"'; behave a working; quiet p tick
+  has "$(field a .errand.key)" "conflict:1@"; has "$(last_request a)" "> - pefleet/a, merge main into it"; has "$(last_request a)" "You may push"
+  ( cd "$WT/a" && git commit -q --allow-empty -m merged ); finish a; quiet p tick
+  has "$(last_request a)" "are at different commits"; ok has_field a .errand
+  local head; head=$(git rev-parse pefleet/a); change_pull 1 ".headRefOid = \"$head\" | .mergeable = \"MERGEABLE\""; finish a; quiet p tick
+  eq "done" "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq "$head" "$(jq -r '.[0].headRefOid' "$S/prs.json")"
+
+  set_checks 1 "$(check_run lint FAILURE)"; behave a human; quiet p tick; has "$(last_request a)" "> - lint: https://ci.invalid/lint"; quiet p tick
+  eq "failed ci:${head:0:12}" "$(field a '.errands[1] | "\(.result) \(.key)"')"; eq 1 "$(notices 'errand of a failed')"; quiet p tick; eq 4 "$(prompts a)"
+}
+
 # --- Completion after parking -------------------------------------------------
 # Park the goal through a timeout. The worker declares completion afterwards
 park_by_timeout() { quiet p tick; sleep 1; quiet p tick; eq park "$(status "$1")"; }
