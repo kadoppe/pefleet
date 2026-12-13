@@ -1,0 +1,129 @@
+# A tag v1.2.3 makes a draft release, which a person publishes. Started by hand, this only tests and builds.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the version
+        id: version
+        run: |
+          id=$(cargo pkgid -p pefleet)
+          echo "version=${id##*[#@]}" | tee -a "$GITHUB_OUTPUT"
+      - name: Check that the tag fits, and that the changelog has the version
+        if: github.event_name == 'push'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
+            echo "The tag is $GITHUB_REF_NAME, but Cargo.toml says $VERSION" >&2
+            exit 1
+          fi
+          packaging/changelog.sh "$VERSION"
+
+  # Every target is built and tested on a machine of its kind. With musl, the executable needs no glibc.
+  build:
+    name: Build (${{ matrix.target }})
+    needs: version
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-26-intel }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      EXECUTABLE: target/${{ matrix.target }}/release/pefleet
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # bash reads pefleet.conf and runs the extensions. Both have to work with the bash of macOS
+      - name: Put bash 3.2 first in PATH
+        if: runner.os == 'macOS'
+        run: |
+          mkdir "$RUNNER_TEMP/bash-3.2"
+          ln -s /bin/bash "$RUNNER_TEMP/bash-3.2/bash"
+          echo "$RUNNER_TEMP/bash-3.2" >> "$GITHUB_PATH"
+      - run: rustup target add "$TARGET"
+      - run: cargo test --workspace --locked --no-fail-fast --target "$TARGET"
+      - run: cargo build --release --locked -p pefleet --target "$TARGET"
+      - name: Check the executable
+        run: |
+          [ "$("$EXECUTABLE" --version)" = "pefleet $VERSION" ]
+          if [ "$RUNNER_OS" = Linux ]; then
+            libraries=$(readelf --dynamic "$EXECUTABLE")
+            echo "$libraries"
+            [[ "$libraries" != *NEEDED* ]]
+          fi
+      - name: Run the big suite against it
+        run: |
+          for backend in herdr rex; do
+            TEST_BACKEND=$backend PEFLEET_UNDER_TEST="$EXECUTABLE" tests/run.sh
+          done
+      - run: packaging/pack.sh "$VERSION" "$TARGET" "$EXECUTABLE" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.event_name == 'push'
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Write the checksums
+        working-directory: dist
+        run: sha256sum ./*.tar.gz | sed 's|\./||' | tee SHA256SUMS
+      # The formula needs an archive for each platform, and refuses checksums that lack one
+      - name: Check that nothing is missing
+        run: packaging/formula.sh "$VERSION" < dist/SHA256SUMS
+      - name: Create the draft
+        run: |
+          # A second draft for the same tag would be confusing
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            echo "There is a release for $GITHUB_REF_NAME. If it is a draft, delete it and run this job again" >&2
+            exit 1
+          fi
+          packaging/changelog.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes-file "$RUNNER_TEMP/notes.md" dist/*.tar.gz dist/SHA256SUMS
