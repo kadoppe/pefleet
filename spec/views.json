@@ -1,0 +1,197 @@
+[
+  {
+    "name": "a step may push, or leave the branch, only if it says so. The worktree can stay on the other branch after that",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 0,
+          "timeout_min": 90,
+          "done_when": {"artifacts": ["of-the-goal"]},
+          "steps": [
+            {"name": "one", "prompt": "do one", "done_when": {"artifacts": ["out"]}, "checks": ["c/a"], "timeout_min": 5},
+            {"name": "two", "prompt": "do two", "push": true, "any_branch": true},
+            {"name": "three", "prompt": "do three", "push": false}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "step": 1,
+          "timeout_min": 90,
+          "done_when": {"artifacts": ["of-the-goal"]},
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "two", "prompt": "do two", "push": true, "any_branch": true},
+            {"name": "three", "prompt": "do three"}
+          ]
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "running",
+          "step": 2,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "two", "prompt": "do two", "push": true, "any_branch": true},
+            {"name": "three", "prompt": "do three"}
+          ]
+        }
+      ]
+    },
+    "duty": {
+      "a": {
+        "name": "one",
+        "artifacts": ["out"],
+        "checks": ["c/a"],
+        "timeout_min": 5,
+        "push": false,
+        "any_branch": false
+      },
+      "b": {"name": "two", "artifacts": [], "checks": [], "timeout_min": 90, "push": true, "any_branch": true},
+      "c": {"name": "three", "artifacts": [], "checks": [], "timeout_min": null, "push": false, "any_branch": false}
+    },
+    "may_stray": {"a": false, "b": true, "c": true}
+  },
+  {
+    "name": "an errand may do what an earlier step was allowed to, but not what only a later one is",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "timeout_min": 90,
+          "steps": [
+            {"name": "one", "prompt": "do one", "push": true, "any_branch": true, "done_when": {"artifacts": ["out"]}},
+            {"name": "two", "prompt": "do two", "timeout_min": 5},
+            {"name": "look", "type": "gate", "watch": ["w/x"], "watch_checks": ["c/a"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001}
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two", "push": true, "any_branch": true}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001}
+        }
+      ]
+    },
+    "duty": {
+      "a": {"name": "look", "artifacts": [], "checks": ["c/a"], "timeout_min": 90, "push": true, "any_branch": true},
+      "b": {"name": "look", "artifacts": [], "checks": [], "timeout_min": null, "push": false, "any_branch": false}
+    },
+    "may_stray": {"a": true, "b": false}
+  },
+  {
+    "name": "the goal that has waited longest for its watchers comes first",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "watched_at": 9000
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "gate",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "watched_at": 9900
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "gate",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "watched_at": 8000
+        },
+        {
+          "id": "d",
+          "prompt": "do d",
+          "status": "gate",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}]
+        }
+      ]
+    },
+    "watch_order": ["d", "c", "a"]
+  },
+  {
+    "name": "running goals, those that can start, and errands all get on without a person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running"},
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "c", "prompt": "do c", "status": "pending"},
+        {
+          "id": "d",
+          "prompt": "do d",
+          "status": "gate",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001}
+        }
+      ]
+    },
+    "outlook": {"busy": 4, "waiting_for_a_person": 1, "summary": "gate=1 pending=2 running=1"}
+  },
+  {
+    "name": "an errand alone is enough to go on",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "step": 1,
+          "workdir": "/w",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001}
+        }
+      ]
+    },
+    "outlook": {"busy": 1, "waiting_for_a_person": 0, "summary": "done=1"}
+  },
+  {
+    "name": "nothing gets on without a person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done"},
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["db"]},
+        {"id": "c", "prompt": "do c", "status": "done"},
+        {
+          "id": "d",
+          "prompt": "do d",
+          "status": "gate",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}]
+        },
+        {"id": "e", "prompt": "do e", "status": "pending", "after": ["d"]},
+        {"id": "f", "prompt": "do f", "status": "waiting", "resources": ["db"]}
+      ]
+    },
+    "outlook": {"busy": 0, "waiting_for_a_person": 2, "summary": "done=2 gate=1 park=1 pending=1 waiting=1"}
+  }
+]

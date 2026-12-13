@@ -111,6 +111,29 @@
     "do": [{"send": {"goal": "a", "what": "resumed_step", "text": ""}}]
   },
   {
+    "name": "feedback that it has got, or that is for another step, is not sent",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "step": 1,
+          "prompted_step": 1,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}],
+          "feedback": [{"step": "two", "text": "x", "delivered_at": 5}, {"step": "one", "text": "y"}]
+        }
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "alive": true, "token": "t2"},
+    "change": {"a": {"set": {"status": "launching", "token": "t2", "nudges": 0}, "unset": ["park_reason"]}},
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}]
+  },
+  {
     "name": "another goal has the resources now",
     "config": {"park_holds": false},
     "now": 10000,
@@ -234,6 +257,41 @@
       "a": {
         "set": {"status": "done", "done_at": 10000, "accepted_by_human_at": 10000},
         "unset": ["park_reason", "parked_at", "done_ready_at"]
+      }
+    },
+    "do": [{"log": "ACCEPT a: a person accepted the completion reached while parked"}, {"log": "DONE a"}]
+  },
+  {
+    "name": "accepted: its worker only looks busy",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {
+        "worker": "working",
+        "record": {"path": "/t", "last": 9000},
+        "screen": "done",
+        "unmet": [],
+        "commit": "abc"
+      }
+    },
+    "change": {
+      "a": {
+        "set": {"status": "done", "done_at": 10000, "accepted_by_human_at": 10000},
+        "unset": ["park_reason", "parked_at"]
       }
     },
     "do": [{"log": "ACCEPT a: a person accepted the completion reached while parked"}, {"log": "DONE a"}]
@@ -646,6 +704,34 @@
     "refuse": {
       "kind": "no",
       "text": "a does not pass its checks: c/a: wait\nfor it (use done to finish it anyway, or continue to resume the work)"
+    }
+  },
+  {
+    "name": "a check asks for a fix, and is not one that only warns",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a"]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "checks": [{"name": "c/a", "answer": "fix", "message": "the tests fail"}]
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a does not pass its checks: c/a: the tests fail (use done to finish it anyway, or continue to resume the work)"
     }
   },
   {

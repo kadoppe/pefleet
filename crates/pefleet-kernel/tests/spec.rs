@@ -57,6 +57,23 @@ struct StateCase {
     expected: Expected,
 }
 
+/// `views.json`: what a queue means to the caller, without an event
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct View {
+    name: String,
+    #[serde(default)]
+    config: Config,
+    now: i64,
+    queue: Value,
+    #[serde(default)]
+    duty: BTreeMap<String, Value>,
+    #[serde(default)]
+    may_stray: BTreeMap<String, bool>,
+    watch_order: Option<Vec<String>>,
+    outlook: Option<Value>,
+}
+
 #[test]
 fn rule_data() {
     let mut wrong = Vec::new();
@@ -70,6 +87,9 @@ fn rule_data() {
     files.sort();
     for file in files {
         let name = file.file_name().unwrap().to_str().unwrap().to_string();
+        if name == "views.json" {
+            continue; // these have a test of their own
+        }
         let text = std::fs::read_to_string(&file).unwrap();
         let cases = if name == "states.json" {
             let states: States = serde_json::from_str(&text).expect(&name);
@@ -93,6 +113,55 @@ fn rule_data() {
         wrong.join("\n\n")
     );
     check_coverage(&covered);
+}
+
+#[test]
+fn view_data() {
+    let text = std::fs::read_to_string(format!("{SPEC}/views.json")).unwrap();
+    let views: Vec<View> = serde_json::from_str(&text).expect("views.json");
+    assert!(!views.is_empty(), "views.json is empty");
+    let wrong: Vec<String> = views.iter().flat_map(wrong_views).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+fn wrong_views(case: &View) -> Vec<String> {
+    let queue = Queue::from_json(case.queue.clone()).expect(&case.name);
+    let goal = |id: &str| {
+        let goal = queue.goal(id);
+        goal.unwrap_or_else(|| panic!("{}: there is no goal {id}", case.name))
+    };
+    let mut answers = Vec::new();
+    for (id, duty) in &case.duty {
+        answers.push((
+            format!("duty of {id}"),
+            duty.clone(),
+            json!(goal(id).duty()),
+        ));
+    }
+    for (id, may) in &case.may_stray {
+        let answer = json!(goal(id).may_stray());
+        answers.push((format!("may_stray of {id}"), json!(may), answer));
+    }
+    if let Some(order) = &case.watch_order {
+        let answer = json!(queue.watch_order(&case.config, case.now));
+        answers.push(("watch_order".into(), json!(order), answer));
+    }
+    if let Some(outlook) = &case.outlook {
+        let found = queue.outlook(&case.config);
+        let answer = json!({
+            "busy": found.busy,
+            "waiting_for_a_person": found.waiting_for_a_person,
+            "summary": found.summary,
+        });
+        answers.push(("outlook".into(), outlook.clone(), answer));
+    }
+    assert!(!answers.is_empty(), "{}: nothing is asked", case.name);
+    answers.retain(|(_, expected, actual)| !same(actual, expected));
+    let report = |(what, expected, actual)| {
+        let name = &case.name;
+        format!("{name}: {what}\nexpected: {expected}\nactual:   {actual}")
+    };
+    answers.into_iter().map(report).collect()
 }
 
 fn expand(states: States) -> Vec<Case> {
