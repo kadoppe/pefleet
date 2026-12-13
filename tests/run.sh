@@ -33,7 +33,7 @@ setup() {
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"
   # The process list also comes only from a table the test writes
   export PEFLEET_PS="$ROOT/tests/fake-ps"
-  unset PEFLEET_COMMAND_WAIT PEFLEET_STALL_COMMAND_SECS PEFLEET_EXTENSION_TIMEOUT_SECS
+  unset PEFLEET_COMMAND_WAIT PEFLEET_STALL_COMMAND_SECS PEFLEET_EXTENSION_TIMEOUT_SECS PEFLEET_WATCH_SECS PEFLEET_MAX_ERRANDS
   mkdir -p "$STUB/behavior"
   p init >/dev/null
 }
@@ -2956,6 +2956,281 @@ test_shipped_pipelines_are_valid() {
     name=$(basename "$f" .json); n=$((n + 1)); ok quiet p add "g$n" "G" --pipeline "$name"
   done
   ok quiet p check
+}
+
+# --- Watching goals that wait, and errands ----------------------------------------
+# A goal with a work step and a gate that is watched by "ci". $1: ID, $2: more keys of the work step,
+# $3: more keys of the gate, $4: steps after it, $5...: arguments for add
+add_watched() {
+  local id="$1" steps="[{\"name\": \"impl\", \"prompt\": \"IMPL\"${2:-}}, {\"name\": \"review\", \"type\": \"gate\", \"watch\": [\"ci\"]${3:-}}${4:-}]"
+  shift; shift; shift; shift
+  quiet p add "$id" "goal $id" "$@" --steps-file "$(steps_file "$steps")"
+}
+# The watcher "ci" counts its runs, and then does what the test says
+ci() { { echo "echo x >> '$T/looks.'\$PEFLEET_GOAL_ID"; cat; } | ext ci; }
+looks() { cat "$T/looks.$1" 2>/dev/null | wc -l | tr -d ' '; }
+broken_build() { echo 'printf "ci:1\nThe build fails\n"; exit 10' | ci; }
+# Bring a goal to its gate with a watcher that finds nothing. The worker is idle then.
+at_watched_gate() {
+  export PEFLEET_WATCH_SECS=0
+  echo 'exit 0' | ci; add_watched "$@"; quiet p tick; quiet p tick; eq gate "$(status "$1")"
+}
+# The same, and the worker is busy with an errand
+on_errand() { at_watched_gate "$@"; broken_build; behave "$1" working; quiet p tick; eq ci:1 "$(field "$1" .errand.key)"; }
+prompts() { calls "^agent prompt pf-$1"; }
+notices() { cat "$STUB/notify.log" 2>/dev/null | grep -c -- "${1:-}" || true; }
+set_queue() { jq "$1" "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
+
+test_watch_is_validated() {
+  local gate
+  add_watched a; eq "" "$(field a .id)" "the watcher has to exist"
+  echo 'exit 0' | ci
+  for gate in '"watch": "ci"' '"watch": ["../x"]' '"watch": [1]' '"watch": ["ci"], "watch_checks": [{"run": "ci", "on_fail": "no"}]' \
+      '"watch": ["ci"], "watch_checks": "ci"' '"watch_checks": ["ci"]' '"watch": ["ci"], "watch_checks": ["absent"]' '"watch": ["absent"]'; do
+    gate="[{\"name\": \"i\", \"prompt\": \"I\"}, {\"name\": \"g\", \"type\": \"gate\", $gate}]"
+    ng quiet p add b "B" --steps-file "$(steps_file "$gate")"
+  done
+  ng quiet p add b "B" --steps-file "$(steps_file '[{"name": "i", "prompt": "I", "watch": ["ci"]}]')"
+  add_watched a "" ', "watch_checks": ["ci", {"run": "ci", "on_fail": "warn"}]'; eq pending "$(status a)"
+  ok quiet p check
+}
+
+test_errand_fixes_what_a_watcher_found() {
+  export PEFLEET_WATCH_SECS=0
+  echo 'test -e fixed.txt || { printf "conflict:1\nMerge main\n\nIt conflicts in a.txt\n"; exit 10; }' | ci
+  add_watched a; quiet p tick; behave a make:fixed.txt; echo 'Be brief.' | home_file rules/all.md
+  quiet p tick; eq gate "$(status a)"; eq conflict:1 "$(field a .errand.key)"
+  has "$(p list)" "working on an errand from ci: Merge main"
+  has "$(last_request a)" "not a step of the goal"; has "$(last_request a)" "> It conflicts in a.txt"; has "$(last_request a)" "Be brief."
+  quiet p tick; eq gate "$(status a)"; eq null "$(field a .errand)"; eq "done" "$(field a '.errands[0].result')"
+  quiet p tick; eq 2 "$(prompts a)"; eq 1 "$(notices)" "only the gate itself was announced"
+  quiet p approve a; eq "done" "$(status a)"
+}
+
+test_errand_has_its_own_checks_and_the_permissions_of_earlier_steps() {
+  setup_repo; export PEFLEET_WATCH_SECS=0
+  echo 'echo "$PEFLEET_STEP $PEFLEET_ERRAND_KEY" > "$PEFLEET_GOAL_STATE/seen"; test -e ok.txt || { echo "please create ok.txt"; exit 10; }' | ext verify
+  echo 'test -e fixed.txt || { printf "k\nFix it\n"; exit 10; }' | ci
+  add_watched a ', "push": true, "any_branch": true' ', "watch_checks": ["verify"]'
+  quiet p tick; behave a commit:fixed.txt; quiet p tick
+  has "$(last_request a)" "You may push"; has "$(last_request a)" "switch to other branches"
+  behave a commit:ok.txt; quiet p tick
+  has "$(last_request a)" "please create ok.txt"; ok has_field a .errand; eq "review k" "$(cat "$PEFLEET_HOME/goals/a/seen")"
+  quiet p tick; eq null "$(field a .errand)"; eq 3 "$(tokens a)"; eq gate "$(status a)"
+  eq "$(git -C "$WT/a" rev-parse HEAD)" "$(p gates | jq -r .commit)" "a review tool sees the fix"
+}
+
+test_errand_must_not_push_unless_an_earlier_step_could() {
+  setup_repo; on_errand a "" "" ', {"name": "pr", "prompt": "P", "push": true, "any_branch": true}'
+  has "$(last_request a)" "Do not push"; has "$(last_request a)" "Do not switch branches"
+}
+
+test_failing_watch_check_ends_the_errand_or_warns() {
+  echo 'echo "still bad"; exit 10' | ext verify
+  at_watched_gate a "" ', "watch_checks": ["verify"]'; broken_build
+  quiet p tick; quiet p tick; quiet p tick
+  eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; has "$(p list)" "still bad"; eq 3 "$(prompts a)"
+  quiet p rm a; rm "$STUB/agents/pf-a"
+  at_watched_gate a "" ', "watch_checks": [{"run": "verify", "on_fail": "warn"}]'; broken_build
+  quiet p tick; quiet p tick; quiet p tick
+  eq "done" "$(field a '.errands[0].result')"; has "$(p list)" "warnings from verify"
+}
+
+test_same_key_is_sent_once_and_reported_once() {
+  at_watched_gate a; broken_build
+  quiet p tick; quiet p tick; quiet p tick; quiet p tick; quiet p tick
+  eq 2 "$(prompts a)"; eq 1 "$(notices 'needs a person')"; has "$(p list)" "an errand did not fix this: The build fails"
+  echo 'exit 0' | ci; quiet p tick; ng grep -q "did not fix" <<<"$(p list)"
+  quiet p reject a "again"; quiet p tick; broken_build; quiet p tick; quiet p tick
+  eq gate "$(status a)"; eq 3 "$(prompts a)" "the key is remembered across a rejection"; eq 1 "$(notices 'needs a person')"
+  echo 'printf "ci:2\nAnother one\n"; exit 10' | ci; quiet p tick; eq 4 "$(prompts a)"
+}
+
+test_approve_waits_for_the_errand() {
+  on_errand a
+  has "$(p approve a 2>&1)" "on an errand from ci"; eq gate "$(status a)"
+  eq true "$(p gates | jq .errand)"
+  finish a; echo 'exit 0' | ci; quiet p tick; ok quiet p approve a; eq "done" "$(status a)"
+}
+
+test_reject_cancels_the_errand() {
+  on_errand a; local old; old=$(cat "$STUB/token.pf-a")
+  quiet p reject a "use another index"
+  eq waiting "$(status a)"; eq null "$(field a .errand)"; eq cancelled "$(field a '.errands[0].result')"
+  finish a; quiet p tick; eq running "$(status a)"; eq 0 "$(field a .step)"
+  has "$(last_request a)" "use another index"; has "$(last_request a)" "It no longer counts"
+  echo "⏺ PEFLEET_DONE: a $old" >> "$STUB/out/pf-a"; echo "idle 200" > "$STUB/agents/pf-a"
+  quiet p tick; eq 0 "$(field a .step)" "the old token completes nothing"
+}
+
+test_cancelled_errand_does_not_pass_for_the_step() {
+  mkdir "$T/w"; at_watched_gate a "" "" "" --cwd "$T/w"; broken_build; behave a working; quiet p tick
+  ok has_field a .errand; quiet p reject a "again"; finish a
+  # The launch fails before the worker gets the step
+  mv "$T/w" "$T/away"; quiet p tick; eq park "$(status a)"; mv "$T/away" "$T/w"
+  ng quiet p accept a; eq park "$(status a)"
+}
+
+test_verdicts_during_an_errand() {
+  on_errand a; verdict v "$(verdict_for a approve)"; local f; f=$(ls "$PEFLEET_HOME/verdicts/"*.json)
+  quiet p tick; quiet p tick; ok test -e "$f"; eq gate "$(status a)"
+  # The next finding is there already, but the approval comes first
+  echo 'printf "ci:2\nMore\n"; exit 10' | ci; finish a; quiet p tick
+  eq "done" "$(status a)"; eq 1 "$(applied)"; eq 0 "$(ignored)"
+}
+
+test_rejecting_verdict_cancels_the_errand() {
+  on_errand a; verdict v "$(verdict_for a reject '{feedback: "not like this"}')"; quiet p tick
+  eq cancelled "$(field a '.errands[0].result')"; eq running "$(status a)"; has "$(last_request a)" "not like this"
+}
+
+test_verdict_for_another_stop_does_not_wait() {
+  on_errand a
+  verdict old '{"goal": "a", "gate": "review", "since": 1, "verdict": "approve"}'; quiet p tick
+  eq 1 "$(ignored)"
+}
+
+test_reject_during_a_watch_check_stands() {
+  slow_check 'exit 0'; on_errand a "" ', "watch_checks": ["slow"]'; finish a
+  during_check tick p reject a "stop"
+  # The same round has already given the worker the step again
+  eq running "$(status a)"; eq cancelled "$(field a '.errands[0].result')"; eq 0 "$(field a .step)"
+}
+
+test_reject_after_the_round_has_picked_the_goal() {
+  slow_check 'exit 0'
+  at_watched_gate a "" ', "watch_checks": ["slow"]'; at_watched_gate b; broken_build
+  behave a working; behave b working; quiet p tick; finish a; finish b; behave b silent
+  during_check tick p reject b "stop"
+  eq 0 "$(field b .step)" "the finished errand does not complete the step"; eq 1 "$(field b '.feedback | length')"
+}
+
+test_approval_while_the_watcher_runs_stands() {
+  at_watched_gate a "" "" ', {"name": "two", "prompt": "T"}'
+  echo "touch '$T/started'; until [ -e '$T/go' ]; do sleep 0.1; done; printf 'k\nFix it\n'; exit 10" | ci
+  during_check tick p approve a
+  eq waiting "$(status a)"; eq null "$(field a .errand)"; eq 1 "$(prompts a)"
+}
+
+test_daemon_that_stops_during_an_errand() {
+  at_watched_gate a; broken_build; behave a working
+  start_run; wait_until has_field a .errand.sent_at; kill "$RUN_PID"; wait "$RUN_PID" 2>/dev/null
+  start_run; sleep 2; ok kill -0 "$RUN_PID"; echo 'exit 0' | ci; finish a
+  ok wait_until has_field a '.errands[0].result'; eq "done" "$(field a '.errands[0].result')"; eq 2 "$(prompts a)"
+  ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
+}
+
+test_errand_that_was_being_sent_when_the_daemon_stopped() {
+  on_errand a; echo 'exit 0' | ci; set_queue '.goals[0].errand.sent_at = null'
+  quiet p tick; eq null "$(field a .errand.sent_at)" "another process may be sending it"
+  start_run; ok wait_until has_field a .errand.sent_at; kill "$RUN_PID"; wait "$RUN_PID" 2>/dev/null
+  set_queue '.goals[0].errand.sent_at = null'; : > "$STUB/out/pf-a"
+  PEFLEET_MAX_ERRANDS=0 quiet p run
+  eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq 2 "$(prompts a)"; eq 1 "$(notices 'errand of a failed')"
+}
+
+test_run_does_not_end_during_an_errand() {
+  on_errand a; echo 'exit 0' | ci
+  start_run; sleep 2.5; ok kill -0 "$RUN_PID"; finish a
+  ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
+}
+
+test_run_stays_for_a_watched_done_goal_while_its_worker_lives() {
+  at_watched_gate a; quiet p approve a; export PEFLEET_WAIT_HUMAN=1
+  start_run; sleep 2.5; ok kill -0 "$RUN_PID"; rm "$STUB/agents/pf-a"
+  ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
+}
+
+test_goal_is_not_watched_without_a_free_worker() {
+  at_watched_gate a; local n st; n=$(looks a)
+  for st in working blocked; do echo "$st 50" > "$STUB/agents/pf-a"; quiet p tick; eq "$n" "$(looks a)" "$st"; done
+  rm "$STUB/agents/pf-a"; quiet p tick; eq "$n" "$(looks a)"; eq 1 "$(opened)" "no worker is started to watch"
+  has "$(p list)" "not watched, because its worker is gone"
+}
+
+test_errand_that_fails_leaves_the_goal_at_its_gate() {
+  local how
+  for how in gone blocked human silent nodeliver timeout; do
+    at_watched_gate a; broken_build; behave a working
+    case "$how" in human|silent|nodeliver) behave a "$how" ;; esac
+    quiet p tick
+    case "$how" in
+      gone) rm "$STUB/agents/pf-a" ;;
+      blocked) echo "blocked 70" > "$STUB/agents/pf-a" ;;
+      timeout) set_queue '.goals[0].started_at -= 100000' ;;
+      silent) quiet p tick; sleep 1; quiet p tick; age_nudge a; sleep 1; quiet p tick; sleep 1 ;;
+    esac
+    quiet p tick
+    eq failed "$(field a '.errands[0].result')" "$how"; eq gate "$(status a)" "$how"; eq null "$(field a .park_reason)"
+    eq 1 "$(notices 'errand of a failed')" "$how"; has "$(p list)" "its errand failed" "$how"
+    echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
+    quiet p rm a; rm -f "$STUB/agents/pf-a" "$STUB/notify.log"; behave a "done"
+  done
+}
+
+test_watcher_that_never_knows_bothers_nobody() {
+  local i; at_watched_gate a; echo 'echo "GitHub does not answer"; exit 30' | ci; i=$(looks a)
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do quiet p tick; done
+  eq $((i + 15)) "$(looks a)"; eq 1 "$(notices)"; eq null "$(field a .watching)"; eq 1 "$(prompts a)"
+}
+
+test_person_is_notified_once_until_the_watcher_is_content() {
+  local end
+  for end in 'echo "decide this"; exit 20' 'exit 1' 'echo "only a key"; exit 10' 'printf "\nno key\n"; exit 10'; do
+    rm -f "$STUB/notify.log"; at_watched_gate a; echo "$end" | ci
+    quiet p tick; quiet p tick; quiet p tick
+    eq 1 "$(notices 'needs a person')" "$end"; has "$(p list)" "; ci: "; eq 1 "$(prompts a)" "$end"
+    echo 'exit 0' | ci; quiet p tick; echo "$end" | ci; quiet p tick; eq 2 "$(notices 'needs a person')" "$end"
+    quiet p rm a; rm "$STUB/agents/pf-a" "$STUB/calls.log"
+  done
+}
+
+test_watchers_run_at_the_interval() {
+  at_watched_gate a; export PEFLEET_WATCH_SECS=300; local n; n=$(looks a)
+  quiet p tick; quiet p tick; eq "$n" "$(looks a)"
+  set_queue '.goals[0].watched_at -= 301'; quiet p tick; quiet p tick; eq $((n + 1)) "$(looks a)"
+}
+
+test_number_of_errands_is_limited() {
+  export PEFLEET_MAX_ERRANDS=1
+  at_watched_gate a; at_watched_gate b; broken_build; behave a working; behave b working
+  export PEFLEET_WATCH_SECS=300; set_queue '.goals[].watched_at = 0'
+  quiet p tick; ok has_field a .errand; eq null "$(field b .errand)"; eq null "$(field b .errands)"
+  has "$(p list)" "an errand waits for limit"
+  finish a; quiet p tick; ok has_field b .errand
+}
+
+test_errands_do_not_count_as_running_goals() {
+  export PEFLEET_MAX_PARALLEL=1; on_errand a
+  quiet p add b "B"; behave b working; quiet p tick; eq running "$(status b)"
+  finish a; quiet p tick; eq null "$(field a .errand)"; echo 'printf "ci:9\nmore\n"; exit 10' | ci
+  quiet p tick; eq ci:9 "$(field a .errand.key)" "a running goal leaves room for an errand"
+}
+
+test_errand_waits_for_a_resource_and_holds_it() {
+  at_watched_gate a ', "resources": ["db"]'
+  quiet p add b "B" --resources db; behave b working; quiet p tick; eq running "$(status b)"
+  broken_build; export PEFLEET_WATCH_SECS=300; set_queue '.goals[0].watched_at = 0'; behave a working
+  quiet p tick; eq null "$(field a .errands)" "the key is still unused"; has "$(p list)" "an errand waits for res:db"
+  finish b; quiet p tick; ok has_field a .errand
+  quiet p add c "C" --resources db; quiet p tick; eq pending "$(status c)"; has "$(p list)" "res:db"
+  finish a; quiet p tick; eq running "$(status c)"
+}
+
+test_done_goal_is_watched_until_it_is_cleaned() {
+  setup_repo; at_watched_gate a; quiet p approve a; eq "done" "$(status a)"
+  broken_build; behave a working; quiet p tick
+  eq "done" "$(status a)"; has "$(last_request a)" "The goal is done"; has "$(p list)" "working on an errand from ci"
+  has "$(p clean a 2>&1)" "on an errand"; ok test -d "$WT/a"; ng quiet p rm a
+  quiet p "done" a; eq cancelled "$(field a '.errands[0].result')"; finish a
+  touch "$WT/a/junk"; ng quiet p clean a; ok has_field a .workdir; rm "$WT/a/junk"
+  ok quiet p clean a; local n; n=$(looks a); quiet p tick; eq "$n" "$(looks a)"; eq 2 "$(prompts a)"
+}
+
+test_reset_and_rm_during_an_errand() {
+  on_errand a; ng quiet p rm a; eq gate "$(status a)"
+  quiet p reset a; eq pending "$(status a)"; eq null "$(field a .errand)"; eq null "$(field a .watched_at)"
+  finish a; behave a silent; quiet p tick; quiet p tick; eq running "$(status a)"; has "$(cat "$STUB/out/pf-a")" "It no longer counts"
 }
 
 # --- Completion after parking -------------------------------------------------

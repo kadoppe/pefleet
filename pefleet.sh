@@ -77,6 +77,8 @@ fi
 : "${PEFLEET_BRANCH_PREFIX:=pefleet/}" # prefix of the goals' branch names
 : "${PEFLEET_REQUIRE_COMMIT:=1}"       # a goal is not done while its worktree has uncommitted changes (1/0)
 : "${PEFLEET_EXTENSION_TIMEOUT_SECS:=60}" # time limit for one run of an extension in seconds. 0 means no limit
+: "${PEFLEET_WATCH_SECS:=300}"         # seconds between two looks at a goal that waits at a gate with watchers. 0 means every round
+: "${PEFLEET_MAX_ERRANDS:=2}"          # how many errands are open at the same time
 
 BACKENDS="herdr rex"
 CHECK_WAITS_MAX=10   # rounds in a row in which a check may put off its answer
@@ -140,9 +142,22 @@ _qwrite() {
 qset() {
   local rc
   lock_acquire
-  if [ -n "$GUARDED" ] && [ "$(progress_of "$GUARDED")" != "$GUARDED_AT" ]; then lock_release; overtaken; fi
+  still_guarded || { lock_release; overtaken; }
   _qwrite "$@"; rc=$?
   [ -z "$GUARDED" ] || GUARDED_AT=$(progress_of "$GUARDED")
+  lock_release; return "$rc"
+}
+# Change a goal only if a condition holds, decided in the same write. Fails if it does not hold.
+# Usage: goal_if <id> <condition> [jq options...] <filter>   Both work on the goal. $q is the whole queue.
+goal_if() {
+  local id="$1" cond="$2" rc=1; shift 2
+  local n=$(($# - 1)) filter="${!#}"
+  lock_acquire
+  still_guarded || { lock_release; overtaken; }
+  if q -e --arg id "$id" "${@:1:n}" "$JQ_DEFS . as \$q | .goals[] | select(.id == \$id) | ($cond)" >/dev/null; then
+    _qwrite --arg id "$id" "${@:1:n}" "$JQ_DEFS . as \$q | (.goals[] | select(.id == \$id)) |= ($filter)"; rc=$?
+    [ -z "$GUARDED" ] || GUARDED_AT=$(progress_of "$GUARDED")
+  fi
   lock_release; return "$rc"
 }
 
@@ -150,9 +165,10 @@ qset() {
 # and unguard, every write first makes sure that the goal is where it was after our last write.
 # Otherwise the decision of the person stands, and this process (or subshell) ends.
 GUARDED="" GUARDED_AT="" GUARDED_BY=""
-progress_of() { q -c --arg id "$1" '[.goals[] | select(.id == $id) | .status, .token, .step, .marked_by_human_at]'; }
+progress_of() { q -c --arg id "$1" '[.goals[] | select(.id == $id) | .status, .token, .step, .marked_by_human_at, .workdir, .errand != null]'; }
 guard() { GUARDED="$1"; GUARDED_AT=$(progress_of "$1"); GUARDED_BY="$2"; }
 unguard() { GUARDED=""; }
+still_guarded() { [ -z "$GUARDED" ] || [ "$(progress_of "$GUARDED")" = "$GUARDED_AT" ]; }
 overtaken() {
   [ "$GUARDED_BY" != person ] || die "$GUARDED changed in the meantime, so nothing was done"
   log "INFO $GUARDED: changed by a person in the meantime, leaving it as it is"
@@ -172,6 +188,10 @@ set_field() { qset --arg id "$1" --arg k "$2" --argjson v "$3" '(.goals[] | sele
 #             is held for the whole run. On a step, only during that step.
 # steps     : the stages a goal goes through in order. Without it, the goal is a single step.
 #             A step of type gate is a planned stop where a person takes over.
+# watch     : programs that look after a goal while it is stopped at a gate, or done and not cleaned.
+#             They can send the worker an errand. The goal has the field errand exactly while one is
+#             open. Its status stays gate or done. An errand uses the fields of a request (token,
+#             started_at, nudges and so on) like a step does.
 # All of these are functions of queue.json and nothing else.
 # shellcheck disable=SC2016
 JQ_DEFS='
@@ -181,13 +201,21 @@ def has_steps: ((.steps // []) | length) > 0;
 def step_idx: .step // 0;
 def cur_step: steps_of[step_idx];
 def step_label: if has_steps then "\(step_idx + 1)/\(steps_of | length) \(cur_step.name)" else "-" end;
-# What the current request demands of the worker
-def duty: {name: cur_step.name, artifacts: (cur_step.done_when.artifacts // []), checks: (cur_step.checks // []),
-  timeout_min: (cur_step.timeout_min // .timeout_min), push: (cur_step.push == true), any_branch: (cur_step.any_branch == true)};
 def warned: [(.warnings // [])[].check] | unique | if length == 0 then "" else "warnings from " + join(", ") end;
 def is_gate: (cur_step.type // "agent") == "gate";
 # Positions of the work steps (type agent) before $i. These are the steps a rejection can go back to.
 def agent_idxs_before($i): steps_of as $s | [range(0; $i) | select(($s[.].type // "agent") == "agent")];
+# The gate whose watchers look after the goal now. A done goal has the last gate it passed. clean deletes .workdir.
+def watch_gate: if .status == "gate" then cur_step
+  elif .status == "done" and .workdir != null then steps_of as $s | [$s[:step_idx + 1][] | select(.type == "gate")] | last
+  else null end;
+def watchers: watch_gate.watch // [];
+# What the current request demands of the worker. An errand may do what an earlier step was allowed to.
+def duty: if .errand != null then steps_of[:step_idx + 1] as $past
+    | {name: watch_gate.name, artifacts: [], checks: (watch_gate.watch_checks // []), timeout_min: .timeout_min,
+       push: any($past[]; .push == true), any_branch: any($past[]; .any_branch == true)}
+  else {name: (watch_gate // cur_step).name, artifacts: (cur_step.done_when.artifacts // []), checks: (cur_step.checks // []),
+       timeout_min: (cur_step.timeout_min // .timeout_min), push: (cur_step.push == true), any_branch: (cur_step.any_branch == true)} end;
 def needs: ((.resources // []) + (cur_step.resources // [])) | unique;
 # Split a dependency ("<id>" or "<id>@<step>")
 def dep_goal: split("@")[0];
@@ -202,16 +230,38 @@ def dep_met($q):
     elif ($dep | dep_step) == null or $g.status == "pending" then false
     else ($g | step_pos($dep | dep_step)) as $i | $i != null and ($g | step_idx) >= $i end;
 def unmet_after($q): [(.after // [])[] | select(dep_met($q) | not)];
+# What an errand needs, and what a gate with hold keeps: the resources of the goal and of the last work step
+def needs_after_work: ((.resources // []) + ((agent_idxs_before(step_idx + 1) | last) as $p
+  | if $p == null then [] else (steps_of[$p].resources // []) end)) | unique;
 # The resources a goal holds right now. A gate releases them by default. A gate with hold expects to
 # resume on the same resources after a rejection, so it also keeps those of the preceding work step.
 def holds($ph):
-  if .status == "launching" or .status == "running" or ($ph and .status == "park") then needs
-  elif .status == "gate" and cur_step.hold == true then
-    ((.resources // []) + ((agent_idxs_before(step_idx) | last) as $p
-      | if $p == null then [] else (steps_of[$p].resources // []) end)) | unique
+  if .errand != null then needs_after_work
+  elif .status == "launching" or .status == "running" or ($ph and .status == "park") then needs
+  elif .status == "gate" and cur_step.hold == true then needs_after_work
   elif .status == "waiting" and .reserved == true then needs
   else [] end;
 def held_except($id; $ph): [.goals[] | select(.id != $id) | holds($ph)[]] | unique;
+# Errands. These work on a goal, with the whole queue as $q.
+# What keeps an errand from starting now
+def errand_blockers($q; $ph; $max): .id as $id | ($q | held_except($id; $ph)) as $h
+  | (if ([$q.goals[] | select(.errand != null)] | length) >= $max then ["limit"] else [] end)
+    + (needs_after_work | map(select(IN($h[])) | "res:" + .));
+# Is it time to run the watchers? An errand that could not start is looked at again as soon as it can.
+def look_due($q; $ph; $max; $now; $secs): .errand == null and watchers != []
+  and ($now - (.watched_at // 0) >= $secs or (.errand_wait == true and errand_blockers($q; $ph; $max) == []));
+# A key is recorded before anything is sent, and stays for good. Nothing is sent twice for it.
+def key_seen($key): any((.errands // [])[]; .key == $key);
+def open_errand($e; $token): watch_gate.name as $g
+  | .errand = ($e + {sent_at: null}) | .errands += [{key: $e.key, watcher: $e.watcher, gate: $g, at: $e.at}]
+  | .token = $token | .started_at = $e.at | .nudges = 0
+  | (if .warnings then .warnings |= map(select(.step != $g)) else . end)
+  | del(.idle_since, .nudged_at, .command_wait, .check_state, .errand_wait, .watching[$e.watcher]);
+def end_errand($result; $why; $now): if .errand == null then . else .errand.key as $k
+  | .errands |= map(if .key == $k then . + {result: $result, ended_at: $now} + (if $why then {why: $why} else {} end) else . end)
+  | .watched_at = $now | del(.errand, .nudges, .idle_since, .nudged_at, .command_wait, .check_state) end;
+# What the watchers found is about one stop.
+def leave_stop: del(.watching, .watched_at, .errand_wait);
 # Make a goal wait for its turn to resume. $kept is what it held until now, $others what other goals hold.
 # If it held something and everything it needs next is free or its own, it reserves that until it
 # resumes, so that no other goal takes it in between. Otherwise it releases everything: a goal that
@@ -251,7 +301,7 @@ def approve($id; $ph; $now; $by):
   | (.goals[] | select(.id == $id)) |= (holds($ph) as $kept
     | .approvals += [{gate: cur_step.name, at: $now} + $by] | del(.gate_since)
     | if (step_idx + 1) >= (steps_of | length) then .status = "done" | .done_at = $now
-      else .step = (step_idx + 1)
+      else leave_stop | .step = (step_idx + 1)
         | if is_gate then .status = "gate" | .gate_since = $now else wait_turn($kept; $h) end
       end);
 # Record the commit at which a goal arrived at a new step. Goals released by that arrival start from
@@ -260,12 +310,15 @@ def mark_reached($id; $sha; $now):
   (.goals[] | select(.id == $id)) |= (
     if .status != "done" and $sha != "" then .reached[cur_step.name] = {at: $now, commit: $sha} else . end);
 # Reject. Saving the feedback and rewinding the step are one write, so feedback cannot get lost.
+# This cancels an errand. Without prompted_step, no earlier declaration can pass for one of the step.
 def reject($id; $to; $text; $ph; $now; $by):
   held_except($id; $ph) as $h
   | (.goals[] | select(.id == $id)) |= (holds($ph) as $kept
     | .feedback += [{step: steps_of[$to].name, from: cur_step.name, text: $text, at: $now} + $by]
+    | watch_gate.name as $g | (if .warnings then .warnings |= map(select(.step != $g)) else . end)
+    | end_errand("cancelled"; null; $now) | leave_stop
     | .step = $to | wait_turn($kept; $h) | .nudges = 0
-    | del(.gate_since, .idle_since, .park_reason));
+    | del(.prompted_step, .gate_since, .idle_since, .park_reason));
 # Is the goal stopped at this gate, since this time? Used to check that a verdict from outside is for
 # the current stop and not for an earlier visit to the same gate.
 def at_gate($id; $gate; $since):
@@ -277,6 +330,9 @@ def pending_feedback: cur_step.name as $n | [(.feedback // [])[] | select(.step 
 def branch_clashes($prefix):
   [.goals[] | select(.status != "done") | {id, repo: (.repo // .cwd), branch: (.branch // ($prefix + .id))}]
   | group_by([.repo, .branch]) | map(select(length > 1) | "several goals use the branch \(.[0].branch): \(map(.id) | join(", "))");
+def ext_name: type == "string" and test("^[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*$");
+def bad_checks: .[] | . as $c | (if type == "string" then {run: .} elif type == "object" then . else {} end)
+  | select(((.run | ext_name) and ((.on_fail // "park") | IN("park", "warn"))) | not) | $c | tojson;
 def problems:
   [.goals[].id] as $ids
   | [ ($ids | group_by(.) | map(select(length > 1) | "duplicate ID: \(.[0])"))[],
@@ -307,10 +363,13 @@ def problems:
                  ($s[] | select(.checks != null) | .name as $n
                    | if (.type // "agent") != "agent" then "\($g): \($n) is a gate and cannot have checks"
                      elif (.checks | type) != "array" then "\($g): step \($n): checks must be an array"
-                     else (.checks[] | . as $c | (if type == "string" then {run: .} elif type == "object" then . else {} end)
-                       | select(((.run | type) == "string" and (.run | test("^[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*$"))
-                           and ((.on_fail // "park") | IN("park", "warn"))) | not)
-                       | "\($g): step \($n) has an invalid check: \($c | tojson)") end),
+                     else (.checks | bad_checks | "\($g): step \($n) has an invalid check: \(.)") end),
+                 ($s[] | select(.watch != null or .watch_checks != null) | .name as $n
+                   | if (.type // "agent") != "gate" then "\($g): \($n) is not a gate and cannot have watch or watch_checks"
+                     elif ((.watch // []) | type) != "array" or ((.watch_checks // []) | type) != "array" then "\($g): step \($n): watch and watch_checks must be arrays"
+                     elif ((.watch // []) | length) == 0 then (select(.watch_checks != null) | "\($g): step \($n) has watch_checks but no watch")
+                     else (.watch[] | select(ext_name | not) | "\($g): step \($n) has an invalid watcher: \(tojson)"),
+                          ((.watch_checks // []) | bad_checks | "\($g): step \($n) has an invalid check: \(.)") end),
                  ($s[0] | select((.type // "agent") != "agent") | "\($g): the first step must be a work step"),
                  ($s[] | select((.type // "agent") == "agent" and (.prompt // "") == "" and (.prompt_file // "") == "") | "\($g): step \(.name) has no prompt"),
                  ($s[] | select((.prompt // "") != "" and (.prompt_file // "") != "") | "\($g): step \(.name) has both prompt and prompt_file"),
@@ -362,8 +421,15 @@ park() {
   notify_human "pefleet: $id is parked" "$reason"
 }
 
-# The worker cannot or must not go on with its current request.
-give_up() { park "$@"; }
+# The worker cannot or must not go on with its current request. An errand ends, and the goal stays where it is.
+give_up() {
+  local id="$1" reason="$2"
+  [ "$(get_field "$id" '.errand != null')" = true ] || { park "$@"; return; }
+  goal_if "$id" '.errand != null' --arg r "$reason" --argjson now "$(now)" \
+    '.errand.watcher as $w | end_errand("failed"; $r; $now) | .watching[$w].note = "its errand failed: " + $r' || return 1
+  log "ERRAND $id: failed: $reason"
+  notify_human "pefleet: an errand of $id failed" "$reason"
+}
 
 # --- Workers ------------------------------------------------------------------
 # Herdr allows 32 characters for this name, which is where the limit on goal IDs comes from.
@@ -512,21 +578,24 @@ artifacts_of() {
 # echoes the prompt, and the echo would be mistaken for a declaration. The token changes with every
 # attempt, so a declaration from an earlier attempt does not count.
 build_prompt() {
-  local id="$1" token="$2" body="$3" arts branch wt rule cur
+  local id="$1" token="$2" body="$3" arts branch wt rule cur what="step"
   arts=$(artifacts_of "$id" | sed 's/^/  - /')
   branch=$(get_field "$id" '.branch // empty')
   printf '%s\n\n' "$body"
   printf '%s\n' "--- Ground rules (from the orchestrator) ---"
   printf '%s\n' "- When all the work is finished, declare it on a line of its own at the end of your reply. The line is \`${DONE_MARK}\`, a colon and a space, then \`${id}\` and \`${token}\` separated by a space. Write it as plain text without backticks."
   printf '%s\n' "- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: \`${HUMAN_MARK}\`, a colon and a space, then \`${token}\` and the reason. Plain text, no backticks."
-  if [ "$(get_field "$id" has_steps)" = true ]; then
+  if [ "$(get_field "$id" '.errand != null')" = true ]; then
+    what="errand"
+    printf '%s\n' "- Do only what this errand asks for. It is not a step of the goal."
+  elif [ "$(get_field "$id" has_steps)" = true ]; then
     printf '%s\n' "- Do only what this step asks for. Do not go on to the work of later steps."
   fi
   wt=$(get_field "$id" '.worktree // empty')
   if [ -n "$wt" ]; then
     rule="- The working directory is a git worktree used only for this goal (branch ${branch})."
     if [ "$(get_field "$id" duty.any_branch)" = true ]; then
-      rule="$rule Commit your changes. In this step you may create and switch to other branches."
+      rule="$rule Commit your changes. In this $what you may create and switch to other branches."
     else
       rule="$rule Commit your changes to this branch. Do not switch branches."
       # An earlier step with any_branch may have left the worktree elsewhere.
@@ -534,7 +603,7 @@ build_prompt() {
       [ "$cur" = "$branch" ] || rule="$rule The worktree is on ${cur:-a detached HEAD} now, so switch back to ${branch} first."
     fi
     if [ "$(get_field "$id" duty.push)" = true ]; then
-      rule="$rule You may push, but push only what this step asks for."
+      rule="$rule You may push, but push only what this $what asks for."
     else
       rule="$rule Do not push."
     fi
@@ -572,7 +641,7 @@ deliver() {
   local id="$1" text="$2" rc n=0
   while [ "$n" -lt 2 ]; do
     n=$((n + 1))
-    [ -z "$GUARDED" ] || [ "$(progress_of "$GUARDED")" = "$GUARDED_AT" ] || overtaken
+    still_guarded || overtaken
     send_prompt_verified "$id" "$text"; rc=$?
     [ "$rc" -eq 0 ] && { set_field "$id" prompt_sends "$n"; return 0; }
     [ "$rc" -eq 2 ] && { give_up "$id" "the agent is waiting for an approval or an answer (prompt not sent)"; return 1; }
@@ -886,6 +955,10 @@ step_body() {
   get_field "$id" 'pending_feedback | if length == 0 then empty else
     "\n--- Feedback ---\nThis step was rejected. Continue from your earlier work and address the following.\n"
     + (map("- (from " + .from + ") " + .text) | join("\n")) end'
+  # pefleet cannot interrupt a worker, so it may still be on an errand that was given up or cancelled.
+  get_field "$id" '(.step_started_at // 0) as $t | (.errands // []) | last // empty
+    | select(.result != "done" and .ended_at > $t)
+    | "\nIf you are still working on the errand you got while the goal was waiting, stop. It no longer counts. Do not declare it."'
 }
 
 # Give the current step to the worker. Every step and every attempt gets a new token.
@@ -1139,8 +1212,8 @@ goal_env() {
   PEFLEET_GOAL_BRANCH=$(get_field "$id" '.branch // empty'); PEFLEET_GOAL_REPO=$(get_field "$id" '.repo // empty')
   PEFLEET_GOAL_WORKTREE=$(get_field "$id" '.worktree // empty'); PEFLEET_GOAL_WORKDIR=$(get_field "$id" '.workdir // empty')
   PEFLEET_GOAL_BASE=$(get_field "$id" '.base_commit // empty'); PEFLEET_GOAL_TRANSCRIPT=$(find_transcript "$id")
-  PEFLEET_STEP=$(get_field "$id" duty.name); PEFLEET_STEP_STARTED_AT=$(get_field "$id" '.step_started_at // empty')
-  PEFLEET_STEP_ATTEMPT=$(get_field "$id" '.attempts[duty.name] // 1')
+  PEFLEET_STEP=$(get_field "$id" duty.name); PEFLEET_STEP_STARTED_AT=$(get_field "$id" '.errand.at // .step_started_at // empty')
+  PEFLEET_ERRAND_KEY=$(get_field "$id" '.errand.key // empty'); PEFLEET_STEP_ATTEMPT=$(get_field "$id" '.attempts[duty.name] // 1')
   unset PEFLEET_SNAPSHOT
   # All of these, and the settings from pefleet.conf
   # shellcheck disable=SC2086,SC2163
@@ -1347,6 +1420,13 @@ after_advance() {
 # The worker has met everything its current request demands.
 complete() {
   local id="$1"
+  if [ "$(get_field "$id" '.errand != null')" = true ]; then
+    # The goal stays at its gate, now with the commit that contains the fix.
+    qset --arg id "$id" --argjson now "$(now)" --arg sha "$(head_commit "$id")" \
+      "$JQ_DEFS"'(.goals[] | select(.id == $id)) |= end_errand("done"; null; $now) | mark_reached($id; $sha; $now)' \
+      && log "ERRAND $id: done"
+    return
+  fi
   qset --arg id "$id" --argjson ph "$(ph)" --argjson now "$(now)" --arg sha "$(head_commit "$id")" \
     "$JQ_DEFS advance(\$id; \$ph; \$now) | mark_reached(\$id; \$sha; \$now)"
   after_advance "$id"
@@ -1355,6 +1435,8 @@ complete() {
 reap_goal() {
   local id="$1" ast token out dline hline miss started limit idle_since reason quiet tr tools
   guard "$id" round
+  # A person may have decided since the round picked this goal.
+  [ "$(get_field "$id" '.status == "running" or .errand.sent_at != null')" = true ] || return 0
   ast=$(term_state "$id"); ast="${ast%% *}"
   [ -n "$ast" ] || { give_up "$id" "the worker is gone ($(agent_name "$id"))"; return; }
   token=$(get_field "$id" .token)
@@ -1437,6 +1519,131 @@ $miss" "declared completion without meeting the conditions: $(tr '\n' ' ' <<<"$m
   fi
 }
 
+# --- Watching goals that wait -------------------------------------------------------
+# While a goal is stopped at a gate with watch, or done and not cleaned after it, its watchers run every
+# PEFLEET_WATCH_SECS. A watcher is an extension, and uses the same exit codes:
+#   10  the worker has something to fix. The first line of the output is a key, the rest the request
+#   30  look again at the next interval, however often
+# 20 and a broken watcher go to a person, once. The worker gets its request as an errand, which is
+# decided like a step (reap_goal) but leaves the goal where it is.
+
+# Can the worker take a request now? One that only looks busy can.
+worker_free() {
+  local st; st=$(term_state "$1")
+  case "${st%% *}" in ""|blocked) return 1 ;; working) settled "$1" || return 1 ;; esac
+  ! agent_running "$1"
+}
+
+# Tell a person about the answer of a watcher, but only once for each kind of trouble until the watcher
+# finds nothing wrong. The time is recorded before the notification: a crash may lose it, not repeat it.
+# $3: the kind (person or broken), $4: the message
+tell_once() {
+  local id="$1" name="$2" kind="$3" text; text=$(brief "$4")
+  if goal_if "$id" '(.watching[$w].told // []) | index($k) == null' --arg w "$name" --arg k "$kind" --arg t "$text" \
+      '.watching[$w] |= {note: $t, told: ((.told // []) + [$k])}'; then
+    log "WATCH $id: $name: $text"
+    notify_human "pefleet: $id needs a person" "$name: $text"
+  else
+    goal_if "$id" '.watching[$w].note != $t' --arg w "$name" --arg t "$text" '.watching[$w].note = $t' || true
+  fi
+}
+
+# The watcher reports something for which the worker has already had an errand.
+tell_repeat() {
+  local id="$1" name="$2" key="$3" text; text="an errand did not fix this: $(brief "$4")"
+  # The reason why an errand failed says more, so it stays in the list.
+  goal_if "$id" '.watching[$w].note == null' --arg w "$name" --arg t "$text" '.watching[$w].note = $t' || true
+  goal_if "$id" 'any(.errands[]; .key == $k and .told != true)' --arg k "$key" \
+    '.errands |= map(if .key == $k then .told = true else . end)' || return 0
+  log "WATCH $id: $name asks again for $key"
+  notify_human "pefleet: $id needs a person" "$name: $text"
+}
+
+# The goal's own prompt is left out. An errand never goes to a new worker, so the worker knows it.
+# On failure print the reason and return 1.
+errand_body() {
+  local id="$1" name="$2" text="$3"
+  printf '%s\n' "This is an errand, not a step of the goal. $(get_field "$id" 'if .status == "done" then "The goal is done, but its result is still being watched." else "The goal waits for a person at the gate " + cur_step.name + "." end') Meanwhile $name found something to fix. Fix only this, on top of your earlier work, and then stop. Do not go on to other steps."
+  printf '\n%s\n' "--- What $name found ---"
+  awk '{ print "> " $0 }' <<<"$text"
+  rules_text "$id" "$(get_field "$id" duty.name)"
+}
+
+# Send the worker an errand. Fails if it could not start, so that the next watcher can have its turn.
+# $5: true if an errand has had to wait before
+start_errand() {
+  local id="$1" name="$2" key="$3" text="$4" waited="$5" body token
+  body=$(errand_body "$id" "$name" "$text") || { tell_once "$id" "$name" broken "cannot build the request: $(tail -1 <<<"$body")"; return 1; }
+  token=$(new_token)
+  # The watcher may have taken a while, so ask again whether the worker is free.
+  if ! worker_free "$id" || ! goal_if "$id" '.errand == null and watchers != [] and (key_seen($k) | not) and errand_blockers($q; $ph; $max) == []' \
+      --arg k "$key" --arg w "$name" --arg x "$text" --arg t "$token" --argjson ph "$(ph)" --argjson max "$PEFLEET_MAX_ERRANDS" --argjson now "$(now)" \
+      'open_errand({watcher: $w, key: $k, text: $x, at: $now}; $t)'; then
+    goal_if "$id" '.errand == null' '.errand_wait = true' || true
+    [ "$waited" = true ] || log "WAIT $id: an errand from $name has to wait"
+    return 1
+  fi
+  log "ERRAND $id: from $name ($key): $(grep -m 1 '[^[:space:]]' <<<"$text")"
+  deliver "$id" "$(build_prompt "$id" "$token" "$body")" || return 0
+  qset --arg id "$id" --argjson now "$(now)" '(.goals[] | select(.id == $id)) |= (.errand.sent_at = $now | .started_at = $now)' || exit 1
+}
+
+watch_goal() {
+  local id="$1" name msg rc key text waited
+  guard "$id" round
+  worker_free "$id" || return 0
+  waited=$(get_field "$id" '.errand_wait == true')
+  # Of two processes, only one gets to look.
+  goal_if "$id" 'look_due($q; $ph; $max; $now; $secs)' --argjson ph "$(ph)" --argjson max "$PEFLEET_MAX_ERRANDS" \
+    --argjson now "$(now)" --argjson secs "$PEFLEET_WATCH_SECS" '.watched_at = $now | del(.errand_wait)' || return 0
+  for name in $(get_field "$id" 'watchers[]'); do
+    msg=$(run_extension "$id" "$name"); rc=$?
+    still_guarded || overtaken
+    case "$rc" in
+      0) goal_if "$id" '.watching[$w] != null' --arg w "$name" 'del(.watching[$w])' || true ;;
+      10)
+        key=$(sed -n '1{s/^[[:space:]]*//;s/[[:space:]]*$//;p;}' <<<"$msg"); text=$(sed 1d <<<"$msg")
+        if [ -z "$key" ] || ! grep -q '[^[:space:]]' <<<"$text"; then
+          tell_once "$id" "$name" broken "it is broken: it asked for a fix without a key and a request"
+        elif [ "$(q --arg id "$id" --arg k "$key" "$JQ_DEFS"'.goals[] | select(.id == $id) | key_seen($k)')" = true ]; then
+          tell_repeat "$id" "$name" "$key" "$text"
+        elif start_errand "$id" "$name" "$key" "$text" "$waited"; then return 0
+        fi ;;
+      20) tell_once "$id" "$name" person "$msg" ;;
+      30) ;;
+      *) tell_once "$id" "$name" broken "$msg" ;;
+    esac
+  done
+  return 0
+}
+
+# If the round crashes while it sends an errand, nobody else would ever pick that errand up.
+watch_guarded() {
+  ( watch_goal "$1" ) && return 0
+  log "ERROR $1: watching the goal crashed"
+  [ "$(get_field "$1" '.errand != null and .errand.sent_at == null')" != true ] || give_up "$1" "sending the errand crashed"
+}
+
+# An errand that the last daemon was sending when it ended. It is never sent again. If the worker shows
+# it, it has arrived, and the rounds carry on with it.
+recover_errand() {
+  local id="$1"
+  guard "$id" round
+  if term_read "$id" | grep -F -- "\`$(get_field "$id" .token)\`" >/dev/null; then
+    goal_if "$id" '.errand != null' --argjson now "$(now)" '.errand.sent_at = $now' || return 0
+    log "INFO $id: carrying on with the errand that was being sent"
+  else give_up "$id" "pefleet stopped while it sent the errand (it may or may not have arrived)"; fi
+}
+
+# Is there a done goal whose worker can still get an errand?
+watching_done_goals() {
+  local id
+  for id in $(q -r "$JQ_DEFS"'.goals[] | select(.status == "done" and watchers != []) | .id'); do
+    [ -z "$(term_state "$id")" ] || return 0
+  done
+  return 1
+}
+
 # --- Gate verdicts from outside --------------------------------------------------
 # A review tool or any other program puts its verdict on a gate into PEFLEET_VERDICT_DIR as a JSON file.
 # The next round picks it up and applies it with the same write as the approve and reject commands.
@@ -1453,6 +1660,14 @@ $miss" "declared completion without meeting the conditions: $(tr '\n' ' ' <<<"$m
 #
 # Write the file under another name first, then mv it to *.json, so that no half-written file is read.
 # Applied files move to applied/. The others move to ignored/ along with the reason.
+
+# Is this an approval for the current stop of a goal whose worker is on an errand? It has to wait, because
+# the errand may still change what was approved.
+verdict_waits() {
+  local v
+  v=$(jq -c -s 'select(length == 1) | .[0] | objects | select(.verdict == "approve")' "$1" 2>/dev/null); [ -n "$v" ] || return 1
+  [ "$(q --argjson v "$v" "$JQ_DEFS"'any(.goals[]; .errand != null and .status == "gate" and .id == $v.goal and cur_step.name == $v.gate and .gate_since == $v.since)')" = true ]
+}
 
 # Apply one verdict. Succeeds if it was applied. Otherwise prints the reason and fails.
 apply_verdict() {
@@ -1484,7 +1699,7 @@ apply_verdict() {
   by=$(jq -cn --arg s "$src" --arg f "$name" '{source: $s, via: ("verdict:" + $f)}')
   if [ "$verdict" = "approve" ]; then
     qset --arg id "$id" --arg gate "$gate" --argjson since "$since" --argjson ph "$(ph)" --argjson now "$(now)" --arg sha "$(head_commit "$id")" --argjson by "$by" \
-      "$JQ_DEFS"'if at_gate($id; $gate; $since) then approve($id; $ph; $now; $by) | mark_reached($id; $sha; $now) else . end' \
+      "$JQ_DEFS"'if at_gate($id; $gate; $since) and (any(.goals[]; .id == $id and .errand != null) | not) then approve($id; $ph; $now; $by) | mark_reached($id; $sha; $now) else . end' \
       || { echo "cannot write the queue"; return 1; }
     [ "$(get_field "$id" '(.approvals // []) | last | .via // empty')" = "verdict:$name" ] \
       || { echo "$id changed just before the verdict was applied"; return 1; }
@@ -1517,9 +1732,12 @@ apply_verdicts() {
   [ -d "$dir" ] || return 0
   for f in "$dir"/*.json; do
     [ -f "$f" ] || continue
+    ! verdict_waits "$f" || continue
     name=$(basename "$f"); work="$dir/.taking.$$.$name"
     mv "$f" "$work" 2>/dev/null || continue
     if why=$(apply_verdict "$work" "$name"); then dest="applied"; else dest="ignored"; fi
+    # An errand started after we looked. Put the file back, unless there is a newer one by now.
+    if [ "$dest" = ignored ] && verdict_waits "$work" && [ ! -e "$f" ]; then mv "$work" "$f"; continue; fi
     stamp=$(date +%Y%m%d-%H%M%S)
     mkdir -p "$dir/$dest" && mv "$work" "$dir/$dest/$stamp-$name"
     if [ "$dest" = "ignored" ]; then
@@ -1535,13 +1753,20 @@ cmd_gates() {
   need_queue
   q -c "$JQ_DEFS"'.goals[] | select(.status == "gate")
     | {goal: .id, gate: cur_step.name, since: .gate_since, note: (cur_step.note // null), hold: (cur_step.hold == true),
-       branch: (.branch // null), worktree: (.worktree // null), commit: (.reached[cur_step.name].commit // null)}'
+       branch: (.branch // null), worktree: (.worktree // null), commit: (.reached[cur_step.name].commit // null),
+       errand: (.errand != null)}'
 }
 
 # --- Rounds ---------------------------------------------------------------------
 tick() {
-  local id
+  local id ids
   ( apply_verdicts ) || log "ERROR processing verdicts crashed"
+  ids=$(q -r '.goals[] | select(.errand.sent_at != null) | .id')
+  for id in $ids; do
+    ( reap_goal "$id" ) || log "ERROR $id: collecting the result of the errand crashed"
+  done
+  # Approvals that waited for an errand come before anything that could start another one.
+  [ -z "$ids" ] || ( apply_verdicts ) || log "ERROR processing verdicts crashed"
   # One failure must not stop everything, so each goal runs in its own subshell.
   for id in $(q -r '.goals[] | select(.status == "running") | .id'); do
     ( reap_goal "$id" ) || log "ERROR $id: collecting the result crashed"
@@ -1551,6 +1776,11 @@ tick() {
   done
   while id=$(claim_next) && [ -n "$id" ]; do
     launch_guarded "$id"
+  done
+  # Last, because watchers take time, and so that goals get their resources before errands do.
+  for id in $(q -r --argjson ph "$(ph)" --argjson max "$PEFLEET_MAX_ERRANDS" --argjson now "$(now)" --argjson secs "$PEFLEET_WATCH_SECS" \
+      "$JQ_DEFS"'. as $q | .goals[] | select(look_due($q; $ph; $max; $now; $secs)) | .id'); do
+    watch_guarded "$id"
   done
 }
 
@@ -1566,6 +1796,9 @@ cmd_run() {
   for id in $(q -r '.goals[] | select(.status == "launching") | .id'); do
     park "$id" "the last launch was interrupted (the prompt may or may not have been sent)"
   done
+  for id in $(q -r '.goals[] | select(.errand != null and .errand.sent_at == null) | .id'); do
+    ( recover_errand "$id" ) || log "ERROR $id: recovering the errand crashed"
+  done
   log "RUN started (up to ${PEFLEET_MAX_PARALLEL} goals, every ${PEFLEET_TICK_SECS}s)"
   local waiting_human=0 busy human summary
   while :; do
@@ -1574,16 +1807,17 @@ cmd_run() {
     # a single look at the queue: a person may hand a goal back at any moment, and between two looks it
     # would be missing from both.
     read -r busy human summary <<<"$(q -r --argjson ph "$(ph)" "$JQ_DEFS"'
-      "\(active + (claimable($ph) | length)) \([.goals[] | select(.status == "gate" or .status == "park")] | length) "
+      "\(active + (claimable($ph) | length) + ([.goals[] | select(.errand != null)] | length)) \([.goals[] | select(.status == "gate" or .status == "park")] | length) "
       + ([.goals[].status] | group_by(.) | map("\(.[0])=\(length)") | join(" "))')"
     if [ "$busy" = 0 ]; then
       # A person can hand a gated or parked goal back at any time. Keep going while there are any, so
       # that the next round picks up an approval or a rejection. Log the wait once, when it begins.
-      if [ "$PEFLEET_WAIT_HUMAN" != 1 ] || [ "$human" = 0 ]; then
+      # A done goal with watchers is not finished either until a person cleans it.
+      if [ "$PEFLEET_WAIT_HUMAN" != 1 ] || { [ "$human" = 0 ] && ! watching_done_goals; }; then
         log "RUN finished: nothing left to do without a person (${summary})"
         break
       fi
-      [ "$waiting_human" = 1 ] || log "RUN waiting: only goals that need a person are left (${summary}). Stop with: pefleet.sh stop"
+      [ "$waiting_human" = 1 ] || log "RUN waiting: only goals that need a person or are being watched are left (${summary}). Stop with: pefleet.sh stop"
       waiting_human=1
     else
       waiting_human=0
@@ -1620,7 +1854,8 @@ missing_files() {
   local id kind name
   jq -r '.[] | select(.status != "done") | .id as $g | (.steps // [])[]
       | ((.prompt_file // empty | [$g, "prompts", .]),
-         ((.checks // [])[] | [$g, "extensions", (if type == "string" then . else .run end)])) | @tsv' \
+         ((.watch // [])[] | [$g, "extensions", .]),
+         ((.checks // [])[], (.watch_checks // [])[] | [$g, "extensions", (if type == "string" then . else .run end)])) | @tsv' \
     | while IFS="$(printf '\t')" read -r id kind name; do
         find_file "$kind" "$name" >/dev/null || printf '%s: no such file in %s: %s\n' "$id" "$kind" "$name"
       done
@@ -1690,8 +1925,8 @@ cmd_list() {
   # QUIET: for running goals, the time since the last timestamp in the transcript, or ? without one.
   # Rounds set and clear the mark for waiting on a command. A mark older than the last record is not shown.
   # An idle worker that waits for a background command gets its mark earlier than a busy one.
-  local id quiet qmap="{}" limit
-  for id in $(q -r '.goals[] | select(.status == "running") | .id'); do
+  local id quiet qmap="{}" limit gone="[]"
+  for id in $(q -r '.goals[] | select(.status == "running" or .errand != null) | .id'); do
     if quiet=$(quiet_secs "$id"); then
       quiet="${quiet%% *}"
       limit="$PEFLEET_STALL_SECS"
@@ -1700,7 +1935,15 @@ cmd_list() {
     else quiet="?"; fi
     qmap=$(jq -c --arg id "$id" --arg v "$quiet" '.[$id] = $v' <<<"$qmap")
   done
-  q -r --argjson ph "$(ph)" --argjson quiet "$qmap" "$JQ_DEFS"'
+  for id in $(q -r "$JQ_DEFS"'.goals[] | select(watchers != [] and .errand == null) | .id'); do
+    [ -n "$(term_state "$id")" ] || gone=$(jq -c --arg id "$id" '. + [$id]' <<<"$gone")
+  done
+  q -r --argjson ph "$(ph)" --argjson quiet "$qmap" --argjson gone "$gone" --argjson max "$PEFLEET_MAX_ERRANDS" "$JQ_DEFS"'
+    def watch_notes($q): .id as $id | if watchers == [] then empty else
+      (.errand // empty | "working on an errand from \(.watcher): \(.text | split("\n") | map(select(test("\\S"))) | .[0] | .[:100])"),
+      (select(.errand_wait == true) | errand_blockers($q; $ph; $max) | select(. != []) | "an errand waits for " + join(",")),
+      ((.watching // {}) | to_entries[] | "\(.key): \(.value.note)"),
+      (select(IN($gone[]; $id)) | "not watched, because its worker is gone") end;
     . as $q | (["ID", "STATUS", "STEP", "QUIET", "WAITING-ON", "NOTE"] | @tsv),
     (.goals[] | ($quiet[.id] // "-") as $qt | [ .id, .status, step_label, ($qt | sub(" \\*$"; "")),
         (if .status == "pending" or .status == "waiting"
@@ -1710,19 +1953,22 @@ cmd_list() {
          // .park_reason
          // (if .status == "gate" then "waiting for review" + (if cur_step.hold == true then " (holding resources)" else "" end)
                                        + (if cur_step.note then ": " + cur_step.note else "" end)
-                                       + (if warned != "" then " (" + warned + ")" else "" end) else null end)
+                                       + (if warned != "" then " (" + warned + ")" else "" end)
+                                       + ([watch_notes($q)] | map("; " + .) | join("")) else null end)
          // (if .status == "waiting" and (pending_feedback | length) > 0 then "has feedback to address" else null end)
          // (if .status == "running" and .command_wait != null and ($qt | endswith("*")) then "waiting for a command (" + .command_wait + ")" else null end)
-         // (if .status == "done" and warned != "" then warned else null end)
+         // (if .status == "done" then [(warned | select(. != "")), watch_notes($q)] | if . == [] then null else join("; ") end else null end)
          // "-") ] | @tsv)' | column -t -s "$(printf '\t')"
 }
 
 cmd_rm() {
   need_queue; local id="${1:?usage: rm <id>}"
+  guard "$id" person
   case "$(get_field "$id" .status)" in
     "") die "no such goal: $id" ;;
     launching|running) die "$id is running. Stop it first (done or reset)" ;;
   esac
+  [ "$(get_field "$id" '.errand != null')" != true ] || die "the worker of $id is on an errand. Cancel it first (reject, done or reset)"
   local wt; wt=$(get_field "$id" '.worktree // empty')
   qset --arg id "$id" 'del(.goals[] | select(.id == $id))' || die "cannot write the queue"
   rm -rf "${PEFLEET_HOME:?}/goals/$id"
@@ -1740,13 +1986,17 @@ cmd_clean() {
     [ "$(get_field "$id" .status)" = "done" ] || { echo "$id: kept, because it is not done" >&2; rc=1; continue; }
     wt=$(get_field "$id" '.worktree // empty'); [ -n "$wt" ] || { echo "$id: has no worktree"; continue; }
     repo=$(get_field "$id" .repo); ws=$(get_field "$id" '.workspace // empty')
+    # Without .workdir the goal is no longer watched, so no errand can start while the worktree goes away.
+    goal_if "$id" '.status == "done" and .errand == null' '(if .workdir then .cleaning = .workdir else . end) | del(.workdir)' \
+      || { echo "$id: kept, because its worker is on an errand (done cancels it)" >&2; rc=1; continue; }
     if out=$(git -C "$repo" worktree remove "$wt" 2>&1); then
       # The worker's place has lost its working directory, so close it too
       [ -z "$ws" ] || term_close "$id" "$ws" >/dev/null 2>&1 || true
       qset --arg id "$id" --argjson now "$(now)" \
-        '(.goals[] | select(.id == $id)) |= (.cleaned_at = $now | del(.worktree, .workdir, .workspace, .pane))'
+        '(.goals[] | select(.id == $id)) |= (.cleaned_at = $now | del(.worktree, .workdir, .workspace, .pane, .cleaning))'
       log "CLEAN $id: removed the worktree ${wt} (branch $(get_field "$id" .branch) is kept)"
     else
+      goal_if "$id" '.cleaning != null' '(.workdir //= .cleaning) | del(.cleaning)'
       echo "$id: worktree kept ($(tail -1 <<<"$out"))" >&2; rc=1
     fi
   done
@@ -1758,8 +2008,8 @@ cmd_mark() {
   need_queue; local st="$1" id="${2:?an ID is required}"
   [ -n "$(get_field "$id" .status)" ] || die "no such goal: $id"
   qset --arg id "$id" --arg st "$st" --argjson now "$(now)" \
-    '(.goals[] | select(.id == $id)) |= (.status = $st | .marked_by_human_at = $now | del(.idle_since, .park_reason, .done_ready_at)
-                                           | if $st == "pending" then del(.step, .reached, .attempts, .check_state, .warnings) else . end)'
+    "$JQ_DEFS"'(.goals[] | select(.id == $id)) |= (end_errand("cancelled"; null; $now) | .status = $st | .marked_by_human_at = $now | del(.idle_since, .park_reason, .done_ready_at)
+                                           | if $st == "pending" then leave_stop | del(.step, .prompted_step, .reached, .attempts, .check_state, .warnings) else . end)'
   log "MARK $id: set to $st by a person"
 }
 
@@ -1800,8 +2050,11 @@ cmd_continue() {
 
 # Approve a gate and move on to the next step (the next round gives it to the worker).
 cmd_approve() {
-  need_queue; local id="${1:?usage: approve <id>}"
+  need_queue; local id="${1:?usage: approve <id>}" name
+  guard "$id" person
   [ "$(get_field "$id" .status)" = "gate" ] || die "$id is not waiting at a gate"
+  name=$(get_field "$id" '.errand.watcher // empty')
+  [ -z "$name" ] || die "the worker of $id is on an errand from $name, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
   local gate; gate=$(get_field "$id" step_label)
   qset --arg id "$id" --argjson ph "$(ph)" --argjson now "$(now)" --arg sha "$(head_commit "$id")" \
     "$JQ_DEFS approve(\$id; \$ph; \$now; $BY_CLI) | mark_reached(\$id; \$sha; \$now)" || die "cannot write the queue"
@@ -1880,15 +2133,15 @@ Usage: pefleet.sh <command> [arguments]
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   next                     print the goals that could start or resume now, without starting them
   tick                     run a single round
-  run                      run rounds until every goal is done. Goals at a gate or parked keep it waiting
+  run                      run rounds until every goal is done. Goals at a gate, parked or watched keep it waiting
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
-  approve <id>             approve the gate a goal is waiting at and move on
+  approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   gates                    print the goals waiting at a gate as JSON (for review tools)
   reject <id> <feedback> [--to STEP]
-                           send a goal at a gate, or a parked one, back to an earlier work step
+                           send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on
-  done <id> / reset <id>   set a goal to done / to pending at its first step
+  done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)
 
