@@ -1290,12 +1290,12 @@ test_rm_forgets_the_files_of_the_goal() {
 }
 
 test_daemon_finds_shipped_files_from_its_snapshot() {
-  # A copy of the script with a prompt next to it, started through a symlink
-  mkdir -p "$T/dist/prompts" "$T/bin"; cp "$PEFLEET" "$T/dist/pefleet.sh"; echo "shipped text" > "$T/dist/prompts/impl.md"
-  ln -s ../dist/pefleet.sh "$T/bin/pefleet"; PEFLEET="$T/bin/pefleet"
-  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt_file": "impl.md"}]')"
+  # A prompt that comes with pefleet, and an executable started through two links
+  local text; text=$(grep -v '{{' "$ROOT/prompts/design.md" | tail -1); ng test -z "$text"
+  mkdir "$T/opt" "$T/bin"; ln -s "$PEFLEET" "$T/opt/current"; ln -s ../opt/current "$T/bin/pefleet"; PEFLEET="$T/bin/pefleet"
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt_file": "design.md"}]')"
   quiet p run
-  eq "done" "$(status a)"; has "$(cat "$STUB/out/pf-a")" "shipped text"
+  eq "done" "$(status a)"; has "$(cat "$STUB/out/pf-a")" "$text"
 }
 
 # --- Pipelines ------------------------------------------------------------------
@@ -1438,11 +1438,10 @@ echo "$PEFLEET_STEP_STARTED_AT" > "$PEFLEET_GOAL_STATE/started"' | ext context
 }
 
 test_own_extension_replaces_the_shipped_one() {
-  mkdir -p "$T/dist/extensions"; cp "$PEFLEET" "$T/dist/pefleet.sh"; PEFLEET="$T/dist/pefleet.sh"
-  printf '#!/bin/sh\necho shipped; exit 20\n' > "$T/dist/extensions/same"; chmod +x "$T/dist/extensions/same"
-  quiet p add a "A" --steps-file "$(checked '["same"]')"; quiet p tick; quiet p tick
-  has "$(field a .park_reason)" "shipped"
-  echo 'exit 0' | ext same; ok quiet p accept a
+  # The shipped check asks for a person if there is no transcript
+  quiet p add a "A" --steps-file "$(checked '["review/ran"]')"; quiet p tick; quiet p tick
+  has "$(field a .park_reason)" "there is no transcript"
+  echo 'exit 0' | ext review/ran; ok quiet p accept a
 }
 
 test_checks_are_validated() {
@@ -1878,19 +1877,25 @@ test_run_exits_when_nothing_can_progress() {
   eq "" "$(ls "$PEFLEET_HOME/snapshots" 2>/dev/null)" "a snapshot, if there was one, is removed at the end"
 }
 
-test_run_survives_script_rewrite() {
-  only_for_bash "a running binary cannot be overwritten in place"
-  # The daemon runs a copy of itself, so rewriting the script meanwhile does not affect it
-  cp "$PEFLEET" "$T/pefleet.sh"
-  quiet "$T/pefleet.sh" add a "A"
-  quiet "$T/pefleet.sh" add b "B" --after a
-  "$T/pefleet.sh" run >/dev/null 2>&1 &
-  local pid=$!
-  sleep 0.5
-  echo 'exit 99' > "$T/pefleet.sh"
-  wait "$pid"; eq 0 "$?" "exit code of the daemon"
+# Replace the executable under a running daemon, which must not notice. $1: how
+replaced_while_running() {
+  cp "$PEFLEET" "$T/installed"; PEFLEET="$T/installed"
+  quiet p add a "A"; quiet p add b "B" --after a
+  start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"
+  "$1"; ng is_status b "done"; ng quiet p list
+  wait "$RUN_PID"; eq 0 "$?" "exit code of the daemon"
   eq "done" "$(status b)"
 }
+# bash reads on from where it was. In a file that is shorter than before it would only find the end
+overwrite() { local n; n=$(wc -c < "$T/installed"); yes 'exit 99' | head -c $((2 * n)) > "$T/installed"; }
+install_new() { printf '#!/bin/sh\nexit 99\n' > "$T/new"; chmod +x "$T/new"; mv "$T/new" "$T/installed"; }
+
+test_run_survives_script_rewrite() {
+  only_for_bash "a running binary cannot be overwritten in place"
+  replaced_while_running overwrite
+}
+
+test_run_survives_an_update() { replaced_while_running install_new; }
 
 test_interrupted_launch_is_parked_on_next_run() {
   quiet p add a "A"
@@ -3379,22 +3384,25 @@ test_errand_that_was_being_sent_when_the_daemon_stopped() {
   eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq 2 "$(prompts a)"; eq 1 "$(notices 'errand of a failed')"
 }
 
-# The stand-in kills the processes that are sending the prompt. $1: what to kill, seen from the stand-in
+# The stand-in kills processes of pefleet while it gets the prompt. $1: how
 killed_while_sending() {
   export PEFLEET_BACKEND=herdr; at_watched_gate a; broken_build
-  printf '#!/usr/bin/env bash\n[ "$1 $2" != "agent prompt" ] || { kill -9 %s; exit 1; }\nexec "%s" "$@"\n' "$1" "$ROOT/tests/fake-herdr" > "$T/herdr"
-  chmod +x "$T/herdr"; PEFLEET_HERDR="$T/herdr" quiet p tick
+  printf '#!/usr/bin/env bash\n[ "$1 $2" != "agent prompt" ] || { %s; exit 1; }\nexec "%s" "$@"\n' "$1" "$ROOT/tests/fake-herdr" > "$T/herdr"
+  chmod +x "$T/herdr"
+  # With set -m, the round gets a process group of its own. Its PID is also that of the group
+  # shellcheck disable=SC2016  # expanded by the inner bash
+  ( set -m; PEFLEET_HERDR="$T/herdr" bash -c 'echo $$ > "$0/round.pid"; exec "$1" tick' "$T" "$PEFLEET" & wait $! ) >/dev/null 2>&1
 }
 
 test_round_that_crashes_while_sending_an_errand() {
   only_for_bash "it kills the subshell that handles one goal, while the round goes on"
-  killed_while_sending '$PPID'
+  killed_while_sending 'kill -9 $PPID'
   has "$(cat "$PEFLEET_HOME/pefleet.log")" "ERROR a: watching the goal crashed"; rm "$PEFLEET_HOME/pefleet.log"
   eq failed "$(field a '.errands[0].result')"; eq 1 "$(notices 'errand of a failed')"; ok quiet p approve a
 }
 
 test_process_that_is_killed_while_sending_an_errand() {
-  killed_while_sending '$(ps -o ppid= -p $PPID) $PPID'
+  killed_while_sending "kill -9 -- -\$(cat '$T/round.pid')"
   ok has_field a .errand; eq null "$(field a .errand.sent_at)"; ng quiet p approve a
   quiet p tick
   eq failed "$(field a '.errands[0].result')" "the next round notices"; eq 1 "$(prompts a)"; ok quiet p approve a
