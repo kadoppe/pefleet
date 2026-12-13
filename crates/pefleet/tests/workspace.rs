@@ -344,7 +344,9 @@ fn remote_that_does_not_answer_can_be_given_up() {
     f.worktrees.fetch_limit = Duration::from_secs(60);
     f.worktrees.stop = Some(&STOP);
     (spec.id, spec.branch) = ("b".into(), "pefleet/b".into());
-    assert!(warned(&f.prepare(&spec).1));
+    let (prepared, facts) = f.prepare(&spec);
+    assert_eq!(prepared.unwrap_err(), "stopped while fetching origin/main");
+    assert!(facts.is_empty(), "{facts:?}");
     assert!(started.elapsed() < Duration::from_secs(30));
 }
 

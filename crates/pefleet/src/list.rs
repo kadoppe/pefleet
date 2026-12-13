@@ -4,8 +4,8 @@ use pefleet_kernel::json::{get, text, truthy};
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, Queue, Status, Time};
 
+use crate::facts;
 use crate::settings::Settings;
-use crate::worker;
 
 const HEAD: [&str; 6] = ["ID", "STATUS", "STEP", "QUIET", "WAITING-ON", "NOTE"];
 
@@ -59,7 +59,7 @@ fn quiet(settings: &Settings, goal: &Goal, now: Time) -> Quiet {
             long: false,
         };
     }
-    let Some(secs) = worker::silence(&settings.harness(), goal, now) else {
+    let Some(secs) = facts::silence(&settings.harness(), goal, now) else {
         return Quiet {
             text: "?".into(),
             long: false,
@@ -155,7 +155,7 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
     }
     let watching = goal.get("watching").as_object().into_iter().flatten();
     notes.extend(watching.map(|(name, about)| format!("{name}: {}", text(get(about, "note")))));
-    if !goal.has_errand() && !worker::is_there(settings, goal) {
+    if !goal.has_errand() && !facts::is_there(settings, goal) {
         notes.push("not watched, because its worker is gone".into());
     }
     notes

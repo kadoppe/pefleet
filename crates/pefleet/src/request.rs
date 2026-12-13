@@ -102,10 +102,11 @@ impl Requests<'_> {
             }
         }
         // pefleet cannot interrupt a worker, so it may still be on an errand that was given up or cancelled.
+        // Both can happen within one second. Then say it rather once too often.
         let zero = Value::from(0);
         let started = alt(goal.get("step_started_at"), &zero);
         let unfinished = |errand: &&Value| {
-            get(errand, "result") != "done" && order(get(errand, "ended_at"), started).is_gt()
+            get(errand, "result") != "done" && order(get(errand, "ended_at"), started).is_ge()
         };
         if items(goal.get("errands"))
             .last()

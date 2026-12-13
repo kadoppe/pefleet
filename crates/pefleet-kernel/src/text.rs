@@ -23,7 +23,8 @@ pub fn brief(message: &str) -> String {
     one_line(message).chars().take(300).collect()
 }
 
-pub(crate) fn one_line(message: &str) -> String {
+/// A text on one line. The end of the last line counts as a line break too, and becomes a blank.
+pub fn one_line(message: &str) -> String {
     format!("{message}\n").replace('\n', " ")
 }
 

@@ -1,0 +1,354 @@
+//! Rounds, as far as `tests/run.sh` cannot see them: crashes, writes that fail, signals.
+
+mod common;
+
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::process::{self, Child};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use common::{Stage, Version, read, repository, script, write};
+use pefleet::chain::Halt;
+use pefleet::commands;
+use pefleet::drivers::{
+    Handover, LaunchSpec, Opening, Place, Presence, StartError, Terminal, Worker,
+};
+use pefleet::engine::Engine;
+use pefleet::settings::Settings;
+use pefleet_kernel::{Event, Facts};
+use serde_json::{Value, json};
+
+/// Herdr, with something that happens before a text is sent to the worker pf-a
+struct Trap {
+    inner: Box<dyn Terminal>,
+    home: PathBuf,
+    spring: fn(&Path),
+}
+
+impl Terminal for Trap {
+    fn send(&self, worker: &Worker, text: &str) -> bool {
+        if worker.name == "pf-a" {
+            (self.spring)(&self.home);
+        }
+        self.inner.send(worker, text)
+    }
+    fn open(&self, opening: &Opening) -> Result<Place, String> {
+        self.inner.open(opening)
+    }
+    fn start(&self, worker: &Worker, launch: &LaunchSpec) -> Result<(), StartError> {
+        self.inner.start(worker, launch)
+    }
+    fn state(&self, worker: &Worker) -> Presence {
+        self.inner.state(worker)
+    }
+    fn read(&self, worker: &Worker) -> String {
+        self.inner.read(worker)
+    }
+    fn process_group(&self, worker: &Worker) -> Option<u32> {
+        self.inner.process_group(worker)
+    }
+    fn close(&self, workspace: &str) -> bool {
+        self.inner.close(workspace)
+    }
+    fn notify(&self, title: &str, body: &str) {
+        self.inner.notify(title, body);
+    }
+    fn handover(&self) -> Option<&dyn Handover> {
+        self.inner.handover()
+    }
+}
+
+fn trap(settings: &Settings, backend: &str, spring: fn(&Path)) -> Option<Box<dyn Terminal>> {
+    let inner = settings.real_terminal(backend)?;
+    let home = settings.home.clone();
+    Some(Box::new(Trap {
+        inner,
+        home,
+        spring,
+    }))
+}
+
+fn that_panics(settings: &Settings, backend: &str) -> Option<Box<dyn Terminal>> {
+    trap(settings, backend, |_| panic!("the terminal\nbroke"))
+}
+
+fn that_spoils_the_queue(settings: &Settings, backend: &str) -> Option<Box<dyn Terminal>> {
+    trap(settings, backend, spoil_the_next_write)
+}
+
+/// The queue is written to a file beside it first. Let this one lead nowhere. The failed attempt removes it.
+fn spoil_the_next_write(home: &Path) {
+    let name = format!("queue.json.tmp.{}", process::id());
+    let _ = symlink(home.join("no/such/place"), home.join(name));
+}
+
+const IN_PLACE: (&str, &str) = ("PEFLEET_WORKTREE", "0");
+
+fn engine(stage: &Stage) -> Engine {
+    let settings = [IN_PLACE, ("PEFLEET_WATCH_SECS", "0")];
+    Engine::new(stage.settings_for_rounds(&settings))
+}
+
+fn command(stage: &Stage, words: &[&str]) {
+    let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+    commands::run(engine(stage).settings, &words).unwrap();
+}
+
+fn add(stage: &Stage, id: &str, steps: &Value) {
+    if !stage.queue().exists() {
+        command(stage, &["init"]);
+    }
+    let file = stage.dir.join("steps.json");
+    write(&file, &steps.to_string());
+    let file = file.to_str().unwrap();
+    command(stage, &["add", id, "do it", "--steps-file", file]);
+}
+
+fn two_steps() -> Value {
+    json!([{"name": "one", "prompt": "ONE"}, {"name": "two", "prompt": "TWO"}])
+}
+
+fn goal(stage: &Stage, id: &str) -> Value {
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let goals = queue["goals"].as_array().unwrap();
+    goals.iter().find(|goal| goal["id"] == id).unwrap().clone()
+}
+
+fn log(stage: &Stage) -> String {
+    read(&stage.home().join("pefleet.log"))
+}
+
+// --- Crashes ----------------------------------------------------------------------
+
+#[test]
+fn a_panic_ends_only_the_work_on_one_goal() {
+    let stage = Stage::new();
+    for id in ["a", "b"] {
+        add(&stage, id, &two_steps());
+    }
+    let mut engine = engine(&stage);
+    engine.tick();
+    engine.settings.terminals = that_panics;
+    engine.tick();
+    let a = goal(&stage, "a");
+    assert_eq!(
+        (&a["status"], &a["park_reason"]),
+        (&json!("park"), &json!("the launch crashed"))
+    );
+    let log = log(&stage);
+    let line = "ERROR a: collecting the result crashed: the terminal broke\n";
+    assert!(log.contains(line), "{log}");
+    let b = goal(&stage, "b");
+    assert_eq!(
+        (&b["status"], &b["step"]),
+        (&json!("running"), &json!(1)),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_park_that_cannot_be_written_is_still_a_crash() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let mut engine = engine(&stage);
+    engine.tick();
+    stage.behave("pf-a", "nodeliver");
+    engine.settings.terminals = that_spoils_the_queue;
+    engine.tick();
+    let a = goal(&stage, "a");
+    assert_eq!(a["park_reason"], "the launch crashed", "{a}");
+    let log = log(&stage);
+    let line = "ERROR a: collecting the result crashed: cannot write the queue: ";
+    assert!(log.contains(line), "{log}");
+}
+
+#[test]
+fn a_crash_while_an_errand_is_sent() {
+    let stage = Stage::new();
+    let ci = stage.home().join("extensions/ci");
+    std::fs::create_dir_all(ci.parent().unwrap()).unwrap();
+    script(&ci, "#!/bin/bash\nexit 0");
+    add(
+        &stage,
+        "a",
+        &json!([{"name": "one", "prompt": "ONE"}, {"name": "look", "type": "gate", "watch": ["ci"]}]),
+    );
+    let mut engine = engine(&stage);
+    engine.tick();
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["status"], "gate", "{}", log(&stage));
+    script(
+        &ci,
+        "#!/bin/bash\nprintf 'ci:1\\nThe build fails\\n'; exit 10",
+    );
+    engine.settings.terminals = that_panics;
+    engine.tick();
+    let a = goal(&stage, "a");
+    assert_eq!((&a["errand"], &a["status"]), (&Value::Null, &json!("gate")));
+    assert_eq!(a["errands"][0]["result"], "failed");
+    assert!(log(&stage).contains("ERROR a: watching the goal crashed: the terminal broke\n"));
+    let notes = read(&stage.stub.join("notify.log"));
+    assert_eq!(notes.matches("errand of a failed").count(), 1, "{notes}");
+    command(&stage, &["approve", "a"]);
+    assert_eq!(goal(&stage, "a")["status"], "done");
+}
+
+#[test]
+fn a_verdict_is_not_lost_if_the_queue_cannot_be_written() {
+    let stage = Stage::new();
+    add(
+        &stage,
+        "a",
+        &json!([{"name": "one", "prompt": "ONE"}, {"name": "look", "type": "gate"}]),
+    );
+    let engine = engine(&stage);
+    engine.tick();
+    engine.tick();
+    let since = &goal(&stage, "a")["gate_since"];
+    let verdict = json!({"goal": "a", "gate": "look", "since": since, "verdict": "approve"});
+    let file = stage.home().join("verdicts/v.json");
+    write(&file, &verdict.to_string());
+    spoil_the_next_write(&stage.home());
+    engine.tick();
+    assert!(file.is_file());
+    assert!(log(&stage).contains("ERROR processing verdicts crashed: cannot write the queue: "));
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["status"], "done");
+    assert!(!file.exists());
+}
+
+#[test]
+fn a_question_that_comes_back_is_a_crash() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    engine.tick();
+    let seen = engine.store.read().unwrap().stamp("a").unwrap();
+    let asked = engine.ask(Some("a"), &|known| Event::Observed {
+        goal: "a".into(),
+        seen: seen.clone(),
+        facts: Facts::default(),
+        token: known.token.clone(),
+    });
+    assert!(matches!(asked, Err(Halt::Crash(why)) if why == "asked twice for Worker"));
+}
+
+#[test]
+fn the_terminal_is_asked_only_for_what_is_needed() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    stage.behave("pf-a", "silent");
+    let engine = engine(&stage);
+    engine.tick();
+    let before = stage.calls("calls.log").len();
+    engine.tick();
+    let calls = stage.calls("calls.log");
+    assert_eq!(calls[before..].len(), 2, "{:?}", &calls[before..]);
+    assert!(calls[before].starts_with("agent get pf-a"));
+    assert!(calls[before + 1].starts_with("agent read pf-a"));
+}
+
+// --- Other processes --------------------------------------------------------------
+
+/// A round in a process of its own, in a repository with worktrees
+fn round(stage: &Stage) -> Child {
+    let mut command = stage.command(Version::Rust.path(), "herdr");
+    command.current_dir(stage.dir.join("repo"));
+    command.env("PEFLEET_VERIFY_SECS", "1").arg("tick");
+    command.spawn().unwrap()
+}
+
+fn add_in_repository(stage: &Stage, more: &[&str]) {
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    command(stage, &["init"]);
+    let repo = repo.to_str().unwrap();
+    command(
+        stage,
+        &[&["add", "a", "do it", "--cwd", repo][..], more].concat(),
+    );
+}
+
+fn wait_for(path: &Path) {
+    let start = Instant::now();
+    while !path.exists() {
+        assert!(start.elapsed() < Duration::from_secs(20), "{path:?}");
+        sleep(Duration::from_millis(20));
+    }
+}
+
+fn terminate(child: &mut Child) -> Option<i32> {
+    // SAFETY: sends a signal to a child that has not been waited for.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    child.wait().unwrap().code()
+}
+
+/// Is the process alive whose PID is in this file?
+fn is_alive(file: &Path) -> bool {
+    let pid: i32 = read(file).trim().parse().unwrap();
+    // SAFETY: signal 0 only asks whether there is such a process.
+    unsafe { libc::kill(pid, 0) == 0 }
+}
+
+#[test]
+fn a_person_resets_a_goal_while_its_place_is_prepared() {
+    let stage = Stage::new();
+    let pefleet = Version::Rust.path();
+    let setup = format!(
+        "PEFLEET_HOME='{}' '{}' reset a",
+        stage.home().display(),
+        pefleet.display()
+    );
+    add_in_repository(&stage, &["--setup", &setup]);
+    let before = log(&stage).len();
+    assert!(round(&stage).wait().unwrap().success());
+    let log = log(&stage)[before..].to_string();
+    let line = "INFO a: changed by a person in the meantime, leaving it as it is";
+    assert!(log.contains(line) && !log.contains("crashed"), "{log}");
+    // The round has room, so it begins again. The setup has succeeded, and this time nobody interferes.
+    assert_eq!(goal(&stage, "a")["status"], "running", "{log}");
+    assert_eq!(log.matches("setup has already succeeded").count(), 1);
+    assert_eq!(stage.count("calls.log", "agent prompt"), 1);
+}
+
+#[test]
+fn a_signal_decides_nothing_about_a_check() {
+    let stage = Stage::new();
+    add_in_repository(&stage, &[]);
+    let pid = stage.dir.join("pid");
+    let check = stage.home().join("extensions/slow");
+    std::fs::create_dir_all(check.parent().unwrap()).unwrap();
+    let text = format!("#!/bin/bash\necho $$ > '{}'; sleep 30", pid.display());
+    script(&check, &text);
+    let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    queue["goals"][0]["steps"] = json!([{"name": "one", "prompt": "x", "checks": ["slow"]}]);
+    write(&stage.queue(), &queue.to_string());
+    assert!(round(&stage).wait().unwrap().success());
+    let before = goal(&stage, "a");
+    let mut second = round(&stage);
+    wait_for(&pid);
+    sleep(Duration::from_millis(100));
+    assert_eq!(terminate(&mut second), Some(128 + libc::SIGTERM));
+    assert!(!is_alive(&pid));
+    assert_eq!(goal(&stage, "a"), before);
+    assert!(!stage.home().join("queue.json.lock").exists());
+}
+
+#[test]
+fn a_signal_decides_nothing_about_a_setup() {
+    let stage = Stage::new();
+    let pid = stage.dir.join("pid");
+    let setup = format!("echo $$ > '{}'; sleep 30", pid.display());
+    add_in_repository(&stage, &["--setup", &setup]);
+    let mut child = round(&stage);
+    wait_for(&pid);
+    sleep(Duration::from_millis(100));
+    assert_eq!(terminate(&mut child), Some(128 + libc::SIGTERM));
+    assert!(!is_alive(&pid));
+    let a = goal(&stage, "a");
+    assert_eq!(
+        (&a["status"], &a["setup_run"]),
+        (&json!("launching"), &Value::Null)
+    );
+}

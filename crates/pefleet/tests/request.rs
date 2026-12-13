@@ -174,6 +174,11 @@ fn feedback_and_an_errand_that_ended() {
         let request = scene.same(&goal, What::Step, "").unwrap();
         assert!(!request.contains("It no longer counts."));
     }
+    // It ended in the second in which the step had started. pefleet.sh is too slow for that.
+    let mut goal = scene.goal(more);
+    goal["step_started_at"] = json!(200);
+    let request = scene.rust(&goal, What::Step, "").unwrap();
+    assert!(request.contains("It no longer counts."));
 }
 
 #[test]

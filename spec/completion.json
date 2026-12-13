@@ -396,6 +396,64 @@
     "do": [{"log": "DONE a"}]
   },
   {
+    "name": "that agent may take as long as it likes",
+    "config": {"stall_command_secs": 0},
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 7500, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "record": {"path": "/t", "last": 8100, "agents": true},
+        "screen": "done",
+        "unmet": [],
+        "commit": "abc"
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"transcript": "/t", "transcript_token": "t1", "command_wait": "an agent in the background"}}},
+    "do": [{"log": "INFO a: the transcript has been silent for 31m40s, but the worker is waiting for a command (an agent in the background)"}]
+  },
+  {
+    "name": "agents do not count with command_wait off",
+    "config": {"command_wait": false},
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 7500, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "record": {"path": "/t", "last": 9990, "agents": true},
+        "screen": "done",
+        "unmet": [],
+        "commit": "abc"
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "done", "done_at": 10000}}},
+    "do": [{"log": "DONE a"}]
+  },
+  {
+    "name": "a busy worker without a transcript is left alone",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9500, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
     "name": "a worker that only looks busy has declared completion",
     "now": 10000,
     "queue": {
