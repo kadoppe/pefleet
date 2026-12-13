@@ -29,14 +29,14 @@ pub fn path(home: &Path) -> PathBuf {
     home.join("history.jsonl")
 }
 
-/// Add lines with one write, so that those of two processes do not mix.
+/// Add lines with one write, so that those of two processes do not mix. This does not create the home, because somebody
+/// may have moved or removed it while a daemon runs.
 pub fn append(home: &Path, lines: &[Value]) -> Result<(), String> {
     if lines.is_empty() {
         return Ok(());
     }
     let path = path(home);
     let add = || {
-        fs::create_dir_all(home)?;
         let mut options = OpenOptions::new();
         let mut file = options.create(true).read(true).append(true).open(&path)?;
         let mut text = String::new();
@@ -65,6 +65,8 @@ pub struct Past {
     /// In the order in which they began
     pub stays: Vec<Stay>,
     pub runs: Vec<Run>,
+    /// The lines about goals themselves, in the order of the file
+    pub moves: Vec<Move>,
 }
 
 /// A goal was in one state at one step.
@@ -87,6 +89,7 @@ pub struct Stay {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Run {
     pub pid: u64,
+    pub version: Option<String>,
     pub limit: u64,
     pub from: Time,
     /// None if nothing tells of its end. It runs, or was killed. If another one has started since, this is the last time
@@ -109,6 +112,7 @@ pub fn since(home: &Path, start: Time) -> Result<Past, String> {
     let overlaps = |to: Option<Time>| to.is_none_or(|to| to > start);
     past.stays.retain(|stay| overlaps(stay.to));
     past.runs.retain(|run| overlaps(run.to));
+    past.moves.retain(|line| line.at >= start);
     Ok(past)
 }
 
@@ -134,6 +138,7 @@ fn read(lines: impl Iterator<Item = Value>) -> Past {
                 past.runs.extend(running.take().map(|run| end(run, sign)));
                 running = number("pid").zip(number("limit")).map(|(pid, limit)| Run {
                     pid,
+                    version: get(&line, "version").as_str().map(String::from),
                     limit,
                     from: at,
                     to: None,
@@ -143,15 +148,18 @@ fn read(lines: impl Iterator<Item = Value>) -> Past {
                 let ended = running.take_if(|run| Some(run.pid) == number("pid"));
                 past.runs.extend(ended.map(|run| end(run, at)));
             }
-            // The goal stays where it is.
-            Some("fix") => sign = at,
             event => {
-                if let Some("launch" | "start" | "wait" | "arrive" | "errand" | "return") = event {
+                if let Some("launch" | "start" | "wait" | "arrive" | "errand" | "return" | "fix") =
+                    event
+                {
                     sign = at;
                 }
-                if let Ok(line) = serde_json::from_value(line) {
-                    let ended = change(&mut open, line);
-                    past.stays.extend(ended);
+                if let Ok(line) = serde_json::from_value::<Move>(line) {
+                    past.moves.push(line.clone());
+                    // After a fix, the goal stays where it is.
+                    if line.event != "fix" {
+                        past.stays.extend(change(&mut open, line));
+                    }
                 }
             }
         }

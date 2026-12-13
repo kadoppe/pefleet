@@ -38,6 +38,23 @@ jobs:
         if: runner.os == 'macOS'
       - run: cargo test --workspace --locked --no-fail-fast
 
+  # The shipped scripts are programs of their own, so nothing has to be built
+  extensions:
+    name: Extensions (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/bash-3.2
+        if: runner.os == 'macOS'
+      - run: tests/extensions.sh
+
   # One job for each group of tests/run.sh, so that they run at the same time. The general one is about no terminal,
   # and the others have the tests about theirs. Only a release runs the general ones on more than one terminal. Each
   # job builds for itself: that takes less time than to wait for another job and fetch its executable.

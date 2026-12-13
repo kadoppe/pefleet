@@ -107,8 +107,20 @@ fn gone_worker(kind: Kind) {
     assert_eq!(t.state(&at(&NOWHERE)), Presence::Gone);
     let place = start(&*t, &stage, &NOWHERE).0.unwrap();
     stage.end_agent(NAME);
+    let pane = place.pane.as_ref().unwrap();
+    let screen = "~ $ claude\nerror: 'auto' is invalid\n~ $\n";
+    match kind {
+        Kind::Herdr => write(&stage.stub.join("screen").join(pane), screen),
+        Kind::Rex | Kind::Tmux => write(
+            &stage.stub.join("out").join(NAME),
+            "error: 'auto' is invalid\n",
+        ),
+    }
     assert_eq!(t.state(&at(&place)), Presence::Gone);
-    assert_eq!(give(&*t, &place).0, Delivery::Unconfirmed);
+    let (delivery, facts) = give(&*t, &place);
+    let why = "the agent does not run in its terminal any more (prompt not sent): error: 'auto' is invalid";
+    assert_eq!(delivery.failure().unwrap().trim_end(), why);
+    assert_eq!(facts, []);
     assert_eq!(stage.count("calls.log", "agent prompt"), 0);
 }
 
@@ -171,8 +183,8 @@ fn nothing_is_typed_into_a_dialog(kind: Kind) {
     let (delivery, _) = give(&*t, &place);
     let why = "the agent is waiting for an approval or an answer (prompt not sent)";
     assert_eq!(
-        (delivery, delivery.failure()),
-        (Delivery::Blocked, Some(why))
+        (&delivery, delivery.failure().as_deref()),
+        (&Delivery::Blocked, Some(why))
     );
     assert_eq!(stage.count("calls.log", "agent prompt"), 0);
 }
@@ -196,7 +208,8 @@ fn prompt_that_does_not_arrive(kind: Kind) {
             1,
         ),
     };
-    assert_eq!((delivery, delivery.failure()), (expected, Some(why)));
+    assert_eq!(delivery.failure().as_deref(), Some(why));
+    assert_eq!(delivery, expected);
     let line = |n| {
         warn(&format!(
             "cannot confirm that the prompt arrived (attempt {n})"
@@ -430,6 +443,107 @@ fn herdr_with_another_error_does_not_say_that_the_worker_is_gone() {
     assert_eq!(t.read(&at(&NOWHERE)), None);
     let t = troubled(Kind::Herdr, &stage, "*", "echo '{}'; exit 0");
     assert_eq!(t.state(&at(&NOWHERE)), Presence::NoAnswer);
+}
+
+const LATE_ERROR: &str = "error: argument 'auto' is invalid";
+
+/// Seen with the real Herdr: an agent that took 5 seconds to end with an error counted as ready after 3. What was
+/// typed until then went to the shell.
+#[test]
+fn herdr_agent_that_ends_before_it_reads_has_not_started() {
+    for (behavior, why, attempts) in [
+        ("start-late", "it has ended", 1),
+        ("start-ends", "timeout", 3),
+    ] {
+        let stage = Stage::new();
+        stage.behave(NAME, behavior);
+        let (place, _) = start(&stage.herdr(), &stage, &NOWHERE);
+        let why = format!("cannot start the agent: {why}: {LATE_ERROR}");
+        assert_eq!(place, Err(why));
+        assert_eq!(stage.count("calls.log", "agent start"), attempts);
+    }
+}
+
+#[test]
+fn herdr_agent_that_is_slow_to_read_is_waited_for() {
+    let stage = Stage::new();
+    let herdr = stage.herdr();
+    write(&stage.stub.join("unread"), "2");
+    let place = start(&herdr, &stage, &NOWHERE).0.unwrap();
+    // A request does not wait, because a person may act on the goal meanwhile.
+    write(&stage.stub.join("unread"), "2");
+    let why = "the agent does not read its terminal (prompt not sent)";
+    assert_eq!(give(&herdr, &place).0, Delivery::Refused(why));
+    assert_eq!(stage.count("calls.log", "agent prompt"), 0);
+    write(&stage.stub.join("unread"), "9");
+    let why = "the agent did not accept input within 3s";
+    assert_eq!(start(&herdr, &stage, &NOWHERE).0, Err(why.into()));
+}
+
+/// The agent is there for Herdr, but stopped with Ctrl-Z for example.
+#[test]
+fn herdr_types_nothing_if_the_shell_is_in_front() {
+    let stage = Stage::new();
+    let herdr = stage.herdr();
+    let place = start(&herdr, &stage, &NOWHERE).0.unwrap();
+    let pane = place.pane.as_ref().unwrap();
+    write(&stage.stub.join("procinfo").join(pane), "50\n");
+    assert_eq!(herdr.send(&at(&place), PROMPT), SendAnswer::NotInFront);
+    assert_eq!(stage.count("calls.log", "agent prompt"), 0);
+}
+
+/// Somebody else has started it, with `exec`.
+#[test]
+fn herdr_agent_without_a_shell_gets_its_requests() {
+    let stage = Stage::new();
+    let herdr = stage.herdr();
+    let place = start(&herdr, &stage, &NOWHERE).0.unwrap();
+    let pane = place.pane.as_ref().unwrap();
+    write(&stage.stub.join("procinfo").join(pane), "exec\n");
+    assert_eq!(give(&herdr, &place), (SENT_ONCE, vec![]));
+}
+
+#[test]
+fn tmux_last_words_are_not_those_of_the_last_turn() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    assert_eq!(give(&tmux, &place).0, SENT_ONCE);
+    write(&stage.stub.join("out").join(NAME), "error: it crashed\n");
+    stage.end_agent(NAME);
+    assert_eq!(tmux.last_words(&at(&place)), "error: it crashed");
+}
+
+#[test]
+fn herdr_types_nothing_if_nobody_can_tell_who_reads() {
+    let stage = Stage::new();
+    let place = start(&stage.herdr(), &stage, &NOWHERE).0.unwrap();
+    let broken = || script(&stage.dir.join("broken"), "#!/usr/bin/env bash\nexit 1");
+    let (mut no_ps, mut no_stty) = (stage.herdr(), stage.herdr());
+    (no_ps.ps, no_stty.stty) = (broken(), broken());
+    for herdr in [no_ps, no_stty] {
+        let sent = herdr.send(&at(&place), PROMPT);
+        assert!(matches!(sent, SendAnswer::Refused(why) if why.contains("`stty`")));
+    }
+    let t = troubled(Kind::Herdr, &stage, "'pane process-info'*", "exit 1");
+    assert_eq!(t.send(&at(&place), PROMPT), SendAnswer::NoAnswer);
+    assert_eq!(stage.count("calls.log", "agent prompt"), 0);
+}
+
+/// Herdr looks at the foreground too, after the last question.
+#[test]
+fn herdr_that_refuses_to_type_is_believed() {
+    let stage = Stage::new();
+    let place = start(&stage.herdr(), &stage, &NOWHERE).0.unwrap();
+    for (code, expected) in [
+        ("agent_not_ready", SendAnswer::NotInFront),
+        ("agent_not_found", SendAnswer::NotInFront),
+        ("agent_blocked", SendAnswer::AtDialog),
+        ("agent_prompt_failed", SendAnswer::NotTyped),
+    ] {
+        let says = format!(r#"echo '{{"error":{{"code":"{code}"}}}}' >&2; exit 1"#);
+        let t = troubled(Kind::Herdr, &stage, "'agent prompt'*", &says);
+        assert_eq!(t.send(&at(&place), PROMPT), expected, "{code}");
+    }
 }
 
 #[test]
@@ -940,8 +1054,8 @@ fn tmux_says_so_if_it_cannot_type() {
     let (delivery, facts) = give(&tmux, &place);
     let why = "cannot type the prompt into the terminal of the worker (nothing was sent)";
     assert_eq!(
-        (delivery, delivery.failure()),
-        (Delivery::NotSent, Some(why))
+        (&delivery, delivery.failure().as_deref()),
+        (&Delivery::NotSent, Some(why))
     );
     assert_eq!(facts, []);
     assert_eq!(stage.count("tmux-calls.log", "delete-buffer"), 1);

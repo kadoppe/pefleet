@@ -37,6 +37,14 @@ fn past(lines: &[Value], start: i64) -> Past {
 }
 
 #[test]
+fn a_home_that_is_gone_is_not_created_again() {
+    let dir = Temp::new();
+    let home = dir.join("home");
+    assert!(history::append(&home, &[json!({"at": 1})]).is_err());
+    assert!(!home.exists());
+}
+
+#[test]
 fn a_line_ends_what_the_one_before_began() {
     let lines = [
         line(100, "launch", None, "one", Some("starting")),
@@ -164,6 +172,7 @@ fn a_daemon_that_was_killed_ran_until_a_goal_last_went_on_by_itself() {
     );
     let run = |pid, limit, from, to| Run {
         pid,
+        version: Some("0.7.0".into()),
         limit,
         from,
         to,

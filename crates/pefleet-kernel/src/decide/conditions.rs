@@ -236,8 +236,7 @@ impl Work<'_> {
         let by = Origin::conditions(&goal.approve_if());
         let more = json!({"commit": commit, "base": goal.get("base_commit"), "said": all});
         let now = self.now;
-        self.queue
-            .approve(id, self.config.park_holds, now, &by, &more);
+        self.queue.approve(id, self.config, now, &by, &more);
         // This commit and no later one. Whoever takes the work further can see what came after it.
         self.update(id, |g| g.mark_reached(commit, now));
         let short: String = commit.chars().take(7).collect();

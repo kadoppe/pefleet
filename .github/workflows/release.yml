@@ -74,6 +74,7 @@ jobs:
         if: runner.os == 'macOS'
       - run: rustup target add "$TARGET"
       - run: cargo test --workspace --locked --no-fail-fast --target "$TARGET"
+      - run: tests/extensions.sh
 
   build:
     name: Build (${{ matrix.platform.target }})

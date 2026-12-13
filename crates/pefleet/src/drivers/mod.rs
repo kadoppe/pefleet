@@ -2,7 +2,7 @@
 //!
 //! The drivers report facts and do what they are told. They know neither the queue nor what a goal
 //! is in the middle of, and they read no environment variables: programs and settings come in as
-//! values. What follows from a fact is decided elsewhere.
+//! values, for a terminal through [`terminals::Needs`]. What follows from a fact is decided elsewhere.
 
 pub mod claude;
 pub mod delivery;
@@ -10,13 +10,16 @@ pub mod desktop;
 pub mod git;
 pub mod github;
 pub mod herdr;
+pub mod include;
 pub mod processes;
 pub mod program;
 pub mod reports;
 pub mod rex;
+pub mod terminals;
 pub mod tmux;
 pub mod worktree;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -204,17 +207,121 @@ impl Look {
 
 /// A program that an extension needs.
 pub trait Tool {
+    /// What is missing, to follow the words "it needs". Asked before each run of an extension, so it only looks for the
+    /// tool and starts nothing.
+    fn missing(&self) -> Option<String>;
+
     fn look(&self, probe: &Probe) -> Look;
 }
 
 /// One that nothing is known about, except that it has to be there.
 impl Tool for Program {
+    fn missing(&self) -> Option<String> {
+        if self.find().is_some() {
+            return None;
+        }
+        let name = self.path.to_string_lossy();
+        Some(match name.contains('/') {
+            true => format!("{name}, but there is no such program"),
+            false => format!("{name}, which is not in the PATH of pefleet"),
+        })
+    }
+
     fn look(&self, _probe: &Probe) -> Look {
         let name = self.path.to_string_lossy();
         match self.find() {
             Some(_) => Look::Fine(name.into()),
             None => Look::obstacle(not_found(&name), format!("install {name}")),
         }
+    }
+}
+
+/// What an extension says it needs, read from one word
+pub enum Need<'a> {
+    /// A program, by its name or with its whole path
+    Program(&'a str),
+    /// At least this version of pefleet: `pefleet>=0.6`
+    Since(SinceVersion),
+    /// Neither of them, such as `jq,` or `bin/tool`. That path would be another one in each worktree.
+    Unclear(UnclearNeed),
+}
+
+impl<'a> Need<'a> {
+    pub fn read(word: &'a str) -> Self {
+        let version = word.strip_prefix("pefleet>=");
+        if let Some(wanted) = version.filter(|version| numbers(version).is_some()) {
+            return Need::Since(SinceVersion(wanted.into()));
+        }
+        let is_name = match word.contains('/') {
+            true => word.starts_with('/'),
+            false => !word.contains([',', ';', '<', '>', '=']),
+        };
+        match is_name {
+            true => Need::Program(word),
+            false => Need::Unclear(UnclearNeed(word.into())),
+        }
+    }
+}
+
+pub struct SinceVersion(String);
+
+impl SinceVersion {
+    const OURS: &str = env!("CARGO_PKG_VERSION");
+
+    fn holds(&self) -> bool {
+        // What follows a `-` is about a version that is not finished.
+        let ours = Self::OURS.split(['-', '+']).next().unwrap_or_default();
+        numbers(ours) >= numbers(&self.0)
+    }
+}
+
+/// The numbers of a version, without zeros at the end: 0.6 is the same as 0.6.0.
+fn numbers(version: &str) -> Option<Vec<u64>> {
+    let numbers = version.split('.').map(|number| number.parse().ok());
+    let mut numbers: Vec<u64> = numbers.collect::<Option<_>>()?;
+    while numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    Some(numbers)
+}
+
+impl Tool for SinceVersion {
+    fn missing(&self) -> Option<String> {
+        let (wanted, ours) = (&self.0, Self::OURS);
+        // Whoever has just updated pefleet would not believe the number.
+        (!self.holds()).then(|| {
+            format!("pefleet {wanted} or later, and this is {ours} (a daemon keeps its version until it is restarted)")
+        })
+    }
+
+    fn look(&self, _probe: &Probe) -> Look {
+        let (wanted, ours) = (&self.0, Self::OURS);
+        match self.holds() {
+            true => Look::Fine(format!("pefleet {ours}")),
+            false => Look::obstacle(
+                format!("pefleet {wanted} or later is needed, and this is {ours}"),
+                "update pefleet, and restart the daemon",
+            ),
+        }
+    }
+}
+
+pub struct UnclearNeed(String);
+
+impl Tool for UnclearNeed {
+    fn missing(&self) -> Option<String> {
+        let word = &self.0;
+        Some(format!(
+            "\"{word}\", which is no name of a program and no version. Write it like this: # pefleet-needs: jq gh pefleet>=0.6"
+        ))
+    }
+
+    fn look(&self, _probe: &Probe) -> Look {
+        let word = &self.0;
+        Look::obstacle(
+            format!("\"{word}\" is no name of a program and no version"),
+            "write the line like this: # pefleet-needs: jq gh pefleet>=0.6",
+        )
     }
 }
 
@@ -240,6 +347,12 @@ pub enum SendAnswer {
     NoSign,
     /// Nothing was typed, and another attempt would fail in the same way.
     CannotType,
+    /// Nothing was typed, because the agent is not in the foreground: it has ended, or a shell has the terminal.
+    NotInFront,
+    /// The terminal did not answer before anything was typed.
+    NoAnswer,
+    /// Nothing was typed for this reason, and it has been waited for long enough.
+    Refused(&'static str),
 }
 
 impl SendAnswer {
@@ -314,12 +427,20 @@ pub trait Terminal: Send + Sync {
 
     fn state(&self, worker: &Worker) -> Presence;
 
-    /// Type a text and press Enter. Only [`SendAnswer::Arrived`] says that the agent received it.
+    /// Type a text and press Enter, but only if the agent is there to read it. Whatever else is in the foreground,
+    /// such as a shell, would take each line for a command. Only [`SendAnswer::Arrived`] says that the agent received
+    /// it.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
     /// The recent output with wrapped lines joined. Empty if there is none, and `None` if the terminal did not
     /// answer.
     fn read(&self, worker: &Worker) -> Option<String>;
+
+    /// What an agent has left on the screen when it ended, short enough for a message. Empty if that is unknown.
+    fn last_words(&self, worker: &Worker) -> String {
+        let screen = self.read(worker).unwrap_or_default();
+        last_lines(&screen).trim_end().into()
+    }
 
     /// The process group of the agent itself.
     fn process_group(&self, worker: &Worker) -> Option<u32>;
@@ -351,10 +472,16 @@ pub trait Terminal: Send + Sync {
 
 /// A target is the name or the pane of an agent.
 pub trait Handover {
+    /// What people call the terminal
+    fn title(&self) -> &'static str;
+
     fn find(&self, target: &str) -> Result<FoundAgent, String>;
 
     /// Without a name, take the present one away.
     fn rename(&self, target: &str, name: Option<&str>) -> Result<(), String>;
+
+    /// The command with which a person does the same as `rename`, to undo what pefleet has done.
+    fn undo(&self, target: &str, name: Option<&str>) -> String;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -434,6 +561,10 @@ pub trait Harness: Send + Sync {
     /// The names of the tools that were called and have no result yet, sorted.
     fn open_calls(&self, session: &Path) -> Vec<String>;
 
+    /// What the agent and its subagents have recorded after the mark, by time. The texts of calls can contain secrets, so
+    /// they come only with `texts`.
+    fn activity(&self, session: &Path, from: Mark, texts: bool) -> (Vec<Act>, Mark);
+
     /// Is the last thing in the record a request of the agent itself to its model, without an answer? No if that
     /// is unclear. What a subagent waits for does not count.
     fn awaits_model(&self, session: &Path) -> bool;
@@ -457,6 +588,30 @@ pub trait Harness: Send + Sync {
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
 }
+
+/// A message, a call or a result in the records of an agent. One record can have several of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Act {
+    /// In seconds since 1970
+    pub at: i64,
+    pub calls: Vec<Call>,
+    /// The ids of calls that have a result now. Such a call can be from before the mark.
+    pub results: Vec<String>,
+}
+
+/// A tool that the agent uses
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub id: String,
+    /// In small letters
+    pub tool: String,
+    /// What for, on one line: the description of a command if there is one, otherwise the command, file or pattern
+    pub text: Option<String>,
+}
+
+/// How far the records of a session have been read. The default is the beginning.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mark(BTreeMap<PathBuf, u64>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
@@ -663,3 +818,18 @@ fn last_lines(output: &str) -> String {
 }
 
 const AT_A_DIALOG: &str = "the agent stopped at a dialog right after it started";
+
+#[cfg(test)]
+mod tests {
+    use super::numbers;
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        assert_eq!(numbers("0.6"), numbers("0.6.0"));
+        assert!(numbers("0.10") > numbers("0.9.9"));
+        assert!(numbers("1") > numbers("0.10"));
+        for text in ["", "0.", "v1", "0.6-rc", "soon"] {
+            assert_eq!(numbers(text), None, "{text}");
+        }
+    }
+}

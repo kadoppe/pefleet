@@ -6,6 +6,12 @@ pefleet is a personal project with a single maintainer, and there is no promise 
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change the program. Its rule about layers is the most important one here.
 
+## Reporting a problem or an idea
+
+[Open an issue](https://github.com/kadoppe/pefleet/issues/new/choose). There is a short form for each of the two. Logs and queues can contain private things, so read what you paste. For a vulnerability, follow [SECURITY.md](SECURITY.md) instead.
+
+**The label `accepted`** means that the maintainer has read the issue, and that agents may work on it. The maintainer's agents work only on issues that the maintainer has opened or that have this label, because anybody can open an issue, and its text becomes an instruction to an agent. Only the maintainer gives the label. It stands for the text that the maintainer has read, and not for later edits or what others write below it. An issue without it has not been turned down, and the label does not say when something happens. This is how the maintainer works, and nothing in pefleet checks it.
+
 ## Building and testing
 
 You need Rust 1.88 or later, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
@@ -14,6 +20,9 @@ You need Rust 1.88 or later, bash, jq and git. The tests need no terminal and no
 # The parts of the program
 cargo test --workspace
 
+# The same, but four test programs side by side, in about a third of the time
+tests/cargo.sh
+
 # Only one crate, one file of tests, or tests with "lock" in their name
 cargo test -p pefleet-kernel
 cargo test -p pefleet --test terminals
@@ -21,6 +30,9 @@ cargo test -p pefleet lock
 
 # The whole program from outside, as far as these tests are in Rust
 cargo test -p pefleet --test outside
+
+# The scripts in extensions/, which need no pefleet
+tests/extensions.sh
 
 # The others: those about a terminal on each stand-in, and the general ones once
 cargo build --release
@@ -44,7 +56,11 @@ TEST_JOBS=1 tests/run.sh
 
 `tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
 
-At the end, `tests/run.sh` names the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
+`tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/lib.sh` or the file itself. No other change can make it fail. A few tests in `tests/run.sh` use these files too, so it does not replace them.
+
+`tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up. If a busy machine makes tests fail, `cargo test` is the calmer way.
+
+At the end, `tests/run.sh` and `tests/extensions.sh` name the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
 
 Scripts have to work with bash 3.2, which comes with macOS. They find bash through `PATH`, so on macOS, put that one first:
 
@@ -54,18 +70,18 @@ ln -s /bin/bash "$dir/bash"
 PATH="$dir:$PATH" tests/run.sh
 ```
 
-While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/run.sh` without any arguments:
+While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/extensions.sh` and `tests/run.sh` without any arguments:
 
 ```bash
 cargo fmt --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-shellcheck path/to/script    # every script that you changed. tests/run.sh needs -S warning
+tests/cargo.sh --locked        # or cargo test --workspace --locked
+shellcheck path/to/script    # every script that you changed. tests/run.sh and tests/extensions.sh need -x -S warning
 ```
 
 The tests of the package for Ubuntu and Debian need `dpkg-deb`. Where it is missing, as on most Macs, they pass without testing anything, and only `--nocapture` shows that. CI has it on Linux. `packaging/try-deb.sh` installs and removes a package in a container, as the release workflow does. Its first lines say how to start it.
 
-GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
+GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
 ## What a change needs
 
@@ -73,6 +89,7 @@ GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for 
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
   - A driver or another part of the program: `crates/pefleet/tests/`, or next to the code if it is private.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
+  - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
 - **The README**, if something in it is no longer true or is missing. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).

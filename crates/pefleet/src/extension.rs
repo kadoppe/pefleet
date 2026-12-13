@@ -27,6 +27,9 @@ pub struct Job {
 
 struct Work {
     program: Program,
+    /// What a message calls the program
+    name: String,
+    home: PathBuf,
     dir: PathBuf,
     out: PathBuf,
     err: PathBuf,
@@ -93,8 +96,21 @@ fn work(
     lock: Option<Share>,
 ) -> Result<Work, String> {
     places.create()?;
+    let name = files::called(settings, &path);
+    if !files::is_executable(&path) {
+        // What starting it would give. `add` and `check` refuse this, but it can happen later.
+        let repair = files::make_executable(settings, &path);
+        return Err(format!(
+            "it is broken (exit code 126) [{name}]: not executable. Repair: {repair}"
+        ));
+    }
+    if let Some(needs) = lacks(settings, &path) {
+        return Err(needs);
+    }
     let dir = dir(settings, goal);
     Ok(Work {
+        name,
+        home: settings.home.clone(),
         program: Program {
             path: path.into(),
             env: environment(settings, goal, places.state, &dir),
@@ -105,6 +121,17 @@ fn work(
         limit: settings.extension_limit,
         lock,
     })
+}
+
+/// What an extension says it needs and does not find here. It is not started then, because it could go on without the
+/// program and answer that all is fine. `doctor` reads the same line.
+pub fn lacks(settings: &Settings, extension: &Path) -> Option<String> {
+    let needs = files::needs(extension);
+    let missing = needs
+        .iter()
+        .filter_map(|need| settings.tool(need).missing());
+    let missing: Vec<String> = missing.collect();
+    (!missing.is_empty()).then(|| format!("it needs {}", missing.join("; ")))
 }
 
 /// Where the extensions of a goal run
@@ -176,7 +203,10 @@ impl Work {
         match end {
             End::TimedOut => (
                 Answer::Later,
-                format!("it took longer than {}s", self.limit.as_secs()),
+                format!(
+                    "it took longer than {}s (PEFLEET_EXTENSION_TIMEOUT_SECS)",
+                    self.limit.as_secs()
+                ),
             ),
             End::Exited(0) => (Answer::Fine, message),
             End::Exited(10) if message.is_empty() => {
@@ -185,12 +215,37 @@ impl Work {
             End::Exited(10) => (Answer::Fix, message),
             End::Exited(20) => (Answer::Person, message),
             End::Exited(30) => (Answer::Later, message),
-            other => broken(format!(
-                "it is broken (exit code {}): {}",
-                other.code(),
-                last_words(&read(&self.err))
-            )),
+            other => broken(self.why_broken(other)),
         }
+    }
+
+    /// For its author: the exit code, the file, and the end of what it wrote. The kernel cuts this, so the paths are
+    /// short and come first.
+    fn why_broken(&self, end: End) -> String {
+        let [errors, output] = [&self.err, &self.out].map(|path| last_words(&read(path)));
+        // A trial writes to files that do not last, and they are not below this directory.
+        let log = |path: &Path, more| match path.strip_prefix(&self.home) {
+            Ok(path) => format!(", output in {}{more}", path.display()),
+            Err(_) => String::new(),
+        };
+        let (log, why) = match (errors.is_empty(), output.is_empty()) {
+            _ if end == End::NoDirectory => {
+                let dir = self.dir.display();
+                let why = format!("there is no directory {dir} to run it in");
+                (String::new(), why)
+            }
+            (true, true) => (String::new(), "it has written nothing".into()),
+            (true, false) => (log(&self.out, ""), output),
+            (false, true) => (log(&self.err, ""), errors),
+            // The errors can be a mere warning, and the output what matters.
+            (false, false) => (log(&self.err, " and .out"), errors),
+        };
+        format!(
+            "it is broken (exit code {}) [{}{}]: {why}",
+            end.code(),
+            self.name,
+            log
+        )
     }
 }
 
@@ -266,12 +321,12 @@ fn message(output: &str) -> String {
     message.trim_end().into()
 }
 
-/// The last lines of the errors on one line. The end of each, and of the whole, becomes a blank.
-fn last_words(errors: &str) -> String {
-    let lines: Vec<&str> = errors.split_inclusive('\n').collect();
-    let last = lines[lines.len().saturating_sub(3)..].concat();
-    let line = format!("{}\n", plain(&last)).replace('\n', " ");
-    line.chars().take(200).collect()
+/// The last lines of an output, on one line
+fn last_words(output: &str) -> String {
+    let output = plain(output);
+    let lines: Vec<&str> = output.trim().lines().collect();
+    let last = lines[lines.len().saturating_sub(3)..].join(" ");
+    last.chars().take(200).collect()
 }
 
 /// Drop terminal control sequences and other control characters. The text may go to the worker's terminal,
