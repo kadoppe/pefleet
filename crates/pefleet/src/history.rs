@@ -1,4 +1,5 @@
-//! `history.jsonl`: one line for each move of a goal, and for each start and end of a daemon. It is only for looking
+//! `history.jsonl`: one line for each move of a goal, for each fix that a check asks for, and for each
+//! start and end of a daemon. It is only for looking
 //! back, also at goals that are gone from the queue. No decision depends on it, and the queue is right if the two
 //! differ.
 //!

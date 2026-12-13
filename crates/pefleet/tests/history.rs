@@ -173,7 +173,7 @@ fn every_move_and_every_daemon_gets_a_line() {
     assert_eq!(lines[0]["limit"], 2);
     let at = &lines[2]["at"];
     let start = format!(
-        r#"{{"at":{at},"event":"start","goal":"a","was":"one/starting","step":"one","index":0,"of":2,"gate":false,"resources":["db"],"state":"working"}}"#
+        r#"{{"at":{at},"event":"start","goal":"a","was":"one/starting","step":"one","index":0,"of":2,"gate":false,"resources":["db"],"state":"working","commit":null,"ready":0}}"#
     );
     assert_eq!(text.lines().nth(2), Some(&start[..]));
 }

@@ -117,7 +117,7 @@ fn invariants_hold_while_goals_land() {
         player.end_well();
         everything_gets_done(&mut player, &mut witness, &format!("landing {seed}"));
     }
-    for event in ["BEYOND THE LIMIT", "LETS ANOTHER PASS", "STUCK"] {
+    for event in ["BEYOND THE LIMIT", "LETS ANOTHER PASS", "STUCK", "line fix"] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }

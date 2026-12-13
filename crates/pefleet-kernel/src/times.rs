@@ -237,7 +237,7 @@ pub(crate) fn record(before: &Queue, after: &mut Queue, sent_back: bool, now: Ti
     }
 }
 
-/// A goal has come to another step or state. This is a line of `history.jsonl`, which other programs and later
+/// A goal has come to another step or state, or a check has sent its worker back to work. This is a line of `history.jsonl`, which other programs and later
 /// versions read, so keys and events must keep their meaning.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Move {
@@ -250,6 +250,7 @@ pub struct Move {
     /// - `approve`, `reject`, `continue`, `accept`: a person did this. `state` says what it led to.
     /// - `errand`: an errand begins. `return`: it is over, and the goal is where it was.
     /// - `reset`: the goal has to start anew. `remove`: it is gone from the queue.
+    /// - `fix`: a check has asked for a fix. The goal stays where it is.
     pub event: String,
     pub goal: String,
     /// The step and the state until now, as in `land/waiting`. None if the goal was not under way. If this is not
@@ -264,6 +265,14 @@ pub struct Move {
     pub resources: Vec<String>,
     /// None if the goal is not under way any more
     pub state: Option<State>,
+    /// If the goal has come to another step, the commit at which it did, as in its key `reached`. That forgets: a
+    /// second visit to the step replaces it.
+    pub commit: Option<String>,
+    /// How many goals have not started although their `after` is met. None if nobody knows
+    pub ready: Option<usize>,
+    /// The check that has asked for a fix
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
 }
 
 impl Move {
@@ -289,11 +298,37 @@ impl Move {
                 false => goal.needs(),
             },
             state: to.map(|to| to.state),
+            commit: arrival(was, goal, now),
+            ready: None,
+            check: None,
         }
     }
 }
 
-/// How a decision has moved the goals, in the order of the queue
+/// The commit at which a goal has come to another step just now. A rejection leaves the record of an earlier arrival.
+fn arrival(was: Option<&Goal>, goal: &Goal, now: Time) -> Option<String> {
+    if was.is_some_and(|was| was.step_idx() == goal.step_idx()) {
+        return None;
+    }
+    let reached = get(goal.get("reached"), &goal.step_name());
+    let commit = get(reached, "commit").as_str();
+    let commit = commit.filter(|_| number(get(reached, "at")) == Some(now));
+    commit.map(String::from)
+}
+
+/// The check that has asked the worker of a goal for a fix with this event. The worker then has a new request for the
+/// same step.
+fn asked_for_fix(was: Option<&Goal>, goal: &Goal, event: &Event) -> Option<String> {
+    let Event::CheckAnswered { goal: id, .. } = event else {
+        return None;
+    };
+    let was = was.filter(|was| was.id() == id)?;
+    let same = was.step_idx() == goal.step_idx();
+    let check = was.running_check().map(|check| check.name);
+    check.filter(|_| same && was.get("token") != goal.get("token"))
+}
+
+/// What a decision has done to the goals, in the order of the queue
 pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Move> {
     let mut moves = Vec::new();
     let mut old = before.goals().iter();
@@ -312,9 +347,20 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
             let to = Place::of(goal);
             let name = name_of(was, goal, to.as_ref(), event);
             moves.push(Move::new(name, was, goal, to, now));
+        } else if let Some(check) = asked_for_fix(was, goal, event) {
+            moves.push(Move {
+                check: Some(check),
+                ..Move::new("fix", was, goal, Place::of(goal), now)
+            });
         }
     }
     moves.extend(old.map(gone));
+    let ready =
+        |goal: &&Goal| goal.status() == Status::Pending && after.unmet_after(goal).is_empty();
+    let ready = (!moves.is_empty()).then(|| after.goals().iter().filter(ready).count());
+    for line in &mut moves {
+        line.ready = ready;
+    }
     moves
 }
 
