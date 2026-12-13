@@ -801,9 +801,14 @@ fn no_command_uses_a_queue_that_comes_with_the_repository() {
         program.env_remove("PEFLEET_HOME").arg(command);
         program.current_dir(&repo);
         let outcome = common::outcome(&stage, program, "");
+        assert!(!stage.dir.join("ran").exists(), "{command}");
+        // It ends a daemon and uses nothing else in there.
+        if command == "stop" {
+            assert_eq!(outcome.out, "No daemon is running\n", "{}", outcome.err);
+            continue;
+        }
         assert_eq!(outcome.code, Some(1), "{command}");
         let why = "pefleet: DIR/repo/.pefleet is part of the repository";
         assert!(outcome.err.starts_with(why), "{}", outcome.err);
-        assert!(!stage.dir.join("ran").exists(), "{command}");
     }
 }

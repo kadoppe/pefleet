@@ -148,6 +148,9 @@ impl Player {
                     };
                     return Some(Event::Learned { goal, fact });
                 }
+                if self.rng.chance(5) {
+                    return Some(Event::LaunchPutOff { goal, seen });
+                }
                 match self.rng.chance(85) {
                     true => Event::Launched { goal, seen, token },
                     false => Event::LaunchFailed {

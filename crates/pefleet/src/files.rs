@@ -89,6 +89,22 @@ fn forget(home: &Path) {
     }
 }
 
+/// The file with the PID of the daemon, as long as it runs
+pub fn pid_file(home: &Path) -> PathBuf {
+    home.join("daemon.pid")
+}
+
+/// The PID of the daemon, if one is running
+pub fn daemon(home: &Path) -> Option<i32> {
+    read_pid(&pid_file(home)).filter(|pid| store::is_alive(*pid))
+}
+
+/// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
+pub fn read_pid(path: &Path) -> Option<i32> {
+    let pid = fs::read_to_string(path).ok()?;
+    pid.trim().parse().ok().filter(|pid| *pid > 0)
+}
+
 /// Find a file by its name: first the user's own, then the one that comes with pefleet. An absolute path
 /// stands for itself.
 pub fn find(settings: &Settings, kind: &str, name: &str) -> Option<PathBuf> {

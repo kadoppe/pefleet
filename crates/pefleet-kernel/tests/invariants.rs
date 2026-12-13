@@ -62,6 +62,7 @@ fn invariants_hold_in_random_sequences() {
         "learned",
         "launched",
         "launch_failed",
+        "launch_put_off",
         "delivered",
         "not_delivered",
         "recovered",

@@ -37,6 +37,7 @@ pub fn decide(
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
         Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,
+        Event::LaunchPutOff { goal, seen } => work.launch_put_off(goal, seen)?,
         Event::Delivered {
             goal,
             seen,
@@ -211,6 +212,7 @@ impl Work<'_> {
             Event::Learned { goal, .. }
             | Event::Launched { goal, .. }
             | Event::LaunchFailed { goal, .. }
+            | Event::LaunchPutOff { goal, .. }
             | Event::Delivered { goal, .. }
             | Event::NotDelivered { goal, .. }
             | Event::Recovered { goal, .. }

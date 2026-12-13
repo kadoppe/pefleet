@@ -18,7 +18,7 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, orchestrate, rounds, stop, store, times, wait};
+use crate::{adopt, facts, files, list, orchestrate, stop, store, times, wait};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -40,7 +40,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // A daemon may be older than this executable. What a command does for a goal has to fit what the daemon does
     // with it, so both use the same files.
     if words.first().is_none_or(|word| word != "run") {
-        let pid = rounds::daemon(&settings.home);
+        let pid = files::daemon(&settings.home);
         let kept = pid.map(|pid| files::kept(&settings.home, pid));
         if let Some(kept) = kept.filter(|kept| kept.is_dir()) {
             settings.use_shipped(kept);
@@ -49,31 +49,40 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
-    match *command {
-        "init" => init(&engine),
-        "add" => add(&engine, rest),
-        "list" | "ls" => show_list(&engine),
-        "check" => check(&engine),
-        "next" => next(&engine),
-        "gates" => gates(&engine),
-        "times" => show_times(&engine, rest),
-        "wait" => wait_for_news(&engine, rest),
-        "approve" => approve(&engine, rest),
-        "reject" => reject(&engine, rest),
-        "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
-        "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
-        "rm" => remove(&engine, rest),
-        "stop" => stop_daemon(&engine),
-        "tick" => tick(&engine),
+    let done = run_command(&mut engine, command, rest);
+    // Whatever came of it ends for this reason, and the person has to hear it.
+    match engine.settings.refusal.get() {
+        Some(why) => told(why),
+        None => done,
+    }
+}
+
+fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
+    match command {
+        "init" => init(engine),
+        "add" => add(engine, rest),
+        "list" | "ls" => show_list(engine),
+        "check" => check(engine),
+        "next" => next(engine),
+        "gates" => gates(engine),
+        "times" => show_times(engine, rest),
+        "wait" => wait_for_news(engine, rest),
+        "approve" => approve(engine, rest),
+        "reject" => reject(engine, rest),
+        "done" => mark(engine, rest, |goal| Event::Finish { goal }),
+        "reset" => mark(engine, rest, |goal| Event::Reset { goal }),
+        "rm" => remove(engine, rest),
+        "stop" => stop_daemon(engine),
+        "tick" => tick(engine),
         "run" => {
-            need_sound_queue(&engine)?;
+            need_sound_queue(engine)?;
             engine.run()
         }
-        "continue" => resume(&engine, rest),
-        "accept" => accept(&engine, rest),
-        "adopt" => adopt::run(&engine, rest),
-        "clean" => clean(&engine, rest),
-        "orchestrate" => orchestrate::run(&engine, rest),
+        "continue" => resume(engine, rest),
+        "accept" => accept(engine, rest),
+        "adopt" => adopt::run(engine, rest),
+        "clean" => clean(engine, rest),
+        "orchestrate" => orchestrate::run(engine, rest),
         _ => Err(Failure::Usage),
     }
 }
@@ -751,7 +760,7 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
 }
 
 fn stop_daemon(engine: &Engine) -> Done {
-    let Some(pid) = rounds::daemon(&engine.settings.home) else {
+    let Some(pid) = files::daemon(&engine.settings.home) else {
         say("No daemon is running");
         return Ok(());
     };

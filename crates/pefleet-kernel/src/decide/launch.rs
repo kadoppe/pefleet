@@ -94,6 +94,14 @@ impl Work<'_> {
         Ok(())
     }
 
+    /// The goal is under way, so it waits for its turn and does not become pending again.
+    pub fn launch_put_off(&mut self, id: &str, seen: &Stamp) -> Done {
+        self.launching(id, seen)?;
+        self.update(id, |g| g.set("status", "waiting"));
+        self.log(format!("INFO {id}: the launch was put off"));
+        Ok(())
+    }
+
     /// Does the goal have the request that this answer is about?
     fn sending(&self, id: &str, seen: &Stamp, what: What) -> Done {
         self.unmoved(id, seen)?;

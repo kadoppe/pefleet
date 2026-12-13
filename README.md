@@ -631,7 +631,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `done` | The goal is done, or a person has marked it as done |
 | `watch` | A [watcher](#watching-goals-that-wait) needs a person |
 | `errand_failed` | An errand has failed |
-| `warning`, `error` | Something went wrong. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there |
+| `warning`, `error` | Something went wrong. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
 | `verdict_ignored` | A [verdict from another tool](#gate-verdicts-from-other-tools) was refused |
 | `run_finished` | The daemon has ended, because nothing is left to do without a person |
 | `no_daemon` | No daemon is running |
@@ -980,8 +980,11 @@ git config pefleet.home ../notes/pefleet
 - A `.pefleet` with a queue in a subdirectory or in another worktree is not used, because it could be a copy. If you are in that directory or below it, pefleet mentions it. If there is no other queue, pefleet stops and says how to go on with that one.
 - A bare repository has no main checkout, so set `pefleet.home` to an absolute path there, and call pefleet from one of its worktrees. The same goes for the other worktrees of a repository that was made with `--separate-git-dir`. A submodule is a repository of its own.
 - If `pefleet.conf` names files of the state, such as the queue, begin their paths with `$PEFLEET_HOME`. Another relative path starts somewhere else when that variable is set, as it is for checks and setup commands that call pefleet.
-- pefleet runs programs from this directory: `pefleet.conf` is a script, and checks are in `extensions/`. So it must not be part of the repository. If git tracks anything in it, or the directory itself as a link or a submodule, every command stops. The message says how to take it out of git, or how to keep your queue elsewhere. If you have read what is in the directory and want to use it, set `PEFLEET_HOME` to it. Then pefleet does not ask git.
-- pefleet asks git once, when a command starts, and git does not know where every file comes from. Before you take in work from somebody you do not trust, stop the daemon. Look into `.pefleet` before you start it again.
+- pefleet runs programs from this directory: `pefleet.conf` is a script, and checks are in `extensions/`. So it must not be part of the repository. If git tracks anything in it, or the directory itself as a link or a submodule, every command except `stop` refuses to work. The message says how to take it out of git, or how to keep your queue elsewhere. If you have read what is in the directory and want to use it, set `PEFLEET_HOME` to it. Then pefleet does not ask git.
+- The directory can also become part of the repository while the daemon runs, through a pull or the landing of a goal. So the daemon asks git again in every round and before it uses your files. If git tracks anything in the directory by then, the daemon runs nothing more from it, sends one notification and ends. The goals wait where they are. `pefleet check` says what you can do. After that, look into `.pefleet`, and start the daemon with `pefleet run`. A check that was running begins again.
+- While another git command changes the main checkout, the daemon waits for it, because git lists new files only at the end. This includes a `git commit -a` whose editor is open. If it takes longer than a minute, pefleet tells you.
+- `pefleet stop` also works if the directory is part of the repository. Only if git tracks `daemon.pid` itself, it refuses, because that file says which process to stop.
+- git does not know where every file comes from. If a pull breaks off, or you use `git reset` to leave somebody's branch, files can stay behind that git does not track, and pefleet would use them. Look into `.pefleet` then.
 - Outside of a repository, pefleet cannot tell where `./.pefleet` comes from. If you have unpacked an archive that contains one, read it first.
 
 ### Settings

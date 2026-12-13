@@ -22,13 +22,27 @@ impl Engine {
         if let Err(Halt::Crash(_) | Halt::Refused(_)) = result {
             self.end(&format!("{id}: parking it after the launch"), self.park(id));
         }
+        // The prompt has not been sent, so the goal can wait for the next daemon.
+        if self.settings.refusal.get().is_some() {
+            self.end(&format!("{id}: putting off the launch"), self.put_off(id));
+        }
         result
+    }
+
+    fn put_off(&self, id: &str) -> Chain<Queue> {
+        let queue = self.store.read()?;
+        let Some(seen) = launching(&queue, id) else {
+            return Ok(queue);
+        };
+        self.answer(queue, id, &|_| Event::LaunchPutOff {
+            goal: id.into(),
+            seen: seen.clone(),
+        })
     }
 
     fn park(&self, id: &str) -> Chain<Queue> {
         let queue = self.store.read()?;
-        let launching = |goal: &&Goal| *goal.get("status") == "launching";
-        let Some(seen) = queue.goal(id).filter(launching).map(Goal::stamp) else {
+        let Some(seen) = launching(&queue, id) else {
             return Ok(queue);
         };
         self.failed(queue, id, &seen, "the launch crashed")
@@ -110,6 +124,8 @@ impl Engine {
         let workdir = shown(&prepared.dir);
         queue = self.learn(id, seen, Fact::Place { workdir, backend })?;
 
+        // The setup can take long, and the arguments of the agent are in the queue.
+        self.need_own_home()?;
         let goal = goal_in(&queue, id)?;
         let old = Handle::of(goal);
         let opening = Opening {
@@ -169,6 +185,12 @@ impl Engine {
             None => Ok(result),
         }
     }
+}
+
+/// The stamp of a goal that is being launched
+fn launching(queue: &Queue, id: &str) -> Option<Stamp> {
+    let goal = queue.goal(id)?;
+    (*goal.get("status") == "launching").then(|| goal.stamp())
 }
 
 fn shown(path: &Path) -> String {

@@ -348,10 +348,11 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 21] = [
+const EVENTS: [&str; 22] = [
     "learned",
     "launched",
     "launch_failed",
+    "launch_put_off",
     "delivered",
     "not_delivered",
     "recovered",

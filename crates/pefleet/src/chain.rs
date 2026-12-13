@@ -34,7 +34,7 @@ use crate::request::Requests;
 pub enum Halt {
     /// Somebody else was faster, usually a person. This is the line for the log.
     Overtaken(String),
-    /// pefleet has been told to end. Nothing was decided from the last answer.
+    /// pefleet has to end (see [`crate::settings::Settings::stopped`]). Nothing was decided from the last answer.
     Stopped,
     /// The rules do not allow it. Only commands and verdicts expect this.
     Refused(Refusal),
@@ -186,6 +186,7 @@ impl Engine {
 
     /// Have the kernel begin a check, with its lock file ready. `None` if it decided something else.
     fn begin_check(&self, id: &str, accept: Option<usize>) -> Chain<Option<Begun>> {
+        self.need_own_home()?;
         let run = random_digits()?;
         let held = Locks::new(&self.settings.home).hold(&run);
         let asked = self.ask(Some(id), &|known| Event::StartCheck {
@@ -302,6 +303,8 @@ impl Engine {
         if self.settings.stopped() {
             return Err(Halt::Stopped);
         }
+        // It may have run for long, and what follows can use other files, such as the prompt of the next step.
+        self.need_own_home()?;
         Ok(answer)
     }
 
@@ -387,7 +390,13 @@ impl Engine {
             settings: &self.settings,
             git: &git,
         };
-        let prompt = match requests.prompt(goal, what, text) {
+        let prompt = requests.prompt(goal, what, text);
+        // Only now, so that nothing can come between the answer and the reading of the files. [`Engine::launch`] puts
+        // the goal back. The other requests use no files, or follow a command or a watcher, where this was asked.
+        if what == What::Step {
+            self.need_own_home()?;
+        }
+        let prompt = match prompt {
             Ok(prompt) => prompt,
             Err(why) => {
                 let why = format!("cannot build the request: {}", last_line(&why));
@@ -465,6 +474,7 @@ impl Engine {
     ) -> Chain<Queue> {
         let goal = goal_in(&queue, id)?;
         let seen = goal.stamp();
+        self.need_own_home()?;
         let job = extension::prepare(&self.settings, goal, name, None);
         let (answer, message) = self.wait_for(&job)?;
         let body_error = (answer == Answer::Fix).then(|| {

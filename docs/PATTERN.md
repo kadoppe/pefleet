@@ -314,6 +314,15 @@ repository, in the main checkout, and every command finds it from everywhere.
   the orchestrator stops before it uses any of it. It compares what the file system finds, not names, because
   two spellings that git tells apart can be the same directory. If git cannot answer, it stops too. A person
   can still name such a directory in the environment, because then somebody has decided it.
+- **The answer does not last.** A pull can add files while the daemon runs, also where git ignores the
+  directory. So the daemon asks again before it uses a file, and once more when a check or a watcher has
+  ended, because that can take long. Once per round would not be enough for that reason. git writes the files
+  before it lists them, and a lock file shows that it is at work, so the daemon waits for that. A copy of the
+  person's files from the start would not help with the queue itself, which can be replaced too, and an edit
+  of one's own rules would no longer count at once.
+- **After a no, the daemon ends.** It treats that like a signal, so no goal fails, and a launch is put off.
+  It does not wait for a better answer. When git has forgotten the files, they may still be there, and only
+  a person can tell whose they are. Starting the daemon again is that decision.
 - **Where git cannot name the main checkout, it does not guess.** This is so for a bare repository. The
   place has to be set once.
 

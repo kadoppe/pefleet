@@ -192,6 +192,12 @@ impl Repo<'_> {
         Ok(files)
     }
 
+    /// The file that is there while git changes the index, and with it the files of the working tree
+    pub fn index_lock(&self) -> Option<PathBuf> {
+        let lock = self.ask(&["rev-parse", "--git-path", "index.lock"])?;
+        Some(self.dir.join(lock))
+    }
+
     fn paths(&self, args: &[&str]) -> Result<Vec<PathBuf>, String> {
         let args = self.args(args);
         let (known, files) = self.git.bytes(&args);

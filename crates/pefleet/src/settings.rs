@@ -12,6 +12,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -146,7 +147,10 @@ pub enum Stop {
 pub fn load(given: &Given) -> Result<Loaded, Stop> {
     let place = place::find(given).map_err(Stop::Failure)?;
     // Before anything in there is used
-    place.refuse_tracked(given).map_err(Stop::Failure)?;
+    let refused = place.refuse_tracked().err();
+    if let Some(why) = refused.as_ref().filter(|_| !can_stop(given, &place)) {
+        return Err(Stop::Failure(why.clone()));
+    }
     let home = place.home.clone();
     let moved = !is_same(&place.cwd, &given.dir);
     // Resolved now, because the executable may be replaced while this process runs. A PEFLEET_DIR from
@@ -154,7 +158,7 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     let dir = files::shipped(&given.executable);
 
     let conf = home.join("pefleet.conf");
-    let (mut set, env) = if conf.is_file() {
+    let (mut set, env) = if refused.is_none() && conf.is_file() {
         let printed = run_conf(given, &conf, &place.cwd, &home, &dir)?;
         (printed.set, Some(printed.env))
     } else {
@@ -183,7 +187,7 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     }
     let mut settings = Settings::from_values(place.cwd.clone(), set).map_err(Stop::Failure)?;
     let other = place.other(&settings.home);
-    let brought = other.as_ref().map(|it| place.tracked(given, it));
+    let brought = other.as_ref().map(|it| place.tracked(it));
     let brought = brought.transpose().map_err(Stop::Failure)?.flatten();
     let tell = if brought.is_some() {
         Place::note_tracked
@@ -197,14 +201,22 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
         return Err(Stop::Failure(place.refusal(&settings.home, &other)));
     }
     settings.project = place.project();
-    settings.here = place.here;
-    settings.linked = place.linked;
-    settings.given_home = place.given;
+    settings.here.clone_from(&place.here);
+    settings.linked.clone_from(&place.linked);
+    settings.given_home.clone_from(&place.given);
+    settings.place = Some(place);
     Ok(Loaded {
         settings,
         environment,
         note,
     })
+}
+
+/// `stop` uses nothing in the directory except for the PID of the daemon. But that file must not be a tracked one, or
+/// the repository could choose which process ends.
+fn can_stop(given: &Given, place: &Place) -> bool {
+    let stop = given.arguments.first().is_some_and(|word| word == "stop");
+    stop && matches!(place.tracked(&files::pid_file(&place.home)), Ok(None))
 }
 
 struct Printed {
@@ -339,6 +351,10 @@ pub struct Settings {
     linked: Option<PathBuf>,
     /// `PEFLEET_HOME` from the environment, absolute
     given_home: Option<PathBuf>,
+    /// Where the queue was found. `None` only in tests
+    pub place: Option<Place>,
+    /// Why this process must not use the directory of the queue any more, once that is so. See [`crate::own`].
+    pub refusal: OnceLock<String>,
     /// What a person calls the project of this queue
     project: String,
     pub queue: PathBuf,
@@ -414,6 +430,8 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
+            place: None,
+            refusal: OnceLock::new(),
             project: place::project_in(&cwd),
             cwd,
             log: read.path("PEFLEET_LOG"),
@@ -521,9 +539,10 @@ impl Settings {
         self.program("PEFLEET_PS")
     }
 
-    /// Has pefleet been told to end?
+    /// Does this process have to end? It has been told to, or the directory of the queue is not the person's own any
+    /// more.
     pub fn stopped(&self) -> bool {
-        self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed))
+        self.refusal.get().is_some() || self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed))
     }
 
     /// `None` if there is no such terminal. A person can write anything into the queue.
