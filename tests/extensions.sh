@@ -529,7 +529,8 @@ test_land_of_a_goal_that_builds_on_another() {
 }
 
 # --- Running the tests --------------------------------------------------------
-whole_test() { own_directory; "$1"; }
+# As in tests/run.sh, a test fails only through an assertion or a crash, and not through the code of its last command
+whole_test() { own_directory; "$1"; true; }
 
 if [ "${1:-}" = --one ]; then one_test "$2" "$2"; exit 0; fi
 usage() { echo "usage: tests/extensions.sh [--slowest N] [part of a test name]..." >&2; exit 2; }

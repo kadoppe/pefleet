@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # What tests/run.sh and tests/extensions.sh share: assertions, a directory and a repository for a test, pull requests
-# for tests/fake-gh, and what runs the tests. Nothing here knows pefleet.
+# for tests/fake-gh, and what runs the tests. Nothing here needs pefleet.
 #
 # A file of tests sets ROOT (the top of this repository), reads this file, and defines its tests and
 #   whole_test NAME   prepares what a test needs, with own_directory, and calls the test
