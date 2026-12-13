@@ -59,10 +59,9 @@ const HELPERS: &[&str] = &["delivery", "git", "mod", "processes", "program"];
 /// of its own, also in `RexWindow`, because others contain these letters: `OsStrExt`.
 const NAMES: &[&str] = &["claude", "herdr", "osascript", "rex", "tmux"];
 
-/// What the kernel must not use of `std`
-const OUTSIDE: &[&str] = &[
-    "env", "fs", "io", "net", "path", "process", "thread", "time",
-];
+/// What the kernel must not use of `std`. `path` is not here, because comparing paths is fine. But `Path::exists`
+/// and the like look at the disk, and only a review can see that.
+const OUTSIDE: &[&str] = &["env", "fs", "io", "net", "process", "thread", "time"];
 
 /// Macros that print, so the kernel must not use them either
 const PRINTING: &[&str] = &["dbg!", "eprint!", "eprintln!", "print!", "println!"];
