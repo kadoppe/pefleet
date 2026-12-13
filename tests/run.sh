@@ -1587,19 +1587,6 @@ test_running_daemon_picks_up_reject() {
   wait "$RUN_PID"; eq 0 "$?"
 }
 
-test_run_stays_while_goal_is_parked_until_stopped() {
-  export PEFLEET_WAIT_HUMAN=1
-  quiet p add a "A"; behave a human
-  start_run
-  ok wait_until is_status a park
-  sleep 2; ok kill -0 "$RUN_PID"
-  has "$(p stop)" "Stopped the daemon"
-  wait "$RUN_PID"
-  ng test -e "$PEFLEET_HOME/daemon.pid"
-  eq park "$(status a)" "stopping does not change the queue"
-  has "$(p stop)" "No daemon is running"
-}
-
 test_running_daemon_picks_up_continue() {
   export PEFLEET_WAIT_HUMAN=1
   quiet p add a "A"; behave a human

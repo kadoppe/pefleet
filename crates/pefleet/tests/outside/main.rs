@@ -6,5 +6,6 @@
 mod common;
 mod scene;
 
+mod daemon;
 mod goals;
 mod worktrees;
