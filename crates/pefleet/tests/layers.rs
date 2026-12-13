@@ -13,6 +13,8 @@
 //! [`NAMED`] and [`EXCEPTIONS`] have what is left, and are there to become shorter. If your change really needs
 //! a larger number or another exception, put it there, and a review will see it.
 //!
+//! `docs/ARCHITECTURE.md` says what each module is about and where something new goes.
+//!
 //! This cannot see what a thing means, for example that one answer stands for two different facts. A review has
 //! to look for that.
 
@@ -72,7 +74,7 @@ const NAMED: &[(&str, usize)] = &[
     ("crates/pefleet/src/adopt.rs", 23),
     ("crates/pefleet/src/commands.rs", 3),
     ("crates/pefleet/src/drivers/mod.rs", 3), // one `pub mod` for each driver
-    ("crates/pefleet/src/settings.rs", 28),
+    ("crates/pefleet/src/settings.rs", 33),
 ];
 
 /// Who uses something against the rules: the module, what it uses, and why that is so
@@ -83,9 +85,14 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "both read the same options, which have no module of their own yet",
     ),
     (
-        "launch",
-        "drivers::worktree",
-        "PlainDirectory is the workspace of a goal without a worktree, and needs no setting",
+        "doctor",
+        "commands",
+        "it answers like every command, and the type for that is there",
+    ),
+    (
+        "orchestrate",
+        "commands",
+        "it shares the type of the answer and two helpers, which have no module of their own yet",
     ),
 ];
 

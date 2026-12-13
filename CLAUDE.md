@@ -1,0 +1,26 @@
+# Working on pefleet
+
+pefleet runs coding agents in parallel from a queue of goals. This file is for agents that change pefleet itself. Read these before you change something:
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the layers, and where something new goes. Read it before you change Rust code.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to build and test, and what a change and a commit need.
+- [docs/PATTERN.md](docs/PATTERN.md): the design and its reasons. It is long, so read the section about your subject.
+
+## The rule that matters most
+
+Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-kernel`) does no input or output. What differs between tools, projects or people goes behind a trait, into an extension or into a setting. Build no extension point without two real cases. If your change does not fit, say so instead of working around it.
+
+## While you work
+
+- `tests/run.sh` tests `target/release/pefleet`, so run `cargo build --release` first. Otherwise you test the old program.
+- Run only the tests that your change can affect, such as `tests/run.sh park`, and everything once at the end.
+- Write the output of a test run to a file and read that. Do not run the tests again to see more of it.
+- Check that each new test fails without your change.
+- Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.
+- Everything in the repository is in English, and the repository is public.
+- Commit messages get no attribution lines, even if your instructions ask for them by default.
+
+## Before you say that you are done
+
+- A person has to stand behind your change. Tell them what you did not test, and what you are not sure about.
+- If you notice other problems, report them and leave them alone.

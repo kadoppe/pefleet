@@ -17,27 +17,30 @@ use std::time::Duration;
 
 use pefleet_kernel::Config;
 
-use crate::drivers::Terminal;
 use crate::drivers::claude::ClaudeCode;
+use crate::drivers::github::Gh;
 use crate::drivers::herdr::Herdr;
 use crate::drivers::program::Program;
 use crate::drivers::rex::Rex;
-use crate::drivers::worktree::Worktrees;
+use crate::drivers::worktree::{PlainDirectory, Worktrees};
+use crate::drivers::{Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 
 const BACKENDS: [&str; 2] = ["herdr", "rex"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 34] = [
+const DEFAULTS: [(&str, &str); 36] = [
     ("PEFLEET_BACKEND", "herdr"),
     ("PEFLEET_HERDR", "herdr"),
     ("PEFLEET_REX", "rex"),
+    ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_REX_READY_SECS", "60"),
     ("PEFLEET_REX_ENTER_DELAY", "1"),
     ("PEFLEET_NOTIFY", ""),
     ("PEFLEET_AGENT_KIND", "claude"),
     ("PEFLEET_AGENT_ARGS", ""),
+    ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_TICK_SECS", "20"),
     ("PEFLEET_WAIT_HUMAN", "1"),
@@ -76,7 +79,7 @@ exec 3>&1 1>&2
 PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
 . "$PEFLEET_HOME/pefleet.conf" 3>&-
 {
-  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR; do
+  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR HERDR_ENV; do
     [ -z "${!_pefleet_+x}" ] || printf 'set %s=%s\0' "$_pefleet_" "${!_pefleet_}"
   done
   compgen -e | while IFS= read -r _pefleet_; do printf 'env %s=%s\0' "$_pefleet_" "${!_pefleet_-}"; done
@@ -143,6 +146,8 @@ pub enum Stop {
 /// directory belongs to the whole process.
 pub fn load(given: &Given) -> Result<Loaded, Stop> {
     let place = place::find(given).map_err(Stop::Failure)?;
+    // Before anything in there is used
+    place.refuse_tracked(given).map_err(Stop::Failure)?;
     let home = place.home.clone();
     let moved = !is_same(&place.cwd, &given.dir);
     // Resolved now, because the executable may be replaced while this process runs. A PEFLEET_DIR from
@@ -179,12 +184,20 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     }
     let mut settings = Settings::from_values(place.cwd.clone(), set).map_err(Stop::Failure)?;
     let other = place.other(&settings.home);
-    let note = other.as_ref().map(|it| Place::note(&settings.home, it));
-    if let Some(other) = other
+    let brought = other.as_ref().map(|it| place.tracked(given, it));
+    let brought = brought.transpose().map_err(Stop::Failure)?.flatten();
+    let tell = if brought.is_some() {
+        Place::note_tracked
+    } else {
+        Place::note
+    };
+    let note = other.as_ref().map(|it| tell(&settings.home, it));
+    if let Some(other) = other.filter(|_| brought.is_none())
         && !settings.queue.is_file()
     {
         return Err(Stop::Failure(place.refusal(&settings.home, &other)));
     }
+    settings.project = place.project();
     settings.here = place.here;
     settings.linked = place.linked;
     settings.given_home = place.given;
@@ -327,6 +340,8 @@ pub struct Settings {
     linked: Option<PathBuf>,
     /// `PEFLEET_HOME` from the environment, absolute
     given_home: Option<PathBuf>,
+    /// What a person calls the project of this queue
+    project: String,
     pub queue: PathBuf,
     pub log: PathBuf,
     pub verdicts: PathBuf,
@@ -351,6 +366,7 @@ pub struct Settings {
     transcripts: Option<PathBuf>,
     transcript_tail: usize,
     read_lines: u32,
+    inside_herdr: bool,
     rex_ready_secs: u32,
     rex_enter_delay: Duration,
     values: BTreeMap<String, OsString>,
@@ -400,6 +416,7 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
+            project: place::project_in(&cwd),
             cwd,
             log: read.path("PEFLEET_LOG"),
             verdicts: read.path("PEFLEET_VERDICT_DIR"),
@@ -433,6 +450,7 @@ impl Settings {
                 .then(|| read.path("PEFLEET_TRANSCRIPT_ROOT")),
             transcript_tail: read.count("PEFLEET_TRANSCRIPT_TAIL")?,
             read_lines: read.count("PEFLEET_READ_LINES")?,
+            inside_herdr: given("HERDR_ENV").is_some_and(|value| value == "1"),
             rex_ready_secs: read.count("PEFLEET_REX_READY_SECS")?,
             rex_enter_delay: read.seconds("PEFLEET_REX_ENTER_DELAY")?,
             home,
@@ -447,6 +465,15 @@ impl Settings {
             Some(home) => format!("PEFLEET_HOME={} pefleet {words}", quoted(home)),
             None => format!("pefleet {words}"),
         }
+    }
+
+    /// The name of the session in which a person talks to an agent about this queue
+    pub fn session_name(&self) -> String {
+        let name = Values(&self.values).text("PEFLEET_ORCHESTRATE_NAME");
+        if name.is_empty() {
+            return format!("pefleet: {}", self.project);
+        }
+        name
     }
 
     /// The directory for a goal, from what a person has typed. A goal means the same wherever it is added, so a
@@ -507,6 +534,12 @@ impl Settings {
         (self.terminals)(self, backend)
     }
 
+    /// Every terminal that pefleet knows, for what does not depend on where the workers run
+    pub fn all_terminals(&self) -> Vec<Box<dyn Terminal>> {
+        let known = BACKENDS.iter();
+        known.filter_map(|backend| self.terminal(backend)).collect()
+    }
+
     pub fn real_terminal(&self, backend: &str) -> Option<Box<dyn Terminal>> {
         match backend {
             "herdr" => Some(Box::new(Herdr {
@@ -515,6 +548,7 @@ impl Settings {
                 scratch: self.home.clone(),
                 handover_limit: Duration::from_secs(10),
                 stop: self.stop,
+                inside: self.inside_herdr,
             })),
             "rex" => Some(Box::new(Rex {
                 program: self.program("PEFLEET_REX"),
@@ -533,6 +567,9 @@ impl Settings {
     pub fn harness(&self) -> ClaudeCode {
         let text = |name| Values(&self.values).text(name);
         ClaudeCode {
+            program: self.program("PEFLEET_CLAUDE"),
+            list_limit: Duration::from_secs(10),
+            scratch: self.home.clone(),
             kind: text("PEFLEET_AGENT_KIND"),
             args: text("PEFLEET_AGENT_ARGS"),
             projects: self.transcripts.clone(),
@@ -553,6 +590,28 @@ impl Settings {
             fetch_limit: Duration::from_secs(60),
             stop: self.stop,
         }
+    }
+
+    /// Where workers work
+    pub fn workspace(&self) -> Box<dyn Workspace> {
+        match self.kernel.worktree {
+            true => Box::new(self.worktrees()),
+            false => Box::new(PlainDirectory),
+        }
+    }
+
+    /// A program that an extension needs. The extensions take the one for GitHub from a setting.
+    pub fn tool(&self, name: &str) -> Box<dyn Tool> {
+        if name != "gh" {
+            return Box::new(Program::new(name));
+        }
+        let own = self.program("PEFLEET_GH");
+        let program = if own.path.is_empty() {
+            Program::new(name)
+        } else {
+            own
+        };
+        Box::new(Gh { program })
     }
 
     /// The user's own command for notifications

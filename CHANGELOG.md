@@ -4,6 +4,23 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+## 0.6.0 - 2026-12-13
+
+### What you have to do
+
+- **A `.pefleet` that is part of the repository is no longer used.** pefleet runs programs from this directory, so with every clone and pull, somebody else could have chosen what runs on your machine. If git tracks anything in it, every command now stops and says what you can do. The same goes for a directory that `git config pefleet.home` names. If `.pefleet/` is in your `.gitignore` and you never added a file of it with force, nothing changes. Otherwise, choose one of these:
+  - Keep your queue elsewhere: stop the daemon, move or copy the directory out of the repository, and name the new place with `git config pefleet.home DIR`.
+  - Take it out of git with the command in the message, put `.pefleet/` into `.gitignore`, and commit both. Your files stay for now, but make a copy first: git overwrites and deletes them when you switch to an older branch that still has them and back. It also deletes the files of others when they pull this commit.
+  - Go on as before, from the top of the main checkout: `PEFLEET_HOME=/path/to/.pefleet pefleet ...`. Read what is in the directory first, and again when a pull has changed it.
+- **If a daemon is running during the update** and your `.pefleet` is tracked, `pefleet stop` needs `PEFLEET_HOME` as well.
+- **This is the last version for Intel Macs.** Later ones come only for Macs with Apple silicon and for Linux. This version goes on working on an Intel Mac, and you can build later ones yourself, untested.
+
+### Added
+
+- `pefleet doctor` says what is missing for a goal to run here, and how to repair it: the terminal, the agent, git, something to start from, the programs that checks need, settings and queue. It changes nothing and ends with 1 if something would stop a goal. `init` names it in a second line of its output.
+- A check or watcher can name the programs it needs for `doctor`: `# pefleet-needs: jq gh`.
+- `pefleet orchestrate` starts the session of Claude Code in which you talk about the queue, or resumes it. The session and its tab have a name that you can find, such as `pefleet: my-project`, and there is one for each queue.
+
 ## 0.5.0 - 2026-12-13
 
 ### What you have to do

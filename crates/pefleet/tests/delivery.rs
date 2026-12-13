@@ -9,7 +9,8 @@ use common::{Stage, pace, root, script, warn, write};
 use pefleet::drivers::delivery::{Delivery, deliver};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Fact, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Status, Terminal, Worker,
+    Fact, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
+    Terminal, Worker,
 };
 
 /// The answers that are left, whether the agent starts to work after a `send`, and the calls so far
@@ -33,6 +34,9 @@ impl Terminal for Scripted {
         calls.push("look");
         let marker = "1".into();
         Presence::Alive { status, marker }
+    }
+    fn look(&self, _: &Probe) -> Look {
+        unreachable!()
     }
     fn open(&self, _: &Opening) -> Result<Place, String> {
         unreachable!()

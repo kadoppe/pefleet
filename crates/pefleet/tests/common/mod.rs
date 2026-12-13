@@ -119,6 +119,7 @@ impl Stage {
             scratch: self.dir.to_path_buf(),
             handover_limit: Duration::from_secs(10),
             stop: None,
+            inside: true,
         }
     }
 
@@ -165,11 +166,14 @@ impl Stage {
             ("PEFLEET_BACKEND", backend.into()),
             ("PEFLEET_HERDR", fake("fake-herdr")),
             ("PEFLEET_REX", fake("fake-rex")),
+            ("PEFLEET_CLAUDE", fake("fake-claude")),
             ("PEFLEET_PS", fake("fake-ps")),
             ("PEFLEET_NOTIFY", fake("fake-notify")),
             ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
             ("PEFLEET_REX_ENTER_DELAY", "0".into()),
             ("PEFLEET_AGENT_ARGS", "--model opus".into()),
+            // As in a pane of Herdr, wherever the tests run
+            ("HERDR_ENV", "1".into()),
         ]
     }
 
@@ -212,11 +216,12 @@ impl Stage {
     }
 
     /// A command that sees this stage and nothing of the pefleet that may run these tests: its
-    /// environment names the real queue.
+    /// environment names the real queue, and the tab of the terminal in which they run.
     pub fn command(&self, program: impl Into<OsString>, backend: &str) -> Command {
         let mut command = Command::new(program.into());
         for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("PEFLEET_") {
+            let of = |prefix| name.to_string_lossy().starts_with(prefix);
+            if ["PEFLEET_", "HERDR_", "REX_"].into_iter().any(of) {
                 command.env_remove(name);
             }
         }
