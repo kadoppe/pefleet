@@ -135,7 +135,10 @@ impl Terminal for Rex {
         let Some(block) = worker.place.pane() else {
             return SendAnswer::NotTyped;
         };
-        if !self.program.feed(&["send", "-s", block, "-b", block], text) {
+        if !self
+            .program
+            .feed(&["send", "-s", block, "-b", block], text, None)
+        {
             return SendAnswer::NotTyped;
         }
         sleep(self.enter_delay);

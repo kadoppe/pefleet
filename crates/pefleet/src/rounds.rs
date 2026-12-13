@@ -287,7 +287,7 @@ impl Engine {
             seconds.unwrap_or_default()
         ));
         let mut waiting = false;
-        let mut named = Vec::new();
+        let (mut named, mut stuck) = (Vec::new(), Vec::new());
         loop {
             let cut = self.tick();
             if self.settings.stopped() {
@@ -334,11 +334,23 @@ impl Engine {
                                 self.settings.command(&clean)
                             ));
                         }
+                        if staying.stuck != stuck && !staying.stuck.is_empty() {
+                            let goals = staying.stuck.iter();
+                            let goals = goals.map(|(id, why)| format!("{id} ({why})"));
+                            let goals: Vec<String> = goals.collect();
+                            self.log(&format!(
+                                "RUN waiting: cannot be cleaned up yet: {}. To take a goal out of the queue as it is: {}",
+                                goals.join(", "),
+                                self.settings.command("rm ID")
+                            ));
+                        }
                         named = staying.unmerged;
+                        stuck = staying.stuck;
                     }
                     Next::GoOn => {
                         waiting = false;
                         named.clear();
+                        stuck.clear();
                     }
                 }
             }
@@ -405,7 +417,7 @@ fn next(
     staying: &Staying,
     watches_done: impl FnOnce() -> bool,
 ) -> Next {
-    let cleaning = !staying.unmerged.is_empty() || staying.others > 0;
+    let cleaning = !staying.unmerged.is_empty() || !staying.stuck.is_empty() || staying.others > 0;
     if outlook.busy > 0 {
         Next::GoOn
     } else if wait_human && (outlook.waiting_for_a_person > 0 || cleaning || watches_done()) {
@@ -467,6 +479,10 @@ mod tests {
             ..Staying::default()
         };
         let kept = Staying {
+            stuck: vec![("a".into(), "why".into())],
+            ..Staying::default()
+        };
+        let moment = Staying {
             others: 1,
             ..Staying::default()
         };
@@ -484,6 +500,7 @@ mod tests {
             (0, 1, false, true, &none, Next::Finish),
             (0, 0, true, false, &unmerged, Next::Wait),
             (0, 0, true, false, &kept, Next::Wait),
+            (0, 0, true, false, &moment, Next::Wait),
             (0, 0, true, false, &pushed, Next::Finish),
             (0, 0, false, false, &unmerged, Next::Finish),
         ] {

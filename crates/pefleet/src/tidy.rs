@@ -9,8 +9,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::tidying::{BranchUse, Next};
-use pefleet_kernel::{Event, Goal, Queue, Stamp, Time};
+use pefleet_kernel::tidying::{self, BranchUse, Next};
+use pefleet_kernel::{Event, Goal, Queue, Stamp, Status, Time};
 
 use crate::chain::{Chain, Halt, contain};
 use crate::drivers::{self, Landed, Proof, Work, Workspace};
@@ -47,6 +47,8 @@ pub enum Wait {
     Moment,
     /// It is over, but cannot be cleaned up.
     Kept,
+    /// Nobody can tell now, because the repository does not answer.
+    NoAnswer,
     /// Nothing that pefleet can wait for. A person or another goal decides.
     Person,
 }
@@ -58,7 +60,9 @@ pub struct Staying {
     pub unmerged: Vec<String>,
     /// They may be merged already, but nobody can tell here.
     pub pushed: Vec<String>,
-    /// How many wait for something else that the daemon should stay for
+    /// They cannot be cleaned up, and perhaps never. With the reason.
+    pub stuck: Vec<(String, String)>,
+    /// How many wait for something that comes to an end by itself
     pub others: usize,
 }
 
@@ -106,6 +110,7 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
                 target: text(goal, "target"),
                 base: text(goal, "base_ref"),
                 started: text(goal, "base_commit"),
+                since: goal.begun_at(),
                 worktree: goal.text("worktree").map(Into::into),
             })
             .collect();
@@ -153,12 +158,34 @@ pub fn judge(
                 };
                 stays(why, Wait::Person)
             }
-            Next::Worktree => with_worktree(settings, goal, found, too_early),
+            Next::Worktree => match at_work_inside(settings, queue, goal) {
+                Some(other) => stays(format!("{other} works in its worktree"), Wait::Moment),
+                None => with_worktree(settings, goal, found, too_early),
+            },
             Next::Entry => without_worktree(settings, queue, goal, found, too_early),
         };
         Some((goal.id().to_string(), verdict))
     };
     goals.into_iter().filter_map(verdict).collect()
+}
+
+/// Another goal that is not over, or whose worker is busy, in the worktree of this one. The kernel compares names, but
+/// a directory can have several.
+fn at_work_inside<'a>(settings: &Settings, queue: &'a Queue, goal: &Goal) -> Option<&'a str> {
+    let real = |path: &str| {
+        let path = Path::new(path);
+        path.canonicalize().unwrap_or_else(|_| path.into())
+    };
+    let worktree = real(goal.text("worktree")?);
+    let mut others = queue.goals().iter().filter(|other| other.id() != goal.id());
+    let at_work = |other: &&Goal| {
+        let mut places = other.places();
+        places.any(|place| real(place).starts_with(&worktree))
+            && (!matches!(other.status(), Status::Done { .. })
+                || other.has_errand()
+                || busy(settings, other).is_some())
+    };
+    others.find(at_work).map(Goal::id)
 }
 
 fn with_worktree(
@@ -174,7 +201,8 @@ fn with_worktree(
             return stays(format!("not in {into} yet"), Wait::Merge { pushed });
         }
         Ok(Landed::NoBranch) => return by_hand("its branch is gone"),
-        Ok(Landed::Unknown(why)) | Err(why) => return by_hand(&why),
+        Ok(Landed::Unknown(why)) => return by_hand(&why),
+        Err(why) => return stays(why, Wait::NoAnswer),
     };
     // An empty branch is in every target. The result may be only on the screen, so a person must have seen it.
     if !proof.has_commits && !goal.approved_at_the_end() {
@@ -231,17 +259,14 @@ fn without_worktree(
             ))
         }
         Ok(Landed::Unknown(why)) => Branch::Keep(why),
-        // The next pass may know more.
-        Err(why) => return stays(why, Wait::Person),
+        Err(why) => return stays(why, Wait::NoAnswer),
     };
     let seen = goal.stamp();
     Verdict::Entry { seen, branch }
 }
 
 fn is_base(settings: &Settings, branch: &str) -> bool {
-    let base = settings.base.strip_prefix("refs/heads/");
-    let base = base.unwrap_or(&settings.base);
-    base.eq_ignore_ascii_case(branch)
+    tidying::names(&settings.base, branch)
 }
 
 /// Why each of the goals stays that cleaning up is for, and whether something has gone wrong. This is right after a
@@ -283,15 +308,16 @@ pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, 
 pub fn staying(settings: &Settings, queue: &Queue) -> Staying {
     let mut staying = Staying::default();
     for (id, verdict) in judge(settings, queue, now(), false) {
-        let wait = match verdict {
-            Verdict::Stays { wait, .. } => wait,
+        let (why, wait) = match verdict {
+            Verdict::Stays { why, wait } => (why, wait),
             // Merged since the pass, for example. The next round does it.
-            Verdict::Worktree { .. } | Verdict::Entry { .. } => Wait::Moment,
+            Verdict::Worktree { .. } | Verdict::Entry { .. } => (String::new(), Wait::Moment),
         };
         match wait {
             Wait::Merge { pushed: false } => staying.unmerged.push(id),
             Wait::Merge { pushed: true } => staying.pushed.push(id),
-            Wait::Moment | Wait::Kept => staying.others += 1,
+            Wait::Kept | Wait::NoAnswer => staying.stuck.push((id, why)),
+            Wait::Moment => staying.others += 1,
             Wait::Person => {}
         }
     }
@@ -361,7 +387,11 @@ impl Engine {
     fn tidy_worktree(&self, queue: &Queue, id: &str, seen: Stamp) -> Chain<bool> {
         // Removing the worktrees of other goals may have taken long since the judgement.
         let goal = queue.goal(id);
-        if goal.is_none_or(|goal| busy(&self.settings, goal).is_some()) {
+        let in_use = |goal| {
+            busy(&self.settings, goal).is_some()
+                || at_work_inside(&self.settings, queue, goal).is_some()
+        };
+        if goal.is_none_or(in_use) {
             return Ok(false);
         }
         let event = Event::Clean {

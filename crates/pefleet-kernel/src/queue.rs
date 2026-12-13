@@ -142,6 +142,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("idle_since", Type::Number),
     ("watched_at", Type::Number),
     ("done_ready_at", Type::Number),
+    ("reset_at", Type::Number),
     ("prompted_step", Type::Number),
     ("command_wait", Type::Text),
     ("errand", Type::Keys(ERRAND_KEYS)),

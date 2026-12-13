@@ -409,7 +409,9 @@
         {"id": "e", "prompt": "do e", "status": "done", "worktree": "/w/e", "branch": "pefleet/e"},
         {"id": "f", "prompt": "do f", "status": "pending", "cwd": "/w/e2"},
         {"id": "g", "prompt": "do g", "status": "done", "worktree": "/w/g", "branch": "pefleet/g"},
-        {"id": "h", "prompt": "do h", "status": "done", "cwd": "/w/g"}
+        {"id": "h", "prompt": "do h", "status": "done", "cwd": "/w/g"},
+        {"id": "i", "prompt": "do i", "status": "done", "worktree": "/w/i", "branch": "pefleet/i"},
+        {"id": "j", "prompt": "do j", "status": "done", "cwd": "/w/i", "errand": {"key": "k"}}
       ]
     },
     "tidy_next": {
@@ -417,7 +419,8 @@
       "b": {"later": "its check c/a still runs"},
       "c": {"later": "d works in its worktree"},
       "e": "worktree",
-      "g": "worktree"
+      "g": "worktree",
+      "i": {"later": "j works in its worktree"}
     }
   },
   {
@@ -467,6 +470,8 @@
         {"id": "x4", "prompt": "do x4", "status": "done", "base": "pefleet/d~1"},
         {"id": "e", "prompt": "do e", "status": "done", "worktree": "/w/e", "branch": "pefleet/e"},
         {"id": "x5", "prompt": "do x5", "status": "done", "base": "pefleet/e2"},
+        {"id": "f", "prompt": "do f", "status": "done", "worktree": "/w/f", "branch": "pefleet/f"},
+        {"id": "x6", "prompt": "do x6", "status": "pending", "base": "heads/pefleet/f"},
         {"id": "p1", "prompt": "do p1", "status": "pending"},
         {"id": "q", "prompt": "do q", "status": "done", "branch": "pefleet/p1"},
         {"id": "r", "prompt": "do r", "status": "done"}
@@ -478,6 +483,7 @@
       "c": {"unfinished": "x3"},
       "d": {"done": "x4"},
       "e": "free",
+      "f": {"unfinished": "x6"},
       "q": {"unfinished": "p1"},
       "r": "free"
     }

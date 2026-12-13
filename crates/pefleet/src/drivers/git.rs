@@ -139,6 +139,41 @@ impl Repo<'_> {
         known.then(|| list.lines().map(String::from).collect())
     }
 
+    /// Has somebody committed something on the branch after this time? git writes down what moves a branch, and for
+    /// how long and whether at all is a setting. So no means that nothing shows it.
+    pub fn has_commits_since(&self, branch: &str, time: i64) -> bool {
+        let branch = format!("refs/heads/{branch}");
+        let show = [
+            "reflog",
+            "show",
+            "--date=unix",
+            "--format=%gd %gs",
+            &branch,
+            "--",
+        ];
+        let log = self.ask(&show).unwrap_or_default();
+        log.lines().any(|line| {
+            // refs/heads/search@{1797170530} commit (amend): Find more
+            let Some((at, what)) = line
+                .split_once("@{")
+                .and_then(|(_, rest)| rest.split_once("} "))
+            else {
+                return false;
+            };
+            // Not a merge, which can bring the work of others only.
+            let made = [
+                "commit:",
+                "commit (amend):",
+                "commit (initial):",
+                "cherry-pick:",
+                "revert:",
+                "am:",
+            ];
+            at.parse::<i64>().is_ok_and(|at| at > time)
+                && made.iter().any(|made| what.starts_with(made))
+        })
+    }
+
     pub fn commit(&self, reference: &str) -> Option<String> {
         self.ask(&[
             "rev-parse",

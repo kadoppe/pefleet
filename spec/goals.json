@@ -1021,7 +1021,7 @@
     "do": []
   },
   {
-    "name": "reset forgets that the worktree was cleaned up",
+    "name": "reset forgets that the worktree was cleaned up, and remembers since when commits count",
     "now": 10000,
     "queue": {
       "goals": [
@@ -1030,6 +1030,7 @@
           "prompt": "do a",
           "status": "done",
           "branch": "pefleet/a",
+          "base_commit": "c1",
           "cleaned_at": 9000,
           "cleaning": "/w/a",
           "kept": {"why": "files are there", "at": 9000}
@@ -1038,7 +1039,10 @@
     },
     "event": {"type": "reset", "goal": "a"},
     "change": {
-      "a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["cleaned_at", "cleaning", "kept"]}
+      "a": {
+        "set": {"status": "pending", "marked_by_human_at": 10000, "reset_at": 10000},
+        "unset": ["cleaned_at", "cleaning", "kept"]
+      }
     },
     "do": [{"log": "MARK a: set to pending by a person"}]
   },

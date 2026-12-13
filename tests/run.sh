@@ -4984,6 +4984,25 @@ test_tidy_keeps_goals_without_a_target() {
   whole a "it has no target branch: clean it yourself"; whole b "its target branch gone does not exist: clean it yourself"
 }
 
+test_tidy_keeps_a_worktree_that_others_work_in_under_another_name() {
+  finished a; merged a; ln -s "$WT" "$T/link"
+  PEFLEET_WORKTREE=0 quiet p add d "D" --cwd "$T/link/a"; behave d working; PEFLEET_WORKTREE=0 quiet p tick
+  eq running "$(status d)"; whole a "d works in its worktree"
+  # A goal that a person has set to done can still have a busy worker
+  quiet p "done" d; quiet p tick; whole a "d works in its worktree"
+  echo "idle 50" > "$STUB/agents/pf-d"; quiet p tick; gone a
+}
+
+test_tidy_does_not_take_commits_of_others_for_the_work() {
+  setup_repo; export PEFLEET_WATCH_SECS=0; quiet p add a "A"; behave a working; quiet p tick
+  git commit -q --allow-empty -m "by somebody else"; git -C "$WT/a" merge -q --ff-only main
+  finish a; quiet p tick; eq "done" "$(status a)"; note a; whole a "it has no commits: clean it yourself"
+  # Work from before a reset says nothing about what comes after it
+  quiet p reset a; behave a commit:a.txt; sleep 1; quiet p tick; quiet p tick; eq "done" "$(status a)"; merged a
+  has "$(p list)" "in main, cleaned up in the next round"
+  quiet p reset a; behave a "done"; quiet p tick; quiet p tick; eq "done" "$(status a)"; whole a "it has no commits: clean it yourself"
+}
+
 test_tidy_takes_a_chain_from_its_end() {
   finished a; quiet p add b "B" --after a; behave b working; merged a; quiet p tick; eq running "$(status b)"
   # The worktree is of no use to b, but the queue names a, and b may start from its branch
@@ -5037,6 +5056,13 @@ test_run_stays_until_local_work_is_merged() {
   sleep 2; eq 1 "$(log | grep -c "not in their target")"; merged a; ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
 }
 
+test_run_stays_while_git_does_not_answer() {
+  export PEFLEET_WAIT_HUMAN=1; finished a; mv "$T/repo/.git" "$T/aside"; start_run
+  ok wait_until grep -q "cannot be cleaned up yet: a (git does not list the branches of $T/repo). To take a goal out of the queue as it is: PEFLEET_HOME=$PEFLEET_HOME pefleet rm ID" "$PEFLEET_HOME/pefleet.log"
+  sleep 2; eq 1 "$(log | grep -c "cannot be cleaned up yet")"; mv "$T/aside" "$T/repo/.git"; merged a
+  ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
+}
+
 test_run_does_not_stay_for_work_that_was_pushed() {
   export PEFLEET_WAIT_HUMAN=1; setup_repo
   quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "pr", "prompt": "P", "push": true}]')"
@@ -5071,6 +5097,23 @@ test_tidy_notices_a_goal_that_builds_on_this_one() {
   before_git "--merged" "'$PEFLEET' add b B --after a"; behave b working
   quiet p tidy; eq "done" "$(status a)"; ok has_branch pefleet/a; ng test -e "$PEFLEET_HOME/goals/a/goal.json"; ok quiet p check
   quiet p rm b; quiet p tidy; gone a
+}
+
+test_tidy_notices_a_goal_that_starts_from_the_branch() {
+  finished a; merged a; PEFLEET_TIDY=0 quiet p clean a
+  before_git "--merged" "'$PEFLEET' add b B --base pefleet/a"; behave b working
+  quiet p tidy; ok test -e "$T/happened"; eq "done" "$(status a)"; ok has_branch pefleet/a
+}
+
+test_tidy_notices_a_worker_that_starts_meanwhile() {
+  finished a b; merged a; merged b; before_git "worktree remove" "echo 'working 50' > '$STUB/agents/pf-b'"
+  quiet p tick; gone a; whole b "in main, its worker is working"
+}
+
+test_tidy_that_takes_long_goes_on_in_the_next_round() {
+  finished a b; merged a; merged b; before_git "worktree remove" "sleep 2"
+  quiet p tick; ng test -e "$WT/a"; whole b "cleaned up in the next round"; rm "$T/happened"
+  quiet p run; gone a; gone b
 }
 
 test_tidy_notices_a_commit_at_the_last_moment() {

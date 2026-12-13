@@ -118,8 +118,9 @@ impl Program {
         })
     }
 
-    /// Give the program a text on its standard input.
-    pub fn feed<S: AsRef<OsStr>>(&self, args: &[S], input: &str) -> bool {
+    /// Give the program a text on its standard input. If it takes longer than the limit, it is ended and has
+    /// failed.
+    pub fn feed<S: AsRef<OsStr>>(&self, args: &[S], input: &str, limit: Option<Duration>) -> bool {
         let run = |mut command: Command| -> io::Result<bool> {
             let mut child = apart(&mut command)
                 .stdin(Stdio::piped())
@@ -130,8 +131,21 @@ impl Program {
                 Some(mut stdin) => stdin.write_all(input.as_bytes()),
                 None => Ok(()),
             };
-            let status = child.wait()?;
-            Ok(written.is_ok() && status.success())
+            // `apart` has made it the leader of a group.
+            let mut group = Group {
+                leader: child,
+                reaped: false,
+            };
+            let in_time = limit.is_none_or(|limit| group.ends_within(limit));
+            if !in_time {
+                // So that it can remove its lock files
+                group.signal(libc::SIGTERM);
+                if !group.ends_within(Duration::from_secs(2)) {
+                    group.signal(libc::SIGKILL);
+                }
+            }
+            let status = group.reap()?;
+            Ok(in_time && written.is_ok() && status.success())
         };
         self.start(args, run).unwrap_or(false)
     }
@@ -401,6 +415,19 @@ struct Group {
 impl Group {
     fn id(&self) -> libc::pid_t {
         self.leader.id() as libc::pid_t
+    }
+
+    fn ends_within(&self, limit: Duration) -> bool {
+        let started = Instant::now();
+        loop {
+            if !matches!(self.look(), Leader::Runs) {
+                return true;
+            }
+            if started.elapsed() >= limit {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
     }
 
     /// Look at the leader without reaping it.

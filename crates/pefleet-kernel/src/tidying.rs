@@ -38,8 +38,9 @@ fn is_done(goal: &Goal) -> bool {
 }
 
 /// Is this the name of the branch, or of a commit that is found through it, such as `branch~1`?
-fn names(reference: &str, branch: &str) -> bool {
-    let name = reference.strip_prefix("refs/heads/").unwrap_or(reference);
+pub fn names(reference: &str, branch: &str) -> bool {
+    let name = reference.strip_prefix("refs/").unwrap_or(reference);
+    let name = name.strip_prefix("heads/").unwrap_or(name);
     // Some file systems ignore case, and then it is the same branch.
     name.get(..branch.len())
         .is_some_and(|start| start.eq_ignore_ascii_case(branch))
@@ -77,12 +78,10 @@ impl Queue {
             return Next::Adopted;
         }
         let inside = |other: &Goal| {
-            let places = ["cwd", "workdir", "worktree"].map(|key| other.text(key));
-            !is_done(other)
-                && places
-                    .into_iter()
-                    .flatten()
-                    .any(|place| Path::new(place).starts_with(worktree))
+            // A goal that is done can still have work to do there.
+            let over = is_done(other) && !other.has_errand() && other.running_check().is_none();
+            let mut places = other.places();
+            !over && places.any(|place| Path::new(place).starts_with(worktree))
         };
         match others.find(|other| inside(other)) {
             Some(other) => Next::Later(format!("{} works in its worktree", other.id())),
@@ -114,6 +113,17 @@ impl Queue {
 }
 
 impl Goal {
+    /// The directories that its worker uses, as they were written down. Other names can stand for the same ones.
+    pub fn places(&self) -> impl Iterator<Item = &str> {
+        let keys = ["cwd", "workdir", "worktree"];
+        keys.into_iter().filter_map(|key| self.text(key))
+    }
+
+    /// Since when its commits count as the result: the last `reset`. 0 if there was none
+    pub fn begun_at(&self) -> Time {
+        self.int("reset_at")
+    }
+
     /// Did the goal end with the approval of a person, and has nothing happened to it since? Approvals stay for good,
     /// also after `reset`, and one of an earlier gate says nothing about the result.
     pub fn approved_at_the_end(&self) -> bool {

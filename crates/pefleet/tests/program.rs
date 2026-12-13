@@ -171,7 +171,12 @@ fn short_calls() {
         (false, "one\ntwo\nthree".into())
     );
     assert_eq!(bash.stdout(&["-c", both]), "one\nthree");
-    assert!(bash.feed(&["-c", "read -r line; [ \"$line\" = text ]"], "text\n"));
+    let reads = ["-c", "read -r line; [ \"$line\" = text ]"];
+    let limit = Some(Duration::from_millis(300));
+    assert!(bash.feed(&reads, "text\n", None) && bash.feed(&reads, "text\n", limit));
+    let start = Instant::now();
+    assert!(!bash.feed(&["-c", "sleep 30"], "text\n", limit));
+    assert!(start.elapsed() < Duration::from_secs(10));
     let missing = Program::new("/nonexistent/program");
     assert_eq!(missing.stdout(&[""]), "");
     assert!(missing.merged(&[""]).1.contains("cannot run"));

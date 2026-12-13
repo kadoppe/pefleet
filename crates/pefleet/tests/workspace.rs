@@ -807,24 +807,37 @@ fn a_branch_stays_if_anything_has_moved_since_the_proof() {
     let checked_out = f.proof(&work("a")).in_use.unwrap();
     assert!(checked_out.contains("checked out in"), "{checked_out}");
     assert!(!f.delete(&proof), "it is checked out");
+    // Where the file system ignores case, this is the same branch.
+    run_git(Path::new(&wt), &["symbolic-ref", "HEAD", "refs/heads/A"]);
+    assert!(
+        !f.delete(&proof),
+        "it is checked out under another spelling"
+    );
+    run_git(Path::new(&wt), &["symbolic-ref", "HEAD", "refs/heads/a"]);
     let tip = commit(Path::new(&wt), "more.txt");
     run_git(Path::new(&wt), &["switch", "-q", "--detach"]);
     assert!(!f.delete(&proof), "it has another commit");
     run_git(&f.repo, &["branch", "-f", "a", &proof.commit]);
 
-    // git changes the branch between the look and the deletion.
-    let mut racing = Worktrees {
-        git: git(),
-        ..fixture().worktrees
-    };
-    let race = format!(
-        r#"#!/bin/sh
-case "$*" in *update-ref*--stdin*) git -C "{0}" update-ref refs/heads/a {tip} ;; esac
+    // Somebody is faster, between the look and the deletion.
+    let racing = |reference: &str, commit: &str| {
+        let mut racing = Worktrees {
+            git: git(),
+            ..fixture().worktrees
+        };
+        let race = format!(
+            r#"#!/bin/sh
+case "$*" in *update-ref*--stdin*) git -C "{0}" update-ref {reference} {commit} ;; esac
 exec git "$@""#,
-        f.repo.display()
-    );
-    racing.git.path = script(&f.t.join("racing-git"), &race).path;
-    assert_eq!(racing.delete_branch(&f.repo, &proof, "test"), Ok(false));
+            f.repo.display()
+        );
+        racing.git.path = script(&f.t.join("racing-git"), &race).path;
+        assert_eq!(racing.delete_branch(&f.repo, &proof, "test"), Ok(false));
+    };
+    racing("refs/heads/main", &before);
+    assert_eq!(run_git(&f.repo, &["rev-parse", "a"]), proof.commit);
+    run_git(&f.repo, &["update-ref", "refs/heads/main", &proof.commit]);
+    racing("refs/heads/a", &tip);
     assert_eq!(run_git(&f.repo, &["rev-parse", "a"]), tip);
     assert!(f.branches().contains("a "));
 }

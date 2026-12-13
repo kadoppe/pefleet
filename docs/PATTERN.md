@@ -532,7 +532,7 @@ A merge shows that somebody has looked, or has left the decision to a pipeline t
 a goal is over when it is done and its last commit is in the branch that it was meant for. This is the
 only proof. A squash or a rebase makes other commits, and that their patch looks the same is not
 enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. An
-empty branch is in every target. Its result may be only on the screen, so it counts only if an
+empty branch is in every target, and so is one that has only caught up with it. Its result may be only on the screen, so it counts only if an
 approval was the end of the goal. Whatever cannot be proved stays, and `list` says why.
 
 There are two steps. First the worktree goes, and then the branch together with the entry in the queue.
@@ -1136,7 +1136,8 @@ terminal, and the daemon carries on from the changed queue in its next round. Pa
 included because a person can send them back to work too, and because the daemon watches whether
 they complete after all.
 
-The daemon ends when no goal waits for a person either, for example when all goals are done. If the
+The daemon ends when no goal waits for a person either, for example when all goals are done and
+cleaned up. It also stays for finished work that nobody has merged yet, if it can notice the merge. If the
 person does nothing, it never ends. That is acceptable because waiting costs little. For a goal at a
 gate without watchers, a round does nothing but look for verdicts. For a parked goal, it reads the
 state and output of the worker. It never calls an agent. To end it earlier, use the stop command or

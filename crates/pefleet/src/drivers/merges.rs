@@ -7,12 +7,16 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::git::{Listed, Ref, Repo};
 use super::{Landed, Proof, Work};
 
 const LOCAL: &str = "refs/heads/";
 const REMOTE: &str = "refs/remotes/";
+
+/// For the deletion of a branch. The caller holds a lock that others wait for, up to 30 seconds.
+const LIMIT: Duration = Duration::from_secs(10);
 
 /// What git says about a repository now
 struct Known {
@@ -63,8 +67,10 @@ impl Known {
     /// Who uses the branch at this moment. git would not notice if it was deleted meanwhile.
     fn in_use(&self, name: &str) -> Option<String> {
         let mut places = self.worktrees.iter();
-        let place = places.find(|place| place.branch.as_deref() == Some(name));
-        let rebased = self.rebasing.iter().any(|branch| branch == name);
+        // Some file systems ignore case, and then another spelling is the same branch.
+        let same = |branch: &str| branch.eq_ignore_ascii_case(name);
+        let place = places.find(|place| place.branch.as_deref().is_some_and(same));
+        let rebased = self.rebasing.iter().any(|branch| same(branch));
         place
             .map(|place| format!("it is checked out in {}", place.path.display()))
             .or_else(|| rebased.then(|| "it is in the middle of a rebase".into()))
@@ -191,7 +197,8 @@ pub fn landed(repo: &Repo, works: &[Work]) -> Result<Vec<Landed>, String> {
                     has_commits: work
                         .started
                         .as_ref()
-                        .is_some_and(|start| !start.is_empty() && *start != own.commit),
+                        .is_some_and(|start| !start.is_empty() && *start != own.commit)
+                        && repo.has_commits_since(&work.branch, work.since),
                     in_use: known.in_use(&work.branch),
                 });
                 break;
@@ -228,8 +235,15 @@ pub fn delete_branch(repo: &Repo, proof: &Proof, note: &str) -> Result<bool, Str
         proof.target, proof.target_commit, proof.branch, proof.commit
     );
     let update = ["update-ref", "--no-deref", "-m", note, "--stdin"];
-    let update = [&["-c", "core.hooksPath=/dev/null"][..], &update].concat();
-    if !repo.git.feed(&repo.args(&update), &change) {
+    // It waits longer than usual for another git that is packing the refs.
+    let settings = [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.packedRefsTimeout=5000",
+    ];
+    let update = [&settings[..], &update].concat();
+    if !repo.git.feed(&repo.args(&update), &change, Some(LIMIT)) {
         return match is_as_proved()? {
             false => Ok(false),
             true => Err(format!("git does not delete the branch {}", proof.branch)),

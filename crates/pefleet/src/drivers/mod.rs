@@ -278,6 +278,8 @@ pub struct Work {
     pub base: Option<String>,
     /// The commit that the work started from
     pub started: Option<String>,
+    /// Commits count as work only after this time.
+    pub since: i64,
     /// The worktree, if there still is one
     pub worktree: Option<PathBuf>,
 }
@@ -305,7 +307,8 @@ pub struct Proof {
     pub target_commit: String,
     /// The target as people call it: `main`, `origin/main`
     pub into: String,
-    /// Is the branch at another commit than at the start? False if the start is unknown
+    /// Does anything show that somebody has committed to the branch for this goal? That it has moved does not: it
+    /// may only have caught up with the target.
     pub has_commits: bool,
     /// Why the branch cannot be deleted now, if somebody uses it
     pub in_use: Option<String>,
