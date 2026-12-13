@@ -1,0 +1,299 @@
+//! What the tests share: a directory of their own, the stand-ins for other programs, a repository.
+//!
+//! Tests run as threads of one process, so nothing is set in the environment of that process. What a
+//! program needs comes with its `Program`.
+#![allow(dead_code)] // each test file uses only a part
+
+use std::ffi::OsString;
+use std::fs;
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use pefleet::drivers::delivery::Pace;
+use pefleet::drivers::herdr::Herdr;
+use pefleet::drivers::program::Program;
+use pefleet::drivers::rex::Rex;
+use pefleet::drivers::{Fact, Level};
+
+/// The top of this repository
+pub fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// A temporary directory that goes away with the test.
+pub struct Temp(PathBuf);
+
+impl Temp {
+    pub fn new() -> Self {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("pefleet-test.{}.{n}", process::id()));
+        fs::create_dir(&path).unwrap();
+        Temp(path.canonicalize().unwrap())
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Deref for Temp {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+pub fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+pub fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+/// Write a script that can be run. Another process writes it: on Linux, a file that is open for
+/// writing cannot be run, and a program started by another test could inherit it for a moment.
+pub fn script(path: &Path, text: &str) -> Program {
+    let write = r#"printf '%s\n' "$1" > "$2" && chmod +x "$2""#;
+    let written = Command::new("bash")
+        .args(["-c", write, "bash", text])
+        .arg(path)
+        .status();
+    assert!(written.unwrap().success());
+    Program::new(path)
+}
+
+pub fn args(words: &[&str]) -> Vec<OsString> {
+    words.iter().map(OsString::from).collect()
+}
+
+/// A stage for the stand-ins in tests/. Their state is in `stub`.
+pub struct Stage {
+    pub dir: Temp,
+    pub stub: PathBuf,
+}
+
+impl Stage {
+    pub fn new() -> Self {
+        let dir = Temp::new();
+        let stub = dir.join("stub");
+        fs::create_dir(&stub).unwrap();
+        Stage { dir, stub }
+    }
+
+    /// The stand-in for a program: herdr, rex, ps or notify
+    pub fn fake(&self, program: &str) -> Program {
+        self.on_stage(Program::new(
+            root().join("tests").join(format!("fake-{program}")),
+        ))
+    }
+
+    /// Let a program find the state of the stand-ins.
+    pub fn on_stage(&self, mut program: Program) -> Program {
+        program
+            .env
+            .push(("STUB".into(), Some(self.stub.clone().into())));
+        program
+    }
+
+    pub fn herdr(&self) -> Herdr {
+        Herdr {
+            program: self.fake("herdr"),
+            read_lines: 400,
+            scratch: self.dir.to_path_buf(),
+            handover_limit: Duration::from_secs(10),
+            stop: None,
+        }
+    }
+
+    pub fn rex(&self) -> Rex {
+        Rex {
+            program: self.fake("rex"),
+            ps: self.fake("ps"),
+            read_lines: 400,
+            ready_secs: 3,
+            enter_delay: Duration::ZERO,
+            second: Duration::from_millis(5),
+            osascript: Program::new(self.dir.join("no-osascript")),
+            notify_send: Program::new(self.dir.join("no-notify-send")),
+        }
+    }
+
+    /// What the stand-in for the agent does with its next prompt. See tests/fake-herdr.
+    pub fn behave(&self, name: &str, behavior: &str) {
+        write(&self.stub.join("behavior").join(name), behavior);
+    }
+
+    /// Set what the terminal says about an agent.
+    pub fn agent(&self, name: &str, state: &str) {
+        write(&self.stub.join("agents").join(name), &format!("{state}\n"));
+    }
+
+    pub fn end_agent(&self, name: &str) {
+        fs::remove_file(self.stub.join("agents").join(name)).unwrap();
+    }
+
+    /// The calls that a stand-in got, with the directory of the test written as DIR
+    pub fn calls(&self, log: &str) -> Vec<String> {
+        let dir = self.dir.to_string_lossy().into_owned();
+        let calls = read(&self.stub.join(log)).replace(&dir, "DIR");
+        calls.lines().map(String::from).collect()
+    }
+
+    pub fn count(&self, log: &str, start: &str) -> usize {
+        let calls = self.calls(log);
+        calls.iter().filter(|call| call.starts_with(start)).count()
+    }
+
+    /// The processes in the pane of a worker: the agent and a helper in the foreground group 100, and
+    /// a command of the agent in a group of its own, which is alive (S) or has ended (Z).
+    pub fn processes(&self, pane: &str, command: Option<&str>) {
+        write(&self.stub.join("procinfo").join(pane), "100\n");
+        let command = command.map(|stat| format!("200 100 200 {stat}s\n"));
+        let others = " 50   1  50 Ss\n100  50 100 S+\n110 100 100 S+\n900   1 900 S\n";
+        let table = format!("  1   0   1 Ss\n{others}{}", command.unwrap_or_default());
+        write(&self.stub.join("ps"), &table);
+    }
+}
+
+pub fn pace() -> Pace {
+    Pace {
+        verify_secs: 2,
+        second: Duration::from_millis(5),
+        before_retry: Duration::from_millis(5),
+    }
+}
+
+pub fn info(text: &str) -> Fact {
+    Fact::Log(Level::Info, text.into())
+}
+
+pub fn warn(text: &str) -> Fact {
+    Fact::Log(Level::Warn, text.into())
+}
+
+/// What git gets in tests. The settings of the user, such as signing and hooks, must not interfere.
+/// And when the tests run inside a hook or a rebase, git has told its children about the repository
+/// that this is about. With GIT_DIR, the tests would commit to that one.
+pub fn git_env() -> Vec<(OsString, Option<OsString>)> {
+    let inherited = std::env::vars_os().map(|(name, _)| name);
+    let inherited = inherited.filter(|name| name.to_string_lossy().starts_with("GIT_"));
+    let own = [
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_AUTHOR_NAME", "pefleet-test"),
+        ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
+        ("GIT_COMMITTER_NAME", "pefleet-test"),
+        ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+    ]
+    .map(|(name, value)| (name.into(), Some(value.into())));
+    inherited.map(|name| (name, None)).chain(own).collect()
+}
+
+pub fn git() -> Program {
+    Program {
+        path: "git".into(),
+        env: git_env(),
+    }
+}
+
+/// Run git in a directory, and give back what it prints.
+pub fn run_git(dir: &Path, words: &[&str]) -> String {
+    let dir = dir.to_str().unwrap();
+    let (fine, out) = git().merged(&[&["-C", dir], words].concat());
+    assert!(fine, "git {words:?}: {out}");
+    out
+}
+
+/// Commit a file with its own name as the content.
+pub fn commit(dir: &Path, file: &str) -> String {
+    commit_text(dir, file, file)
+}
+
+pub fn commit_text(dir: &Path, file: &str, text: &str) -> String {
+    write(&dir.join(file), text);
+    run_git(dir, &["add", file]);
+    run_git(dir, &["commit", "-q", "-m", file]);
+    run_git(dir, &["rev-parse", "HEAD"])
+}
+
+/// A repository with one commit on main, which has README.txt and sub/keep.txt
+pub fn repository(path: &Path) {
+    fs::create_dir_all(path).unwrap();
+    run_git(path, &["init", "-q", "-b", "main"]);
+    commit(path, "README.txt");
+    commit(path, "sub/keep.txt");
+}
+
+/// A made-up session of Claude Code. Times are in seconds since the beginning of `DAY`.
+pub struct Session(pub Vec<serde_json::Value>);
+
+impl Session {
+    /// A session that begins with a request
+    pub fn new(at: i64, token: &str) -> Self {
+        let text = format!("request `a` and `{token}`");
+        Session(vec![serde_json::json!({
+            "type": "user", "timestamp": time(at), "message": {"role": "user", "content": text}
+        })])
+    }
+
+    pub fn says(mut self, at: i64, text: &str) -> Self {
+        self.0.push(serde_json::json!({
+            "type": "assistant", "timestamp": time(at), "message": {"role": "assistant", "content": text}
+        }));
+        self
+    }
+
+    pub fn calls(mut self, at: i64, id: &str, tool: &str, input: serde_json::Value) -> Self {
+        let call = serde_json::json!({"type": "tool_use", "id": id, "name": tool, "input": input});
+        self.0.push(serde_json::json!({
+            "type": "assistant", "timestamp": time(at), "message": {"role": "assistant", "content": [call]}
+        }));
+        self
+    }
+
+    /// The result of a call, with what Claude Code records about it
+    pub fn answers(mut self, at: i64, id: &str, about: serde_json::Value) -> Self {
+        let result = serde_json::json!({"type": "tool_result", "tool_use_id": id, "content": "ok"});
+        self.0.push(serde_json::json!({
+            "type": "user", "timestamp": time(at), "toolUseResult": about,
+            "message": {"role": "user", "content": [result]}
+        }));
+        self
+    }
+
+    /// Something that was started in the background has ended.
+    pub fn notifies(mut self, at: i64, id: &str) -> Self {
+        let text = format!("<task-notification>\n<task-id>{id}</task-id>");
+        self.0.push(serde_json::json!({
+            "type": "queue-operation", "timestamp": time(at), "content": text
+        }));
+        self
+    }
+
+    /// Records without a time, as they come last in real sessions
+    pub fn keeps_books(mut self, count: usize) -> Self {
+        let record = serde_json::json!({"type": "mode", "sessionId": "fixture"});
+        self.0.extend(std::iter::repeat_n(record, count));
+        self
+    }
+
+    pub fn text(&self) -> String {
+        self.0.iter().map(|record| format!("{record}\n")).collect()
+    }
+}
+
+/// 2026-12-13, in seconds since 1970
+pub const DAY: i64 = 1_797_120_000;
+
+fn time(at: i64) -> String {
+    let (hour, minute, second) = (at / 3600, at / 60 % 60, at % 60);
+    format!("2026-12-13T{hour:02}:{minute:02}:{second:02}.000Z")
+}

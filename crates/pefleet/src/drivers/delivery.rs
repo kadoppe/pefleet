@@ -1,0 +1,147 @@
+//! Starting a worker and giving it a request, with the attempts that each may take.
+
+use std::path::Path;
+use std::thread::sleep;
+use std::time::Duration;
+
+use super::{Fact, Level, Opening, Place, Presence, StartError, Status, Tell, Terminal, Worker};
+
+pub struct Pace {
+    /// How many rounds to wait for a sign that a prompt arrived.
+    pub verify_secs: u32,
+    /// How long such a round is. Only tests want another value than a second.
+    pub second: Duration,
+    /// The time before another attempt to start the agent.
+    pub before_retry: Duration,
+}
+
+impl Pace {
+    pub fn new(verify_secs: u32) -> Self {
+        Pace {
+            verify_secs,
+            second: Duration::from_secs(1),
+            before_retry: Duration::from_secs(2),
+        }
+    }
+}
+
+/// The repository and the worktree in which the worker starts.
+pub struct Checkout<'a> {
+    pub repo: &'a Path,
+    pub worktree: &'a Path,
+}
+
+/// Open a place and start the agent in it. Call this only if the worker is gone.
+pub fn launch(
+    terminal: &dyn Terminal,
+    opening: &Opening,
+    checkout: Option<&Checkout>,
+    pace: &Pace,
+    tell: Tell,
+) -> Result<Place, String> {
+    let place = terminal.open(opening)?;
+    tell(Fact::Place(place.clone()));
+    if let Some(Checkout { repo, worktree }) = checkout
+        && let Err(why) = terminal.file_under(opening.label, repo, worktree)
+    {
+        tell(Fact::Log(Level::Info, why));
+    }
+    let worker = Worker {
+        name: opening.old.name,
+        place: &place,
+    };
+    let mut attempt = 1;
+    loop {
+        match terminal.start(&worker, opening.launch) {
+            Ok(()) => return Ok(place),
+            Err(StartError::Retry(_)) if attempt < 3 => attempt += 1,
+            Err(StartError::Retry(why) | StartError::Final(why)) => return Err(why),
+        }
+        sleep(pace.before_retry);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Delivery {
+    Arrived {
+        sends: u32,
+    },
+    /// The agent is at a dialog, so nothing was typed.
+    Blocked,
+    /// No sign of the prompt after the last attempt.
+    Unconfirmed,
+    /// The caller did not want another attempt.
+    Overtaken,
+}
+
+impl Delivery {
+    /// The reason to give up, if it is one.
+    pub fn failure(self) -> Option<&'static str> {
+        match self {
+            Delivery::Blocked => {
+                Some("the agent is waiting for an approval or an answer (prompt not sent)")
+            }
+            Delivery::Unconfirmed => Some("cannot confirm that the prompt arrived (sent twice)"),
+            Delivery::Arrived { .. } | Delivery::Overtaken => None,
+        }
+    }
+}
+
+/// Send a prompt, at most twice. "It did not arrive" and "it arrived but we missed it" look the same,
+/// and beyond two attempts the risk of giving the same work twice outweighs the benefit.
+///
+/// `go_on` is asked before each attempt, because a person may have acted on the goal meanwhile.
+pub fn deliver(
+    terminal: &dyn Terminal,
+    worker: &Worker,
+    text: &str,
+    pace: &Pace,
+    go_on: &mut dyn FnMut() -> bool,
+    tell: Tell,
+) -> Delivery {
+    for attempt in 1..=2 {
+        if !go_on() {
+            return Delivery::Overtaken;
+        }
+        match send_once(terminal, worker, text, pace) {
+            Sent::Arrived => return Delivery::Arrived { sends: attempt },
+            Sent::Blocked => return Delivery::Blocked,
+            Sent::NoSign => tell(Fact::Log(
+                Level::Warn,
+                format!("cannot confirm that the prompt arrived (attempt {attempt})"),
+            )),
+        }
+    }
+    Delivery::Unconfirmed
+}
+
+enum Sent {
+    Arrived,
+    NoSign,
+    Blocked,
+}
+
+/// Send a prompt and confirm from a change of the status that it arrived.
+fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) -> Sent {
+    let before = match terminal.state(worker) {
+        Presence::Gone => return Sent::NoSign,
+        Presence::Alive {
+            status: Status::Blocked,
+            ..
+        } => return Sent::Blocked,
+        Presence::Alive { marker, .. } => marker,
+    };
+    if !terminal.send(worker, text) {
+        return Sent::NoSign;
+    }
+    for _ in 0..pace.verify_secs {
+        if let Presence::Alive { status, marker } = terminal.state(worker) {
+            // A short turn can finish before we see "working". A new marker means the prompt arrived.
+            if matches!(status, Status::Working | Status::Blocked) || marker != before {
+                return Sent::Arrived;
+            }
+        }
+        sleep(pace.second);
+    }
+    Sent::NoSign
+}

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # Stand-in for the GitHub CLI. The pull requests are in $STUB/gh.json, and calls go to $STUB/gh-calls.log.
 # If $STUB/gh-down exists, every call fails. If $STUB/gh-answer exists, api graphql prints it as it is.
 #
