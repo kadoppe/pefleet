@@ -8,16 +8,15 @@ pefleet is a program in Rust now, and the bash script `pefleet.sh` is gone. Comm
 
 ### Changing over from `pefleet.sh`
 
-1. Install pefleet. The README says how.
-2. Run `pefleet stop` in the directory where you run pefleet. It stops the daemon of `pefleet.sh` too. Workers go on, and the queue stays as it is.
-3. Run `pefleet run` there. It goes on with the same `.pefleet`, with goals in any state.
+1. Install pefleet. The README says how. Run `pefleet list` in the directory where you run pefleet. If it says `invalid`, followed by the name of a setting, repair that one first: a setting that has to be a number and is none, such as `PEFLEET_STALL_SECS=5m`, now stops every command.
+2. Run `pefleet stop` there. It stops the daemon of `pefleet.sh` too. Workers go on, and the queue stays as it is.
+3. Run `pefleet run` there. It goes on with the same `.pefleet`, with goals in any state. If it says `already running`, the old daemon is still finishing the setup or the launch of a goal. Try again a little later.
 
 Also look at these:
 
 - **Whatever calls or links `pefleet.sh` by its path breaks:** aliases, scripts, scheduled jobs, adapters for verdicts. Let them call `pefleet`. There is no script with the old name that passes calls on.
 - Do not go on using an old copy of `pefleet.sh` on the same queue. It can take away a lock that is in use, and a change to the queue is then lost.
 - `pefleet.conf` runs in a process of its own. Variables count as before, and exported ones reach the programs that pefleet calls. Functions, `cd`, `umask` and traps no longer have an effect on pefleet, and what the file prints goes to the standard error.
-- A setting that has to be a number and is none, such as `PEFLEET_STALL_SECS=5m`, stops pefleet at the start.
 - Programs that pefleet calls, such as `git`, get no terminal and no standard input. A git hook or a signature that asks for something in the terminal cannot work there.
 - `.pefleet/snapshots` is not used any more. You can delete it once the old daemon has ended.
 
@@ -33,6 +32,7 @@ Also look at these:
 - A queue that cannot be read, or that has a value of the wrong type, stops nearly every command with a message that names the place. `check` reports it too.
 - A missing argument or value is explained, in place of an error message of bash.
 - `*` in the arguments for the agent is no longer replaced by file names.
+- `stop` and Ctrl-C end a setup that is running. The next `run` parks the goal, and `continue` runs the setup again. Before, the daemon finished the setup and the launch first.
 - The first Ctrl-C lets a prompt that is being sent arrive. A second one ends pefleet at once.
 - The lines with "crashed" in the log name the reason.
 
@@ -42,7 +42,7 @@ Also look at these:
 - `add` no longer says `Added` if the queue could not be written.
 - Two processes that find the lock of a dead one at the same moment no longer take it from each other.
 - A verdict stays where it is while the queue cannot be read or written. It used to end up in `verdicts/ignored/`.
-- A check, watcher or setup that was cut off because pefleet was told to stop no longer counts as failed.
+- A check or watcher that was cut off because pefleet was told to stop no longer counts as failed.
 - The log no longer reports a crash if a goal was only parked because its next step could not begin.
 
 ## 0.3.0 - 2026-12-13

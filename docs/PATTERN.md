@@ -1001,7 +1001,8 @@ person does nothing, it never ends. That is acceptable because waiting costs lit
 gate without watchers, a round does nothing but look for verdicts. For a parked goal, it reads the
 state and output of the worker. It never calls an agent. To end it earlier, use the stop command or
 send the process a signal. The workers and the queue stay as they are, and a restarted daemon
-carries on from there.
+carries on from there. Only a goal that was being launched may need a person, because the new daemon
+cannot always tell how far the launch got.
 
 The interval between rounds stays the same while waiting for a person. A longer one would cost even
 less, but the worker would start later after an approval. The difference does not justify a second

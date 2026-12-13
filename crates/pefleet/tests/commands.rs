@@ -81,6 +81,25 @@ fn a_queue_that_cannot_be_read_stops_every_command() {
 }
 
 #[test]
+fn add_fails_if_the_queue_cannot_be_written() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let before = read(&stage.queue());
+    // The queue is written to a file beside it first, named after the process. Let this one lead nowhere.
+    let mut command = stage.command("bash", "herdr");
+    command.args([
+        "-c",
+        "ln -s no/such/place \"$1.tmp.$$\"; exec \"$0\" add a x",
+    ]);
+    command.arg(executable()).arg(stage.queue());
+    let outcome = outcome(&stage, command, "");
+    assert_eq!((outcome.code, outcome.out.as_str()), (Some(1), ""));
+    let why = "pefleet: cannot write the queue: ";
+    assert!(outcome.err.starts_with(why), "{}", outcome.err);
+    assert_eq!(read(&stage.queue()), before);
+}
+
+#[test]
 fn a_reader_that_goes_away_does_no_harm() {
     let stage = Stage::new();
     put(&stage, &json!([]));
