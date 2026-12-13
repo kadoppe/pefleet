@@ -694,7 +694,7 @@ To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the
 
 tmux does not know what an agent does, so pefleet asks Claude Code. It starts the worker with `--settings` and a file with hooks, which report each request, the end of each turn and the last message. Your own settings and hooks stay in force. Whether the worker sits at a dialog comes from `claude agents --json`. pefleet never guesses from the text on the screen. If one of the two sources is missing, for example because hooks are switched off, the worker counts as blocked and its goal is parked.
 
-pefleet checks both versions before it opens a session. Claude Code has to be 2.1.335 or later, because that is the first version with a hook for a turn that somebody interrupts. tmux has to be 3.2 or later. `PEFLEET_AGENT_ARGS` and `agent_args` cannot contain `--settings`.
+pefleet checks both versions before it opens a session. Claude Code has to be 2.1.335 or later, because that is the first version with a hook for a turn that somebody interrupts. (`claude agents --json` exists since 2.1.145.) tmux has to be 3.2 or later. `PEFLEET_AGENT_ARGS` and `agent_args` cannot contain `--settings`.
 
 Each `PEFLEET_HOME` has a tmux server of its own, so goals with the same ID in two queues do not meet, and your own sessions are never touched. The server does not read your `tmux.conf`. `PEFLEET_TMUX_CONF` can name a file for it, which is read when the server starts.
 
@@ -912,7 +912,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real run of watchers and errands, on Herdr on macOS:** one goal, with a watcher that looked for conflicts with a local branch. The worker resolved a conflict and then did what a `watch_checks` entry asked for. An errand went on after the daemon was killed, another was cancelled by a rejection, and a done goal got one too. `approve`, `rm` and `clean` were refused during an errand.
 - **Real run of `github/conflicts` and `github/ci`, on Herdr on macOS:** one goal with two stacked pull requests. The remote was local, and a script took the place of the GitHub CLI. The worker asked for a decision about one conflict, carried the solution of the next one up the stack, and fixed a check that failed because of somebody else's commit. Each watcher has also been run on its own for public pull requests on GitHub, without changing them.
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
-- **Never tried for real:** `adopt` without an agent, watchers and errands on Rex and in tmux, errands with pull requests on GitHub, `quick`, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **Never tried for real:** `adopt` without an agent, watchers and errands on Rex and in tmux, a request to a worker in tmux that is still busy, errands with pull requests on GitHub, `quick`, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 

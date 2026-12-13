@@ -95,7 +95,6 @@ type Environment = BTreeMap<OsString, OsString>;
 /// What a process is started with
 pub struct Given {
     pub environment: Environment,
-    /// By a path that an upgrade replaces, if there is one, and not by that of this version
     pub executable: PathBuf,
     /// Without the name of the program
     pub arguments: Vec<OsString>,
@@ -110,7 +109,7 @@ impl Given {
         let executable = executable.map_err(|e| format!("cannot find the executable: {e}"))?;
         Ok(Given {
             environment: std::env::vars_os().collect(),
-            executable: lasting(executable, &dir),
+            executable,
             arguments: std::env::args_os().skip(1).collect(),
             dir,
         })
@@ -133,9 +132,9 @@ impl Given {
     }
 }
 
-/// The path by which a process was started, or under which it is in `PATH`. On Linux the system only knows the one
-/// behind all links, and with Homebrew that has the version in it.
-fn lasting(executable: PathBuf, dir: &Path) -> PathBuf {
+/// The path by which this process was started, or under which it is in `PATH`. On Linux the system only knows the one
+/// behind all links, and with Homebrew that has the version in it, so an upgrade would remove it.
+fn lasting(executable: &Path, dir: &Path) -> PathBuf {
     let same = |path: &PathBuf| {
         let real = path.canonicalize();
         real.is_ok_and(|real| executable.canonicalize().is_ok_and(|own| own == real))
@@ -145,7 +144,7 @@ fn lasting(executable: PathBuf, dir: &Path) -> PathBuf {
     let found = std::env::var_os("PATH").unwrap_or_default();
     let found = std::env::split_paths(&found).map(|place| place.join("pefleet"));
     let mut paths = called.into_iter().chain(found).map(|path| dir.join(path));
-    paths.find(same).unwrap_or(executable)
+    paths.find(same).unwrap_or_else(|| executable.into())
 }
 
 pub struct Loaded {
@@ -197,7 +196,7 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
             .collect(),
     };
     let mut settings = Settings::from_values(cwd, set).map_err(Stop::Failure)?;
-    settings.executable.clone_from(&given.executable);
+    settings.executable = lasting(&given.executable, &given.dir);
     Ok(Loaded {
         settings,
         environment,

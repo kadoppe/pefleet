@@ -45,7 +45,7 @@ setup() {
   export PEFLEET_BACKEND="${TEST_BACKEND:-herdr}" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   export PEFLEET_TMUX="$ROOT/tests/fake-tmux" PEFLEET_TMUX_ENTER_DELAY=0 PEFLEET_TMUX_READY_SECS=3
   # Under tmux, pefleet also asks Claude Code itself. That must never be the real one
-  mkdir -p "$T/bin"; ln -s "$ROOT/tests/fake-claude" "$T/bin/claude"; export PATH="$T/bin:$PATH"
+  mkdir "$T/agents"; ln -s "$ROOT/tests/fake-claude" "$T/agents/claude"; export PATH="$T/agents:$PATH"
   unset CLAUDECODE CLAUDE_CONFIG_DIR
   # Every backend reports through the stub, so that no test raises a real desktop notification
   export PEFLEET_NOTIFY="$ROOT/tests/fake-notify"
@@ -96,7 +96,20 @@ closed() { echo $(( $(calls '^workspace close') + $(rex_calls '^kill ') + $(tmux
 # Write step definitions (a JSON array) to a file and print its path
 steps_file() { printf '%s\n' "$1" > "$T/steps.json"; echo "$T/steps.json"; }
 # Make a stub worker that was left busy declare completion with its current token
-finish() { echo "⏺ PEFLEET_DONE: $1 $(cat "$STUB/token.pf-$1")" >> "$STUB/out/pf-$1"; echo "idle 99" > "$STUB/agents/pf-$1"; }
+finish() {
+  local line file; line="PEFLEET_DONE: $1 $(cat "$STUB/token.pf-$1")"
+  echo "⏺ $line" >> "$STUB/out/pf-$1"; echo "idle 99" > "$STUB/agents/pf-$1"
+  for file in "$PEFLEET_HOME/workers/$1"/*/events.jsonl; do   # There are some only under tmux
+    [ ! -e "$file" ] || echo "{\"hook_event_name\": \"Stop\", \"last_assistant_message\": \"$line\"}" | "$PEFLEET" worker-event "$file"
+  done
+}
+# Take away every trace of what was sent to the worker of a goal.
+forget_requests() {
+  local file; : > "$STUB/out/pf-$1"
+  for file in "$PEFLEET_HOME/workers/$1"/*/events.jsonl; do
+    [ ! -e "$file" ] || { grep -v UserPromptSubmit "$file" > "$T/events"; cat "$T/events" > "$file"; }
+  done
+}
 tokens() { grep -o "\`$1\` and \`[0-9a-f]*\`" "$STUB/out/pf-$1" | sort -u | wc -l | tr -d ' '; }
 
 # Write a made-up transcript for the worker of a goal. Its last record with a timestamp is <seconds> old.
@@ -2063,10 +2076,13 @@ test_run_exits_when_nothing_can_progress() {
 
 test_run_survives_an_update() {
   # Replace the executable under a running daemon, which must not notice
-  cp "$PEFLEET" "$T/installed"; PEFLEET="$T/installed"
+  local real="$PEFLEET"; cp "$PEFLEET" "$T/installed"; PEFLEET="$T/installed"
   quiet p add a "A"; quiet p add b "B" --after a
   start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"
-  printf '#!/bin/sh\nexit 99\n' > "$T/new"; chmod +x "$T/new"; mv "$T/new" "$T/installed"
+  # Only the hooks of a worker in tmux call the new one. Every version answers them
+  # shellcheck disable=SC2016  # expanded by the script
+  printf '#!/bin/sh\n[ "$1" != worker-event ] || exec "%s" "$@"\nexit 99\n' "$real" > "$T/new"
+  chmod +x "$T/new"; mv "$T/new" "$T/installed"
   ng is_status b "done"; ng quiet p list
   wait "$RUN_PID"; eq 0 "$?" "exit code of the daemon"
   eq "done" "$(status b)"
@@ -3609,7 +3625,7 @@ test_errand_that_was_being_sent_when_the_daemon_stopped() {
   ( exit 0 ) & local dead=$!; wait "$dead"
   set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"
   start_run; ok wait_until has_field a .errand.sent_at; kill "$RUN_PID"; wait "$RUN_PID" 2>/dev/null
-  set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"; : > "$STUB/out/pf-a"
+  set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"; forget_requests a
   quiet p run
   eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq 2 "$(prompts a)"; eq 1 "$(notices 'errand of a failed')"
 }
@@ -3915,6 +3931,8 @@ test_adopt_refuses_an_agent_it_cannot_take() {
   refused "cannot find the agent nobody: agent_not_found" adopt impl --worktree "$OLD" --agent nobody
   refused "only Herdr" adopt impl --worktree "$OLD" --agent searcher --backend rex
   PEFLEET_BACKEND=rex refused "only Herdr" adopt impl --worktree "$OLD" --agent searcher
+  refused "only Herdr" adopt impl --worktree "$OLD" --agent searcher --backend tmux
+  PEFLEET_AGENT_KIND=codex refused "workers in tmux need Claude Code" adopt impl --worktree "$OLD" --backend tmux
   for st in working blocked unknown; do
     foreign_agent searcher "$OLD" "$st"; refused "not free (status: $st)" adopt impl --worktree "$OLD" --agent searcher
   done
@@ -4344,12 +4362,15 @@ test_tmux_takes_only_claude_code() {
 # What the worker says itself counts, and its directory goes away with the goal
 test_tmux_worker_reports_by_itself() {
   export PEFLEET_BACKEND=tmux; local place
+  ln -s "$PEFLEET" "$T/link"; PEFLEET="$T/link"
   quiet p add a "A"; quiet p tick
   place=$(field a .workspace); [[ "$place" =~ ^pefleet-[0-9a-f]{8}:pf-a:[0-9]+-[0-9]+$ ]] || fail "unexpected place: $place"
   has "$(plog)" "INFO a: to look at the worker: $PEFLEET_TMUX -L ${place%%:*} -f /dev/null attach -t '=pf-a'"
   echo "nothing" > "$STUB/out/pf-a"   # The screen has lost the declaration
   quiet p tick; eq "done" "$(status a)"
   ok test -s "$PEFLEET_HOME/workers/a/${place##*:}/events.jsonl"
+  # An upgrade replaces the link, and may remove what is behind it
+  eq "$T/link" "$(jq -r '.hooks.Stop[0].hooks[0].command' "$PEFLEET_HOME/workers/a/${place##*:}/settings.json")"
   quiet p rm a; ng test -e "$PEFLEET_HOME/workers/a"
 }
 
