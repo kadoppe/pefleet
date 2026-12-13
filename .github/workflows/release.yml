@@ -105,10 +105,14 @@ jobs:
             [[ "$libraries" != *NEEDED* ]]
           fi
       - run: packaging/pack.sh "$VERSION" "$TARGET" "$EXECUTABLE" dist
+      - run: packaging/deb.sh "$VERSION" "$TARGET" "$EXECUTABLE" dist
+        if: runner.os == 'Linux'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.platform.target }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
           if-no-files-found: error
 
   # The suite tests the executable out of the archive that the release gets, so what is published is what was
@@ -146,10 +150,39 @@ jobs:
         if: matrix.backend == 'herdr'
         run: PEFLEET_UNDER_TEST="$RUNNER_TEMP/$ARCHIVE/pefleet" cargo test -p pefleet --test outside --locked --no-fail-fast
 
+  # The suite has tested the same executable. This is about the package: what it requires, where its files are, and
+  # that its removal leaves nothing.
+  package:
+    name: Package (${{ matrix.platform.arch }})
+    needs: [version, build]
+    runs-on: ${{ matrix.platform.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        platform:
+          - { arch: arm64, target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { arch: amd64, target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.platform.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.platform.target }}
+          path: dist
+      - name: Install the package, use it and remove it
+        run: |
+          docker run --rm -v "$PWD/dist:/packages:ro" -v "$PWD/packaging/try-deb.sh:/try.sh:ro" ubuntu:24.04 \
+            bash /try.sh "/packages/pefleet_${VERSION}_$ARCH.deb" "$VERSION"
+
   release:
     name: Draft release
     if: github.event_name == 'push'
-    needs: [version, test, build, suite]
+    needs: [version, test, build, suite, package]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -167,7 +200,7 @@ jobs:
           merge-multiple: true
       - name: Write the checksums
         working-directory: dist
-        run: sha256sum ./*.tar.gz | sed 's|\./||' | tee SHA256SUMS
+        run: sha256sum ./*.tar.gz ./*.deb | sed 's|\./||' | tee SHA256SUMS
       # The formula needs an archive for each platform, and refuses checksums that lack one
       - name: Check that nothing is missing
         run: packaging/formula.sh "$VERSION" < dist/SHA256SUMS
@@ -186,4 +219,4 @@ jobs:
           fi
           packaging/changelog.sh "$VERSION" > "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" \
-            --notes-file "$RUNNER_TEMP/notes.md" dist/*.tar.gz dist/SHA256SUMS
+            --notes-file "$RUNNER_TEMP/notes.md" dist/*.tar.gz dist/*.deb dist/SHA256SUMS
