@@ -255,10 +255,15 @@ fn a_pefleet_that_ends_while_it_asks_leaves_the_gate_to_a_person() {
         let condition = format!("{NOTE}kill -{signal} $PPID; sleep 1; exit 0");
         let scene = Scene::new(&[("gate/a", &condition), ("who", AGREES)]);
         scene.arrive(&json!(["gate/a"]));
-        assert_eq!(scene.goal()["conditions"]["state"], "asking", "{signal}");
-        assert_eq!(scene.log(&["OPEN", "GATE"]), [""; 0], "{signal}");
-        assert_eq!(scene.notifications(), "", "{signal}");
-        assert!(scene.fine(&["list"]).contains("asking its conditions"));
+        if signal == "KILL" {
+            assert_eq!(scene.goal()["conditions"]["state"], "asking");
+            assert_eq!(scene.log(&["OPEN", "GATE"]), [""; 0]);
+            assert_eq!(scene.notifications(), "");
+            assert!(scene.fine(&["list"]).contains("asking its conditions"));
+        } else {
+            // It may take long until somebody starts pefleet again.
+            assert_eq!(scene.goal()["conditions"]["state"], "person");
+        }
 
         scene.fine(&["tick"]);
         let gates = scene.log(&["OPEN", "GATE"]);
@@ -378,6 +383,44 @@ fn nobody_is_told_of_a_gate_whose_conditions_have_not_answered() {
     assert_eq!(gate["conditions"], goal["conditions"]);
     let news = scene.fine(&["wait", "--timeout-min", "0"]);
     assert!(news.contains("waiting for a person: no goal"), "{news}");
+}
+
+/// The number of a process that is gone can belong to another one, and a clock can be set back.
+#[test]
+fn a_process_with_the_same_number_does_not_keep_a_gate_waiting() {
+    let scene = Scene::new(&[("gate/a", AGREES), ("who", AGREES)])
+        .with("PEFLEET_EXTENSION_TIMEOUT_SECS", "0");
+    let mut goal = json!({"id": "a", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5,
+        "conditions": {"gate": "look", "since": 5, "state": "asking", "commit": "c", "head": "c",
+            "sender": std::process::id(), "at": 99_999_999_999_i64},
+        "reached": {"look": {"at": 5, "commit": "c"}}});
+    goal["steps"] = steps(&json!(["gate/a"]));
+    write(
+        &scene.stage.queue(),
+        &json!({"version": 1, "goals": [goal]}).to_string(),
+    );
+    scene.fine(&["tick"]);
+    let gates = scene.log(&["OPEN", "GATE"]);
+    assert!(
+        gates.len() == 1 && gates[0].contains("gate/a: there is no answer"),
+        "{gates:?}"
+    );
+}
+
+#[test]
+fn two_gates_open_in_one_round() {
+    let scene = Scene::new(&[("gate/a", AGREES), ("gate/b", AGREES)]);
+    scene.stage.behave("pf-a", "commit:work.txt");
+    let steps = scene.steps(&json!([
+        {"name": "one", "prompt": "ONE"},
+        {"name": "look", "type": "gate", "approve_if": ["gate/a"]},
+        {"name": "look-2", "type": "gate", "approve_if": ["gate/b"]},
+    ]));
+    scene.fine(&["add", "a", "do it", "--steps-file", &steps]);
+    scene.call(&["tick"]);
+    scene.call(&["tick"]);
+    assert_eq!(scene.log(&["OPEN", "GATE"]).len(), 2);
+    assert_eq!(scene.goal()["status"], "done");
 }
 
 #[test]
