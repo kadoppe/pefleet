@@ -2,37 +2,56 @@
 # Check that every branch of a goal has a pull request and that it is up to date. The branches are
 # those in segments.json in the state directory, or the branch of the goal if there is no such file.
 # Writes the pull requests to prs.json in the same directory.
+# While the goal waits at a gate, a person may close one of them. So during an errand (watch_checks), a
+# closed pull request is fine: the worker must not be told to open another one.
 #   PEFLEET_GITHUB_CLOSE_STALE=1   close draft pull requests of this goal that a new split left behind
 set -uo pipefail
-: "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_CLOSE_STALE:=0}"
+: "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_CLOSE_STALE:=0}" "${PEFLEET_ERRAND_KEY:=}"
 segments="$PEFLEET_GOAL_STATE/segments.json"; prs="$PEFLEET_GOAL_STATE/prs.json"
 later() { echo "cannot ask GitHub: $(tail -1 <<<"$1")"; exit 30; }
 
 if [ -s "$segments" ]; then branches=$(jq -r '.segments[] | [.branch, .base] | @tsv' "$segments") || exit 1
 else branches="$PEFLEET_GOAL_BRANCH"; fi
 
+# Anybody can open a pull request from a fork whose branch has the same name. Only forks that are a remote
+# here belong to the goal.
+owners=$(git remote -v | tr '[:upper:]' '[:lower:]' | sed -n 's|.*[:/]\([^/:]*\)/[^/]*$|\1|p' | sort -u)
 found="[]"; problems=""
 while IFS=$'\t' read -r branch base; do
-  out=$("$PEFLEET_GH" pr list --head "$branch" --state all --json url,state,isDraft,headRefOid,baseRefName 2>&1) || later "$out"
-  # A closed pull request does not count. An open one is more interesting than a merged one.
-  pr=$(jq -c --arg b "$branch" '[.[] | select(.state != "CLOSED")] | sort_by(.state == "MERGED") | .[0] // empty | {branch: $b} + .' <<<"$out") || later "$out"
+  out=$("$PEFLEET_GH" pr list --head "$branch" --state all --json url,state,isDraft,headRefOid,baseRefName,isCrossRepository,headRepositoryOwner 2>&1) || later "$out"
+  # A closed pull request does not count in a step. An open one is more interesting than a merged one, and
+  # both are more interesting than a closed one. Of several closed ones, the newest is the first in the list.
+  pr=$(jq -c --arg b "$branch" --arg errand "$PEFLEET_ERRAND_KEY" --arg owners "$owners" '($owners | split("\n")) as $owners
+    | [.[] | select(.isCrossRepository != true or (.headRepositoryOwner.login // "" | ascii_downcase | IN($owners[])))
+      | del(.isCrossRepository, .headRepositoryOwner) | select(.state != "CLOSED" or $errand != "")]
+    | sort_by(.state | if . == "OPEN" then 0 elif . == "MERGED" then 1 else 2 end) | .[0] // empty | {branch: $b} + .' <<<"$out") || later "$out"
   if [ -z "$pr" ]; then
     problems="$problems
 - There is no pull request for the branch $branch."
     continue
   fi
-  found=$(jq -c --argjson p "$pr" '. + [$p]' <<<"$found")
   url=$(jq -r .url <<<"$pr"); state=$(jq -r .state <<<"$pr"); to=$(jq -r .baseRefName <<<"$pr")
-  if [ "$(jq -r .headRefOid <<<"$pr")" != "$(git rev-parse -q --verify "refs/heads/$branch")" ]; then
+  here=$(git rev-parse -q --verify "refs/heads/$branch"); head=$(jq -r .headRefOid <<<"$pr")
+  # Somebody else may have added commits before the merge. Nothing is missing then if the branch here is part
+  # of what was merged, or has not changed since the last time. prs.json keeps the commit that was here.
+  if [ "$state" = MERGED ] && [ -n "$here" ] && [ "$head" != "$here" ] \
+    && { git merge-base --is-ancestor "$here" "$head" 2>/dev/null \
+      || jq -e --arg u "$url" --arg c "$here" 'any(.[]; .url == $u and .headRefOid == $c)' "$prs" >/dev/null 2>&1; }; then
+    head="$here"; pr=$(jq -c --arg c "$here" '.headRefOid = $c' <<<"$pr")
+  fi
+  found=$(jq -c --argjson p "$pr" '. + [$p]' <<<"$found")
+  [ "$state" != CLOSED ] || continue
+  if [ "$head" != "$here" ]; then
     if [ "$state" = OPEN ]; then problems="$problems
 - The branch $branch here and its pull request $url are at different commits. Push your commits, without force."
     else problems="$problems
 - The pull request $url was merged without the latest commits of $branch. Push them and open another pull request."
     fi
   fi
-  # GitHub changes the base of a pull request when the one below it is merged.
+  # GitHub changes the base of a pull request when the one below it is merged. A person who closes the one
+  # below it has to change it too.
   if [ "$state" = OPEN ] && [ -n "$base" ] && [ "$to" != "$base" ] \
-    && ! jq -e --arg b "$base" 'any(.[]; .branch == $b and .state == "MERGED")' <<<"$found" >/dev/null; then
+    && ! jq -e --arg b "$base" 'any(.[]; .branch == $b and .state != "OPEN")' <<<"$found" >/dev/null; then
     problems="$problems
 - The pull request $url goes to $to, but segments.json says $base. Change one of them."
   fi

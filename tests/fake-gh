@@ -1,14 +1,53 @@
 #!/usr/bin/env bash
 # Stand-in for the GitHub CLI. The pull requests are in $STUB/gh.json, and calls go to $STUB/gh-calls.log.
-# If $STUB/gh-down exists, every call fails.
-echo "$*" >> "$STUB/gh-calls.log"
+# If $STUB/gh-down exists, every call fails. If $STUB/gh-answer exists, api graphql prints it as it is.
+#
+# Optional fields of a pull request, for api graphql:
+#   mergeable   default MERGEABLE. With an array, each call takes the first element, and the last one stays
+#   baseTip     the commit that its base is at now
+#   checks      the checks of its last commit, in pages of two
+tr '\n' ' ' <<<"$*" >> "$STUB/gh-calls.log"; echo >> "$STUB/gh-calls.log"
 [ ! -e "$STUB/gh-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 prs="$STUB/gh.json"; [ -e "$prs" ] || echo '[]' > "$prs"
+change() { jq --arg u "$1" "map(if .url == \$u then $2 else . end)" "$prs" > "$prs.tmp" && mv "$prs.tmp" "$prs"; }
+
+graphql() {
+  local host="" pages=".[0]" query="" url="" pr
+  while [ $# -gt 0 ]; do
+    case "$1 ${2:-}" in
+      "--hostname "*) host="$2"; shift 2 ;;
+      "--paginate "*) pages=".[]"; shift ;;
+      "-f query="*) query="${2#query=}"; shift 2 ;;
+      "-f url="*) url="${2#url=}"; shift 2 ;;
+      *) echo "fake-gh: unsupported: api graphql $*" >&2; exit 2 ;;
+    esac
+  done
+  case "$url" in "https://$host/"*) ;; *) echo "fake-gh: $url is not on the host $host" >&2; exit 1 ;; esac
+  # The real one does this in the environment of a coding agent, but not for every command.
+  echo "hint: there is something else you could do" >&2
+  [ ! -e "$STUB/gh-answer" ] || { cat "$STUB/gh-answer"; return; }
+  pr=$(jq -c --arg u "$url" '.[] | select(.url == $u)' "$prs")
+  [ -n "$pr" ] || { echo '{"data":{"resource":null}}'; return; }
+  case "$query" in
+    *statusCheckRollup*)
+      jq -c '(.url | split("/") | last | tonumber) as $n | .state as $state | .headRefOid as $oid
+        | (if .checks then [.checks | range(0; [length, 1] | max; 2) as $i | {contexts: {nodes: .[$i:$i + 2]}}] else [null] end) as $pages
+        | $pages | '"$pages"' | {data: {resource: {number: $n, state: $state, commits: {nodes: [{commit: {oid: $oid, statusCheckRollup: .}}]}}}}' <<<"$pr" ;;
+    *mergeable*)
+      change "$url" 'if (.mergeable | type) == "array" and (.mergeable | length) > 1 then .mergeable |= .[1:] else . end'
+      jq -c '{data: {resource: {number: (.url | split("/") | last | tonumber), state, headRefOid, baseRefName,
+        mergeable: (if .state == "MERGED" then "UNKNOWN" elif (.mergeable | type) == "array" then .mergeable[0] else .mergeable // "MERGEABLE" end),
+        baseRef: {target: {oid: (.baseTip // ("b" * 40))}}}}}' <<<"$pr" ;;
+    *) echo "fake-gh: unsupported query" >&2; exit 2 ;;
+  esac
+}
+
 case "$1 $2" in
-  "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select(.branch == $b) | del(.body, .branch))' "$prs" ;;
+  "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select(.branch == $b) | del(.body, .branch, .mergeable, .baseTip, .checks))' "$prs" ;;
   "pr view")
     if [ "${6:-}" = --jq ]; then jq -r --arg u "$3" ".[] | select(.url == \$u) | $7" "$prs"
     else jq --arg u "$3" '.[] | select(.url == $u)' "$prs"; fi ;;
-  "pr close") jq --arg u "$3" 'map(if .url == $u then .state = "CLOSED" else . end)' "$prs" > "$prs.tmp" && mv "$prs.tmp" "$prs" ;;
+  "pr close") change "$3" '.state = "CLOSED"' ;;
+  "api graphql") shift 2; graphql "$@" ;;
   *) echo "fake-gh: unsupported: $*" >&2; exit 2 ;;
 esac

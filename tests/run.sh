@@ -25,6 +25,7 @@ setup() {
   export PEFLEET_WORKTREE=0 PEFLEET_REQUIRE_COMMIT=1
   unset PEFLEET_QUEUE PEFLEET_LOG PEFLEET_AGENT_KIND PEFLEET_AGENT_ARGS PEFLEET_SNAPSHOT
   unset PEFLEET_MERGE_AFTER PEFLEET_WORKTREE_COPY PEFLEET_VERDICT_DIR PEFLEET_WORKTREE_SETUP PEFLEET_SETUP_TIMEOUT_SECS
+  unset PEFLEET_GITHUB_CI_IGNORE PEFLEET_GITHUB_CLOSE_STALE PEFLEET_ERRAND_KEY
   unset PEFLEET_WORKTREE_ROOT PEFLEET_BASE PEFLEET_BRANCH_PREFIX PEFLEET_STALL_SECS PEFLEET_TRANSCRIPT PEFLEET_TRANSCRIPT_TAIL
   # By default run ends once no goal can progress on its own, so that a test can wait for it to finish.
   # Staying up while goals wait for a person is the real default. Dedicated tests check it with PEFLEET_WAIT_HUMAN=1
@@ -2836,7 +2837,7 @@ test_home_with_an_ampersand() {
 run_ext() {
   OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$PEFLEET_HOME/goals/a" \
     PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TRANSCRIPT="${TRANSCRIPT:-}" \
-    PEFLEET_STEP_STARTED_AT="${STARTED:-0}" "$ROOT/extensions/$1" 2>&1); RC=$?
+    PEFLEET_STEP_STARTED_AT="${STARTED:-0}" PEFLEET_ERRAND_KEY="${ERRAND:-}" PEFLEET_GITHUB_RETRY_SECS=0 "$ROOT/extensions/$1" 2>&1); RC=$?
 }
 answers() { eq "$1" "$RC" "exit code ($OUT)"; [ -z "${2:-}" ] || has "$OUT" "$2"; }
 # The goal a with two commits on its branch: one.txt and ui/two.txt
@@ -2853,6 +2854,19 @@ pull() {
   jq --arg b "$1" --arg u "https://github.invalid/pull/$2" --arg s "${3:-OPEN}" --arg body "${4:-}" --arg oid "$(git rev-parse "$1")" \
     '. + [{branch: $b, url: $u, state: $s, isDraft: true, headRefOid: $oid, baseRefName: "main", body: $body}]' "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"
 }
+# Change a pull request. $1: number, $2: jq filter
+change_pull() { jq "map(if (.url | endswith(\"/$1\")) then $2 else . end)" "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"; }
+# The prs.json that github/pr would write for the pull requests as they are now
+write_prs() { jq 'map({branch, url, state, isDraft, headRefOid, baseRefName})' "$STUB/gh.json" > "$S/prs.json"; }
+# Three stacked pull requests of the goal a, 1 to 3, on the branches pefleet/a-1 to pefleet/a-3
+stack_of_three() {
+  local n; goal_with_work
+  for n in 1 2 3; do git branch "pefleet/a-$n" pefleet/a; pull "pefleet/a-$n" "$n"; change_pull "$n" ".headRefOid = (\"$n\" * 40)"; done
+  change_pull 2 '.baseRefName = "pefleet/a-1"'; change_pull 3 '.baseRefName = "pefleet/a-2"'
+  write_prs
+}
+gh_calls() { cat "$STUB/gh-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
+key() { head -1 <<<"$OUT"; }
 
 test_split_check() {
   goal_with_work
@@ -2923,6 +2937,36 @@ test_github_pr_check() {
   touch "$STUB/gh-down"; run_ext github/pr; answers 30 "error connecting"
 }
 
+test_github_pr_check_accepts_what_a_person_closed_during_an_errand() {
+  goal_with_work; git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a~1; git branch pefleet/a-3 pefleet/a
+  segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)" "$(segment three pefleet/a-3 pefleet/a-2)"
+  pull pefleet/a-1 1; pull pefleet/a-2 2 CLOSED; pull pefleet/a-3 3; change_pull 2 '.headRefOid = "old"'
+  run_ext github/pr; answers 10 "no pull request for the branch pefleet/a-2"
+  ERRAND=ci:1; run_ext github/pr; answers 0; eq "OPEN CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$S/prs.json")"
+  # An open or a merged one for the same branch counts more
+  pull pefleet/a-2 4 MERGED; run_ext github/pr; answers 0; eq 4 "$(jq -r '.[1].url | split("/") | last' "$S/prs.json")"
+  # The other demands are the same as in a step
+  change_pull 1 '.headRefOid = "old"'; run_ext github/pr; answers 10 "pull/1 are at different commits"
+}
+
+test_github_pr_check_after_somebody_else_pushed_and_merged() {
+  goal_with_work; git branch base pefleet/a; pull pefleet/a 1; run_ext github/pr; answers 0
+  # The commit of the other person is not here
+  change_pull 1 '.state = "MERGED" | .headRefOid = "f" * 40'; run_ext github/pr; answers 0; run_ext github/pr; answers 0
+  ( cd "$WT/a" && git commit -q --allow-empty -m mine ); run_ext github/pr; answers 10 "was merged without"
+  # It is here, and contains what the branch has
+  git branch theirs pefleet/a; commit_on theirs other; change_pull 1 ".headRefOid = \"$(git rev-parse theirs)\""; run_ext github/pr; answers 0
+}
+
+test_github_pr_check_leaves_out_the_forks_of_strangers() {
+  goal_with_work; git remote add origin https://github.invalid/Me/repo.git; pull pefleet/a 2; pull pefleet/a 1
+  change_pull 2 '.isCrossRepository = true | .headRepositoryOwner.login = "stranger"'
+  run_ext github/pr; answers 0; eq "https://github.invalid/pull/1" "$(jq -r '.[].url' "$S/prs.json")"
+  # A fork of one's own is a remote
+  change_pull 1 '.isCrossRepository = true | .headRepositoryOwner.login = "me"'; run_ext github/pr; answers 0
+  change_pull 1 '.headRepositoryOwner = null'; run_ext github/pr; answers 10 "no pull request"
+}
+
 test_github_pr_closes_stale_drafts_only_if_asked() {
   goal_with_work; git branch pefleet/a-1 pefleet/a
   pull pefleet/a 1; run_ext github/pr; answers 0
@@ -2946,6 +2990,167 @@ test_github_screenshots_check() {
   export PEFLEET_SCREENSHOT_PATHS='^ui/é'; ( cd "$WT/a" && echo x > ui/é.txt && git add . && git commit -qm accent )
   run_ext github/screenshots; answers 10 "ui/é.txt"
   rm "$S/prs.json"; run_ext github/screenshots; answers 1
+}
+
+test_github_watchers_without_pull_requests() {
+  local w bad; goal_with_work
+  for w in conflicts ci; do
+    run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
+    for bad in '' '{}' '[{"url": 1}]' 'no json'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
+    rm "$S/prs.json"
+  done
+}
+
+test_github_conflicts_watcher() {
+  goal_with_work; pull pefleet/a 7; write_prs; run_ext github/conflicts; answers 0
+  change_pull 7 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "https://github.invalid/pull/7 conflicts"
+  local first; first=$(key); eq "conflict:7@$(git rev-parse pefleet/a | cut -c1-12)+bbbbbbbbbbbb" "$first"
+  has "$OUT" "- pefleet/a, merge main into it (https://github.invalid/pull/7)"; ng grep -q "Merge pefleet/a into" <<<"$OUT"
+  run_ext github/conflicts; eq "$first" "$(key)"
+  change_pull 7 '.baseRefOid = "old" | .baseTip = "c" * 40'; run_ext github/conflicts; ng test "$first" = "$(key)"; first=$(key)
+  change_pull 7 '.headRefOid = "d" * 40'; run_ext github/conflicts; eq "conflict:7@dddddddddddd+cccccccccccc" "$(key)"
+}
+
+test_github_conflicts_waits_for_the_answer() {
+  stack_of_three; change_pull 2 '.mergeable = ["UNKNOWN", "UNKNOWN", "CONFLICTING"]'
+  run_ext github/conflicts; answers 10 "pull/2 conflicts"
+  change_pull 1 '.mergeable = "UNKNOWN"'; run_ext github/conflicts; answers 30 "still computing"
+  change_pull 1 '.state = "MERGED"'; run_ext github/conflicts; answers 10
+}
+
+test_github_conflicts_in_a_stack() {
+  stack_of_three; change_pull 3 '.mergeable = "CONFLICTING"'; change_pull 1 '.mergeable = "CONFLICTING"'
+  run_ext github/conflicts; answers 10; eq "conflict:1@111111111111+bbbbbbbbbbbb,3@333333333333+bbbbbbbbbbbb" "$(key)"
+  eq "pefleet/a-1 main,pefleet/a-2 pefleet/a-1,pefleet/a-3 pefleet/a-2," "$(sed -n 's/^- \(.*\), merge \(.*\) into it (.*/\1 \2/p' <<<"$OUT" | tr '\n' ',')"
+  has "$OUT" "Merge pefleet/a-3 into pefleet/a too"
+  # The bottom one was merged since github/pr ran, and its branch deleted
+  change_pull 1 '.state = "MERGED"'; change_pull 2 '.baseRefName = "main"'
+  run_ext github/conflicts; answers 10 "- pefleet/a-2, merge main into it"; ng grep -q "pefleet/a-1" <<<"$OUT"; has "$(key)" "conflict:3@"
+  # It is not asked about once prs.json knows
+  write_prs; rm "$STUB/gh-calls.log"; run_ext github/conflicts; answers 10; eq 0 "$(gh_calls pull/1)"
+}
+
+test_github_conflicts_after_a_merge_into_the_branch_below() {
+  goal_with_work; two_segments; pull pefleet/a-1 1; pull pefleet/a-2 2 MERGED; change_pull 2 '.baseRefName = "pefleet/a-1"'; write_prs
+  change_pull 1 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "Merge pefleet/a-1 into pefleet/a too"
+  ng grep -q "pefleet/a-2" <<<"$OUT"; has "$OUT" "take its segment out of $S/segments.json"
+  # What the request asks for passes the checks
+  git branch -f pefleet/a-1 pefleet/a-2; commit_on pefleet/a-1 fix; ( cd "$WT/a" && git merge -q pefleet/a-1 ); segments "$(segment one pefleet/a-1 main)"
+  change_pull 1 ".headRefOid = \"$(git rev-parse pefleet/a-1)\""; ERRAND=x; run_ext split/check; answers 0; run_ext github/pr; answers 0
+  eq 1 "$(jq length "$S/prs.json")"
+}
+
+test_github_conflicts_in_too_many_pull_requests() {
+  goal_with_work; local n; for n in $(seq 10 69); do pull pefleet/a "$n"; done; write_prs
+  change_pull 10 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 20 "too many for one request"
+}
+
+test_github_conflicts_and_closed_pull_requests() {
+  stack_of_three; change_pull 1 '.mergeable = "CONFLICTING" | .state = "CLOSED"'; run_ext github/conflicts; answers 0
+  change_pull 3 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "- pefleet/a-2, merge"
+  ng grep -q "^- pefleet/a-1" <<<"$OUT"
+  change_pull 1 '.state = "OPEN" | .mergeable = "MERGEABLE"'; change_pull 2 '.state = "CLOSED"'
+  run_ext github/conflicts; answers 10 "- pefleet/a-2, merge pefleet/a-1 into it (https://github.invalid/pull/2, closed)"; has "$OUT" "Do not reopen"
+}
+
+# A check of a pull request. $1: name, $2: conclusion (empty: still running), $3: start, $4: event
+check_run() {
+  jq -cn --arg n "$1" --arg c "$2" --arg s "${3:-2026-01-01T00:00:00Z}" --arg e "${4:-pull_request}" \
+    '{__typename: "CheckRun", name: $n, status: (if $c == "" then "IN_PROGRESS" else "COMPLETED" end), conclusion: (if $c == "" then null else $c end),
+      startedAt: $s, detailsUrl: "https://ci.invalid/\($n)", checkSuite: {workflowRun: {event: $e, workflow: {name: "w"}}}}'
+}
+check_status() { jq -cn --arg n "$1" --arg s "$2" '{__typename: "StatusContext", context: $n, state: $s, targetUrl: "https://status.invalid/\($n)", createdAt: "2026-01-01T00:00:00Z"}'; }
+# Give a pull request checks. $1: number, $2...: checks
+set_checks() { local n="$1"; shift; change_pull "$n" ".checks = [$(IFS=,; echo "$*")]"; }
+
+test_github_ci_watcher() {
+  goal_with_work; pull pefleet/a 1; write_prs; run_ext github/ci; answers 0
+  set_checks 1 "$(check_run a SUCCESS)" "$(check_run b CANCELLED)" "$(check_run c SKIPPED)" "$(check_run d NEUTRAL)" "$(check_run e STALE)" "$(check_status f SUCCESS)"
+  run_ext github/ci; answers 0
+  # The failures are on later pages
+  set_checks 1 "$(check_run a SUCCESS)" "$(check_run b CANCELLED)" "$(check_run lint FAILURE)" "$(check_run c SKIPPED)" "$(check_status deploy ERROR)"
+  run_ext github/ci; answers 10 "- lint: https://ci.invalid/lint"; has "$OUT" "- deploy: https://status.invalid/deploy"
+  eq "ci:$(git rev-parse pefleet/a | cut -c1-12)" "$(key)"; ng grep -q "ci.invalid/[abc]" <<<"$OUT"; ng grep -q "into pefleet/a" <<<"$OUT"
+  local c; for c in TIMED_OUT ACTION_REQUIRED STARTUP_FAILURE; do set_checks 1 "$(check_run x "$c")"; run_ext github/ci; answers 10 "- x:"; done
+  set_checks 1 "$(check_run x ODD)"; run_ext github/ci; answers 30 "unexpected state"
+}
+
+test_github_ci_waits_until_all_checks_have_ended() {
+  stack_of_three; set_checks 1 "$(check_run a FAILURE)"; set_checks 3 "$(check_run b "")"
+  run_ext github/ci; answers 30 "still running on https://github.invalid/pull/3"
+  set_checks 3 "$(check_status b PENDING)"; run_ext github/ci; answers 30
+  set_checks 3 "$(check_status b SUCCESS)"; run_ext github/ci; answers 10
+  set_checks 1 "$(check_run a FAILURE)" "$(check_run c "")"; run_ext github/ci; answers 30
+}
+
+test_github_ci_counts_only_the_latest_run() {
+  goal_with_work; pull pefleet/a 1; write_prs; local old=2026-01-01T00:00:00Z new=2026-01-02T00:00:00Z
+  set_checks 1 "$(check_run a FAILURE $old)" "$(check_run a SUCCESS $new)"; run_ext github/ci; answers 0
+  set_checks 1 "$(check_run a FAILURE $new)" "$(check_run a SUCCESS $old)"; run_ext github/ci; answers 10
+  set_checks 1 "$(check_run a "" | jq -c '.startedAt = null')" "$(check_run a FAILURE $old)"; run_ext github/ci; answers 30
+  set_checks 1 "$(check_run a FAILURE $old push)" "$(check_run a SUCCESS $new)"; run_ext github/ci; answers 10
+}
+
+test_github_ci_ignores_checks_by_name() {
+  goal_with_work; pull pefleet/a 1; write_prs; export PEFLEET_GITHUB_CI_IGNORE='^(cov|rev)'
+  set_checks 1 "$(check_run coverage FAILURE)" "$(check_status review PENDING)"; run_ext github/ci; answers 0
+  set_checks 1 "$(check_run coverage FAILURE)" "$(check_run discover FAILURE)"; run_ext github/ci; answers 10 "- discover"; ng grep -q "coverage" <<<"$OUT"
+  PEFLEET_GITHUB_CI_IGNORE=""; run_ext github/ci; answers 10 "- coverage"
+  PEFLEET_GITHUB_CI_IGNORE="("; run_ext github/ci; answers 1 "not a valid regular expression"
+  change_pull 1 'del(.checks)'; run_ext github/ci; answers 1
+}
+
+test_github_ci_key_has_only_heads_with_failures() {
+  stack_of_three; set_checks 2 "$(check_run a FAILURE)"; run_ext github/ci; answers 10; eq "ci:222222222222" "$(key)"
+  has "$OUT" "into pefleet/a, which"; ng grep -q "segments.json" <<<"$OUT"
+  change_pull 1 '.state = "MERGED"'; set_checks 1 "$(check_run a FAILURE)"; segments '{}'; run_ext github/ci; eq "ci:222222222222" "$(key)"
+  has "$OUT" "in the order of $S/segments.json"
+  set_checks 3 "$(check_run a FAILURE)"; run_ext github/ci; eq "ci:222222222222,333333333333" "$(key)"
+  change_pull 2 '.state = "CLOSED"'; change_pull 3 '.state = "CLOSED"'; run_ext github/ci; answers 0
+}
+
+test_github_ci_passes_on_names_and_links_only() {
+  goal_with_work; pull pefleet/a 1 OPEN "EVIL body"; write_prs
+  set_checks 1 "$(check_run $'two\nlines\033[2J' FAILURE | jq -c '.description = "EVIL" | .detailsUrl = "javascript:EVIL"')" \
+    "$(check_status spaced ERROR | jq -c '.description = "EVIL" | .targetUrl = "https://x.invalid/ EVIL"')"
+  run_ext github/ci; answers 10; ng grep -q EVIL <<<"$OUT"
+  ok grep -qx -- '- two lines \[2J' <<<"$OUT"; ok grep -qx -- "- spaced" <<<"$OUT"
+}
+
+test_github_ci_output_fits() {
+  stack_of_three; local n i long checks; long=$(printf 'n%.0s' {1..78})
+  for n in 1 2 3; do
+    checks=(); for i in 10 11 12 13 14 15 16 17 18 19; do
+      checks+=("$(check_run "$i$long" FAILURE | jq -c '.detailsUrl = "https://ci.invalid/" + "l" * 180 + "E"')"); done
+    set_checks "$n" "${checks[@]}"
+  done
+  run_ext github/ci; answers 10; ok test "${#OUT}" -le 3800; local shown; shown=$(grep -c '^- 1' <<<"$OUT")
+  ok test "$shown" -gt 5; eq "- and $((30 - shown)) more" "$(tail -1 <<<"$OUT")"; eq "$shown" "$(grep -c '^- 1.*: https.*lE$' <<<"$OUT")"
+}
+
+test_github_ci_with_unexpected_answers() {
+  goal_with_work; pull pefleet/a 1; write_prs
+  local page='{"data":{"resource":{"number":1,"state":"OPEN","commits":{"nodes":[{"commit":{"oid":"h","statusCheckRollup":null}}]}}}}'
+  echo "$page" > "$STUB/gh-answer"; run_ext github/ci; answers 0
+  local oid='"h"' other='"pushed"' broken='{"contexts":{"nodes":null}}'
+  nonsense github/ci '{"data":{"resource":{"number":1,"state":"OPEN"}}}' "$page${page/$oid/$other}" "${page/null/$broken}"
+}
+
+# Answers of gh that make no sense. $1: the watcher
+nonsense() {
+  local a
+  for a in '' 'no json' '{}' '{"data":{"resource":null}}' '{"data":{"resource":{}}}' '{"data":{"resource":{"number":1,"state":"ODD"}}}' "${@:2}"; do
+    echo "$a" > "$STUB/gh-answer"; run_ext "$1"; answers 30 "unexpected answer"
+  done
+  rm "$STUB/gh-answer"; mv "$STUB/gh.json" "$T/away"; run_ext "$1"; answers 30 "unexpected answer"; mv "$T/away" "$STUB/gh.json"
+  touch "$STUB/gh-down"; run_ext "$1"; answers 30 "error connecting"; rm "$STUB/gh-down"
+}
+
+test_github_conflicts_with_unexpected_answers() {
+  goal_with_work; pull pefleet/a 1; write_prs
+  local open='"number":1,"state":"OPEN","headRefOid":"h","baseRefName":"main"'
+  nonsense github/conflicts "{\"data\":{\"resource\":{$open,\"mergeable\":\"ODD\",\"baseRef\":{\"target\":{\"oid\":\"b\"}}}}}" \
+    "{\"data\":{\"resource\":{$open,\"mergeable\":\"CONFLICTING\",\"baseRef\":null}}}"
 }
 
 test_review_ran_check() {
@@ -3311,6 +3516,28 @@ test_reset_and_rm_during_an_errand() {
   on_errand a; ng quiet p rm a; eq gate "$(status a)"
   quiet p reset a; eq pending "$(status a)"; eq null "$(field a .errand)"; eq null "$(field a .watched_at)"
   finish a; behave a silent; quiet p tick; quiet p tick; eq running "$(status a)"; has "$(cat "$STUB/out/pf-a")" "It no longer counts"
+}
+
+test_overnight_gate_watches_the_pull_requests() {
+  setup_repo; export PEFLEET_WATCH_SECS=0 PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GITHUB_RETRY_SECS=0; S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
+  quiet p add a "A" --steps-file "$(steps_file "$(jq '[{name: "pr", prompt: "P", push: true, any_branch: true}, .[-1]]' "$ROOT/pipelines/overnight.json")")"
+  behave a commit:one.txt; quiet p tick
+  segments "$(segment all pefleet/a main)"; pull pefleet/a 1; write_prs; quiet p tick; quiet p tick
+  eq gate "$(status a)"; eq null "$(field a .errands)" "there is nothing to fix"
+  touch "$STUB/gh-down"; quiet p tick; rm "$STUB/gh-down"; eq 1 "$(notices)" "only the gate itself was announced"
+
+  change_pull 1 '.mergeable = "CONFLICTING"'; behave a working; quiet p tick
+  has "$(field a .errand.key)" "conflict:1@"; has "$(last_request a)" "> - pefleet/a, merge main into it"; has "$(last_request a)" "You may push"
+  ( cd "$WT/a" && git commit -q --allow-empty -m merged ); finish a; quiet p tick
+  has "$(last_request a)" "are at different commits"; ok has_field a .errand
+  # The fix also has to be in the branch of the goal
+  ( cd "$WT/a" && git switch -q -c part && echo 2 > two.txt && git add two.txt && git commit -qm two ); segments "$(segment all part main)"; finish a; quiet p tick
+  has "$(last_request a)" "has to contain the same files as pefleet/a"; ( cd "$WT/a" && git switch -q pefleet/a && git merge -q part ); segments "$(segment all pefleet/a main)"
+  local head; head=$(git rev-parse pefleet/a); change_pull 1 ".headRefOid = \"$head\" | .mergeable = \"MERGEABLE\""; finish a; quiet p tick
+  eq "done" "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq "$head" "$(jq -r '.[0].headRefOid' "$S/prs.json")"
+
+  set_checks 1 "$(check_run lint FAILURE)"; behave a human; quiet p tick; has "$(last_request a)" "> - lint: https://ci.invalid/lint"; quiet p tick
+  eq "failed ci:${head:0:12}" "$(field a '.errands[1] | "\(.result) \(.key)"')"; eq 1 "$(notices 'errand of a failed')"; quiet p tick; eq 5 "$(prompts a)"
 }
 
 # --- Completion after parking -------------------------------------------------
