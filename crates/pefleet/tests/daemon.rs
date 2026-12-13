@@ -294,6 +294,21 @@ fn a_second_stop_ends_a_daemon_that_is_stuck() {
     assert!(said.contains("has ended in the middle"), "{said}");
 }
 
+/// The path that was typed can be a link that outlasts an upgrade. On Linux, the system tells only what is behind it.
+#[test]
+fn the_daemon_is_called_by_the_name_that_was_typed() {
+    let s = Scene::new();
+    let mut command = s.command(&["start"]);
+    command.arg0("/a/link/to/pefleet");
+    assert_eq!(outcome(&s.0, command, "").code, Some(0));
+    let pid = s.pid().unwrap().to_string();
+    let asked = Command::new("ps")
+        .args(["-o", "args=", "-p", &pid])
+        .output();
+    let args = String::from_utf8(asked.unwrap().stdout).unwrap();
+    assert_eq!(args.trim(), "/a/link/to/pefleet run");
+}
+
 /// One of 0.5.0 holds no lock. Its number in `daemon.pid` is all there is.
 #[test]
 fn a_daemon_of_an_old_version_counts() {

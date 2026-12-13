@@ -291,8 +291,12 @@ impl Engine {
                     "the daemon ends, because {home} has been removed, moved or replaced"
                 )));
             }
-            self.tick();
+            // Also if nothing is to be used: commands already refuse the directory, so the person has to hear of it.
+            if self.need_own_home().is_ok() {
+                self.tick();
+            }
             if self.settings.stopped() {
+                self.tell_refusal();
                 return Err(self.interrupted());
             }
             // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
@@ -338,7 +342,10 @@ impl Engine {
 
     /// Without a window to look at, only the log tells this from a daemon that was killed.
     fn interrupted(&self) -> Failure {
-        self.log("RUN stopped: told to end by a signal");
+        // With a refusal, the log has that as the reason.
+        if self.settings.refusal.get().is_none() {
+            self.log("RUN stopped: told to end by a signal");
+        }
         Failure::Exit(INTERRUPTED)
     }
 

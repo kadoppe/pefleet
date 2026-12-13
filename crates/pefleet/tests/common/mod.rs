@@ -17,7 +17,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pefleet::drivers::delivery::Pace;
 use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
+use pefleet::drivers::reports::Reports;
 use pefleet::drivers::rex::Rex;
+use pefleet::drivers::tmux::{Tmux, server_for};
 use pefleet::drivers::{Fact, Level};
 use pefleet::settings::{Given, Loaded, Settings, Stop, load};
 use serde_json::{Value, json};
@@ -119,6 +121,7 @@ impl Stage {
             scratch: self.dir.to_path_buf(),
             handover_limit: Duration::from_secs(10),
             stop: None,
+            inside: true,
         }
     }
 
@@ -129,6 +132,43 @@ impl Stage {
             read_lines: 400,
             ready_secs: 3,
             enter_delay: Duration::ZERO,
+            second: Duration::from_millis(5),
+            osascript: Program::new(self.dir.join("no-osascript")),
+            notify_send: Program::new(self.dir.join("no-notify-send")),
+        }
+    }
+
+    /// A directory with the stand-in for Claude Code under its real name
+    pub fn agents(&self) -> PathBuf {
+        let dir = self.stub.join("bin");
+        if fs::create_dir(&dir).is_ok() {
+            std::os::unix::fs::symlink(root().join("tests/fake-claude"), dir.join("claude"))
+                .unwrap();
+        }
+        dir
+    }
+
+    pub fn tmux(&self) -> Tmux {
+        let program = self.fake("tmux");
+        Tmux {
+            server: server_for(&self.home()),
+            conf: "/dev/null".into(),
+            reports: Reports {
+                workers: self.home().join("workers"),
+                pefleet: executable(),
+                search_path: self.agents().into(),
+                config_dir: None,
+                env: program.env.clone(),
+                limit: Duration::from_secs(10),
+                pause: Duration::from_millis(5),
+            },
+            program,
+            ps: self.fake("ps"),
+            read_lines: 400,
+            ready_secs: 3,
+            enter_delay: Duration::ZERO,
+            verify: Duration::from_millis(50),
+            settle: Duration::from_millis(5),
             second: Duration::from_millis(5),
             osascript: Program::new(self.dir.join("no-osascript")),
             notify_send: Program::new(self.dir.join("no-notify-send")),
@@ -165,11 +205,16 @@ impl Stage {
             ("PEFLEET_BACKEND", backend.into()),
             ("PEFLEET_HERDR", fake("fake-herdr")),
             ("PEFLEET_REX", fake("fake-rex")),
+            ("PEFLEET_TMUX", fake("fake-tmux")),
+            ("PEFLEET_TMUX_ENTER_DELAY", "0".into()),
+            ("PEFLEET_CLAUDE", fake("fake-claude")),
             ("PEFLEET_PS", fake("fake-ps")),
             ("PEFLEET_NOTIFY", fake("fake-notify")),
             ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
             ("PEFLEET_REX_ENTER_DELAY", "0".into()),
             ("PEFLEET_AGENT_ARGS", "--model opus".into()),
+            // As in a pane of Herdr, wherever the tests run
+            ("HERDR_ENV", "1".into()),
         ]
     }
 
@@ -212,11 +257,12 @@ impl Stage {
     }
 
     /// A command that sees this stage and nothing of the pefleet that may run these tests: its
-    /// environment names the real queue.
+    /// environment names the real queue, and the tab of the terminal in which they run.
     pub fn command(&self, program: impl Into<OsString>, backend: &str) -> Command {
         let mut command = Command::new(program.into());
         for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("PEFLEET_") {
+            let of = |prefix| name.to_string_lossy().starts_with(prefix);
+            if ["PEFLEET_", "HERDR_", "REX_"].into_iter().any(of) {
                 command.env_remove(name);
             }
         }
@@ -226,7 +272,11 @@ impl Stage {
                 None => command.env_remove(name),
             };
         }
+        let mut path = self.agents().into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
         command
+            .env("PATH", path)
             .env("STUB", &self.stub)
             .env("LC_ALL", "en_US.UTF-8")
             .envs(self.variables(backend))

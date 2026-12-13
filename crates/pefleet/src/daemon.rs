@@ -3,7 +3,7 @@
 //!
 //! `daemon.pid` has the PID of the daemon while it runs. But a daemon that was killed leaves the file behind, and
 //! its number can belong to another program by then. So the daemon also holds a lock of the system on
-//! `daemon.lock`, which ends with the process. Versions up to 0.5.0 know only the first file.
+//! `daemon.lock`, which ends with the process. Versions up to 0.6.0 know only the first file.
 //!
 //! `daemon.lock` is never removed. Otherwise two processes could each lock a file of that name. It has the PID of
 //! the last daemon that took the lock, which tells a `daemon.pid` of its own from one of an old version.
@@ -12,6 +12,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -20,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::drivers::program::apart;
 use crate::engine;
+use crate::files::{lock_file, pid_file, read_pid};
 use crate::settings::Given;
 use crate::store::is_alive;
 
@@ -30,20 +32,6 @@ const START_LIMIT: Duration = Duration::from_secs(30);
 const GRACE: Duration = Duration::from_secs(5);
 /// How many lines of a daemon that has not made it are shown
 const LAST_WORDS: usize = 20;
-
-fn pid_file(home: &Path) -> PathBuf {
-    home.join("daemon.pid")
-}
-
-fn lock_file(home: &Path) -> PathBuf {
-    home.join("daemon.lock")
-}
-
-/// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
-fn read_pid(path: &Path) -> Option<i32> {
-    let pid = fs::read_to_string(path).ok()?;
-    pid.trim().parse().ok().filter(|pid| *pid > 0)
-}
 
 fn own_pid() -> i32 {
     process::id().cast_signed()
@@ -96,7 +84,7 @@ fn owner(home: &Path) -> Owner {
     }
 }
 
-/// A daemon that holds no lock: one of version 0.5.0 or older, or one on a file system without locks. There is only
+/// A daemon that holds no lock: one of version 0.6.0 or older, or one on a file system without locks. There is only
 /// its number to go by. `last` is the number in `daemon.lock`.
 fn without_lock(home: &Path, last: Option<i32>) -> Option<i32> {
     let pid = read_pid(&pid_file(home))?;
@@ -245,6 +233,10 @@ pub fn start(given: &Given, home: &Path, log: &Path) -> Result<Started, String> 
     let err = out.try_clone().map_err(cannot_write)?;
     keep_our_files();
     let mut command = Command::new(&given.executable);
+    // It finds the path that lasts by the name that it was called with, as we do.
+    if let Some(name) = std::env::args_os().next() {
+        command.arg0(name);
+    }
     command
         .arg("run")
         .env_clear()

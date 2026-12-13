@@ -6,17 +6,23 @@
 
 pub mod claude;
 pub mod delivery;
+pub mod desktop;
 pub mod git;
+pub mod github;
 pub mod herdr;
 pub mod processes;
 pub mod program;
+pub mod reports;
 pub mod rex;
+pub mod tmux;
 pub mod worktree;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
-use program::Program;
+use program::{End, Program};
 
 /// Where a worker is, in words that only its terminal understands. The queue stores both.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,14 +37,14 @@ impl Place {
     }
 }
 
-/// Herdr finds a worker by its name, Rex by its place.
+/// Herdr finds a worker by its name, Rex by its place, and tmux by both.
 #[derive(Clone, Copy, Debug)]
 pub struct Worker<'a> {
     pub name: &'a str,
     pub place: &'a Place,
 }
 
-/// How to start the agent. Herdr wants its kind, Rex runs the kind as a command.
+/// How to start the agent. Herdr wants its kind, Rex and tmux run the kind as a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
     pub kind: String,
@@ -105,6 +111,57 @@ pub enum StartError {
     Final(String),
 }
 
+/// What a driver may use to ask its tool something without leaving a trace.
+#[derive(Clone, Copy)]
+pub struct Probe<'a> {
+    /// A directory for short-lived files. It exists, and whoever made it removes it.
+    pub scratch: &'a Path,
+    /// For each call, so that a program that hangs cannot hold up everything.
+    pub limit: Duration,
+    /// Set when pefleet is told to end, to end the call as well. It does not get the signals of pefleet.
+    pub stop: Option<&'static AtomicBool>,
+}
+
+/// What keeps a tool from doing its work, and what a person can do about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Obstacle {
+    pub why: String,
+    pub repair: String,
+}
+
+/// What can be said about a tool before anybody needs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// What it is, with its version if it tells one.
+    Fine(String),
+    Obstacle(Obstacle),
+    /// Nobody can tell from here. Says what a person can look at.
+    Unclear(String),
+}
+
+impl Look {
+    fn obstacle(why: impl Into<String>, repair: impl Into<String>) -> Look {
+        let (why, repair) = (why.into(), repair.into());
+        Look::Obstacle(Obstacle { why, repair })
+    }
+}
+
+/// A program that an extension needs.
+pub trait Tool {
+    fn look(&self, probe: &Probe) -> Look;
+}
+
+/// One that nothing is known about, except that it has to be there.
+impl Tool for Program {
+    fn look(&self, _probe: &Probe) -> Look {
+        let name = self.path.to_string_lossy();
+        match self.find() {
+            Some(_) => Look::Fine(name.into()),
+            None => Look::obstacle(not_found(&name), format!("install {name}")),
+        }
+    }
+}
+
 /// What a terminal knows after it was told to type a request. Whether the request may be sent again depends on it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SendAnswer {
@@ -119,6 +176,14 @@ pub enum SendAnswer {
     Unknown,
     /// The command succeeded, and the terminal says no more than that.
     Accepted,
+    /// The agent itself has reported that it got the text. `alone` is false if there was other text with it,
+    /// such as a draft of a person.
+    Arrived { alone: bool },
+    /// The terminal has waited for such a report by itself, and there was none. The text may have been typed, so
+    /// it must not be sent again. Its status is no sign either: a dialog may have opened before the Enter.
+    NoSign,
+    /// Nothing was typed, and another attempt would fail in the same way.
+    CannotType,
 }
 
 impl SendAnswer {
@@ -132,8 +197,53 @@ impl SendAnswer {
     }
 }
 
+fn not_found(name: &str) -> String {
+    if name.contains('/') {
+        return format!("there is no program {name}");
+    }
+    format!("{name} is not in the PATH")
+}
+
+/// A tool with the version that it tells. It is only for the reader, so a program that tells none is fine.
+fn with_version(name: &str, program: &Program, args: &[&str], probe: &Probe) -> String {
+    let version = match program.limited(args, probe) {
+        (End::Exited(0), answer) => version_in(&answer),
+        _ => None,
+    };
+    version.map_or_else(|| name.into(), |version| format!("{name} {version}"))
+}
+
+/// The first word that looks like a version, such as the number in `git version 2.54.0`.
+fn version_in(answer: &str) -> Option<String> {
+    let mut words = answer.split_whitespace().map(|word| {
+        let word = word.trim_end_matches([',', ';', ')']);
+        word.strip_prefix('v').unwrap_or(word)
+    });
+    words
+        .find(|word| word.starts_with(|c: char| c.is_ascii_digit()) && word.contains('.'))
+        .map(String::from)
+}
+
+/// The last line of an answer with something in it, short enough for a message.
+fn last_words(answer: &str) -> String {
+    let last = answer.lines().rev().find(|line| !line.trim().is_empty());
+    last.unwrap_or("no answer")
+        .trim()
+        .chars()
+        .take(200)
+        .collect()
+}
+
 /// A terminal in which workers run.
 pub trait Terminal: Send + Sync {
+    /// Is it there, and does it answer from here? Opens nothing and starts nothing.
+    fn look(&self, probe: &Probe) -> Look;
+
+    /// Why this agent cannot run here, if that is known without trying.
+    fn refuses(&self, _launch: &LaunchSpec) -> Option<String> {
+        None
+    }
+
     /// Open a place without taking the focus.
     fn open(&self, opening: &Opening) -> Result<Place, String>;
 
@@ -147,7 +257,7 @@ pub trait Terminal: Send + Sync {
 
     fn state(&self, worker: &Worker) -> Presence;
 
-    /// Type a text and press Enter. None of the answers says whether the agent received it.
+    /// Type a text and press Enter. Only [`SendAnswer::Arrived`] says that the agent received it.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
     /// The recent output with wrapped lines joined. Empty if it cannot be read.
@@ -160,6 +270,20 @@ pub trait Terminal: Send + Sync {
     fn close(&self, workspace: &str) -> bool;
 
     fn notify(&self, title: &str, body: &str);
+
+    /// The command with which a person gets to see a worker, if the terminal does not show it by itself.
+    fn how_to_look(&self, _place: &Place) -> Option<String> {
+        None
+    }
+
+    /// Name the tab that a process with these variables runs in. `None` if it does not run in this terminal.
+    fn name_tab(
+        &self,
+        _variable: &dyn Fn(&str) -> Option<String>,
+        _name: &str,
+    ) -> Option<Result<(), String>> {
+        None
+    }
 
     /// Taking over an agent that somebody else has started, if the terminal can do that.
     fn handover(&self) -> Option<&dyn Handover> {
@@ -225,6 +349,13 @@ pub type Tell<'a> = &'a mut dyn FnMut(Fact);
 
 /// The start of the agent's kind of a session. See [`claude::ClaudeCode`].
 pub trait Harness: Send + Sync {
+    /// Is the agent there? Starts no session.
+    fn look(&self, probe: &Probe) -> Look;
+
+    /// What nobody but a person can find out before the first goal: whether the agent is logged in, trusts the
+    /// directory and may do the work. Says where to look.
+    fn to_look_at(&self, dir: &Path) -> String;
+
     /// The arguments of the setting, and after them those of the goal, so that these win.
     fn launch(&self, own_args: Option<&str>) -> LaunchSpec;
 
@@ -240,6 +371,35 @@ pub trait Harness: Send + Sync {
 
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
+
+    /// The sessions that run now, wherever on this machine.
+    fn running(&self) -> Result<Vec<Running>, String>;
+
+    /// The latest session with this name that was started in this directory and is none of the running ones.
+    fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String>;
+
+    /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
+    fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub id: String,
+    pub name: String,
+    pub dir: PathBuf,
+    /// How a person gets there, in the words of the agent
+    pub how: String,
+}
+
+/// A session in which a person talks to the agent.
+pub struct Conversation<'a> {
+    pub name: &'a str,
+    /// What the agent has to know from the beginning
+    pub briefing: &'a str,
+    /// The id of a session to go on with, unless the words choose one
+    pub resume: Option<&'a str>,
+    /// Arguments from the person
+    pub words: &'a [&'a str],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -250,6 +410,12 @@ pub struct Background {
 
 /// Where the worker of a goal works.
 pub trait Workspace: Send + Sync {
+    /// Is the tool there that this needs? `None` if it needs none.
+    fn look(&self, probe: &Probe) -> Option<Look>;
+
+    /// What would stop `prepare`, as far as that can be told without doing it. Changes nothing, and asks no remote.
+    fn foresee(&self, spec: &WorkspaceSpec) -> Foresight;
+
     fn prepare(&self, spec: &WorkspaceSpec, tell: Tell) -> Result<Prepared, String>;
 
     /// `None` if there is nothing to say about branches and commits.
@@ -257,6 +423,33 @@ pub trait Workspace: Send + Sync {
 
     /// Remove the directory, but not what is committed. Fails if something would be lost.
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+}
+
+/// What can be said about the place of a worker before it is made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Foresight {
+    /// What the work starts from.
+    pub start: Look,
+    /// Is `start` about the branch or the worktree of this goal, so that it says nothing about others?
+    pub own: bool,
+    /// The branch that the work is meant for, or why there is none. `None` if that is unknown or does not matter.
+    pub target: Option<Result<String, String>>,
+    /// Why the worker could not commit.
+    pub cannot_commit: Option<Obstacle>,
+    /// Is there a commit to make before the worker starts? Then nothing works without being able to.
+    pub merges: bool,
+}
+
+impl From<Look> for Foresight {
+    fn from(start: Look) -> Self {
+        Foresight {
+            start,
+            own: false,
+            target: None,
+            cannot_commit: None,
+            merges: false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -350,6 +543,17 @@ fn found(value: &serde_json::Value, pointer: &str) -> Option<String> {
 fn beginning(answer: &str) -> String {
     let bytes = &answer.as_bytes()[..answer.len().min(200)];
     String::from_utf8_lossy(bytes).trim_end_matches('\n').into()
+}
+
+/// The last lines of a worker that has ended, for a message.
+fn last_lines(output: &str) -> String {
+    let lines: Vec<&str> = output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let last = &lines[lines.len().saturating_sub(3)..];
+    let text: String = last.iter().map(|line| format!("{line} ")).collect();
+    text.chars().take(200).collect()
 }
 
 const AT_A_DIALOG: &str = "the agent stopped at a dialog right after it started";

@@ -9,7 +9,6 @@ use std::thread;
 use std::time::Duration;
 
 use pefleet_kernel::json::{Map, alt, get, text, truthy};
-use pefleet_kernel::problems::{branch_clashes, problems};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
 use serde_json::{Value, json};
@@ -19,11 +18,14 @@ use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, daemon, facts, files, list, rounds, stop, store, times, wait};
+use crate::{
+    adopt, daemon, doctor, facts, files, launch, list, orchestrate, queue_check, rounds, stop,
+    store, times, wait,
+};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--steps-file JSON | --pipeline NAME]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 
 pub type Done = Result<(), Failure>;
@@ -31,7 +33,7 @@ pub type Done = Result<(), Failure>;
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept"];
+    let waits = ["tick", "run", "accept", "doctor"];
     if words
         .first()
         .is_some_and(|word| waits.contains(&word.as_str()))
@@ -53,32 +55,43 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
-    match *command {
-        "init" => init(&engine),
-        "add" => add(&engine, rest),
-        "list" | "ls" => show_list(&engine),
-        "check" => check(&engine),
-        "next" => next(&engine),
-        "gates" => gates(&engine),
-        "times" => show_times(&engine, rest),
-        "wait" => wait_for_news(&engine, rest),
-        "approve" => approve(&engine, rest),
-        "reject" => reject(&engine, rest),
-        "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
-        "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
-        "rm" => remove(&engine, rest),
-        "start" => start_daemon(&engine),
-        "stop" => stop_daemon(&engine),
-        "tick" => tick(&engine),
+    let done = run_command(&mut engine, command, rest);
+    // Whatever came of it ends for this reason, and the person has to hear it.
+    match engine.settings.refusal.get() {
+        Some(why) => told(why),
+        None => done,
+    }
+}
+
+fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
+    match command {
+        "init" => init(engine),
+        "add" => add(engine, rest),
+        "list" | "ls" => show_list(engine),
+        "check" => check(engine),
+        "doctor" => doctor::run(engine),
+        "next" => next(engine),
+        "gates" => gates(engine),
+        "times" => show_times(engine, rest),
+        "wait" => wait_for_news(engine, rest),
+        "approve" => approve(engine, rest),
+        "reject" => reject(engine, rest),
+        "done" => mark(engine, rest, |goal| Event::Finish { goal }),
+        "reset" => mark(engine, rest, |goal| Event::Reset { goal }),
+        "rm" => remove(engine, rest),
+        "start" => start_daemon(engine),
+        "stop" => stop_daemon(engine),
+        "tick" => tick(engine),
         "run" => {
-            need_sound_queue(&engine)?;
+            need_sound_queue(engine)?;
             rounds::note_panics(engine.settings.log.clone());
             engine.run()
         }
-        "continue" => resume(&engine, rest),
-        "accept" => accept(&engine, rest),
-        "adopt" => adopt::run(&engine, rest),
-        "clean" => clean(&engine, rest),
+        "continue" => resume(engine, rest),
+        "accept" => accept(engine, rest),
+        "adopt" => adopt::run(engine, rest),
+        "clean" => clean(engine, rest),
+        "orchestrate" => orchestrate::run(engine, rest),
         _ => Err(Failure::Usage),
     }
 }
@@ -151,6 +164,10 @@ fn init(engine: &Engine) -> Done {
     file.write_all(empty.as_bytes())
         .map_err(|error| cannot(path, error))?;
     say(&format!("Created {}", path.display()));
+    say(&format!(
+        "To see whether anything is missing for the first goal: {}",
+        engine.settings.command("doctor")
+    ));
     Ok(())
 }
 
@@ -334,7 +351,9 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
     let goal = new_goal(&engine.settings, words)?;
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
-        let missing = files::missing(&engine.settings, queue.goals().last());
+        let goal = queue.goals().last();
+        let mut missing = files::missing(&engine.settings, goal);
+        missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
         if missing.is_empty() {
             return Ok(());
         }
@@ -366,17 +385,7 @@ fn show_list(engine: &Engine) -> Done {
 
 fn check(engine: &Engine) -> Done {
     need_queue(engine)?;
-    let json = engine.store.json()?;
-    let cannot = |why| Failure::Told(format!("cannot read queue.json: {why}"));
-    let found = problems(&json).map_err(cannot)?;
-    if !found.is_empty() {
-        return Err(Failure::Lines(found.join("\n")));
-    }
-    let mut found = branch_clashes(&json, &engine.settings.kernel.branch_prefix);
-    let queue = Queue::from_json(json).map_err(cannot)?;
-    // Values of a wrong type stop most commands, whichever goal has them.
-    queue.check_types()?;
-    found.extend(files::missing(&engine.settings, queue.goals()));
+    let (_, found) = queue_check::inspect(engine)?;
     if !found.is_empty() {
         return told(found.join("\n"));
     }
@@ -724,13 +733,14 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
 /// For whoever changes goals without a person: a queue with problems has to be repaired first.
 fn need_sound_queue(engine: &Engine) -> Done {
     need_queue(engine)?;
-    let found = problems(&engine.store.json()?);
-    let found = found.map_err(|why| format!("cannot read queue.json: {why}"))?;
-    if found.is_empty() {
-        return Ok(());
+    match queue_check::sound(engine) {
+        Ok(_) => Ok(()),
+        Err(Failure::Lines(lines)) => {
+            complain(&lines);
+            told("queue.json has problems")
+        }
+        Err(failure) => Err(failure),
     }
-    complain(&found.join("\n"));
-    told("queue.json has problems")
 }
 
 fn tick(engine: &Engine) -> Done {

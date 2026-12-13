@@ -13,7 +13,7 @@ pefleet itself never pushes or opens pull requests. It moves a branch of yours o
 
 [docs/PATTERN.md](docs/PATTERN.md) explains the design and the reasons behind it.
 
-> **Status:** a personal project, published as a small reference implementation. There is no promise of support. It depends on details of Herdr, Rex and Claude Code that can change and break it. See [What has been tested](#what-has-been-tested).
+> **Status:** a personal project, published as a small reference implementation. There is no promise of support. It depends on details of Herdr, Rex, tmux and Claude Code that can change and break it. See [What has been tested](#what-has-been-tested).
 
 ## Before you run it
 
@@ -23,22 +23,25 @@ pefleet itself never pushes or opens pull requests. It moves a branch of yours o
 
 ## Requirements
 
-You need one of these two terminals. The workers run in it.
+You need one of these three terminals. The workers run in it.
 
 | Terminal | What must hold |
 |---|---|
 | [Herdr](https://herdr.dev) (default) | Herdr is running. You can run pefleet from any terminal. From outside of Herdr, [a named session](#the-daemon) has to be set |
 | [Rex](https://www.superlogical.com/rex) | The `rex` CLI works. You can run pefleet from any terminal |
+| [tmux](https://github.com/tmux/tmux) | Version 3.2 or later, and Claude Code 2.1.335 or later as the agent. You can run pefleet from any terminal |
 
 You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
 - git, and bash 3.2 or later. The bash that comes with macOS is enough.
-- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/) for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The two pipelines that land on the trunk do not use the GitHub CLI.
+- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The two pipelines that land on the trunk do not use the GitHub CLI.
 - git 2.38 or later, if you use these two.
 - macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 
-Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
+Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
+
+[`pefleet doctor`](#check-or-doctor) says whether the terminal, the agent and git are there, and jq and the GitHub CLI if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux shows when a goal starts.
 
 ## Install
 
@@ -69,7 +72,7 @@ The same goes for the prompts, pipelines, checks and watchers that come with pef
 
 ## Quick start
 
-This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking.
+This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking. Run all of it inside a Herdr pane, or in any terminal if you use Rex.
 
 ```bash
 mkdir pefleet-demo && cd pefleet-demo && git init
@@ -80,14 +83,24 @@ echo '.pefleet/' > .gitignore
 git add -A && git commit -m "Initial commit"
 
 pefleet init
-pefleet add hello "Write a short greeting in hello.txt and commit it" --artifact hello.txt
 ```
 
-If you use Rex, say so in the settings file:
+If git asks who you are, tell it with `git config --global user.name "Your Name"` and the same with `user.email`, and commit again. The worker needs this too.
+
+If you use Rex or tmux, say so in the settings file:
 
 ```bash
-echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf
+echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf    # or tmux
 ```
+
+Add a goal, and see whether anything is missing for it:
+
+```bash
+pefleet add hello "Write a short greeting in hello.txt and commit it" --artifact hello.txt
+pefleet doctor
+```
+
+`doctor` changes nothing. Repair what it lists under "Stops every goal" and "Stops only some goals", and run it again until the last line is `Nothing found that would stop a goal.` It cannot see whether Claude Code is logged in and trusts the new folder. So run `claude` once in this directory, answer what it asks, and leave it again.
 
 Start the daemon. It works in the background and exits when every goal is done.
 
@@ -101,7 +114,7 @@ From anywhere in the repository, see how it is going:
 pefleet list
 ```
 
-Claude Code may ask whether you trust the new folder. The goal is then parked. Answer the dialog in the worker's terminal and resume the goal:
+If Claude Code asks something after all, such as whether you trust the folder, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
 
 ```bash
 pefleet continue hello
@@ -122,7 +135,33 @@ pefleet add greeting "Greet people by their name" --pipeline quick-trunk
 
 Its worker needs more permissions than the settings above give, such as running the tests and `git merge`, and writing to `.pefleet/goals`.
 
+In a repository of your own, you need only `pefleet init`, `.pefleet/` in `.gitignore`, and `pefleet doctor` before the first `start`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
+
 The state lives in `.pefleet` at the top of the main checkout. You can run every command from any directory of the repository, also from a subdirectory or another worktree. See [Where the state is](#where-the-state-is).
+
+## Talking to an agent about the queue
+
+You can let an agent add goals, report how they are going, and ask you for decisions. Start a session of Claude Code for that in the terminal you are in, from anywhere in the repository:
+
+```bash
+pefleet orchestrate
+```
+
+- **It has a name that you can find:** `pefleet: ` and the directory of the project, such as `pefleet: my-project`. It is in the list of sessions, and in Herdr and Rex the tab gets it too. `PEFLEET_ORCHESTRATE_NAME` sets another one. The tab keeps the name after the session has ended.
+- **There is one for each queue.** If a session with this name is running, pefleet says where and starts nothing. If one has ended, it goes on. For an empty conversation, type `/clear` in the session. It keeps the name.
+- **Anything else you type goes to Claude Code,** for example `pefleet orchestrate --model opus "How is it going?"`. The settings for the workers, such as `PEFLEET_AGENT_ARGS`, do not count here. For another name, use the setting and not `--name`, because pefleet looks for the one of the setting. An `--append-system-prompt` of your own takes the place of what pefleet tells the agent.
+- **It starts in the main checkout,** or in the current directory if you have set `PEFLEET_HOME` or are outside of a repository. It knows where the queue is and that `pefleet help` lists the commands. What it may do without asking is up to your settings for Claude Code.
+
+If a conversation cannot be resumed, begin another one: `pefleet orchestrate --session-id "$(uuidgen)"`. pefleet does not resume anything when you choose a conversation yourself, with this option or with `--resume` or `--continue`.
+
+A session that is running already can get the name by hand. Type `/rename pefleet: my-project` in it, and one of these for the tab. The `!` runs them inside the session:
+
+```text
+! herdr tab rename "$HERDR_TAB_ID" "pefleet: my-project"
+! rex window rename "pefleet: my-project"
+```
+
+From then on, `pefleet orchestrate` finds it while it is running, and also afterwards if it was started in the main checkout. Tell the agent about `pefleet help` yourself.
 
 ## How it works
 
@@ -132,10 +171,10 @@ A **goal** is a piece of work with a prompt. The [**daemon**](#the-daemon) (`sta
 2. checks the errands and the running goals: finished, waiting for an answer, timed out or stalled,
 3. checks whether parked goals have met their completion conditions since,
 4. runs the checks of goals and errands whose other conditions are met. See [Checks](#checks),
-5. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time,
+5. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time. See [Who goes first](#who-goes-first),
 6. runs the watchers of goals that wait, when it is time. See [Watching goals that wait](#watching-goals-that-wait).
 
-To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace or a Rex session), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal.
+To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace, or a session of Rex or tmux), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal. In tmux, Claude Code itself reports the prompt, and there is only one attempt.
 
 ### When a goal is complete
 
@@ -155,7 +194,7 @@ If a worker declares completion too early, pefleet tells it once what is missing
 | `pending` | Not started |
 | `launching` | Being started, or being given a step |
 | `running` | The worker is on it, or its result is being checked |
-| `waiting` | Under way, and will resume when a slot and its resources are free |
+| `waiting` | Under way, and will resume when it is its turn and a slot and its resources are free |
 | `gate` | Stopped at a gate, waiting for a person |
 | `park` | Stopped because pefleet cannot go on by itself, waiting for a person |
 | `done` | Complete |
@@ -170,7 +209,16 @@ search       running  1/4 design  2m05s  -                        -
 search-docs  pending  -           -      after:search@acceptance  -
 ```
 
-Under WAITING-ON, `after:` is a goal or step that has to come first, `res:` a resource that another goal has, and `check` a [check](#checks) of the goal itself that has not ended yet.
+WAITING-ON can show:
+
+| Shown | Meaning |
+|---|---|
+| `after:ID`, `after:ID@STEP` | This goal or step has to come first |
+| `res:NAME` | Another goal has this resource |
+| `turn:ID` | The resource is free, but this goal needs it and is ahead in line. See [Who goes first](#who-goes-first) |
+| `check` | A [check](#checks) of the goal itself has not ended yet |
+| `slot` | Only a slot is missing |
+| `(ready)` | The next round starts it, unless something changes before that |
 
 For a goal at a gate, NOTE says how long ago it got there: `waiting for review for 3h12m`. This includes [errands](#watching-goals-that-wait).
 
@@ -255,14 +303,33 @@ With `--after search@acceptance`, a goal starts as soon as `search` arrives at i
 
 The work you build on may still change. Use this form only where that is acceptable.
 
+### Who goes first
+
+All goals that could go on stand in one line:
+
+1. goals whose next step has [`past_limit`](#steps-and-gates), such as `land` in the shipped pipelines,
+2. other goals that are under way,
+3. goals that have not started.
+
+Within each group, the order is that of the queue.
+
+**No goal takes a resource that a goal ahead of it needs**, even if that one cannot start yet. So a resource can be idle for a while, but a goal that needs two resources gets its turn. This also holds for a running goal: if its next step needs something that a goal ahead is waiting for, it becomes `waiting` and lets that one pass. What a goal holds already, it keeps.
+
+Some things are outside of this order:
+
+- A goal that waits for something that another goal holds at a gate or parked is not in line. Only you can end that, so nobody keeps clear for it.
+- `continue`, errands and a gate with `hold` that gets its resources back take what is free.
+- A goal that has reserved its resources keeps them until it resumes, also if a landing needs them.
+- A new goal can be passed by goals that are under way. If you keep adding goals, one that needs a busy resource can wait for long. `list` shows `turn:` then.
+
 ### How long resources are held
 
 - A goal's `resources` are held while it runs. A step's `resources` are held only during that step.
-- If another goal holds what the next step needs, the goal becomes `waiting` and releases everything, including its own `resources`. This avoids deadlocks.
+- If another goal holds what the next step needs, or needs it too and is ahead in line, the goal becomes `waiting` and releases everything, including its own `resources`. This avoids deadlocks.
 - At a gate, everything is released. A gate with `"hold": true` keeps the goal's resources and those of the work step before it.
 - A goal can reach a gate with `hold` after it released its resources: when the step before is a gate without `hold`, or when you `accept` it with `PEFLEET_PARK_HOLDS=0`. It gets them back if all of them are free. If another goal has one of them, it stops at the gate without any, and the log, the notification and `list` say so. It does not get them later at that gate, except for an [errand](#watching-goals-that-wait). The next work step waits until what it needs is free.
 - A parked goal keeps its resources, unless `PEFLEET_PARK_HOLDS=0`. With that setting, `continue` refuses while another goal has them, and so does `accept` if the step has checks.
-- When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, it releases everything and waits.
+- When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, or is ahead in line and needs a part that this goal does not hold yet, it releases everything and waits.
 - `done` and `reset` free the resources at once, or at the end of a [check](#checks) that still runs, even if the worker is still busy, and so does `reject` with those that the earlier step does not need. pefleet cannot interrupt the worker, so another goal may then start and use the same resources. The command warns you about that right away, also if the worker is blocked, for example at a dialog. Stop the worker, or let it finish before another goal that needs them starts. There is no warning if the terminal does not answer.
 
 ## Steps and gates
@@ -294,6 +361,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `prompt_file` | A file with the request, looked up in `$PEFLEET_HOME/prompts/` and then among those that come with pefleet |
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
+| `past_limit` | `true` lets the step begin although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. Only for the last step, and only if it is a work step with `resources` of its own, so that such steps do not all run at once |
 | `checks` | Programs that decide whether the step is complete. See [Checks](#checks) |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
 | `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
@@ -360,6 +428,8 @@ While a check runs:
 - `rm`, `clean`, `continue` and `accept` refuse the goal. Try again when the check has ended.
 - `stop` ends the check, and the next daemon starts it again. If pefleet is killed, the check goes on by itself. The rounds of the next daemon leave the goal alone until the check has ended, and then run the check again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that another process has started. This can also be a program that the check has left in the background. The reason names the process group and a file in `$PEFLEET_HOME/check-runs/`, and `lsof` shows who uses that file. End that program, or delete the file if it does no harm. Then pefleet takes the check as ended. A check that `accept` has started is not run again by itself. The goal stays parked, so use `accept` once more.
 
+If your check needs programs that not everybody has, name them in a line of their own among the first lines: `# pefleet-needs: jq gh`. `pefleet doctor` then says if one is missing, and for `gh` also if it is not logged in. Nothing else reads this line. It works for [watchers](#watching-goals-that-wait) as well.
+
 Checks get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
 
 | Variable | Meaning |
@@ -422,6 +492,8 @@ In `full-trunk` and `quick-trunk`, approving at the gate means: this may go into
 1. The worker merges the current trunk into the branch of the goal, and resolves conflicts. It asks you if a conflict needs a decision about behavior.
 2. If that changed any file, it runs all tests again.
 3. The check `trunk/land` moves the trunk forward to the result. It never forces anything.
+
+An approved goal does not wait for a slot, because `land` has `past_limit`, and it comes before all others when `suite` is free. While it lands, it counts towards `PEFLEET_MAX_PARALLEL`, so no new goal starts in the meantime if the limit is reached.
 
 Goals land one after the other, each tested on top of the one before. **Nothing is pushed.** pefleet does not fetch either, so if somebody else has pushed in the meantime, you find out when you push.
 
@@ -544,7 +616,7 @@ If GitHub cannot be asked, or the answer is not as expected, the watchers look a
 `pefleet run` does the same in the foreground, for when you want to watch, or for a service manager such as launchd or systemd. It ends with Ctrl-C and with its terminal.
 
 - **What it does** is in `$PEFLEET_HOME/pefleet.log`, also if it crashes: look for `CRASH` and `ERROR`. `tail -f` shows it as `run` would.
-- **Whether it runs:** `list` says so if no daemon runs although there is something to do. [`wait`](#letting-an-agent-look-after-the-queue) reports it too. If none runs, and the log has neither `RUN finished` nor `RUN stopped` after the last `RUN started`, it was killed. After a restart of the computer, start it again.
+- **Whether it runs:** `list` says so if no daemon runs although there is something to do. [`wait`](#letting-an-agent-look-after-the-queue) reports it too. If none runs, and the log has neither `RUN finished`, `RUN stopped` nor `the daemon has stopped` after the last `RUN started`, it was killed. After a restart of the computer, start it again.
 - **When it ends by itself:** when nothing is left to do without a person, and no goal waits for one. If you add a goal after that, start it again.
 - **Its environment** is that of the shell in which you typed `start`. This includes `PATH`, with which it finds your terminal's command, git and `gh`, and all `PEFLEET_*` variables. After a restart from another shell they can be different. Put what it needs into [`pefleet.conf`](#settings), which can also set `PATH` with `export`.
 - **A named session of Herdr:** in its panes, Herdr says which session pefleet has to use. If you start the daemon elsewhere, set `HERDR_SESSION` to the name. The default session needs nothing.
@@ -623,7 +695,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `done` | The goal is done, or a person has marked it as done |
 | `watch` | A [watcher](#watching-goals-that-wait) needs a person |
 | `errand_failed` | An errand has failed |
-| `warning`, `error` | Something went wrong. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there |
+| `warning`, `error` | Something went wrong. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
 | `verdict_ignored` | A [verdict from another tool](#gate-verdicts-from-other-tools) was refused |
 | `run_finished` | The daemon has ended, because nothing is left to do without a person |
 | `no_daemon` | No daemon is running |
@@ -809,20 +881,48 @@ The timeout applies to each step, and starts again with each new request and wit
 
 ## Terminals and agents
 
-`PEFLEET_BACKEND` chooses the terminal: `herdr` (default) or `rex`. A goal can have its own, with `add --backend rex` or `"backend": "rex"` in `queue.json`. Goals on different terminals can run side by side. The backend is written to the goal at launch, so changing the setting later does not affect workers that already exist.
+`PEFLEET_BACKEND` chooses the terminal: `herdr` (default), `rex` or `tmux`. A goal can have its own, with `add --backend rex` or `"backend": "rex"` in `queue.json`. Goals on different terminals can run side by side. The backend is written to the goal at launch, so changing the setting later does not affect workers that already exist.
 
-| | Herdr | Rex |
-|---|---|---|
-| The worker's place | A workspace labeled `pefleet:<id>`, listed under the one of its repository | A session labeled `pefleet:<id>`, with the worker as its only block |
-| `PEFLEET_AGENT_KIND` | Passed to `herdr agent start --kind` | The command to run |
-| Which agents can work | Those Herdr supports | Those that report their state to Rex |
-| Notifications | Herdr's own | The desktop: `osascript` on macOS, `notify-send` elsewhere |
+| | Herdr | Rex | tmux |
+|---|---|---|---|
+| The worker's place | A workspace labeled `pefleet:<id>`, listed under the one of its repository | A session labeled `pefleet:<id>`, with the worker as its only block | A session called `pf-<id>` on a tmux server of pefleet's own |
+| `PEFLEET_AGENT_KIND` | Passed to `herdr agent start --kind` | The command to run | The command to run. It has to be `claude` |
+| Which agents can work | Those Herdr supports | Those that report their state to Rex | Claude Code only. `add` refuses others |
+| Notifications | Herdr's own | The desktop: `osascript` on macOS, `notify-send` elsewhere | As with Rex |
 
-Neither opens a new place in front of what you are looking at.
+None of them opens a new place in front of what you are looking at.
 
 Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, and its goal is parked. Claude Code is the only agent checked.
 
 To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
+
+### Workers in tmux
+
+tmux does not know what an agent does, so pefleet asks Claude Code. It starts the worker with `--settings` and a file with hooks, which report each request, the end of each turn and the last message. Your own settings and hooks stay in force. Whether the worker sits at a dialog comes from `claude agents --json`. pefleet never guesses from the text on the screen. If one of the two sources is missing, for example because hooks are switched off, the worker counts as blocked and its goal is parked.
+
+pefleet checks both versions before it opens a session. Claude Code has to be 2.1.335 or later, because that is the first version with a hook for a turn that somebody interrupts. (`claude agents --json` exists since 2.1.145.) tmux has to be 3.2 or later. `PEFLEET_AGENT_ARGS` and `agent_args` cannot contain `--settings`.
+
+Each `PEFLEET_HOME` has a tmux server of its own, so goals with the same ID in two queues do not meet, and your own sessions are never touched. The server does not read your `tmux.conf`. `PEFLEET_TMUX_CONF` can name a file for it, which is read when the server starts.
+
+To look at a worker, take the command from the log. pefleet writes it there each time it starts a worker:
+
+```text
+INFO search: to look at the worker: tmux -L pefleet-3f9a1c07 -f /dev/null attach -t '=pf-search'
+```
+
+- Leave with `Ctrl-b d`. The worker goes on.
+- If you scroll back in the window (copy mode) when the next request comes, pefleet ends that mode. The request would not reach the agent otherwise.
+- The command names the configuration file because it starts the server if there is none. Without it, that server would read your `tmux.conf`.
+- From inside another tmux, put `env -u TMUX` before the command.
+- `tmux -L pefleet-3f9a1c07 ls` lists all workers of this queue. The name of the server and that of the session are also in the `workspace` of the goal in `queue.json`.
+- The window keeps 200 columns and 50 lines, whatever the size of yours.
+- If a worker has ended, its session stays with its last words until a new worker starts or the goal is cleaned up. While you look at a session, `clean` can close it.
+
+A few things are different from the other terminals:
+
+- A worker gets the environment of the pefleet that starts it, usually that of `pefleet run`, with what `pefleet.conf` exports. It does not get that of a new login shell. If an agent started that pefleet, variables that begin with `CLAUDE_` are left out, except `CLAUDE_CONFIG_DIR`, because most of them describe the session of that agent. If you set such a variable yourself, for example to choose a provider, start pefleet from your own shell, or put the variable into the settings of Claude Code. A variable that was there when the tmux server started, and is not set any more, stays until the server ends.
+- If `TMUX_TMPDIR` is set, it has to be the same for every call of pefleet, and for you.
+- Without `clean`, workers of finished goals stay on a server that you may never see. Goals without a worktree have nothing to clean up, so end their sessions yourself.
 
 ## Gate verdicts from other tools
 
@@ -872,7 +972,8 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](#taking-over-existing-work) |
 | `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |
 | `check` | Validate `queue.json`, and print the directory with the state |
-| `next` | Print the goals that could start or resume now, without starting them |
+| `doctor` | Say what is missing here for a goal to run, and how to repair it. See [`check` or `doctor`?](#check-or-doctor) |
+| `next` | Print the goals that could start or resume now, in this order and without starting them. It does not matter whether a slot is free |
 | `start` | Start [the daemon](#the-daemon) in the background. It runs rounds until every goal is done |
 | `run` | The same in the foreground |
 | `tick` | Run a single round |
@@ -888,6 +989,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
 | `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted |
 | `clean [id...]` | Remove the worktrees of finished goals |
+| `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
 | `help` | Show the usage |
 | `--version` | Print the version |
 
@@ -907,9 +1009,26 @@ Options of `add`:
 | `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` |
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
-| `--backend herdr\|rex` | Terminal for this goal |
+| `--backend herdr\|rex\|tmux` | Terminal for this goal |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
+
+#### `check` or `doctor`?
+
+| | `check` | `doctor` |
+|---|---|---|
+| The question | Is the queue valid, and do the files it names exist? | Can a goal run here and now? |
+| It looks at | `queue.json`, pipelines, prompts, checks and watchers | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
+| Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `start`, where you will start it |
+
+`doctor` changes nothing and starts no agent and no server. It ends with 1 if something would stop a goal, and with 0 otherwise.
+
+- What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. One that nothing here needs is never mentioned.
+- It looks at what the unfinished goals use. Without any, it looks at what the first one would get from the settings.
+- It cannot know whether the agent is logged in, trusts the directory and has enough permissions. It says where to look.
+- The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several.
+- It calls `gh auth status` if a goal or a pipeline of your own needs the GitHub CLI. That asks GitHub, and it fails if the account in use has trouble on any host.
+- If a setting is invalid, it prints only that, like every other command. Repair it first.
 
 ### queue.json
 
@@ -929,7 +1048,7 @@ You can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your
 | `done_when.artifacts` | Array of files that must exist, relative to the directory the worker starts in. Ignored if the goal has steps |
 | `copy` | Array of untracked paths to copy, relative to the top of the repository |
 | `setup` | Setup command. Replaces `PEFLEET_WORKTREE_SETUP`. An empty string turns setup off |
-| `backend` | `herdr` or `rex`. Defaults to `PEFLEET_BACKEND` and is fixed at launch |
+| `backend` | `herdr`, `rex` or `tmux`. Defaults to `PEFLEET_BACKEND` and is fixed at launch |
 | `steps` | Array of steps. Without it, the goal is a single step |
 | `status` | See [Goal status](#goal-status) |
 
@@ -972,7 +1091,13 @@ git config pefleet.home ../notes/pefleet
 - A `.pefleet` with a queue in a subdirectory or in another worktree is not used, because it could be a copy. If you are in that directory or below it, pefleet mentions it. If there is no other queue, pefleet stops and says how to go on with that one.
 - A bare repository has no main checkout, so set `pefleet.home` to an absolute path there, and call pefleet from one of its worktrees. The same goes for the other worktrees of a repository that was made with `--separate-git-dir`. A submodule is a repository of its own.
 - If `pefleet.conf` names files of the state, such as the queue, begin their paths with `$PEFLEET_HOME`. Another relative path starts somewhere else when that variable is set, as it is for checks and setup commands that call pefleet.
-- pefleet runs `pefleet.conf` in this directory as a script. If a repository that you cloned has one, read it first.
+- pefleet runs programs from this directory: `pefleet.conf` is a script, and checks are in `extensions/`. So it must not be part of the repository. If git tracks anything in it, or the directory itself as a link or a submodule, every command except `stop` refuses to work. The message says how to take it out of git, or how to keep your queue elsewhere. If you have read what is in the directory and want to use it, set `PEFLEET_HOME` to it. Then pefleet does not ask git.
+- The directory can also become part of the repository while the daemon runs, through a pull or the landing of a goal. So the daemon asks git again in every round and before it uses your files. If git tracks anything in the directory by then, the daemon starts nothing more with these files, sends one notification and ends. The goals wait where they are. Only a request that a watcher or `continue` was just sending is given up, and you are told. `pefleet check` says what you can do. After that, look into `.pefleet`, and start the daemon with `pefleet start`. A check that was running begins again.
+- While another git command changes the main checkout, the daemon waits for it, as do `tick`, `accept` and `continue` before they use your files, because git lists new files only at the end. This includes a `git commit -a` whose editor is open. If it takes longer than a minute, pefleet tells you.
+- `pefleet stop` also works if the directory is part of the repository. It refuses only if git tracks `daemon.pid` or `daemon.lock`, which say what process to stop, or the directory itself as a link or a submodule. The daemon ends by itself then, at the latest in its next round.
+- git does not know where every file comes from. If a pull breaks off, or you use `git reset` to leave somebody's branch, files can stay behind that git does not track, and pefleet would use them. Look into `.pefleet` then. And do not start pefleet while a pull is running, because the first look at a command's start does not wait for git.
+- Checks and setup commands get `PEFLEET_HOME`. If one of them changes the main checkout and calls pefleet after that, that call does not ask git.
+- Outside of a repository, pefleet cannot tell where `./.pefleet` comes from. If you have unpacked an archive that contains one, read it first.
 
 ### Settings
 
@@ -987,7 +1112,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_QUEUE` | `$PEFLEET_HOME/queue.json` | The queue |
 | `PEFLEET_LOG` | `$PEFLEET_HOME/pefleet.log` | The log |
 | `PEFLEET_VERDICT_DIR` | `$PEFLEET_HOME/verdicts` | Where other tools put gate verdicts |
-| `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time |
+| `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time. Steps with `past_limit` can begin beyond that. With `0`, no goal starts or resumes |
 | `PEFLEET_MAX_ERRANDS` | `2` | How many errands are open at the same time. With `0`, watchers still run, but no worker gets an errand |
 | `PEFLEET_TICK_SECS` | `20` | Seconds between rounds |
 | `PEFLEET_WATCH_SECS` | `300` | Seconds between two looks of the watchers at a goal. `0` means every round |
@@ -996,14 +1121,20 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_PARK_HOLDS` | `1` | Parked goals keep their resources |
 | `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check or watcher in seconds. `0` means no limit |
 | **Terminal and agent** | | |
-| `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr` or `rex` |
+| `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex` or `tmux` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](#terminals-and-agents) |
 | `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces |
+| `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
+| `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
-| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change after sending a prompt |
+| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux for a report of the agent, after sending a prompt |
 | `PEFLEET_READ_LINES` | `400` | Lines of output to search for the declaration |
 | `PEFLEET_REX_READY_SECS` | `60` | Rex: seconds to wait until a started agent accepts input |
 | `PEFLEET_REX_ENTER_DELAY` | `1` | Rex: seconds between writing a prompt and pressing Enter |
+| `PEFLEET_TMUX_SERVER` | empty | tmux: name of the server for new workers, as for `tmux -L`. Empty means a name made from `PEFLEET_HOME`. `default` is refused |
+| `PEFLEET_TMUX_CONF` | empty | tmux: configuration file of that server. Empty means none |
+| `PEFLEET_TMUX_READY_SECS` | `60` | tmux: seconds to wait until a started agent accepts input |
+| `PEFLEET_TMUX_ENTER_DELAY` | `0.3` | tmux: seconds between pasting a prompt and pressing Enter |
 | **Worktrees** | | |
 | `PEFLEET_WORKTREE` | `1` | Create a worktree for each goal |
 | `PEFLEET_WORKTREE_ROOT` | empty | Where worktrees go. Empty means `<repository>.worktrees` next to the repository |
@@ -1029,15 +1160,16 @@ For settings that are on or off, `1` means on and `0` means off.
 
 The real runs below were made with `pefleet.sh`, the bash script that pefleet was up to v0.3.0. The program in Rust passes the same stub tests, and it drives the work on this repository on Herdr, on macOS. The runs below have not been repeated with it one by one.
 
-- **Stub tests:** the test suite covers the features above on both backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
+- **Stub tests:** the test suite covers the features above on all three backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
 - **Real runs on Herdr with Claude Code:** steps, gates, approval, completion after park, starting at a reached step, and stall detection. Each was tried once, on macOS, before the prompts were translated into English. With the English prompts, one goal with two work steps and a gate has run to the end.
 - **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
-- **Real runs of the newer features, on both terminals:** a check that sent the worker back and passed after the fix, a step that pushed to a local remote, a pipeline with a prompt file and rules, and a wait for a background command. On Herdr only: a setup command, a branch name and a model set for one goal, a step that ended on another branch, and a check that only warns. On Rex only: a nudge for an agent that stopped without a declaration, a check that asked for a person, and a check that ran into its time limit. Each was tried once or twice, on macOS.
+- **Real runs in tmux with Claude Code, with the program in Rust on macOS, each tried once:** one goal with two work steps and a gate, from `add` to `done` under `pefleet run`. Also the trust confirmation and `continue` after it, a request with many special characters, a question to a person, `continue` while the question was still open (nothing was typed), a draft in the input line, a request while the pane was in copy mode, and `clean`.
+- **Real runs of the newer features, on Herdr and Rex:** a check that sent the worker back and passed after the fix, a step that pushed to a local remote, a pipeline with a prompt file and rules, and a wait for a background command. On Herdr only: a setup command, a branch name and a model set for one goal, a step that ended on another branch, and a check that only warns. On Rex only: a nudge for an agent that stopped without a declaration, a check that asked for a person, and a check that ran into its time limit. Each was tried once or twice, on macOS.
 - **One real run of `full-pr`, when it was still called `overnight`, on Herdr on macOS:** a small command-line program, from the requirements to two stacked pull requests, then a rejection back to `impl` and the same way again. The remote was local, and a script took the place of the GitHub CLI. The checks `github/pr` and `github/screenshots` have been tried on their own with pull requests on GitHub, without changing them.
 - **Real run of watchers and errands, on Herdr on macOS:** one goal, with a watcher that looked for conflicts with a local branch. The worker resolved a conflict and then did what a `watch_checks` entry asked for. An errand went on after the daemon was killed, another was cancelled by a rejection, and a done goal got one too. `approve`, `rm` and `clean` were refused during an errand.
 - **Real run of `github/conflicts` and `github/ci`, on Herdr on macOS:** one goal with two stacked pull requests. The remote was local, and a script took the place of the GitHub CLI. The worker asked for a decision about one conflict, carried the solution of the next one up the stack, and fixed a check that failed because of somebody else's commit. Each watcher has also been run on its own for public pull requests on GitHub, without changing them.
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
-- **Never tried for real:** a daemon that was started outside of Herdr, or whose terminal was closed, `adopt` without an agent, watchers and errands on Rex, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **Never tried for real:** a daemon that was started outside of Herdr, or whose terminal was closed, `orchestrate` in a terminal, `adopt` without an agent, watchers and errands on Rex and in tmux, a request to a worker in tmux that is still busy, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 
@@ -1057,10 +1189,16 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - There is no limit to the number of errands of a goal. While a conflict waits for your decision, each new commit on the base leads to another errand, and a worker that keeps pushing fixes that do not work gets one for each push. An approval does not end this, but `clean` does.
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
+- What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
+- In tmux, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
 - A command that never ends looks the same as a slow one.
+- `orchestrate` knows a session by its name alone. Two projects in directories of the same name need a setting.
+- If you call `orchestrate` twice within a few seconds, the second call may not see the first session yet. Then there are two sessions, or two processes in the one that was resumed, which can lose messages. Close one of them.
+- `orchestrate` resumes only a session that was started in the directory where it would start one now. With `PEFLEET_HOME`, or outside of a repository, that is the current directory.
+- With `PEFLEET_TRANSCRIPT=0`, `orchestrate` does not find a session that has ended, and starts a new one.
 
 The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
 
@@ -1068,11 +1206,14 @@ The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
 
 ```text
 crates/pefleet-kernel/       the rules: what happens to a queue of goals
-crates/pefleet/              the program around them
+crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which
 spec/                        the rules as data, for any implementation
 extensions/                  checks and watchers that come with pefleet
 pipelines/, prompts/         pipelines and their requests
 docs/PATTERN.md              the design and its reasons
+docs/ARCHITECTURE.md         the layers of the program, and where something new goes
+CONTRIBUTING.md              how to build and test, and what a change needs
+CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
 CHANGELOG.md                 what is new in each version
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
@@ -1080,39 +1221,16 @@ packaging/                   what a release needs, with the Homebrew formula
 tests/run.sh                 the test suite for the whole program
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
+tests/fake-tmux              stand-in for tmux
+tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
 tests/fake-notify            stand-in for the notification program
 ```
 
-## Running the tests
+## Changing pefleet
 
-```bash
-# The parts of the program
-cargo test
-
-# The whole program from outside, on the Herdr stand-in
-cargo build --release
-tests/run.sh
-
-# The same suite on the Rex stand-in
-TEST_BACKEND=rex tests/run.sh
-
-# Only tests with "park" or "adopt" in their name
-tests/run.sh park adopt
-
-# All tests, with a list of the ten slowest at the end
-tests/run.sh --slowest 10
-
-# One at a time instead of as many as there are cores, if a slow machine makes tests fail
-TEST_JOBS=1 tests/run.sh
-```
-
-`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`.
-
-The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
-
-GitHub Actions runs all of this on macOS and Linux, for every pull request and every push to `main`.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test it, and what a change needs. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how the program is layered.
 
 ## License
 

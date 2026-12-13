@@ -8,7 +8,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use common::{Start, git_env, read, repository, run_git, script, write};
-use pefleet::settings::{Loaded, Stop};
+use pefleet::settings::{Loaded, Stop, load};
 
 const STEPS: &str = r#"[{"name": "one", "prompt": "x"}]"#;
 const EMPTY: &str = r#"{"version": 1, "goals": []}"#;
@@ -304,6 +304,38 @@ fn a_given_home_wins_and_needs_no_git() {
     assert!(dir.join("called").exists());
 }
 
+/// The session that looks after the queue has the name of the project, wherever it is started.
+#[test]
+fn the_project_has_the_name_of_its_directory() {
+    let mut start = scene();
+    let top = start.dir.to_path_buf();
+    symlink("repo", top.join("link")).unwrap();
+    let mut name = |dir: &str, home: Option<&str>| {
+        let shell = top.join(dir);
+        let environment = &mut start.given.environment;
+        environment.insert("PWD".into(), shell.into());
+        environment.remove(OsStr::new("PEFLEET_HOME"));
+        if let Some(home) = home {
+            environment.insert("PEFLEET_HOME".into(), home.into());
+        }
+        at(&mut start, &dir.replace("link/", "repo/"))
+            .settings
+            .session_name()
+    };
+    for dir in ["repo", "linked/sub", "link/sub"] {
+        assert_eq!(name(dir, None), "pefleet: repo", "{dir}");
+    }
+    // Not from the current directory, which says nothing about the queue
+    assert_eq!(name("linked", Some("../repo/.pefleet")), "pefleet: repo");
+    assert_eq!(name("linked", Some("../notes/mine")), "pefleet: mine");
+    queue(&top.join("repo/.pefleet"));
+    symlink("repo/.pefleet", top.join("state")).unwrap();
+    assert_eq!(name("linked", Some("../state")), "pefleet: repo");
+    run_git(&top.join("repo"), &["config", "pefleet.home", "../notes/x"]);
+    queue(&top.join("notes/x"));
+    assert_eq!(name("linked", None), "pefleet: repo");
+}
+
 #[test]
 fn a_git_that_does_not_know_is_no_reason_to_guess() {
     let mut start = scene();
@@ -485,7 +517,8 @@ fn the_program_works_in_the_main_checkout() {
     };
     let created = run("linked/sub", &["init"]);
     assert_eq!(
-        created.out, "Created DIR/repo/mine.json\n",
+        created.out,
+        "Created DIR/repo/mine.json\nTo see whether anything is missing for the first goal: pefleet doctor\n",
         "{}",
         created.err
     );
@@ -494,4 +527,289 @@ fn the_program_works_in_the_main_checkout() {
     assert_eq!(added.code, Some(0), "{}", added.err);
     assert!(read(&repo.join("mine.json")).contains("\"id\": \"a\""));
     assert_eq!(run("repo/sub", &["check"]).out, "OK: DIR/repo/.pefleet\n");
+}
+
+// --- A queue that is part of the repository -----------------------------------------
+
+/// A `pefleet.conf` that leaves a file behind if it runs, and other things that pefleet would use
+fn bring(start: &Start, state: &Path) {
+    let ran = start.dir.join("ran");
+    let conf = format!("touch '{}'\n", ran.display());
+    write(&state.join("pefleet.conf"), &conf);
+    queue(state);
+}
+
+fn commit_all(repo: &Path) {
+    run_git(repo, &["add", "-A"]);
+    run_git(repo, &["commit", "-q", "-m", "all"]);
+}
+
+/// pefleet stops in `dir`, says that git tracks `file`, and has run nothing.
+fn refuses(start: &mut Start, dir: &str, file: &str) {
+    let why = refused(start, dir);
+    let because = format!("is part of the repository, because git tracks {file}. ");
+    assert!(why.contains(&because), "{why}");
+    assert!(!start.dir.join("ran").exists(), "{dir}: {file}");
+}
+
+#[test]
+fn a_queue_that_comes_with_the_repository_is_refused() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join(".pefleet"));
+    // To have it is fine, and staging is enough to make it a part of the repository.
+    at(&mut start, "repo");
+    fs::remove_file(start.dir.join("ran")).unwrap();
+    run_git(&repo, &["add", ".pefleet/queue.json"]);
+    // In a hook, git names an index, and a person can change what a path means to git.
+    let environment = &mut start.given.environment;
+    environment.insert("GIT_INDEX_FILE".into(), "/no/such/index".into());
+    environment.insert("GIT_LITERAL_PATHSPECS".into(), "1".into());
+    refuses(&mut start, "repo", ".pefleet/queue.json");
+    commit_all(&repo);
+    run_git(&start.dir, &["clone", "-q", "repo", "clone"]);
+    for dir in ["clone", "clone/sub", "repo", "linked/sub"] {
+        refuses(&mut start, dir, ".pefleet/pefleet.conf");
+    }
+    let why = refused(&mut start, "repo");
+    let anyway = format!("PEFLEET_HOME={}/.pefleet pefleet ...", repo.display());
+    assert!(why.ends_with(&anyway), "{why}");
+}
+
+/// Names that git tells apart, but the file system of a Mac does not. The second one has a single letter for `fl`.
+#[test]
+fn another_spelling_of_the_directory_is_the_same_one() {
+    for name in [".Pefleet", ".pe\u{fb02}eet"] {
+        let mut start = scene();
+        let repo = start.dir.join("repo");
+        bring(&start, &repo.join(name));
+        commit_all(&repo);
+        if repo.join(".pefleet").exists() {
+            refuses(&mut start, "repo", &format!("{name}/pefleet.conf"));
+        } else {
+            at(&mut start, "repo");
+            assert!(!start.dir.join("ran").exists());
+        }
+
+        // The directory was there before, so the disk has the usual name, and only git knows the other one.
+        let mut start = scene();
+        let repo = start.dir.join("repo");
+        write(&repo.join(".pefleet/pefleet.log"), "mine");
+        write(&repo.join(name).join("extensions/x"), "x");
+        run_git(&repo, &["config", "core.ignorecase", "false"]);
+        run_git(&repo, &["add", &format!("{name}/extensions/x")]);
+        start.given.dir = repo.clone();
+        let one = repo.join(".pefleet/extensions").exists();
+        assert_eq!(load(&start.given).is_err(), one, "{name}");
+    }
+}
+
+#[test]
+fn a_tracked_link_or_submodule_is_no_way_around() {
+    // The directory of the queue is a link, to tracked files or out of the repository.
+    for target in ["tools", "../outside"] {
+        let mut start = scene();
+        let repo = start.dir.join("repo");
+        bring(&start, &repo.join(target));
+        symlink(target, repo.join(".pefleet")).unwrap();
+        commit_all(&repo);
+        refuses(&mut start, "repo", ".pefleet");
+    }
+    // The own link of a person to tracked files
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join("tools/pefleet"));
+    commit_all(&repo);
+    symlink("tools/pefleet", repo.join(".pefleet")).unwrap();
+    refuses(&mut start, "repo", "tools/pefleet/pefleet.conf");
+
+    // Another repository, as the directory itself or above it
+    for (module, home) in [(".pefleet", ""), ("module", "module/state")] {
+        let mut start = scene();
+        let other = start.dir.join("other");
+        repository(&other);
+        bring(&start, &other);
+        bring(&start, &other.join("state"));
+        commit_all(&other);
+        let repo = start.dir.join("repo");
+        let local = ["-c", "protocol.file.allow=always"];
+        let add = ["submodule", "add", "-q", "../other", module];
+        run_git(&repo, &[&local[..], &add].concat());
+        set_home(&start, "repo", home);
+        refuses(&mut start, "repo", module);
+        let advice = refused(&mut start, "repo").contains("take it out");
+        assert_eq!(advice, home.is_empty(), "{module}");
+    }
+}
+
+#[test]
+fn a_place_that_was_set_is_refused_too_if_it_is_tracked() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join("sub/[a] b"));
+    symlink("sub", repo.join("link")).unwrap();
+    commit_all(&repo);
+    let absolute = repo.join("sub/[a] b").display().to_string();
+    for (home, file) in [
+        ("sub/[a] b", "sub/[a] b/pefleet.conf"),
+        (&absolute, "sub/[a] b/pefleet.conf"),
+        ("link/[a] b", "link"),
+    ] {
+        set_home(&start, "repo", home);
+        refuses(&mut start, "linked", file);
+        // Not the link of the repository that is above it
+        let advice = refused(&mut start, "linked").contains("take it out");
+        assert_eq!(advice, file != "link", "{home}");
+    }
+    // Beside tracked files, and outside of the repository, where git has nothing to say
+    for home in ["sub/mine", "../outside"] {
+        set_home(&start, "repo", home);
+        bring(&start, &repo.join(home));
+        at(&mut start, "repo");
+        fs::remove_file(start.dir.join("ran")).unwrap();
+    }
+
+    // In a worktree of a bare repository
+    run_git(&start.dir, &["clone", "-q", "--bare", "repo", "bare"]);
+    link(&start, "bare", "of-bare");
+    let home = start.dir.join("of-bare/sub/[a] b");
+    set_home(&start, "bare", &home.to_string_lossy());
+    link(&start, "bare", "second");
+    for dir in ["of-bare", "second"] {
+        refuses(&mut start, dir, "sub/[a] b/pefleet.conf");
+    }
+    // In a linked worktree of a repository that has a main checkout
+    set_home(&start, "repo", "../linked/tools");
+    bring(&start, &start.dir.join("linked/tools"));
+    commit_all(&start.dir.join("linked"));
+    refuses(&mut start, "repo", "tools/pefleet.conf");
+    // The notes of a person can be in a repository of their own.
+    let notes = start.dir.join("notes");
+    repository(&notes);
+    bring(&start, &notes.join("pefleet"));
+    commit_all(&notes);
+    set_home(&start, "repo", "../notes/pefleet");
+    at(&mut start, "repo");
+}
+
+/// After a clone whose checkout has failed or has not ended, there are files but no index.
+#[test]
+fn a_clone_without_an_index_is_refused() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join(".pefleet"));
+    commit_all(&repo);
+    fs::remove_file(repo.join(".git/index")).unwrap();
+    refuses(&mut start, "repo", ".pefleet/pefleet.conf");
+}
+
+#[test]
+fn a_submodule_that_git_has_left_behind_is_refused() {
+    let mut start = scene();
+    let other = start.dir.join("other");
+    repository(&other);
+    bring(&start, &other);
+    commit_all(&other);
+    let repo = start.dir.join("repo");
+    let local = ["-c", "protocol.file.allow=always"];
+    let add = ["submodule", "add", "-q", "../other", ".pefleet"];
+    run_git(&repo, &[&local[..], &add].concat());
+    run_git(&repo, &["rm", "-q", "--cached", ".pefleet"]);
+    refuses(&mut start, "repo", "README.txt");
+}
+
+/// What the message says has to work as it is, from everywhere.
+#[test]
+fn a_tracked_queue_can_be_taken_out_of_git() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join(".pefleet"));
+    run_git(&repo, &["add", "-A"]);
+    write(&repo.join(".pefleet/pefleet.conf"), "");
+    let why = refused(&mut start, "linked");
+    let command = why.split_once("take it out of git: ").unwrap().1;
+    let command = command.lines().next().unwrap();
+    let words: Vec<_> = command.split(' ').skip(3).collect();
+    assert!(command.starts_with(&format!("git -C {} rm ", repo.display())));
+    run_git(&repo, &words);
+    assert!(repo.join(".pefleet/pefleet.conf").exists());
+    at(&mut start, "linked");
+
+    // That would be the whole repository.
+    set_home(&start, "repo", ".");
+    assert!(!refused(&mut start, "repo").contains("take it out"));
+}
+
+#[test]
+fn another_queue_is_not_suggested_if_it_is_tracked() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join(".pefleet"));
+    commit_all(&repo);
+    set_home(&start, "repo", "../mine");
+    let note = at(&mut start, "repo").note.unwrap();
+    assert!(
+        note.ends_with("but that one is part of the repository."),
+        "{note}"
+    );
+}
+
+#[test]
+fn a_person_can_name_a_tracked_queue() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join(".pefleet"));
+    commit_all(&repo);
+    let environment = &mut start.given.environment;
+    environment.insert("PEFLEET_HOME".into(), ".pefleet".into());
+    assert_eq!(found(&mut start, "repo").1, repo.join(".pefleet"));
+    assert!(start.dir.join("ran").exists());
+}
+
+#[test]
+fn a_git_that_cannot_list_its_files_is_no_permission() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    bring(&start, &repo.join(".pefleet"));
+    write(&repo.join(".git/index"), "broken");
+    let why = refused(&mut start, "repo");
+    assert!(why.contains("git cannot tell whether"), "{why}");
+    assert!(why.contains("PEFLEET_HOME="), "{why}");
+    assert!(!start.dir.join("ran").exists());
+}
+
+/// A name in the repository must not change what the terminal shows of the message.
+#[test]
+fn the_name_of_a_tracked_file_is_shown_harmlessly() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    write(&repo.join(".pefleet/\u{1b}[8m\u{202e}"), "x");
+    commit_all(&repo);
+    refuses(&mut start, "repo", r".pefleet/\u{1b}[8m\u{202e}");
+}
+
+/// The whole program, with every kind of command
+#[test]
+fn no_command_uses_a_queue_that_comes_with_the_repository() {
+    let stage = common::Stage::new();
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    let ran = format!("touch '{}'\n", stage.dir.join("ran").display());
+    write(&repo.join(".pefleet/pefleet.conf"), &ran);
+    commit_all(&repo);
+    for command in ["init", "list", "check", "run", "tick", "stop"] {
+        let mut program = stage.command(common::executable(), "herdr");
+        program.env_remove("PEFLEET_HOME").arg(command);
+        program.current_dir(&repo);
+        let outcome = common::outcome(&stage, program, "");
+        assert!(!stage.dir.join("ran").exists(), "{command}");
+        // It ends a daemon and uses nothing else in there.
+        if command == "stop" {
+            assert_eq!(outcome.out, "No daemon is running\n", "{}", outcome.err);
+            continue;
+        }
+        assert_eq!(outcome.code, Some(1), "{command}");
+        let why = "pefleet: DIR/repo/.pefleet is part of the repository";
+        assert!(outcome.err.starts_with(why), "{}", outcome.err);
+    }
 }

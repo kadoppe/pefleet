@@ -12,19 +12,23 @@ ID  STATUS     STEP     QUIET  WAITING-ON        NOTE
 a   done       -        -      -                 -
 b   launching  -        -      -                 -
 c   pending    -        -      after:b,res:ＤＢ  -
-d   pending    -        -      (ready)           -
+d   pending    -        -      slot              -
 e   waiting    2/2 two  -      (ready)           -
 f   pending    -        -      res:y             -
-g   waiting    -        -      (ready)           has feedback to address
+g   waiting    -        -      slot              has feedback to address
 h   park       -        -      -                 why\nnot
 i   park       -        -      -                 meets its completion conditions (check, then accept or done). Parked because: why
 j   park       -        -      -                 -
 k   pending    -        -      res:r             -
+l   pending    -        -      slot              -
+m   pending    -        -      res:r,turn:l      -
+n   pending    -        -      turn:l            -
 ! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 e
 g
 d
+l
 $ pefleet gates
 $ pefleet check
 OK: DIR/home

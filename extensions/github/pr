@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# pefleet-needs: jq gh
 # Check that every branch of a goal has a pull request and that it is up to date. The branches are
 # those in segments.json in the state directory, or the branch of the goal if there is no such file.
 # Writes the pull requests to prs.json in the same directory.
