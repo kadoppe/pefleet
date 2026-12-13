@@ -15,6 +15,7 @@ What users notice, newest version first. The version is that of the program. Bef
 ### Added
 
 - `pefleet orchestrate` starts the session of Claude Code in which you talk about the queue, or resumes it. The session and its tab have a name that you can find, such as `pefleet: my-project`, and there is one for each queue.
+- A plugin for Claude Code with two skills, for the agent that you talk to: `add-goals` turns a wish into goals, and `operate` looks after a queue. Install it with `claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git`.
 
 ## 0.5.0 - 2026-12-13
 
