@@ -77,6 +77,29 @@
     ]
   },
   {
+    "name": "the command that the dialog is about has no result yet, and that is no reason to wait longer",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9819}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "screen": "nothing", "record": {"path": "/t.jsonl", "last": 9810, "tools": "Bash"}},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "the agent is waiting for an approval or an answer", "parked_at": 10000},
+        "unset": ["dialog_since"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: the agent is waiting for an approval or an answer"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the agent is waiting for an approval or an answer"}}
+    ]
+  },
+  {
     "name": "a record since then: this may be another dialog, right after the one that was seen",
     "now": 10000,
     "queue": {
@@ -465,5 +488,27 @@
     "event": {"type": "reset", "goal": "a"},
     "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["dialog_since", "prompted_step"]}},
     "do": [{"log": "MARK a: set to pending by a person"}]
+  },
+  {
+    "name": "a new request does not inherit the wait",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9000,
+          "prompted_step": 0,
+          "dialog_since": 9000,
+          "park_reason": "why",
+          "parked_at": 9500
+        }
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "alive": true, "token": "t2"},
+    "change": {"a": {"set": {"status": "launching", "token": "t2", "nudges": 0}, "unset": ["park_reason", "dialog_since"]}},
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}]
   }
 ]

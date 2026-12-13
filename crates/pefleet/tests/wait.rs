@@ -49,12 +49,16 @@ fn a_goal_at_a_dialog_waits_for_a_person() {
     let stage = Stage::new();
     put(
         &stage,
-        &json!([{"id": "a", "prompt": "x", "status": "running", "started_at": 4, "dialog_since": 5}]),
+        &json!([
+            {"id": "a", "prompt": "x", "status": "running", "started_at": 4, "dialog_since": 5},
+            {"id": "b", "prompt": "x", "status": "done", "started_at": 4, "dialog_since": 5,
+                "errand": {"key": "k", "watcher": "ci", "text": "fix", "at": 3, "sent_at": 4}}
+        ]),
     );
     let first = wait(&stage, &["--json"]);
     let why = "the agent is waiting for an approval or an answer";
-    let event = json!({"event": "dialog", "goal": "a", "at": 5, "text": why});
-    assert_eq!(first.out, format!("{event}\n"));
+    let event = |id: &str| json!({"event": "dialog", "goal": id, "at": 5, "text": why});
+    assert_eq!(first.out, format!("{}\n{}\n", event("a"), event("b")));
     let second = wait(&stage, &[]);
     assert!(second.out.contains("a (dialog for "), "{}", second.out);
 }

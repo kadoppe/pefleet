@@ -862,7 +862,8 @@ When a worker asks for an approval or an answer in the middle of its work, you g
 
 If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal is parked. An errand fails then, and its goal stays where it is. `PEFLEET_DIALOG_SECS=0` parks at once.
 
-- **Some dialogs go away by themselves.** In auto mode and with `--dangerously-skip-permissions`, Claude Code 2.1.281 and later waits two minutes for an approval of a dangerous `rm`. Then it refuses the command, and the worker looks for another way. Other permission dialogs and questions stay until somebody answers.
+- **Two dialogs in a row can look like one.** pefleet looks only once in a round. If the next dialog opens before that, you get no second notification. The 3 minutes then count from the last entry in the transcript, also that of a subagent, so the goal can be parked later.
+- **Some dialogs go away by themselves.** In auto mode and with `--dangerously-skip-permissions`, Claude Code 2.1.281 and later waits two minutes for an approval of a dangerous `rm`. Then it refuses the command, and the worker looks for another way. It does the same when auto mode has blocked several actions in a row. Most other dialogs stay until somebody answers.
 - Until then, the goal keeps its slot and its resources, and its time limit goes on.
 - A dialog that opens at the start of a worker, such as the one about trust, parks the goal at once. So does one that is in front when pefleet wants to send a request. In both cases, use `continue` after you have answered it.
 

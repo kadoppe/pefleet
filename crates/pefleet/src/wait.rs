@@ -330,7 +330,8 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
                 let reason = one_line(goal.text("park_reason").unwrap_or_default());
                 ("park", "parked_at", reason.trim_end().into())
             }
-            Status::Running { .. } if goal.at_dialog().is_some() => {
+            // A goal that is done can still have an errand.
+            Status::Running { .. } | Status::Done { .. } if goal.at_dialog().is_some() => {
                 ("dialog", "dialog_since", AT_DIALOG.into())
             }
             _ => return None,

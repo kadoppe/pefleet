@@ -78,6 +78,10 @@ fn an_errand_fails_only_if_its_worker_stays_at_a_dialog() {
         assert!(goal["park_reason"].is_null());
         assert!(s.run("list").contains("its errand failed"));
         assert_eq!(s.prompts("a"), 2);
+
+        s.finish("a");
+        s.run("approve a");
+        assert_eq!(s.status("a"), "done");
     });
 }
 
