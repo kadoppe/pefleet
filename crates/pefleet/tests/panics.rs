@@ -11,7 +11,7 @@ use pefleet::rounds;
 fn the_log_says_where_a_panic_was() {
     let stage = Stage::new();
     let log = stage.home().join("pefleet.log");
-    rounds::note_panics(log.clone());
+    rounds::note_panics(stage.home(), log.clone());
     let line = line!() + 1;
     assert!(catch_unwind(|| panic!("two\nlines")).is_err());
     let found = plain(&stage, &read(&log));

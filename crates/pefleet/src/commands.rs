@@ -86,7 +86,8 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "tick" => tick(engine),
         "run" => {
             need_sound_queue(engine)?;
-            rounds::note_panics(engine.settings.log.clone());
+            let settings = &engine.settings;
+            rounds::note_panics(settings.home.clone(), settings.log.clone());
             engine.run()
         }
         "continue" => resume(engine, rest),

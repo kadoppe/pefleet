@@ -285,20 +285,12 @@ impl Engine {
     pub fn run(&mut self) -> Result<(), Failure> {
         let post = daemon::take(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
+        post.announce()?;
         let pid = process::id();
         let limit = self.settings.kernel.max_parallel;
         self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
-        let seconds = self.settings.values().get("PEFLEET_TICK_SECS");
-        let seconds = seconds.map(|text| text.to_string_lossy());
-        self.log(&format!(
-            "RUN started (up to {limit} goals, every {}s)",
-            seconds.unwrap_or_default()
-        ));
-        // Not before these writes: once `pefleet start` has returned, somebody may move the home, and they would create
-        // it again.
-        let announced = post.announce().map_err(Failure::from);
-        let ended = announced.and_then(|()| self.rounds(&post));
-        // Writing would create a home again that is gone.
+        let ended = self.rounds(&post);
+        // Another home in its place has a history of its own.
         if !post.is_lost() {
             self.remember(&[history::stop(now(), pid)]);
         }
@@ -306,17 +298,21 @@ impl Engine {
     }
 
     fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
-        // Nobody knows whether the last process has sent the prompt. Finding out can take long, so `pefleet start` does
-        // not wait for it. Without its home, the daemon ends below, and an entry in the log would create that again.
-        if !post.is_lost() {
-            self.each(is_launching, "recovering the launch", |id| {
-                self.recover(id, is_launching)
-            });
-        }
+        // Nobody knows whether the last process has sent the prompt.
+        self.each(is_launching, "recovering the launch", |id| {
+            self.recover(id, is_launching)
+        });
+        let seconds = self.settings.values().get("PEFLEET_TICK_SECS");
+        let seconds = seconds.map(|text| text.to_string_lossy());
+        self.log(&format!(
+            "RUN started (up to {} goals, every {}s)",
+            self.settings.kernel.max_parallel,
+            seconds.unwrap_or_default()
+        ));
         let mut waiting = false;
         let mut told = BTreeSet::new();
         loop {
-            // Not an entry in the log, which would create the home again.
+            // Not an entry in the log, which is gone too, or belongs to another home.
             if post.is_lost() {
                 let home = self.settings.home.display();
                 return Err(Failure::Told(format!(
@@ -470,7 +466,7 @@ fn next(outlook: &Outlook, wait_human: bool, watches_done: impl FnOnce() -> bool
 
 /// Let the log have each panic of this process, with the place in the program. Nobody may be looking at the standard
 /// error, and the entry that follows from a panic in a round has only its text.
-pub fn note_panics(log: PathBuf) {
+pub fn note_panics(home: PathBuf, log: PathBuf) {
     panic::set_hook(Box::new(move |info| {
         let place = info.location();
         let place = place.map_or_else(|| "an unknown place".into(), ToString::to_string);
@@ -481,7 +477,7 @@ pub fn note_panics(log: PathBuf) {
         if trace.status() == BacktraceStatus::Captured {
             text += &format!("\n{trace}");
         }
-        write_entry(&log, &text);
+        write_entry(&home, &log, &text);
     }));
 }
 
