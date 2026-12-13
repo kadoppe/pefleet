@@ -167,6 +167,11 @@ goal crashes, the round continues with the others. One warning for shell scripts
 the left side of `( work ) || cleanup`. The minimal implementation does not use errexit and checks
 failures explicitly.
 
+A goal that was parked because its next step could not begin has not crashed. The functions that start
+a step therefore end with an exit status of their own once they have parked the goal and the reason is
+in the queue. The round takes any other failure status for a crash. That includes a goal that could not
+be parked because the queue could not be written.
+
 ## How completion is decided
 
 Agents sometimes write "done" when the work is not finished. The tests fail, a file was forgotten,
