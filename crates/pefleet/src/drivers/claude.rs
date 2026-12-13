@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
@@ -23,6 +23,10 @@ use super::{Background, Conversation, Harness, LaunchSpec, Running};
 pub struct ClaudeCode {
     /// How to call it for a person. Workers are started with `kind`.
     pub program: Program,
+    /// The time limit for the list of sessions. A person waits for it.
+    pub list_limit: Duration,
+    /// A directory for short-lived files
+    pub scratch: PathBuf,
     /// The kind for Herdr, and the command for Rex.
     pub kind: String,
     /// Arguments for every agent, separated by blanks.
@@ -138,11 +142,15 @@ impl Harness for ClaudeCode {
     }
 
     fn running(&self) -> Result<Vec<Running>, String> {
-        conversation::running(&self.program)
+        conversation::running(&self.program, self.list_limit, &self.scratch)
     }
 
-    /// One without a message may have left a title and nothing to go on with, so it does not count.
+    /// One without a message may have left a title and nothing to go on with, so it does not count. And if a
+    /// running session does not say which one it is, it could be any of them.
     fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String> {
+        if running.iter().any(|session| session.id.is_empty()) {
+            return None;
+        }
         let files = sessions_of(self.projects.as_ref()?, dir).into_iter();
         let files = files.filter(|file| title(file).as_deref() == Some(name));
         let ids = files.filter_map(|file| {

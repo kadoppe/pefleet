@@ -384,3 +384,15 @@ fn rex_shows_notifications_with_the_desktop() {
     rex.notify("title", "body");
     assert!(read(&log).ends_with("|end run|title|body|"));
 }
+
+/// Not the one of this process, which may have another tab, or none.
+#[test]
+fn rex_names_the_tab_of_the_block_that_it_is_given() {
+    let stage = Stage::new();
+    let variable = |name: &str| (name == "REX_BLOCK").then(|| "block:given".into());
+    assert_eq!(stage.rex().name_tab(&variable, "x"), Some(Ok(())));
+    let calls = ["window rename x", "renamed the window of block:given"];
+    assert_eq!(stage.calls("rex-calls.log"), calls);
+    assert_eq!(stage.rex().name_tab(&|_| None, "x"), None);
+    assert_eq!(stage.calls("rex-calls.log"), calls);
+}

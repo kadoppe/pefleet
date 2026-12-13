@@ -160,6 +160,12 @@ fn the_latest_one_that_has_ended_goes_on() {
     scene.run(&["hi"]);
     assert_eq!(scene.more(), ["--resume", ID, "hi"]);
 
+    // One of them may be the running one that does not say which it is.
+    scene.runs(&json!([{"name": "new name", "cwd": "/r", "pid": 1}]));
+    scene.run(&[]);
+    assert_eq!(scene.more(), [""; 0]);
+    scene.runs(&json!([]));
+
     for word in ["-c", "--continue", "-rx", "--resume=x", "--session-id"] {
         scene.run(&[word, "x"]);
         assert_eq!(scene.more(), [word, "x"]);
@@ -172,8 +178,7 @@ fn without_a_list_nothing_is_resumed() {
     scene.session(ID, Session::new(200, "t"), &[NAME]);
     write(&scene.0.stub.join("claude-old"), "");
     let found = scene.run(&[]);
-    let why =
-        "pefleet: Claude Code does not say which sessions are running, so this is a new one\n";
+    let why = "pefleet: Claude Code does not say which sessions are running, so it does not resume an earlier one\n";
     assert_eq!(found.err, why);
     assert_eq!(scene.more(), [""; 0]);
 }

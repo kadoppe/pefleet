@@ -125,8 +125,8 @@ pefleet orchestrate
 
 - **It has a name that you can find:** `pefleet: ` and the directory of the project, such as `pefleet: my-project`. It is in the list of sessions, and in Herdr and Rex the tab gets it too. `PEFLEET_ORCHESTRATE_NAME` sets another one. The tab keeps the name after the session has ended.
 - **There is one for each queue.** If a session with this name is running, pefleet says where and starts nothing. If one has ended, it goes on. For an empty conversation, type `/clear` in the session. It keeps the name.
-- **Anything else you type goes to Claude Code,** for example `pefleet orchestrate --model opus "How is it going?"`. The settings for the workers, such as `PEFLEET_AGENT_ARGS`, do not count here.
-- **It starts in the main checkout,** and knows where the queue is and that `pefleet help` lists the commands. What it may do without asking is up to your settings for Claude Code.
+- **Anything else you type goes to Claude Code,** for example `pefleet orchestrate --model opus "How is it going?"`. The settings for the workers, such as `PEFLEET_AGENT_ARGS`, do not count here. For another name, use the setting and not `--name`, because pefleet looks for the one of the setting. An `--append-system-prompt` of your own takes the place of what pefleet tells the agent.
+- **It starts in the main checkout,** or in the current directory if you have set `PEFLEET_HOME` or are outside of a repository. It knows where the queue is and that `pefleet help` lists the commands. What it may do without asking is up to your settings for Claude Code.
 
 If a conversation cannot be resumed, begin another one: `pefleet orchestrate --session-id "$(uuidgen)"`. pefleet does not resume anything when you choose a conversation yourself, with this option or with `--resume` or `--continue`.
 
@@ -137,7 +137,7 @@ A session that is running already can get the name by hand. Type `/rename peflee
 ! rex window rename "pefleet: my-project"
 ```
 
-From then on, `pefleet orchestrate` finds it. Tell the agent about `pefleet help` yourself.
+From then on, `pefleet orchestrate` finds it while it is running, and also afterwards if it was started in the main checkout. Tell the agent about `pefleet help` yourself.
 
 ## How it works
 
@@ -887,7 +887,9 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
 - A command that never ends looks the same as a slow one.
-- `orchestrate` knows a session by its name alone. Two projects in directories of the same name need a setting, and two calls at the same moment can start two sessions.
+- `orchestrate` knows a session by its name alone. Two projects in directories of the same name need a setting.
+- If you call `orchestrate` twice within a few seconds, the second call may not see the first session yet. Then there are two sessions, or two processes in the one that was resumed, which can lose messages. Close one of them.
+- `orchestrate` resumes only a session that was started in the directory where it would start one now. With `PEFLEET_HOME`, or outside of a repository, that is the current directory.
 - With `PEFLEET_TRANSCRIPT=0`, `orchestrate` does not find a session that has ended, and starts a new one.
 
 The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.

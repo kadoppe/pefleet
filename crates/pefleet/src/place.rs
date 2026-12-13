@@ -208,7 +208,11 @@ impl Place {
         if self.main {
             return project_in(&self.cwd);
         }
-        let home = logical(&self.home);
+        let mut home = logical(&self.home);
+        if !home.ends_with(STATE) {
+            // It may be a link to such a directory.
+            home = fs::canonicalize(&home).unwrap_or(home);
+        }
         match home.parent() {
             Some(above) if home.ends_with(STATE) => project_in(above),
             _ => project_in(&home),

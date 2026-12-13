@@ -25,7 +25,9 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         }
         // An old one may be running too. Two processes in one session would damage it.
         Err(why) => {
-            complain(&format!("pefleet: {why}, so this is a new one"));
+            complain(&format!(
+                "pefleet: {why}, so it does not resume an earlier one"
+            ));
             None
         }
     };

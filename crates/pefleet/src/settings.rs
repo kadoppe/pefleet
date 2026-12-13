@@ -555,6 +555,8 @@ impl Settings {
         let text = |name| Values(&self.values).text(name);
         ClaudeCode {
             program: self.program("PEFLEET_CLAUDE"),
+            list_limit: Duration::from_secs(10),
+            scratch: self.home.clone(),
             kind: text("PEFLEET_AGENT_KIND"),
             args: text("PEFLEET_AGENT_ARGS"),
             projects: self.transcripts.clone(),

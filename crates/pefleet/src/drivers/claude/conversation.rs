@@ -1,15 +1,33 @@
 //! Sessions in which a person talks to Claude Code: which ones run, and how to start one.
 
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+use std::process;
+use std::time::Duration;
+
 use serde_json::Value;
 
-use crate::drivers::program::Program;
+use crate::drivers::program::{End, Program, Run};
 use crate::drivers::{Conversation, Running, json, raw};
 
 /// It lists every session with a live process, of all directories.
-pub fn running(program: &Program) -> Result<Vec<Running>, String> {
-    let (succeeded, answer) = program.output(&["agents", "--json"]);
-    match json(&answer, "") {
-        Value::Array(sessions) if succeeded => Ok(sessions.iter().map(session).collect()),
+pub fn running(program: &Program, limit: Duration, scratch: &Path) -> Result<Vec<Running>, String> {
+    let out = scratch.join(format!("claude.{}.out", process::id()));
+    // What another process with the same number has left behind
+    let _ = fs::remove_file(&out);
+    let end = Run {
+        limit,
+        err: Path::new("/dev/null"),
+        ..Run::new(program, &["agents", "--json"].map(OsString::from), &out)
+    }
+    .run();
+    let answer = fs::read(&out).unwrap_or_default();
+    let _ = fs::remove_file(&out);
+    match json(&String::from_utf8_lossy(&answer), "") {
+        Value::Array(sessions) if end == End::Exited(0) => {
+            Ok(sessions.iter().map(session).collect())
+        }
         _ => Err("Claude Code does not say which sessions are running".into()),
     }
 }

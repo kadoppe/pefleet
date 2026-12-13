@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use common::{DAY, Session, Temp, write};
+use common::{DAY, Session, Temp, script, write};
 use pefleet::drivers::claude::ClaudeCode;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{Background, Harness, LaunchSpec};
@@ -14,6 +15,8 @@ use serde_json::json;
 fn claude(projects: &Path) -> ClaudeCode {
     ClaudeCode {
         program: Program::new("no-claude"),
+        list_limit: Duration::from_secs(10),
+        scratch: projects.into(),
         kind: "claude".into(),
         args: "--verbose".into(),
         projects: Some(projects.into()),
@@ -205,4 +208,16 @@ fn background_work_until_it_ends() {
 
     let session = session.answers(10, "t7", json!({"resumedAgentId": "g1"}));
     assert_eq!(background(&session), (names(&[]), names(&["g1"])));
+}
+
+#[test]
+fn running_sessions_are_not_waited_for() {
+    let t = Temp::new();
+    let mut claude = claude(&t);
+    claude.program = script(&t.join("hangs"), "#!/usr/bin/env bash\necho '[]'; sleep 60");
+    claude.list_limit = Duration::from_millis(300);
+    let started = std::time::Instant::now();
+    let why = "Claude Code does not say which sessions are running";
+    assert_eq!(claude.running(), Err(why.into()));
+    assert!(started.elapsed() < Duration::from_secs(30));
 }

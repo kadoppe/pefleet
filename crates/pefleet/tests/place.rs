@@ -328,7 +328,11 @@ fn the_project_has_the_name_of_its_directory() {
     // Not from the current directory, which says nothing about the queue
     assert_eq!(name("linked", Some("../repo/.pefleet")), "pefleet: repo");
     assert_eq!(name("linked", Some("../notes/mine")), "pefleet: mine");
+    queue(&top.join("repo/.pefleet"));
+    symlink("repo/.pefleet", top.join("state")).unwrap();
+    assert_eq!(name("linked", Some("../state")), "pefleet: repo");
     run_git(&top.join("repo"), &["config", "pefleet.home", "../notes/x"]);
+    queue(&top.join("notes/x"));
     assert_eq!(name("linked", None), "pefleet: repo");
 }
 
