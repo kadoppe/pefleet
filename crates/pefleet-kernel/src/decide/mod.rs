@@ -181,7 +181,7 @@ pub fn decide(
         } => work.accept(goal, seen.as_ref(), facts, checks)?,
         Event::AskPerson { goal } => work.ask_person(goal)?,
         Event::Finish { goal } => work.mark(goal, "done")?,
-        Event::Reset { goal } => work.mark(goal, "pending")?,
+        Event::Reset { goal } => work.reset(goal)?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
         Event::Add { goal, place } => work.add(goal, place.as_ref())?,
         Event::Change {

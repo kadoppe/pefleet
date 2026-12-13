@@ -17,9 +17,10 @@ use common::{
 use serde_json::{Value, json};
 
 const DIR: &str = ".pefleet-project";
-const WORK: [&[&str]; 7] = [
+const WORK: [&[&str]; 8] = [
     &["start"],
     &["add", "b", "B"],
+    &["change", "a", "--pipeline", "quick-pr"],
     &["adopt", "b", "B", "--branch", "x", "--at", "one"],
     &["run"],
     &["tick"],
@@ -221,8 +222,14 @@ fn nothing_of_a_clone_runs_before_it_is_allowed() {
     }
     assert_eq!(s.goal("a")["status"], "pending");
     // What only looks goes on, and its output stays clean.
-    for words in [["next"], ["list"], ["check"]] {
-        let found = s.fine(&words);
+    let looks: &[&[&str]] = &[
+        &["next"],
+        &["list"],
+        &["check"],
+        &["change", "a", "--first"],
+    ];
+    for words in looks {
+        let found = s.fine(words);
         has(&found.err, "that you have not allowed");
         has_not(&found.out, "allowed");
     }

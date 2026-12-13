@@ -57,13 +57,16 @@ impl Goal {
     pub fn not_started(&self) -> bool {
         match self.status() {
             Status::Pending => true,
-            Status::Park { .. } => {
-                // An agent of an earlier goal with the same ID is used where it is. Only the token shows that.
-                let traces = ["workdir", "worktree", "token", "adopted"];
-                self.step_idx() == 0 && traces.iter().all(|key| self.get(key).is_null())
-            }
+            Status::Park { .. } => self.step_idx() == 0 && !self.has_traces(),
             _ => false,
         }
+    }
+
+    /// Has a launch got as far as a place to work in, or a worker?
+    fn has_traces(&self) -> bool {
+        // An agent of an earlier goal with the same ID is used where it is. Only the token shows that.
+        let traces = ["workdir", "worktree", "token", "adopted"];
+        traces.iter().any(|key| !self.get(key).is_null())
     }
 
     /// How many of its steps the goal has begun. These stay as they are if it gets another pipeline. A step that only
@@ -71,7 +74,9 @@ impl Goal {
     /// it must not get lost.
     pub fn begun(&self) -> usize {
         if self.not_started() {
-            return 0;
+            // After `continue` without its worker, a parked goal is pending again, with what was done. `reset` ends that.
+            let lost_its_worker = self.has_traces() && !self.get("parked_at").is_null();
+            return usize::from(lost_its_worker);
         }
         let current = self.step_idx();
         match self.status() {

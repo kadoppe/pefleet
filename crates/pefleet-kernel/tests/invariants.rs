@@ -116,7 +116,7 @@ fn invariants_hold_in_random_sequences() {
 #[test]
 fn invariants_hold_while_goals_land() {
     let mut witness = Witness::default();
-    for seed in 0..72 {
+    for seed in 0..90 {
         let mut player = Player::landing(seed);
         witness.begin(&player);
         for i in 0..100 {
@@ -144,6 +144,7 @@ fn invariants_hold_while_goals_land() {
         "another gate",
         "another work step",
         "other resources for the same step",
+        "a goal without its worker keeps its first step",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
@@ -651,6 +652,13 @@ impl Witness {
         assert!(*was.get("status") != "done");
         assert!(was.get("step") == goal.get("step") && was.step_idx() < goal.step_count());
         if was.not_started() {
+            if self.asked.contains(was.id()) {
+                assert!(
+                    !old.is_empty() && old[0] == new[0],
+                    "the work for the first step is lost"
+                );
+                self.saw("a goal without its worker keeps its first step");
+            }
             return self.saw("other steps for a goal that has not started");
         }
         let at = was.step_idx();
@@ -688,7 +696,8 @@ impl Witness {
         for goal in decision.queue.goals() {
             let was = before.goal(goal.id());
             let came = was.is_none_or(|was| {
-                was.get("step") != goal.get("step") || *goal.get("status") == "pending"
+                was.step_idx() != goal.step_idx()
+                    || matches!(event, Event::Reset { goal: id } if id == goal.id())
             });
             if came {
                 self.asked.remove(goal.id());

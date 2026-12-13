@@ -446,7 +446,7 @@ The daemon can go on meanwhile. All options of one call are done together, or no
 | `--after a,b@STEP` | The goal waits for these too. For a goal that is in `after` already, the new entry takes the place of the old one: `--after a@review` waits only until `a` is at `review` | It starts |
 | `--not-after a,b` | It no longer waits for these | Always. Once the goal has started, this only tidies `queue.json` |
 | `--prompt TEXT` | Another prompt. The answer has the old one, because the log does not | It starts |
-| `--pipeline NAME` | The steps that it has not begun, from this [pipeline](#shipped-pipelines-and-checks) | It is done, or has begun its last step |
+| `--pipeline NAME` | The steps that it has not begun, from this [pipeline](#shipped-pipelines-and-checks) | It is done, or has begun a step with `past_limit` |
 | `--first` | Ahead of all others that are not done | It is done |
 | `--ahead-of ID` | Directly ahead of this one, unless it is ahead already | It is done |
 
@@ -469,7 +469,7 @@ search: impl, await-review, land (gone: suite)
 It waits for a person at 2/3 await-review
 ```
 
-- **What the goal has begun stays as it is.** After that comes what the pipeline has after the last of these steps. A goal that has not started gets the whole pipeline.
+- **What the goal has begun stays as it is.** After that comes what the pipeline has after the last of these steps. A goal that has not started gets the whole pipeline, and so does one after `reset`. After `continue` without its worker, a goal is `pending` too, but keeps its first step.
 - **A step that the goal only waits for has not begun.** If it is gone, the goal arrives at what comes in its place, as here. But it stays if a worker can have done something for it: it was given the step, you have sent the goal back there, or the goal was parked or taken over there.
 - **The checks of a step go with it.** Without `suite`, nobody runs all tests.
 - **Later steps must not need what a step that is gone would have written.** The request of `land` can name a file of `suite`, for example. pefleet cannot see that, so look at the requests of the pipeline.
@@ -989,7 +989,7 @@ pefleet allow
 
 This shows all files the first time, and what is new later, with a summary at the end. A line that is too long for the terminal goes on in the next one after a `~`. Then it asks. If you agree, pefleet keeps a copy in `$PEFLEET_HOME/project`.
 
-- **Nothing allowed yet:** `add`, `adopt`, `start`, `run`, `tick`, `continue` and `accept` stop and say so. `doctor` names it among the things that stop a goal, and the other commands only mention it.
+- **Nothing allowed yet:** `add`, `adopt`, `start`, `run`, `tick`, `continue`, `accept` and `change --pipeline` stop and say so. `doctor` names it among the things that stop a goal, and the other commands only mention it.
 - **A new version on the base branch:** pefleet goes on with the one that you have allowed, and mentions the new one. A running daemon sends one notification for it.
 - **A running daemon keeps the version with which it was started.** After `allow`, use `stop` and then `start`. The workers stay.
 - **If git cannot tell,** for example because the base branch is missing, pefleet goes on with what you have allowed and says so.

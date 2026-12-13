@@ -2932,7 +2932,8 @@
     "change": {"a": {"set": {"steps": [{"name": "design", "prompt": "do design"}, {"name": "impl", "prompt": "do impl"}]}}},
     "do": [
       {"log": "CHANGE a: steps design, impl (gone: suite, review, land)"},
-      {"reply": "a: design, impl (gone: suite, review, land)"}
+      {"reply": "a: design, impl (gone: suite, review, land)"},
+      {"reply": "Nothing comes after impl now, so a is done after that"}
     ]
   },
   {
@@ -3383,5 +3384,233 @@
       {"reply": "a is now ahead of b, c"},
       {"reply": "Waiting for: after:c"}
     ]
+  },
+  {
+    "name": "pending again because its worker is gone: what that did for the first step stays",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"]}
+          ],
+          "token": "t1",
+          "workdir": "/w",
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "design", "prompt": "do design"},
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "review", "type": "gate"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ]
+        }
+      }
+    },
+    "do": [
+      {"log": "CHANGE a: steps design, impl, review, land (gone: suite; changed: land)"},
+      {"reply": "a: design, impl, review, land (gone: suite; changed: land)"}
+    ]
+  },
+  {
+    "name": "also if the pipeline does not have that step",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"]}
+          ],
+          "token": "t1",
+          "workdir": "/w",
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "review", "type": "gate"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "refuse": {"kind": "no", "text": "a has begun design, and small has none of these, so there is no place to go on from"}
+  },
+  {
+    "name": "after reset, it was not parked any more and gets the whole pipeline",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"]}
+          ],
+          "token": "t1",
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "review", "type": "gate"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "steps": [
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ]
+        }
+      }
+    },
+    "do": [
+      {"log": "CHANGE a: steps impl, review, land (gone: design, suite; changed: land)"},
+      {"reply": "a: impl, review, land (gone: design, suite; changed: land)"}
+    ]
+  },
+  {
+    "name": "it was parked before it got a directory, and nobody has worked",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"]}
+          ],
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "review", "type": "gate"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "steps": [
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ]
+        }
+      }
+    },
+    "do": [
+      {"log": "CHANGE a: steps impl, review, land (gone: design, suite; changed: land)"},
+      {"reply": "a: impl, review, land (gone: design, suite; changed: land)"}
+    ]
+  },
+  {
+    "name": "reset forgets when the goal was parked, so it owes nothing to what was done",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"]}
+          ],
+          "park_reason": "x",
+          "prompted_step": 0,
+          "token": "t1",
+          "workdir": "/w",
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {"type": "reset", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {"status": "pending", "marked_by_human_at": 10000},
+        "unset": ["park_reason", "parked_at", "prompted_step"]
+      }
+    },
+    "do": [{"log": "MARK a: set to pending by a person"}]
+  },
+  {
+    "name": "pending again because its worker is gone, and it never had steps",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "pending", "token": "t1", "workdir": "/w", "parked_at": 9000}]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "review", "type": "gate"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "refuse": {"kind": "no", "text": "a was added without a pipeline and has started, so it cannot get one"}
   }
 ]

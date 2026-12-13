@@ -49,9 +49,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     {
         settings.use_shipped(kept);
     }
-    if let Some(command) = words.first() {
-        allow::before(&settings, command)?;
-    }
+    allow::before(&settings, words)?;
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().ok_or(Failure::Usage)?;

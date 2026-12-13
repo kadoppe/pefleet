@@ -225,7 +225,7 @@ impl Work<'_> {
         let before = self.queue.clone();
         let goal = self.goal(id).clone();
         let old = items(goal.get("steps"));
-        if old.is_empty() && !goal.not_started() {
+        if old.is_empty() && (!goal.not_started() || goal.begun() > 0) {
             return no(format!(
                 "{id} was added without a pipeline and has started, so it cannot get one"
             ));
@@ -295,6 +295,13 @@ impl Work<'_> {
         };
         self.log(format!("CHANGE {id}: steps {all}"));
         self.reply(format!("{id}: {all}"));
+        if new.len() == begun && old.len() > begun {
+            // A wrong pipeline is easy to name, and the goal may have lost its gate.
+            let last = new_names.last().cloned().unwrap_or_default();
+            self.reply(format!(
+                "Nothing comes after {last} now, so {id} is done after that"
+            ));
+        }
         let missed = only_in(&names(&pipeline[..past]), &new_names);
         if !missed.is_empty() {
             let missed = missed.join(", ");

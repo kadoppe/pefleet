@@ -787,7 +787,7 @@ impl Player {
         let goal = self.queue.goal(goal).unwrap();
         let steps = goal.get("steps").clone();
         // Few goals wait, and the step that one waits for is the interesting one.
-        let waits_for = (*goal.get("status") == "waiting").then(|| goal.step_idx());
+        let waits_for = waits(goal).then(|| goal.step_idx());
         let mut steps = match steps.as_array() {
             Some(steps) if !steps.is_empty() => steps.clone(),
             _ => vec![json!({"name": "only", "prompt": "p"})],
@@ -830,13 +830,11 @@ impl Player {
         Some(format!("{}@{step}", goal.id()))
     }
 
-    /// A person changes the pipeline of a goal that waits for its next step.
+    /// A person changes the pipeline of a goal that waits for its next step, or for a new worker.
     pub fn turn_about_waiting_steps(&mut self) -> Option<Turn> {
-        let mut goals = self.queue.goals().iter();
-        let goal = goals
-            .find(|g| *g.get("status") == "waiting")?
-            .id()
-            .to_string();
+        let goals = self.queue.goals().iter();
+        let mut goals = goals.filter(|g| waits(g));
+        let goal = goals.next()?.id().to_string();
         let steps = Some(self.pipeline(&goal));
         Some(self.play(Event::Change {
             goal,
@@ -1017,4 +1015,10 @@ fn goal_of(effect: &Effect) -> Option<&str> {
         | Effect::Reply(_)
         | Effect::RemoveState { .. } => None,
     }
+}
+
+/// Does a goal wait for its turn at a step, or for a worker in the place of the one that it has lost?
+fn waits(goal: &Goal) -> bool {
+    let lost = *goal.get("status") == "pending" && !goal.get("token").is_null();
+    lost || *goal.get("status") == "waiting"
 }
