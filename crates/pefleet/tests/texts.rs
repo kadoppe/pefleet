@@ -1011,7 +1011,7 @@ fn what_an_extension_says_is_read_like_this() {
         (
             "echo 'rm -rf x'; seq 5 >&2; exit 1",
             Answer::Broken,
-            "it is broken (exit code 1) [extensions/team/mine, output in extension-logs/a.team.mine.err]: 3 4 5",
+            "it is broken (exit code 1) [extensions/team/mine, output in extension-logs/a.team.mine.err and .out]: 3 4 5",
         ),
         (
             "echo 'one test fails'; echo ' ' >&2; exit 1",
@@ -1024,9 +1024,9 @@ fn what_an_extension_says_is_read_like_this() {
             "it is broken (exit code 1) [extensions/team/mine]: it has written nothing",
         ),
         (
-            "# pefleet-needs: no-such-tool bash pefleet>=999.1 pefleet>=soon pefleet>=0.1\ntouch ran",
+            "# pefleet-needs: no-such-tool bash pefleet>=999.1 pefleet>=0.1\ntouch ran",
             Answer::Broken,
-            "it needs no-such-tool, which is not in the PATH of pefleet; pefleet 999.1 or later, and this is VERSION; pefleet>=soon, but that is no version",
+            "it needs no-such-tool, which is not in the PATH of pefleet; pefleet 999.1 or later, and this is VERSION (a daemon keeps its version until it is restarted)",
         ),
         (
             "sleep 30 & echo begun; wait",
@@ -1094,12 +1094,28 @@ fn whose_extension_is_broken() {
     let path = project.join("extensions/mine");
     fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
     let (_, message) = answer(&settings, &queue.goals()[0], "mine");
-    let repair = "git update-index --chmod=+x .pefleet-project/extensions/mine, commit that to the base branch, then: ";
+    let repair = "git update-index --chmod=+x .pefleet-project/extensions/mine, commit that to the base branch, and use allow";
     let start = format!(
         "it is broken (exit code 126) [extensions/mine of the project]: not executable. Repair: {repair}"
     );
-    assert!(message.starts_with(&start), "{message}");
-    assert!(message.ends_with("pefleet allow"), "{message}");
+    assert_eq!(message, start);
+}
+
+#[test]
+fn a_line_about_needs_that_cannot_be_read() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    for word in ["bash,", "pefleet>=soon", "pefleet=0.6", "bin/tool"] {
+        let text = format!("# pefleet-needs: {word}");
+        let why = format!(
+            "it needs \"{word}\", which is no name of a program and no version. Write it like this: # pefleet-needs: jq gh pefleet>=0.6"
+        );
+        assert_eq!(extend(&stage, &goal, &text, &[]), (Answer::Broken, why));
+    }
+    assert_eq!(
+        extend(&stage, &goal, "# pefleet-needs: /bin/sh", &[]).0,
+        Answer::Fine
+    );
 }
 
 /// The extensions take the GitHub CLI from this setting, so what is in the PATH does not matter.
@@ -1111,9 +1127,11 @@ fn the_github_cli_of_the_setting_is_enough() {
         let text = "# pefleet-needs: gh\necho ran";
         extend(&stage, &goal, text, &[("PEFLEET_GH", path)])
     };
-    let fake = root().join("tests/fake-gh").display().to_string();
-    assert_eq!(gh(&fake), (Answer::Fine, "ran".into()));
-    assert!(stage.calls("gh.log").is_empty(), "nobody asks GitHub");
+    let asked = stage.dir.join("asked");
+    let own = stage.dir.join("my-gh");
+    script(&own, &format!("#!/bin/bash\ntouch '{}'", asked.display()));
+    assert_eq!(gh(&own.display().to_string()), (Answer::Fine, "ran".into()));
+    assert!(!asked.exists(), "nobody asks GitHub before a run");
     let why = "it needs /no/such/gh, but there is no such program";
     assert_eq!(gh("/no/such/gh"), (Answer::Broken, why.into()));
 }

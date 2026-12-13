@@ -69,7 +69,7 @@ This is what keeps it free of input and output:
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, so it has to know the terminals and agents by name |
 | `project.rs` | What a project brings in `.pefleet-project`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
-| `queue_check.rs` | Whether the queue is valid and the files it names exist |
+| `queue_check.rs` | Whether the queue is valid, and whether the files it names exist and its extensions are executable |
 | `stop.rs` | Being told to end |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 

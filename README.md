@@ -477,7 +477,7 @@ Each name is an executable file in `$PEFLEET_HOME/extensions/`, or one that come
 | `10` | The worker has something to fix | Sends the output to the worker, once. If the check fails again, parks the goal, or goes on with a warning if `on_fail` is `warn` |
 | `20` | A person has to decide | Parks the goal with the output as the reason |
 | `30` | Cannot tell yet | Asks this check again in the next round, but not the ones before it. Parks the goal after 10 rounds |
-| Other | The check itself is broken | Parks the goal. The worker gets nothing. The reason has the exit code, the file, and the last lines of the standard error, or of the standard output if there is no other |
+| Other | The check itself is broken | Parks the goal. The worker gets nothing. If it ran, the reason has the exit code, the file, and the last lines of the standard error, or of the standard output if there is no other |
 
 ```bash
 #!/usr/bin/env bash
@@ -500,7 +500,7 @@ While a check runs:
 - `rm`, `clean`, `continue` and `accept` refuse the goal. Try again when the check has ended.
 - `stop` ends the check, and the next daemon starts it again. If pefleet is killed, the check goes on by itself. The rounds of the next daemon leave the goal alone until the check has ended, and then run the check again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that another process has started. This can also be a program that the check has left in the background. The reason names the process group and a file in `$PEFLEET_HOME/check-runs/`, and `lsof` shows who uses that file. End that program, or delete the file if it does no harm. Then pefleet takes the check as ended. A check that `accept` has started is not run again by itself. The goal stays parked, so use `accept` once more.
 
-If your check needs programs that not everybody has, name them in a line of their own among the first lines: `# pefleet-needs: jq gh`. If one is not in the `PATH` of pefleet, the check is not started and counts as broken. Otherwise it could go on without the program and say that all is fine. `pefleet doctor` says so before a goal starts, and for `gh` also if it is not logged in. Where `PEFLEET_GH` is set, `gh` means the program named there.
+If your check needs programs that not everybody has, name them in a line of their own among the first lines: `# pefleet-needs: jq gh`. If one is not in the `PATH` of pefleet, the check is not started and counts as broken. Otherwise it could go on without the program and say that all is fine. `pefleet doctor` says so before a goal starts, and for `gh` also if it is not logged in. Where `PEFLEET_GH` is set, `gh` means the program named there. Write only names, with blanks between them, or whole paths.
 
 If your check uses something that older versions of pefleet do not have, add the version: `# pefleet-needs: jq pefleet>=0.7`. What counts is the version that runs the check. A daemon keeps its version until you restart it. The line works for [watchers](#watching-goals-that-wait) as well. Without it, the check is simply run.
 

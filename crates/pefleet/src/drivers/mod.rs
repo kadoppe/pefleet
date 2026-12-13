@@ -177,17 +177,42 @@ impl Tool for Program {
     }
 }
 
-/// This version of pefleet, for an extension that needs at least the one in the text, such as `0.6`
-pub struct SinceVersion(pub String);
+/// What an extension says it needs, read from one word
+pub enum Need<'a> {
+    /// A program, by its name or with its whole path
+    Program(&'a str),
+    /// At least this version of pefleet: `pefleet>=0.6`
+    Since(SinceVersion),
+    /// Neither of them, such as `jq,` or `bin/tool`. That path would be another one in each worktree.
+    Unclear(UnclearNeed),
+}
+
+impl<'a> Need<'a> {
+    pub fn read(word: &'a str) -> Self {
+        let version = word.strip_prefix("pefleet>=");
+        if let Some(wanted) = version.filter(|version| numbers(version).is_some()) {
+            return Need::Since(SinceVersion(wanted.into()));
+        }
+        let is_name = match word.contains('/') {
+            true => word.starts_with('/'),
+            false => !word.contains([',', ';', '<', '>', '=']),
+        };
+        match is_name {
+            true => Need::Program(word),
+            false => Need::Unclear(UnclearNeed(word.into())),
+        }
+    }
+}
+
+pub struct SinceVersion(String);
 
 impl SinceVersion {
     const OURS: &str = env!("CARGO_PKG_VERSION");
 
-    /// `None` if the text is no version.
-    fn holds(&self) -> Option<bool> {
+    fn holds(&self) -> bool {
         // What follows a `-` is about a version that is not finished.
         let ours = Self::OURS.split(['-', '+']).next().unwrap_or_default();
-        Some(numbers(ours)? >= numbers(&self.0)?)
+        numbers(ours) >= numbers(&self.0)
     }
 }
 
@@ -204,26 +229,40 @@ fn numbers(version: &str) -> Option<Vec<u64>> {
 impl Tool for SinceVersion {
     fn missing(&self) -> Option<String> {
         let (wanted, ours) = (&self.0, Self::OURS);
-        match self.holds() {
-            Some(true) => None,
-            Some(false) => Some(format!("pefleet {wanted} or later, and this is {ours}")),
-            None => Some(format!("pefleet>={wanted}, but that is no version")),
-        }
+        // Whoever has just updated pefleet would not believe the number.
+        (!self.holds()).then(|| {
+            format!("pefleet {wanted} or later, and this is {ours} (a daemon keeps its version until it is restarted)")
+        })
     }
 
     fn look(&self, _probe: &Probe) -> Look {
         let (wanted, ours) = (&self.0, Self::OURS);
         match self.holds() {
-            Some(true) => Look::Fine(format!("pefleet {ours}")),
-            Some(false) => Look::obstacle(
+            true => Look::Fine(format!("pefleet {ours}")),
+            false => Look::obstacle(
                 format!("pefleet {wanted} or later is needed, and this is {ours}"),
                 "update pefleet, and restart the daemon",
             ),
-            None => Look::obstacle(
-                format!("pefleet>={wanted} names no version"),
-                "correct the line `# pefleet-needs:`, as in pefleet>=0.6",
-            ),
         }
+    }
+}
+
+pub struct UnclearNeed(String);
+
+impl Tool for UnclearNeed {
+    fn missing(&self) -> Option<String> {
+        let word = &self.0;
+        Some(format!(
+            "\"{word}\", which is no name of a program and no version. Write it like this: # pefleet-needs: jq gh pefleet>=0.6"
+        ))
+    }
+
+    fn look(&self, _probe: &Probe) -> Look {
+        let word = &self.0;
+        Look::obstacle(
+            format!("\"{word}\" is no name of a program and no version"),
+            "write the line like this: # pefleet-needs: jq gh pefleet>=0.6",
+        )
     }
 }
 

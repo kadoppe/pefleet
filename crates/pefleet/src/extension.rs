@@ -222,24 +222,29 @@ impl Work {
     /// For its author: the exit code, the file, and the end of what it wrote. The kernel cuts this, so the paths are
     /// short and come first.
     fn why_broken(&self, end: End) -> String {
-        let mut outputs = [&self.err, &self.out]
-            .into_iter()
-            .map(|path| (path, last_words(&read(path))));
-        let (log, why) = match outputs.find(|(_, words)| !words.is_empty()) {
+        let [errors, output] = [&self.err, &self.out].map(|path| last_words(&read(path)));
+        // A trial writes to files that do not last, and they are not below this directory.
+        let log = |path: &Path, more| match path.strip_prefix(&self.home) {
+            Ok(path) => format!(", output in {}{more}", path.display()),
+            Err(_) => String::new(),
+        };
+        let (log, why) = match (errors.is_empty(), output.is_empty()) {
             _ if end == End::NoDirectory => {
                 let dir = self.dir.display();
-                (None, format!("there is no directory {dir} to run it in"))
+                let why = format!("there is no directory {dir} to run it in");
+                (String::new(), why)
             }
-            // A trial writes to files that do not last, and they are not below this directory.
-            Some((path, words)) => (path.strip_prefix(&self.home).ok(), words),
-            None => (None, "it has written nothing".into()),
+            (true, true) => (String::new(), "it has written nothing".into()),
+            (true, false) => (log(&self.out, ""), output),
+            (false, true) => (log(&self.err, ""), errors),
+            // The errors can be a mere warning, and the output what matters.
+            (false, false) => (log(&self.err, " and .out"), errors),
         };
-        let log = log.map(|path| format!(", output in {}", path.display()));
         format!(
             "it is broken (exit code {}) [{}{}]: {why}",
             end.code(),
             self.name,
-            log.unwrap_or_default()
+            log
         )
     }
 }

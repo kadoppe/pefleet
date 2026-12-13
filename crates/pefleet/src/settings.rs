@@ -27,7 +27,7 @@ use crate::drivers::reports::Reports;
 use crate::drivers::rex::Rex;
 use crate::drivers::tmux::{self, Tmux};
 use crate::drivers::worktree::{PlainDirectory, Worktrees};
-use crate::drivers::{SinceVersion, Terminal, Tool, Workspace};
+use crate::drivers::{Need, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
@@ -888,10 +888,12 @@ impl Settings {
 
     /// What a word in the line `# pefleet-needs:` of an extension stands for: a program or, as `pefleet>=0.6`, a version
     /// of pefleet. The extensions take the program for GitHub from a setting.
-    pub fn tool(&self, name: &str) -> Box<dyn Tool> {
-        if let Some(version) = name.strip_prefix("pefleet>=") {
-            return Box::new(SinceVersion(version.into()));
-        }
+    pub fn tool(&self, word: &str) -> Box<dyn Tool> {
+        let name = match Need::read(word) {
+            Need::Program(name) => name,
+            Need::Since(version) => return Box::new(version),
+            Need::Unclear(need) => return Box::new(need),
+        };
         if name != "gh" {
             return Box::new(Program::new(name));
         }

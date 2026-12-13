@@ -364,10 +364,9 @@ pub fn make_executable(settings: &Settings, path: &Path) -> String {
     match origin(settings, path) {
         // The copy has to stay as it was allowed.
         Some((Origin::Project, name)) => format!(
-            "git update-index --chmod=+x {}/extensions/{}, commit that to the base branch, then: {}",
+            "git update-index --chmod=+x {}/extensions/{}, commit that to the base branch, and use allow",
             project::DIR,
-            name.display(),
-            settings.command("allow")
+            name.display()
         ),
         _ => format!("chmod +x {}", quoted(path)),
     }
