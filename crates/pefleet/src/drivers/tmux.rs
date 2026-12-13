@@ -10,16 +10,17 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use super::processes::Processes;
 use super::program::{End, Program, text};
-use super::reports::{self, Launch, Listed, Reports};
-use super::terminals::{self, Kind, Needs};
+pub use super::reports::foreign_variables;
+use super::reports::{self, Launch, Reports};
+use super::terminals::{Kind, Needs};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer,
-    StartError, Status, Terminal, Worker, beginning, desktop, last_lines, last_words, not_found,
-    too_late, too_late_to_tell,
+    LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer, StartError,
+    Status, Terminal, Worker, beginning, desktop, last_lines, last_words, not_found, too_late,
+    too_late_to_tell,
 };
 
 /// The first version that takes `*` in `update-environment`. An older one would not say so, and the worker would
@@ -185,23 +186,6 @@ pub fn is_server(name: &str) -> bool {
     !name.is_empty() && name != "default" && name.chars().all(fine)
 }
 
-/// The variables that the worker must not get, out of those that there are: they tell programs about the terminal
-/// or the session in which pefleet itself runs, or belong to pefleet.
-pub fn foreign_variables(
-    names: impl Iterator<Item = OsString>,
-) -> Vec<(OsString, Option<OsString>)> {
-    let names: Vec<OsString> = names.collect();
-    let in_session = names.iter().any(|name| name == "CLAUDECODE");
-    let is_foreign = |name: &OsString| {
-        let name = name.to_string_lossy();
-        terminals::is_mark(&name)
-            || name.starts_with("PEFLEET_")
-            || reports::is_of_session(&name, in_session)
-    };
-    let foreign = names.into_iter().filter(is_foreign);
-    foreign.map(|name| (name, None)).collect()
-}
-
 impl Tmux {
     fn args<'a>(&'a self, server: &'a str, args: &[&'a str]) -> Vec<OsString> {
         let mut all: Vec<OsString> = ["-u", "-L", server, "-f"].map(OsString::from).into();
@@ -265,21 +249,15 @@ impl Tmux {
         Ok(pane.filter(|pane| !pane.dead))
     }
 
-    /// The pane of a worker that is alive, and what the agent in it does. If that is unclear, look again a little
-    /// later: one call that failed must not park a goal.
+    /// The pane of a worker that is alive, and what the agent in it does
     fn look_at(&self, worker: &Worker) -> Result<Option<(Pane, reports::Look)>, NoAnswer> {
-        let mut attempt = 1;
-        loop {
-            let Some(pane) = self.alive(worker)? else {
-                return Ok(None);
-            };
-            let look = self.reports.look(&pane.launch, &pane.pid);
-            if look.is_clear() || attempt == 3 {
-                return Ok(Some((pane, look)));
-            }
-            attempt += 1;
-            sleep(self.reports.pause);
-        }
+        self.reports.look_again(|| {
+            let pane = self.alive(worker)?;
+            Ok(pane.map(|pane| {
+                let look = self.reports.look(&pane.launch, &pane.pid);
+                (pane, look)
+            }))
+        })
     }
 
     /// `answer` is what `-V` says.
@@ -341,32 +319,6 @@ impl Tmux {
                 }
                 Err((end, out))
             }
-        }
-    }
-
-    /// Wait for the report of a text that comes after the first `seen` events.
-    fn wait_for(&self, launch: &Launch, seen: usize, text: &str) -> SendAnswer {
-        let until = Instant::now() + self.verify;
-        loop {
-            let events = launch.events();
-            let new = events.iter().enumerate().skip(seen);
-            let mut requests = new.filter(|(_, event)| event.is_request());
-            let arrived = requests.find_map(|(at, event)| {
-                Some((at, reports::contains(event.prompt.as_deref()?, text)?))
-            });
-            if let Some((at, alone)) = arrived {
-                // Whoever stops the agent right now gets the text back into the input line, as a draft.
-                sleep(self.settle);
-                let events = launch.events();
-                return match events.iter().skip(at).any(reports::Event::is_interrupt) {
-                    true => SendAnswer::NoSign,
-                    false => SendAnswer::Arrived { alone },
-                };
-            }
-            if Instant::now() >= until {
-                return SendAnswer::NoSign;
-            }
-            sleep(Duration::from_millis(100).min(self.verify));
         }
     }
 }
@@ -464,31 +416,17 @@ impl Terminal for Tmux {
 
     /// The agent is already running. Wait until both the hooks and the list say that it accepts input.
     fn start(&self, worker: &Worker, _launch: &LaunchSpec) -> Result<(), StartError> {
-        let mut trouble = "nobody has looked".to_string();
-        for _ in 0..self.ready_secs {
-            let pane = self.alive(worker).map_err(|NoAnswer| {
-                StartError::Final(format!("cannot start the agent: {SILENT}"))
-            })?;
-            let Some(pane) = pane else {
-                let words = last_lines(&self.read(worker).unwrap_or_default());
-                return Err(StartError::Final(format!(
-                    "cannot start the agent: {words}"
-                )));
-            };
-            let look = self.reports.look(&pane.launch, &pane.pid);
-            if look.status() == Status::Idle {
-                return Ok(());
-            }
-            if look.listed == Listed::Waiting {
-                return Err(StartError::Final(AT_A_DIALOG.into()));
-            }
-            trouble = look.trouble();
-            sleep(self.second);
-        }
-        Err(StartError::Final(format!(
-            "the agent did not accept input within {}s: {trouble}",
-            self.ready_secs
-        )))
+        self.reports
+            .wait_until_ready(self.ready_secs, self.second, || {
+                let pane = self
+                    .alive(worker)
+                    .map_err(|NoAnswer| format!("cannot start the agent: {SILENT}"))?;
+                let Some(pane) = pane else {
+                    let words = last_lines(&self.read(worker).unwrap_or_default());
+                    return Err(format!("cannot start the agent: {words}"));
+                };
+                Ok(self.reports.look(&pane.launch, &pane.pid))
+            })
     }
 
     /// The number of events serves as the marker.
@@ -548,11 +486,11 @@ impl Terminal for Tmux {
         {
             return SendAnswer::NoSign;
         }
-        self.wait_for(&pane.launch, look.events.len(), &text)
+        pane.launch
+            .wait_for(look.events.len(), &text, self.verify, self.settle)
     }
 
-    /// The screen, and then what the agent got and said last in each turn. The screen alone can break a long line,
-    /// or lose one in a long answer. But it is all there is of what came before a tool call.
+    /// The screen alone can break a long line, or lose one in a long answer.
     fn read(&self, worker: &Worker) -> Option<String> {
         let Some(address) = Address::of(worker.place) else {
             return Some(String::new());
@@ -567,11 +505,7 @@ impl Terminal for Tmux {
         if !said.end.is_answer() {
             return None;
         }
-        let events = pane.launch.events().into_iter();
-        let said_before = events.filter_map(|event| event.prompt.or(event.message));
-        let screen = text(&said.out);
-        let all: Vec<String> = std::iter::once(screen).chain(said_before).collect();
-        Some(all.join("\n"))
+        Some(pane.launch.with_messages(text(&said.out)))
     }
 
     /// The agent is the command of the pane, so it leads the group in the foreground.

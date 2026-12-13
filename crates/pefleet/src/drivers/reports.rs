@@ -19,12 +19,14 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::sleep;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
 use super::program::{End, Program, Run};
-use super::{LaunchSpec, Status, beginning};
+use super::{
+    AT_A_DIALOG, LaunchSpec, NoAnswer, SendAnswer, StartError, Status, beginning, terminals,
+};
 use crate::flock::flock;
 
 /// The first version with the hook `Interrupt`. Nothing would tell that this one is missing.
@@ -80,7 +82,68 @@ pub fn is_of_session(name: &str, in_session: bool) -> bool {
         && (name == "CLAUDECODE" || name.starts_with("CLAUDE_") && name != "CLAUDE_CONFIG_DIR")
 }
 
+/// The variables that the worker must not get, out of those that there are: they tell programs about the terminal
+/// or the session in which pefleet itself runs, or belong to pefleet.
+pub fn foreign_variables(
+    names: impl Iterator<Item = OsString>,
+) -> Vec<(OsString, Option<OsString>)> {
+    let names: Vec<OsString> = names.collect();
+    let in_session = names.iter().any(|name| name == "CLAUDECODE");
+    let is_foreign = |name: &OsString| {
+        let name = name.to_string_lossy();
+        terminals::is_mark(&name)
+            || name.starts_with("PEFLEET_")
+            || is_of_session(&name, in_session)
+    };
+    let foreign = names.into_iter().filter(is_foreign);
+    foreign.map(|name| (name, None)).collect()
+}
+
 impl Reports {
+    /// What an agent does, from `look`, which first has to find it. If that is unclear, look again a little later: one
+    /// call that failed must not park a goal.
+    pub(super) fn look_again<T>(
+        &self,
+        look: impl Fn() -> Result<Option<(T, Look)>, NoAnswer>,
+    ) -> Result<Option<(T, Look)>, NoAnswer> {
+        let mut attempt = 1;
+        loop {
+            let Some((found, look)) = look()? else {
+                return Ok(None);
+            };
+            if look.is_clear() || attempt == 3 {
+                return Ok(Some((found, look)));
+            }
+            attempt += 1;
+            sleep(self.pause);
+        }
+    }
+
+    /// Wait until both the hooks and the list say that an agent that is already running accepts input. `look` fails
+    /// with the reason if there is nothing to wait for any more.
+    pub(super) fn wait_until_ready(
+        &self,
+        rounds: u32,
+        second: Duration,
+        mut look: impl FnMut() -> Result<Look, String>,
+    ) -> Result<(), StartError> {
+        let mut trouble = "nobody has looked".to_string();
+        for _ in 0..rounds {
+            let look = look().map_err(StartError::Final)?;
+            if look.status() == Status::Idle {
+                return Ok(());
+            }
+            if look.listed == Listed::Waiting {
+                return Err(StartError::Final(AT_A_DIALOG.into()));
+            }
+            trouble = look.trouble();
+            sleep(second);
+        }
+        Err(StartError::Final(format!(
+            "the agent did not accept input within {rounds}s: {trouble}"
+        )))
+    }
+
     /// Refuse an agent that is too old. `dir` is for its answer.
     fn check_version(&self, agent: &Path, dir: &Path) -> Result<(), String> {
         let shown = agent.display();
@@ -289,6 +352,47 @@ impl Launch {
 
     pub fn remove(&self) {
         let _ = fs::remove_dir_all(&self.dir);
+    }
+
+    /// Wait for the report of a text that comes after the first `seen` events. `settle` is how long somebody has then
+    /// to stop the agent.
+    pub(super) fn wait_for(
+        &self,
+        seen: usize,
+        text: &str,
+        limit: Duration,
+        settle: Duration,
+    ) -> SendAnswer {
+        let until = Instant::now() + limit;
+        loop {
+            let events = self.events();
+            let new = events.iter().enumerate().skip(seen);
+            let mut requests = new.filter(|(_, event)| event.is_request());
+            let arrived = requests
+                .find_map(|(at, event)| Some((at, contains(event.prompt.as_deref()?, text)?)));
+            if let Some((at, alone)) = arrived {
+                // Whoever stops the agent right now gets the text back into the input line, as a draft.
+                sleep(settle);
+                let events = self.events();
+                return match events.iter().skip(at).any(Event::is_interrupt) {
+                    true => SendAnswer::NoSign,
+                    false => SendAnswer::Arrived { alone },
+                };
+            }
+            if Instant::now() >= until {
+                return SendAnswer::NoSign;
+            }
+            sleep(Duration::from_millis(100).min(limit));
+        }
+    }
+
+    /// The screen, and then what the agent got and said last in each turn. Only the screen has what came before a tool
+    /// call.
+    pub(super) fn with_messages(&self, screen: String) -> String {
+        let events = self.events().into_iter();
+        let said_before = events.filter_map(|event| event.prompt.or(event.message));
+        let all: Vec<String> = std::iter::once(screen).chain(said_before).collect();
+        all.join("\n")
     }
 }
 
