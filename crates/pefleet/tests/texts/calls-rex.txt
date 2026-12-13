@@ -1,0 +1,23 @@
+$ pefleet init
+Created DIR/home/queue.json
+$ pefleet add a Do it
+Added a
+$ pefleet tick
+! TIME INFO a: created the worktree DIR/repo.worktrees/a (branch pefleet/a, from HEAD)
+! TIME START a: pf-a
+$ pefleet tick
+! TIME DONE a
+
+=== rex-calls.log
+new pefleet:a --cwd DIR/repo.worktrees/a --keep-open --json -- claude --model opus
+block call -s block:1 -b block:1 program_status
+block call -s block:1 -b block:1 program_status
+send -s block:1 -b block:1
+send-key -s block:1 -b block:1 enter
+block call -s block:1 -b block:1 program_status
+block call -s block:1 -b block:1 program_status
+capture -s block:1 -b block:1 --trim --unwrap
+
+=== calls.log
+agent start pf-a --pane block:1
+agent prompt pf-a Do it

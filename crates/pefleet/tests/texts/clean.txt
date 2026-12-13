@@ -1,0 +1,63 @@
+$ pefleet clean busy none nobody b
+none: has no worktree
+! busy: kept, because it is not done
+! nobody: kept, because it is not done
+! TIME CLEAN b: removed the worktree DIR/b (branch pefleet/b is kept)
+(exit code 1)
+$ pefleet clean
+! a: worktree kept (...)
+! TIME CLEAN c: removed the worktree DIR/c (branch pefleet/c is kept)
+(exit code 1)
+
+=== queue.json
+{
+  "version": 1,
+  "goals": [
+    {
+      "id": "a",
+      "prompt": "x",
+      "status": "done",
+      "branch": "pefleet/a",
+      "repo": "DIR/repo",
+      "worktree": "DIR/a",
+      "workspace": "w9",
+      "workdir": "DIR/a"
+    },
+    {
+      "id": "b",
+      "prompt": "x",
+      "status": "done",
+      "branch": "pefleet/b",
+      "repo": "DIR/repo",
+      "cleaned_at": NOW
+    },
+    {
+      "id": "c",
+      "prompt": "x",
+      "status": "done",
+      "branch": "pefleet/c",
+      "repo": "DIR/repo",
+      "adopted": {
+        "at": 5,
+        "old_name": "mine"
+      },
+      "cleaned_at": NOW
+    },
+    {
+      "id": "none",
+      "prompt": "x",
+      "status": "done"
+    },
+    {
+      "id": "busy",
+      "prompt": "x",
+      "status": "running",
+      "token": "0a",
+      "worktree": "/w"
+    }
+  ]
+}
+
+=== calls of herdr
+workspace close w9
+workspace close w9

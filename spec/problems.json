@@ -1,0 +1,273 @@
+[
+  {
+    "name": "everything that is allowed",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "branch": "me/feature_1.x",
+          "agent_args": "",
+          "copy": [".env", "sub/.env", ".gitignore", "a..b"],
+          "backend": "herdr",
+          "setup": "make",
+          "timeout_min": "90",
+          "watching": {"w": null},
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "x",
+              "type": "agent",
+              "push": true,
+              "any_branch": false,
+              "checks": [
+                "tests",
+                "team/docs.x",
+                {"run": "c", "on_fail": "park"},
+                {"run": "c", "on_fail": "warn"},
+                {"run": "c"}
+              ]
+            },
+            {"name": "look", "type": "gate", "watch": ["github/ci"], "watch_checks": ["github/pr"]},
+            {"name": "look-2", "type": "gate", "watch": ["mine"]},
+            {"name": "look-3", "type": "gate", "watch": []},
+            {"name": "two", "prompt": "", "prompt_file": "sub/two.md", "checks": []}
+          ]
+        },
+        {"id": "b", "after": ["a", "a@look", "a@two"], "backend": "rex", "steps": null},
+        {"id": "c", "repo": "/r", "branch": "+odd, but git has accepted it"}
+      ]
+    },
+    "problems": []
+  },
+  {
+    "name": "a goal: its ID, branch, arguments, files, terminal and setup",
+    "queue": {
+      "goals": [
+        {"id": "Upper"},
+        {"id": "a-name-of-more-than-29-letters"},
+        {"id": "twice"},
+        {"id": "twice"},
+        {"id": "branch-1", "branch": "two words"},
+        {"id": "branch-2", "branch": "-x"},
+        {"id": "branch-3", "branch": 5},
+        {"id": "args", "agent_args": ["--model", "opus"]},
+        {"id": "copy", "copy": ["", "/etc/x", "..", "a/../b", ".git", ".git/config", "fine"]},
+        {"id": "backend-1", "backend": "tmux"},
+        {"id": "backend-2", "backend": null},
+        {"id": "setup", "setup": ["make"]}
+      ]
+    },
+    "problems": [
+      "duplicate ID: twice",
+      "malformed ID: Upper",
+      "malformed ID: a-name-of-more-than-29-letters",
+      "branch-1: malformed branch: two words",
+      "branch-2: malformed branch: -x",
+      "branch-3: malformed branch: 5",
+      "args: agent_args must be a string",
+      "copy: copy accepts only relative paths inside the repository: ",
+      "copy: copy accepts only relative paths inside the repository: /etc/x",
+      "copy: copy accepts only relative paths inside the repository: ..",
+      "copy: copy accepts only relative paths inside the repository: a/../b",
+      "copy: copy accepts only relative paths inside the repository: .git",
+      "copy: copy accepts only relative paths inside the repository: .git/config",
+      "backend-1: invalid backend: tmux",
+      "backend-2: invalid backend: null",
+      "setup: setup must be a string (a shell command)"
+    ]
+  },
+  {
+    "name": "dependencies",
+    "queue": {
+      "goals": [
+        {"id": "a", "steps": [{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x"}]},
+        {"id": "plain"},
+        {"id": "b", "after": ["a@", "a@two@x"]},
+        {"id": "c", "after": ["nobody", "nobody@two"]},
+        {"id": "d", "after": ["a@three", "a@one", "a@two", "plain@main"]},
+        {"id": "e", "after": ["f"]},
+        {"id": "f", "after": ["e@x"]},
+        {"id": "h", "after": ["f"]},
+        {"id": "self", "after": ["self"]}
+      ]
+    },
+    "problems": [
+      "b: malformed entry in after: a@",
+      "b: malformed entry in after: a@two@x",
+      "c: unknown goal in after: nobody",
+      "c: unknown goal in after: nobody@two",
+      "b: unknown step in after: a@",
+      "d: unknown step in after: a@three",
+      "d: after cannot name the first step (it counts as reached before the goal starts): a@one",
+      "d: unknown step in after: plain@main",
+      "f: unknown step in after: e@x",
+      "dependencies form a cycle or cannot be resolved: c, e, f, h, self"
+    ]
+  },
+  {
+    "name": "steps: their number, names, types, permissions and prompts",
+    "queue": {
+      "goals": [
+        {"id": "none", "steps": []},
+        {"id": "no-array", "steps": {"name": "one", "prompt": "x"}},
+        {
+          "id": "names",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "one", "prompt": "x"},
+            {"name": "Two", "prompt": "x"},
+            {"name": "more-than-24-letters-long", "prompt": "x"},
+            {"prompt": "x"}
+          ]
+        },
+        {"id": "type", "steps": [{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x", "type": "human"}]},
+        {
+          "id": "flags",
+          "steps": [
+            {"name": "one", "prompt": "x", "push": "yes"},
+            {"name": "two", "prompt": "x", "any_branch": 1},
+            {"name": "three", "prompt": "x", "push": null}
+          ]
+        },
+        {"id": "first", "steps": [{"name": "look", "type": "gate"}, {"name": "one", "prompt": "x"}]},
+        {
+          "id": "prompts",
+          "steps": [
+            {"name": "one"},
+            {"name": "two", "prompt": "", "prompt_file": ""},
+            {"name": "three", "prompt": "x", "prompt_file": "x.md"},
+            {"name": "four", "prompt_file": "../x.md"},
+            {"name": "five", "prompt_file": 5}
+          ]
+        }
+      ]
+    },
+    "problems": [
+      "none: steps must be an array with at least one element",
+      "no-array: steps must be an array with at least one element",
+      "names: duplicate step name: one",
+      "names: malformed step name: Two",
+      "names: malformed step name: more-than-24-letters-long",
+      "names: malformed step name: null",
+      "type: step two has an invalid type: human",
+      "flags: step one: push and any_branch must be true or false",
+      "flags: step two: push and any_branch must be true or false",
+      "first: the first step must be a work step",
+      "prompts: step one has no prompt",
+      "prompts: step two has no prompt",
+      "prompts: step three has both prompt and prompt_file",
+      "prompts: step four: malformed prompt_file: ../x.md",
+      "prompts: step five: malformed prompt_file: 5"
+    ]
+  },
+  {
+    "name": "checks and watchers",
+    "queue": {
+      "goals": [
+        {
+          "id": "checks",
+          "steps": [
+            {"name": "one", "prompt": "x", "checks": {"run": "tests"}},
+            {
+              "name": "two",
+              "prompt": "x",
+              "checks": ["Upper", "a//b", "../x", 5, {"on_fail": "warn"}, {"run": "c", "on_fail": "stop"}]
+            },
+            {"name": "look", "type": "gate", "checks": ["tests"]}
+          ]
+        },
+        {
+          "id": "watch",
+          "steps": [
+            {"name": "one", "prompt": "x", "watch": ["w"]},
+            {"name": "two", "prompt": "x", "watch_checks": []},
+            {"name": "g-1", "type": "gate", "watch": "w"},
+            {"name": "g-2", "type": "gate", "watch": ["w"], "watch_checks": "c"},
+            {"name": "g-3", "type": "gate", "watch_checks": ["c"]},
+            {
+              "name": "g-4",
+              "type": "gate",
+              "watch": ["Upper", 5, "fine"],
+              "watch_checks": ["Upper", {"run": "c", "on_fail": "no"}]
+            }
+          ]
+        }
+      ]
+    },
+    "problems": [
+      "checks: step one: checks must be an array",
+      "checks: step two has an invalid check: \"Upper\"",
+      "checks: step two has an invalid check: \"a//b\"",
+      "checks: step two has an invalid check: \"../x\"",
+      "checks: step two has an invalid check: 5",
+      "checks: step two has an invalid check: {\"on_fail\":\"warn\"}",
+      "checks: step two has an invalid check: {\"run\":\"c\",\"on_fail\":\"stop\"}",
+      "checks: look is a gate and cannot have checks",
+      "watch: one is not a gate and cannot have watch or watch_checks",
+      "watch: two is not a gate and cannot have watch or watch_checks",
+      "watch: step g-1: watch and watch_checks must be arrays",
+      "watch: step g-2: watch and watch_checks must be arrays",
+      "watch: step g-3 has watch_checks but no watch",
+      "watch: step g-4 has an invalid watcher: \"Upper\"",
+      "watch: step g-4 has an invalid watcher: 5",
+      "watch: step g-4 has an invalid check: \"Upper\"",
+      "watch: step g-4 has an invalid check: {\"run\":\"c\",\"on_fail\":\"no\"}"
+    ]
+  },
+  {
+    "name": "several goals on one branch of one repository, where a done one does not count",
+    "queue": {
+      "goals": [
+        {"id": "a", "cwd": "/r"},
+        {"id": "b", "cwd": "/r", "branch": "pefleet/a"},
+        {"id": "c", "cwd": "/r/sub", "repo": "/r", "branch": "pefleet/a"},
+        {"id": "d", "cwd": "/r", "branch": "pefleet/a", "status": "done"},
+        {"id": "e", "cwd": "/other", "branch": "pefleet/a"},
+        {"id": "f", "cwd": "/other", "branch": "mine"},
+        {"id": "g", "cwd": "/other", "branch": "mine", "status": "park"}
+      ]
+    },
+    "problems": [],
+    "branch_clashes": ["several goals use the branch mine: f, g", "several goals use the branch pefleet/a: a, b, c"]
+  },
+  {
+    "name": "an ID that is not a string",
+    "queue": {
+      "goals": [{"id": "a"}, {"id": 5}]
+    },
+    "problems": null,
+    "unreadable": "a goal is not an object with an id"
+  },
+  {
+    "name": "a goal that is not an object",
+    "queue": {
+      "goals": [{"id": "a"}, "b"]
+    },
+    "problems": null,
+    "unreadable": "a goal is not an object with an id"
+  },
+  {
+    "name": "a time limit in digits only",
+    "queue": {
+      "goals": [{"id": "a", "timeout_min": "1.5"}]
+    },
+    "problems": [],
+    "unreadable": "cannot read queue.json: a: timeout_min: not a number"
+  },
+  {
+    "name": "checks that are not an array",
+    "queue": {
+      "goals": [{"id": "a", "steps": [{"name": "one", "prompt": "x", "checks": "tests"}]}]
+    },
+    "problems": ["a: step one: checks must be an array"],
+    "unreadable": "cannot read queue.json: a: steps: checks: not an array of checks"
+  },
+  {
+    "name": "a number of tries that is not a number",
+    "queue": {
+      "goals": [{"id": "a", "check_state": {"tests": null, "docs": {"waits": "two"}}}]
+    },
+    "problems": [],
+    "unreadable": "cannot read queue.json: a: check_state: waits: not a number"
+  }
+]

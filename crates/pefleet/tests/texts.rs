@@ -1,0 +1,849 @@
+//! Whole texts that people, workers and other programs get, with fixed expected results in `texts/`. They were
+//! printed by `pefleet.sh`, and this needs nothing from it.
+//!
+//! If a text changes on purpose, change its file by hand. The message of a failed test says where the new text is.
+
+mod common;
+
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+
+use common::{Stage, Version, git, now, plain, put, read, repository, root, run, run_git, script};
+use common::{outcome, worker, write};
+use pefleet::request::Requests;
+use pefleet::settings::Settings;
+use pefleet::{commands, extension};
+use pefleet_kernel::{Answer, Queue, What};
+use serde_json::{Value, json};
+
+/// Compare a text with a file in `texts/`.
+fn expect(name: &str, actual: &str) {
+    let file = root().join("crates/pefleet/tests/texts").join(name);
+    let expected = read(&file);
+    if actual == expected {
+        return;
+    }
+    let new = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    write(&new, actual);
+    let differs = |(a, b): &(&str, &str)| a != b;
+    let (old, now) = (expected.lines(), actual.lines());
+    let same = old.zip(now).take_while(|pair| !differs(pair)).count();
+    let line = |text: &str| text.lines().nth(same).unwrap_or("(the end)").to_string();
+    panic!(
+        "texts/{name} differs at line {}. See: diff {} {}\nexpected: {}\nactual:   {}",
+        same + 1,
+        file.display(),
+        new.display(),
+        line(&expected),
+        line(actual)
+    );
+}
+
+/// Run commands one after the other, and write down what each of them prints. Lines of the standard error
+/// begin with "! ".
+fn session(stage: &Stage, backend: &str, commands: &[&[&str]]) -> String {
+    let mut text = String::new();
+    for words in commands {
+        let found = run(
+            stage,
+            Version::Rust,
+            backend,
+            words,
+            "Fix it\n- and this\n\n",
+        );
+        text += &format!(
+            "$ pefleet {}\n{}",
+            words.join(" ").replace('\n', "\\n"),
+            found.out
+        );
+        for line in found.err.lines() {
+            text += &format!("! {line}\n");
+        }
+        if found.code != Some(0) {
+            text += &format!("(exit code {})\n", found.code.unwrap());
+        }
+    }
+    text
+}
+
+/// What a session left behind
+fn left(stage: &Stage, file: &str) -> String {
+    let text = plain(stage, &read(&stage.home().join(file)));
+    format!("\n=== {file}\n{text}")
+}
+
+// --- Looking at queues ------------------------------------------------------------
+
+const LOOKING: &[&[&str]] = &[&["list"], &["next"], &["gates"], &["check"]];
+
+/// Two goals that depend on steps, and one for each thing that keeps a goal from going on
+fn waiting() -> Value {
+    json!([
+        {"id": "a", "prompt": "x", "status": "done"},
+        {"id": "b", "prompt": "x", "status": "launching", "resources": ["\u{ff24}\u{ff22}"]},
+        {"id": "c", "prompt": "x", "status": "pending", "after": ["a", "b"], "resources": ["\u{ff24}\u{ff22}", "x"]},
+        {"id": "d", "prompt": "x", "status": "pending", "after": ["a"]},
+        {"id": "e", "status": "waiting", "prompt": "x", "step": 1, "reserved": true, "steps": [
+            {"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x", "resources": ["y"]}]},
+        {"id": "f", "prompt": "x", "status": "pending", "after": ["e@two"], "resources": ["y"]},
+        {"id": "g", "prompt": "x", "status": "waiting", "feedback": [
+            {"step": "main", "from": "gate", "text": "no"}]},
+        {"id": "h", "prompt": "x", "status": "park", "park_reason": "why\nnot", "resources": ["r"]},
+        {"id": "i", "prompt": "x", "status": "park", "park_reason": "why", "done_ready_at": 5},
+        {"id": "j", "prompt": "x", "status": "park"},
+        {"id": "k", "prompt": "x", "status": "pending", "resources": ["r"]}
+    ])
+}
+
+fn gate(id: &str, gate: Value, more: Value) -> Value {
+    let mut goal = json!({
+        "id": id, "prompt": "x", "status": "gate", "step": 1, "gate_since": 1_700_000_000, "workdir": "/w",
+        "pane": format!("block:{id}"), "branch": format!("pefleet/{id}"),
+        "steps": [{"name": "work", "prompt": "x", "resources": ["r"]}, {"name": "review", "type": "gate"}]
+    });
+    let step = goal["steps"][1].as_object_mut().unwrap();
+    step.extend(gate.as_object().unwrap().clone());
+    let goal_keys = goal.as_object_mut().unwrap();
+    goal_keys.extend(more.as_object().unwrap().clone());
+    goal
+}
+
+/// Goals with everything that can be said about one at a gate, or about a done one that is watched
+fn gates() -> Value {
+    let watch = json!({"watch": ["github/ci"], "watch_checks": ["github/pr"]});
+    let gate_watched = |id: &str, more| gate(id, watch.clone(), more);
+    let errand = |text: &str, sent_at: Value| json!({"key": "k", "watcher": "github/ci", "text": text, "at": 5, "sent_at": sent_at});
+    let request = format!("\n  \n{}\nmore", "long ".repeat(30));
+    json!([
+        gate("plain", json!({}), json!({})),
+        gate(
+            "held",
+            json!({"hold": true, "note": "look at\tthe \\ and\nthe rest"}),
+            json!({
+                "reached": {"review": {"at": 1, "commit": "abc"}}, "worktree": "/w",
+                "warnings": [{"step": "work", "check": "b"}, {"step": "work", "check": "a/b"}, {"step": "x", "check": "b"}]
+            })
+        ),
+        gate_watched(
+            "there",
+            json!({"watching": {
+            "github/ci": {"note": "cannot tell ", "told": ["person"]}, "other": {"told": []}}})
+        ),
+        gate_watched(
+            "gone",
+            json!({"status": "done", "done_at": 5, "warnings": [{"step": "work", "check": "a"}]})
+        ),
+        gate_watched(
+            "errand",
+            json!({"token": "0a1b", "started_at": now() - 5430, "errand": errand(&request, json!(6))})
+        ),
+        gate_watched("sending", json!({"errand": errand("fix", Value::Null)})),
+        gate_watched("queued", json!({"errand_wait": true})),
+        gate_watched("cleaned", json!({"status": "done", "workdir": null}))
+    ])
+}
+
+/// Workers that are silent, with and without a command to wait for
+fn running() -> Value {
+    let goal = |id: &str, more: Value| {
+        let mut goal = json!({"id": id, "prompt": "x", "status": "running", "token": format!("{id}0a"),
+            "cwd": "/somewhere", "started_at": now() - 9030});
+        let keys = goal.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        goal
+    };
+    let nudged = now() - 5430;
+    json!([
+        goal("a", json!({})),
+        goal("b", json!({"command_wait": "Bash"})),
+        goal("c", json!({"command_wait": "Bash", "nudged_at": nudged})),
+        goal(
+            "d",
+            json!({"command_wait": "in the background", "nudged_at": nudged})
+        ),
+        goal("none", json!({"cwd": "/elsewhere"}))
+    ])
+}
+
+#[test]
+fn what_people_see_of_a_queue() {
+    let mut text = String::new();
+    for (title, goals) in [
+        ("an empty queue", json!([])),
+        ("goals that wait", waiting()),
+        ("gates", gates()),
+        ("running goals", running()),
+    ] {
+        let stage = Stage::new();
+        put(&stage, &goals);
+        worker(&stage, "pf-there", "block:there");
+        worker(&stage, "pf-queued", "block:queued");
+        let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
+        write(&stage.home().join("pefleet.conf"), limits);
+        for id in ["a", "b", "c", "d"] {
+            let record =
+                json!({"timestamp": "2020-01-01T00:00:00.000Z", "text": format!("`{id}0a`")});
+            let file = stage.dir.join(format!("projects/-somewhere/{id}.jsonl"));
+            write(&file, &format!("{record}\n"));
+        }
+        text += &format!("=== {title}\n{}\n", session(&stage, "herdr", LOOKING));
+    }
+    expect("looking.txt", &text);
+}
+
+#[test]
+fn what_check_says_about_the_files_that_a_goal_names() {
+    let stage = Stage::new();
+    let goal = |id: &str| json!({"id": id, "prompt": "x", "status": "pending", "cwd": "/r", "branch": "same"});
+    let mut second = goal("b");
+    second["steps"] = json!([
+        {"name": "one", "prompt_file": "none.md", "checks": ["no/check", {"run": "github/pr"}]},
+        {"name": "two", "type": "gate", "watch": ["mine"], "watch_checks": [{"run": "no/such"}]},
+        {"name": "three", "prompt_file": "own.md"}
+    ]);
+    put(&stage, &json!([goal("a"), second]));
+    write(&stage.home().join("prompts/own.md"), "x");
+    let mut text = session(&stage, "herdr", &[&["check"]]);
+    // `list` leaves the cell out if a goal has no status.
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "after": ["a"]}, {"id": "b", "prompt": "x", "status": "odd"}]),
+    );
+    text += &session(&stage, "herdr", &[&["check"], &["list"], &["tick"]]);
+    expect("check.txt", &text);
+}
+
+// --- Changing the queue -----------------------------------------------------------
+
+#[test]
+fn what_add_says_and_writes() {
+    let stage = Stage::new();
+    let file = |path: &str, text: &str| write(&stage.dir.join(path), text);
+    file("steps.json", r#"[{"name": "one", "prompt": "x"}]"#);
+    file("broken.json", "[");
+    file("null.json", "null");
+    file(
+        "home/pipelines/lost.json",
+        r#"[{"name": "one", "prompt_file": "lost.md"}]"#,
+    );
+    file(
+        "home/pipelines/mine.json",
+        r#"[{"name": "one", "prompt": "é é", "timeout_min": 1.5}]"#,
+    );
+    let commands: &[&[&str]] = &[
+        &["add", "a", "x"],
+        &["init"],
+        &["init"],
+        &["add", "a", "Do it\nwell & \"fully\" é\n"],
+        &[
+            "add",
+            "b",
+            "x",
+            "--resources",
+            "db,,x",
+            "--after",
+            "a,",
+            "--timeout-min",
+            "45",
+            "--cwd",
+            "sub",
+            "--base",
+            "main",
+            "--backend",
+            "rex",
+            "--branch",
+            "topic/b",
+            "--agent-args",
+            "--model opus",
+            "--artifact",
+            "{{state}}/x",
+            "--artifact",
+            "y",
+            "--copy",
+            ".env",
+            "--setup",
+            "make",
+            "--steps-file",
+            "DIR/steps.json",
+        ],
+        &[
+            "add",
+            "c",
+            "x",
+            "--pipeline",
+            "mine",
+            "--setup",
+            "",
+            "--after",
+            "b",
+        ],
+        &[
+            "add",
+            "d",
+            "x",
+            "--steps-file",
+            "DIR/null.json",
+            "--timeout-min",
+            "null",
+            "--base",
+            "",
+        ],
+        &["add", "a", "x"],
+        &["add", "e", "x", "--after", "nobody", "--backend", "tmux"],
+        &["add", "f", "x", "--branch", "topic/b", "--cwd", "sub"],
+        &["add", "g", "x", "--pipeline", "lost"],
+        &["add", "g", "x", "--pipeline", "nothing"],
+        &["add", "g", "x", "--pipeline", "../x"],
+        &["add", "g", "x", "--steps-file", "DIR/broken.json"],
+        &[
+            "add",
+            "g",
+            "x",
+            "--steps-file",
+            "DIR/steps.json",
+            "--pipeline",
+            "mine",
+        ],
+        &["add", "g", "x", "--nope"],
+        &["add", "g", ""],
+    ];
+    let text = session(&stage, "herdr", commands);
+    expect("add.txt", &(text + &left(&stage, "queue.json")));
+}
+
+#[test]
+fn a_goal_gets_the_name_that_the_shell_has_for_the_directory() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    fs::create_dir(stage.dir.join("real")).unwrap();
+    let link = stage.dir.join("link");
+    symlink("real", &link).unwrap();
+    let mut command = stage.command(Version::Rust.path(), "herdr");
+    command.args(["add", "a", "x"]).current_dir(&link);
+    command.env("PWD", &link);
+    assert_eq!(outcome(&stage, command, "").code, Some(0));
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    assert_eq!(queue["goals"][0]["cwd"], json!(link));
+}
+
+#[test]
+fn what_decisions_say_and_write() {
+    let stage = Stage::new();
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    run_git(&repo, &["branch", "pefleet/a"]);
+    let steps = json!([
+        {"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x"}, {"name": "first", "type": "gate", "note": "look"},
+        {"name": "second", "type": "gate"}, {"name": "three", "prompt": "x"}, {"name": "last", "type": "gate"}
+    ]);
+    let goal = |id: &str, step: i64, more: Value| {
+        let mut goal = json!({"id": id, "prompt": "x", "status": "gate", "step": step, "steps": steps,
+            "gate_since": 5, "branch": "pefleet/a", "repo": repo, "watching": {"w": {"note": "n"}}});
+        let keys = goal.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        goal
+    };
+    let errand = json!({"key": "k", "watcher": "w", "text": "t", "at": 5, "sent_at": 6});
+    let goals = json!([
+        goal("a", 2, json!({"warnings": [{"step": "two", "check": "c"}]})),
+        goal("b", 5, json!({"branch": "pefleet/none"})),
+        goal("c", 2, json!({"errand": errand, "errands": [{"key": "k"}]})),
+        goal("d", 4, json!({"status": "park", "park_reason": "why"})),
+        goal("e", 0, json!({"status": "park"})),
+        goal(
+            "f",
+            4,
+            json!({"status": "running", "attempts": {"three": 2}})
+        ),
+        goal("g", 3, json!({"worktree": "/w"}))
+    ]);
+    put(&stage, &goals);
+    let commands: &[&[&str]] = &[
+        &["approve", "a"],
+        &["approve", "a"],
+        &["approve", "a"],
+        &["approve", "b"],
+        &["approve", "c"],
+        &["approve", "nobody"],
+        &["rm", "c"],
+        &["reject", "c", "Not yet\n", "--to", "one"],
+        &["reject", "d", "-"],
+        &["reject", "g", "x", "--to", "three"],
+        &["reject", "g", "x", "--to", "first"],
+        &["reject", "g", "x", "--to", ""],
+        &["reject", "e", "x"],
+        &["reject", "f", "x"],
+        &["reject", "nobody", "x"],
+        &["reject", "g", "x", "--nope"],
+        &["reject", "g"],
+        &["continue", "nobody"],
+        &["continue", "a", "go on"],
+        &["accept", "nobody"],
+        &["accept", "a"],
+        &["accept", "e"],
+        &["rm", "f"],
+        &["rm", "nobody"],
+        &["done", "f"],
+        &["rm", "f"],
+        &["reset", "g"],
+        &["reset", "nobody"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    text += &left(&stage, "pefleet.log");
+    text += "\n=== the goals, without their steps\n";
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    for goal in queue["goals"].as_array().unwrap() {
+        let mut goal = goal.as_object().unwrap().clone();
+        goal.shift_remove("steps");
+        text += &plain(&stage, &format!("{}\n", Value::from(goal)));
+    }
+    expect("deciding.txt", &text);
+}
+
+#[test]
+fn what_clean_says_and_does() {
+    let stage = Stage::new();
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    let done = |id: &str, more: Value| {
+        let place = stage.dir.join(id);
+        let branch = format!("pefleet/{id}");
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                &branch,
+                place.to_str().unwrap(),
+            ],
+        );
+        let mut goal = json!({"id": id, "prompt": "x", "status": "done", "branch": branch, "repo": repo,
+            "worktree": place, "workspace": "w9", "workdir": place});
+        let keys = goal.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        goal
+    };
+    let goals = json!([
+        done("a", json!({})),
+        done("b", json!({})),
+        done("c", json!({"adopted": {"at": 5, "old_name": "mine"}})),
+        {"id": "none", "prompt": "x", "status": "done"},
+        {"id": "busy", "prompt": "x", "status": "running", "token": "0a", "worktree": "/w"}
+    ]);
+    write(&stage.dir.join("a/draft"), "");
+    put(&stage, &goals);
+    let commands: &[&[&str]] = &[&["clean", "busy", "none", "nobody", "b"], &["clean"]];
+    let mut text = session(&stage, "herdr", commands);
+    // The reason is in the words of git.
+    let (before, rest) = text.split_once("a: worktree kept (").unwrap();
+    let (why, after) = rest.split_once(")\n").unwrap();
+    assert!(why.contains("DIR/a"), "{why}");
+    text = format!("{before}a: worktree kept (...)\n{after}");
+    text += &left(&stage, "queue.json");
+    text += &format!(
+        "\n=== calls of herdr\n{}\n",
+        stage.calls("calls.log").join("\n")
+    );
+    expect("clean.txt", &text);
+    assert!(stage.dir.join("a/draft").exists());
+    assert!(!stage.dir.join("b").exists() && !stage.dir.join("c").exists());
+}
+
+#[test]
+fn how_an_agent_gets_its_old_name_back() {
+    let stage = Stage::new();
+    let goal = |id: &str, agent: Value| {
+        worker(&stage, &format!("pf-{id}"), &format!("block:{id}"));
+        json!({"id": id, "prompt": "x", "status": "done", "pane": format!("block:{id}"), "adopted": {"agent": agent}})
+    };
+    let mut moved = goal("moved", json!({"name": "old"}));
+    moved["workspace"] = "w1".into();
+    let goals = json!([
+        goal("named", json!({"name": "old"})),
+        goal("unnamed", json!({"name": null})),
+        goal("gone", json!({"name": "old"})),
+        moved
+    ]);
+    stage.end_agent("pf-gone");
+    put(&stage, &goals);
+    let commands: &[&[&str]] = &[
+        &["rm", "gone"],
+        &["rm", "moved"],
+        &["rm", "unnamed"],
+        &["rm", "named"],
+    ];
+    expect("taken-over.txt", &session(&stage, "herdr", commands));
+}
+
+// --- The program itself -----------------------------------------------------------
+
+#[test]
+fn the_help_goes_to_whoever_asks_for_it() {
+    let stage = Stage::new();
+    for words in [&[][..], &["help"], &[""], &["-h"]] {
+        let found = run(&stage, Version::Rust, "herdr", words, "");
+        let expected = (Some(0), commands::USAGE, "");
+        assert_eq!(
+            (found.code, &*found.out, &*found.err),
+            expected,
+            "{words:?}"
+        );
+    }
+    let found = run(&stage, Version::Rust, "herdr", &["nonsense"], "");
+    let expected = (Some(2), "", commands::USAGE);
+    assert_eq!((found.code, &*found.out, &*found.err), expected);
+}
+
+#[test]
+fn every_command_goes_by_the_file_with_settings() {
+    let stage = Stage::new();
+    let conf = |text: &str| write(&stage.home().join("pefleet.conf"), text);
+    conf("PEFLEET_QUEUE=\"$PEFLEET_HOME/mine.json\"\nPEFLEET_LOG=$PEFLEET_HOME/a/b.log\n");
+    let commands: &[&[&str]] = &[
+        &["init"],
+        &["add", "a", "x"],
+        &["done", "a"],
+        &["list"],
+        &["ls"],
+    ];
+    let mut text = session(&stage, "rex", commands);
+    text += &left(&stage, "mine.json");
+    text += &left(&stage, "a/b.log");
+    conf("PEFLEET_BACKEND=tmux\n");
+    text += &format!(
+        "\n=== another backend\n{}",
+        session(&stage, "herdr", &[&["help"]])
+    );
+    conf("echo no >&2\nexit 3\n");
+    text += &format!(
+        "\n=== a file that ends pefleet\n{}",
+        session(&stage, "herdr", &[&["help"]])
+    );
+    expect("settings.txt", &text);
+    assert!(!stage.queue().exists());
+}
+
+/// Everything that the terminals are asked in the first two rounds of a goal
+#[test]
+fn the_calls_of_the_first_rounds() {
+    for (backend, logs) in [
+        ("herdr", &["calls.log"][..]),
+        ("rex", &["rex-calls.log", "calls.log"]),
+    ] {
+        let stage = Stage::new();
+        repository(&stage.dir.join("repo"));
+        let commands: &[&[&str]] = &[&["init"], &["add", "a", "Do it"], &["tick"], &["tick"]];
+        let mut text = session(&stage, backend, commands);
+        for log in logs {
+            text += &format!("\n=== {log}\n{}\n", stage.calls(log).join("\n"));
+        }
+        expect(&format!("calls-{backend}.txt"), &text);
+    }
+}
+
+// --- What a worker is sent --------------------------------------------------------
+
+const TOKEN: &str = "0a1b2c3d";
+
+/// A goal in a repository with a worktree, and files for the prompts and the rules
+struct Scene {
+    stage: Stage,
+    settings: Settings,
+}
+
+impl Scene {
+    fn new() -> Self {
+        let stage = Stage::new();
+        let repo = stage.dir.join("repo");
+        repository(&repo);
+        run_git(
+            &repo,
+            &["worktree", "add", "-q", "-b", "pefleet/a", "../wt"],
+        );
+        let file = |path: &str, text: &str| write(&stage.home().join(path), text);
+        let all = "{{id}} on {{branch}} from {{base}} for {{target}}, notes in {{state}}\n{{id}} {{other}}\n\n\n";
+        file("prompts/all.md", all);
+        file("prompts/base.md", "git diff {{base}}..HEAD\n");
+        file("rules/all.md", "\nFor all: {{state}}\n\n");
+        file("rules/review.md", "Only for the review");
+        let settings = stage.settings(&[]);
+        Scene { stage, settings }
+    }
+
+    fn goal(&self, more: Value) -> Value {
+        let mut goal = json!({
+            "id": "a", "prompt": "Do it\nwith {{id}}\n", "status": "running", "token": TOKEN,
+            "cwd": self.stage.dir.join("repo/sub"), "repo": self.stage.dir.join("repo"),
+            "worktree": self.stage.dir.join("wt"), "branch": "pefleet/a", "base_commit": "abc",
+            "steps": [
+                {"name": "design", "prompt": "Think\n", "done_when": {"artifacts": ["{{state}}/{{id}}.md", "docs/x.md"]}},
+                {"name": "impl", "prompt_file": "all.md", "push": true},
+                {"name": "split", "prompt_file": "", "prompt": "Split", "any_branch": true},
+                {"name": "review", "type": "gate", "watch": ["w"]},
+                {"name": "late", "prompt_file": "base.md"}
+            ]
+        });
+        let keys = goal.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        goal
+    }
+
+    fn request(&self, goal: &Value, what: What, text: &str) -> Result<String, String> {
+        let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
+        let git = git();
+        let requests = Requests {
+            settings: &self.settings,
+            git: &git,
+        };
+        requests.prompt(&queue.goals()[0], what, text)
+    }
+}
+
+/// Feedback for a step, and an errand that was cancelled after the step had started
+fn sent_back() -> Value {
+    json!({
+        "step": 1, "step_started_at": 100,
+        "feedback": [
+            {"step": "impl", "from": "review", "text": "One\nmore"},
+            {"step": "impl", "from": "review", "text": "Old", "delivered_at": 5},
+            {"step": "design", "from": "review", "text": "Other"},
+            {"step": "impl", "from": "late", "text": "Two"}
+        ],
+        "errands": [{"key": "k", "result": "done", "ended_at": 200}, {"key": "l", "result": "cancelled", "ended_at": 200}]
+    })
+}
+
+#[test]
+fn what_a_worker_is_sent() {
+    let scene = Scene::new();
+    let bare =
+        json!({"id": "a", "prompt": "Do it", "token": TOKEN, "done_when": {"artifacts": ["x"]}});
+    // What a person has left out is not called "null".
+    let left_out = json!({"prompt": null, "feedback": [{"step": "design"}]});
+    let errand = json!({"key": "k", "watcher": "github/ci", "text": "", "at": 5});
+    let at_gate = json!({"step": 3, "status": "gate", "errand": errand, "attempts": {"impl": 1}});
+    let adopted = json!({"step": 3, "status": "gate", "errand": errand});
+    let done =
+        json!({"step": 4, "status": "done", "errand": errand, "workdir": "/w", "attempts": {}});
+    let found = "Merge main.\n\n  Then push.\n";
+    let mut text = String::new();
+    for (title, goal, what, words) in [
+        ("no steps and no worktree", bare, What::Step, ""),
+        ("artifacts", scene.goal(json!({})), What::Step, ""),
+        ("left out", scene.goal(left_out), What::Step, ""),
+        (
+            "a file, feedback and an old errand",
+            scene.goal(sent_back()),
+            What::ResumedStep,
+            "And then\nthis\n",
+        ),
+        ("any branch", scene.goal(json!({"step": 2})), What::Step, ""),
+        ("an errand", scene.goal(at_gate), What::Errand, found),
+        (
+            "an errand for an agent that was taken over",
+            scene.goal(adopted),
+            What::Errand,
+            found,
+        ),
+        (
+            "an errand after the end",
+            scene.goal(done),
+            What::Errand,
+            found,
+        ),
+        (
+            "a check that failed",
+            scene.goal(json!({})),
+            What::Fix,
+            "Fix it",
+        ),
+    ] {
+        let request = scene.request(&goal, what, words).unwrap();
+        text += &format!("=== {title}\n{request}\n\n");
+    }
+    expect("requests.txt", &plain(&scene.stage, &text));
+    assert_eq!(
+        scene.request(&scene.goal(json!({})), What::Nudge, "Hello"),
+        Ok("Hello".into())
+    );
+}
+
+#[test]
+fn an_old_errand_is_mentioned_only_if_the_worker_may_be_on_it() {
+    let scene = Scene::new();
+    for (key, value, mentioned) in [
+        // It ended in the second in which the step had started.
+        ("step_started_at", json!(200), true),
+        // The worker has had another request since.
+        ("step_started_at", json!(201), false),
+        // It has not ended.
+        ("errands", json!([{"key": "k"}]), false),
+    ] {
+        let mut goal = scene.goal(sent_back());
+        goal[key] = value;
+        let request = scene.request(&goal, What::Step, "").unwrap();
+        assert_eq!(
+            request.contains("It no longer counts."),
+            mentioned,
+            "{}",
+            goal[key]
+        );
+    }
+}
+
+#[test]
+fn a_worker_learns_where_its_worktree_is() {
+    let scene = Scene::new();
+    let worktree = scene.stage.dir.join("wt");
+    let goal = scene.goal(json!({}));
+    let back = "now, so switch back to pefleet/a first. Do not push.";
+    run_git(&worktree, &["switch", "-q", "-c", "other"]);
+    let request = scene.request(&goal, What::Step, "").unwrap();
+    assert!(
+        request.contains(&format!("The worktree is on other {back}")),
+        "{request}"
+    );
+    run_git(&worktree, &["switch", "-q", "--detach"]);
+    let request = scene.request(&goal, What::Step, "").unwrap();
+    assert!(
+        request.contains(&format!("The worktree is on a detached HEAD {back}")),
+        "{request}"
+    );
+}
+
+#[test]
+fn a_request_with_a_gap_is_not_sent() {
+    let scene = Scene::new();
+    let home = scene.stage.home();
+    let rule = home.join("rules/review.md");
+    write(&rule, "{{base}}");
+    let errand = json!({"step": 3, "status": "gate", "base_commit": null, "errand": {"key": "k", "watcher": "w"}});
+    for (goal, what, why) in [
+        (
+            json!({"step": 4, "base_commit": null}),
+            What::Step,
+            format!(
+                "{}/prompts/base.md uses {{{{base}}}}, but the goal has none",
+                home.display()
+            ),
+        ),
+        (
+            json!({"steps": [{"name": "x", "prompt_file": "lost.md"}]}),
+            What::Step,
+            "the prompt file does not exist: lost.md".into(),
+        ),
+        (
+            // A commit is no branch to aim at.
+            json!({"step": 1, "base": "HEAD~1"}),
+            What::Step,
+            format!(
+                "{}/prompts/all.md uses {{{{target}}}}, but the goal has none",
+                home.display()
+            ),
+        ),
+        (
+            errand,
+            What::Errand,
+            format!(
+                "{} uses {{{{base}}}}, but the goal has none",
+                rule.display()
+            ),
+        ),
+    ] {
+        assert_eq!(scene.request(&scene.goal(goal), what, "x"), Err(why));
+    }
+}
+
+// --- Extensions -------------------------------------------------------------------
+
+/// Run an extension with this text for a goal.
+fn extend(stage: &Stage, goal: &Value, text: &str, more: &[(&str, &str)]) -> (Answer, String) {
+    let path = stage.home().join("extensions/team/mine");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    script(&path, &format!("#!/bin/bash\n{text}"));
+    let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
+    extension::run(&stage.settings(more), &queue.goals()[0], "team/mine", None)
+}
+
+#[test]
+fn what_an_extension_says_is_read_like_this() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    for (text, answer, message) in [
+        ("echo fine; echo >&2 noise", Answer::Fine, "fine"),
+        (
+            r"printf '\033[31mred\033[0m\r\nline\a\n\n  '; exit 10",
+            Answer::Fix,
+            "red\nline",
+        ),
+        (
+            "echo ' '; exit 10",
+            Answer::Broken,
+            "it asked for a fix without saying what",
+        ),
+        ("echo 'a  question'; exit 20", Answer::Person, "a  question"),
+        ("exit 30", Answer::Later, ""),
+        (
+            "echo 'rm -rf x'; seq 5 >&2; exit 1",
+            Answer::Broken,
+            "it is broken (exit code 1): 3 4 5  ",
+        ),
+        ("exit 124", Answer::Broken, "it is broken (exit code 1):  "),
+        (
+            "sleep 30 & echo begun; wait",
+            Answer::Later,
+            "it took longer than 1s",
+        ),
+    ] {
+        let limit = if text.starts_with("sleep") { "1" } else { "60" };
+        let found = extend(
+            &stage,
+            &goal,
+            text,
+            &[("PEFLEET_EXTENSION_TIMEOUT_SECS", limit)],
+        );
+        assert_eq!(found, (answer, message.into()), "{text}");
+    }
+    let long = extend(&stage, &goal, "printf '%05000d' 5", &[]);
+    assert_eq!(long.1.len(), 4000);
+    let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
+    let found = extension::run(&stage.settings(&[]), &queue.goals()[0], "none", None);
+    assert_eq!(found, (Answer::Broken, "there is no such extension".into()));
+}
+
+#[test]
+fn what_an_extension_learns_about_its_goal() {
+    let stage = Stage::new();
+    write(&stage.dir.join("projects/-w/s.jsonl"), "`0a1b`\n");
+    let steps =
+        json!([{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w"]}]);
+    let work = json!({"id": "a", "prompt": "x", "status": "running", "cwd": *stage.dir, "steps": steps,
+        "worktree": *stage.dir, "branch": "b", "repo": "/r", "base_commit": "abc", "token": "0a1b",
+        "transcript": stage.dir.join("projects/-w/s.jsonl"), "transcript_token": "0a1b",
+        "workdir": stage.dir.join("sub"), "attempts": {"one": 3}, "step_started_at": 77});
+    let errand = json!({"id": "a", "prompt": "x", "status": "gate", "cwd": *stage.dir, "steps": steps, "step": 1,
+        "errand": {"key": "conflict:1 2", "watcher": "w", "at": 88}, "step_started_at": 77});
+    let show = |names: &str| format!("env | grep -E '^({names}|PWD=)' | LC_ALL=C sort");
+    let about = "PEFLEET_(GOAL|STEP|ERRAND)_?";
+    // An extension also inherits the environment of this test, which may have a setting of its own.
+    let expected = read(&root().join("crates/pefleet/tests/texts/environment.txt"));
+    let stray = |line: &&str| {
+        let name = line.split('=').next().unwrap();
+        std::env::var_os(name).is_some() && !expected.contains(&format!("\n{name}="))
+    };
+    let mut text = String::new();
+    for (title, goal, names) in [("a step", work, "PEFLEET_"), ("an errand", errand, about)] {
+        let (answer, _) = extend(&stage, &goal, &show(names), &[("PEFLEET_MINE", "my own")]);
+        assert_eq!(answer, Answer::Fine);
+        // The message is cut off, and the file is not.
+        let said = read(&stage.home().join("extension-logs/a.team.mine.out"));
+        let said: Vec<&str> = said.lines().filter(|line| !stray(line)).collect();
+        let said = said.join("\n");
+        text += &format!("=== {title}\n{said}\n\n");
+    }
+    let text = text.replace(&*root().to_string_lossy(), "ROOT");
+    expect("environment.txt", &plain(&stage, &text));
+}
