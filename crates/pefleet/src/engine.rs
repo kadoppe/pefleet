@@ -120,8 +120,9 @@ impl Engine {
     pub fn notify(&self, title: &str, body: &str) {
         let own = self.settings.notifier();
         let in_home = |own: Program| self.is_in_home(own.path.as_ref());
-        // If the answer is a no, this process ends, but the notification is still shown.
-        let trusted = !own.is_some_and(in_home) || self.need_own_home().is_ok();
+        // The notification is shown in any case, also if this process has to end.
+        let trusted =
+            !own.is_some_and(in_home) || self.need_own_home().is_ok() || self.has_own_home();
         self.show(title, body, trusted);
     }
 

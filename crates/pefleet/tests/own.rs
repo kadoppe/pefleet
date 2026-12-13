@@ -95,11 +95,16 @@ impl Scene {
 
     /// A terminal that pulls before this call, if the condition holds
     fn herdr_after(&self, call: &str, condition: &str) -> PathBuf {
+        self.herdr_that(&self.pull(), call, condition)
+    }
+
+    /// The same with something else that happens
+    fn herdr_that(&self, happens: &str, call: &str, condition: &str) -> PathBuf {
         let path = self.stage.dir.join("herdr");
         let real = common::root().join("tests/fake-herdr");
         let text = format!(
             "#!/bin/bash\nif [ \"$1 $2\" = '{call}' ] && {condition}; then {}; fi\nexec '{}' \"$@\"",
-            self.pull(),
+            happens,
             real.display()
         );
         script(&path, &text);
@@ -275,6 +280,96 @@ fn accept_says_why_it_has_not_accepted() {
     assert_eq!(refused.code, Some(1), "{}", refused.err);
     assert!(refused.err.contains("is part of the repository"));
     assert_eq!(scene.goal()["status"], "park");
+}
+
+#[test]
+fn continue_does_not_send_rules_from_the_repository() {
+    let scene = Scene::new(&json!([{"name": "one", "prompt": "ONE"}]));
+    scene.stage.agent("pf-a", "idle 1");
+    let mut goal = scene.goal();
+    goal["status"] = "park".into();
+    goal["workdir"] = goal["cwd"].clone();
+    scene.put(&json!([goal]));
+    let mut command = scene.command(&["continue", "a", "go on"]);
+    command.env("PEFLEET_HERDR", scene.herdr_after("agent get", "true"));
+    let ended = outcome(&scene.stage, command, "");
+    assert_eq!(ended.code, Some(1), "{}", ended.err);
+    assert!(
+        ended.err.contains("is part of the repository"),
+        "{}",
+        ended.err
+    );
+    assert_eq!(scene.prompts(), 0);
+    let goal = scene.goal();
+    assert_eq!(goal["status"], "park");
+    assert_eq!(
+        goal["park_reason"],
+        "pefleet had to stop before it was sent"
+    );
+}
+
+/// The files come between the answer of the watcher and the errand.
+#[test]
+fn an_errand_with_rules_from_the_repository_is_not_sent() {
+    let steps = json!([
+        {"name": "one", "prompt": "ONE"},
+        {"name": "look", "type": "gate", "watch": ["ci"]}
+    ]);
+    let scene = Scene::new(&steps);
+    let answered = scene.stage.dir.join("answered");
+    let text = format!(
+        "touch '{}'; echo key; echo broken; exit 10",
+        answered.display()
+    );
+    scene.extension("ci", &text);
+    let mut command = scene.command(&["run"]);
+    let condition = format!("[ -e '{}' ]", answered.display());
+    command.env("PEFLEET_HERDR", scene.herdr_after("agent get", &condition));
+    let ended = outcome(&scene.stage, command, "");
+    scene.assert_refused(&ended);
+    assert_eq!(scene.goal()["status"], "gate");
+    assert_eq!(scene.prompts(), 1, "{}", scene.log());
+}
+
+/// The wait can be long, so a person may well stop the daemon then.
+#[test]
+fn a_launch_that_waits_for_git_can_be_stopped() {
+    let scene = Scene::new(&json!([{"name": "one", "prompt": "ONE"}]));
+    let lock = scene.repo.join(".git/index.lock");
+    let herdr = scene.herdr_that(
+        &format!("touch '{}'", lock.display()),
+        "agent start",
+        "true",
+    );
+    let mut daemon = scene.start(&[("PEFLEET_HERDR", &herdr)]);
+    wait_until("the start of the agent", || lock.exists());
+    sleep(Duration::from_millis(300));
+    assert_eq!(scene.goal()["status"], "launching");
+    assert_eq!(scene.run(&["stop"]).code, Some(0));
+    wait_until("the daemon ends", || daemon.0.try_wait().unwrap().is_some());
+    fs::remove_file(&lock).unwrap();
+    assert_eq!(scene.goal()["status"], "waiting", "{}", scene.log());
+}
+
+/// A signal says nothing about the directory.
+#[test]
+fn a_signal_does_not_silence_the_program_of_the_person() {
+    let scene =
+        Scene::new(&json!([{"name": "one", "prompt": "ONE"}, {"name": "look", "type": "gate"}]));
+    let told = scene.stage.dir.join("told");
+    scene.extension("tell", &format!("touch '{}'", told.display()));
+    let log = scene.home().join("pefleet.log");
+    let stop = format!(
+        "kill $(cat '{}/daemon.pid'); sleep 0.2",
+        scene.home().display()
+    );
+    let started = format!("grep -q START '{}'", log.display());
+    let herdr = scene.herdr_that(&stop, "agent get", &started);
+    let tell = scene.home().join("extensions/tell");
+    let mut daemon = scene.start(&[("PEFLEET_HERDR", &herdr), ("PEFLEET_NOTIFY", &tell)]);
+    wait_until("the daemon ends", || daemon.0.try_wait().unwrap().is_some());
+    assert_eq!(scene.goal()["status"], "gate");
+    assert!(told.exists());
 }
 
 /// While git changes a working tree, the files are there before git lists them.

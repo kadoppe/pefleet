@@ -22,11 +22,17 @@ impl Engine {
         if let Err(Halt::Crash(_) | Halt::Refused(_)) = result {
             self.end(&format!("{id}: parking it after the launch"), self.park(id));
         }
-        // The prompt has not been sent, so the goal can wait for the next daemon.
-        if self.settings.refusal.get().is_some() {
+        result
+    }
+
+    /// Ask in the middle of a launch, before the prompt is sent. After a no, or if this process is told to end while it
+    /// waits for the answer, the goal waits for the next daemon.
+    pub fn need_own_home_to_launch(&self, id: &str) -> Chain<()> {
+        let answer = self.need_own_home();
+        if answer.is_err() {
             self.end(&format!("{id}: putting off the launch"), self.put_off(id));
         }
-        result
+        answer
     }
 
     fn put_off(&self, id: &str) -> Chain<Queue> {
@@ -125,7 +131,7 @@ impl Engine {
         queue = self.learn(id, seen, Fact::Place { workdir, backend })?;
 
         // The setup can take long, and the arguments of the agent are in the queue.
-        self.need_own_home()?;
+        self.need_own_home_to_launch(id)?;
         let goal = goal_in(&queue, id)?;
         let old = Handle::of(goal);
         let opening = Opening {

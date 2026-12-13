@@ -94,10 +94,15 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// The goal is under way, so it waits for its turn and does not become pending again.
+    /// The goal is under way, so it waits for its turn and does not become pending again. It keeps its resources.
     pub fn launch_put_off(&mut self, id: &str, seen: &Stamp) -> Done {
         self.launching(id, seen)?;
-        self.update(id, |g| g.set("status", "waiting"));
+        let park_holds = self.config.park_holds;
+        let others = self.queue.held_except(id, park_holds);
+        self.update(id, |g| {
+            let kept = g.holds(park_holds);
+            g.wait_turn(&kept, &others);
+        });
         self.log(format!("INFO {id}: the launch was put off"));
         Ok(())
     }

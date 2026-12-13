@@ -391,10 +391,19 @@ impl Engine {
             git: &git,
         };
         let prompt = requests.prompt(goal, what, text);
-        // Only now, so that nothing can come between the answer and the reading of the files. [`Engine::launch`] puts
-        // the goal back. The other requests use no files, or follow a command or a watcher, where this was asked.
-        if what == What::Step {
-            self.need_own_home()?;
+        // Only now, so that nothing can come between the answer and the reading of the files. The other requests use
+        // none.
+        match what {
+            What::Step => self.need_own_home_to_launch(id)?,
+            What::ResumedStep | What::Errand => {
+                if let Err(halt) = self.need_own_home() {
+                    // The words of the person, or the errand, would get lost without a trace.
+                    let why = "pefleet had to stop before it was sent";
+                    self.answer(queue, id, &|_| failed(why))?;
+                    return Err(halt);
+                }
+            }
+            What::CarryOn | What::Nudge | What::DeclareAgain | What::Fix => {}
         }
         let prompt = match prompt {
             Ok(prompt) => prompt,

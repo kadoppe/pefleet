@@ -48,7 +48,7 @@ impl Engine {
             return Ok((queue, None));
         }
 
-        self.need_own_home()?;
+        self.need_own_home_to_launch(id)?;
         let worktree = text(goal.get("worktree"));
         let worktree = Path::new(&worktree);
         let dir = settings.home.join("setup");

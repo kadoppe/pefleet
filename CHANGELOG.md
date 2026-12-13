@@ -6,11 +6,11 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ### What you have to do
 
-- **A `.pefleet` that is part of the repository is no longer used.** pefleet runs programs from this directory, so with every clone and pull, somebody else could have chosen what runs on your machine. If git tracks anything in it, every command except `stop` now refuses to work and says what you can do. The same goes for a directory that `git config pefleet.home` names. If `.pefleet/` is in your `.gitignore` and you never added a file of it with force, nothing changes. Otherwise, choose one of these:
+- **A `.pefleet` that is part of the repository is no longer used.** pefleet runs programs from this directory, so with every clone and pull, somebody else could have chosen what runs on your machine. If git tracks anything in it, every command now refuses to work (except for `stop`, if it can) and says what you can do. The same goes for a directory that `git config pefleet.home` names. If `.pefleet/` is in your `.gitignore` and you never added a file of it with force, nothing changes. Otherwise, choose one of these:
   - Keep your queue elsewhere: stop the daemon, move or copy the directory out of the repository, and name the new place with `git config pefleet.home DIR`.
   - Take it out of git with the command in the message, put `.pefleet/` into `.gitignore`, and commit both. Your files stay for now, but make a copy first: git overwrites and deletes them when you switch to an older branch that still has them and back. It also deletes the files of others when they pull this commit.
   - Go on as before, from the top of the main checkout: `PEFLEET_HOME=/path/to/.pefleet pefleet ...`. Read what is in the directory first, and again when a pull has changed it.
-- **The same counts while the daemon runs.** If a pull or the landing of a goal makes the directory part of the repository, the daemon uses nothing more from it, sends one notification and ends. The goals wait. Choose one of the ways above, look into the directory, and start the daemon again.
+- **The same counts while the daemon runs.** If a pull or the landing of a goal makes the directory part of the repository, the daemon starts nothing more with these files, sends one notification and ends. The goals wait. Choose one of the ways above, look into the directory, and start the daemon again.
 
 ### Added
 

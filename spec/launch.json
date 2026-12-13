@@ -257,7 +257,15 @@
       ]
     },
     "event": {"type": "launch_put_off", "goal": "a"},
-    "change": {"a": {"set": {"status": "waiting"}}},
+    "change": {"a": {"set": {"status": "waiting", "reserved": false}}},
+    "do": [{"log": "INFO a: the launch was put off"}]
+  },
+  {
+    "name": "the launch was put off: no other goal gets the resources meanwhile",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "resources": ["db"]}]},
+    "event": {"type": "launch_put_off", "goal": "a"},
+    "change": {"a": {"set": {"status": "waiting", "reserved": true}}},
     "do": [{"log": "INFO a: the launch was put off"}]
   },
   {
