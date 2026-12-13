@@ -21,7 +21,8 @@ use crate::place::logical;
 use crate::request::Requests;
 use crate::{facts, files, launch, queue_check, rounds, stop};
 
-/// How long one program may take to answer
+/// How long a terminal, an agent or another program may take to answer. Only the questions about a repository have no
+/// limit, as in a launch.
 const LIMIT: Duration = Duration::from_secs(10);
 
 pub fn run(engine: &Engine) -> Done {
@@ -284,7 +285,17 @@ fn look_at_terminals(engine: &Engine, probe: &Probe, goals: &[&Goal], report: &m
     }
     for (backend, goals) in users {
         let look = match settings.terminal(backend) {
-            Some(terminal) => terminal.look(probe),
+            Some(terminal) => match terminal.look(probe) {
+                Look::Obstacle(Obstacle { why, repair }) => {
+                    let other = match backend == settings.backend {
+                        true => "Or choose another terminal with PEFLEET_BACKEND",
+                        false => "Or give the goal another backend",
+                    };
+                    let repair = format!("{repair}. {other}");
+                    Look::Obstacle(Obstacle { why, repair })
+                }
+                look => look,
+            },
             None => Look::Obstacle(Obstacle {
                 why: format!("there is no terminal called {backend}"),
                 repair: "change the backend of the goal in queue.json".into(),
@@ -321,8 +332,8 @@ fn look_at_places(
         settings,
         git: &git,
     };
-    // A goal that has a worktree keeps it.
-    let new = |goal: &&&Goal| goal.text("worktree").is_none();
+    // Others are there already. A pending goal can have a worktree from an earlier attempt, and is launched again.
+    let new = |goal: &&&Goal| goal.status() == Status::Pending || goal.text("worktree").is_none();
     let mut specs: Vec<(Option<&Goal>, WorkspaceSpec)> = Vec::new();
     for goal in goals.iter().filter(new) {
         // Like a launch, but absolute, because it is shown to a person in some directory.
@@ -357,6 +368,7 @@ fn look_at_places(
             start,
             target,
             cannot_commit,
+            merges,
         } = workspace.foresee(&spec);
         match start {
             Look::Fine(text) => found = Some(text),
@@ -367,10 +379,10 @@ fn look_at_places(
             }
         }
         if let Some(obstacle) = cannot_commit {
-            let scope = if settings.require_commit {
-                only(elsewhere)
-            } else {
-                Scope::Later
+            let scope = match settings.require_commit {
+                true => only(elsewhere),
+                false if merges => only(true),
+                false => Scope::Later,
             };
             report.add(scope, obstacle);
         }
@@ -379,18 +391,29 @@ fn look_at_places(
                 branches.insert(branch);
             }
             Some(Err(why)) => {
-                let stops = goal.filter(|goal| requests.wants_target(goal));
+                let scope = match requests.wants(goal, "target") {
+                    true => only(true),
+                    false => Scope::Later,
+                };
                 let why = format!(
                     "{why}, so the work has no branch that it is meant for. Requests with {{{{target}}}} need one, such as those of the pipelines that open pull requests"
                 );
                 let repair =
                     "check out a branch, or set PEFLEET_BASE or the base of the goal to one".into();
-                report.add(
-                    stops.map_or(Scope::Later, Scope::goal),
-                    Obstacle { why, repair },
-                );
+                report.add(scope, Obstacle { why, repair });
             }
             None => {}
+        }
+        // A goal gets its branch and its starting commit with its worktree.
+        let gaps = goal.filter(|_| !settings.kernel.worktree);
+        let gaps = gaps.map_or(Vec::new(), |goal| requests.gaps(goal));
+        if !gaps.is_empty() {
+            let gaps: Vec<String> = gaps.iter().map(|name| format!("{{{{{name}}}}}")).collect();
+            let gaps = gaps.join(" and ");
+            let why =
+                format!("the requests use {gaps}, which the goal does not have without a worktree");
+            let repair = "set PEFLEET_WORKTREE=1, or use steps that do not need this".into();
+            report.add(only(true), Obstacle { why, repair });
         }
     }
     report.fine.extend(found.filter(|_| all_found));
@@ -456,6 +479,8 @@ fn look_at_tools(engine: &Engine, probe: &Probe, goals: &[Goal], report: &mut Re
                 let why = format!("{why} (needed by {users})");
                 Look::Obstacle(Obstacle { why, repair })
             }
+            // Nothing here needs it yet.
+            Look::Fine(_) if found.goals.is_empty() => continue,
             look => look,
         };
         let scope = if found.goals.is_empty() {

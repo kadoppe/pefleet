@@ -156,20 +156,34 @@ impl Requests<'_> {
         Ok(rules)
     }
 
-    /// Would a request of this goal, now or later, need the branch that the work is meant for?
-    pub fn wants_target(&self, goal: &Goal) -> bool {
+    /// Would a request, now or later, need this placeholder? Without a goal, it is about one without steps of which
+    /// nothing is known.
+    pub fn wants(&self, goal: Option<&Goal>, name: &str) -> bool {
         let home = self.settings.home.join("rules");
         let mut files = vec![home.join("all.md")];
-        for step in items(goal.get("steps")) {
+        for step in goal.map_or(&[][..], |goal| items(goal.get("steps"))) {
             files.push(home.join(format!("{}.md", raw(get(step, "name")))));
             let prompts = files::references(step).into_iter();
             let prompts = prompts.filter(|(kind, _)| *kind == "prompts");
             files
                 .extend(prompts.filter_map(|(kind, name)| files::find(self.settings, kind, &name)));
         }
-        let uses =
-            |file: &PathBuf| fs::read_to_string(file).is_ok_and(|text| text.contains("{{target}}"));
+        let sign = format!("{{{{{name}}}}}");
+        let uses = |file: &PathBuf| fs::read_to_string(file).is_ok_and(|text| text.contains(&sign));
         files.iter().any(uses)
+    }
+
+    /// The placeholders that the requests need and that this goal has no value for, if nothing gives it one before
+    pub fn gaps(&self, goal: &Goal) -> Vec<&'static str> {
+        let has = |name: &str| match name {
+            "branch" => goal.text("branch").is_some(),
+            "base" => goal.text("base_commit").is_some(),
+            _ => self.target(goal).is_some(),
+        };
+        let names = ["branch", "base", "target"].into_iter();
+        names
+            .filter(|name| self.wants(Some(goal), name) && !has(name))
+            .collect()
     }
 
     /// The branch that the work is meant for. It is settled when the worktree is created, because a person may

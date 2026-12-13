@@ -39,7 +39,7 @@ You also need:
 
 Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
 
-[`pefleet doctor`](#check-or-doctor) looks for all of this.
+[`pefleet doctor`](#check-or-doctor) says whether the terminal, the agent and git are there, and jq and the GitHub CLI if a goal needs them. It prints versions, but compares none.
 
 ## Install
 
@@ -744,11 +744,12 @@ Options of `add`:
 
 `doctor` changes nothing and starts no agent and no server. It ends with 1 if something would stop a goal, and with 0 otherwise.
 
-- What stops every goal comes first, then what stops only some, with their IDs. A program that no goal here needs is not mentioned, unless a pipeline in `$PEFLEET_HOME/pipelines/` needs it and it is missing.
+- What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. One that nothing here needs is never mentioned.
 - It looks at what the unfinished goals use. Without any, it looks at what the first one would get from the settings.
 - It cannot know whether the agent is logged in, trusts the directory and has enough permissions. It says where to look.
 - The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several.
-- It calls `gh auth status` if a goal needs the GitHub CLI. That asks GitHub, and it fails if the login for any host has trouble.
+- It calls `gh auth status` if a goal or a pipeline of your own needs the GitHub CLI. That asks GitHub, and it fails if the account in use has trouble on any host.
+- If a setting is invalid, it prints only that, like every other command. Repair it first.
 
 ### queue.json
 

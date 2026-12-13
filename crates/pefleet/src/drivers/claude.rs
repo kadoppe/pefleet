@@ -57,7 +57,7 @@ impl Harness for ClaudeCode {
             ));
         }
         let Some(path) = found else {
-            let repair = "install Claude Code (https://claude.com/claude-code), so that `claude --version` works in this terminal";
+            let repair = "install Claude Code (https://claude.com/claude-code), so that `claude --version` works in this terminal. If it works only in a new one, its directory is missing in the PATH of this one";
             return Look::obstacle(format!("the agent: {}", not_found(kind)), repair);
         };
         // The terminal has a PATH of its own, and may start another one.

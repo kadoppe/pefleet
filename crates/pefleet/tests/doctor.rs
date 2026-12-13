@@ -4,10 +4,12 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::process::Stdio;
+use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
-    Outcome, Stage, executable, outcome, put, repository, root, run, run_git, script, write,
+    Outcome, Stage, executable, outcome, put, read, repository, root, run, run_git, script, write,
 };
 use pefleet::doctor;
 use pefleet::drivers::Probe;
@@ -347,20 +349,191 @@ fn a_base_that_does_not_exist() {
     let text = says(&stage, 1, &[]);
     assert_eq!(
         some(&text),
-        "- a, b: there is no gone in DIR/repo to start from\n  Repair: set another base for the goal in queue.json"
+        "- a, b: there is no gone in DIR/repo to start from\n  Repair: set another base for the goal"
     );
     assert_eq!(every(&text), "");
     // A goal that goes on with a branch needs no base, and neither does one that has a worktree or waits for others.
     run_git(&repo, &["branch", "mine"]);
+    let place = stage.dir.join("place");
+    let place = place.to_str().unwrap();
+    run_git(&repo, &["worktree", "add", "-q", "-b", "pefleet/b", place]);
     put(
         &stage,
         &json!([
             goal("a", json!({"base": "gone", "branch": "mine"})),
-            goal("b", json!({"base": "gone", "worktree": "/some/where"})),
+            goal("b", json!({"base": "gone", "worktree": place})),
             goal("c", json!({"after": ["a"]}))
         ]),
     );
     says(&stage, 0, &[]);
+}
+
+/// What `doctor` says about a goal, and what a launch does with it, have to agree.
+#[test]
+fn a_launch_agrees() {
+    let quick = read(&root().join("pipelines/quick.json"));
+    let quick: Value = serde_json::from_str(&quick).unwrap();
+    let nobody = ("user.useConfigOnly", "true");
+    type Scene<'a> = (&'a str, Value, &'a [(&'a str, &'a str)], &'a str);
+    let scenes: [Scene; 9] = [
+        ("fine", json!({}), &[], ""),
+        (
+            "branch in use",
+            json!({"branch": "main"}),
+            &[],
+            "the branch main is in use in DIR/repo",
+        ),
+        (
+            "place in use",
+            json!({}),
+            &[],
+            "something else is in the place of the worktree",
+        ),
+        (
+            "worktree on another branch",
+            json!({}),
+            &[],
+            "the existing worktree is on another branch",
+        ),
+        (
+            "worktree gone",
+            json!({"worktree": "/no/where", "base": "gone"}),
+            &[],
+            "there is no gone",
+        ),
+        (
+            "branch gone",
+            json!({"adopted": {}, "branch": "gone"}),
+            &[],
+            "the branch gone was taken over",
+        ),
+        (
+            "merge by nobody",
+            json!({"after": ["x", "y"]}),
+            &[
+                ("PEFLEET_REQUIRE_COMMIT", "0"),
+                ("GIT_COMMITTER_NAME", ""),
+                ("GIT_COMMITTER_EMAIL", ""),
+            ],
+            "git does not know who commits",
+        ),
+        (
+            "no worktree",
+            json!({"steps": quick}),
+            &[("PEFLEET_WORKTREE", "0")],
+            "the requests use {{branch}} and {{base}}",
+        ),
+        (
+            "no directory",
+            json!({"cwd": "/no/where"}),
+            &[],
+            "the working directory does not exist",
+        ),
+    ];
+    for (name, more, settings, why) in scenes {
+        let stage = scene();
+        let repo = stage.dir.join("repo");
+        let place = stage.dir.join("repo.worktrees/a");
+        let mut done = Vec::new();
+        match name {
+            "place in use" => write(&place.join("file"), ""),
+            "worktree on another branch" => {
+                let place = place.to_str().unwrap();
+                run_git(&repo, &["worktree", "add", "-q", "-b", "other", place]);
+            }
+            "merge by nobody" => {
+                for id in ["x", "y"] {
+                    run_git(
+                        &repo,
+                        &["switch", "-q", "-c", &format!("pefleet/{id}"), "main"],
+                    );
+                    common::commit(&repo, id);
+                    done.push(goal(id, json!({"status": "done"})));
+                }
+                run_git(&repo, &["switch", "-q", "main"]);
+                run_git(&repo, &["config", nobody.0, nobody.1]);
+            }
+            _ => {}
+        }
+        let mut fields = json!({"cwd": repo});
+        fields
+            .as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        done.push(goal("a", fields));
+        put(&stage, &json!(done));
+        let mut settings = settings.to_vec();
+        // Whether the tools are there is not the question.
+        let gh = root().join("tests/fake-gh").display().to_string();
+        settings.push(("PEFLEET_GH", &gh));
+        let text = says(&stage, i32::from(!why.is_empty()), &settings);
+        assert!(text.contains(why), "{name}: {text}");
+        let mut tick = stage.command(executable(), "herdr");
+        tick.current_dir(&repo).envs(settings).arg("tick");
+        outcome(&stage, tick, "");
+        let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+        let goals = queue["goals"].as_array().unwrap();
+        let status = &goals.iter().find(|goal| goal["id"] == "a").unwrap()["status"];
+        assert_eq!(status == "park", !why.is_empty(), "{name}: {queue}");
+    }
+}
+
+/// It gives up what it is asking, says nothing, and leaves nothing behind.
+#[test]
+fn a_signal() {
+    let stage = scene();
+    write(&stage.stub.join("hang"), "");
+    let temp = stage.dir.join("temp");
+    fs::create_dir(&temp).unwrap();
+    let mut command = stage.command(executable(), "herdr");
+    command
+        .current_dir(stage.dir.join("repo"))
+        .env("TMPDIR", &temp)
+        .arg("doctor");
+    let child = command.stdout(Stdio::piped()).spawn().unwrap();
+    let asked = || {
+        stage
+            .calls("calls.log")
+            .iter()
+            .any(|call| call == "workspace list")
+    };
+    let started = Instant::now();
+    while !asked() {
+        assert!(started.elapsed() < Duration::from_secs(20));
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(files_in(&temp).len(), 2, "its own directory and the answer");
+    // SAFETY: it only sends a signal, to a child that has not been waited for.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    let found = child.wait_with_output().unwrap();
+    assert_eq!(found.status.code(), Some(128 + libc::SIGTERM));
+    assert_eq!(String::from_utf8_lossy(&found.stdout), "");
+    assert_eq!(files_in(&temp), [""; 0]);
+}
+
+#[test]
+fn what_the_github_cli_answers() {
+    let stage = scene();
+    let check = json!([{"name": "one", "prompt": "x", "checks": ["github/pr"]}]);
+    put(&stage, &json!([goal("a", json!({"steps": check}))]));
+    let gh = root().join("tests/fake-gh").display().to_string();
+    write(&stage.stub.join("gh-down"), "");
+    let text = says(&stage, 0, &[("PEFLEET_GH", &gh)]);
+    assert!(
+        text.contains("- whether gh is logged in, because GitHub did not answer."),
+        "{text}"
+    );
+    // The text of the real one for a login that has expired, and an old one that does not know the flag
+    let answer = "github.com\n  X Failed to log in to github.com account me\n  - To forget about this account, run: gh auth logout";
+    let expired = script(
+        &stage.dir.join("bin/gh"),
+        &format!(
+            "#!/bin/bash\n[ $# -lt 3 ] || {{ echo 'unknown flag: --active'; exit 1; }}\necho '{answer}'; exit 1"
+        ),
+    );
+    let expired = expired.path.to_string_lossy().into_owned();
+    let text = says(&stage, 1, &[("PEFLEET_GH", &expired)]);
+    assert!(some(&text).starts_with("- a: gh is not ready: Failed to log in to github.com account me (needed by github/pr)\n"), "{text}");
 }
 
 #[test]
@@ -387,6 +560,11 @@ fn a_target_branch_is_needed_only_where_a_request_names_it() {
     let why = "no branch is checked out in DIR/repo, so the work has no branch";
     let text = says(&stage, 0, &[]);
     assert!(later(&text).contains(why), "{text}");
+    // A rule for all requests hits the first goal, whichever that is.
+    let rule = stage.home().join("rules/all.md");
+    write(&rule, "Compare with {{target}}");
+    assert!(every(&says(&stage, 1, &[])).contains(why));
+    fs::remove_file(rule).unwrap();
     let steps = json!([{"name": "one", "prompt_file": "one.md"}]);
     write(
         &stage.home().join("prompts/one.md"),
@@ -424,7 +602,7 @@ fn tools_are_named_only_if_something_here_needs_them() {
     write(&logged_out, "");
     assert!(!says(&stage, 0, &gh).contains("gh"));
 
-    // Only a pipeline of one's own, with which no goal has been added
+    // Only a pipeline of one's own, with which no goal has been added. What it needs is there, so jq is not mentioned
     let check = json!([{"name": "one", "prompt": "x", "checks": [{"run": "github/pr"}]}]);
     write(
         &stage.home().join("pipelines/mine.json"),
@@ -435,6 +613,7 @@ fn tools_are_named_only_if_something_here_needs_them() {
         later(&text).contains("(needed by github/pr in your pipelines: mine)"),
         "{text}"
     );
+    assert!(!text.contains("jq"), "{text}");
 
     let watch = json!([{"name": "one", "prompt": "x"}, {"name": "gate", "type": "gate", "watch": ["github/ci"]}]);
     let done = json!({"steps": watch, "status": "done", "step": 2, "workdir": "/some/where"});
@@ -449,7 +628,7 @@ fn tools_are_named_only_if_something_here_needs_them() {
     let text = says(&stage, 1, &gh);
     assert_eq!(
         some(&text),
-        "- a, b: gh is not ready: You are not logged into any GitHub hosts. To log in, run: gh auth login (needed by github/ci, github/pr)\n  Repair: gh auth login, and see: gh auth status"
+        "- a, b: gh is not ready: You are not logged into any GitHub hosts. To log in, run: gh auth login (needed by github/ci, github/pr)\n  Repair: see what `gh auth status` says. To log in: gh auth login"
     );
     fs::remove_file(logged_out).unwrap();
     let text = says(&stage, 0, &gh);

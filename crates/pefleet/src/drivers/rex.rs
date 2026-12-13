@@ -63,7 +63,7 @@ impl Terminal for Rex {
     fn look(&self, probe: &Probe) -> Look {
         if self.program.find().is_none() {
             let name = self.program.path.to_string_lossy();
-            let repair = "install Rex (https://www.superlogical.com/rex) and its command. Or choose another terminal with PEFLEET_BACKEND";
+            let repair = "install Rex (https://www.superlogical.com/rex) and its command";
             return Look::obstacle(not_found(&name), repair);
         }
         let rex = || with_version("Rex", &self.program, &[START_NOTHING, "version"], probe);

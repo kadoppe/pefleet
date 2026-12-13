@@ -55,9 +55,7 @@ impl Terminal for Herdr {
         let start = "start Herdr, and run pefleet inside one of its panes";
         if self.program.find().is_none() {
             let name = self.program.path.to_string_lossy();
-            let repair = format!(
-                "install Herdr (https://herdr.dev), then {start}. Or choose another terminal with PEFLEET_BACKEND"
-            );
+            let repair = format!("install Herdr (https://herdr.dev), then {start}");
             return Look::obstacle(not_found(&name), repair);
         }
         let (end, out) = self.program.limited(&["workspace", "list"], probe);

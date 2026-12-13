@@ -327,7 +327,7 @@ pub trait Workspace: Send + Sync {
     /// Is the tool there that this needs? `None` if it needs none.
     fn look(&self, probe: &Probe) -> Option<Look>;
 
-    /// What `prepare` would find. Changes nothing, and asks no remote.
+    /// What would stop `prepare`, as far as that can be told without doing it. Changes nothing, and asks no remote.
     fn foresee(&self, spec: &WorkspaceSpec) -> Foresight;
 
     fn prepare(&self, spec: &WorkspaceSpec, tell: Tell) -> Result<Prepared, String>;
@@ -348,6 +348,8 @@ pub struct Foresight {
     pub target: Option<Result<String, String>>,
     /// Why the worker could not commit.
     pub cannot_commit: Option<Obstacle>,
+    /// Is there a commit to make before the worker starts? Then nothing works without being able to.
+    pub merges: bool,
 }
 
 impl From<Look> for Foresight {
@@ -356,6 +358,7 @@ impl From<Look> for Foresight {
             start,
             target: None,
             cannot_commit: None,
+            merges: false,
         }
     }
 }
