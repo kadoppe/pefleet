@@ -1118,7 +1118,8 @@ The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
 
 ```text
 crates/pefleet-kernel/       the rules: what happens to a queue of goals
-crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which
+crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which,
+                             and tests/outside/ has tests for the whole program
 spec/                        the rules as data, for any implementation
 extensions/                  checks and watchers that come with pefleet
 pipelines/, prompts/         pipelines and their requests
@@ -1130,7 +1131,7 @@ CHANGELOG.md                 what is new in each version
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 packaging/                   what a release needs, with the Homebrew formula
-tests/run.sh                 the test suite for the whole program
+tests/run.sh                 more tests for the whole program, in bash
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
 tests/fake-claude            stand-in for Claude Code as a person starts it

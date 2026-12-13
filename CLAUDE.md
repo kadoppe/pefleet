@@ -13,7 +13,8 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 ## While you work
 
 - `tests/run.sh` tests `target/release/pefleet`, so run `cargo build --release` first. Otherwise you test the old program.
-- Run only the tests that your change can affect, such as `tests/run.sh park`, and everything once at the end.
+- Run only the tests that your change can affect, such as `cargo test -p pefleet --test outside park` and `tests/run.sh park`, and everything once at the end.
+- Write a new test from outside in Rust and not in `tests/run.sh`. [CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test-from-outside) says how.
 - Write the output of a test run to a file and read that. Do not run the tests again to see more of it.
 - Check that each new test fails without your change.
 - Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.
