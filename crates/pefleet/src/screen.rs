@@ -6,6 +6,7 @@ use std::io;
 use std::mem;
 use std::os::fd::RawFd;
 use std::panic;
+use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 use std::thread::{self, ThreadId};
@@ -149,11 +150,15 @@ impl Style {
 
 /// How many columns a character takes. Those that are "ambiguous" in Unicode count as one.
 pub fn width(ch: char) -> usize {
-    const NONE: [(u32, u32); 11] = [
+    const NONE: [(u32, u32); 15] = [
         (0x0300, 0x036f),
         (0x0483, 0x0489),
         (0x0591, 0x05bd),
         (0x064b, 0x065f),
+        (0x0e31, 0x0e31),
+        (0x0e34, 0x0e3a),
+        (0x0e47, 0x0e4e),
+        (0x0eb1, 0x0ebc),
         (0x200b, 0x200f),
         (0x202a, 0x202e),
         (0x2060, 0x206f),
@@ -162,29 +167,87 @@ pub fn width(ch: char) -> usize {
         (0xfe00, 0xfe0f),
         (0xe0000, 0xe01ef),
     ];
-    const TWO: [(u32, u32); 22] = [
+    const TWO: [(u32, u32); 80] = [
         (0x1100, 0x115f),
         (0x231a, 0x231b),
+        (0x2329, 0x232a),
         (0x23e9, 0x23ec),
+        (0x23f0, 0x23f0),
+        (0x23f3, 0x23f3),
         (0x25fd, 0x25fe),
         (0x2614, 0x2615),
         (0x2648, 0x2653),
+        (0x267f, 0x267f),
+        (0x2693, 0x2693),
         (0x26a1, 0x26a1),
+        (0x26aa, 0x26ab),
+        (0x26bd, 0x26be),
+        (0x26c4, 0x26c5),
+        (0x26ce, 0x26ce),
         (0x26d4, 0x26d4),
+        (0x26ea, 0x26ea),
+        (0x26f2, 0x26f3),
+        (0x26f5, 0x26f5),
+        (0x26fa, 0x26fa),
+        (0x26fd, 0x26fd),
         (0x2705, 0x2705),
+        (0x270a, 0x270b),
+        (0x2728, 0x2728),
         (0x274c, 0x274c),
+        (0x274e, 0x274e),
         (0x2753, 0x2755),
+        (0x2757, 0x2757),
         (0x2795, 0x2797),
+        (0x27b0, 0x27b0),
+        (0x27bf, 0x27bf),
+        (0x2b1b, 0x2b1c),
         (0x2b50, 0x2b50),
+        (0x2b55, 0x2b55),
         (0x2e80, 0x303e),
-        (0x3041, 0xa4cf),
+        (0x3041, 0x3247),
+        (0x3250, 0x4dbf),
+        (0x4e00, 0xa4c6),
         (0xa960, 0xa97c),
         (0xac00, 0xd7a3),
         (0xf900, 0xfaff),
-        (0xfe30, 0xfe6f),
-        (0xff00, 0xff60),
+        (0xfe10, 0xfe6b),
+        (0xff01, 0xff60),
         (0xffe0, 0xffe6),
-        (0x1f300, 0x1faff),
+        (0x16fe0, 0x18d08),
+        (0x1aff0, 0x1b2fb),
+        (0x1f004, 0x1f004),
+        (0x1f0cf, 0x1f0cf),
+        (0x1f18e, 0x1f18e),
+        (0x1f191, 0x1f19a),
+        (0x1f200, 0x1f320),
+        (0x1f32d, 0x1f335),
+        (0x1f337, 0x1f37c),
+        (0x1f37e, 0x1f393),
+        (0x1f3a0, 0x1f3ca),
+        (0x1f3cf, 0x1f3d3),
+        (0x1f3e0, 0x1f3f0),
+        (0x1f3f4, 0x1f3f4),
+        (0x1f3f8, 0x1f43e),
+        (0x1f440, 0x1f440),
+        (0x1f442, 0x1f4fc),
+        (0x1f4ff, 0x1f53d),
+        (0x1f54b, 0x1f54e),
+        (0x1f550, 0x1f567),
+        (0x1f57a, 0x1f57a),
+        (0x1f595, 0x1f596),
+        (0x1f5a4, 0x1f5a4),
+        (0x1f5fb, 0x1f64f),
+        (0x1f680, 0x1f6c5),
+        (0x1f6cc, 0x1f6cc),
+        (0x1f6d0, 0x1f6d2),
+        (0x1f6d5, 0x1f6df),
+        (0x1f6eb, 0x1f6ec),
+        (0x1f6f4, 0x1f6fc),
+        (0x1f7e0, 0x1f7f0),
+        (0x1f90c, 0x1f93a),
+        (0x1f93c, 0x1f945),
+        (0x1f947, 0x1f9ff),
+        (0x1fa70, 0x1faf8),
     ];
     let code = ch as u32;
     let within = |ranges: &[(u32, u32)]| ranges.iter().any(|(a, b)| (*a..=*b).contains(&code));
@@ -194,6 +257,13 @@ pub fn width(ch: char) -> usize {
         _ if within(&TWO) || (0x20000..=0x3fffd).contains(&code) => 2,
         _ => 1,
     }
+}
+
+/// Do all terminals agree on the width of this character? Of the others, some are newer than the terminal.
+fn is_certain(ch: char) -> bool {
+    matches!(ch as u32,
+        0..0x300 | 0x2010..0x2027 | 0x2500..0x25fd | 0x2800..0x2900 | 0x3041..0x3097 | 0x30a0..0x3100
+        | 0x4e00..0xa000 | 0xac00..0xd7a4 | 0xff01..0xff61)
 }
 
 pub fn columns(text: &str) -> usize {
@@ -331,7 +401,8 @@ pub fn changes(old: Option<&Grid>, new: &Grid, depth: Depth) -> String {
                 style = Some((cell.fg, cell.bg, cell.bold));
             }
             out.push(cell.ch);
-            cursor = Some(x + width(cell.ch));
+            // If the terminal counts in another way, the rest of the line must not move.
+            cursor = is_certain(cell.ch).then(|| x + width(cell.ch));
         }
     }
     out
@@ -360,7 +431,9 @@ impl Screen {
     /// Both have to be the terminal and stay open. The reason if they are none is for the person.
     pub fn open(input: RawFd, output: RawFd, depth: Depth) -> Result<Screen, String> {
         // SAFETY: isatty looks at any number, also at one that is no open file.
-        if unsafe { libc::isatty(input) != 1 || libc::isatty(output) != 1 } {
+        let terminals = unsafe { libc::isatty(input) == 1 && libc::isatty(output) == 1 };
+        // `select` cannot wait for higher numbers.
+        if !terminals || input >= libc::FD_SETSIZE as RawFd {
             return Err("this needs a terminal to show something in".into());
         }
         let cannot = |what| format!("cannot {what} the terminal: {}", io::Error::last_os_error());
@@ -371,8 +444,7 @@ impl Screen {
             return Err(cannot("read the settings of"));
         }
         // Whoever ends this from outside must not find a changed terminal, so this comes first.
-        let stop = stop::listen();
-        stop::listen_to(libc::SIGQUIT);
+        let stop = stop::listen_all();
         give_back_on_panic();
         *open() = Some(Open {
             input,
@@ -394,11 +466,11 @@ impl Screen {
         raw.c_cc[libc::VMIN] = 1;
         raw.c_cc[libc::VTIME] = 0;
         // SAFETY: the pointer is valid for the time of the call.
-        if unsafe { libc::tcsetattr(input, libc::TCSADRAIN, &raw) } != 0 {
+        if unsafe { libc::tcsetattr(input, libc::TCSANOW, &raw) } != 0 {
             return Err(cannot("set up"));
         }
         // The second screen, without a cursor and without a break at the end of a line
-        send(output, "\x1b[?1049h\x1b[?25l\x1b[?7l")
+        send(output, "\x1b[?1049h\x1b[?25l\x1b[?7l", Some(stop))
             .map_err(|error| format!("cannot write to the terminal: {error}"))?;
         Ok(screen)
     }
@@ -421,20 +493,30 @@ impl Screen {
         }
         // Between these two, a terminal that knows them shows nothing half done.
         let text = format!("\x1b[?2026h{changes}\x1b[?2026l");
-        send(self.output, &text)?;
+        send(self.output, &text, Some(self.stop))?;
         Ok(text.len())
+    }
+
+    /// Send everything with the next picture, because something else has written to the terminal.
+    pub fn forget(&mut self) {
+        self.shown = None;
     }
 
     /// The keys that come within this time, without arrows and the like. `None` if the terminal is gone.
     pub fn keys(&self, millis: u64) -> Option<Vec<char>> {
-        let mut poll = libc::pollfd {
-            fd: self.input,
-            events: libc::POLLIN,
-            revents: 0,
+        let mut wait = libc::timeval {
+            tv_sec: (millis / 1000) as libc::time_t,
+            tv_usec: (millis % 1000 * 1000) as libc::suseconds_t,
         };
-        let millis = millis.try_into().unwrap_or(libc::c_int::MAX);
-        // SAFETY: there is one structure behind the pointer, and it is valid for the time of the call.
-        let ready = unsafe { libc::poll(&mut poll, 1, millis) };
+        // Not `poll`, which says nothing useful about /dev/tty on macOS.
+        // SAFETY: fd_set is a plain C structure, for which all zeros is a valid value. `open` has made sure that the
+        // number fits into it, and the pointers are valid for the time of the calls.
+        let ready = unsafe {
+            let mut set: libc::fd_set = mem::zeroed();
+            libc::FD_SET(self.input, &mut set);
+            let none = ptr::null_mut();
+            libc::select(self.input + 1, &mut set, none, none, &mut wait)
+        };
         if ready <= 0 {
             // Nothing has come, or a signal was faster.
             return Some(Vec::new());
@@ -489,13 +571,17 @@ fn open() -> std::sync::MutexGuard<'static, Option<Open>> {
 /// Make the terminal as it was. Does nothing the second time.
 fn give_back() {
     let Some(open) = open().take() else { return };
-    let _ = send(
-        open.output,
-        "\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l",
-    );
-    // SAFETY: the pointer is valid for the time of the call, and the system has filled in what is behind it. What was
-    // typed and not read goes away, so that it does not end up in the shell.
-    unsafe { libc::tcsetattr(open.input, libc::TCSAFLUSH, &open.before) };
+    // SAFETY: these take plain numbers. If the terminal does not take what is still on its way to it, that has to go, or
+    // the next lines would wait for it forever.
+    unsafe { libc::tcflush(open.output, libc::TCOFLUSH) };
+    let end = "\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
+    let _ = send(open.output, end, None);
+    // What was typed and not read goes away, so that it does not end up in the shell.
+    // SAFETY: the pointer is valid for the time of the call, and the system has filled in what is behind it.
+    unsafe {
+        libc::tcflush(open.input, libc::TCIFLUSH);
+        libc::tcsetattr(open.input, libc::TCSANOW, &open.before);
+    }
 }
 
 /// The message of a panic has to come after the screen is back, or nobody would see it.
@@ -515,9 +601,13 @@ fn give_back_on_panic() {
     });
 }
 
-fn send(output: RawFd, text: &str) -> io::Result<()> {
+/// With `stop`, a signal ends this also when the terminal takes nothing.
+fn send(output: RawFd, text: &str, stop: Option<&AtomicBool>) -> io::Result<()> {
     let mut rest = text.as_bytes();
     while !rest.is_empty() {
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         // SAFETY: the pointer and the length are those of a slice.
         let written = unsafe { libc::write(output, rest.as_ptr().cast(), rest.len()) };
         match usize::try_from(written) {
@@ -610,6 +700,18 @@ mod tests {
         assert_eq!(cut("\u{65e5}\u{672c}\u{8a9e}", 4), "\u{65e5}…");
         assert_eq!(cut("abc", 3), "abc");
         assert_eq!(cut("abc", 0), "");
+    }
+
+    #[test]
+    fn a_character_of_uncertain_width_does_not_move_the_rest() {
+        for wide in ['✨', '⏳', '🆕', '\u{65e5}'] {
+            assert_eq!(width(wide), 2, "{wide}");
+        }
+        for one in ['━', '▒', '●', '◆', '✖', '▸', '⣿', '…'] {
+            assert_eq!(width(one), 1, "{one}");
+        }
+        let all = changes(None, &grid("a✨b"), Depth::Full);
+        assert!(all.contains("a✨\x1b[1;4Hb"), "{all:?}");
     }
 
     #[test]

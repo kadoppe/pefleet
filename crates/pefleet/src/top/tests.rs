@@ -419,3 +419,32 @@ fn the_last_column_of_trace_is_how_it_is_now() {
     let row = text.lines().find(|line| line.contains("│ pager")).unwrap();
     assert!(row.contains("━▒  │"), "{row}");
 }
+
+#[test]
+fn little_data_gives_no_wrong_words() {
+    let now = 1797172200;
+    let quiet = json!({"as_of": now, "history_since": now - 90000, "goals": [
+        {"goal": "a", "status": "gate", "busy_with": "errand", "step": "ok", "steps": []},
+    ]});
+    let grid = draw(&quiet);
+    find(&grid, " 0 records in the last minute");
+    find(&grid, "no goal was under way");
+    // On an errand, the worker is at work although its goal is at a gate.
+    assert!(!grid.text().contains("nobody is at work"));
+    let unknown = json!({"as_of": now, "goals": []});
+    find(&draw(&unknown), "nothing is known yet");
+}
+
+#[test]
+fn a_long_chain_stays_in_its_column() {
+    let goal = |n: usize| {
+        json!({"goal": format!("goal-{n}"), "status": "pending", "waits_for": [
+            {"kind": "after", "goals": [format!("goal-{}", n - 1)]},
+        ]})
+    };
+    let mut goals = vec![json!({"goal": "goal-0", "status": "running", "steps": []})];
+    goals.extend((1..30).map(goal));
+    let text = draw(&json!({"as_of": 1797172200, "goals": goals})).text();
+    assert!(text.contains("└─goal-14"), "{text}");
+    assert_eq!(text.matches('┛').count(), 6, "{text}");
+}

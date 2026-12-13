@@ -6,7 +6,7 @@ use super::full::{
     AMBER, Area, BG, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, ago, block, color, panel,
 };
 use super::object::{
-    AT_WORK, Kind, Steps, Wait, done, goals, holds_up, list, merged, number, numbers, text,
+    Kind, Steps, Wait, at_work, done, goals, holds_up, list, merged, number, numbers, text,
     under_way, waits,
 };
 use crate::screen::{Color, Grid, Style, columns, cut, mix};
@@ -209,7 +209,7 @@ pub fn workers(
     area: Area,
     lines: usize,
 ) {
-    let at_work = goals(object, &AT_WORK);
+    let at_work = at_work(object);
     let remark = "records per minute, the last hour";
     panel(grid, look, area, ("WORKERS", CYAN), remark, 0.0);
     if at_work.is_empty() {
@@ -521,7 +521,10 @@ pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
                 grid.put(x + 1, y, &cut(goal, wide - 2), INK);
             }
             Wait::After(lead, goal, others) => {
-                let x = grid.put(x, y, lead, DIM);
+                // Of a long chain, the end of the lines is enough.
+                let long = lead.chars().count().saturating_sub(wide / 2);
+                let lead: String = lead.chars().skip(long).collect();
+                let x = grid.put(x, y, &lead, DIM);
                 let x = grid.put(x, y, &cut(goal, end.saturating_sub(x)), color(Kind::First));
                 grid.put(x + 1, y, &cut(others, end.saturating_sub(x + 1)), DIM);
             }

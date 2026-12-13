@@ -28,6 +28,19 @@ struct Pty {
 
 impl Pty {
     fn new() -> Pty {
+        let pty = Pty::stuck();
+        let (mut reader, to) = (pty.keys.try_clone().unwrap(), pty.written.clone());
+        thread::spawn(move || {
+            let mut bytes = [0; 4096];
+            while let Ok(read @ 1..) = reader.read(&mut bytes) {
+                to.lock().unwrap().extend(&bytes[..read]);
+            }
+        });
+        pty
+    }
+
+    /// One that nobody reads, so that it soon takes nothing more
+    fn stuck() -> Pty {
         let (mut outside, mut inside) = (0, 0);
         let mut size = libc::winsize {
             ws_row: 44,
@@ -45,18 +58,10 @@ impl Pty {
             libc::fcntl(inside, libc::F_SETFD, libc::FD_CLOEXEC);
             (fs::File::from_raw_fd(outside), OwnedFd::from_raw_fd(inside))
         };
-        let written = Arc::new(Mutex::new(Vec::new()));
-        let (mut reader, to) = (outside.try_clone().unwrap(), written.clone());
-        thread::spawn(move || {
-            let mut bytes = [0; 4096];
-            while let Ok(read @ 1..) = reader.read(&mut bytes) {
-                to.lock().unwrap().extend(&bytes[..read]);
-            }
-        });
         Pty {
             keys: outside,
             inside,
-            written,
+            written: Arc::default(),
         }
     }
 
@@ -215,4 +220,42 @@ fn it_refuses_what_it_cannot_show() {
         assert!(outcome.err.contains(why), "{words:?}: {}", outcome.err);
         assert_eq!(outcome.out, "", "{words:?}");
     }
+}
+
+#[test]
+fn it_waits_for_a_file_that_is_being_written() {
+    let stage = Stage::new();
+    let file = object(&stage);
+    let whole = fs::read(&file).unwrap();
+    fs::write(&file, "").unwrap();
+    let mut pty = Pty::new();
+    let mut top = pty.start(&stage, &["--from", &file]);
+    thread::sleep(Duration::from_millis(300));
+    fs::write(&file, whole).unwrap();
+    pty.wait_for("QUEUE");
+    pty.keys.write_all(b"q").unwrap();
+    assert!(top.wait().unwrap().success());
+}
+
+#[test]
+fn a_signal_ends_it_also_when_the_terminal_takes_nothing() {
+    let stage = Stage::new();
+    let pty = Pty::stuck();
+    let before = pty.settings();
+    let mut top = pty.start(&stage, &["--from", &object(&stage)]);
+    let end = Instant::now() + Duration::from_secs(20);
+    while pty.settings() == before {
+        assert!(Instant::now() < end);
+        thread::sleep(Duration::from_millis(10));
+    }
+    // By then, the first picture is more than the terminal holds back.
+    thread::sleep(Duration::from_millis(500));
+    while top.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "it goes on");
+        // SAFETY: this is a process that this test has started and not waited for yet.
+        unsafe { libc::kill(top.id() as libc::pid_t, libc::SIGTERM) };
+        thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(top.wait().unwrap().code(), Some(143));
+    assert_eq!(pty.settings(), before);
 }

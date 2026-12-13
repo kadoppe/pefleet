@@ -202,7 +202,11 @@ fn trace(grid: &mut Grid, object: &Value, steps: &Steps, area: Area, window: &Wi
         }
     }
     if rows.is_empty() {
-        grid.put(area.x + 2, area.y + 1, "nothing is known yet", DIM);
+        let text = match window.is_known(window.columns - 1) && window.known < window.to {
+            true => "no goal was under way",
+            false => "nothing is known yet",
+        };
+        grid.put(area.x + 2, area.y + 1, text, DIM);
     }
     if shown < rows.len() {
         let more = format!("+{} more", rows.len() - shown);

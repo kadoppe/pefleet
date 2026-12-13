@@ -12,6 +12,7 @@ mod past;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
+use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
@@ -57,7 +58,11 @@ pub fn run(from: &Path, still: bool, local: fn(i64) -> String) -> Result<End, St
             local,
         };
         if screen.show(full::draw(&source.object, &look)).is_err() {
-            return Ok(End::Left);
+            return Ok(if screen.is_told_to_end() {
+                End::Signal
+            } else {
+                End::Left
+            });
         }
         // What is left until the next picture. If this one took longer, the next one shows how things are by then.
         let pace = if still {
@@ -77,6 +82,8 @@ pub fn run(from: &Path, still: bool, local: fn(i64) -> String) -> Result<End, St
             match key {
                 'q' | '\u{3}' => return Ok(End::Left),
                 'm' => still = !still,
+                // Ctrl-L, as elsewhere: something has written over the view.
+                '\u{c}' => screen.forget(),
                 't' => span = (span + 1) % SPANS.len(),
                 'T' => span = (span + SPANS.len() - 1) % SPANS.len(),
                 _ => {}
@@ -103,10 +110,21 @@ struct Source<'a> {
 impl Source<'_> {
     fn open(path: &Path) -> Result<Source<'_>, String> {
         let cannot = |why: String| format!("cannot read {}: {why}", path.display());
-        let text = fs::read(path).map_err(|error| cannot(error.to_string()))?;
+        let begun = Instant::now();
+        let (text, object) = loop {
+            let text = fs::read(path).map_err(|error| cannot(error.to_string()))?;
+            match parse(&text) {
+                Ok(object) => break (text, object),
+                // Somebody may be writing it at this moment.
+                Err(_) if begun.elapsed() < Duration::from_secs(2) && is_file(path) => {
+                    thread::sleep(Duration::from_millis(50));
+                }
+                Err(why) => return Err(cannot(why)),
+            }
+        };
         Ok(Source {
             path,
-            object: parse(&text).map_err(cannot)?,
+            object,
             text,
             read_at: Instant::now(),
             turns: BTreeMap::new(),
@@ -120,8 +138,7 @@ impl Source<'_> {
             return;
         }
         self.read_at = Instant::now();
-        // To open a pipe again could wait forever.
-        if !fs::metadata(self.path).is_ok_and(|file| file.is_file()) {
+        if !is_file(self.path) {
             return;
         }
         let Ok(text) = fs::read(self.path) else {
@@ -135,6 +152,11 @@ impl Source<'_> {
             (self.text, self.object) = (text, object);
         }
     }
+}
+
+/// Not a pipe: to open one again could wait forever.
+fn is_file(path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|file| file.is_file())
 }
 
 /// The first object in a text. There may be one line for each queue.

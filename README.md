@@ -278,7 +278,7 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 
 `pefleet top --from FILE` shows how a queue is: who works on what, what needs you, who waits for whom, and how it came to that. It only looks and changes nothing. So far, it can only show a file with the state of a queue as JSON, and no command writes such a file yet. [`crates/pefleet/tests/texts/top.json`](crates/pefleet/tests/texts/top.json) is an example.
 
-- **The fire** is as high as the workers were busy, with the newest on the right. It turns orange where a goal got done. The eyes of the face next to it glow while a daemon runs.
+- **The fire** is as high as the workers were busy, with the newest on the right. Where a goal got done, an orange flame goes up over that, and only its bright part is as high as the workers were busy. The eyes of the face next to it glow if a daemon runs.
 - **LINE** has a column for each step and a mark for each goal. `BOTTLENECK` names a resource that most of the waiting goals wait for.
 - **TRACE** has a line for each goal, up to the last 3 hours. For longer spans, **FLOW** shows how many goals were in which state. A dotted line means that nothing is known about this time.
 
@@ -286,9 +286,10 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 |---|---|
 | `t`, `T` | Show a longer or a shorter time: 1, 3, 12 or 24 hours, or 7 days |
 | `m` | Stop what moves only for decoration, or start it again. `--still` begins without it |
+| Ctrl-L | Draw everything again |
 | `q`, Ctrl-C | Quit |
 
-`top` reads the file again each second. If the file is older than 15 seconds, the first line says so. The terminal needs at least 110 columns and 38 lines. If `COLORTERM` is `truecolor` or `24bit`, it gets exact colors, otherwise the nearest of 256.
+`top` reads the file again each second. All of it is how things were when the state was written down. If that was more than 15 seconds ago, the first line says when. The terminal needs at least 110 columns and 38 lines. If `COLORTERM` is `truecolor` or `24bit`, it gets exact colors, otherwise the nearest of 256.
 
 ## Dependencies and resources
 

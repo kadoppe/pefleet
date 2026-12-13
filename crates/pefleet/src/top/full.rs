@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::object::{AT_WORK, Kind, Steps, done, goals, list, number, text, under_way};
+use super::object::{Kind, Steps, at_work, done, goals, list, number, text, under_way};
 use super::{fire, panels, past};
 use crate::screen::{Color, Grid, Style, columns, mix};
 
@@ -260,7 +260,7 @@ struct Layout {
 fn layout(object: &Value, height: usize) -> Layout {
     let limit = number(&object["slots"], "limit").unwrap_or(0);
     let limit = usize::try_from(limit).unwrap_or(0).min(8);
-    let workers = goals(object, &AT_WORK).len();
+    let workers = at_work(object).len();
     let places = workers.max(limit).max(4);
     // Without the first line, the line of steps, and the last one
     let rest = |fire: usize| height - fire - 7;
@@ -353,7 +353,7 @@ fn head(grid: &mut Grid, object: &Value, look: &Look) {
     let counts = super::object::numbers(&object["pulse"], "counts");
     let every = number(&object["pulse"], "every").unwrap_or(5).max(1);
     let minute = counts.iter().rev().take((60 / every).max(1) as usize);
-    let minute = format!("{} records in the last minute", minute.sum::<f64>());
+    let minute = format!("{} records in the last minute", minute.sum::<f64>() as u64);
     if x + columns(&minute) + 2 < end {
         grid.put(end - columns(&minute) - 2, 0, &minute, DIM);
     }

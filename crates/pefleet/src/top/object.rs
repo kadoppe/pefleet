@@ -36,7 +36,16 @@ pub fn goals<'a>(object: &'a Value, states: &[&str]) -> Vec<&'a Value> {
         .collect()
 }
 
-pub const AT_WORK: [&str; 2] = ["launching", "running"];
+/// Those whose worker has something to do. On an errand, it works while its goal is at a gate.
+pub fn at_work(object: &Value) -> Vec<&Value> {
+    let goals = list(object, "goals").iter();
+    goals
+        .filter(|goal| {
+            ["launching", "running"].contains(&text(goal, "status"))
+                || text(goal, "busy_with") == "errand"
+        })
+        .collect()
+}
 
 /// Those that have begun and are not done
 pub fn under_way(object: &Value) -> Vec<&Value> {
