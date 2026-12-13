@@ -275,6 +275,7 @@ pub struct WorkspaceSpec {
     /// The starting commit is settled already.
     pub base_known: bool,
     pub after: Vec<Predecessor>,
+    /// The branch the work is meant for, once that is settled. Empty if there is none.
     pub target: Option<String>,
     /// Untracked files to copy, in addition to those of the setting.
     pub copy: Vec<String>,

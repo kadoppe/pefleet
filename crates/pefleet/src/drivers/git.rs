@@ -18,6 +18,8 @@ pub struct Listed {
     pub path: PathBuf,
     /// `None` on a detached HEAD, which includes a branch in the middle of a rebase.
     pub branch: Option<String>,
+    /// The commit that is checked out. A bare repository has none.
+    pub head: Option<String>,
 }
 
 impl Repo<'_> {
@@ -67,7 +69,12 @@ impl Repo<'_> {
                 worktrees.push(Listed {
                     path: path.into(),
                     branch: None,
+                    head: None,
                 });
+            } else if let Some(head) = line.strip_prefix("HEAD ")
+                && let Some(last) = worktrees.last_mut()
+            {
+                last.head = Some(head.into());
             } else if let Some(branch) = line.strip_prefix("branch refs/heads/")
                 && let Some(last) = worktrees.last_mut()
             {
@@ -112,6 +119,14 @@ impl Repo<'_> {
 
     pub fn is_ancestor(&self, ancestor: &str, of: &str) -> bool {
         self.holds(&["merge-base", "--is-ancestor", ancestor, of])
+    }
+
+    /// Does a branch, a remote-tracking branch or a tag contain this commit? False if git does not know.
+    pub fn is_on_a_ref(&self, commit: &str) -> bool {
+        let refs = ["refs/heads", "refs/remotes", "refs/tags"];
+        let mut args = vec!["for-each-ref", "--count=1", "--contains", commit];
+        args.extend(refs);
+        self.ask(&args).is_some()
     }
 
     /// False at the top of a bare repository.

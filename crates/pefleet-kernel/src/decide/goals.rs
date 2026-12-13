@@ -192,6 +192,10 @@ impl Work<'_> {
             });
             return Ok(());
         }
+        // A second clean at the same time was faster.
+        if goal.text("worktree").is_none() {
+            return Err(stale(id));
+        }
         let (worktree, branch) = (text(goal.get("worktree")), text(goal.get("branch")));
         let now = self.now;
         self.update(id, |g| {

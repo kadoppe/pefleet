@@ -235,6 +235,11 @@ A check sends the worker back once. A worker that did not fix the problem after 
 rarely does so the second time. The request carries a new token: the declaration that was just checked
 is still on the screen, and with the old token it would count as the next one.
 
+A check that passes may have done something, and not only looked. The one that lands work does (see
+"Landing"). Nothing guarantees that a check runs only once: the orchestrator can stop between the end of
+the check and the write of its answer, and then asks again. So such a check first looks whether its work
+is already done. What it prints goes to the log, because nothing else would show what it did.
+
 Checks run inside the round. This keeps the order of events simple, at the price that a slow check
 delays all goals, which is why there is a time limit.
 
@@ -262,6 +267,27 @@ the main checkout.
 
 The location is a setting. If the directory cannot be created, for example because the parent is not
 writable, the goal is parked.
+
+### One queue per repository
+
+With many worktrees, "the current directory" says little. A person looks into the worktree of a goal and
+wants to approve it from there, and a worker in it may ask for the list. If the queue belonged to the
+current directory, each of them would find another one, or an empty one. So there is one queue per
+repository, in the main checkout, and every command finds it from everywhere.
+
+- **A copy in a worktree is never used.** Untracked files are copied into worktrees, and the state can be
+  among them. A copy looks exactly like a queue that somebody made there on purpose, so the orchestrator
+  does not try to tell them apart. It uses the one in the main checkout and says that there is another.
+- **It does not begin an empty queue beside another one that it can see.** To a person that would look
+  as if all goals were gone. It stops and names the command for each of the two wishes.
+- **A goal means the same wherever it is added.** Its starting point and its directory come from the main
+  checkout. If they came from the worktree in which the person happens to be, the goal would start from
+  another commit, and lose its directory when that worktree is cleaned up.
+- **The repository cannot say where its queue is.** The settings next to the queue are a script. A tracked
+  file that names the place would let a clone or a pull choose which script runs. The configuration
+  of git is local, so it can name one. Files that it includes do not count, because they can be tracked.
+- **Where git cannot name the main checkout, it does not guess.** This is so for a bare repository. The
+  place has to be set once.
 
 ### The starting point of the branch
 
@@ -482,9 +508,12 @@ examine.
 
 Cleaning up is a separate command, `clean`, that a person runs. It only handles finished goals,
 leaves the removal to git, and never forces it. If there are uncommitted changes or untracked files
-that are not ignored, git refuses and the worktree stays. Branches are never deleted, so the results
-remain on them. The worker's place in the terminal loses its working directory, so it is closed, but
-only if the worktree was removed.
+that are not ignored, git refuses and the worktree stays. git does not refuse if `HEAD`
+is detached at a commit that no branch or tag contains, so pefleet looks for that itself and keeps such
+a worktree too. Branches are never deleted, so the results remain on them. The worker's place in the
+terminal loses its working directory, so it is closed, but only if the worktree was removed. A worktree
+that does not exist any more, and that git does not list either, counts as removed: pefleet may have
+died before it wrote that down, and the rest still has to be done.
 
 ## Confirming that a prompt arrived
 
@@ -952,6 +981,47 @@ undo, so a person does it if it is needed.
 A parked goal can be sent back to an earlier work step with the same command. This is for cases such
 as a goal parked during the implementation, where it turns out that the design was based on a wrong
 assumption. To continue the same step, resume it instead.
+
+### Landing
+
+The gate before a merge is one of the typical ones above. Without pull requests, somebody then has to do
+the merge, and with several approved goals, each one needs the trunk with the one before it, and a new
+run of the tests. This can be a step after the gate. An approval there means that the work may go in.
+
+The work is divided as everywhere else. Merging can need understanding, so the worker does that, in its
+own worktree. Moving the trunk must be right every time, so a program does that: a check at the end of
+the step. It moves the trunk only if that is still the commit that was merged and tested, and git
+itself compares the two. An agent that is told the same would be one forced move away from losing work.
+
+The trunk belongs to a person, and is usually checked out where they work. To move only the branch
+would leave their files behind. They would look like changes that undo the landed work, and the next
+commit could do just that. So the files are updated with the branch. git can do this without touching
+anything it does not have to, and refuses if something is in the way. Stashing the changes of the
+person and bringing them back was rejected: that can end in a conflict, in a checkout that nobody is
+looking at. If it cannot be done safely, the goal is parked, like everything that code cannot decide.
+
+**What an approval covers.** The person approved one commit, and something else lands, because the trunk
+has moved on. Asking again every time would make the approval worthless. Never asking would let code in
+that nobody has seen. What git makes of the approved commit and the trunk without help needs no new
+look. Neither do files in which git found a conflict, since resolving these is what the worker was asked
+to do. Everything else does. The check repeats the merge on its own and compares, so this does not
+depend on what the worker says. For the same reason, the commits of another goal that has not landed
+need a look, even if they came in before the approval: the person who approved one goal may not know
+that it brings another one.
+
+The person answers with `accept`. The check remembers what it has shown, and lets exactly that pass when
+a person runs it. The record alone would not be enough, because the orchestrator could stop after
+writing it and before anybody was asked.
+
+**A trunk that keeps moving.** A person may commit to the trunk while the tests run. The worker looks
+once more before it declares completion, and a check of its own looks after that. It is apart from the
+others because a check sends the worker back only once, and a moving trunk is not a mistake of the
+worker. Each has a limit, and after that a person is asked.
+
+One goal lands at a time. The step holds a resource for that, and the one for running all tests too,
+because it may have to. Both are taken at once, so there is no deadlock. A goal that is parked while
+landing keeps them. That holds up the others, but it also means that the result is still up to date when
+the person has made room for it.
 
 ### Receiving verdicts from outside
 

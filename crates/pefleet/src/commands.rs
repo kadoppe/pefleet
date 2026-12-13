@@ -27,7 +27,7 @@ const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard 
 
 pub type Done = Result<(), Failure>;
 
-/// Run a command. `words` are its name and its arguments.
+/// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
     let waits = ["tick", "run", "accept"];
@@ -48,9 +48,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     }
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    let (command, rest) = words.split_first().unwrap_or((&"help", &[]));
-    // Like no command at all
-    let command = if command.is_empty() { &"help" } else { command };
+    let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
     match *command {
         "init" => init(&engine),
         "add" => add(&engine, rest),
@@ -65,10 +63,6 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
         "rm" => remove(&engine, rest),
         "stop" => stop_daemon(&engine),
-        "help" | "-h" | "--help" => {
-            say(USAGE.trim_end());
-            Ok(())
-        }
         "tick" => tick(&engine),
         "run" => {
             need_sound_queue(&engine)?;
@@ -91,7 +85,8 @@ pub fn need_queue(engine: &Engine) -> Done {
         return Ok(());
     }
     let path = engine.store.path.display();
-    told(format!("no queue at {path} (create it with: pefleet init)"))
+    let init = engine.settings.command("init");
+    told(format!("no queue at {path} (create it with: {init})"))
 }
 
 /// The first argument, which must not be empty
@@ -180,13 +175,15 @@ pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure
 }
 
 pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
-    let good = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-    if name.is_empty() || !name.bytes().all(good) {
+    if !files::is_pipeline_name(name) {
         return told(format!("malformed pipeline name: {name}"));
     }
     match files::find(settings, "pipelines", &format!("{name}.json")) {
         Some(file) => read_steps(&file, "pipeline", &file.to_string_lossy()),
-        None => told(format!("no such pipeline: {name}")),
+        None => {
+            let there = files::pipelines(settings).join(", ");
+            told(format!("no such pipeline: {name} (there are: {there})"))
+        }
     }
 }
 
@@ -199,9 +196,8 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
         [id, prompt, options @ ..] if !id.is_empty() && !prompt.is_empty() => (id, prompt, options),
         _ => return told(ADD_USAGE),
     };
-    let own_cwd = settings.cwd.to_string_lossy();
     let (mut after, mut resources, mut timeout) = ("", "", "null");
-    let (mut cwd, mut base, mut backend) = (&*own_cwd, "", "");
+    let (mut cwd, mut base, mut backend) = ("", "", "");
     let (mut branch, mut agent_args) = ("", "");
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
@@ -236,7 +232,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
                 steps = if option == "--pipeline" {
                     read_pipeline(settings, name)?
                 } else {
-                    read_steps(&settings.cwd.join(name), "step definitions", name)?
+                    read_steps(&settings.here.join(name), "step definitions", name)?
                 };
                 continue;
             }
@@ -254,7 +250,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     };
     set("id", json!(id));
     set("prompt", json!(prompt));
-    set("cwd", json!(cwd));
+    set("cwd", json!(settings.goal_dir(cwd)?.to_string_lossy()));
     set("after", json!(separated(after)));
     set("resources", json!(separated(resources)));
     set("status", json!("pending"));
@@ -330,7 +326,8 @@ fn check(engine: &Engine) -> Done {
     if !found.is_empty() {
         return told(found.join("\n"));
     }
-    say("OK");
+    // With the place, because it does not depend on the directory that the person is in
+    say(&format!("OK: {}", engine.settings.home.display()));
     Ok(())
 }
 

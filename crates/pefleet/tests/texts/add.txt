@@ -1,5 +1,5 @@
 $ pefleet add a x
-! pefleet: no queue at DIR/home/queue.json (create it with: pefleet init)
+! pefleet: no queue at DIR/home/queue.json (create it with: PEFLEET_HOME=DIR/home pefleet init)
 (exit code 1)
 $ pefleet init
 Created DIR/home/queue.json
@@ -30,7 +30,7 @@ $ pefleet add g x --pipeline lost
 ! g: no such file in prompts: lost.md
 (exit code 1)
 $ pefleet add g x --pipeline nothing
-! pefleet: no such pipeline: nothing
+! pefleet: no such pipeline: nothing (there are: full-pr, full-trunk, lost, mine, quick-pr, quick-trunk)
 (exit code 1)
 $ pefleet add g x --pipeline ../x
 ! pefleet: malformed pipeline name: ../x
@@ -63,7 +63,7 @@ $ pefleet add g
     {
       "id": "b",
       "prompt": "x",
-      "cwd": "sub",
+      "cwd": "DIR/sub",
       "after": [
         "a"
       ],

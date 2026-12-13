@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Put the work of a goal on the branch it is meant for, the trunk. This check has a side effect: if all is well,
+# it moves the trunk forward to the last commit of the goal. It never forces, never pushes, and does nothing the
+# second time. Where the trunk is checked out, the files are updated with it.
+# Needs git 2.38. Writes to the state directory:
+#   landing.diff   what the worker changed after the approval, beyond files with conflicts
+#   shown          the commits that a person was asked to look at again. Accepting the goal after that lands them
+set -uo pipefail
+export LC_ALL=C
+person() { printf '%s\n' "$*"; exit 20; }
+moved() { echo "$target has moved. Merge refs/heads/$target into your branch, and follow the request for this step from there."; exit 10; }
+commit() { git rev-parse -q --verify "$1^{commit}"; }
+# Is the first commit part of the second one? A failure of git is not a no.
+within() { git merge-base --is-ancestor "$1" "$2"; case $? in 0) ;; 1) return 1 ;; *) exit 1 ;; esac; }
+# The first lines, separated by commas
+some() { awk 'NR <= 5 { printf "%s%s", (NR > 1 ? ", " : ""), $0 } END { if (NR > 5) printf " and %d more", NR - 5 }'; }
+
+target="${PEFLEET_GOAL_TARGET:-}"; branch="${PEFLEET_GOAL_BRANCH:-}"; state="$PEFLEET_GOAL_STATE"
+[ -n "${PEFLEET_GOAL_WORKTREE:-}" ] && [ -n "$branch" ] || person "Only a goal with a worktree can land."
+[ -n "$target" ] || person "The goal has no branch to land on."
+[ "$target" != "$branch" ] || person "The goal works on $target itself, so there is nothing to land."
+# git would move the branch behind such a name, and that one may be checked out.
+if real=$(git symbolic-ref -q "refs/heads/$target"); then
+  person "$target is only another name for ${real#refs/heads/}. Stop the daemon, set \"target\" of the goal in queue.json to that, start the daemon, and use accept."
+fi
+
+# From here on, only these two commits count, whatever happens to the branches.
+work=$(commit "refs/heads/$branch") || { echo "cannot read $branch" >&2; exit 1; }
+trunk=$(commit "refs/heads/$target") || person "There is no local branch $target to land on."
+if within "$work" "$trunk"; then echo "$target already contains the work"; exit 0; fi
+within "$trunk" "$work" || moved
+tested=$(cat "$state/tested" 2>/dev/null); hash='^[0-9a-f]{40,64}$'
+if ! [[ "$tested" =~ $hash ]] || [ "$(git rev-parse -q --verify "$tested^{tree}")" != "$(git rev-parse "$work^{tree}")" ]; then
+  echo "There is no record that all tests passed on your last commit. Run all of them on it, then record it: git rev-parse HEAD > \"$state/tested\""
+  exit 10
+fi
+
+# --- Is this what the person has approved? ---
+# The approved commit and the trunk, merged as git merges them. Only files that git could not merge may differ.
+conflicts=""; look=""
+approved=$(commit "${PEFLEET_STEP_COMMIT:-}")
+if [ -n "$approved" ] && within "$approved" "$work"; then
+  merge=$(git -c core.quotePath=false merge-tree --write-tree --name-only --no-messages "$approved" "$trunk")
+  [ $? -le 1 ] && [ -n "$merge" ] || { echo "cannot merge the approved commit and $target once more (this needs git 2.38)" >&2; exit 1; }
+  expected=$(head -1 <<<"$merge"); conflicts=$(sed 1d <<<"$merge")
+else
+  approved=""; expected="$trunk"
+fi
+changed=$(git -c core.quotePath=false diff --name-only --no-renames --ignore-submodules=none "$expected" "$work" --) || exit 1
+others=""
+while IFS= read -r file; do
+  case $'\n'"$conflicts"$'\n' in *$'\n'"$file"$'\n'*) ;; *) others="$others$file"$'\n' ;; esac
+done <<<"$changed"
+others=$(sed '/^$/d' <<<"$others")
+if [ -n "$others" ]; then
+  git diff --no-ext-diff --ignore-submodules=none "$expected" "$work" -- > "$state/landing.diff" || exit 1
+  if [ -n "$approved" ]; then look=" After the approval, the worker changed more than the conflicts: $(some <<<"$others"). See $state/landing.diff."
+  else look=" It is not known which commit was approved. See $state/landing.diff for all that would land."; fi
+fi
+
+# What the branch was built on, and what was merged into it since, has to be on the trunk already. Otherwise the
+# work of another goal would land with this one. The trunk of a remote can be ahead of the local one.
+base=$(commit "${PEFLEET_GOAL_BASE:-}")
+sources=$(git rev-list --merges --first-parent --parents "${base:-$trunk}..$work" | cut -d' ' -f3-) || exit 1
+sources="$base $sources"
+known="$trunk"
+for remote in $(git remote); do known="$known $(commit "refs/remotes/$remote/$target")"; done
+if [ -n "${sources//[[:space:]]/}" ]; then
+  # These are lists of commits.
+  # shellcheck disable=SC2086
+  foreign=$(git -c log.showSignature=false log --no-merges --format='%h %s' $sources --not $known) || exit 1
+  [ -z "$foreign" ] || look="$look It would also bring commits that are not from this goal and not on $target: $(some <<<"$foreign")."
+fi
+# Only accept runs this for a parked goal. In a round the goal is running, so a daemon that died right after writing
+# the file cannot pass for a person who has looked.
+if [ -n "$look" ] && ! { [ "${PEFLEET_GOAL_STATUS:-}" = park ] && [ "$(cat "$state/shown" 2>/dev/null)" = "$work $trunk" ]; }; then
+  echo "$work $trunk" > "$state/shown" || exit 1
+  person "Look again, then use accept to land it, or reject.$look"
+fi
+
+# --- Where is the trunk in use? ---
+# On some file systems, MAIN and main are the same branch, and git shows the name that somebody typed.
+lower() { if [ "$(git config --type=bool core.ignorecase)" = true ]; then tr '[:upper:]' '[:lower:]' <<<"$1"; else printf '%s\n' "$1"; fi; }
+# Set here to the main checkout if the trunk is checked out there
+find_trunk() {
+  local list line place="" main=""
+  here=""
+  list=$(git worktree list --porcelain) || exit 1
+  while IFS= read -r line; do
+    case "$line" in
+      "worktree "*) place="${line#worktree }"; [ -n "$main" ] || main="$place" ;;
+      "branch refs/heads/"*)
+        line="${line#branch refs/heads/}"
+        [ "$(lower "$line")" = "$(lower "$target")" ] || continue
+        [ "$line" = "$target" ] || person "The branch to land on is called $target, but $place has it checked out as $line. Switch that to the right spelling, then use accept."
+        [ "$place" = "$main" ] || person "$target is checked out in the worktree $place. Switch that to another branch, then use accept."
+        here="$place" ;;
+    esac
+  done <<<"$list"
+}
+find_trunk
+# In the middle of a rebase or bisect, git does not list the branch.
+common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+for dir in "$common" "$common"/worktrees/*; do
+  if grep -qxF -e "refs/heads/$target" "$dir/rebase-merge/head-name" "$dir/rebase-merge/update-refs" "$dir/rebase-apply/head-name" 2>/dev/null \
+    || grep -qxF -e "$target" "$dir/BISECT_START" 2>/dev/null; then
+    person "A rebase or bisect of $target is under way (see $dir). End it, then use accept."
+  fi
+done
+
+result="$target moved from ${trunk:0:12} to ${work:0:12}"
+[ -z "$conflicts" ] || result="$result. Conflicts were resolved in $(some <<<"$conflicts")"
+if [ -z "$here" ]; then
+  # git does this only if the trunk is still where it was.
+  if ! out=$(git -c core.hooksPath=/dev/null update-ref -m "pefleet: land ${PEFLEET_GOAL_ID:-}" "refs/heads/$target" "$work" "$trunk" 2>&1); then
+    [ "$(commit "refs/heads/$target")" = "$trunk" ] || moved
+    person "git cannot move $target: $out"
+  fi
+  find_trunk
+  [ -z "$here" ] || person "$result, but somebody checked it out in $here at the same moment. The files there may be older than the branch. Compare them with git status, then use accept."
+  echo "$result"; exit 0
+fi
+
+# --- The trunk is checked out, and a person works there ---
+[ "$(git -C "$here" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] \
+  || person "$target is checked out, but git does not say where its files are (only $here). Switch to another branch there, then use accept."
+own=$(git -C "$here" rev-parse --absolute-git-dir) || exit 1
+for name in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_START rebase-merge rebase-apply sequencer; do
+  [ ! -e "$own/$name" ] || person "$target is checked out in $here, and git is in the middle of something there ($name). End it, then use accept."
+done
+busy() { [ ! -e "$own/index.lock" ] || { echo "another git command is at work in $here. If there is none, remove $own/index.lock"; exit 30; }; }
+busy
+# git updates the files and leaves alone what this does not touch: unstaged, staged and untracked files. If one of
+# them is in the way, it changes nothing. Ignored files count only with the last option.
+if ! out=$(GIT_REFLOG_ACTION="pefleet: land ${PEFLEET_GOAL_ID:-}" git -C "$here" -c core.hooksPath=/dev/null \
+    merge --ff-only --no-squash --no-autostash --no-overwrite-ignore "$work" 2>&1); then
+  [ "$(commit "refs/heads/$target")" = "$trunk" ] || moved
+  busy
+  person "git cannot update the files in $here, where $target is checked out. Move or stash what is in the way, then use accept. If you commit it to $target, use continue. $out"
+fi
+[ "$(git -C "$here" symbolic-ref -q HEAD)" = "refs/heads/$target" ] && [ "$(commit "refs/heads/$target")" = "$work" ] \
+  || person "Somebody switched branches in $here or moved $target at the same moment, so the work of this goal may be on another branch now. Look at git status and git reflog there. $target was at $trunk, and the work is $work."
+echo "$result"

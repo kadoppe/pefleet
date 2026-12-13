@@ -144,6 +144,7 @@ fn environment(
         _ => OsString::new(),
     };
     let attempts = get(goal.get("attempts"), &text(&duty.name));
+    let arrival = get(goal.get("reached"), &text(&duty.name));
     let session = facts::session(&settings.harness(), goal);
     let about = [
         ("ID", goal.id().into()),
@@ -153,6 +154,8 @@ fn environment(
         ("WORKTREE", own(goal.get("worktree"))),
         ("WORKDIR", own(goal.get("workdir"))),
         ("BASE", own(goal.get("base_commit"))),
+        ("TARGET", own(goal.get("target"))),
+        ("STATUS", own(goal.get("status"))),
         ("TRANSCRIPT", session.unwrap_or_default().into()),
     ]
     .map(|(name, value)| (format!("PEFLEET_GOAL_{name}"), value));
@@ -161,6 +164,7 @@ fn environment(
         ("PEFLEET_STEP", text(&duty.name).into()),
         ("PEFLEET_STEP_STARTED_AT", own(started)),
         ("PEFLEET_STEP_ATTEMPT", own(alt(attempts, &Value::from(1)))),
+        ("PEFLEET_STEP_COMMIT", own(get(arrival, "commit"))),
         ("PEFLEET_ERRAND_KEY", own(get(errand, "key"))),
         // A shell sets this with `cd`.
         ("PWD", dir.into()),
