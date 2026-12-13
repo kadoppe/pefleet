@@ -8,8 +8,9 @@ use pefleet_kernel::json::{get, items, text};
 use pefleet_kernel::{Goal, Status};
 use serde_json::Value;
 
+use crate::drivers::terminals;
 use crate::project;
-use crate::settings::{BACKENDS, Settings, Setup};
+use crate::settings::{Settings, Setup};
 use crate::store;
 
 pub const KINDS: [&str; 3] = ["pipelines", "prompts", "extensions"];
@@ -301,9 +302,9 @@ pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal
             }
         }
         if let Some(name) = goal.text("backend")
-            && settings.terminal(name).is_none()
+            && terminals::find(name).is_none()
         {
-            let (id, all) = (goal.id(), BACKENDS.join(" "));
+            let (id, all) = (goal.id(), terminals::names(" "));
             missing.push(format!(
                 "{id}: there is no terminal called {name} (use one of: {all})"
             ));

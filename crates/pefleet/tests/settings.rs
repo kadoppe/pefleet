@@ -141,7 +141,14 @@ fn numbers_are_checked() {
     assert_eq!(settings.tick, Duration::from_millis(500));
     assert_eq!(settings.kernel.max_parallel, 0);
     assert!(!settings.kernel.worktree);
-    for (name, value) in [("PEFLEET_STALL_SECS", "5m"), ("PEFLEET_TICK_SECS", "-1")] {
+    for (name, value) in [
+        ("PEFLEET_STALL_SECS", "5m"),
+        ("PEFLEET_TICK_SECS", "-1"),
+        ("PEFLEET_READ_LINES", "all"),
+        // Also those of terminals that nobody uses here
+        ("PEFLEET_REX_READY_SECS", "soon"),
+        ("PEFLEET_TMUX_ENTER_DELAY", "-1"),
+    ] {
         let why = format!("invalid {name}: {value} (a number is needed)");
         assert_eq!(Start::new(&[(name, value)]).stop(), Stop::Failure(why));
     }

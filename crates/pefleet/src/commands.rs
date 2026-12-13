@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt};
 use crate::daemon::{Started, Stopped};
-use crate::drivers::{self, Presence};
+use crate::drivers::{self, Presence, terminals};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
 use crate::{
@@ -23,9 +23,17 @@ use crate::{
     rounds, stop, times, tokens, wait,
 };
 
-pub const USAGE: &str = include_str!("usage.txt");
+/// The help
+pub fn usage() -> String {
+    with_terminals(include_str!("usage.txt"))
+}
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--steps-file JSON | --pipeline NAME]";
+/// Put the names of the terminals into a text about the options.
+pub fn with_terminals(text: &str) -> String {
+    text.replace("{{terminals}}", &terminals::names("|"))
+}
+
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--steps-file JSON | --pipeline NAME]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
@@ -256,7 +264,7 @@ pub fn separated(names: &str) -> Vec<&str> {
 fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     let (id, prompt, options) = match words {
         [id, prompt, options @ ..] if !id.is_empty() && !prompt.is_empty() => (id, prompt, options),
-        _ => return told(ADD_USAGE),
+        _ => return told(with_terminals(ADD_USAGE)),
     };
     let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = ("", "", "");

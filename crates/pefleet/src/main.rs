@@ -40,7 +40,7 @@ fn main() -> ExitCode {
             .any(|help| word == *help)
     };
     if given.arguments.first().is_none_or(for_help) {
-        say(commands::USAGE.trim_end());
+        say(commands::usage().trim_end());
         return ExitCode::SUCCESS;
     }
     let loaded = match settings::load(&given, daemon::kept) {
@@ -82,7 +82,7 @@ fn fail(failure: Failure) -> ExitCode {
         Failure::Told(why) => (format!("pefleet: {why}"), 1),
         Failure::Lines(lines) => (lines, 1),
         Failure::Exit(code) => return exit(code),
-        Failure::Usage => (commands::USAGE.trim_end().into(), 2),
+        Failure::Usage => (commands::usage().trim_end().into(), 2),
     };
     complain(&text);
     exit(code)

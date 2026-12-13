@@ -6,7 +6,7 @@
 //! server gives out the same ones again. Nor would the name of the session, which a person can change, and which an
 //! old worker may still have.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use super::processes::Processes;
 use super::program::{End, Program, text};
 use super::reports::{self, Launch, Listed, Reports};
+use super::terminals::{self, Kind, Needs};
 use super::{
     AT_A_DIALOG, LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer,
     StartError, Status, Terminal, Worker, beginning, desktop, last_lines, last_words, not_found,
@@ -29,6 +30,64 @@ const SILENT: &str = "tmux does not answer";
 /// What it says if there is no server: the first with a socket that an old server has left, the second without one.
 /// Every other error leaves open whether there is a worker.
 const NO_SERVER: [&str; 2] = ["no server running", "(No such file or directory)"];
+
+pub const KIND: Kind = Kind {
+    name: "tmux",
+    settings: &[
+        ("PEFLEET_TMUX", "tmux"),
+        ("PEFLEET_TMUX_SERVER", ""),
+        ("PEFLEET_TMUX_CONF", ""),
+        ("PEFLEET_TMUX_READY_SECS", "60"),
+        ("PEFLEET_TMUX_ENTER_DELAY", "0.3"),
+    ],
+    // Not `TMUX_TMPDIR`, which decides where the server is.
+    marks: &["TMUX", "TMUX_PANE"],
+    build,
+};
+
+fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
+    let values = needs.values;
+    let variable = |name: &str| needs.environment.get(OsStr::new(name)).cloned();
+    let server = values.text("PEFLEET_TMUX_SERVER");
+    if !server.is_empty() && !is_server(&server) {
+        return Err(format!(
+            "invalid PEFLEET_TMUX_SERVER: {server} (letters, digits, - and _, and not \"default\")"
+        ));
+    }
+    let env = foreign_variables(needs.environment.keys().cloned());
+    let mut program = needs.program("PEFLEET_TMUX");
+    program.env.clone_from(&env);
+    Ok(Box::new(Tmux {
+        program,
+        server: match server.is_empty() {
+            true => server_for(needs.home),
+            false => server,
+        },
+        conf: match values.path("PEFLEET_TMUX_CONF") {
+            none if none.as_os_str().is_empty() => "/dev/null".into(),
+            conf => needs.cwd.join(conf),
+        },
+        reports: Reports {
+            workers: needs.workers.into(),
+            pefleet: needs.executable.into(),
+            search_path: variable("PATH").unwrap_or_default(),
+            config_dir: variable("CLAUDE_CONFIG_DIR"),
+            env,
+            limit: Duration::from_secs(10),
+            pause: Duration::from_millis(500),
+        },
+        ps: needs.program("PEFLEET_PS"),
+        limits: needs.limits(),
+        read_lines: values.count("PEFLEET_READ_LINES")?,
+        ready_secs: values.count("PEFLEET_TMUX_READY_SECS")?,
+        enter_delay: values.seconds("PEFLEET_TMUX_ENTER_DELAY")?,
+        verify: Duration::from_secs(values.count("PEFLEET_VERIFY_SECS")?),
+        settle: Duration::from_millis(500),
+        second: Duration::from_secs(1),
+        osascript: Program::new("osascript"),
+        notify_send: Program::new("notify-send"),
+    }))
+}
 
 pub struct Tmux {
     pub program: Program,
@@ -127,8 +186,7 @@ pub fn is_server(name: &str) -> bool {
 }
 
 /// The variables that the worker must not get, out of those that there are: they tell programs about the terminal
-/// or the session in which pefleet itself runs, or belong to pefleet. `TMUX_TMPDIR` stays, because it decides where
-/// the server is.
+/// or the session in which pefleet itself runs, or belong to pefleet.
 pub fn foreign_variables(
     names: impl Iterator<Item = OsString>,
 ) -> Vec<(OsString, Option<OsString>)> {
@@ -136,10 +194,8 @@ pub fn foreign_variables(
     let in_session = names.iter().any(|name| name == "CLAUDECODE");
     let is_foreign = |name: &OsString| {
         let name = name.to_string_lossy();
-        ["TMUX", "TMUX_PANE"].contains(&&*name)
-            || ["HERDR_", "REX_", "PEFLEET_"]
-                .iter()
-                .any(|start| name.starts_with(start))
+        terminals::is_mark(&name)
+            || name.starts_with("PEFLEET_")
             || reports::is_of_session(&name, in_session)
     };
     let foreign = names.into_iter().filter(is_foreign);

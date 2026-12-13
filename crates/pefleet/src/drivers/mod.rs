@@ -2,7 +2,7 @@
 //!
 //! The drivers report facts and do what they are told. They know neither the queue nor what a goal
 //! is in the middle of, and they read no environment variables: programs and settings come in as
-//! values. What follows from a fact is decided elsewhere.
+//! values, for a terminal through [`terminals::Needs`]. What follows from a fact is decided elsewhere.
 
 pub mod claude;
 pub mod delivery;
@@ -14,6 +14,7 @@ pub mod processes;
 pub mod program;
 pub mod reports;
 pub mod rex;
+pub mod terminals;
 pub mod tmux;
 pub mod worktree;
 

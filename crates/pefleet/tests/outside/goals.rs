@@ -99,6 +99,10 @@ fn a_terminal_that_does_not_exist_stops_only_its_own_goal() {
     play_on_one_terminal(|s| {
         let why = "a: there is no terminal called nosuch (use one of: herdr rex tmux)";
         assert_eq!(s.refused("add a A --backend nosuch").trim_end(), why);
+        assert!(
+            s.refused("adopt x")
+                .contains(" [--backend herdr|rex|tmux] ")
+        );
         s.run("add a A");
         s.run("add b B");
         s.edit("a", "backend", json!("nosuch"));

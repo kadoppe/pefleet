@@ -711,18 +711,22 @@ fn the_help_goes_to_whoever_asks_for_it() {
     let stage = Stage::new();
     for words in [&[][..], &["help"], &[""], &["-h"]] {
         let found = run(&stage, "herdr", words, "");
-        let expected = (Some(0), commands::USAGE, "");
+        let expected = (Some(0), &*commands::usage(), "");
         assert_eq!(
             (found.code, &*found.out, &*found.err),
             expected,
             "{words:?}"
         );
     }
-    for line in ["Usage: pefleet <command>", "  --version  "] {
-        assert!(commands::USAGE.contains(line), "{line}");
+    for line in [
+        "Usage: pefleet <command>",
+        "  --version  ",
+        " --backend herdr|rex|tmux\n",
+    ] {
+        assert!(commands::usage().contains(line), "{line}");
     }
     let found = run(&stage, "herdr", &["nonsense"], "");
-    let expected = (Some(2), "", commands::USAGE);
+    let expected = (Some(2), "", &*commands::usage());
     assert_eq!((found.code, &*found.out, &*found.err), expected);
 }
 

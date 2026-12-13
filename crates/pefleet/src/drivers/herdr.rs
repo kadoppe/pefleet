@@ -1,15 +1,36 @@
 //! Workers in Herdr, which finds an agent by its name.
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::program::{End, Program};
+use super::terminals::{Kind, Needs};
 use super::{
     AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, Opening, Place, Presence, Probe,
     SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json, not_found,
     program::text, too_late, with_version,
 };
+
+pub const KIND: Kind = Kind {
+    name: "herdr",
+    settings: &[("PEFLEET_HERDR", "herdr")],
+    marks: &["HERDR_"],
+    build,
+};
+
+fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
+    let inside = needs.environment.get(OsStr::new("HERDR_ENV"));
+    Ok(Box::new(Herdr {
+        program: needs.program("PEFLEET_HERDR"),
+        read_lines: needs.values.count("PEFLEET_READ_LINES")?,
+        limits: needs.limits(),
+        handover_limit: Duration::from_secs(10),
+        stop: needs.stop,
+        inside: inside.is_some_and(|value| value == "1"),
+    }))
+}
 
 pub struct Herdr {
     pub program: Program,

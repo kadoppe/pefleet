@@ -21,32 +21,20 @@ use pefleet_kernel::Config;
 use crate::drivers::claude::ClaudeCode;
 use crate::drivers::git::{ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
-use crate::drivers::herdr::Herdr;
 use crate::drivers::program::Program;
-use crate::drivers::reports::Reports;
-use crate::drivers::rex::Rex;
-use crate::drivers::tmux::{self, Tmux};
+use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{PlainDirectory, Worktrees};
 use crate::drivers::{Limits, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
+use crate::values::Values;
 
-pub const BACKENDS: [&str; 3] = ["herdr", "rex", "tmux"];
-
-/// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 43] = [
-    ("PEFLEET_BACKEND", "herdr"),
-    ("PEFLEET_HERDR", "herdr"),
-    ("PEFLEET_REX", "rex"),
+/// README.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other settings in
+/// [`Settings::from_values`].
+const DEFAULTS: [(&str, &str); 34] = [
+    ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
-    ("PEFLEET_REX_READY_SECS", "60"),
-    ("PEFLEET_REX_ENTER_DELAY", "1"),
-    ("PEFLEET_TMUX", "tmux"),
-    ("PEFLEET_TMUX_SERVER", ""),
-    ("PEFLEET_TMUX_CONF", ""),
-    ("PEFLEET_TMUX_READY_SECS", "60"),
-    ("PEFLEET_TMUX_ENTER_DELAY", "0.3"),
     ("PEFLEET_NOTIFY", ""),
     ("PEFLEET_AGENT_KIND", "claude"),
     ("PEFLEET_AGENT_ARGS", ""),
@@ -95,7 +83,7 @@ exec 3>&1 1>&2
 PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
 . "$PEFLEET_HOME/pefleet.conf" 3>&-
 {
-  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR HERDR_ENV; do
+  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR; do
     [ -z "${!_pefleet_+x}" ] || printf 'set %s=%s\0' "$_pefleet_" "${!_pefleet_}"
   done
   compgen -e | while IFS= read -r _pefleet_; do printf 'env %s=%s\0' "$_pefleet_" "${!_pefleet_-}"; done
@@ -489,12 +477,6 @@ pub struct Settings {
     merge_after: bool,
     transcripts: Option<PathBuf>,
     transcript_tail: usize,
-    read_lines: u32,
-    inside_herdr: bool,
-    rex_ready_secs: u32,
-    rex_enter_delay: Duration,
-    tmux_ready_secs: u32,
-    tmux_enter_delay: Duration,
     values: BTreeMap<String, OsString>,
 }
 
@@ -535,7 +517,8 @@ impl Settings {
                 values.insert(name.into(), value);
             }
         };
-        for (name, value) in DEFAULTS {
+        let of_terminals = KINDS.iter().flat_map(|kind| kind.settings);
+        for (name, value) in DEFAULTS.iter().chain(of_terminals) {
             default(name, value.into());
         }
         default("PEFLEET_QUEUE", home.join("queue.json").into());
@@ -545,19 +528,13 @@ impl Settings {
 
         let read = Values(&values);
         let backend = read.text("PEFLEET_BACKEND");
-        if !BACKENDS.contains(&backend.as_str()) {
-            let all = BACKENDS.join(" ");
+        if terminals::find(&backend).is_none() {
+            let all = terminals::names(" ");
             return Err(format!(
                 "invalid PEFLEET_BACKEND: {backend} (use one of: {all})"
             ));
         }
-        let server = read.text("PEFLEET_TMUX_SERVER");
-        if !server.is_empty() && !tmux::is_server(&server) {
-            return Err(format!(
-                "invalid PEFLEET_TMUX_SERVER: {server} (letters, digits, - and _, and not \"default\")"
-            ));
-        }
-        Ok(Settings {
+        let settings = Settings {
             executable: "pefleet".into(),
             dir: read.path("PEFLEET_DIR"),
             // Absolute, because messages name it, and the person may be in another directory.
@@ -604,15 +581,14 @@ impl Settings {
                 .on("PEFLEET_TRANSCRIPT")
                 .then(|| read.path("PEFLEET_TRANSCRIPT_ROOT")),
             transcript_tail: read.count("PEFLEET_TRANSCRIPT_TAIL")?,
-            read_lines: read.count("PEFLEET_READ_LINES")?,
-            inside_herdr: given("HERDR_ENV").is_some_and(|value| value == "1"),
-            rex_ready_secs: read.count("PEFLEET_REX_READY_SECS")?,
-            rex_enter_delay: read.seconds("PEFLEET_REX_ENTER_DELAY")?,
-            tmux_ready_secs: read.count("PEFLEET_TMUX_READY_SECS")?,
-            tmux_enter_delay: read.seconds("PEFLEET_TMUX_ENTER_DELAY")?,
             home,
             values,
-        })
+        };
+        // A wrong setting of a terminal is refused at once, also if nobody uses that terminal yet.
+        for kind in KINDS {
+            settings.build(kind)?;
+        }
+        Ok(settings)
     }
 
     /// A command that a person can copy from a message. Without `PEFLEET_HOME`, it finds the same queue from
@@ -786,70 +762,28 @@ impl Settings {
 
     /// Every terminal that pefleet knows, for what does not depend on where the workers run
     pub fn all_terminals(&self) -> Vec<Box<dyn Terminal>> {
-        let known = BACKENDS.iter();
-        known.filter_map(|backend| self.terminal(backend)).collect()
+        let known = KINDS.iter();
+        known.filter_map(|kind| self.terminal(kind.name)).collect()
     }
 
     pub fn real_terminal(&self, backend: &str) -> Option<Box<dyn Terminal>> {
-        match backend {
-            "herdr" => Some(Box::new(Herdr {
-                program: self.program("PEFLEET_HERDR"),
-                read_lines: self.read_lines,
-                limits: self.limits(),
-                handover_limit: Duration::from_secs(10),
-                stop: self.stop,
-                inside: self.inside_herdr,
-            })),
-            "rex" => Some(Box::new(Rex {
-                program: self.program("PEFLEET_REX"),
-                ps: self.ps(),
-                limits: self.limits(),
-                read_lines: self.read_lines as usize,
-                ready_secs: self.rex_ready_secs,
-                enter_delay: self.rex_enter_delay,
-                second: Duration::from_secs(1),
-                osascript: Program::new("osascript"),
-                notify_send: Program::new("notify-send"),
-            })),
-            "tmux" => Some(Box::new(self.tmux())),
-            _ => None,
-        }
+        let built = self.build(terminals::find(backend)?);
+        // "There is no such terminal" would be the wrong answer, because then a worker counts as gone.
+        Some(built.expect("the settings were checked when they were loaded"))
     }
 
-    fn tmux(&self) -> Tmux {
-        let read = Values(&self.values);
-        let env = tmux::foreign_variables(std::env::vars_os().map(|(name, _)| name));
-        let mut program = self.program("PEFLEET_TMUX");
-        program.env.clone_from(&env);
-        Tmux {
-            program,
-            server: Some(read.text("PEFLEET_TMUX_SERVER"))
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| tmux::server_for(&self.home)),
-            conf: match read.path("PEFLEET_TMUX_CONF") {
-                none if none.as_os_str().is_empty() => "/dev/null".into(),
-                conf => self.cwd.join(conf),
-            },
-            reports: Reports {
-                workers: self.workers(),
-                pefleet: self.executable.clone(),
-                search_path: std::env::var_os("PATH").unwrap_or_default(),
-                config_dir: std::env::var_os("CLAUDE_CONFIG_DIR"),
-                env,
-                limit: Duration::from_secs(10),
-                pause: Duration::from_millis(500),
-            },
-            ps: self.ps(),
-            limits: self.limits(),
-            read_lines: self.read_lines as usize,
-            ready_secs: self.tmux_ready_secs,
-            enter_delay: self.tmux_enter_delay,
-            verify: Duration::from_secs(u64::try_from(self.kernel.verify_secs).unwrap_or(0)),
-            settle: Duration::from_millis(500),
-            second: Duration::from_secs(1),
-            osascript: Program::new("osascript"),
-            notify_send: Program::new("notify-send"),
-        }
+    /// This reads the environment each time, because what `pefleet.conf` exports comes into it after the settings are
+    /// loaded.
+    fn build(&self, kind: &Kind) -> Result<Box<dyn Terminal>, String> {
+        (kind.build)(&Needs {
+            values: Values(&self.values),
+            environment: &std::env::vars_os().collect(),
+            home: &self.home,
+            cwd: &self.cwd,
+            workers: &self.workers(),
+            executable: &self.executable,
+            stop: self.stop,
+        })
     }
 
     /// How long a terminal may take, and the user's own command for notifications
@@ -913,39 +847,6 @@ impl Settings {
     }
 }
 
-struct Values<'a>(&'a BTreeMap<String, OsString>);
-
-impl Values<'_> {
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.get(name).map(PathBuf::from).unwrap_or_default()
-    }
-    fn text(&self, name: &str) -> String {
-        let value = self.0.get(name).map(|value| value.to_string_lossy());
-        value.unwrap_or_default().into_owned()
-    }
-    fn on(&self, name: &str) -> bool {
-        self.text(name) == "1"
-    }
-    fn not_a_number(&self, name: &str) -> String {
-        format!("invalid {name}: {} (a number is needed)", self.text(name))
-    }
-    fn number(&self, name: &str) -> Result<i64, String> {
-        let number = self.text(name).trim().parse();
-        number.map_err(|_| self.not_a_number(name))
-    }
-    /// A negative number counts as 0.
-    fn count<T: TryFrom<i64>>(&self, name: &str) -> Result<T, String> {
-        let number = self.number(name)?.max(0);
-        T::try_from(number).map_err(|_| self.not_a_number(name))
-    }
-    /// May have a fraction, as for `sleep`
-    fn seconds(&self, name: &str) -> Result<Duration, String> {
-        let seconds = self.text(name).trim().parse().ok();
-        let seconds = seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
-        seconds.ok_or_else(|| self.not_a_number(name))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -960,7 +861,9 @@ mod tests {
             "PEFLEET_REVIEW_AGENT",
             "PEFLEET_GITHUB_CI_IGNORE",
         ];
-        let names = DEFAULTS.iter().map(|(name, _)| *name).chain(checks);
+        let of_terminals = KINDS.iter().flat_map(|kind| kind.settings);
+        let names = DEFAULTS.iter().chain(of_terminals);
+        let names = names.map(|(name, _)| *name).chain(checks);
         let shipped =
             project::names_of_checks(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         let allowed: Vec<&str> = names

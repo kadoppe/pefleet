@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::commands::{
     CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
+    with_terminals,
 };
 use crate::drivers::git::Repo;
 use crate::drivers::program::Program;
@@ -22,7 +23,7 @@ use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person]";
+const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
 
 /// What the person has said
 #[derive(Default)]
@@ -51,7 +52,7 @@ struct Wish<'a> {
 fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure> {
     let (id, prompt, options) = match words {
         [id, prompt, options @ ..] if !id.is_empty() && !prompt.is_empty() => (id, prompt, options),
-        _ => return told(USAGE),
+        _ => return told(with_terminals(USAGE)),
     };
     let mut wish = Wish {
         id,
@@ -96,7 +97,7 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
         }
     }
     if wish.steps.is_null() || wish.branch.is_empty() || wish.at.is_empty() {
-        return told(USAGE);
+        return told(with_terminals(USAGE));
     }
     if !settings.kernel.worktree {
         return told("adopt needs worktrees, but PEFLEET_WORKTREE turns them off");

@@ -9,7 +9,7 @@ Usage: pefleet <command> [arguments]
                              --pipeline NAME     steps from pipelines/NAME.json
                              --artifact PATH     a file that must exist at the end (repeatable)
                              --timeout-min N     --cwd DIR      --base REF
-                             --copy PATH         --setup CMD    --backend herdr|rex|tmux
+                             --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
                              --ask-person        no gate opens without a person, whatever its conditions say
                            --after, --resources, --artifact and --copy add up when they are repeated.
