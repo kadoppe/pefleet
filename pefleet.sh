@@ -140,22 +140,22 @@ _qwrite() {
 qset() {
   local rc
   lock_acquire
-  if [ -n "$WATCHED" ] && [ "$(progress_of "$WATCHED")" != "$WATCHED_AT" ]; then lock_release; overtaken; fi
+  if [ -n "$GUARDED" ] && [ "$(progress_of "$GUARDED")" != "$GUARDED_AT" ]; then lock_release; overtaken; fi
   _qwrite "$@"; rc=$?
-  [ -z "$WATCHED" ] || WATCHED_AT=$(progress_of "$WATCHED")
+  [ -z "$GUARDED" ] || GUARDED_AT=$(progress_of "$GUARDED")
   lock_release; return "$rc"
 }
 
-# Checks can take minutes, and meanwhile a person may finish, reset or resume the goal. Between watch
-# and unwatch, every write first makes sure that the goal is where it was after our last write.
+# Checks can take minutes, and meanwhile a person may finish, reset or resume the goal. Between guard
+# and unguard, every write first makes sure that the goal is where it was after our last write.
 # Otherwise the decision of the person stands, and this process (or subshell) ends.
-WATCHED="" WATCHED_AT="" WATCHED_BY=""
+GUARDED="" GUARDED_AT="" GUARDED_BY=""
 progress_of() { q -c --arg id "$1" '[.goals[] | select(.id == $id) | .status, .token, .step, .marked_by_human_at]'; }
-watch() { WATCHED="$1"; WATCHED_AT=$(progress_of "$1"); WATCHED_BY="$2"; }
-unwatch() { WATCHED=""; }
+guard() { GUARDED="$1"; GUARDED_AT=$(progress_of "$1"); GUARDED_BY="$2"; }
+unguard() { GUARDED=""; }
 overtaken() {
-  [ "$WATCHED_BY" != person ] || die "$WATCHED changed in the meantime, so nothing was done"
-  log "INFO $WATCHED: changed by a person in the meantime, leaving it as it is"
+  [ "$GUARDED_BY" != person ] || die "$GUARDED changed in the meantime, so nothing was done"
+  log "INFO $GUARDED: changed by a person in the meantime, leaving it as it is"
   exit 0
 }
 
@@ -181,6 +181,9 @@ def has_steps: ((.steps // []) | length) > 0;
 def step_idx: .step // 0;
 def cur_step: steps_of[step_idx];
 def step_label: if has_steps then "\(step_idx + 1)/\(steps_of | length) \(cur_step.name)" else "-" end;
+# What the current request demands of the worker
+def duty: {name: cur_step.name, artifacts: (cur_step.done_when.artifacts // []), checks: (cur_step.checks // []),
+  timeout_min: (cur_step.timeout_min // .timeout_min), push: (cur_step.push == true), any_branch: (cur_step.any_branch == true)};
 def warned: [(.warnings // [])[].check] | unique | if length == 0 then "" else "warnings from " + join(", ") end;
 def is_gate: (cur_step.type // "agent") == "gate";
 # Positions of the work steps (type agent) before $i. These are the steps a rejection can go back to.
@@ -359,6 +362,9 @@ park() {
   notify_human "pefleet: $id is parked" "$reason"
 }
 
+# The worker cannot or must not go on with its current request.
+give_up() { park "$@"; }
+
 # --- Workers ------------------------------------------------------------------
 # Herdr allows 32 characters for this name, which is where the limit on goal IDs comes from.
 agent_name() { printf 'pf-%s' "$1"; }
@@ -496,7 +502,7 @@ new_token() { printf '%04x%04x' "$RANDOM" "$RANDOM"; }
 # Print the files that the current step has to leave, one per line.
 artifacts_of() {
   local a
-  get_field "$1" '(cur_step.done_when.artifacts // [])[]' | while IFS= read -r a; do
+  get_field "$1" 'duty.artifacts[]' | while IFS= read -r a; do
     a="${a//"{{state}}"/$(goal_state "$1")}"; printf '%s\n' "${a//"{{id}}"/$1}"
   done
 }
@@ -519,7 +525,7 @@ build_prompt() {
   wt=$(get_field "$id" '.worktree // empty')
   if [ -n "$wt" ]; then
     rule="- The working directory is a git worktree used only for this goal (branch ${branch})."
-    if [ "$(get_field "$id" 'cur_step.any_branch == true')" = true ]; then
+    if [ "$(get_field "$id" duty.any_branch)" = true ]; then
       rule="$rule Commit your changes. In this step you may create and switch to other branches."
     else
       rule="$rule Commit your changes to this branch. Do not switch branches."
@@ -527,7 +533,7 @@ build_prompt() {
       cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
       [ "$cur" = "$branch" ] || rule="$rule The worktree is on ${cur:-a detached HEAD} now, so switch back to ${branch} first."
     fi
-    if [ "$(get_field "$id" 'cur_step.push == true')" = true ]; then
+    if [ "$(get_field "$id" duty.push)" = true ]; then
       rule="$rule You may push, but push only what this step asks for."
     else
       rule="$rule Do not push."
@@ -566,13 +572,13 @@ deliver() {
   local id="$1" text="$2" rc n=0
   while [ "$n" -lt 2 ]; do
     n=$((n + 1))
-    [ -z "$WATCHED" ] || [ "$(progress_of "$WATCHED")" = "$WATCHED_AT" ] || overtaken
+    [ -z "$GUARDED" ] || [ "$(progress_of "$GUARDED")" = "$GUARDED_AT" ] || overtaken
     send_prompt_verified "$id" "$text"; rc=$?
     [ "$rc" -eq 0 ] && { set_field "$id" prompt_sends "$n"; return 0; }
-    [ "$rc" -eq 2 ] && { park "$id" "the agent is waiting for an approval or an answer (prompt not sent)"; return 1; }
+    [ "$rc" -eq 2 ] && { give_up "$id" "the agent is waiting for an approval or an answer (prompt not sent)"; return 1; }
     log "WARN $id: cannot confirm that the prompt arrived (attempt ${n})"
   done
-  park "$id" "cannot confirm that the prompt arrived (sent twice)"
+  give_up "$id" "cannot confirm that the prompt arrived (sent twice)"
   return 1
 }
 
@@ -847,12 +853,25 @@ fill_in() {
     | split("{{base}}") | join($base) | split("{{target}}") | join($target) | split("{{state}}") | join($state) | sub("\n+$"; "")' "$2"
 }
 
+# The rules that apply to a step: those for all steps, and its own. On failure print the reason and return 1.
+rules_text() {
+  local id="$1" file path rules=""
+  for file in all "$2"; do
+    path="$PEFLEET_HOME/rules/$file.md"
+    [ -f "$path" ] || continue
+    path=$(fill_in "$id" "$path") || { printf '\n%s' "$path"; return 1; }
+    rules="$rules
+$path"
+  done
+  [ -z "$rules" ] || printf '\n%s%s\n' "--- Rules ---" "$rules"
+}
+
 # The request for the current step. A goal with steps puts its own prompt before that of the step,
 # so that a replaced worker has the full context at any step. Files are read now, not when the goal
 # was added, so edits apply to the next request without a restart.
 # On failure print the reason and return 1.
 step_body() {
-  local id="$1" step file path rules=""
+  local id="$1" step file path
   step=$(get_field "$id" cur_step.name)
   if [ "$(get_field "$id" has_steps)" = true ]; then
     get_field "$id" '.prompt + "\n\n--- This step (" + step_label + ") ---"'
@@ -863,14 +882,7 @@ step_body() {
   else
     get_field "$id" .prompt
   fi
-  for file in all "$step"; do
-    path="$PEFLEET_HOME/rules/$file.md"
-    [ -f "$path" ] || continue
-    path=$(fill_in "$id" "$path") || { printf '\n%s' "$path"; return 1; }
-    rules="$rules
-$path"
-  done
-  [ -z "$rules" ] || printf '\n%s%s\n' "--- Rules ---" "$rules"
+  rules_text "$id" "$step" || return 1
   get_field "$id" 'pending_feedback | if length == 0 then empty else
     "\n--- Feedback ---\nThis step was rejected. Continue from your earlier work and address the following.\n"
     + (map("- (from " + .from + ") " + .text) | join("\n")) end'
@@ -1127,8 +1139,8 @@ goal_env() {
   PEFLEET_GOAL_BRANCH=$(get_field "$id" '.branch // empty'); PEFLEET_GOAL_REPO=$(get_field "$id" '.repo // empty')
   PEFLEET_GOAL_WORKTREE=$(get_field "$id" '.worktree // empty'); PEFLEET_GOAL_WORKDIR=$(get_field "$id" '.workdir // empty')
   PEFLEET_GOAL_BASE=$(get_field "$id" '.base_commit // empty'); PEFLEET_GOAL_TRANSCRIPT=$(find_transcript "$id")
-  PEFLEET_STEP=$(get_field "$id" cur_step.name); PEFLEET_STEP_STARTED_AT=$(get_field "$id" '.step_started_at // empty')
-  PEFLEET_STEP_ATTEMPT=$(get_field "$id" '.attempts[cur_step.name] // 1')
+  PEFLEET_STEP=$(get_field "$id" duty.name); PEFLEET_STEP_STARTED_AT=$(get_field "$id" '.step_started_at // empty')
+  PEFLEET_STEP_ATTEMPT=$(get_field "$id" '.attempts[duty.name] // 1')
   unset PEFLEET_SNAPSHOT
   # All of these, and the settings from pefleet.conf
   # shellcheck disable=SC2086,SC2163
@@ -1179,7 +1191,7 @@ unmet_conditions() {
   branch=$(get_field "$id" .branch)
   cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
   if [ -z "$cur" ]; then printf 'the worktree is not on any branch (detached HEAD)\n'
-  elif [ "$cur" != "$branch" ] && [ "$(get_field "$id" 'cur_step.any_branch == true')" != true ]; then
+  elif [ "$cur" != "$branch" ] && [ "$(get_field "$id" duty.any_branch)" != true ]; then
     printf 'the worktree is not on the branch of the goal (%s) but on %s\n' "$branch" "$cur"
   fi
   n=$(git -C "$wt" status --porcelain 2>/dev/null | wc -l | tr -d ' ')
@@ -1191,7 +1203,7 @@ unmet_conditions() {
 # screen, so the goal gets a new token and the worker has to declare again.
 nudge() {
   local id="$1" text="$2" why="$3" again="${4:-}" token
-  if [ "$(get_field "$id" '.nudges // 0')" -ge 1 ]; then park "$id" "$why"; return; fi
+  if [ "$(get_field "$id" '.nudges // 0')" -ge 1 ]; then give_up "$id" "$why"; return; fi
   qset --arg id "$id" --argjson now "$(now)" '(.goals[] | select(.id == $id)) |= (.nudges = 1 | .nudged_at = $now | del(.idle_since))'
   if [ -n "$again" ]; then
     token=$(new_token); set_field "$id" token "\"$token\"" || return 1
@@ -1201,10 +1213,10 @@ nudge() {
   deliver "$id" "$text" || true
 }
 
-check_field() { get_field "$1" "cur_step.checks[$2] | if type == \"string\" then {run: .} else . end | $3"; }
+check_field() { get_field "$1" "duty.checks[$2] | if type == \"string\" then {run: .} else . end | $3"; }
 add_warning() {
   qset --arg id "$1" --arg c "$2" --arg t "$3" --argjson now "$(now)" \
-    "$JQ_DEFS"'(.goals[] | select(.id == $id)) |= (cur_step.name as $s
+    "$JQ_DEFS"'(.goals[] | select(.id == $id)) |= (duty.name as $s
       | .warnings = ((.warnings // []) | map(select(.step != $s or .check != $c))) + [{step: $s, check: $c, text: $t, at: $now}])'
   log "WARN $1: going on although the check $2 fails: $(head -1 <<<"$3")"
 }
@@ -1216,12 +1228,12 @@ brief() { tr '\n' ' ' <<<"$1" | cut -c1-300; }
 # what follows from the answer. Each check can send the worker back once per attempt at the step.
 run_checks() {
   local id="$1" i=0 n name msg rc token
-  n=$(get_field "$id" '(cur_step.checks // []) | length')
+  n=$(get_field "$id" 'duty.checks | length')
   while [ "$i" -lt "$n" ]; do
     name=$(check_field "$id" "$i" .run)
     msg=$(run_extension "$id" "$name"); rc=$?
     if [ "$rc" -eq 10 ] && [ "$(get_field "$id" ".check_state[\"$name\"].sent == true")" = true ]; then
-      [ "$(check_field "$id" "$i" '.on_fail // "park"')" = warn ] || { park "$id" "the check $name still fails: $(brief "$msg")" check; return 1; }
+      [ "$(check_field "$id" "$i" '.on_fail // "park"')" = warn ] || { give_up "$id" "the check $name still fails: $(brief "$msg")" check; return 1; }
       add_warning "$id" "$name" "$msg"; rc=0
     fi
     case "$rc" in
@@ -1240,14 +1252,14 @@ run_checks() {
 
 $msg")" && set_field "$id" started_at "$(now)"
         return 1 ;;
-      20) park "$id" "the check $name needs a person: $(brief "$msg")" check; return 1 ;;
+      20) give_up "$id" "the check $name needs a person: $(brief "$msg")" check; return 1 ;;
       30)
         qset --arg id "$id" --arg n "$name" '(.goals[] | select(.id == $id)).check_state[$n].waits += 1' || return 1
         n=$(get_field "$id" ".check_state[\"$name\"].waits")
         [ "$n" -gt 1 ] || log "CHECK $id: $name cannot tell yet: $(head -1 <<<"$msg")"
-        [ "$n" -lt "$CHECK_WAITS_MAX" ] || park "$id" "the check $name could not answer ${n} times: $(brief "$msg")" check
+        [ "$n" -lt "$CHECK_WAITS_MAX" ] || give_up "$id" "the check $name could not answer ${n} times: $(brief "$msg")" check
         return 1 ;;
-      *) park "$id" "cannot use the check $name: $(brief "$msg")" check; return 1 ;;
+      *) give_up "$id" "cannot use the check $name: $(brief "$msg")" check; return 1 ;;
     esac
   done
   return 0
@@ -1256,7 +1268,7 @@ $msg")" && set_field "$id" started_at "$(now)"
 # The same checks for a person who wants to accept a goal. Nothing is sent to the worker.
 checks_pass() {
   local id="$1" i=0 n name msg rc
-  n=$(get_field "$id" '(cur_step.checks // []) | length')
+  n=$(get_field "$id" 'duty.checks | length')
   while [ "$i" -lt "$n" ]; do
     name=$(check_field "$id" "$i" .run)
     msg=$(run_extension "$id" "$name"); rc=$?
@@ -1323,7 +1335,7 @@ announce_gate() {
 # Follow up on the result of advance. If the goal moves on to a work step, give it that step now.
 after_advance() {
   local id="$1"
-  unwatch
+  unguard
   case "$(get_field "$id" .status)" in
     "done") log "DONE $id" ;;
     gate) announce_gate "$id" ;;
@@ -1332,11 +1344,19 @@ after_advance() {
   esac
 }
 
+# The worker has met everything its current request demands.
+complete() {
+  local id="$1"
+  qset --arg id "$id" --argjson ph "$(ph)" --argjson now "$(now)" --arg sha "$(head_commit "$id")" \
+    "$JQ_DEFS advance(\$id; \$ph; \$now) | mark_reached(\$id; \$sha; \$now)"
+  after_advance "$id"
+}
+
 reap_goal() {
   local id="$1" ast token out dline hline miss started limit idle_since reason quiet tr tools
-  watch "$id" round
+  guard "$id" round
   ast=$(term_state "$id"); ast="${ast%% *}"
-  [ -n "$ast" ] || { park "$id" "the worker is gone ($(agent_name "$id"))"; return; }
+  [ -n "$ast" ] || { give_up "$id" "the worker is gone ($(agent_name "$id"))"; return; }
   token=$(get_field "$id" .token)
 
   # Look at the evidence first. After finishing and declaring, an agent can end up blocked by a dialog
@@ -1348,15 +1368,13 @@ reap_goal() {
     if [ "$hline" -gt "$dline" ]; then
       # If both are there, the later one is what the worker finally meant
       reason=$(sed -n "${hline}p" <<<"$out" | sed "s/.*$HUMAN_MARK: $token *//" | cut -c1-200)
-      park "$id" "needs a human decision: $reason"; return
+      give_up "$id" "needs a human decision: $reason"; return
     fi
     if [ "$dline" -gt 0 ] && ! agent_running "$id"; then
       miss=$(unmet_conditions "$id")
       if [ -z "$miss" ]; then
         run_checks "$id" || return 0
-        qset --arg id "$id" --argjson ph "$(ph)" --argjson now "$(now)" --arg sha "$(head_commit "$id")" \
-          "$JQ_DEFS advance(\$id; \$ph; \$now) | mark_reached(\$id; \$sha; \$now)"
-        after_advance "$id"; return
+        complete "$id"; return
       fi
       nudge "$id" "You declared completion, but these conditions are not met. Fix them, then declare completion again:
 $miss" "declared completion without meeting the conditions: $(tr '\n' ' ' <<<"$miss")" again
@@ -1365,12 +1383,12 @@ $miss" "declared completion without meeting the conditions: $(tr '\n' ' ' <<<"$m
   fi
 
   # Never answer an approval or a question: code cannot decide whether answering is safe.
-  [ "$ast" = "blocked" ] && { park "$id" "the agent is waiting for an approval or an answer"; return; }
+  [ "$ast" = "blocked" ] && { give_up "$id" "the agent is waiting for an approval or an answer"; return; }
 
   started=$(get_field "$id" '.started_at // 0')
-  limit=$(( $(get_field "$id" "cur_step.timeout_min // .timeout_min // $PEFLEET_TIMEOUT_MIN") * 60 ))
+  limit=$(( $(get_field "$id" "duty.timeout_min // $PEFLEET_TIMEOUT_MIN") * 60 ))
   if [ $(( $(now) - started )) -gt "$limit" ]; then
-    park "$id" "timed out ($((limit / 60)) min, agent status: ${ast})"; return
+    give_up "$id" "timed out ($((limit / 60)) min, agent status: ${ast})"; return
   fi
 
   # Stall detection. Silence is measured from the last timestamp in the transcript.
@@ -1800,7 +1818,7 @@ cmd_approve() {
 cmd_accept() {
   need_queue; local id="${1:?usage: accept <id>}" why
   [ "$(get_field "$id" .status)" = "park" ] || die "$id is not parked"
-  watch "$id" person
+  guard "$id" person
   why=$(park_ready "$id") || die "$id does not meet its completion conditions: ${why} (use done to finish it anyway, or continue to resume the work)"
   why=$(checks_pass "$id") || { [ -n "$why" ] || exit 1; die "$id does not pass its checks: ${why} (use done to finish it anyway, or continue to resume the work)"; }
   # If a work step follows, let the normal selection give it resources and a slot (as approve does).
@@ -1809,7 +1827,7 @@ cmd_accept() {
     | advance($id; $ph; $now) | mark_reached($id; $sha; $now)
     | (.goals[] | select(.id == $id)) |= (.accepted_by_human_at = $now | del(.done_ready_at, .parked_at)
         | if .status == "launching" then wait_turn($kept; $h) else . end)' || die "cannot write the queue"
-  unwatch
+  unguard
   log "ACCEPT $id: a person accepted the completion reached while parked"
   case "$(get_field "$id" .status)" in
     waiting) echo "$id: the next round starts step $(get_field "$id" step_label) (use run or tick if no daemon is running)" ;;
