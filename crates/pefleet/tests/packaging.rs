@@ -68,3 +68,23 @@ fn the_formula_needs_exactly_the_archives_of_a_release() {
         );
     }
 }
+
+/// Homebrew needs a url for Intel Macs too, and it is that of the archive for Apple silicon. Only these two lines
+/// keep it from being installed there.
+#[test]
+fn the_formula_refuses_intel_macs_and_nothing_else() {
+    let text = String::from_utf8(formula(&targets()).stdout).unwrap();
+    let (_, systems) = text.split_once("  on_macos do\n").unwrap();
+    let (macos, linux) = systems.split_once("  on_linux do\n").unwrap();
+    let (apple_silicon, intel) = macos.split_once("    on_intel do\n").unwrap();
+    assert!(
+        apple_silicon.contains("\n    depends_on arch: :arm64\n"),
+        "{macos}"
+    );
+    assert!(intel.contains("\n      disable! date:"), "{macos}");
+    assert!(!apple_silicon.contains("\n      disable! "), "{macos}");
+    assert!(
+        !linux.contains("depends_on arch:") && !linux.contains("disable! "),
+        "{linux}"
+    );
+}
