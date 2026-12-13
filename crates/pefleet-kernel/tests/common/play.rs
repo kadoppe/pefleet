@@ -101,6 +101,8 @@ impl Player {
     fn play(&mut self, mut event: Event) -> Turn {
         if self.places && self.rng.chance(4) {
             self.set_places();
+            // This can also leave more goals with a resource than it has places.
+            self.config.park_holds = self.rng.chance(60);
         }
         let mut result = decide(&self.queue, &event, &self.config, self.now);
         for _ in 0..20 {

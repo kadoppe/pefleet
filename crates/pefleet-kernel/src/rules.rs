@@ -421,14 +421,35 @@ impl Queue {
         full(self.places_taken(id, config), config)
     }
 
-    /// What the goal cannot have because others hold it. What it holds itself, it keeps. That matters if more goals
-    /// hold a resource than it has places, after a person has lowered the number: each of them can go on, and
-    /// nobody else gets a place until enough of them have given theirs up.
+    /// What the goal cannot have because others hold it
     pub(crate) fn held_from(&self, goal: &Goal, config: &Config) -> Vec<String> {
         let kept = goal.holds(config.park_holds);
-        let mut held = self.held_except(goal.id(), config);
-        held.retain(|r| !kept.contains(r));
-        held
+        self.without_kept(
+            self.held_except(goal.id(), config),
+            goal.id(),
+            &kept,
+            config,
+        )
+    }
+
+    /// Take out of `taken` what the goal can keep. `kept` is what it holds.
+    ///
+    /// After a person has lowered a number, or changed whether parked goals hold something, more goals can hold a
+    /// resource than it has places. Then only those at work count against one that holds it too. They get on by
+    /// themselves, so it waits for them. If it also waited for those that are not at work, two that have reserved
+    /// the resource, or two parked ones, would wait for each other.
+    pub(crate) fn without_kept(
+        &self,
+        mut taken: Vec<String>,
+        id: &str,
+        kept: &[String],
+        config: &Config,
+    ) -> Vec<String> {
+        let others = self.goals().iter();
+        let others = others.filter(|g| g.id() != id && g.is_at_work());
+        let used = full(others.flat_map(|g| g.holds(config.park_holds)), config);
+        taken.retain(|r| !kept.contains(r) || used.contains(r));
+        taken
     }
 
     pub fn open_errands(&self) -> usize {
@@ -645,6 +666,11 @@ impl Goal {
     /// Does it take one of the slots for goals?
     fn is_active(&self) -> bool {
         matches!(self.status(), Status::Launching | Status::Running { .. })
+    }
+    /// Is something going on that ends without a person, and not only a wait?
+    fn is_at_work(&self) -> bool {
+        let check = self.running_check().is_some_and(|check| !check.stuck);
+        self.is_active() || self.has_errand() || check
     }
     pub(crate) fn status_text(&self) -> String {
         text(self.get("status"))

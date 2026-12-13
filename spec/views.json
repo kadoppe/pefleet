@@ -265,6 +265,21 @@
     "waits_for": {"c": ["res:suite"], "d": ["res:suite"]}
   },
   {
+    "name": "the number was lowered: a goal with a reservation goes on next to a parked one, but not next to one at work",
+    "config": {"max_parallel": 9, "places": {"suite": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "resources": ["suite", "db"]},
+        {"id": "b", "prompt": "do b", "status": "waiting", "resources": ["suite"], "reserved": true},
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["port"]},
+        {"id": "d", "prompt": "do d", "status": "waiting", "resources": ["port"], "reserved": true}
+      ]
+    },
+    "claimable": ["b"],
+    "waits_for": {"b": [], "d": ["res:port"]}
+  },
+  {
     "name": "an errand that waited for a resource is due as soon as a place is free. At a gate with hold, the goal has one",
     "config": {"places": {"suite": 2}},
     "now": 10000,
@@ -296,7 +311,8 @@
           "watched_at": 9999,
           "errand_wait": true
         },
-        {"id": "c", "prompt": "do c", "status": "running", "resources": ["suite", "db"]},
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["suite"]},
+        {"id": "e", "prompt": "do e", "status": "park", "resources": ["db"]},
         {
           "id": "d",
           "prompt": "do d",

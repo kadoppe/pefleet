@@ -173,6 +173,22 @@ fn holders<'a>(queue: &'a Queue, name: &str, config: &Config) -> Vec<&'a str> {
     goals.filter(holds).map(|g| g.id()).collect()
 }
 
+/// Is it doing something that ends without a person?
+fn is_at_work(goal: &Goal) -> bool {
+    let status = goal.get("status");
+    let check = goal.running_check().is_some() && !is_stuck(goal);
+    *status == "launching" || *status == "running" || !goal.get("errand").is_null() || check
+}
+
+/// Do goals at work have all places of something that this one needs?
+fn is_in_use(queue: &Queue, goal: &Goal, config: &Config) -> bool {
+    goal.needs().iter().any(|name| {
+        let mut users = holders(queue, name, config);
+        users.retain(|id| *id != goal.id() && is_at_work(queue.goal(id).unwrap()));
+        users.len() >= places(config, name)
+    })
+}
+
 /// The goals that wait and need no person to go on. A person has just acted on `moving`, or it goes on by itself.
 fn line<'a>(queue: &'a Queue, moving: &str, config: &Config) -> Vec<&'a Goal> {
     let park_holds = config.park_holds;
@@ -423,7 +439,8 @@ impl Witness {
                     alive: true,
                     token,
                 });
-                assert!(carried_on || checked.is_some() || !config.park_holds);
+                let excused = checked.is_some() || is_in_use(queue, goal, config);
+                assert!(carried_on || excused || !config.park_holds);
             }
 
             // 7. A done goal has no record of reaching a step that comes after the one where it ended.
@@ -571,7 +588,8 @@ impl Witness {
         }
     }
 
-    /// 1. No goal gets a resource that has no place left. If a person lowers the number, those who hold it stay.
+    /// 1. No goal gets a resource that has no place left. If a person lowers the number, or lets parked goals hold
+    ///    something again, those who hold it stay. But none of them begins to work while others use all places.
     /// 6. A goal that waits holds all that it needs, or nothing. So goals that wait do not wait for each other.
     fn check_resources(&mut self, before: &Queue, after: &Queue, config: &Config) {
         for goal in after.goals() {
@@ -587,6 +605,11 @@ impl Witness {
                     let what = if fit { "SIDE BY SIDE" } else { "TOO MANY" };
                     *self.seen.entry(what.into()).or_default() += 1;
                 }
+            }
+            let launches = before.goal(goal.id()).map(Goal::status) != Some(Status::Launching);
+            if launches && goal.status() == Status::Launching {
+                let in_use = is_in_use(after, goal, config);
+                assert!(!in_use, "{} works with what is in use", goal.id());
             }
             let waits = matches!(goal.status(), Status::Waiting { .. });
             if waits && goal.running_check().is_none() && !holds.is_empty() {

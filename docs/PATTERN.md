@@ -61,7 +61,7 @@ with `after`: a goal does not start until all the goals listed there are done.
 
 The other is exclusion. When two goals change the schema, either may go first, but they must not run
 at the same time. This is declared with `resources`: goals that name the same resource never run
-together.
+together, unless it has several places.
 
 ```json
 { "id": "tags-schema",  "after": [],              "resources": ["db-schema"] }
@@ -933,8 +933,9 @@ reservation counts. Otherwise the goal ahead would wait for the holder, and the 
 If a resource has several places, the rule is about the last one: those who hold it count, and those ahead who
 need it and do not hold it. A goal that waits for a person blocks one place, and only when all are
 blocked like that do the others leave the line. A person can lower the number while more goals than that hold
-the resource. Each of them keeps its place, because keeping is not taking. If holders had to wait
-until the number fits, two that have reserved a place would wait for each other.
+the resource. Then those at work count, and the others wait for them, so the surplus goes away by itself. A
+goal that has reserved a place does not wait for one that only holds it too, reserved or parked. Otherwise the
+two would wait for each other.
 
 The price is that a resource can be idle while the goal ahead waits for a second one. The goal ahead does not
 reserve the first one, because holding one resource while waiting for another leads to deadlocks. Keeping clear

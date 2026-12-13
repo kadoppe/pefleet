@@ -91,7 +91,7 @@ impl Queue {
     }
 
     /// What the goal cannot have: the resources of which others hold all places, or would if each goal in `ahead`
-    /// had what it needs. `kept` is what it holds already. Keeping is not taking, so nobody has a claim to that.
+    /// had what it needs. `kept` is what it holds already. Keeping is not taking, so nobody ahead has a claim to that.
     fn taken_by(
         &self,
         ahead: &[&Goal],
@@ -102,9 +102,8 @@ impl Queue {
         // A goal that has reserved something is in line too, and takes one place, not two.
         let claimed = ahead.iter().flat_map(|g| g.lacks(config));
         let held = self.places_taken(goal.id(), config);
-        let mut taken = full(held.chain(claimed), config);
-        taken.retain(|r| !kept.contains(r));
-        taken
+        let taken = full(held.chain(claimed), config);
+        self.without_kept(taken, goal.id(), kept, config)
     }
 
     /// The first goal ahead in line that needs a place of this resource, if none is left for `goal`

@@ -253,7 +253,7 @@
     "do": [{"log": "WAIT a: step 2/2 two waits for its resources (turn:c)"}]
   },
   {
-    "name": "the number was lowered, and another goal holds the resource too: the goal goes on with it",
+    "name": "the number was lowered, and another goal holds the resource too: the goal waits until that one is ready",
     "config": {"places": {"suite": 1}},
     "now": 10000,
     "queue": {
@@ -279,11 +279,41 @@
       "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
       "token": "t2"
     },
+    "change": {"a": {"set": {"status": "waiting", "step": 1, "reached": {"two": {"at": 10000, "commit": "abc"}}}}},
+    "do": [{"log": "WAIT a: step 2/2 two waits for its resources (res:suite)"}]
+  },
+  {
+    "name": "the number was lowered, and a parked goal holds the resource too: the goal goes on with it",
+    "config": {"places": {"suite": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["suite"]},
+            {"name": "two", "prompt": "do two", "resources": ["suite"]}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["suite"]}
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
     "change": {"a": {"set": {"status": "launching", "step": 1, "reached": {"two": {"at": 10000, "commit": "abc"}}}}},
     "do": [{"launch": {"goal": "a"}}]
   },
   {
-    "name": "the same at a gate with hold: it keeps its place",
+    "name": "the same at a gate with hold: it keeps its place next to the parked goal",
     "config": {"places": {"suite": 1}},
     "now": 10000,
     "queue": {
@@ -300,7 +330,7 @@
             {"name": "two", "type": "gate", "hold": true}
           ]
         },
-        {"id": "b", "prompt": "do b", "status": "running", "resources": ["suite"]}
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["suite"]}
       ]
     },
     "event": {

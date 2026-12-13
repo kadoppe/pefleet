@@ -334,9 +334,10 @@ Then up to two goals hold `suite` at the same time, and the third one waits. A g
 **This is not for things that exist once**, such as a port, a database or a test account. Two goals with a place each would use the same one, and pefleet does not tell them apart. Use it only if each goal brings its own, or if the resource stands for the load on your machine. Before you set it for tests, run them in two worktrees at the same time.
 
 - The order stays the same. Nobody takes the last place that a goal ahead needs. With `suite=2`, one goal can land while another one is in its step `suite`. Two never land together, because `land` still has one place. While a second one waits to land, it keeps the other place of `suite` free.
-- If every place is held at a gate or by a parked goal, goals that need one are not in line. As long as one place is not, they are.
-- **If you lower the number** while more goals than that hold the resource, they keep their places and go on, also into a next step that needs the resource. Nobody else gets one until fewer goals hold it than the new number. The same goes for removing the setting.
-- The setting is about your machine, so it is not part of a pipeline. Restart the daemon after a change, or it goes on with the old number.
+- If all places are held at gates, by parked goals or by checks that only you can end, goals that need one are not in line. As long as one place gets free without you, they are.
+- **If you lower the number** or remove the setting while more goals than that hold the resource, nobody is interrupted: workers finish the step that they are in. After that, or when you continue a parked goal, a goal goes on with the resource only if fewer goals than the new number are at work with it. Otherwise it waits, and `continue` refuses. Goals without a place get none until fewer goals hold the resource than the new number.
+- The setting is about your machine, so it is not part of a pipeline. Restart the daemon after a change. Commands use the new number at once, but the daemon goes on with the old one, so until then `list` can show something else than what happens.
+- The request of the step `suite` says that no other goal runs all tests at the same time. With `suite=2`, copy `prompts/suite.md` from where pefleet is installed to `$PEFLEET_HOME/prompts/`, and say there that another goal may, so that no worker stops the tests of another one.
 
 ### How long resources are held
 
