@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::fs;
 use std::panic::catch_unwind;
 
 use common::{Stage, plain, read};
@@ -10,6 +11,7 @@ use pefleet::rounds;
 #[test]
 fn the_log_says_where_a_panic_was() {
     let stage = Stage::new();
+    fs::create_dir(stage.home()).unwrap();
     let log = stage.home().join("pefleet.log");
     rounds::note_panics(stage.home(), log.clone());
     let line = line!() + 1;
