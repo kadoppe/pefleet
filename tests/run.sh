@@ -3240,15 +3240,19 @@ test_home_with_an_ampersand() {
 # --- Shipped extensions and pipelines ---
 # Run a shipped extension for the goal a. Sets OUT and RC
 run_ext() {
-  OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$PEFLEET_HOME/goals/a" \
-    PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TRANSCRIPT="${TRANSCRIPT:-}" \
+  OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" \
+    PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$BASE" PEFLEET_GOAL_TRANSCRIPT="${TRANSCRIPT:-}" \
     PEFLEET_STEP_STARTED_AT="${STARTED:-0}" PEFLEET_ERRAND_KEY="${ERRAND:-}" PEFLEET_GITHUB_RETRY_SECS=0 "$ROOT/extensions/$1" 2>&1); RC=$?
+}
+# What pefleet has made when a worker begins with the goal a: its branch from BASE, its worktree, and its state in S
+goal() {
+  BASE=$(tip main); git worktree add -q -b pefleet/a "$WT/a" main
+  S="$T/.pefleet/goals/a"; mkdir -p "$S"
 }
 # The goal a with two commits on its branch: one.txt and ui/two.txt
 goal_with_work() {
-  setup_repo; quiet p add a "A"; behave a working; quiet p tick
+  repository; goal
   ( cd "$WT/a" && mkdir ui && echo 1 > one.txt && git add . && git commit -qm one && echo 2 > ui/two.txt && git add . && git commit -qm two )
-  S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
 }
 segment() { jq -n --arg n "$1" --arg b "$2" --arg base "$3" '{name: $n, branch: $b, base: $base, releasable_why: "w"}'; }
 segments() { printf '%s\n' "$@" | jq -s '{segments: .}' > "$S/segments.json"; }
@@ -3548,7 +3552,11 @@ test_github_conflicts_with_unexpected_answers() {
 }
 
 test_review_ran_check() {
-  goal_with_work; transcript_agent a 100; TRANSCRIPT="$(transcript_dir a)/session-a.jsonl"
+  goal_with_work; TRANSCRIPT="$T/session.jsonl"
+  jq -cn '(now - 100 | floor | todate | sub("Z$"; ".000Z")) as $at
+    | {type: "user", timestamp: $at, message: {role: "user", content: "request"}},
+      {type: "assistant", timestamp: $at, message: {role: "assistant", content: [{type: "tool_use", id: "toolu_fixture_1", name: "Agent", input: {subagent_type: "reviewer", prompt: "look"}}]}},
+      {type: "user", timestamp: $at, message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_fixture_1", content: "launched"}]}}' > "$TRANSCRIPT"
   run_ext review/ran; answers 0
   STARTED=$(date +%s); run_ext review/ran; answers 10 "in this step"
   STARTED=0; export PEFLEET_REVIEW_AGENT=reviewer; run_ext review/ran; answers 0
@@ -3556,7 +3564,7 @@ test_review_ran_check() {
   unset PEFLEET_REVIEW_AGENT
   jq -cn '{type: "user", message: {content: [{type: "tool_result", tool_use_id: "toolu_fixture_1", is_error: true}]}}' >> "$TRANSCRIPT"
   run_ext review/ran; answers 10 "No agent"
-  transcript a 5; run_ext review/ran; answers 10 "No agent"
+  jq -cn '{type: "assistant", message: {role: "assistant", content: "working on it"}}' > "$TRANSCRIPT"; run_ext review/ran; answers 10 "No agent"
   TRANSCRIPT=""; run_ext review/ran; answers 20
 }
 
@@ -3948,15 +3956,14 @@ test_full_pr_gate_watches_the_pull_requests() {
 # --- Landing on the trunk ---------------------------------------------------------
 # The goal a with one commit, approved and tested, and main where it started
 work_to_land() {
-  setup_repo; echo '*.ign' > .gitignore; printf '1\n2\n3\n' > both.txt; git add .gitignore both.txt; git commit -qm files
-  quiet p add a "A"; behave a working; quiet p tick; S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
+  repository; echo '*.ign' > .gitignore; printf '1\n2\n3\n' > both.txt; git add .gitignore both.txt; git commit -qm files; goal
   in_a 'echo new > new.txt; echo goal >> README.txt; git add new.txt README.txt; git commit -qm work'
   APPROVED=$(tip pefleet/a); GOAL_STATUS=running; TARGET=main; tested
 }
 in_a() { ( cd "$WT/a" && eval "$1" ); }
 tested() { tip pefleet/a > "$S/tested"; }
 trunk() { OUT=$(cd "$WT/a" && PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_WORKTREE="$WT/a" PEFLEET_GOAL_BRANCH=pefleet/a \
-    PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TARGET="$TARGET" PEFLEET_GOAL_STATUS="$GOAL_STATUS" PEFLEET_STEP_COMMIT="$APPROVED" \
+    PEFLEET_GOAL_BASE="$BASE" PEFLEET_GOAL_TARGET="$TARGET" PEFLEET_GOAL_STATUS="$GOAL_STATUS" PEFLEET_STEP_COMMIT="$APPROVED" \
     PEFLEET_STEP_APPROVED_BY="${APPROVED_BY-person}" "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
 landed() { eq "$(tip pefleet/a)" "$(tip main)" "main is not at the work ($OUT)"; }
 # The check has to stop without changing the branch, the index or a file. $1: the exit code, $2: what it says
@@ -4139,7 +4146,7 @@ test_land_does_not_bring_the_work_of_another_goal() {
 
 test_land_of_a_goal_that_builds_on_another() {
   work_to_land; in_a 'git switch -qc first; git switch -q pefleet/a; echo a > a.txt; git add a.txt; git commit -qm own'
-  set_queue ".goals[0].base_commit = \"$APPROVED\""; APPROVED=$(tip pefleet/a); tested
+  BASE="$APPROVED"; APPROVED=$(tip pefleet/a); tested
   stays 20 "not from this goal and not on main: "
   # A remote that is ahead has it already
   git remote add origin "$T/none"; git update-ref refs/remotes/origin/main first; git switch -q --detach; trunk; answers 0; landed
