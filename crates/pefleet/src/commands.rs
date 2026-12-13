@@ -18,7 +18,7 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, rounds, stop, store, times};
+use crate::{adopt, facts, files, list, rounds, stop, store, times, wait};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -59,6 +59,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "next" => next(&engine),
         "gates" => gates(&engine),
         "times" => show_times(&engine, rest),
+        "wait" => wait_for_news(&engine, rest),
         "approve" => approve(&engine, rest),
         "reject" => reject(&engine, rest),
         "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
@@ -403,6 +404,25 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
     );
     say(table.trim_end_matches('\n'));
     Ok(())
+}
+
+fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let (mut json, mut limit) = (false, None);
+    let mut words: VecDeque<&str> = words.iter().copied().collect();
+    while let Some(word) = words.pop_front() {
+        match word {
+            "--json" => json = true,
+            "--timeout-min" => {
+                let Ok(minutes) = value_of(word, &mut words)?.parse::<u32>() else {
+                    return told("--timeout-min has to be a whole number of minutes");
+                };
+                limit = Some(Duration::from_secs(u64::from(minutes) * 60));
+            }
+            _ => return told("usage: wait [--json] [--timeout-min N]"),
+        }
+    }
+    wait::wait(engine, limit, json)
 }
 
 // --- Deciding ---------------------------------------------------------------------

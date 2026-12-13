@@ -19,3 +19,4 @@ pub mod stop;
 pub mod store;
 mod times;
 mod verdicts;
+mod wait;

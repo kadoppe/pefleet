@@ -553,6 +553,52 @@ tags-schema  park    -     -      -           meets its completion conditions (c
 
 The goal stays parked, and the goals after it stay pending, until you decide.
 
+### Letting an agent look after the queue
+
+`wait` ends as soon as something needs attention, and prints it. An agent runs it in the background, acts on what it says, and starts it again:
+
+```text
+$ pefleet wait
+2026-12-13 14:02:10 gate search: waiting for a person at 2/3 design-review
+2026-12-13 14:02:11 park tags: timed out (60 min, agent status: working)
+```
+
+- **Between two calls**, nothing is lost. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
+- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate or parked now. If there are none, it waits. To begin like this again, delete `wait.json`.
+- **Two at the same time** both print what happens while they run. But there is only one memory: what one of them has printed does not come again in a later call, whoever makes it.
+- **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
+- **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After that, `wait` goes on without a daemon until something happens.
+- It only reads the queue and the log. It has no effect on goals or on the daemon. If the log gets shorter or is replaced, all that is in the new one counts as new.
+
+For other programs, `wait --json` prints one JSON object per line and event:
+
+```json
+{"at":1797170530,"event":"gate","goal":"search","text":"waiting for a person at 2/3 design-review"}
+```
+
+| Key | Meaning |
+|---|---|
+| `event` | What happened. See below |
+| `goal` | The ID of the goal, or `null` if it is not about one |
+| `at` | When it happened, in seconds since 1970 |
+| `text` | Details for people. The wording can change. Can be empty |
+
+| Event | Meaning |
+|---|---|
+| `gate` | The goal waits at a gate |
+| `park` | The goal is parked |
+| `ready` | A parked goal now meets its completion conditions |
+| `done` | The goal is done, or a person has marked it as done |
+| `watch` | A [watcher](#watching-goals-that-wait) needs a person |
+| `errand_failed` | An errand has failed |
+| `warning`, `error` | Something went wrong. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there |
+| `verdict_ignored` | A [verdict from another tool](#gate-verdicts-from-other-tools) was refused |
+| `run_finished` | The daemon has ended, because nothing is left to do without a person |
+| `no_daemon` | No daemon is running |
+| `timeout` | Nothing happened within the limit. It always comes alone |
+
+These keys and events keep their meaning. Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.
+
 ## Worktrees
 
 Each goal works in a git worktree of its own, created from the repository in its `cwd` (by default, the directory where you ran `add`). A goal whose `cwd` is not in a git repository is parked. Set `PEFLEET_WORKTREE=0` to let the workers run directly in `cwd` instead.
@@ -799,6 +845,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `stop` | Stop the daemon. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
 | `times [id] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](#where-the-time-goes) |
+| `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](#letting-an-agent-look-after-the-queue) |
 | `approve <id>` | Approve a gate. Refused during an errand |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. `-` reads the feedback from standard input |
 | `continue <id> [text]` | Resume a parked goal |
@@ -941,7 +988,8 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - A goal is parked as soon as its worker asks for an approval. Claude Code in auto mode can refuse such a request by itself after a while, and the worker goes on. If it finishes, `accept` moves the goal on.
 - The first agent in a repository stops at the folder trust confirmation of Claude Code, and the goal is parked. In our runs, confirming it once covered all later worktrees of that repository.
 - There is no adapter for a real review tool.
-- Nobody is reminded about a goal that has waited for a person for a long time, and there is no limit to that wait.
+- Nobody is reminded about a goal that has waited for a person for a long time, except by `wait --timeout-min`, and there is no limit to that wait.
+- `wait` learns from the log. If pefleet is killed in the moment between a change of the queue and its line in the log, `wait` does not report that change. The goals that wait for a person are in its event `timeout` and in `list` all the same.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
 - A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0`. Goals for different repositories in one queue wait for each other there too.

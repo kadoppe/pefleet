@@ -139,6 +139,36 @@ pub fn now() -> Time {
     since.map_or(0, |since| since.as_secs() as Time)
 }
 
+/// The other way round: what [`local_time`] has made, in seconds. In the hour that comes twice when the clock is set
+/// back, this can be the wrong one of the two.
+pub fn seconds(local: &str) -> Option<Time> {
+    let mut numbers = Vec::new();
+    let mut rest = local;
+    for (digits, end) in [(4, "-"), (2, "-"), (2, " "), (2, ":"), (2, ":"), (2, "")] {
+        let (number, after) = rest.split_at_checked(digits)?;
+        if !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        numbers.push(number.parse::<libc::c_int>().ok()?);
+        rest = after.strip_prefix(end)?;
+    }
+    if !rest.is_empty() {
+        return None;
+    }
+    // SAFETY: tm is a plain C structure, for which all zeros is a valid value.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = numbers[0] - 1900;
+    tm.tm_mon = numbers[1] - 1;
+    tm.tm_mday = numbers[2];
+    tm.tm_hour = numbers[3];
+    tm.tm_min = numbers[4];
+    tm.tm_sec = numbers[5];
+    // Whether it is summer time is for the system to find out.
+    tm.tm_isdst = -1;
+    // SAFETY: the pointer is valid for the time of the call. As in `local_time`, nothing changes TZ meanwhile.
+    Some(unsafe { libc::mktime(&mut tm) } as Time)
+}
+
 pub fn local_time(time: Time) -> String {
     // SAFETY: tm is a plain C structure, for which all zeros is a valid value.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };

@@ -2308,6 +2308,72 @@ test_list_shows_how_long_a_goal_has_waited_at_a_gate() {
   ng grep -q incomplete <<<"$(p times)"; has "$(p times a)" "now: at the gate"
 }
 
+# --- Waiting for something new ---------------------------------------------------
+# What is new now, without waiting for more: the events and their goals, separated by commas
+news() { p wait --json --timeout-min 0 | jq -r '"\(.event) \(.goal // "-")"' | paste -sd, -; }
+# Wait in the background. The output goes to $T/news.<name>, and the PID to WAIT_PID
+start_wait() { "$PEFLEET" wait --json > "$T/news.$1" & WAIT_PID=$!; WAITERS="${WAITERS:-} $WAIT_PID"; trap 'kill $WAITERS ${RUN_PID:-} 2>/dev/null' EXIT; }
+
+test_wait_tells_what_happened_between_two_calls() {
+  add_gated a; quiet p add b "B"; behave b human; eq "timeout -" "$(news)"
+  local log="$PEFLEET_HOME/pefleet.log" before start; start=$(date +%s)
+  quiet p tick; quiet p tick; eq "gate a" "$(status a) a"; eq park "$(status b)"
+  before=$(cat "$PEFLEET_HOME/queue.json" "$log")
+  has "$(p wait --json --timeout-min 0 | tee "$T/news")" '"goal":"a"'
+  eq "gate a,park b" "$(jq -r '"\(.event) \(.goal)"' "$T/news" | sort | paste -sd, -)"
+  ok jq -es --argjson start "$start" 'all(keys == ["at", "event", "goal", "text"] and .at >= $start and .at <= now and .text != "")' "$T/news"
+  eq "timeout -" "$(news)" "nothing is told twice"
+  eq "$before" "$(cat "$PEFLEET_HOME/queue.json" "$log")" "waiting changes neither the queue nor the log"
+  has "$(p wait --timeout-min 0)" "a (gate for "; has "$(p wait --timeout-min 0)" "no daemon is running"
+  # The goal is gone from the queue, so only the log still knows. A refused verdict has never been in the queue
+  quiet p "done" b; quiet p rm b; mkdir -p "$PEFLEET_HOME/verdicts"; echo nonsense > "$PEFLEET_HOME/verdicts/v.json"
+  quiet p tick; eq "done b,verdict_ignored -" "$(news)"
+  ng p wait --timeout-min soon 2>/dev/null; ng p wait a 2>/dev/null
+}
+
+test_wait_begins_with_what_waits_already() {
+  add_gated a; quiet p add b "B"; behave b human; quiet p add c "C"; quiet p tick; quiet p tick; quiet p tick
+  eq "done" "$(status c)"; eq "gate a,park b" "$(news)" "not all that has ever happened"
+  eq "timeout -" "$(news)"
+}
+
+test_wait_ends_when_something_happens_and_tells_everybody_who_waits() {
+  quiet p add a "A"; behave a human; eq "timeout -" "$(news)"; export PEFLEET_TICK_SECS=60   # this is about no daemon
+  local first; start_wait 1; first=$WAIT_PID; start_wait 2
+  quiet p tick; sleep 2; ok kill -0 "$first"; eq "" "$(cat "$T/news.1")" "a start is nothing to act on"
+  quiet p tick; wait "$first"; eq 0 "$?"; wait "$WAIT_PID"; eq 0 "$?"
+  eq "park a" "$(jq -r '"\(.event) \(.goal)"' "$T/news.1")"; eq "$(cat "$T/news.1")" "$(cat "$T/news.2")"
+  eq "timeout -" "$(news)"
+}
+
+test_wait_loses_nothing_if_nobody_reads_it_or_the_log_is_new() {
+  quiet p add a "A"; eq "timeout -" "$(news)"; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  { sleep 1; p wait 2>/dev/null; echo "$?" > "$T/code"; } | true
+  eq 1 "$(cat "$T/code")"; eq "done a" "$(news)" "what was not printed comes again"
+  # As after a rotation, with a log that is longer by now than the part that was read of the old one
+  { echo "2026-12-13 10:00:00 $(printf '%2000s' x)"; echo "2026-12-13 10:00:01 PARK z: why"; } > "$PEFLEET_HOME/pefleet.log"
+  eq "park z" "$(news)"; echo "2026-12-13 10:00:02 DONE z" > "$PEFLEET_HOME/pefleet.log"; eq "done z" "$(news)"
+  printf '2026-12-13 10:00:03 DO' >> "$PEFLEET_HOME/pefleet.log"; eq "timeout -" "$(news)"
+  echo "NE y" >> "$PEFLEET_HOME/pefleet.log"; eq "done y" "$(news)" "a line that was being written"
+}
+
+test_wait_reports_a_daemon_that_is_gone_but_no_restart() {
+  export PEFLEET_WAIT_HUMAN=1; quiet p add a "A"; behave a working
+  start_run; ok wait_until grep -q "RUN started" "$PEFLEET_HOME/pefleet.log"; start_wait 1
+  sleep 1; quiet p stop; wait "$RUN_PID"; start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"
+  sleep 4; ok kill -0 "$WAIT_PID"; eq "" "$(cat "$T/news.1")" "a restart is not worth a message"
+  quiet p stop; wait "$WAIT_PID"; eq no_daemon "$(jq -r .event "$T/news.1")"
+  start_wait 2; sleep 5; eq "" "$(cat "$T/news.2")" "it is told once"
+  start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"; sleep 2
+  quiet p stop; wait "$WAIT_PID"; eq no_daemon "$(jq -r .event "$T/news.2")" "the next daemon counts again"
+}
+
+test_wait_tells_the_end_of_run_once() {
+  quiet p add a "A"; eq "timeout -" "$(news)"; quiet p run
+  eq "done a,run_finished -" "$(news)"; start_wait 1; sleep 5
+  ok kill -0 "$WAIT_PID"; eq "" "$(cat "$T/news.1")" "that the daemon is gone follows from its end"
+}
+
 # --- Gate verdicts from outside -----------------------------------------------
 # Put a verdict file in place. Usage: verdict <file name> <JSON>
 verdict() { mkdir -p "$PEFLEET_HOME/verdicts"; printf '%s\n' "$2" > "$PEFLEET_HOME/verdicts/$1.tmp" && mv "$PEFLEET_HOME/verdicts/$1.tmp" "$PEFLEET_HOME/verdicts/$1.json"; }

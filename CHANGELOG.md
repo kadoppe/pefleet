@@ -19,6 +19,7 @@ What users notice, newest version first. The version is that of the program. Bef
 - `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
 - `pefleet times` shows how long goals have spent working, waiting for their turn, parked, at gates and on errands. With an ID, it does so for each step. `--json` is for other programs. Restart the daemon after the update: the times of goals that an older one moves are incomplete, and so are those of goals that are under way now.
 - `list` says how long a goal has been waiting at a gate.
+- `pefleet wait` ends as soon as something needs attention, such as a goal at a gate, a parked one or a daemon that is gone, and prints what is new since the last call. With it, an agent that looks after a queue needs no script that follows the log. `--json` is for other programs.
 
 ### Changed
 

@@ -1155,6 +1155,37 @@ wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
 
+### Telling an agent that something happened
+
+The person who looks after the queue can hand this over to an agent. A notification does not reach an
+agent, but the end of a command does. So there is a command that ends when something happens. The agent
+runs it in the background and starts it again afterwards.
+
+It could learn from the queue or from the log. The queue is the source of truth for state, but this is
+about events. Crashes, warnings, refused verdicts and the end of the daemon are not in the queue. And two
+looks at it miss what came and went in between: a goal that was approved and is at its next gate by now
+looks as if it had never moved. The command would need a copy of the queue to compare with, and the log
+for the rest. The log has everything in its order, and how far it has been read is a single number.
+
+The price is that a program reads the log, which is written for people. Only the first words of a line
+count, which name the kind and the goal, and they are written by the same program. What outside programs
+get is another form, with a promise.
+An event whose line was never written, because the orchestrator was killed right after the change, is
+missed. The notification about it is lost in the same way.
+
+The first call has no position in the log. All of the log would be old news, and only what comes after the
+call would hide a goal that has been waiting for a while. So this one time, the command takes the goals
+that wait for a person from the queue.
+
+The position is written after the output. If something fails in between, an event is told twice. The other
+order would lose it. Two of these commands at the same time do not exclude each other: one that was
+forgotten in the background would otherwise keep the next one from running, or take the events away from
+it. Each reads on from where it began, and both tell the same.
+
+Which events count follows from one rule: those for which a person gets a notification, and those that say
+that something went wrong or came to its end. A nudge is not among them, because the orchestrator deals
+with it by itself.
+
 ### Taking over work in progress
 
 Work that was started by hand, or with another orchestrator, can join the queue at a later step. The
