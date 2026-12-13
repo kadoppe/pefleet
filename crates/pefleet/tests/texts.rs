@@ -392,7 +392,7 @@ fn what_add_says_and_writes() {
             "",
         ],
         &["add", "a", "x"],
-        &["add", "e", "x", "--after", "nobody", "--backend", "tmux"],
+        &["add", "e", "x", "--after", "nobody", "--backend", "zellij"],
         &["add", "f", "x", "--branch", "topic/b", "--cwd", "sub"],
         &["add", "g", "x", "--pipeline", "lost"],
         &["add", "g", "x", "--pipeline", "nothing"],
@@ -619,7 +619,7 @@ fn every_command_goes_by_the_file_with_settings() {
     let mut text = session(&stage, "rex", commands);
     text += &left(&stage, "mine.json");
     text += &left(&stage, "a/b.log");
-    conf("PEFLEET_BACKEND=tmux\n");
+    conf("PEFLEET_BACKEND=zellij\n");
     text += &format!(
         "\n=== another backend\n{}",
         session(&stage, "herdr", &[&["next"]])

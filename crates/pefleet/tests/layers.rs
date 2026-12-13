@@ -36,6 +36,7 @@ const LAYERS: &[&[&str]] = &[
     // Orchestrator: carries out the decisions of the kernel
     &[
         "chain",
+        "daemon",
         "engine",
         "launch",
         "own",
@@ -74,8 +75,8 @@ const NAMED: &[(&str, usize)] = &[
     ("crates/pefleet-kernel/src/problems.rs", 1), // refuses a terminal that it has not heard of
     ("crates/pefleet/src/adopt.rs", 23),
     ("crates/pefleet/src/commands.rs", 3),
-    ("crates/pefleet/src/drivers/mod.rs", 3), // one `pub mod` for each driver
-    ("crates/pefleet/src/settings.rs", 33),
+    ("crates/pefleet/src/drivers/mod.rs", 4), // one `pub mod` for each driver
+    ("crates/pefleet/src/settings.rs", 58),
 ];
 
 /// Who uses something against the rules: the module, what it uses, and why that is so

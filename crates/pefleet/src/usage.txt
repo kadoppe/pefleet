@@ -9,7 +9,7 @@ Usage: pefleet <command> [arguments]
                              --pipeline NAME     steps from pipelines/NAME.json
                              --artifact PATH     a file that must exist at the end (repeatable)
                              --timeout-min N     --cwd DIR      --base REF
-                             --copy PATH         --setup CMD    --backend herdr|rex
+                             --copy PATH         --setup CMD    --backend herdr|rex|tmux
                              --branch NAME       --agent-args ARGS
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
@@ -29,7 +29,9 @@ Usage: pefleet <command> [arguments]
                            Changes nothing. Ends with 1 if something would stop a goal
   next                     print the goals that could start or resume now, whether or not a slot is free
   tick                     run a single round
-  run                      run rounds until every goal is done. Goals at a gate, parked or watched keep it waiting
+  start                    start the daemon in the background. It runs rounds until every goal is done. Goals at a
+                           gate, parked or watched keep it waiting
+  run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)

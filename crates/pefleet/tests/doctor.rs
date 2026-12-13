@@ -109,7 +109,7 @@ fn all_is_fine() {
     let (_, rest) = rest.split_once("; ").unwrap();
     assert_eq!(
         rest,
-        "starting point; target branch (main)\nState: DIR/home\nNo daemon is running. To start it: PEFLEET_HOME=DIR/home pefleet run\n\nNothing found that would stop a goal.\n"
+        "starting point; target branch (main)\nState: DIR/home\nNo daemon is running. To start it: PEFLEET_HOME=DIR/home pefleet start\n\nNothing found that would stop a goal.\n"
     );
 }
 

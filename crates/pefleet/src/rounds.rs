@@ -1,19 +1,21 @@
 //! Rounds: look at every goal once, one after the other. And the daemon, which does that again and again.
 
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::backtrace::{Backtrace, BacktraceStatus};
+use std::panic;
+use std::path::PathBuf;
 use std::process;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use pefleet_kernel::json::{get, int};
 use pefleet_kernel::rules::Outlook;
+use pefleet_kernel::text::one_line;
 use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 
-use crate::chain::{Chain, contain};
+use crate::chain::{Chain, contain, said};
 use crate::checks::Locks;
-use crate::engine::{Engine, Failure, complain, now};
-use crate::{facts, files, history, store, verdicts};
+use crate::engine::{Engine, Failure, now, write_entry};
+use crate::{daemon, facts, files, history, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
@@ -74,7 +76,7 @@ impl Engine {
     fn look(&self) -> Option<Queue> {
         let queue = self.store.read();
         queue
-            .map_err(|why| complain(&format!("pefleet: {why}")))
+            .map_err(|why| self.log(&format!("SKIP part of a round: {why}")))
             .ok()
     }
 
@@ -266,17 +268,21 @@ impl Engine {
     /// Do rounds until nothing is left to do without a person, or longer if the settings say so. The caller
     /// has made sure that the queue has no problems.
     pub fn run(&mut self) -> Result<(), Failure> {
-        let _daemon = Daemon::register(&self.settings.home)?;
+        let post = daemon::take(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
+        post.announce()?;
         let pid = process::id();
         let limit = self.settings.kernel.max_parallel;
         self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
-        let ended = self.rounds();
-        self.remember(&[history::stop(now(), pid)]);
+        let ended = self.rounds(&post);
+        // As for the log: this would create the home again, or write into that of somebody else.
+        if !post.is_lost() {
+            self.remember(&[history::stop(now(), pid)]);
+        }
         ended
     }
 
-    fn rounds(&self) -> Result<(), Failure> {
+    fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
         // Nobody knows whether the last process has sent the prompt.
         self.each(is_launching, "recovering the launch", |id| {
             self.recover(id, is_launching)
@@ -290,13 +296,20 @@ impl Engine {
         ));
         let mut waiting = false;
         loop {
+            // Not an entry in the log, which would create the home again.
+            if post.is_lost() {
+                let home = self.settings.home.display();
+                return Err(Failure::Told(format!(
+                    "the daemon ends, because {home} has been removed, moved or replaced"
+                )));
+            }
             // Also if nothing is to be used: commands already refuse the directory, so the person has to hear of it.
             if self.need_own_home().is_ok() {
                 self.tick();
             }
             if self.settings.stopped() {
                 self.tell_refusal();
-                return Err(Failure::Exit(INTERRUPTED));
+                return Err(self.interrupted());
             }
             // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
             // two looks it would be missing from both. And a queue that cannot be read does not mean that
@@ -304,9 +317,7 @@ impl Engine {
             if let Some(queue) = self.look() {
                 let outlook = queue.outlook(&self.settings.kernel);
                 let summary = &outlook.summary;
-                match next(&outlook, self.settings.wait_human, || {
-                    self.watches_done(&queue)
-                }) {
+                match self.next(&queue, &outlook) {
                     Next::Finish => {
                         self.log(&format!(
                             "RUN finished: nothing left to do without a person ({summary})"
@@ -329,6 +340,27 @@ impl Engine {
         }
     }
 
+    fn next(&self, queue: &Queue, outlook: &Outlook) -> Next {
+        next(outlook, self.settings.wait_human, || {
+            self.watches_done(queue)
+        })
+    }
+
+    /// Would a daemon stay with this queue?
+    pub fn needs_daemon(&self, queue: &Queue) -> bool {
+        let outlook = queue.outlook(&self.settings.kernel);
+        self.next(queue, &outlook) != Next::Finish
+    }
+
+    /// Without a window to look at, only the log tells this from a daemon that was killed.
+    fn interrupted(&self) -> Failure {
+        // With a refusal, the log has that as the reason.
+        if self.settings.refusal.get().is_none() {
+            self.log("RUN stopped: told to end by a signal");
+        }
+        Failure::Exit(INTERRUPTED)
+    }
+
     /// Is there a done goal whose worker can still get an errand?
     fn watches_done(&self, queue: &Queue) -> bool {
         let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
@@ -341,7 +373,7 @@ impl Engine {
         let start = Instant::now();
         loop {
             if self.settings.stopped() {
-                return Err(Failure::Exit(INTERRUPTED));
+                return Err(self.interrupted());
             }
             let left = self.settings.tick.saturating_sub(start.elapsed());
             if left.is_zero() {
@@ -376,27 +408,21 @@ fn next(outlook: &Outlook, wait_human: bool, watches_done: impl FnOnce() -> bool
     }
 }
 
-/// The file with the PID of the daemon, as long as it runs
-struct Daemon(PathBuf);
-
-impl Daemon {
-    fn register(home: &Path) -> Result<Daemon, Failure> {
-        if let Some(pid) = files::daemon(home) {
-            return Err(Failure::Told(format!("already running (PID {pid})")));
+/// Let the log have each panic of this process, with the place in the program. Nobody may be looking at the standard
+/// error, and the entry that follows from a panic in a round has only its text.
+pub fn note_panics(log: PathBuf) {
+    panic::set_hook(Box::new(move |info| {
+        let place = info.location();
+        let place = place.map_or_else(|| "an unknown place".into(), ToString::to_string);
+        let text = one_line(&said(info.payload()));
+        let mut text = format!("CRASH at {place}: {}", text.trim_end());
+        // Only if the user wants one, with RUST_BACKTRACE
+        let trace = Backtrace::capture();
+        if trace.status() == BacktraceStatus::Captured {
+            text += &format!("\n{trace}");
         }
-        let path = files::pid_file(home);
-        fs::write(&path, format!("{}\n", process::id()))
-            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-        Ok(Daemon(path))
-    }
-}
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        if files::read_pid(&self.0).is_some_and(|pid| pid.unsigned_abs() == process::id()) {
-            let _ = fs::remove_file(&self.0);
-        }
-    }
+        write_entry(&log, &text);
+    }));
 }
 
 #[cfg(test)]

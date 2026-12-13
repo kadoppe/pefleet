@@ -146,6 +146,8 @@ impl Scene {
         assert!(outcome.err.contains(why), "{}", outcome.err);
         assert!(!self.log().contains("PARK"), "{}", self.log());
         assert!(!self.log().contains("crashed"), "{}", self.log());
+        // That would say that somebody has stopped it.
+        assert!(!self.log().contains("RUN stopped"), "{}", self.log());
         assert!(!self.home().join("daemon.pid").exists());
     }
 }
@@ -444,15 +446,14 @@ fn stop_works_without_using_the_directory() {
     assert_eq!(scene.run(&["list"]).code, Some(1));
 
     // The repository must not choose which process ends.
-    run_git(&scene.repo, &["add", "-f", ".pefleet/daemon.pid"]);
-    let refused = scene.run(&["stop"]);
-    assert_eq!(refused.code, Some(1));
-    assert!(refused.err.contains("is part of the repository"));
-    assert!(daemon.0.try_wait().unwrap().is_none());
-    run_git(
-        &scene.repo,
-        &["rm", "-q", "--cached", ".pefleet/daemon.pid"],
-    );
+    for file in [".pefleet/daemon.pid", ".pefleet/daemon.lock"] {
+        run_git(&scene.repo, &["add", "-f", file]);
+        let refused = scene.run(&["stop"]);
+        assert_eq!(refused.code, Some(1), "{file}");
+        assert!(refused.err.contains("is part of the repository"));
+        assert!(daemon.0.try_wait().unwrap().is_none());
+        run_git(&scene.repo, &["rm", "-q", "--cached", file]);
+    }
 
     let stopped = scene.run(&["stop"]);
     assert_eq!(stopped.code, Some(0), "{}", stopped.err);

@@ -1,11 +1,25 @@
 use std::ffi::OsString;
+use std::io::Read;
 use std::process::ExitCode;
 
 use pefleet::commands;
+use pefleet::drivers::reports;
 use pefleet::engine::{Failure, complain, say};
 use pefleet::settings::{self, Given, Stop};
 
 fn main() -> ExitCode {
+    // The hook of a worker comes before everything else. Nobody reads what it says, its directory may be gone, and it
+    // must not cost time.
+    let words: Vec<_> = std::env::args_os().skip(1).take(3).collect();
+    if let [word, file] = &words[..]
+        && word == "worker-event"
+    {
+        let mut input = Vec::new();
+        if std::io::stdin().read_to_end(&mut input).is_ok() {
+            reports::record(file, &input);
+        }
+        return ExitCode::SUCCESS;
+    }
     let given = match Given::of_this_process() {
         Ok(given) => given,
         Err(why) => return fail(Failure::Told(why)),

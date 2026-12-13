@@ -55,7 +55,8 @@ This is what keeps it free of input and output:
 |---|---|
 | `engine.rs` | The one place where a decision gets into the queue |
 | `chain.rs` | From one decision to the next: look up facts, write, carry out the effects, come back |
-| `rounds.rs` | A round over all goals, and the daemon |
+| `rounds.rs` | A round over all goals, and what the daemon does |
+| `daemon.rs` | Which process is the daemon: starting, finding and stopping it |
 | `launch.rs`, `setup.rs` | The worker of a goal, and the command that prepares its worktree |
 | `facts.rs` | Looking up what the kernel asks for, without judging it |
 | `own.rs` | Asking again whether the files in the state are the person's own, before they are used |
@@ -94,7 +95,7 @@ Three things hold for all of them:
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
 
 **Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
-has Herdr and Rex behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
+has Herdr, Rex and tmux behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
 agent are read.
 
 ## What does not follow the rule today

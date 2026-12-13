@@ -1,0 +1,18 @@
+name: Put bash 3.2 first in PATH
+# bash reads pefleet.conf and runs the extensions. Both have to work with the bash of macOS. Scripts find bash
+# through env, so that one has to be first in PATH
+description: For macOS only. The steps that follow run with the bash that comes with the system
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        mkdir "$RUNNER_TEMP/bash-3.2"
+        ln -s /bin/bash "$RUNNER_TEMP/bash-3.2/bash"
+        echo "$RUNNER_TEMP/bash-3.2" >> "$GITHUB_PATH"
+    - name: Check that bash is 3.2
+      shell: bash
+      run: |
+        version=$(env bash -c 'echo "$BASH_VERSION"')
+        echo "$version"
+        [[ "$version" == 3.2.* ]]

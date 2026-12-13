@@ -16,8 +16,8 @@ use pefleet_kernel::text::{fmt_secs, one_line};
 use pefleet_kernel::{Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
+use crate::daemon;
 use crate::engine::{Engine, Failure, local_time, now, seconds};
-use crate::files;
 
 const POSITION: &str = "wait.json";
 const PAUSE: Duration = Duration::from_secs(1);
@@ -52,7 +52,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         let mut events = position.news(log)?;
-        let daemon = files::daemon(home).is_some();
+        let daemon = daemon::running(home).is_some();
         if daemon {
             position.gone_since = None;
         } else {
@@ -62,8 +62,8 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
             let since = *position.gone_since.insert(since.unwrap_or(now));
             if events.is_empty() && !position.told_gone && now - since >= patience {
                 position.told_gone = true;
-                let run = engine.settings.command("run");
-                let text = format!("no daemon is running (start it with: {run})");
+                let start = engine.settings.command("start");
+                let text = format!("no daemon is running (start it with: {start})");
                 events.push(Event::new("no_daemon", None, now, text));
             }
         }

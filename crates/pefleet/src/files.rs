@@ -96,9 +96,9 @@ pub fn pid_file(home: &Path) -> PathBuf {
     home.join("daemon.pid")
 }
 
-/// The PID of the daemon, if one is running
-pub fn daemon(home: &Path) -> Option<i32> {
-    read_pid(&pid_file(home)).filter(|pid| store::is_alive(*pid))
+/// The file that the daemon keeps locked. [`crate::daemon`] says what both are for.
+pub fn lock_file(home: &Path) -> PathBuf {
+    home.join("daemon.lock")
 }
 
 /// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
@@ -236,5 +236,7 @@ pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
 pub fn remove_goal_state(settings: &Settings, id: &str) {
     if let Some(dir) = state_path(settings, id) {
         let _ = fs::remove_dir_all(dir);
+        // What its workers have reported. One that still runs goes on without it.
+        let _ = fs::remove_dir_all(settings.workers().join(id));
     }
 }

@@ -143,6 +143,11 @@ impl Engine {
         let launched = self.hear(id, &mut queue, seen, |tell| {
             delivery::launch(&*terminal, &opening, checkout.as_ref(), &self.pace(), tell)
         })?;
+        // Also after a failure: then a person may have to answer a dialog there.
+        let place = Handle::of(goal_in(&queue, id)?).place;
+        if let Some(command) = terminal.how_to_look(&place) {
+            self.log(&format!("INFO {id}: to look at the worker: {command}"));
+        }
         Ok((queue, launched.err()))
     }
 
@@ -187,6 +192,14 @@ impl Engine {
             None => Ok(result),
         }
     }
+}
+
+/// Why the agent of a goal cannot run in its terminal, if that is known before the launch
+pub fn refusal(settings: &Settings, goal: &Goal) -> Option<String> {
+    let terminal = settings.terminal(facts::backend(settings, goal))?;
+    let launch = settings.harness().launch(goal.text("agent_args"));
+    let why = terminal.refuses(&launch)?;
+    Some(format!("{}: {why}", goal.id()))
 }
 
 /// The stamp of a goal that is being launched
