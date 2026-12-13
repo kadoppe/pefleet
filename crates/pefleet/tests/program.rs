@@ -73,13 +73,14 @@ fn script_without_an_interpreter_line() {
     let (out, args) = (t.join("out"), args(&["it"]));
     assert_eq!(Run::new(&program, &args, &out).run(), End::Exited(20));
     assert_eq!(read(&out), "got it\n");
+    assert_eq!(program.stdout(&["it"]), "got it");
 }
 
 #[test]
 fn limit_ends_the_whole_group() {
     let t = Temp::new();
     let command = "sleep 60 & echo $! > child; wait";
-    let end = bash(&t, command, |run| run.limit = Duration::from_millis(500));
+    let end = bash(&t, command, |run| run.limit = Duration::from_secs(2));
     assert_eq!((end, end.code()), (End::TimedOut, 124));
     assert!(!lives(&t.join("child")));
 }
@@ -89,7 +90,7 @@ fn program_that_ignores_the_request_to_end_is_killed() {
     let t = Temp::new();
     let command = "trap '' TERM; echo $$ > leader; while :; do sleep 0.1; done";
     let end = bash(&t, command, |run| {
-        run.limit = Duration::from_millis(500);
+        run.limit = Duration::from_secs(2);
         run.grace = Duration::from_millis(200);
     });
     assert_eq!(end, End::TimedOut);

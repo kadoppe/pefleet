@@ -123,6 +123,24 @@ fn line_that_is_cut_off_is_skipped() {
 }
 
 #[test]
+fn text_that_begins_in_the_middle_of_an_emoji_is_read() {
+    let t = Temp::new();
+    let claude = claude(&t);
+    let file = t.join("s.jsonl");
+    let session = Session::new(1, "0a1b")
+        .calls(2, "t1", "Bash", json!({}))
+        .answers(3, "t1", json!({"stdout": "CUT"}));
+    write(
+        &file,
+        &session
+            .text()
+            .replace("CUT", r"\ude00 \\ude00 \ud83d\ude00"),
+    );
+    assert_eq!(claude.last_record(&file), Some(DAY + 3));
+    assert_eq!(claude.open_calls(&file), [""; 0]);
+}
+
+#[test]
 fn calls_without_a_result_are_open() {
     let t = Temp::new();
     let claude = claude(&t);

@@ -4,14 +4,13 @@
 //! session, so the worker is still found after a person moves it to another session.
 
 use std::io::ErrorKind;
-use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use super::processes::Processes;
-use super::program::Program;
+use super::program::{Program, text};
 use super::{
     AT_A_DIALOG, LaunchSpec, Opening, Place, Presence, StartError, Status, Terminal, Worker,
     beginning, found, json, raw,
@@ -38,7 +37,7 @@ impl Rex {
     fn call(&self, worker: &Worker, method: &str) -> Option<Value> {
         let block = worker.place.pane()?;
         let args = ["block", "call", "-s", block, "-b", block, method];
-        Some(json(&self.program.stdout(&args)))
+        Some(json(&self.program.stdout(&args), ""))
     }
 
     fn alive(&self, worker: &Worker) -> bool {
@@ -72,7 +71,7 @@ impl Terminal for Rex {
         args.extend(["--", &opening.launch.kind]);
         args.extend(opening.launch.args.iter().map(String::as_str));
         let (_, out) = self.program.merged(&args);
-        let answer = json(&out);
+        let answer = json(&out, "/initial_windows/0/block_ids/0");
         let pane =
             found(&answer, "/initial_windows/0/block_ids/0").filter(|block| !block.is_empty());
         if pane.is_none() {
@@ -149,9 +148,10 @@ impl Terminal for Rex {
             return String::new();
         };
         let args = ["capture", "-s", block, "-b", block, "--trim", "--unwrap"];
-        let out = self.program.stdout(&args);
-        let lines: Vec<&str> = out.split('\n').collect();
-        lines[lines.len().saturating_sub(self.read_lines)..].join("\n")
+        // Empty lines at the end count, as they do for the tail command.
+        let (_, out) = self.program.bytes(&args);
+        let lines: Vec<&[u8]> = out.split_inclusive(|byte| *byte == b'\n').collect();
+        text(&lines[lines.len().saturating_sub(self.read_lines)..].concat())
     }
 
     fn process_group(&self, worker: &Worker) -> Option<u32> {
@@ -175,13 +175,7 @@ impl Terminal for Rex {
             title,
             body,
         ];
-        let shown = Command::new(&self.osascript.path)
-            .args(script)
-            .envs(self.osascript.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let shown = self.osascript.status(&script);
         if shown.is_err_and(|error| error.kind() == ErrorKind::NotFound) {
             self.notify_send.succeeds(&[title, body]);
         }

@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-/// A program to call, with what it gets in addition to the environment of this process.
+/// A program to call, and how its environment differs from that of this process. A variable without
+/// a value is taken away.
 #[derive(Clone, Debug)]
 pub struct Program {
     pub path: OsString,
-    pub env: Vec<(OsString, OsString)>,
+    pub env: Vec<(OsString, Option<OsString>)>,
 }
 
 impl Program {
@@ -25,13 +26,34 @@ impl Program {
         }
     }
 
-    fn command<S: AsRef<OsStr>>(&self, args: &[S]) -> Command {
-        let mut command = Command::new(&self.path);
-        command
-            .args(args)
-            .envs(self.env.iter().map(|(k, v)| (k, v)))
-            .stdin(Stdio::null());
-        command
+    /// Start the program with `go`. A script without a "#!" line is given to bash. Some systems refuse
+    /// to run it, but a shell does, and so the user may have one.
+    fn start<S: AsRef<OsStr>, T>(
+        &self,
+        args: &[S],
+        go: impl Fn(Command) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let command = |path: &OsStr| {
+            let mut command = Command::new(path);
+            command.stdin(Stdio::null());
+            for (name, value) in &self.env {
+                match value {
+                    Some(value) => command.env(name, value),
+                    None => command.env_remove(name),
+                };
+            }
+            command
+        };
+        let mut direct = command(&self.path);
+        direct.args(args);
+        match go(direct) {
+            Err(error) if error.raw_os_error() == Some(libc::ENOEXEC) => {
+                let mut bash = command("bash".as_ref());
+                bash.arg(&self.path).args(args);
+                go(bash)
+            }
+            result => result,
+        }
     }
 
     /// The standard output, whatever the exit code is. Empty if the program cannot be started.
@@ -41,18 +63,23 @@ impl Program {
 
     /// The same, and whether the program ended with 0.
     pub fn output<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, String) {
-        match self.command(args).stderr(Stdio::null()).output() {
-            Ok(output) => (output.status.success(), text(&output.stdout)),
-            Err(_) => (false, String::new()),
+        let (succeeded, bytes) = self.bytes(args);
+        (succeeded, text(&bytes))
+    }
+
+    /// The same, with the line breaks at the end.
+    pub(super) fn bytes<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, Vec<u8>) {
+        match self.start(args, |mut command| command.stderr(Stdio::null()).output()) {
+            Ok(output) => (output.status.success(), output.stdout),
+            Err(_) => (false, Vec::new()),
         }
     }
 
     /// Standard output and standard error in the order in which they were written, and whether the
     /// program ended with 0. If it cannot be started, the text says why.
     pub fn merged<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, String) {
-        let run = || -> io::Result<(bool, String)> {
+        let run = |mut command: Command| -> io::Result<(bool, String)> {
             let (mut reader, writer) = io::pipe()?;
-            let mut command = self.command(args);
             command.stdout(writer.try_clone()?).stderr(writer);
             let mut child = command.spawn()?;
             // It holds the writing end, and the read below ends only when all of those are closed.
@@ -63,22 +90,24 @@ impl Program {
             read?;
             Ok((status.success(), text(&bytes)))
         };
-        run().unwrap_or_else(|error| (false, self.cannot_run(&error)))
+        self.start(args, run)
+            .unwrap_or_else(|error| (false, self.cannot_run(&error)))
     }
 
     pub fn succeeds<S: AsRef<OsStr>>(&self, args: &[S]) -> bool {
-        self.command(args)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+        self.status(args).is_ok_and(|status| status.success())
+    }
+
+    pub(super) fn status<S: AsRef<OsStr>>(&self, args: &[S]) -> io::Result<ExitStatus> {
+        self.start(args, |mut command| {
+            command.stdout(Stdio::null()).stderr(Stdio::null()).status()
+        })
     }
 
     /// Give the program a text on its standard input.
     pub fn feed<S: AsRef<OsStr>>(&self, args: &[S], input: &str) -> bool {
-        let run = || -> io::Result<bool> {
-            let mut child = self
-                .command(args)
+        let run = |mut command: Command| -> io::Result<bool> {
+            let mut child = command
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -90,7 +119,7 @@ impl Program {
             let status = child.wait()?;
             Ok(written.is_ok() && status.success())
         };
-        run().unwrap_or(false)
+        self.start(args, run).unwrap_or(false)
     }
 
     fn cannot_run(&self, error: &io::Error) -> String {
@@ -99,7 +128,7 @@ impl Program {
 }
 
 /// What a program printed, without the line breaks at the end.
-fn text(bytes: &[u8]) -> String {
+pub(super) fn text(bytes: &[u8]) -> String {
     let mut text = String::from_utf8_lossy(bytes).into_owned();
     text.truncate(text.trim_end_matches('\n').len());
     text
@@ -209,7 +238,7 @@ impl<'a> Run<'a> {
     }
 
     fn spawn(&self, out: &File, err: &File) -> io::Result<Child> {
-        let spawn = |mut command: Command| {
+        self.program.start(self.args, |mut command| {
             if let Some(dir) = self.dir {
                 command.current_dir(dir);
             }
@@ -218,20 +247,7 @@ impl<'a> Run<'a> {
                 .stderr(err.try_clone()?)
                 .process_group(0)
                 .spawn()
-        };
-        match spawn(self.program.command(self.args)) {
-            // A script without a "#!" line. A shell runs it all the same, and so do some systems.
-            Err(error) if error.raw_os_error() == Some(libc::ENOEXEC) => {
-                let bash = Program {
-                    path: "bash".into(),
-                    env: self.program.env.clone(),
-                };
-                let mut args = vec![self.program.path.clone()];
-                args.extend_from_slice(self.args);
-                spawn(bash.command(&args))
-            }
-            result => result,
-        }
+        })
     }
 
     /// Wait until the leader of the group has ended, and make it end when its time is over. Tells

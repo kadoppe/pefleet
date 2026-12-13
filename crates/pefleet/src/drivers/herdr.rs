@@ -4,7 +4,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use super::program::{End, Program, Run};
@@ -22,6 +22,8 @@ pub struct Herdr {
     /// The time limit for finding and renaming an agent. Those run while the queue is locked, so a
     /// Herdr that does not answer must not hold them for long.
     pub handover_limit: Duration,
+    /// Set when pefleet is told to end, to end these two as well. They do not get its signals.
+    pub stop: Option<&'static AtomicBool>,
 }
 
 impl Herdr {
@@ -37,6 +39,7 @@ impl Herdr {
         let args: Vec<OsString> = args.iter().map(OsString::from).collect();
         let end = Run {
             limit: self.handover_limit,
+            stop: self.stop,
             ..Run::new(&self.program, &args, &out)
         }
         .run();
@@ -50,7 +53,7 @@ impl Herdr {
 }
 
 fn error_code(answer: &str) -> Option<String> {
-    found(&json(answer), "/error/code").filter(|code| !code.is_empty())
+    found(&json(answer, "/error/code"), "/error/code").filter(|code| !code.is_empty())
 }
 
 fn error_of(answer: &str) -> String {
@@ -72,7 +75,7 @@ impl Terminal for Herdr {
             opening.label,
             "--no-focus",
         ]);
-        let answer = json(&out);
+        let answer = json(&out, "/result/root_pane/pane_id");
         let pane = found(&answer, "/result/root_pane/pane_id").filter(|pane| !pane.is_empty());
         if pane.is_none() {
             return Err(format!("cannot create a workspace: {}", beginning(&out)));
@@ -129,7 +132,10 @@ impl Terminal for Herdr {
     }
 
     fn state(&self, worker: &Worker) -> Presence {
-        let answer = json(&self.program.stdout(&["agent", "get", worker.name]));
+        let answer = json(
+            &self.program.stdout(&["agent", "get", worker.name]),
+            "/result/agent",
+        );
         if found(&answer, "/result/agent").is_none() {
             return Presence::Gone;
         }
@@ -163,12 +169,8 @@ impl Terminal for Herdr {
         let answer = self
             .program
             .stdout(&["pane", "process-info", "--pane", pane]);
-        found(
-            &json(&answer),
-            "/result/process_info/foreground_process_group_id",
-        )?
-        .parse()
-        .ok()
+        let group = "/result/process_info/foreground_process_group_id";
+        found(&json(&answer, group), group)?.parse().ok()
     }
 
     fn close(&self, workspace: &str) -> bool {
@@ -195,7 +197,7 @@ impl Terminal for Herdr {
 impl Handover for Herdr {
     fn find(&self, target: &str) -> Result<FoundAgent, String> {
         let (answered, out) = self.limited(&["agent", "get", target]);
-        let answer = json(&out);
+        let answer = json(&out, "/result/agent");
         if !answered || found(&answer, "/result/agent").is_none() {
             return Err(error_of(&out));
         }

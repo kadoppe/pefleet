@@ -208,7 +208,38 @@ fn last_lines(path: &Path, count: usize) -> io::Result<Vec<Vec<u8>>> {
 }
 
 fn record(line: &[u8]) -> Option<Value> {
-    serde_json::from_slice(line).ok().filter(Value::is_object)
+    let line = String::from_utf8_lossy(line);
+    let value = serde_json::from_str(&line).or_else(|_| serde_json::from_str(&mended(&line)));
+    value.ok().filter(Value::is_object)
+}
+
+/// A line in which every escaped second half of a surrogate pair that has lost its first half stands
+/// for an unknown character. Text that was cut in the middle of an emoji begins like that, and is no
+/// reason to miss what else the record says. serde_json refuses it, jq does not.
+fn mended(line: &str) -> String {
+    let half = |at: &str| {
+        let digits = at.strip_prefix("\\u")?.get(..4)?;
+        u32::from_str_radix(digits, 16).ok()
+    };
+    let mut mended = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find('\\') {
+        mended.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let length = match half(rest) {
+            Some(0xd800..0xdc00) if matches!(half(&rest[6..]), Some(0xdc00..0xe000)) => 12,
+            Some(0xdc00..0xe000) => {
+                mended.push_str("\\ufffd");
+                rest = &rest[6..];
+                continue;
+            }
+            // The backslash and what it escapes
+            _ => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
+        };
+        mended.push_str(&rest[..length]);
+        rest = &rest[length..];
+    }
+    mended + rest
 }
 
 /// The parts of one kind in the message of a record of one kind.

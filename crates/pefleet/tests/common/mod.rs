@@ -97,7 +97,9 @@ impl Stage {
 
     /// Let a program find the state of the stand-ins.
     pub fn on_stage(&self, mut program: Program) -> Program {
-        program.env.push(("STUB".into(), self.stub.clone().into()));
+        program
+            .env
+            .push(("STUB".into(), Some(self.stub.clone().into())));
         program
     }
 
@@ -107,6 +109,7 @@ impl Stage {
             read_lines: 400,
             scratch: self.dir.to_path_buf(),
             handover_limit: Duration::from_secs(10),
+            stop: None,
         }
     }
 
@@ -177,8 +180,12 @@ pub fn warn(text: &str) -> Fact {
 }
 
 /// What git gets in tests. The settings of the user, such as signing and hooks, must not interfere.
-pub fn git_env() -> Vec<(OsString, OsString)> {
-    [
+/// And when the tests run inside a hook or a rebase, git has told its children about the repository
+/// that this is about. With GIT_DIR, the tests would commit to that one.
+pub fn git_env() -> Vec<(OsString, Option<OsString>)> {
+    let inherited = std::env::vars_os().map(|(name, _)| name);
+    let inherited = inherited.filter(|name| name.to_string_lossy().starts_with("GIT_"));
+    let own = [
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("GIT_AUTHOR_NAME", "pefleet-test"),
@@ -186,8 +193,8 @@ pub fn git_env() -> Vec<(OsString, OsString)> {
         ("GIT_COMMITTER_NAME", "pefleet-test"),
         ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
     ]
-    .map(|(name, value)| (name.into(), value.into()))
-    .into()
+    .map(|(name, value)| (name.into(), Some(value.into())));
+    inherited.map(|name| (name, None)).chain(own).collect()
 }
 
 pub fn git() -> Program {

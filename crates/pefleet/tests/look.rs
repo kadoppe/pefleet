@@ -49,6 +49,7 @@ impl Scene {
                 base: "HEAD".into(),
                 fetch_log: stage.dir.join("fetch.log"),
                 fetch_limit: std::time::Duration::ZERO,
+                stop: None,
             },
             ps: stage.fake("ps"),
             place: Place {

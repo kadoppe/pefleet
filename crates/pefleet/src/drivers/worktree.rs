@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::git::Repo;
@@ -21,6 +22,8 @@ pub struct Worktrees {
     pub fetch_log: PathBuf,
     /// The time limit for getting the latest state of a remote branch.
     pub fetch_limit: Duration,
+    /// Set when pefleet is told to end, to end that as well. It does not get the signals of pefleet.
+    pub stop: Option<&'static AtomicBool>,
 }
 
 /// A commit to start from, and what people call it.
@@ -64,10 +67,12 @@ impl Worktrees {
         let _ = fs::write(&self.fetch_log, "");
         let mut git = self.git.clone();
         // Nobody is there to enter a password.
-        git.env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
+        git.env
+            .push(("GIT_TERMINAL_PROMPT".into(), Some("0".into())));
         let args = self.repo(top).args(&["fetch", "-q", remote, branch]);
         let end = Run {
             limit: self.fetch_limit,
+            stop: self.stop,
             ..Run::new(&git, &args, &self.fetch_log)
         }
         .run();
@@ -98,7 +103,7 @@ impl Worktrees {
         let repo = self.repo(top);
         let merging = spec.after.len() <= 1 || self.merge_after;
         let mut starts: Vec<Start> = Vec::new();
-        if spec.base.is_none() && merging {
+        if own_base(spec).is_none() && merging {
             for goal in &spec.after {
                 let reached = goal.reached.as_ref().and_then(|reached| {
                     let commit = repo.commit(&reached.commit)?;
@@ -125,7 +130,7 @@ impl Worktrees {
     }
 
     fn base_of<'a>(&'a self, spec: &'a WorkspaceSpec) -> &'a str {
-        spec.base.as_deref().unwrap_or(&self.base)
+        own_base(spec).unwrap_or(&self.base)
     }
 
     /// Continue from a branch whose worktree is gone.
@@ -384,6 +389,10 @@ impl Workspace for Worktrees {
             (false, out) => Err(last_line(&out)),
         }
     }
+}
+
+fn own_base(spec: &WorkspaceSpec) -> Option<&str> {
+    spec.base.as_deref().filter(|base| !base.is_empty())
 }
 
 fn last_line(out: &str) -> String {

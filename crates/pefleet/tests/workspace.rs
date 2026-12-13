@@ -2,15 +2,18 @@ mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use common::{Temp, commit, commit_text, git, info, read, repository, run_git, warn, write};
 use pefleet::drivers::git::{Listed, Repo};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::worktree::{PlainDirectory, Worktrees};
 use pefleet::drivers::{
-    Fact, Inspection, Made, Predecessor, Prepared, Reached, Workspace, WorkspaceSpec,
+    Fact, Inspection, Level, Made, Predecessor, Prepared, Reached, Workspace, WorkspaceSpec,
 };
+
+static STOP: AtomicBool = AtomicBool::new(true);
 
 struct Fixture {
     t: Temp,
@@ -35,6 +38,7 @@ fn fixture() -> Fixture {
             base: "HEAD".into(),
             fetch_log: t.join("fetch.log"),
             fetch_limit: Duration::from_secs(60),
+            stop: None,
         },
         git: git(),
         repo,
@@ -267,6 +271,8 @@ fn base_of_a_goal() {
 
     f.worktrees.merge_after = false;
     (spec.id, spec.branch) = ("d".into(), "pefleet/d".into());
+    // An empty base is none
+    spec.base = Some(String::new());
     assert_eq!(start(&f, "d", spec), (f.head(), "HEAD".into()));
 
     let mut spec = f.spec("e");
@@ -315,6 +321,31 @@ fn remote_branch_is_fetched_first() {
     let text = format!("cannot fetch origin/main, using the last known commit ({why})");
     assert_eq!(facts[..2], [warn(&text), base(&new, Some("origin/main"))]);
     assert_ne!(new, known);
+}
+
+#[test]
+fn remote_that_does_not_answer_can_be_given_up() {
+    let mut f = fixture();
+    run_git(&f.repo, &["remote", "add", "origin", "ext::sleep 60"]);
+    run_git(&f.repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+    let allow = ("GIT_ALLOW_PROTOCOL".into(), Some("ext".into()));
+    f.worktrees.git.env.push(allow);
+    let mut spec = f.spec("a");
+    spec.base = Some("origin/main".into());
+    let warned = |facts: &[Fact]| {
+        let text = "cannot fetch origin/main, using the last known commit";
+        matches!(&facts[0], Fact::Log(Level::Warn, line) if line.starts_with(text))
+    };
+    let started = Instant::now();
+    f.worktrees.fetch_limit = Duration::from_millis(300);
+    let (prepared, facts) = f.prepare(&spec);
+    assert!(prepared.is_ok() && warned(&facts), "{facts:?}");
+
+    f.worktrees.fetch_limit = Duration::from_secs(60);
+    f.worktrees.stop = Some(&STOP);
+    (spec.id, spec.branch) = ("b".into(), "pefleet/b".into());
+    assert!(warned(&f.prepare(&spec).1));
+    assert!(started.elapsed() < Duration::from_secs(30));
 }
 
 #[test]

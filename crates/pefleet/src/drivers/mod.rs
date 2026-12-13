@@ -292,12 +292,13 @@ pub struct Inspection {
     pub uncommitted: usize,
 }
 
-/// The first document of an answer in JSON. `Null` if there is none.
-fn json(answer: &str) -> serde_json::Value {
+/// The document of an answer in JSON that has what is wanted. `Null` if there is none. A program may
+/// print others before it, such as a warning.
+fn json(answer: &str, wanted: &str) -> serde_json::Value {
     serde_json::Deserializer::from_str(answer)
         .into_iter()
-        .next()
-        .and_then(Result::ok)
+        .map_while(Result::ok)
+        .find(|document| found(document, wanted).is_some())
         .unwrap_or_default()
 }
 

@@ -22,10 +22,15 @@ fn pefleet(stage: &Stage, backend: &str, words: &[&str]) {
             command.env_remove(name);
         }
     }
+    for (name, value) in git_env() {
+        match value {
+            Some(value) => command.env(name, value),
+            None => command.env_remove(name),
+        };
+    }
     let status = command
         .args(words)
         .current_dir(stage.dir.join("repo"))
-        .envs(git_env())
         .env("STUB", &stage.stub)
         .env("PEFLEET_HOME", stage.dir.join("home"))
         .env("PEFLEET_BACKEND", backend)
@@ -69,6 +74,7 @@ fn same_calls(backend: &str, terminal: fn(&Stage) -> Box<dyn Terminal>) {
         base: "HEAD".into(),
         fetch_log: rust.dir.join("fetch.log"),
         fetch_limit: Duration::from_secs(60),
+        stop: None,
     };
     let spec = WorkspaceSpec {
         id: "a".into(),

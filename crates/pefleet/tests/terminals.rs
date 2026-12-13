@@ -4,12 +4,14 @@ mod common;
 
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use common::{Stage, info, pace, read, script, warn, write};
+use common::{Stage, info, pace, read, root, script, warn, write};
 use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch};
 use pefleet::drivers::{Fact, LaunchSpec, Opening, Place, Presence, Status, Terminal, Worker};
 
+static STOP: AtomicBool = AtomicBool::new(true);
 const NAME: &str = "pf-a";
 const PROMPT: &str = "Do it. Declare with `a` and `0a1b`";
 const NOWHERE: Place = Place {
@@ -305,7 +307,25 @@ fn herdr_that_hangs_is_not_waited_for() {
     let started = Instant::now();
     let found = herdr.handover().unwrap().find(NAME);
     assert_eq!(found, Err("no answer from Herdr".into()));
-    assert!(started.elapsed() < Duration::from_secs(10));
+    herdr.handover_limit = Duration::from_secs(60);
+    herdr.stop = Some(&STOP);
+    let found = herdr.handover().unwrap().find(NAME);
+    assert_eq!(found, Err("no answer from Herdr".into()));
+    assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
+fn herdr_may_warn_before_it_answers() {
+    let stage = Stage::new();
+    let fake = root().join("tests/fake-herdr");
+    let warns = format!(
+        "#!/usr/bin/env bash\necho '{{\"level\":\"warn\"}}' >&2\nexec '{}' \"$@\"",
+        fake.display()
+    );
+    let mut herdr = stage.herdr();
+    herdr.program = stage.on_stage(script(&stage.dir.join("warns"), &warns));
+    let place = start(&herdr, &stage, &NOWHERE).0.unwrap();
+    assert_eq!(place.pane.as_deref(), Some("w1:p1"));
 }
 
 // --- Rex --------------------------------------------------------------------
@@ -343,8 +363,8 @@ fn rex_reads_the_last_lines() {
     let stage = Stage::new();
     let mut rex = stage.rex();
     let place = start(&rex, &stage, &NOWHERE).0.unwrap();
-    write(&stage.stub.join("out").join(NAME), "one\ntwo\nthree\n");
-    rex.read_lines = 2;
+    write(&stage.stub.join("out").join(NAME), "one\ntwo\nthree\n\n");
+    rex.read_lines = 3;
     assert_eq!(rex.read(&at(&place)), "two\nthree");
 }
 
