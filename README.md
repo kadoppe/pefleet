@@ -160,7 +160,7 @@ search       running  1/4 design  2m05s  -                        -
 search-docs  pending  -           -      after:search@acceptance  -
 ```
 
-For a goal at a gate, NOTE says how long it has been waiting there: `waiting for review for 3h12m`.
+For a goal at a gate, NOTE says how long ago it got there: `waiting for review for 3h12m`. This includes [errands](#watching-goals-that-wait).
 
 ### Where the time goes
 
@@ -190,9 +190,9 @@ total          -       1h48m    5m12s    -       3h12m  6m40s    -
 | ERRANDS | The worker was on an [errand](#watching-goals-that-wait). This time is not part of GATE. An errand of a done goal counts for the last gate it passed |
 
 - Time passes by the clock, also while no daemon is running. The end of a step counts from the round that notices it, and a parked goal counts as parked even if its worker goes on.
-- The time before the first start does not count, nor does the time after `reset` until the next start. What was recorded before a `reset` stays.
+- The time before the first start does not count, nor does the time after `reset` until the next start. What was recorded before a `reset` stays. `continue` has the same effect as `reset` if the goal is at its first step and its worker is gone.
 - A goal without steps has one step called `main`.
-- pefleet does not guess. `incomplete` means that a part of the time is missing: the goal was under way before pefleet recorded times, it was taken over with `adopt`, or an older pefleet has moved it since. `not recorded` means that nothing is known.
+- pefleet does not guess. `incomplete` means that a part of the time is missing: the goal was under way before pefleet recorded times, it was taken over with `adopt`, or an older pefleet or an edit of `queue.json` has moved it since. Setting the clock back can have the same effect. `not recorded` means that nothing is known.
 
 For other programs, `times --json` and `times <id> --json` print one JSON object per line and goal, always with the steps. This one is shortened to its first step:
 
@@ -206,7 +206,7 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 | `as_of` | The time at which the numbers are right, in seconds since 1970 like all times here |
 | `since` | When the record begins. `null` if nothing was recorded, or nothing is known |
 | `complete` | `false` if a part of the time is missing. The numbers are then what is known, and the real ones can be higher |
-| `now` | What is being counted: `step`, `state` (`starting`, `working`, `waiting`, `parked`, `gate` or `errand`) and `since`, which is `null` if unknown. `now` itself is `null` if nothing is being counted, because the goal has not started or is done |
+| `now` | What is being counted: `step`, `state` (`starting`, `working`, `waiting`, `parked`, `gate` or `errand`) and `since`, from when it is being counted, which is `null` if unknown. `now` itself is `null` if nothing is being counted, because the goal has not started or is done |
 | `steps` | The steps that the goal has come to, in its order. All durations are in seconds and include the time up to `as_of` |
 | `step`, `visits` | The name of the step, and how often the goal came to it |
 | `working` | As WORKING above |

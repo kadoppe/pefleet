@@ -1434,6 +1434,136 @@
     "do": [{"log": "MARK a: set to done by a person"}]
   },
   {
+    "name": "it has sent an errand from the gate, which has ended: only the list of errands shows that",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "errands": [{"key": "k1", "at": 7000, "result": "done", "ended_at": 8000}],
+          "times": {"since": 1000, "at": 4000, "step": "look", "state": "gate", "steps": {"look": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "partial": true, "at": 10000, "steps": {"look": {"visits": 1, "gate": 2000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "the same for a done goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "claimed_at": 900,
+          "done_at": 5000,
+          "errands": [{"key": "k1", "at": 7000, "result": "done", "ended_at": 8000}],
+          "workdir": "/w",
+          "times": {"since": 1000, "at": 5000, "steps": {"look": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "k2\nfix it",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t9",
+      "sender": 7
+    },
+    "change": {
+      "a": {
+        "set": {
+          "errand": {"watcher": "w/x", "key": "k2", "text": "fix it", "at": 10000, "sender": 7, "sent_at": null},
+          "errands": [
+            {"key": "k1", "at": 7000, "result": "done", "ended_at": 8000},
+            {"key": "k2", "watcher": "w/x", "gate": "look", "at": 10000}
+          ],
+          "token": "t9",
+          "started_at": 10000,
+          "nudges": 0,
+          "times": {
+            "since": 1000,
+            "partial": true,
+            "at": 10000,
+            "step": "look",
+            "state": "errand",
+            "steps": {"look": {"visits": 1}}
+          }
+        }
+      }
+    },
+    "do": [{"log": "ERRAND a: from w/x (k2): fix it"}, {"send": {"goal": "a", "what": "errand", "text": "fix it"}}]
+  },
+  {
+    "name": "a person has edited the status: a park from before the record stood there says nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 0,
+          "parked_at": 2000,
+          "times": {
+            "since": 1000,
+            "at": 5000,
+            "step": "one",
+            "state": "working",
+            "steps": {"one": {"visits": 1, "working": 1000}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "partial": true, "at": 10000, "steps": {"one": {"visits": 1, "working": 1000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
     "name": "it has finished the goal, and a person resets it: nothing is made up for the time in between",
     "now": 10000,
     "queue": {

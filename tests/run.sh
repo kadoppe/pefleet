@@ -143,7 +143,7 @@ age_start() { jq --arg id "$1" '(.goals[] | select(.id == $id)).started_at -= 30
 # Let time pass for a goal: move everything that says since when it is where it is. Usage: let_pass <id> <seconds>
 let_pass() {
   jq --arg id "$1" --argjson secs "$2" '(.goals[] | select(.id == $id)) |= (
-      (.claimed_at, .step_started_at, .parked_at, .gate_since, .times.since, .times.at | numbers) -= $secs
+      (.claimed_at, .step_started_at, .parked_at, .gate_since, .times.since, .times.at, .errands[]?.at, .errands[]?.ended_at | numbers) -= $secs
       | if .errand then .errand.at -= $secs else . end)' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"
 }
 
@@ -2202,12 +2202,12 @@ test_times_show_where_the_time_of_a_goal_went() {
   ng p times nobody 2>/dev/null
 }
 
-test_times_of_a_parked_goal_and_of_one_that_waits_for_a_resource() {
+test_times_of_a_parked_goal_and_of_one_that_an_older_version_moved() {
   quiet p add a "A"; behave a need_human; quiet p tick; quiet p tick; eq park "$(status a)"; let_pass a 5400
   has "$(p times | grep '^a ')" "now at main: parked"
   behave a working; quiet p continue a; eq running "$(status a)"; has "$(times_of a main)" "1 "; has "$(times_of a main)" "1h30m - -"
   # An older version does not know the record: it keeps it, and moves the goal without it
-  set_queue '.goals[0] |= (.status = "gate" | .gate_since = now - 7230)'
+  let_pass a 7300; set_queue '.goals[0] |= (.status = "gate" | .gate_since = now - 7230)'
   has "$(p times a)" "incomplete, recorded since"; has "$(p times a)" "2h00m"
 }
 

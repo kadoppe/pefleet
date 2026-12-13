@@ -225,7 +225,14 @@
           "times": {"since": 1000, "at": 3000, "steps": {"main": {"visits": 1, "working": 2000}}}
         },
         {"id": "c", "prompt": "do c", "status": "pending"},
-        {"id": "d", "prompt": "a person has set it to done at once", "status": "done"}
+        {"id": "d", "prompt": "a person has set it to done at once", "status": "done"},
+        {
+          "id": "e",
+          "prompt": "a person has given two steps the same name",
+          "status": "done",
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "one", "prompt": "y"}],
+          "times": {"since": 1000, "at": 1095, "steps": {"one": {"visits": 1, "working": 95}}}
+        }
       ]
     },
     "times": {
@@ -246,7 +253,13 @@
         "steps": [{"step": "main", "visits": 1, "working": 2000, "starting": 0, "waiting": 0, "parked": 0, "gate": 0, "errand": 0}]
       },
       "c": {"since": null, "complete": true, "now": null, "steps": []},
-      "d": {"since": null, "complete": true, "now": null, "steps": []}
+      "d": {"since": null, "complete": true, "now": null, "steps": []},
+      "e": {
+        "since": 1000,
+        "complete": true,
+        "now": null,
+        "steps": [{"step": "one", "visits": 1, "working": 95, "starting": 0, "waiting": 0, "parked": 0, "gate": 0, "errand": 0}]
+      }
     }
   },
   {

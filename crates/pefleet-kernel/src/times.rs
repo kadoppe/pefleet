@@ -86,10 +86,14 @@ fn number(value: &Value) -> Option<Time> {
 }
 
 /// The newest of the times that are set when a goal comes to another place. All versions of pefleet set these.
+/// An errand that has ended shows only in the list of errands.
 fn last_move(goal: &Goal) -> Option<Time> {
     let keys = ["claimed_at", "step_started_at", "parked_at", "gate_since"];
     let times = keys.iter().filter_map(|key| number(goal.get(key)));
-    times.chain(number(get(goal.get("errand"), "at"))).max()
+    let errands = items(goal.get("errands")).iter();
+    let errands = errands.chain([goal.get("errand")]);
+    let errands = errands.flat_map(|errand| ["at", "ended_at"].map(|key| get(errand, key)));
+    times.chain(errands.filter_map(number)).max()
 }
 
 /// Since when the goal has been in its present state, as far as it shows without a record
@@ -170,7 +174,9 @@ fn up_to(goal: Option<&Goal>, now: Time) -> Counted {
         if !done && !stood_here {
             add(&mut record, &place.step, "visits", 1);
         }
-        start = known_start(goal, place.state);
+        // A start from before the last change of the record is about an earlier time in this state.
+        let newer = |start: &Time| at.is_none_or(|at| *start >= at);
+        start = known_start(goal, place.state).filter(newer);
         if let Some(start) = start {
             let passed = now.saturating_sub(start);
             add(&mut record, &place.step, place.state.key(), passed);
@@ -263,7 +269,13 @@ impl Goal {
         }
         let names = (0..self.step_count()).filter_map(|i| self.step(i));
         let mut names: Vec<String> = names.map(|step| step.name()).collect();
-        names.retain(|name| steps.contains_key(name));
+        // Each once, also in a damaged goal that has a name twice
+        let mut seen = Vec::new();
+        names.retain(|name| {
+            let new = steps.contains_key(name) && !seen.contains(name);
+            seen.push(name.clone());
+            new
+        });
         // Steps that the goal no longer has, because a person has edited it
         let gone = steps.keys().filter(|name| !names.contains(name));
         let gone: Vec<String> = gone.cloned().collect();
