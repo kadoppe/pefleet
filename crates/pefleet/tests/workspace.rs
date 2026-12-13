@@ -137,6 +137,10 @@ fn new_worktree_and_the_same_again() {
     let text = format!("reusing the existing worktree {}", wt.display());
     assert_eq!(facts, [info(&text), target("release")]);
     assert!(wt.join("draft").exists());
+
+    // That there is none is settled too, whatever branch is checked out by now.
+    spec.target = Some(String::new());
+    assert_eq!(f.prepare(&spec).1, [info(&text), target("")]);
 }
 
 #[test]
