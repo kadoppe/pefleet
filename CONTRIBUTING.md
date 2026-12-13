@@ -38,7 +38,7 @@ TEST_JOBS=1 tests/run.sh
 
 `tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`.
 
-Scripts have to work with bash 3.2, which comes with macOS. They find bash through `PATH`, so put that one first:
+Scripts have to work with bash 3.2, which comes with macOS. They find bash through `PATH`, so on macOS, put that one first:
 
 ```bash
 dir=$(mktemp -d)
@@ -52,16 +52,17 @@ While you work, run the tests that your change can affect. Before you open a pul
 cargo fmt --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-shellcheck path/to/script    # every script that you changed
+shellcheck path/to/script    # every script that you changed. tests/run.sh needs -S warning
 ```
 
-GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, it uses bash 3.2.
+GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, `tests/run.sh` runs with bash 3.2 there.
 
 ## What a change needs
 
 - **Tests that fail without it.** Try that for each new one.
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
-  - A driver or another part of the program: `crates/pefleet/tests/`.
+  - A driver or another part of the program: `crates/pefleet/tests/`, or next to the code if it is private.
+  - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - What a person sees from outside: `tests/run.sh`.
 - **The README**, if something in it is no longer true or is missing. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **A line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md)**, if users notice the change.
@@ -92,4 +93,4 @@ The repository is public. Keep names of companies and private projects, internal
 - Each `unsafe` has a comment that says why it is sound.
 - Shell scripts run with bash 3.2: no associative arrays, no `${var,,}`, no `mapfile`.
 
-**Extensions are written by people who do not know pefleet.** If you change what one gets or answers, keep it small and the same for all. Messages about a broken one name the file, the exit code, and where the output is. The shipped ones are also examples, so write them so that others can learn from them.
+**Extensions are written by people who do not know pefleet.** If you change what one gets or answers, keep it small and the same for all. Messages about a broken one should name the file, the exit code, and where the output is. The shipped ones are also examples, so write them so that others can learn from them.

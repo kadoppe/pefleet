@@ -23,6 +23,9 @@ commands  ──▶  orchestrator  ──▶  kernel
 | Drivers | `crates/pefleet/src/drivers` | One tool each. `mod.rs` has the traits and the types that they share | The queue, what a goal is in the middle of, and environment variables |
 | Commands | `main.rs`, `commands.rs`, `adopt.rs`, `list.rs`, `times.rs`, `wait.rs` | What a person types and reads | Nothing is further out, so no module of another layer may use these |
 
+Two files in `drivers/` are no drivers but helpers that the orchestrator may use as well: `program.rs`
+runs any program, and `delivery.rs` starts a worker and gives it a request through any `Terminal`.
+
 The compiler keeps the kernel apart, because it is a crate of its own that does not depend on
 `crates/pefleet`. The other layers are modules of one crate. There, only a review notices a dependency
 that points outwards.
@@ -66,37 +69,41 @@ Three things hold for all of them:
   writes the file directly, to create it.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.
-- **Nothing slow happens under the lock**, except that `adopt` finds and renames an agent in Herdr under
-  it, with a time limit. So an answer carries the `Stamp` of the goal from before. If the goal has moved
-  on, the answer does not count.
+- **Nothing slow happens under the lock**, so a goal can change while something runs. Most answers carry
+  the `Stamp` of the goal from before, and do not count if the goal has moved on. The answer of a check
+  carries the name of its run instead. What a launch has made is recorded in any case.
+  [`spec/README.md`](../spec/README.md#events) has the details.
 
 ## Where something new goes
 
 | New | Where |
 |---|---|
 | A rule | The kernel, with a case in `spec/`. If it needs a fact, add a `Need` and look it up in `facts.rs` |
-| A terminal | A file in `drivers/` that implements `Terminal`. Add its name to `BACKENDS` and `Settings::real_terminal`, to the check of `backend` in the kernel's `problems.rs`, and to the help. It also needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/terminals.rs` and `tests/run.sh` |
+| A terminal | A file in `drivers/` that implements `Terminal`. `Settings::real_terminal` creates it. It needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/terminals.rs` and `tests/run.sh`. Its name goes into several lists, also in the kernel, the help, the tests and the CI. Search for `rex` in the whole repository to find them |
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
-| A check or a watcher | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The README says what one [gets and answers](../README.md#checks) |
-| A command | `commands::run`, `usage.txt` and the README. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel |
-| A setting | `DEFAULTS` and `Settings` in `settings.rs`, and the README. If a rule needs it, it also goes into the kernel's `Config` |
+| A check or a watcher | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The README says what one gets and answers, for [checks](../README.md#checks) and for [watchers](../README.md#watching-goals-that-wait) |
+| A command | `commands::run`, `usage.txt` and the README. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
+| A setting | `DEFAULTS` and `Settings` in `settings.rs`, the README, and `crates/pefleet/tests/texts/environment.txt`. If a rule needs it, it also goes into the kernel's `Config` |
 | A pipeline or a request | `pipelines/` or `prompts/` |
 
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
 
-**Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. That is
-why there is a trait for terminals, with Herdr and Rex behind it, and no way to choose between agents.
+**Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
+has Herdr and Rex behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
+agent are read.
 
 ## What does not follow the rule today
 
 Do not take these as examples.
 
 - The kernel's `problems.rs` names the terminals, to refuse any other in the queue.
+- The kernel's `decide/check.rs` names a lock file of the orchestrator in a message.
 - `adopt.rs` asks whether the terminal is called `herdr`, although `Terminal::handover` could answer that.
   Messages in `adopt.rs` and `commands.rs` contain commands of Herdr.
-- `Settings::harness` returns the driver for Claude Code and not a `Harness`, and `settings.rs` looks for
-  its directory.
+- `adopt.rs` asks Herdr and git while it holds the lock. Only Herdr has a time limit there.
+- `Settings::harness` and `Settings::worktrees` return the drivers themselves and not the traits, and
+  `launch.rs` names the workspace without a worktree.
 - Only preparing, inspecting and removing a worktree is behind the trait `Workspace`. For other questions,
-  several modules use `drivers/git.rs` directly.
+  several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue. `adopt.rs` uses its helpers.
