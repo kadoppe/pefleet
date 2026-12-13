@@ -14,6 +14,9 @@ You need Rust 1.88 or later, bash, jq and git. The tests need no terminal and no
 # The parts of the program
 cargo test --workspace
 
+# The same, but four test programs side by side, in about a third of the time
+tests/cargo.sh
+
 # Only one crate, one file of tests, or tests with "lock" in their name
 cargo test -p pefleet-kernel
 cargo test -p pefleet --test terminals
@@ -44,6 +47,8 @@ TEST_JOBS=1 tests/run.sh
 
 `tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
 
+`tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. Its arguments go to cargo, as in `tests/cargo.sh --locked`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up. If a busy machine makes tests fail, `cargo test` is the calmer way.
+
 At the end, `tests/run.sh` names the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
 
 Scripts have to work with bash 3.2, which comes with macOS. They find bash through `PATH`, so on macOS, put that one first:
@@ -59,11 +64,11 @@ While you work, run the tests that your change can affect. Before you open a pul
 ```bash
 cargo fmt --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+tests/cargo.sh --locked        # or cargo test --workspace --locked
 shellcheck path/to/script    # every script that you changed. tests/run.sh needs -S warning
 ```
 
-GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
+GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
 ## What a change needs
 
