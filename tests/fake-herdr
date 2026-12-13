@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # A stand-in for the herdr CLI. It covers only the subcommands pefleet calls, with its state in files.
 #
 # State, under $STUB:
@@ -28,12 +28,19 @@
 #   done-blocked  declare completion, then become blocked
 #   nodeliver     never receive the prompt (the status does not move)
 # agent start behaves differently only for start-blocked and start-fail.
+#
+# The suite starts this thousands of times, so the common calls start as few processes as possible.
 set -u
 STUB="${STUB:?STUB is not set}"
-mkdir -p "$STUB/agents" "$STUB/out" "$STUB/cwd" "$STUB/behavior" "$STUB/panes" "$STUB/pane"
-echo "$*" | head -1 >> "$STUB/calls.log"
+# A test may have created some of them
+for d in agents out cwd behavior panes pane; do [ -d "$STUB/$d" ] || mkdir -p "$STUB/$d"; done
+printf '%s\n' "${*%%$'\n'*}" >> "$STUB/calls.log"
 err() { echo "{\"error\":{\"code\":\"$1\",\"message\":\"stub\"}}" >&2; exit 1; }
-behavior() { cat "$STUB/behavior/$1" 2>/dev/null || echo "done"; }
+first_line() { # first_line <file>: put its first line into LINE. Fails if there is no such file
+  LINE=""; [ -f "$1" ] || return 1
+  IFS= read -r LINE < "$1" || true   # read also fails at an empty file
+}
+behavior() { if first_line "$STUB/behavior/$1"; then echo "$LINE"; else echo "done"; fi; }
 bump() { # bump <name> <status> <increment>
   local st seq; read -r st seq < "$STUB/agents/$1"; echo "$2 $((seq + $3))" > "$STUB/agents/$1"
 }
@@ -41,7 +48,7 @@ resolve() { # resolve <name or pane>: print what the agent is stored under
   local f
   [ ! -f "$STUB/agents/$1" ] || { echo "$1"; return; }
   for f in "$STUB"/pane/*; do
-    [ "$(cat "$f" 2>/dev/null)" = "$1" ] && [ -f "$STUB/agents/${f##*/}" ] && { echo "${f##*/}"; return; }
+    first_line "$f" && [ "$LINE" = "$1" ] && [ -f "$STUB/agents/${f##*/}" ] && { echo "${f##*/}"; return; }
   done
   return 1
 }
@@ -62,7 +69,8 @@ case "${1:-} ${2:-}" in
     [ ! -f "$STUB/down" ] || err server_unavailable
     key=$(resolve "$3") || err agent_not_found
     read -r st seq < "$STUB/agents/$key"
-    jq -cn --arg n "$key" --arg st "$st" --argjson seq "$seq" --arg pane "$(cat "$STUB/pane/$key" 2>/dev/null)" --arg cwd "$(cat "$STUB/cwd/$key" 2>/dev/null)" \
+    first_line "$STUB/pane/$key"; pane="$LINE"; first_line "$STUB/cwd/$key"; cwd="$LINE"
+    jq -cn --arg n "$key" --arg st "$st" --argjson seq "$seq" --arg pane "$pane" --arg cwd "$cwd" \
       '{result: {agent: {name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
         pane_id: $pane, workspace_id: ($pane | split(":")[0]), cwd: $cwd, foreground_cwd: $cwd}}}' ;;
   "agent rename")
