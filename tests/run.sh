@@ -463,6 +463,7 @@ test_next_step_whose_setup_fails_is_no_crash() {
 }
 
 test_round_that_crashes_while_it_starts_the_next_step() {
+  only_for_bash "it kills the subshell that handles one goal, while the round goes on"
   export PEFLEET_BACKEND=herdr; at_the_next_step; finish a
   printf '#!/usr/bin/env bash\n[ "$1 $2" != "agent prompt" ] || { kill -9 $PPID; exit 1; }\nexec "%s" "$@"\n' "$ROOT/tests/fake-herdr" > "$T/herdr"
   chmod +x "$T/herdr"; PEFLEET_HERDR="$T/herdr" quiet p tick
@@ -471,6 +472,7 @@ test_round_that_crashes_while_it_starts_the_next_step() {
 }
 
 test_park_that_cannot_be_written_is_still_a_crash() {
+  only_for_bash "it makes a write fail with a stand-in for jq"
   at_the_next_step; finish a; echo "blocked 99" > "$STUB/agents/pf-a"; mkdir "$T/bin"
   printf '#!/usr/bin/env bash\ncase "$*" in *"prompt not sent"*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$T/bin/jq"
   chmod +x "$T/bin/jq"; PATH="$T/bin:$PATH" quiet p tick
