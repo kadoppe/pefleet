@@ -232,7 +232,16 @@ impl Terminal for Herdr {
     }
 }
 
+/// Without a name, take the present one away.
+fn rename_words<'a>(target: &'a str, name: Option<&'a str>) -> [&'a str; 4] {
+    ["agent", "rename", target, name.unwrap_or("--clear")]
+}
+
 impl Handover for Herdr {
+    fn title(&self) -> &'static str {
+        "Herdr"
+    }
+
     fn find(&self, target: &str) -> Result<FoundAgent, String> {
         let (answered, out) = self.handover_call(&["agent", "get", target]);
         let answer = json(&out, "/result/agent");
@@ -251,9 +260,13 @@ impl Handover for Herdr {
     }
 
     fn rename(&self, target: &str, name: Option<&str>) -> Result<(), String> {
-        match self.handover_call(&["agent", "rename", target, name.unwrap_or("--clear")]) {
+        match self.handover_call(&rename_words(target, name)) {
             (true, _) => Ok(()),
             (false, out) => Err(error_of(&out)),
         }
+    }
+
+    fn undo(&self, target: &str, name: Option<&str>) -> String {
+        format!("herdr {}", rename_words(target, name).join(" "))
     }
 }

@@ -352,10 +352,16 @@ pub trait Terminal: Send + Sync {
 
 /// A target is the name or the pane of an agent.
 pub trait Handover {
+    /// What people call the terminal
+    fn title(&self) -> &'static str;
+
     fn find(&self, target: &str) -> Result<FoundAgent, String>;
 
     /// Without a name, take the present one away.
     fn rename(&self, target: &str, name: Option<&str>) -> Result<(), String>;
+
+    /// The command with which a person does the same as `rename`, to undo what pefleet has done.
+    fn undo(&self, target: &str, name: Option<&str>) -> String;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -855,13 +855,14 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
         return None;
     }
     let name = agent_name(goal.id());
-    let old = get(agent, "name");
-    let how = if truthy(old) {
-        let old = text(old);
-        format!("To give it its old name back: herdr agent rename {name} {old}")
-    } else {
-        format!("To take its name away: herdr agent rename {name} --clear")
+    let old = Some(get(agent, "name")).filter(|old| truthy(old)).map(text);
+    let terminal = settings.terminal(facts::backend(settings, goal))?;
+    let undo = terminal.handover()?.undo(&name, old.as_deref());
+    let what = match old {
+        Some(_) => "To give it its old name back",
+        None => "To take its name away",
     };
+    let how = format!("{what}: {undo}");
     Some(format!(
         "The agent {name} was taken over, so it keeps running. {how}"
     ))
