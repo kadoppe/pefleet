@@ -263,6 +263,14 @@
     "unreadable": "cannot read queue.json: a: steps: checks: not an array of checks"
   },
   {
+    "name": "the record of a check with a position that is none",
+    "queue": {
+      "goals": [{"id": "a", "check_run": {"phase": "queued", "index": -1}}]
+    },
+    "problems": [],
+    "unreadable": "cannot read queue.json: a: check_run: index: not a position"
+  },
+  {
     "name": "a number of tries that is not a number",
     "queue": {
       "goals": [{"id": "a", "check_state": {"tests": null, "docs": {"waits": "two"}}}]

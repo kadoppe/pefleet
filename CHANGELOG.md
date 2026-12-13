@@ -35,6 +35,10 @@ Also look at these:
 - `stop` and Ctrl-C end a setup that is running. The next `run` parks the goal, and `continue` runs the setup again. Before, `stop` took effect only after the setup and the launch.
 - The first Ctrl-C lets a prompt that is being sent arrive. A second one ends pefleet at once.
 - The lines with "crashed" in the log name the reason.
+- The answer of a check counts only if the branch and the worktree are still at the commit at which the checks began. Otherwise the checks begin again in the next round, and the third time the goal is parked. So a check must not commit any more.
+- After a check that cannot tell yet (exit code 30), the next round asks only this check again, and not the ones before it.
+- `done` and `reset` during a check still take effect at once, but the goal keeps its resources and does not start again until the program of the check has ended. Until then, `rm`, `clean`, `continue` and `accept` refuse the goal.
+- If pefleet is killed while a check runs, the next one waits until the check has ended, and then runs it again. Before, both could run at the same time.
 
 ### Fixed
 

@@ -231,6 +231,27 @@ is still on the screen, and with the old token it would count as the next one.
 Checks run inside the round. This keeps the order of events simple, at the price that a slow check
 delays all goals, which is why there is a time limit.
 
+A check is a program that works in the worktree of the goal, and it can outlive the decision that made
+it necessary. A person finishes or resets the goal, or the orchestrator dies. If only the status said
+that a check runs, the next worker could start in a worktree in which the old check is still
+building, and another goal could take a database that the check still uses. The queue therefore has a
+record of the check next to the status. The status changes at once when a person decides. The record
+stays until the program has really ended, and until then the resources stay taken and the goal does not
+begin again.
+
+The queue alone cannot tell whether the program is still alive. The check holds a lock on a file, which
+the system releases when the last process that has it ends, whatever became of the orchestrator. The
+file is there before the record is, so whoever reads the record can ask.
+
+An answer says something about the work that the check saw. A worker that has declared completion can
+still go on. So the orchestrator notes the commits when the first check begins, and an answer counts
+only if they are the same after the last one. Otherwise a goal could pass with a commit that nobody
+has tested. If a check itself changes the work each time, repeating it would never end, so after three
+times a person has to look.
+
+A check that cannot tell yet is asked again alone. Those before it have already answered for the same
+commit.
+
 ## A separate working directory for each goal
 
 Parallel workers in one checkout read each other's half-edited files and overwrite the same ones.

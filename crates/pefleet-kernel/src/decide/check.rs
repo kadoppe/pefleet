@@ -1,0 +1,359 @@
+//! Checks: what happens between the declaration of a worker and the last answer about it. The record of that is
+//! [`CheckRun`].
+
+use super::round::Look;
+use super::{Done, Work, stale};
+use crate::config::{CHECK_LOST_MAX, CHECK_MOVES_MAX, CHECK_WAITS_MAX};
+use crate::effect::{Effect, Refusal, What};
+use crate::event::{Answer, Facts, Over};
+use crate::json::{get, int};
+use crate::queue::{Check, Goal, object_at};
+use crate::status::{CheckRun, Phase};
+use crate::text::{brief, first_line};
+use serde_json::json;
+
+/// What the caller has found after a check
+pub(super) struct Checked<'a> {
+    pub id: &'a str,
+    pub run: &'a str,
+    /// For a new request
+    pub token: &'a str,
+    pub commit: &'a str,
+    pub head: &'a str,
+    pub uncommitted: usize,
+    pub facts: &'a Facts,
+}
+
+/// The check that a record is about. `None` if a person has changed the checks of the goal.
+fn named<'a>(checks: &'a crate::Duty, record: &CheckRun) -> Option<Check<'a>> {
+    let check = checks.check(record.index);
+    check.filter(|check| check.name == record.name)
+}
+
+impl Work<'_> {
+    /// Write the record of a check that does not run.
+    pub(super) fn put_check(&mut self, id: &str, phase: Phase, check: &CheckRun) {
+        let phase = match phase {
+            Phase::Later => "later",
+            _ => "queued",
+        };
+        self.update(id, |g| {
+            let mut record = json!({
+                "phase": phase, "index": check.index, "name": check.name, "since": check.since,
+                "commit": check.commit, "head": check.head, "token": g.get("token"),
+            });
+            if check.lost > 0 {
+                record["lost"] = check.lost.into();
+            }
+            g.set("check_run", record);
+        });
+    }
+
+    /// Write the record of a check whose program is about to run, and have it run.
+    fn run_check(&mut self, id: &str, run: &str, index: usize, name: &str) {
+        let now = self.now;
+        self.update(id, |g| {
+            let holds = match g.has_errand() {
+                true => g.needs_after_work(),
+                false => g.needs(),
+            };
+            let token = g.get("token").clone();
+            let record = g.object("check_run");
+            for (key, value) in [
+                ("phase", "running".into()),
+                ("index", index.into()),
+                ("name", name.into()),
+                ("run", run.into()),
+                ("token", token),
+                ("started_at", now.into()),
+                ("holds", holds.into()),
+            ] {
+                record.insert(key.into(), value);
+            }
+        });
+        self.effects.push(Effect::RunCheck {
+            goal: id.into(),
+            run: run.into(),
+            name: name.into(),
+        });
+    }
+
+    /// The worker has met the conditions. The checks come next, or the goal moves on if it has none.
+    pub(super) fn begin_checks(&mut self, id: &str, look: &Look) -> Done {
+        let commit = look.commit()?;
+        let duty = look.goal.duty();
+        let Some(first) = duty.check(0) else {
+            self.complete(id, commit);
+            return Ok(());
+        };
+        let record = CheckRun {
+            phase: Phase::Queued,
+            index: 0,
+            name: first.name.into(),
+            since: self.now,
+            commit: commit.into(),
+            head: look.head()?.into(),
+            run: String::new(),
+            started_at: 0,
+            holds: Vec::new(),
+            cancelled: false,
+            lost: 0,
+            stuck: false,
+        };
+        self.put_check(id, Phase::Queued, &record);
+        Ok(())
+    }
+
+    /// Two processes can both want to start it. The record decides who does.
+    pub fn start_check(&mut self, id: &str, run: &str, facts: &Facts) -> Done {
+        let goal = self.queue.goal(id).ok_or_else(|| stale(id))?.clone();
+        let queued = goal.check_run().filter(|c| c.phase == Phase::Queued);
+        let record = queued.ok_or_else(|| stale(id))?;
+        if named(&goal.duty(), &record).is_none() {
+            self.forget_changed(id);
+            return Ok(());
+        }
+        let look = Look {
+            goal: &goal,
+            facts,
+            config: self.config,
+            now: self.now,
+        };
+        // It may have waited for long.
+        if record.commit != look.commit()? || record.head != look.head()? {
+            self.work_changed(id, &record);
+            return Ok(());
+        }
+        self.run_check(id, run, record.index, &record.name);
+        Ok(())
+    }
+
+    /// `accept` runs the checks of a parked goal one by one, and decides after the last one.
+    pub fn start_accepting(&mut self, id: &str, run: &str, index: usize) -> Done {
+        let goal = self.parked(id)?;
+        self.not_checked(goal)?;
+        self.resources_free(goal)?;
+        let duty = goal.duty();
+        let check = duty.check(index);
+        let check = check.ok_or_else(|| Refusal::no(format!("{id} has no check {index}")))?;
+        let now = self.now;
+        self.update(id, |g| g.set("check_run", json!({"since": now})));
+        self.run_check(id, run, index, check.name);
+        Ok(())
+    }
+
+    /// The record of a run, if the goal still has it
+    fn record_of(&self, id: &str, run: &str) -> Result<(Goal, CheckRun), Refusal> {
+        let goal = self.queue.goal(id).ok_or_else(|| stale(id))?;
+        let record = goal.running_check().filter(|check| check.run == run);
+        Ok((goal.clone(), record.ok_or_else(|| stale(id))?))
+    }
+
+    /// Each check can send the worker back once per attempt at the step.
+    pub fn check_answered(&mut self, checked: &Checked, answer: Answer, message: &str) -> Done {
+        let id = checked.id;
+        let (goal, record) = self.record_of(id, checked.run)?;
+        let name = &*record.name;
+        // The program has ended, whatever its answer is worth.
+        self.update(id, |g| g.del(&["check_run"]));
+        if record.cancelled || !goal.is_busy() {
+            self.log(format!(
+                "INFO {id}: the check {name} has ended. Nobody needs its answer any more"
+            ));
+            return Ok(());
+        }
+        let duty = goal.duty();
+        let Some(check) = named(&duty, &record) else {
+            self.forget_changed(id);
+            return Ok(());
+        };
+        let look = Look {
+            goal: &goal,
+            facts: checked.facts,
+            config: self.config,
+            now: self.now,
+        };
+        let moved = record.commit != checked.commit || record.head != checked.head;
+        if moved || (checked.uncommitted > 0 && look.active_since(record.since)?) {
+            self.work_changed(id, &record);
+            return Ok(());
+        }
+        // There were none when the checks began, and the worker has done nothing since.
+        if checked.uncommitted > 0 && answer != Answer::Later {
+            let count = checked.uncommitted;
+            self.log(format!(
+                "WARN {id}: after the check {name} the worktree has changes that git does not ignore: {count}"
+            ));
+        }
+
+        let state = get(goal.get("check_state"), name);
+        let (sent, waits) = (*get(state, "sent") == true, int(get(state, "waits")));
+        let now = self.now;
+        match answer {
+            Answer::Fix if !sent => {
+                // A new token, because the declaration that was just checked is still on the screen.
+                self.use_token(id, checked.token)?;
+                self.update(id, |g| {
+                    g.set("nudges", 0);
+                    g.object("check_state")
+                        .insert(name.into(), json!({"sent": true}));
+                    g.del(&["idle_since", "nudged_at", "command_wait"]);
+                });
+                let first = first_line(message);
+                self.log(format!("CHECK {id}: {name} asks for a fix: {first}"));
+                let text = format!(
+                    "You declared completion, but a check found something to fix. Fix it, then declare completion again.\n\n{message}"
+                );
+                self.send(id, What::Fix, &text);
+                return Ok(());
+            }
+            Answer::Fix if !check.warns => {
+                let why = format!("the check {name} still fails: {}", brief(message));
+                self.give_up(id, &why, true);
+                return Ok(());
+            }
+            Answer::Fix => {
+                self.update(id, |g| g.warn(name, message, now));
+                let first = first_line(message);
+                self.log(format!(
+                    "WARN {id}: going on although the check {name} fails: {first}"
+                ));
+            }
+            Answer::Fine => {}
+            Answer::Person => {
+                let why = format!("the check {name} needs a person: {}", brief(message));
+                self.give_up(id, &why, true);
+                return Ok(());
+            }
+            Answer::Broken => {
+                let why = format!("cannot use the check {name}: {}", brief(message));
+                self.give_up(id, &why, true);
+                return Ok(());
+            }
+            Answer::Later => {
+                let waits = waits + 1;
+                self.update(id, |g| {
+                    object_at(g.object("check_state"), name).insert("waits".into(), waits.into());
+                });
+                if waits <= 1 {
+                    let first = first_line(message);
+                    self.log(format!("CHECK {id}: {name} cannot tell yet: {first}"));
+                }
+                if waits >= CHECK_WAITS_MAX {
+                    let message = brief(message);
+                    let why = format!("the check {name} could not answer {waits} times: {message}");
+                    self.give_up(id, &why, true);
+                    return Ok(());
+                }
+                let again = CheckRun { lost: 0, ..record };
+                self.put_check(id, Phase::Later, &again);
+                return Ok(());
+            }
+        }
+        // Only answers put off in a row count.
+        if waits != 0 {
+            self.update(id, |g| {
+                object_at(g.object("check_state"), name).shift_remove("waits");
+            });
+        }
+        let index = record.index + 1;
+        match duty.check(index) {
+            Some(next) => {
+                let next = CheckRun {
+                    index,
+                    name: next.name.into(),
+                    lost: 0,
+                    ..record
+                };
+                self.put_check(id, Phase::Queued, &next);
+            }
+            // The commit that was checked. The branch is still there.
+            None => self.complete(id, &record.commit),
+        }
+        Ok(())
+    }
+
+    /// An answer stands for the commit at which the first check of this pass began. The goal is plain `running`
+    /// again, and the next round looks at it as always.
+    fn work_changed(&mut self, id: &str, record: &CheckRun) {
+        let spent = (self.now - record.since).max(0);
+        let moves = self.goal(id).int("check_moves") + 1;
+        self.update(id, |g| {
+            g.del(&["check_run"]);
+            g.set("check_moves", moves);
+            // Checks take nothing from the time of the worker.
+            g.set("started_at", g.int("started_at") + spent);
+        });
+        if moves >= CHECK_MOVES_MAX {
+            let why = format!("its work has changed {moves} times while it was checked");
+            return self.give_up(id, &why, true);
+        }
+        self.log(format!(
+            "CHECK {id}: its work has changed while it was checked, so the checks begin again"
+        ));
+    }
+
+    fn forget_changed(&mut self, id: &str) {
+        self.update(id, |g| g.del(&["check_run"]));
+        self.log(format!(
+            "CHECK {id}: the list of its checks has changed, so they begin again"
+        ));
+    }
+
+    pub fn check_over(&mut self, id: &str, run: &str, why: Over) -> Done {
+        let (goal, record) = self.record_of(id, run)?;
+        let name = &*record.name;
+        let wanted = !record.cancelled && goal.is_busy();
+        match why {
+            Over::Stuck(_) if record.stuck => {}
+            Over::Stuck(group) => {
+                let group = group.map_or("unknown".into(), |group| group.to_string());
+                let why = format!(
+                    "the check {name} has lost its pefleet and does not end. End it by hand (process group {group})"
+                );
+                self.update(id, |g| {
+                    g.object("check_run").insert("stuck".into(), true.into());
+                });
+                if wanted {
+                    self.give_up(id, &why, true);
+                } else {
+                    self.log(format!("WARN {id}: {why}"));
+                    self.notify(format!("pefleet: {id} needs a person"), why);
+                }
+            }
+            Over::Stopped if wanted => self.put_check(id, Phase::Queued, &record),
+            Over::Crashed if wanted => {
+                let lost = record.lost + 1;
+                if lost >= CHECK_LOST_MAX {
+                    let why = format!(
+                        "the check {name} has lost its pefleet {lost} times. It may be the reason"
+                    );
+                    self.update(id, |g| g.del(&["check_run"]));
+                    self.give_up(id, &why, true);
+                    return Ok(());
+                }
+                self.log(format!(
+                    "INFO {id}: the check {name} has lost its pefleet, so it begins again"
+                ));
+                self.put_check(id, Phase::Queued, &CheckRun { lost, ..record });
+            }
+            // It was cancelled, or belongs to `accept`.
+            Over::Answered | Over::Stopped | Over::Crashed => {
+                self.update(id, |g| g.del(&["check_run"]));
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuse what would disturb a check whose program may be alive.
+    pub(super) fn not_checked(&self, goal: &Goal) -> Done {
+        match goal.running_check() {
+            None => Ok(()),
+            Some(check) => Err(Refusal::no(format!(
+                "the check {} of {} still runs. Try again when it has ended",
+                check.name,
+                goal.id()
+            ))),
+        }
+    }
+}

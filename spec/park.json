@@ -688,7 +688,7 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"}
     },
     "refuse": {"kind": "need", "fact": {"check": 0}}
   },
@@ -712,8 +712,8 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
-      "checks": [{"name": "c/a", "answer": "fine"}]
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [{"name": "c/a", "answer": "fine", "commit": "abc", "head": "def"}]
     },
     "refuse": {"kind": "need", "fact": {"check": 1}}
   },
@@ -737,8 +737,8 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
-      "checks": [{"name": "c/a", "answer": "later", "message": "wait\nfor it"}]
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [{"name": "c/a", "answer": "later", "message": "wait\nfor it", "commit": "abc", "head": "def"}]
     },
     "refuse": {
       "kind": "no",
@@ -765,8 +765,8 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
-      "checks": [{"name": "c/a", "answer": "fix", "message": "the tests fail"}]
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [{"name": "c/a", "answer": "fix", "message": "the tests fail", "commit": "abc", "head": "def"}]
     },
     "refuse": {
       "kind": "no",
@@ -793,8 +793,11 @@
     "event": {
       "type": "accept",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
-      "checks": [{"name": "c/a", "answer": "fine"}, {"name": "c/b", "answer": "fix", "message": "hm"}]
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [
+        {"name": "c/a", "answer": "fine", "commit": "abc", "head": "def"},
+        {"name": "c/b", "answer": "fix", "message": "hm", "commit": "abc", "head": "def"}
+      ]
     },
     "change": {
       "a": {

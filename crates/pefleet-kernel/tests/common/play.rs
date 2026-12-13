@@ -77,7 +77,8 @@ impl Player {
                 }
             }
         }
-        if serde_json::to_value(&event).unwrap().get("seen").is_some() {
+        let has_stamp = serde_json::to_value(&event).unwrap().get("seen").is_some();
+        if has_stamp || matches!(event, Event::CheckAnswered { .. } | Event::CheckOver { .. }) {
             self.old.push(event.clone());
         }
         Turn {
@@ -109,8 +110,18 @@ impl Player {
         }
         let at = self.rng.below(self.todo.len());
         let (effect, seen) = self.todo.swap_remove(at);
-        if self.rng.chance(5) {
-            return None; // the process has ended in the middle of it
+        let lost = if matches!(effect, Effect::RunCheck { .. }) {
+            20
+        } else {
+            5
+        };
+        if self.rng.chance(lost) {
+            // The process has ended in the middle of it. Only a check leaves something that has to be noticed.
+            let Effect::RunCheck { goal, run, .. } = effect else {
+                return None;
+            };
+            let why = *self.rng.pick(&[Over::Crashed, Over::Stopped]);
+            return Some(Event::CheckOver { goal, run, why });
         }
         let token = self.token();
         Some(match effect {
@@ -160,16 +171,28 @@ impl Player {
                     reason: "not sent".into(),
                 },
             },
-            Effect::RunCheck { goal, index, name } => Event::CheckAnswered {
-                goal,
-                seen,
-                index,
-                name,
-                answer: self.check_answer(),
-                message: "look here".into(),
-                token,
-                commit: "c0ffee".into(),
-            },
+            Effect::RunCheck { goal, run, .. } => {
+                // `accept` gets its answers in one event.
+                let accepting = self.queue.goal(&goal).is_some_and(|g| {
+                    let parked = matches!(g.status(), Status::Park { .. });
+                    parked && g.running_check().is_some_and(|c| !c.cancelled)
+                });
+                if accepting {
+                    let why = Over::Answered;
+                    return Some(Event::CheckOver { goal, run, why });
+                }
+                Event::CheckAnswered {
+                    goal,
+                    run,
+                    answer: self.check_answer(),
+                    message: "look here".into(),
+                    token,
+                    commit: self.commit(),
+                    head: "c0ffee".into(),
+                    uncommitted: self.rng.chance(5).into(),
+                    facts: Facts::default(),
+                }
+            }
             Effect::RunWatcher {
                 goal,
                 index,
@@ -215,6 +238,16 @@ impl Player {
     fn round(&mut self) -> Option<Event> {
         if self.rng.chance(35) {
             return Some(Event::Start {});
+        }
+        let due = self.queue.next_check().map(|g| g.id().to_string());
+        if let Some(goal) = due.filter(|_| self.rng.chance(40)) {
+            let (run, facts) = (self.token(), Facts::default());
+            return Some(Event::StartCheck {
+                goal,
+                run,
+                accept: None,
+                facts,
+            });
         }
         let goal = self.any_goal()?;
         let (seen, token, facts) = (goal.stamp(), self.token(), Facts::default());
@@ -283,7 +316,8 @@ impl Player {
                 1 => Event::Reject { goal: id, text: "again".into(), to: None, by, stop: None },
                 _ => Event::Approve { goal: id, seen: Some(goal.stamp()), by, stop: None, commit: String::new() },
             },
-            Status::Park { .. } if self.rng.chance(80) => match self.rng.below(6) {
+            Status::Park { .. } if self.rng.chance(80) => match self.rng.below(7) {
+                6 => Event::StartCheck { goal: id, run: token, accept: Some(0), facts: Facts::default() },
                 0 => {
                     let to = goal.step(0)?.name();
                     Event::Reject { goal: id, text: "no".into(), to: Some(to), by, stop: None }
@@ -343,18 +377,28 @@ impl Player {
         }
     }
 
+    /// The branch moves now and then while a check runs.
+    fn commit(&mut self) -> String {
+        match self.rng.chance(10) {
+            true => "moved".into(),
+            false => "c0ffee".into(),
+        }
+    }
+
     /// Put a made-up fact into an event.
     fn look_up(&mut self, event: &mut Event, need: Need) {
         if let (Event::Accept { .. }, Need::Check(i)) = (&*event, need) {
             let id = value(event, "goal");
             let duty = self.queue.goal(id.as_str().unwrap()).unwrap().duty();
-            let name = duty.check(i).unwrap().0.to_string();
+            let name = duty.check(i).unwrap().name.to_string();
             let answer = self.check_answer();
             if let Event::Accept { checks, .. } = event {
                 checks.push(CheckResult {
                     name,
                     answer,
                     message: "look here".into(),
+                    commit: "c0ffee".into(),
+                    head: "c0ffee".into(),
                 });
             }
             return;
@@ -366,6 +410,8 @@ impl Player {
         let (Event::Observed { facts, .. }
         | Event::Look { facts, .. }
         | Event::WatchAnswered { facts, .. }
+        | Event::StartCheck { facts, .. }
+        | Event::CheckAnswered { facts, .. }
         | Event::Accept { facts, .. }) = event
         else {
             panic!("{need:?} has no place in {event:?}");
@@ -412,6 +458,7 @@ impl Player {
             }
             Need::Commands => facts.commands = Some(self.rng.chance(50)),
             Need::Commit => facts.commit = Some("c0ffee".into()),
+            Need::Head => facts.head = Some("c0ffee".into()),
             Need::Check(_) | Need::Arrival => panic!("{need:?} has no place in {event:?}"),
         }
     }

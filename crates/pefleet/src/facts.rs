@@ -88,6 +88,25 @@ pub fn branch_tip(settings: &Settings, goal: &Goal) -> String {
     repo.branch_tip(branch).unwrap_or_default()
 }
 
+/// The commit that is checked out in the worktree of a goal, or nothing
+pub fn head(settings: &Settings, goal: &Goal) -> String {
+    let Some(worktree) = goal.text("worktree") else {
+        return String::new();
+    };
+    let repo = Repo {
+        git: &settings.git(),
+        dir: Path::new(worktree),
+    };
+    repo.commit("HEAD").unwrap_or_default()
+}
+
+/// How many uncommitted changes there are in the worktree of a goal. 0 if they do not matter
+pub fn uncommitted(settings: &Settings, goal: &Goal) -> usize {
+    let worktree = goal.text("worktree").filter(|_| settings.require_commit);
+    let found = worktree.and_then(|dir| settings.worktrees().inspect(Path::new(dir)));
+    found.map_or(0, |found| found.uncommitted)
+}
+
 /// Fill in one fact. The answers of checks, and whether a prompt has arrived, are not among the facts.
 pub fn supply(
     settings: &Settings,
@@ -102,6 +121,7 @@ pub fn supply(
         Need::Unmet => facts.unmet = Some(unmet(settings, goal)?),
         Need::Commands => facts.commands = Some(commands(settings, goal).unwrap_or(false)),
         Need::Commit => facts.commit = Some(branch_tip(settings, goal)),
+        Need::Head => facts.head = Some(head(settings, goal)),
         Need::Check(_) | Need::Arrival => return Err(format!("{need:?} is no fact")),
     }
     Ok(())

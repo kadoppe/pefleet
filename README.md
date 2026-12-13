@@ -118,8 +118,9 @@ A **goal** is a piece of work with a prompt. The **daemon** (`run`) repeats a **
 1. applies gate verdicts that arrived from outside,
 2. checks the errands and the running goals: finished, waiting for an answer, timed out or stalled,
 3. checks whether parked goals have met their completion conditions since,
-4. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time,
-5. runs the watchers of goals that wait, when it is time. See [Watching goals that wait](#watching-goals-that-wait).
+4. runs the checks of goals and errands whose other conditions are met. See [Checks](#checks),
+5. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time,
+6. runs the watchers of goals that wait, when it is time. See [Watching goals that wait](#watching-goals-that-wait).
 
 To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace or a Rex session), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal.
 
@@ -140,7 +141,7 @@ If a worker declares completion too early, pefleet tells it once what is missing
 |---|---|
 | `pending` | Not started |
 | `launching` | Being started, or being given a step |
-| `running` | The worker is on it |
+| `running` | The worker is on it, or its result is being checked |
 | `waiting` | Under way, and will resume when a slot and its resources are free |
 | `gate` | Stopped at a gate, waiting for a person |
 | `park` | Stopped because pefleet cannot go on by itself, waiting for a person |
@@ -264,7 +265,7 @@ Each name is an executable file in `$PEFLEET_HOME/extensions/`, or one that come
 | `0` | Fine | Goes on |
 | `10` | The worker has something to fix | Sends the output to the worker, once. If the check fails again, parks the goal, or goes on with a warning if `on_fail` is `warn` |
 | `20` | A person has to decide | Parks the goal with the output as the reason |
-| `30` | Cannot tell yet | Asks again in the next round. Parks the goal after 10 rounds |
+| `30` | Cannot tell yet | Asks this check again in the next round, but not the ones before it. Parks the goal after 10 rounds |
 | Other | The check itself is broken | Parks the goal. The worker gets nothing |
 
 ```bash
@@ -275,6 +276,15 @@ echo "The tests fail:"; tail -30 <<<"$out"; exit 10
 ```
 
 A check that runs longer than `PEFLEET_EXTENSION_TIMEOUT_SECS` is stopped and counts as `30`. All rounds wait while a check runs, so keep checks short. `accept` runs them too, and `done` does not. The full output of the last run is in `$PEFLEET_HOME/extension-logs/`.
+
+**The answer stands for the work that the check saw.** pefleet compares the branch of the goal and the commit in its worktree with those from the time when the first check began. If they differ, because the worker went on or a check made a commit, no answer counts, and the checks begin again in the next round. The third time, the goal is parked. So a check must not commit. If it leaves files that git does not ignore, its answer counts and the log has a warning, unless the worker has been active meanwhile. With `PEFLEET_REQUIRE_COMMIT=0`, such files do not matter.
+
+While a check runs:
+
+- `done` and `reset` take effect at once, and the answer does not count any more. The check itself goes on until it ends or reaches its time limit. Until then, the goal keeps its resources and does not start again.
+- The same goes for `reject` during the checks of an errand, and for a worker that asks for a human decision after its declaration. That parks the goal.
+- `rm`, `clean`, `continue` and `accept` refuse the goal. Try again when the check has ended.
+- `stop` and Ctrl-C end the check, and the next `run` starts it again. If pefleet is killed, the check goes on by itself. The next round waits for its end and then runs it again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that it has not started itself. The reason has the number of its process group.
 
 Checks get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
 
@@ -684,9 +694,9 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. `-` reads the feedback from standard input |
 | `continue <id> [text]` | Resume a parked goal |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
-| `done <id>` | Mark a goal as done, whatever its state. Cancels an errand |
-| `reset <id>` | Set a goal back to pending at its first step. Cancels an errand |
-| `rm <id>` | Remove a goal that is not running and has no errand. Its directory under `goals/` is deleted |
+| `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
+| `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
+| `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted |
 | `clean [id...]` | Remove the worktrees of finished goals |
 | `help` | Show the usage |
 | `--version` | Print the version |
@@ -745,6 +755,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
 | `released` | `true` at a gate with `hold` that the goal reached without its resources |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
+| `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran |
 | `feedback`, `approvals` | Rejections and approvals, with who decided |

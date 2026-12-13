@@ -193,5 +193,67 @@
       ]
     },
     "outlook": {"busy": 0, "waiting_for_a_person": 2, "summary": "done=2 gate=1 park=1 pending=1 waiting=1"}
+  },
+  {
+    "name": "the program of a check is looked after until it has ended, also if its goal is done",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "run": "r1", "token": "t1", "cancelled": true}
+        }
+      ]
+    },
+    "next_check": null,
+    "outlook": {"busy": 1, "waiting_for_a_person": 0, "summary": "done=1"}
+  },
+  {
+    "name": "the check that has waited longest is next, and those that run, wait for the next round or belong to an older request are not",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r1", "token": "t1"}
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "later", "index": 0, "name": "c/a", "since": 2, "token": "t1"}
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 3, "token": "t0"}
+        },
+        {
+          "id": "d",
+          "prompt": "do d",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 6, "token": "t1"}
+        },
+        {
+          "id": "e",
+          "prompt": "do e",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 5, "token": "t1"}
+        }
+      ]
+    },
+    "next_check": "e",
+    "outlook": {"busy": 5, "waiting_for_a_person": 0, "summary": "running=5"}
   }
 ]

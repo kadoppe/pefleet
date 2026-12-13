@@ -7,7 +7,7 @@
 
 use std::any::Any;
 use std::fs::File;
-use std::io::Read;
+use std::io::{self, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process;
@@ -17,7 +17,7 @@ use pefleet_kernel::event::CheckResult;
 use pefleet_kernel::json::text;
 use pefleet_kernel::text::one_line;
 use pefleet_kernel::{
-    Answer, Effect, Event, Facts, Goal, Kind, Need, Queue, Refusal, Stamp, What, decide,
+    Answer, Effect, Event, Facts, Goal, Kind, Need, Over, Queue, Refusal, Stamp, What, decide,
 };
 
 use crate::checks::{Held, Locks};
@@ -61,6 +61,15 @@ impl From<Refused> for Halt {
             Refused::Failure(other) => Halt::Crash(format!("{other:?}")),
         }
     }
+}
+
+/// A check that has begun, as the queue says. Its lock file goes away with this.
+struct Begun {
+    /// The queue right after that
+    queue: Queue,
+    run: String,
+    name: String,
+    held: io::Result<Held>,
 }
 
 /// What has been found out for one event
@@ -168,35 +177,117 @@ impl Engine {
     fn look_up(&self, goal: &Goal, need: Need, known: &mut Known) -> Chain<()> {
         let settings = &self.settings;
         match need {
-            Need::Check(index) => {
-                let duty = goal.duty();
-                let name = duty.check(index).map(|(name, _)| name.to_string());
-                let name = name.ok_or_else(|| format!("there is no check {index}"))?;
-                let ((answer, message), _) = self.check(goal, &name)?;
-                known.checks.push(CheckResult {
-                    name,
-                    answer,
-                    message,
-                });
-            }
+            Need::Check(index) => known.checks.push(self.check_for_accept(goal.id(), index)?),
             Need::Arrival => known.arrived = Some(facts::arrived(settings, goal)),
             _ => facts::supply(settings, goal, need, &mut known.facts)?,
         }
         Ok(())
     }
 
-    /// Run a check under its lock. `run_check` keeps the lock until the answer is written. `accept` does not: it
-    /// writes the answers of all its checks at once, after the last one.
-    fn check(&self, goal: &Goal, name: &str) -> Chain<((Answer, String), Option<Held>)> {
-        let held = match Locks::new(&self.settings.home).hold(&random_digits()?) {
+    /// Have the kernel begin a check, with its lock file ready. `None` if it decided something else.
+    fn begin_check(&self, id: &str, accept: Option<usize>) -> Chain<Option<Begun>> {
+        let run = random_digits()?;
+        let held = Locks::new(&self.settings.home).hold(&run);
+        let asked = self.ask(Some(id), &|known| Event::StartCheck {
+            goal: id.into(),
+            run: run.clone(),
+            accept,
+            facts: known.facts.clone(),
+        })?;
+        let Some(mut settled) = asked else {
+            return Ok(None);
+        };
+        let effects = std::mem::take(&mut settled.effects);
+        let mut begun = None;
+        for effect in effects {
+            match effect {
+                Effect::RunCheck { name, .. } => begun = Some(name),
+                other => settled.effects.push(other),
+            }
+        }
+        let queue = self.follow(settled)?;
+        Ok(begun.map(|name| Begun {
+            queue,
+            run,
+            name,
+            held,
+        }))
+    }
+
+    /// Run the program of a check, and wait for it. If pefleet is told to end meanwhile, there is no answer.
+    fn wait_for_check(&self, id: &str, begun: &Begun) -> Chain<(Answer, String)> {
+        let held = match &begun.held {
             Ok(held) => held,
             Err(error) => {
                 let why = format!("cannot create its lock file: {error}");
-                return Ok(((Answer::Broken, why), None));
+                return Ok((Answer::Broken, why));
             }
         };
-        let job = extension::prepare(&self.settings, goal, name, Some(held.share()));
-        Ok((self.wait_for(&job)?, Some(held)))
+        let goal = goal_in(&begun.queue, id)?;
+        let job = extension::prepare(&self.settings, goal, &begun.name, Some(held.share()));
+        let answer = self.wait_for(&job);
+        if matches!(answer, Err(Halt::Stopped)) {
+            // The program has ended. If this cannot be written, the next round finds the lock free.
+            let what = format!("{id}: stopping the check");
+            self.end(&what, self.check_over(id, &begun.run, Over::Stopped));
+        }
+        answer
+    }
+
+    /// Write down what has become of the program of a check.
+    pub fn check_over(&self, id: &str, run: &str, why: Over) -> Chain<()> {
+        let settled = self.ask(None, &|_| Event::CheckOver {
+            goal: id.into(),
+            run: run.into(),
+            why,
+        })?;
+        settled.map_or(Ok(()), |settled| self.follow(settled).map(drop))
+    }
+
+    /// Run the check that a goal waits for, and follow what comes of its answer.
+    pub fn run_check(&self, id: &str) -> Chain<()> {
+        let Some(begun) = self.begin_check(id, None)? else {
+            return Ok(());
+        };
+        let (answer, message) = self.wait_for_check(id, &begun)?;
+        let goal = goal_in(&begun.queue, id)?;
+        let commit = facts::branch_tip(&self.settings, goal);
+        let head = facts::head(&self.settings, goal);
+        let uncommitted = facts::uncommitted(&self.settings, goal);
+        let settled = self.ask(Some(id), &|known| Event::CheckAnswered {
+            goal: id.into(),
+            run: begun.run.clone(),
+            answer,
+            message: message.clone(),
+            token: known.token.clone(),
+            commit: commit.clone(),
+            head: head.clone(),
+            uncommitted,
+            facts: known.facts.clone(),
+        })?;
+        // The answer is written. What follows can take long, such as a launch.
+        drop(begun);
+        settled.map_or(Ok(()), |settled| self.follow(settled).map(drop))
+    }
+
+    /// Run a check of a parked goal. `accept` writes the answers of all its checks at once, after the last one.
+    fn check_for_accept(&self, id: &str, index: usize) -> Chain<CheckResult> {
+        let begun = self.begin_check(id, Some(index))?;
+        let begun = begun.ok_or_else(|| format!("the check {index} did not begin"))?;
+        let (answer, message) = self.wait_for_check(id, &begun)?;
+        let goal = goal_in(&begun.queue, id)?;
+        let result = CheckResult {
+            name: begun.name.clone(),
+            answer,
+            message,
+            commit: facts::branch_tip(&self.settings, goal),
+            head: facts::head(&self.settings, goal),
+        };
+        match self.check_over(id, &begun.run, Over::Answered) {
+            // Somebody has removed the record. Whether the goal is still the same comes out at the end.
+            Ok(()) | Err(Halt::Overtaken(_)) => Ok(result),
+            Err(halt) => Err(halt),
+        }
     }
 
     /// Run a check or a watcher here and now. One that was cut off has no answer.
@@ -233,8 +324,9 @@ impl Engine {
                 }
                 Effect::Launch { goal } => self.launch(queue, &goal)?,
                 Effect::Send { goal, what, text } => self.send(queue, &goal, what, &text)?,
-                Effect::RunCheck { goal, index, name } => {
-                    self.run_check(queue, &goal, index, &name)?
+                // `begin_check` takes it out, because it has the lock file.
+                Effect::RunCheck { name, .. } => {
+                    return Err(Halt::Crash(format!("the check {name} has no lock file")));
                 }
                 Effect::RunWatcher {
                     goal,
@@ -356,27 +448,6 @@ impl Engine {
         }
         *seen = settled.queue.stamp(id).ok_or_else(|| overtaken(id))?;
         Ok(settled.queue)
-    }
-
-    fn run_check(&self, queue: Queue, id: &str, index: usize, name: &str) -> Chain<Queue> {
-        let goal = goal_in(&queue, id)?;
-        let seen = goal.stamp();
-        let ((answer, message), held) = self.check(goal, name)?;
-        // The check may have made a commit.
-        let commit = facts::branch_tip(&self.settings, goal);
-        let settled = self.ask(Some(id), &|known| Event::CheckAnswered {
-            goal: id.into(),
-            seen: seen.clone(),
-            index,
-            name: name.into(),
-            answer,
-            message: message.clone(),
-            token: known.token.clone(),
-            commit: commit.clone(),
-        })?;
-        // The answer is written. What follows can take long, such as the next check.
-        drop(held);
-        self.follow_if_any(queue, settled)
     }
 
     fn run_watcher(

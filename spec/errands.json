@@ -1322,10 +1322,25 @@
     "event": {
       "type": "observed",
       "goal": "a",
-      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": []},
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "abc"},
       "token": "t2"
     },
-    "do": [{"run_check": {"goal": "a", "index": 0, "name": "c/a"}}]
+    "do": [],
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 0,
+            "name": "c/a",
+            "since": 10000,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    }
   },
   {
     "name": "the goal stays at its gate, with the new commit",
@@ -1349,19 +1364,31 @@
           "started_at": 9001,
           "nudges": 0,
           "workdir": "/w",
-          "reached": {"look": {"at": 1, "commit": "old"}}
+          "reached": {"look": {"at": 1, "commit": "old"}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
       "answer": "fine",
       "message": "",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "run": "r1",
+      "head": "abc"
     },
     "change": {
       "a": {
@@ -1370,7 +1397,7 @@
           "reached": {"look": {"at": 10000, "commit": "abc"}},
           "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000, "result": "done", "ended_at": 10000}]
         },
-        "unset": ["errand", "nudges"]
+        "unset": ["errand", "nudges", "check_run"]
       }
     },
     "do": [{"log": "ERRAND a: done"}]
@@ -1397,19 +1424,31 @@
           "started_at": 9001,
           "nudges": 0,
           "workdir": "/w",
-          "reached": {"look": {"at": 1, "commit": "old"}}
+          "reached": {"look": {"at": 1, "commit": "old"}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
       "answer": "fine",
       "message": "",
       "token": "t2",
-      "commit": ""
+      "commit": "",
+      "run": "r1",
+      "head": "abc"
     },
     "change": {
       "a": {
@@ -1417,7 +1456,7 @@
           "watched_at": 10000,
           "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000, "result": "done", "ended_at": 10000}]
         },
-        "unset": ["errand", "nudges"]
+        "unset": ["errand", "nudges", "check_run"]
       }
     },
     "do": [{"log": "ERRAND a: done"}]
@@ -1546,19 +1585,31 @@
           "token": "t1",
           "started_at": 9001,
           "nudges": 0,
-          "workdir": "/w"
+          "workdir": "/w",
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
         }
       ]
     },
     "event": {
       "type": "check_answered",
       "goal": "a",
-      "index": 0,
-      "name": "c/a",
       "answer": "person",
       "message": "hm",
       "token": "t2",
-      "commit": "abc"
+      "commit": "abc",
+      "run": "r1",
+      "head": "abc"
     },
     "change": {
       "a": {
@@ -1577,7 +1628,7 @@
             }
           ]
         },
-        "unset": ["errand", "nudges"]
+        "unset": ["errand", "nudges", "check_run"]
       }
     },
     "do": [

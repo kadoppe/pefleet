@@ -2808,6 +2808,47 @@ test_two_accepts_advance_one_step() {
   eq "done" "$(status a)" "the later decision of the person stands"
 }
 
+test_done_goal_keeps_its_resources_until_its_check_has_ended() {
+  local pid; slow_check 'exit 0'
+  quiet p add a "A" --steps-file "$(two_steps)" --resources db; quiet p tick
+  quiet p add b "B" --resources db
+  quiet p tick & pid=$!
+  wait_until test -e "$T/started" || fail "the check did not start"
+  ok quiet p "done" a; eq "done" "$(status a)"
+  quiet p tick; eq pending "$(status b)" "the check of a still uses the database"
+  has "$(ng p rm a 2>&1)" "still runs"; eq "done" "$(status a)"
+  touch "$T/go"; wait "$pid"
+  eq null "$(field a .check_run)"; eq running "$(status b)" "it is free now"
+}
+
+# --- What the answer of a check stands for ---
+test_only_the_check_that_could_not_answer_is_asked_again() {
+  echo 'echo run >> "$PEFLEET_GOAL_STATE/first"' | ext first
+  echo 'echo run >> "$PEFLEET_GOAL_STATE/later"; test -e "$PEFLEET_HOME/ready" || exit 30' | ext later
+  quiet p add a "A" --steps-file "$(checked '["first", "later", "first"]')"; quiet p tick
+  quiet p tick; quiet p tick; eq running "$(status a)"
+  eq 1 "$(grep -c run "$PEFLEET_HOME/goals/a/first")" "it has passed"
+  eq 2 "$(grep -c run "$PEFLEET_HOME/goals/a/later")"
+  touch "$PEFLEET_HOME/ready"; quiet p tick
+  eq "done" "$(status a)"; eq 2 "$(grep -c run "$PEFLEET_HOME/goals/a/first")"
+}
+
+test_check_is_repeated_if_the_work_changes_and_parks_the_third_time() {
+  setup_repo; echo 'echo run >> "$PEFLEET_GOAL_STATE/runs"; git commit -q --allow-empty -m more' | ext commits
+  quiet p add a "A" --steps-file "$(checked '["commits"]')"; quiet p tick
+  quiet p tick; eq running "$(status a)"; eq 1 "$(field a .check_moves)"; has "$(plog)" "has changed while it was checked"
+  quiet p tick; eq running "$(status a)"
+  quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "changed 3 times"
+  eq 3 "$(grep -c run "$PEFLEET_HOME/goals/a/runs")"
+  has "$(ng p accept a 2>&1)" "has changed while it was checked"; eq park "$(status a)"
+}
+
+test_uncommitted_changes_of_a_check_are_logged() {
+  setup_repo; echo 'echo report > report.txt' | ext reports
+  quiet p add a "A" --steps-file "$(checked '["reports"]')"; quiet p tick
+  quiet p tick; eq "done" "$(status a)"; has "$(plog)" "WARN a: after the check reports"
+}
+
 # --- Findings of a review ---
 test_declaration_before_the_nudge_does_not_count() {
   export PEFLEET_IDLE_GRACE_SECS=60

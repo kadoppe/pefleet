@@ -455,12 +455,14 @@ fn runs(stage: &Stage) -> Vec<String> {
 }
 
 #[test]
-fn a_check_that_has_lost_its_pefleet_holds_its_lock_until_it_ends() {
+fn a_check_that_has_lost_its_pefleet_begins_again_when_it_has_ended() {
     let stage = Stage::new();
     let (pid, go) = (stage.dir.join("pid"), stage.dir.join("go"));
+    let count = stage.dir.join("count");
     // Scripts often use the number 3 for a file of their own. The lock must not depend on it.
     let text = format!(
-        "exec 3>&1; echo $$ > '{}'; n=0; until [ -e '{}' ] || [ $n -gt 300 ]; do sleep 0.1; n=$((n + 1)); done",
+        "exec 3>&1; echo run >> '{}'; echo $$ > '{}'; n=0; until [ -e '{}' ] || [ $n -gt 300 ]; do sleep 0.1; n=$((n + 1)); done",
+        count.display(),
         pid.display(),
         go.display()
     );
@@ -488,12 +490,78 @@ fn a_check_that_has_lost_its_pefleet_holds_its_lock_until_it_ends() {
     assert!(is_alive(&pid));
     assert!(locks.is_held(run).unwrap());
 
+    // It may still change the worktree.
+    let before = goal(&stage, "a");
+    assert_eq!(before["check_run"]["phase"], "running");
+    assert!(round(&stage).wait().unwrap().success());
+    assert_eq!(goal(&stage, "a"), before);
+    assert_eq!(read(&count), "run\n");
+
     write(&go, "");
     let start = Instant::now();
     while locks.is_held(run).unwrap() {
         assert!(start.elapsed() < Duration::from_secs(20));
         sleep(Duration::from_millis(20));
     }
+    assert!(round(&stage).wait().unwrap().success());
+    assert_eq!(goal(&stage, "a")["status"], "done", "{}", log(&stage));
+    assert_eq!(read(&count), "run\nrun\n");
+    assert!(runs(&stage).is_empty());
+}
+
+/// A check has its lock file before the queue says that it runs, so a second round can always tell.
+#[test]
+fn a_round_leaves_the_check_of_another_process_alone() {
+    let stage = Stage::new();
+    let (pid, go) = (stage.dir.join("pid"), stage.dir.join("go"));
+    let (pid_text, go_text) = (pid.display(), go.display());
+    add_with_check(
+        &stage,
+        &format!("echo $$ > '{pid_text}'; until [ -e '{go_text}' ]; do sleep 0.1; done"),
+    );
+    let mut second = round(&stage);
+    wait_for(&pid);
+    let before = goal(&stage, "a");
+    assert_eq!(before["check_run"]["run"], runs(&stage)[0]);
+    assert!(round(&stage).wait().unwrap().success());
+    assert_eq!(goal(&stage, "a"), before);
+    write(&go, "");
+    assert!(second.wait().unwrap().success());
+    assert_eq!(goal(&stage, "a")["status"], "done", "{}", log(&stage));
+}
+
+#[test]
+fn a_check_that_does_not_end_without_its_pefleet_needs_a_person() {
+    let stage = Stage::new();
+    let pid = stage.dir.join("pid");
+    add_with_check(&stage, &format!("echo $$ > '{}'; sleep 30", pid.display()));
+    let mut second = round(&stage);
+    wait_for(&pid);
+    sleep(Duration::from_millis(200)); // pefleet writes the process group after the start
+    second.kill().unwrap();
+    second.wait().unwrap();
+    let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    queue["goals"][0]["check_run"]["started_at"] = 5.into();
+    write(&stage.queue(), &queue.to_string());
+    assert!(round(&stage).wait().unwrap().success());
+    let a = goal(&stage, "a");
+    let group = read(&pid).trim().to_string();
+    assert_eq!(a["status"], "park", "{}", log(&stage));
+    let reason = a["park_reason"].as_str().unwrap();
+    assert!(
+        reason.contains(&format!("process group {group}")),
+        "{reason}"
+    );
+    assert!(is_alive(&pid), "a person decides about the program");
+    // SAFETY: the group was started by this test, and still runs.
+    unsafe { libc::kill(-group.parse::<i32>().unwrap(), libc::SIGKILL) };
+    // Nothing of the check is left, so the person can go on without a round in between.
+    let held = || Locks::new(&stage.home()).is_held(&runs(&stage)[0]).unwrap();
+    while held() {
+        sleep(Duration::from_millis(20));
+    }
+    command(&stage, &["continue", "a"]);
+    assert!(goal(&stage, "a")["check_run"].is_null());
 }
 
 #[test]
@@ -533,7 +601,11 @@ fn a_signal_decides_nothing_about_a_check() {
     sleep(Duration::from_millis(100));
     assert_eq!(terminate(&mut second), Some(128 + libc::SIGTERM));
     assert!(!is_alive(&pid));
-    assert_eq!(goal(&stage, "a"), before);
+    let mut after = goal(&stage, "a");
+    let check = after.as_object_mut().unwrap().remove("check_run").unwrap();
+    assert_eq!(after, before);
+    assert_eq!(check["phase"], "queued");
+    assert!(check["lost"].is_null());
     assert!(!stage.home().join("queue.json.lock").exists());
     assert!(runs(&stage).is_empty());
 }

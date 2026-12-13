@@ -120,6 +120,13 @@ fn init(engine: &Engine) -> Done {
     Ok(())
 }
 
+/// A check may have lost its pefleet. If its program has ended since, do not refuse a command because of it, also
+/// when no round runs.
+fn recover_check(engine: &Engine, id: &str) {
+    // If this fails, the kernel still knows of the check, and the command says so.
+    let _ = engine.recover_check(id);
+}
+
 /// Change the queue, and do what follows from it.
 fn change(engine: &Engine, event: &Event) -> Done {
     let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
@@ -445,6 +452,7 @@ fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Don
 fn remove(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, "usage: rm <id>")?;
+    recover_check(engine, &id);
     let queue = engine.store.read()?;
     let goal = queue.goal(&id);
     let note = goal.and_then(|goal| adopted_note(&engine.settings, goal));
@@ -462,6 +470,7 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, "usage: continue <id> [extra instructions]")?;
     let text = words.get(1).copied().unwrap_or_default();
+    recover_check(engine, &id);
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
     let goal = queue.goal(&id).filter(parked);
@@ -489,6 +498,7 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
 fn accept(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, "usage: accept <id>")?;
+    recover_check(engine, &id);
     let seen = engine.store.read()?.stamp(&id);
     let asked = engine.ask(Some(&id), &|known| Event::Accept {
         goal: id.clone(),
@@ -518,6 +528,7 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
     };
     let mut kept = false;
     for id in ids {
+        recover_check(engine, &id);
         let queue = engine.store.read()?;
         let goal = queue.goal(&id);
         if goal
