@@ -11,6 +11,7 @@ use pefleet_kernel::json::items;
 use pefleet_kernel::{Goal, Queue, Status};
 
 use crate::commands::Done;
+use crate::drivers::git::Repo;
 use crate::drivers::{Foresight, Harness, Login, Look, Obstacle, Probe, WorkspaceSpec};
 use crate::engine::{Engine, Failure, say};
 use crate::place::logical;
@@ -406,18 +407,26 @@ fn look_at_logins(
     probe: &Probe,
     goals: &[&Goal],
     dirs: BTreeSet<PathBuf>,
-    answers: bool,
+    mut answers: bool,
     report: &mut Report,
 ) {
-    let harness = engine.settings.harness();
+    let (harness, git) = (engine.settings.harness(), engine.settings.git());
     let own: Vec<&str> = goals.iter().filter_map(|g| g.text("agent_args")).collect();
     let own = own.join(" ");
     let mut found = Vec::new();
     for dir in dirs {
         let login = match answers {
-            true => harness.login(&dir, &own, probe),
+            true => {
+                let repo = Repo {
+                    git: &git,
+                    dir: &dir,
+                };
+                let main = repo.main_checkout();
+                harness.login(&dir, main.as_deref(), &own, probe)
+            }
             false => Login::Unknown,
         };
+        answers &= login != Login::NoAnswer;
         let text = harness.to_look_at(&dir, &login);
         report.look(Scope::Every, Look::Unclear(text));
         found.push((dir, login));

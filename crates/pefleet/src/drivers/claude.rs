@@ -91,12 +91,12 @@ impl Harness for ClaudeCode {
         }
     }
 
-    fn login(&self, dir: &Path, own_args: &str, probe: &Probe) -> Login {
+    fn login(&self, dir: &Path, main: Option<&Path>, own_args: &str, probe: &Probe) -> Login {
         if !self.is_claude() {
             return Login::Unknown;
         }
         let args = self.launch(Some(own_args)).args;
-        login::login(&Program::new(&self.kind), &args, dir, probe)
+        login::login(&Program::new(&self.kind), &args, dir, main, probe)
     }
 
     /// The trust and the permissions are not read from the files of the agent. They come from several places, so a
@@ -109,7 +109,7 @@ impl Harness for ClaudeCode {
             );
         }
         let what = match login {
-            Login::Unknown => "login, trust and permissions",
+            Login::Unknown | Login::NoAnswer => "login, trust and permissions",
             Login::Done | Login::Missing(_) => "trust and permissions",
         };
         format!(

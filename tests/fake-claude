@@ -6,7 +6,7 @@
 # State, under $STUB:
 #   claude-version        what --version prints
 #   claude-login          what "auth status" does: yes (logged in, also without this file), no, unknown (as in a version
-#                         without this command) or nonsense. With "no", an apiKeyHelper in the settings of the working
+#                         without this command), hang or nonsense. With "no", an apiKeyHelper in the settings of the working
 #                         directory still counts
 #   claude-sessions.json  what "agents --json" prints instead of the panes (written by the test)
 #   claude-old            if this file exists, "agents --json" fails as in a version without it
@@ -27,6 +27,7 @@ case "$*" in
     case "$login" in
       yes) printf '{\n  "loggedIn": true,\n  "authMethod": "claude.ai"\n}\n'; exit 0 ;;
       no) printf '{\n  "loggedIn": false,\n  "authMethod": "none"\n}\n'; exit 1 ;;
+      hang) sleep 60 ;;
       unknown) echo "error: unknown command 'auth'" >&2; exit 1 ;;
       *) echo '{"loggedIn": "perhaps"}'; exit 0 ;;
     esac ;;

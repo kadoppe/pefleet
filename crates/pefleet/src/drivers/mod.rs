@@ -212,6 +212,8 @@ pub enum Login {
     Missing(Obstacle),
     /// Nobody can tell from here.
     Unknown,
+    /// The agent took too long, so it is better not to ask it again.
+    NoAnswer,
 }
 
 /// A program that an extension needs.
@@ -539,9 +541,9 @@ pub trait Harness: Send + Sync {
     /// Is the agent there? Starts no session.
     fn look(&self, probe: &Probe) -> Look;
 
-    /// Would an agent in this directory find a login? `own_args` are the arguments of all goals that count. Starts no
-    /// session.
-    fn login(&self, dir: &Path, own_args: &str, probe: &Probe) -> Login;
+    /// Would an agent in this directory find a login? `main` is the main checkout of its repository, and `own_args` are
+    /// the arguments of all goals that count. Starts no session.
+    fn login(&self, dir: &Path, main: Option<&Path>, own_args: &str, probe: &Probe) -> Login;
 
     /// What nobody but a person can find out before the first goal: whether the agent trusts the directory and may do
     /// the work, and also whether it is logged in if that is not known. Says where to look.

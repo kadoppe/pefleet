@@ -193,7 +193,9 @@ fn a_terminal_that_is_missing_or_silent() {
 fn a_terminal_that_hangs_is_given_up() {
     let stage = scene();
     write(&stage.stub.join("hang"), "");
-    let engine = Engine::new(stage.settings_for_rounds(&[]));
+    // This runs in the process of the test, where `claude` would be the real one.
+    let none = [("PEFLEET_AGENT_KIND", "/no/such/claude")];
+    let engine = Engine::new(stage.settings_for_rounds(&none));
     let scratch = stage.dir.join("scratch");
     fs::create_dir(&scratch).unwrap();
     let started = Instant::now();
@@ -278,6 +280,54 @@ fn whether_somebody_is_logged_in_can_be_unclear() {
     says(&stage, 1, &[]);
 }
 
+/// It is asked once, and not in the second place too.
+#[test]
+fn a_question_about_the_login_without_an_answer() {
+    let stage = scene();
+    login(&stage, "hang");
+    let other = stage.dir.join("other");
+    repository(&other);
+    put(
+        &stage,
+        &json!([goal("a", json!({})), goal("b", json!({"cwd": other}))]),
+    );
+    let (stub, real) = (&stage.stub, stage.agents().join("claude"));
+    let wrapper = format!(
+        "#!/bin/bash\nSTUB='{}' exec '{}' \"$@\"",
+        stub.display(),
+        real.display()
+    );
+    let claude = script(&stage.dir.join("bin/claude"), &wrapper).path;
+    let kind = [("PEFLEET_AGENT_KIND", claude.to_str().unwrap())];
+    let settings = stage.settings_for_rounds(&kind);
+    let engine = Engine::new(settings);
+    let probe = Probe {
+        scratch: &stage.dir,
+        limit: Duration::from_secs(1),
+        stop: None,
+    };
+    let text = doctor::examine(&engine, &probe).text();
+    assert!(!text.contains("nobody is logged in"), "{text}");
+    assert_eq!(text.matches("- login, trust and").count(), 2, "{text}");
+    assert_eq!(stage.count("claude-calls.log", "auth"), 1);
+}
+
+/// Some tools choose the version of a program by the directory.
+#[test]
+fn the_version_that_counts_is_the_one_in_the_place_of_the_goal() {
+    let stage = scene();
+    let other = stage.dir.join("other");
+    repository(&other);
+    write(&other.join("old"), "");
+    script(
+        &stage.dir.join("bin/claude"),
+        "#!/bin/bash\n[ \"$1\" = --version ] || { echo \"$*\" >> \"$STUB/asked\"; exit 1; }\n[ -e old ] && echo 2.1.40 || echo 2.1.346",
+    );
+    put(&stage, &json!([goal("b", json!({"cwd": other}))]));
+    assert!(says(&stage, 0, &[]).contains("- login, trust and"));
+    assert!(!stage.stub.join("asked").exists());
+}
+
 /// `claude auth status` does not know of these, so its "no" proves nothing.
 #[test]
 fn a_key_that_only_the_agents_get() {
@@ -297,6 +347,15 @@ fn a_key_that_only_the_agents_get() {
     fs::create_dir(settings.parent().unwrap()).unwrap();
     write(&settings, r#"{"env": {"ANTHROPIC_API_KEY": "x"}}"#);
     assert!(says(&stage, 0, &[]).contains(LOGIN));
+    // In a linked worktree, those of the main checkout count too.
+    let linked = stage.dir.join("linked");
+    let path = linked.to_str().unwrap();
+    let repo = stage.dir.join("repo");
+    run_git(&repo, &["worktree", "add", "-q", "-b", "linked", path]);
+    put(&stage, &json!([goal("a", json!({"cwd": linked}))]));
+    assert!(says(&stage, 0, &[]).contains("- login, trust and"));
+    put(&stage, &json!([]));
+
     write(&settings, r#"{"env": {"OTHER": "x"}}"#);
     says(&stage, 1, &[]);
 }
