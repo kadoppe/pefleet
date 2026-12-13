@@ -924,6 +924,13 @@ test_worktree_root_is_configurable() {
   eq "$T/elsewhere/a" "$(field a .worktree)"; eq "goal/a" "$(field a .branch)"
 }
 
+test_goal_keeps_its_worktree_when_the_root_changes() {
+  setup_repo; quiet p add a "A"; behave a working; quiet p tick
+  rm -f "${STUB:?}/agents/pf-a"; quiet p tick; eq park "$(status a)"
+  export PEFLEET_WORKTREE_ROOT="$T/elsewhere"; quiet p continue a; quiet p tick
+  eq running "$(status a)"; eq "$WT/a" "$(field a .worktree)"; eq "$WT/a" "$(cat "$STUB/cwd/pf-a")"
+}
+
 test_relaunch_reuses_worktree_and_keeps_work() {
   setup_repo
   quiet p add a "A"

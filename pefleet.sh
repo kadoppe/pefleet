@@ -217,6 +217,8 @@ def duty: if .errand != null then steps_of[:step_idx + 1] as $past
   else {name: (watch_gate // cur_step).name, artifacts: (cur_step.done_when.artifacts // []), checks: (cur_step.checks // []),
        timeout_min: (cur_step.timeout_min // .timeout_min), push: (cur_step.push == true), any_branch: (cur_step.any_branch == true)} end;
 def needs: ((.resources // []) + (cur_step.resources // [])) | unique;
+# May the worktree be on a branch other than that of the goal by now?
+def may_stray: any(steps_of[:step_idx + 1][]; .any_branch == true);
 # Split a dependency ("<id>" or "<id>@<step>")
 def dep_goal: split("@")[0];
 def dep_step: split("@") | if length > 1 then .[1] else null end;
@@ -337,8 +339,8 @@ def problems:
   [.goals[].id] as $ids
   | [ ($ids | group_by(.) | map(select(length > 1) | "duplicate ID: \(.[0])"))[],
       (.goals[] | select(.id | test("^[a-z][a-z0-9-]{0,28}$") | not) | "malformed ID: \(.id)"),
-      # A goal with a worktree has a branch that git accepted.
-      (.goals[] | select(.branch != null and .worktree == null
+      # A goal with a repository has a branch that git accepted.
+      (.goals[] | select(.branch != null and .repo == null
           and ((.branch | type) != "string" or (.branch | test("^[A-Za-z0-9_][A-Za-z0-9._/-]*$") | not)))
         | "\(.id): malformed branch: \(.branch)"),
       (.goals[] | select(has("agent_args") and (.agent_args | type) != "string") | "\(.id): agent_args must be a string"),
@@ -769,23 +771,30 @@ supply_untracked() {
   [ "$copied" = "[]" ] || log "INFO $id: copied untracked files into the worktree: $(jq -r 'join(", ")' <<<"$copied")"
 }
 
+# The main checkout of the repository that DIR is in, even if DIR is inside another worktree
+main_checkout() { git -C "$1" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p'; }
+# Where new worktrees go, for the main checkout $1
+worktree_root() { printf '%s' "${PEFLEET_WORKTREE_ROOT:-$(dirname "$1")/$(basename "$1").worktrees}"; }
+
 # Prepare the goal's own worktree and print the directory the worker starts in.
-# An existing worktree is used as it is, so that unfinished work is not lost.
+# An existing worktree is used as it is, so that unfinished work is not lost. The recorded one comes
+# first: it may be somewhere else, because it was taken over or the setting for the place has changed.
 prepare_worktree() {
   local id="$1" cwd="$2" top main prefix root wt branch plan first sha label labels files out cur fresh=1
   top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) \
     || { park "$id" "not a git repository: ${cwd} (set PEFLEET_WORKTREE=0 to work without worktrees)"; return 1; }
   prefix=$(git -C "$cwd" rev-parse --show-prefix); prefix="${prefix%/}"
-  # Even when cwd is inside another worktree, the location is based on the main checkout
-  main=$(git -C "$top" worktree list --porcelain | sed -n '1s/^worktree //p')
-  root="$PEFLEET_WORKTREE_ROOT"; [ -n "$root" ] || root="$(dirname "$main")/$(basename "$main").worktrees"
-  if ! mkdir -p "$root" 2>/dev/null; then park "$id" "cannot create the directory for worktrees: $root"; return 1; fi
-  root=$(cd "$root" && pwd -P)
-  wt="$root/$id"; branch=$(branch_of "$id")
+  main=$(main_checkout "$top"); branch=$(branch_of "$id")
+  wt=$(get_field "$id" '.worktree // empty')
+  if [ ! -d "$wt" ] || ! git -C "$top" worktree list --porcelain | grep -F -x "worktree $wt" >/dev/null; then
+    root=$(worktree_root "$main")
+    if ! mkdir -p "$root" 2>/dev/null; then park "$id" "cannot create the directory for worktrees: $root"; return 1; fi
+    wt="$(cd "$root" && pwd -P)/$id"
+  fi
 
   if git -C "$top" worktree list --porcelain | grep -F -x "worktree $wt" >/dev/null; then
     cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
-    [ "$cur" = "$branch" ] || { [ -n "$cur" ] && [ "$(get_field "$id" 'any(steps_of[:step_idx + 1][]; .any_branch == true)')" = true ]; } \
+    [ "$cur" = "$branch" ] || { [ -n "$cur" ] && [ "$(get_field "$id" may_stray)" = true ]; } \
       || { park "$id" "the existing worktree is on another branch: ${wt} (${cur:-detached})"; return 1; }
     log "INFO $id: reusing the existing worktree $wt"
     fresh=0
@@ -890,10 +899,15 @@ run_setup() {
 # builds on others, without the name of the remote. Empty if that is not a branch. It is settled when the
 # worktree is created, because a person may switch branches in the original checkout later.
 target_of() {
-  local ref dir remote
+  local ref
   ref=$(get_field "$1" '.target // empty'); [ -z "$ref" ] || { printf '%s' "$ref"; return; }
-  ref=$(get_field "$1" '.base // empty'); dir=$(get_field "$1" '.cwd // "."')
-  ref=$(git -C "$dir" rev-parse --symbolic-full-name "${ref:-$PEFLEET_BASE}" 2>/dev/null)
+  ref=$(get_field "$1" '.base // empty')
+  target_from "$(get_field "$1" '.cwd // "."')" "${ref:-$PEFLEET_BASE}"
+}
+# The same for the ref $2 in the directory $1
+target_from() {
+  local ref dir="$1" remote
+  ref=$(git -C "$dir" rev-parse --symbolic-full-name "$2" 2>/dev/null)
   case "$ref" in
     refs/heads/*) printf '%s' "${ref#refs/heads/}" ;;
     refs/remotes/*)
@@ -1394,10 +1408,10 @@ watch_parked() {
   fi
 }
 
-# The current commit of the goal's branch (empty without a worktree). The worktree may be on another one.
+# The current commit of the goal's branch (empty if the goal has none). The worktree may be on another one.
 head_commit() {
-  local wt; wt=$(get_field "$1" '.worktree // empty')
-  [ -z "$wt" ] || git -C "$wt" rev-parse -q --verify "refs/heads/$(get_field "$1" .branch)" 2>/dev/null
+  local repo; repo=$(get_field "$1" '.repo // .worktree // empty')
+  [ -z "$repo" ] || git -C "$repo" rev-parse -q --verify "refs/heads/$(get_field "$1" .branch)" 2>/dev/null
 }
 
 announce_gate() {
@@ -1856,6 +1870,15 @@ cmd_init() {
   echo "Created $PEFLEET_QUEUE"
 }
 
+# Print the steps from a file, or those of a pipeline. On failure print the reason and return 1.
+read_steps() { jq -c . "$1" 2>/dev/null || { printf 'cannot read the step definitions: %s' "$1"; return 1; }; }
+read_pipeline() {
+  local file
+  case "$1" in *[!a-z0-9-]*|"") printf 'malformed pipeline name: %s' "$1"; return 1 ;; esac
+  file=$(find_file pipelines "$1.json") || { printf 'no such pipeline: %s' "$1"; return 1; }
+  jq -c . "$file" 2>/dev/null || { printf 'cannot read the pipeline: %s' "$file"; return 1; }
+}
+
 csv_json() { jq -cn --arg s "$1" '$s | split(",") | map(select(length > 0))'; }
 
 # Print the files that goals refer to and that do not exist. Reads an array of goals.
@@ -1881,7 +1904,7 @@ cmd_check() {
 
 cmd_add() {
   need_queue
-  local id="${1:-}" prompt="${2:-}" after="" res="" tmo="null" cwd="$PWD" arts="[]" base="" steps="null" copy="[]" setup="null" backend="" branch="" agent_args="" file
+  local id="${1:-}" prompt="${2:-}" after="" res="" tmo="null" cwd="$PWD" arts="[]" base="" steps="null" copy="[]" setup="null" backend="" branch="" agent_args=""
   [ -n "$id" ] && [ -n "$prompt" ] || die "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]"
   shift 2
   while [ $# -gt 0 ]; do
@@ -1893,11 +1916,9 @@ cmd_add() {
       --base) base="$2"; shift 2 ;;
       --pipeline)
         [ "$steps" = null ] || die "use either --pipeline or --steps-file"
-        case "$2" in *[!a-z0-9-]*|"") die "malformed pipeline name: $2" ;; esac
-        file=$(find_file pipelines "$2.json") || die "no such pipeline: $2"
-        steps=$(jq -c . "$file" 2>/dev/null) || die "cannot read the pipeline: $file"; shift 2 ;;
+        steps=$(read_pipeline "$2") || die "$steps"; shift 2 ;;
       --steps-file) [ "$steps" = null ] || die "use either --pipeline or --steps-file"
-        steps=$(jq -c . "$2" 2>/dev/null) || die "cannot read the step definitions: $2"; shift 2 ;;
+        steps=$(read_steps "$2") || die "$steps"; shift 2 ;;
       --artifact) arts=$(jq -c --arg a "$2" '. + [$a]' <<<"$arts"); shift 2 ;;
       --copy) copy=$(jq -c --arg a "$2" '. + [$a]' <<<"$copy"); shift 2 ;;
       --setup) setup=$(jq -cn --arg a "$2" '$a'); shift 2 ;;
