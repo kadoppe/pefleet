@@ -6,10 +6,12 @@
 
 pub mod claude;
 pub mod delivery;
+pub mod git;
 pub mod herdr;
 pub mod processes;
 pub mod program;
 pub mod rex;
+pub mod worktree;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
