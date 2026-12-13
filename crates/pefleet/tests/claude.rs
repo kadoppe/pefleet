@@ -278,7 +278,8 @@ fn answers_belong_to_the_request_before_them_in_their_session() {
         .record(Session::new(45, "aaaa").0.remove(0))
         .uses(50, "m3", "model-a", [100, 0, 0, 0])
         .record(json!({"type": "attachment", "timestamp": time(60), "attachment": queued}))
-        .uses(60, "m4", "model-a", [200, 0, 0, 0]);
+        .uses(60, "m4", "model-a", [200, 0, 0, 0])
+        .answers(61, "t1", json!({"agentId": "1"}));
     // It goes on while the worker has its next request.
     let subagent = Session(Vec::new())
         .uses(35, "s1", "model-b", [7, 0, 0, 0])
@@ -356,6 +357,15 @@ fn what_is_not_understood_is_unknown() {
     let t = Temp::new();
     assert_eq!(used(&t, &broken, &["aaaa"]), [Found::Unknown]);
     assert_eq!(used(&Temp::new(), &[], &["aaaa"]), [Found::Unknown]);
+    let gone =
+        asked()
+            .uses(20, "m1", "model-a", [1, 2, 3, 4])
+            .answers(30, "t1", json!({"agentId": "1"}));
+    assert_eq!(
+        found(gone.text()),
+        Found::Unknown,
+        "a subagent without a file"
+    );
     // One session of two
     let both = [("s", sound.text()), ("t", asked().text())];
     assert_eq!(used(&Temp::new(), &both, &["aaaa"]), [Found::Unknown]);

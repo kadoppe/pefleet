@@ -78,6 +78,9 @@ struct Entry {
     dir: String,
     /// Does anybody know that it arrived?
     arrived: bool,
+    /// Is a request missing after this one? The agent does not know of it either, so what that one used looks like
+    /// the work of this one.
+    blurred: bool,
     /// Absent if it has not been counted
     used: Option<Option<Usage>>,
 }
@@ -92,6 +95,7 @@ impl Entry {
             step: text("step")?,
             dir: text("dir").unwrap_or_default(),
             arrived: *get(entry, "arrived") == true,
+            blurred: *get(entry, "blurred") == true,
             used: used.map(|used| Usage::deserialize(used).ok()),
         })
     }
@@ -118,13 +122,17 @@ pub(crate) fn record(before: &Queue, after: &mut Queue) {
         };
         // An older pefleet gives out tokens without a record of it, for example a daemon from before an update.
         // And nobody knows what an agent did for a goal before it was taken over.
-        let missed = goal.last_request() != had || !goal.get("adopted").is_null();
+        let skipped = goal.last_request() != had;
+        let missed = skipped || !goal.get("adopted").is_null();
         let request = json!({
             "token": token,
             // During an errand, this is the gate.
             "step": crate::json::text(&goal.duty().name),
             "dir": alt(goal.get("workdir"), goal.get("cwd")),
         });
+        if skipped {
+            goal.mark_last_request("blurred");
+        }
         let record = goal.object("usage");
         if missed {
             record.insert("partial".into(), true.into());
@@ -147,7 +155,13 @@ impl Goal {
 
     /// The present request has arrived.
     pub(crate) fn request_arrived(&mut self) {
-        if self.last_request().is_none() || self.last_request() != self.text("token") {
+        if self.last_request().is_some() && self.last_request() == self.text("token") {
+            self.mark_last_request("arrived");
+        }
+    }
+
+    fn mark_last_request(&mut self, key: &str) {
+        if self.last_request().is_none() {
             return;
         }
         let requests = object_at(&mut self.0, "usage").get_mut("requests");
@@ -155,14 +169,27 @@ impl Goal {
             .and_then(Value::as_array_mut)
             .and_then(|r| r.last_mut());
         if let Some(Value::Object(last)) = last {
-            last.insert("arrived".into(), true.into());
+            last.insert(key.into(), true.into());
         }
     }
 
     fn requests(&self) -> Vec<Entry> {
-        let requests = items(get(self.get("usage"), "requests")).iter();
-        let requests = requests.enumerate();
-        requests.filter_map(|(i, r)| Entry::read(i, r)).collect()
+        let entries = items(get(self.get("usage"), "requests"));
+        let mut requests: Vec<Entry> = Vec::new();
+        for (i, entry) in entries.iter().enumerate() {
+            match Entry::read(i, entry) {
+                Some(request) => requests.push(request),
+                None => {
+                    if let Some(last) = requests.last_mut() {
+                        last.blurred = true;
+                    }
+                }
+            }
+        }
+        if let Some(last) = requests.last_mut() {
+            last.blurred |= self.text("token") != Some(&last.token);
+        }
+        requests
     }
 
     /// All requests, in their order. To tell what one has used, the agent has to know the others.
@@ -192,9 +219,12 @@ impl Goal {
                 continue;
             }
             match answers.get(&request.token) {
-                Some(Found::Used(used)) => settled.push(Some(used.clone())),
+                Some(Found::Used(used)) if !request.blurred => settled.push(Some(used.clone())),
                 // Nobody has typed it, for example because its file was missing.
-                Some(Found::NotThere) if !request.arrived => settled.push(Some(Usage::new())),
+                Some(Found::NotThere) if !request.arrived && !request.blurred => {
+                    settled.push(Some(Usage::new()))
+                }
+                Some(Found::Used(_)) => settled.push(None),
                 _ => {
                     // Nobody knows where this one began, so its work may be in what the one before it seems to
                     // have used.

@@ -248,11 +248,12 @@ total          1h48m    6m40s    430k   398k         6.4M        98.6k   models 
 
 INPUT is new input, CACHE-WRITE is input that was written to the cache, and CACHE-READ is input that came from it. The kinds are never added up, because their prices differ a lot. So do the prices of models. A row adds up the models in NOTE, and `--json` has them apart.
 
-**The numbers are a lower bound.** They come from the transcript of Claude Code and count each answer in it, also those of subagents and of other models that were asked for advice. Not counted are:
+**The numbers are a lower bound.** In a comparison on 2026-12-13, up to 19% of the output and 8% of the cache reads of the main model were missing, most in sessions that had been compacted, and a part of that is unexplained. They come from the transcript of Claude Code and count each answer in it, also those of subagents and of other models that were asked for advice. Not counted are, as far as known:
 
 - what Claude Code does for itself and does not record, such as titles, summaries while you are away, and parts of the compaction of long sessions
 - agents that the worker, a check or a watcher starts as a program of its own
 - a new session that somebody starts in the place of the worker
+- what a worker goes on doing after its goal is done, for example because you used `done` while it was busy
 
 What belongs to which step:
 
@@ -263,9 +264,9 @@ What belongs to which step:
 pefleet does not guess here either:
 
 - `?` means unknown: the transcript is gone, cannot be read or is not understood, `PEFLEET_TRANSCRIPT` is `0`, or the agent is not Claude Code. A sum with an unknown part is unknown too.
-- `tokens incomplete` means that requests are missing, for the same reasons as with the times.
+- `tokens incomplete` means that requests are missing, for the same reasons as with the times. The numbers are those of the other requests. If it cannot be told what the request before a missing one has used, that is unknown. `tokens not recorded` means that there are none to show.
 
-pefleet stores the numbers in the first round after a goal is done. They stay when Claude Code deletes the transcript, which it does after some weeks, and after `clean`. Until then, `times --tokens` reads the transcripts each time. Nothing else does, so `list` and `times` are as fast as before.
+pefleet stores the numbers in the first round after a goal is done. They stay when Claude Code deletes the transcript, which it does after some weeks, and after `clean`. What is unknown then stays unknown. Until then, `times --tokens` reads the transcripts each time. `list`, and `times` without `--tokens`, do not count anything.
 
 With `--json`, each object has `tokens_complete` in addition, and each step has `tokens`, here shortened:
 
@@ -275,8 +276,8 @@ With `--json`, each object has `tokens_complete` in addition, and each step has 
 
 | Key | Meaning |
 |---|---|
-| `tokens_complete` | `false` if requests are missing. The numbers are then what is known |
-| `tokens` | The tokens by model. `{}` if there are none, and `null` if they are unknown |
+| `tokens_complete` | `false` if requests are missing. The numbers are then those of the other requests |
+| `tokens` | The tokens by model. `{}` if there was no request, or none is recorded and `tokens_complete` is `false`. `null` if they are unknown |
 | `input`, `cache_write`, `cache_read`, `output` | As the columns above |
 
 ## Dependencies and resources

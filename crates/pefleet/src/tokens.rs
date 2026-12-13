@@ -64,7 +64,9 @@ impl Engine {
     pub fn count(&self, id: &str) -> Chain<()> {
         let queue = self.store.read()?;
         let goal = goal_in(&queue, id)?;
-        if !goal.wants_count() {
+        // With a damaged queue, the numbers could not be stored, and each round would read everything again. Others
+        // complain about the damage.
+        if !goal.wants_count() || queue.check_usable().is_err() {
             return Ok(());
         }
         let answers = look_up(&self.settings.harness(), goal);

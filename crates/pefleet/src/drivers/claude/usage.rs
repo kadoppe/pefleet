@@ -4,7 +4,8 @@
 //!   `message.usage`. So an answer counts once, with the time of its first record.
 //! - Behind one answer can be several calls, also to other models. `usage.iterations` lists them all, and what
 //!   `usage` itself has is only a part of that.
-//! - Subagents write to files of their own in `<session id>/subagents`.
+//! - Subagents write to files of their own in `<session id>/subagents`, and the result of the call that started one
+//!   has its ID.
 //! - After a compaction, old requests can be in the file again, behind newer ones. So a request begins at the
 //!   earliest time of its token, and an answer belongs to the request that began last before it.
 //!
@@ -29,29 +30,38 @@ pub fn usage(projects: &Path, requests: &[Request]) -> Vec<Found> {
     let mut found: Vec<Option<Found>> = vec![None; requests.len()];
     // Directories with sessions that could all be read
     let mut readable = HashSet::new();
-    // A session that was continued under another name begins with a copy of the earlier one.
-    let mut counted = HashSet::new();
+    let mut sessions = Vec::new();
     for dir in dirs {
         let here = requests.iter().enumerate();
         let here = here.filter(|(_, request)| request.dir == dir && !request.token.is_empty());
         let marks: Vec<(usize, String)> = here
             .map(|(i, request)| (i, format!("`{}`", request.token)))
             .collect();
-        let sessions = files_for(projects, dir);
-        let mut all_read = !sessions.is_empty();
-        for file in sessions {
+        let files = files_for(projects, dir);
+        let mut all_read = !files.is_empty();
+        for file in files {
             let session = Session::read(&file, &marks);
             all_read &= session.main.sound;
-            for (i, used) in session.divided(&mut counted) {
-                let sum = found[i].take().unwrap_or_else(|| Found::Used(Usage::new()));
-                found[i] = Some(match (sum, used) {
-                    (Found::Used(sum), Some(used)) => Found::Used(added(sum, used)),
-                    _ => Found::Unknown,
-                });
+            if !session.main.requests.is_empty() {
+                sessions.push(session);
             }
         }
         if all_read {
             readable.insert(dir);
+        }
+    }
+    // A session that was continued under another name begins with a copy of the earlier one, but the files of the
+    // subagents stay where they were.
+    let mut counted = HashSet::new();
+    let names = sessions.iter().flat_map(|session| session.names.iter());
+    let present: HashSet<String> = names.cloned().collect();
+    for session in sessions {
+        for (i, used) in session.divided(&present, &mut counted) {
+            let sum = found[i].take().unwrap_or_else(|| Found::Used(Usage::new()));
+            found[i] = Some(match (sum, used) {
+                (Found::Used(sum), Some(used)) => Found::Used(added(sum, used)),
+                _ => Found::Unknown,
+            });
         }
     }
     // If there is no trace of any request, the sessions may be gone, or look different by now.
@@ -81,6 +91,8 @@ struct Content {
     requests: HashMap<usize, i64>,
     /// By ID
     answers: HashMap<String, Answer>,
+    /// The IDs of the subagents that were started
+    started: HashSet<String>,
     /// Was everything understood?
     sound: bool,
 }
@@ -88,6 +100,8 @@ struct Content {
 struct Session {
     main: Content,
     subagents: Vec<Content>,
+    /// The names of their files
+    names: Vec<String>,
 }
 
 impl Session {
@@ -95,22 +109,32 @@ impl Session {
     /// needs its subagents.
     fn read(file: &Path, marks: &[(usize, String)]) -> Session {
         let main = Content::read(file, marks);
-        let mut subagents = Vec::new();
+        let (mut subagents, mut names) = (Vec::new(), Vec::new());
         if !main.requests.is_empty() {
             let below = file.with_extension("").join("subagents");
-            if read_below(&below, &mut subagents).is_err() {
+            if read_below(&below, &mut subagents, &mut names).is_err() {
                 subagents.push(Content::unknown());
             }
         }
-        Session { main, subagents }
+        Session {
+            main,
+            subagents,
+            names,
+        }
     }
 
-    /// What each of its requests has used, and nothing if that is unknown
-    fn divided(self, counted: &mut HashSet<String>) -> Vec<(usize, Option<Usage>)> {
+    /// What each of its requests has used, and nothing if that is unknown. `present` are the files of all subagents.
+    fn divided(
+        self,
+        present: &HashSet<String>,
+        counted: &mut HashSet<String>,
+    ) -> Vec<(usize, Option<Usage>)> {
         let mut starts: Vec<(i64, usize)> =
             self.main.requests.iter().map(|(i, t)| (*t, *i)).collect();
         starts.sort_unstable();
-        let sound = self.main.sound && self.subagents.iter().all(|file| file.sound);
+        let mut started = self.main.started.iter();
+        let all_there = started.all(|id| present.contains(&format!("agent-{id}")));
+        let sound = all_there && self.main.sound && self.subagents.iter().all(|file| file.sound);
         // Without any answer, the records may have got another form.
         if !sound || self.main.answers.is_empty() {
             return starts.into_iter().map(|(_, i)| (i, None)).collect();
@@ -131,16 +155,20 @@ impl Session {
 }
 
 /// Read the files of all subagents. Those of a workflow are one directory deeper.
-fn read_below(dir: &Path, found: &mut Vec<Content>) -> io::Result<()> {
+fn read_below(dir: &Path, found: &mut Vec<Content>, names: &mut Vec<String>) -> io::Result<()> {
     let entries = match fs::read_dir(dir) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         entries => entries?,
     };
-    found.extend(sessions_in(dir).iter().map(|file| Content::read(file, &[])));
+    for file in sessions_in(dir) {
+        found.push(Content::read(&file, &[]));
+        let name = file.file_stem().unwrap_or_default();
+        names.push(name.to_string_lossy().into_owned());
+    }
     for entry in entries {
         let entry = entry?;
         if entry.file_type()?.is_dir() {
-            read_below(&entry.path(), found)?;
+            read_below(&entry.path(), found, names)?;
         }
     }
     Ok(())
@@ -151,6 +179,7 @@ impl Content {
         Content {
             requests: HashMap::new(),
             answers: HashMap::new(),
+            started: HashSet::new(),
             sound: false,
         }
     }
@@ -173,7 +202,8 @@ impl Content {
             let text = String::from_utf8_lossy(&line);
             let has_mark = marks.iter().any(|(_, mark)| text.contains(mark.as_str()));
             // Most of a file is in other records. Parsing them would take most of the time.
-            if !has_mark && !text.contains("\"assistant\"") {
+            let words = ["\"assistant\"", "\"agentId\""];
+            if !has_mark && !words.iter().any(|word| text.contains(word)) {
                 continue;
             }
             let Some(record) = record(&line) else {
@@ -182,7 +212,11 @@ impl Content {
             };
             if record["type"] == "assistant" {
                 content.sound &= content.take_answer(&record).is_some();
-            } else if has_mark {
+                continue;
+            }
+            let agent = record["toolUseResult"]["agentId"].as_str();
+            content.started.extend(agent.map(String::from));
+            if has_mark {
                 content.sound &= content.take_requests(&record, marks).is_some();
             }
         }

@@ -282,7 +282,10 @@
           "nudges": 0,
           "attempts": {"two": 1},
           "usage": {
-            "requests": [{"token": "t1", "step": "one", "dir": "/w", "arrived": true}, {"token": "t3", "step": "two", "dir": "/w"}],
+            "requests": [
+              {"token": "t1", "step": "one", "dir": "/w", "arrived": true, "blurred": true},
+              {"token": "t3", "step": "two", "dir": "/w"}
+            ],
             "partial": true
           }
         }
@@ -824,5 +827,228 @@
       }
     },
     "do": []
+  },
+  {
+    "name": "an errand whose request has arrived, although the process that sent it is gone",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "workdir": "/w",
+          "token": "t2",
+          "step": 1,
+          "gate_since": 9000,
+          "errand": {"key": "k", "watcher": "w/x", "text": "fix it", "at": 9500, "sender": 7, "sent_at": null},
+          "usage": {
+            "requests": [{"token": "t1", "step": "one", "dir": "/w", "arrived": true}, {"token": "t2", "step": "look", "dir": "/w"}]
+          }
+        }
+      ]
+    },
+    "event": {"type": "recovered", "goal": "a", "arrived": true},
+    "change": {
+      "a": {
+        "set": {
+          "errand": {"key": "k", "watcher": "w/x", "text": "fix it", "at": 9500, "sender": 7, "sent_at": 10000},
+          "started_at": 10000,
+          "usage": {
+            "requests": [
+              {"token": "t1", "step": "one", "dir": "/w", "arrived": true},
+              {"token": "t2", "step": "look", "dir": "/w", "arrived": true}
+            ]
+          }
+        }
+      }
+    },
+    "do": [{"log": "INFO a: carrying on with the errand that was being sent"}]
+  },
+  {
+    "name": "a declaration without its conditions gives the same step another request",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "started_at": 9000,
+          "usage": {"requests": [{"token": "t1", "step": "one", "dir": "/w", "arrived": true}]}
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "unmet": ["no file"], "record": "none"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "token": "t2",
+          "nudges": 1,
+          "nudged_at": 10000,
+          "usage": {
+            "requests": [{"token": "t1", "step": "one", "dir": "/w", "arrived": true}, {"token": "t2", "step": "one", "dir": "/w"}]
+          }
+        }
+      }
+    },
+    "do": [
+      {"log": "NUDGE a: declared completion without meeting the conditions: no file "},
+      {
+        "send": {
+          "goal": "a",
+          "what": "declare_again",
+          "text": "You declared completion, but these conditions are not met. Fix them, then declare completion again:\nno file"
+        }
+      }
+    ]
+  },
+  {
+    "name": "counted: what a request seems to have used is unknown if another one after it is missing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 2,
+          "token": "t3",
+          "usage": {
+            "partial": true,
+            "requests": [
+              {"token": "t1", "step": "one", "dir": "/w", "arrived": true, "blurred": true},
+              {"token": "t3", "step": "two", "dir": "/w", "arrived": true}
+            ]
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "counted",
+      "goal": "a",
+      "answers": {
+        "t1": {"used": {"model-a": {"input": 1, "cache_write": 2, "cache_read": 3, "output": 4}}},
+        "t3": {"used": {"model-a": {"input": 1, "cache_write": 2, "cache_read": 3, "output": 4}}}
+      }
+    },
+    "change": {
+      "a": {
+        "set": {
+          "usage": {
+            "partial": true,
+            "requests": [
+              {"token": "t1", "step": "one", "dir": "/w", "arrived": true, "blurred": true, "used": null},
+              {
+                "token": "t3",
+                "step": "two",
+                "dir": "/w",
+                "arrived": true,
+                "used": {"model-a": {"input": 1, "cache_write": 2, "cache_read": 3, "output": 4}}
+              }
+            ]
+          }
+        }
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "counted: the same if the missing request is the newest",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 2,
+          "token": "t2",
+          "usage": {"requests": [{"token": "t1", "step": "one", "dir": "/w", "arrived": true}]}
+        }
+      ]
+    },
+    "event": {
+      "type": "counted",
+      "goal": "a",
+      "answers": {"t1": {"used": {"model-a": {"input": 1, "cache_write": 2, "cache_read": 3, "output": 4}}}}
+    },
+    "change": {
+      "a": {"set": {"usage": {"requests": [{"token": "t1", "step": "one", "dir": "/w", "arrived": true, "used": null}]}}}
+    },
+    "do": []
+  },
+  {
+    "name": "a damaged record does not keep anybody from setting a goal to done",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "usage": {"requests": {"t1": 5}}
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {"a": {"set": {"status": "done", "marked_by_human_at": 10000}}},
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "nor from removing it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "usage": 5
+        }
+      ]
+    },
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
   }
 ]

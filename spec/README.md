@@ -75,8 +75,7 @@ In the record, `steps` has the sums up to `at`, and `step` and `state` say what 
 
 This file is about the record of requests, the key `usage` of a goal. Each new `token` adds an entry, so the cases in all other files leave this key out too.
 
-In an entry, `step` is the step that the request was for, or the gate if it was an errand. `arrived` is `true` once that is known. `used` has the tokens by model. It is
-`null` if they are unknown, and missing until `counted` has stored them. `partial` is `true` if requests are missing.
+In an entry, `step` is the step that the request was for, or the gate if it was an errand. `arrived` is `true` once that is known. `used` has the tokens by model. It is `null` if they are unknown, and missing until `counted` has stored them. `partial` is `true` if requests are missing. `blurred` is `true` if one is missing right after this entry: what the agent says about it can then include the work of that one, so it is unknown.
 
 In the event `counted`, `answers` has what the caller knows about each request: `{"used": {...}}`, `"not_there"` if the agent has records without this request, or `"unknown"`.
 
