@@ -16,9 +16,10 @@ pub struct Decision {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Effect {
     /// Prepare the place of the worker and start it, or find it. Answered by any number of `Learned`, and then
-    /// by `Launched` or `LaunchFailed`.
+    /// by `Launched`, `LaunchFailed` or `LaunchPutOff`.
     Launch { goal: String },
-    /// Build a prompt and send it. Answered by `Delivered` or `NotDelivered`, which repeat `what`.
+    /// Build a prompt and send it. Answered by `Delivered` or `NotDelivered`, which repeat `what`, or by
+    /// `LaunchPutOff`.
     Send {
         goal: String,
         what: What,

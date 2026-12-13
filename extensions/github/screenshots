@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# pefleet-needs: jq gh
 # Check that a pull request of the goal shows a picture if the goal changes certain files. Needs the
 # prs.json of github/pr, so list that check first.
 #   PEFLEET_SCREENSHOT_PATHS    extended regular expression for the paths that need one. Empty: never

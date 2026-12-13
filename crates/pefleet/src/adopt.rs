@@ -17,11 +17,12 @@ use crate::drivers::program::Program;
 use crate::drivers::{FoundAgent, Handover, Status as AgentStatus};
 use crate::engine::{Engine, Failure, now, say};
 use crate::files;
+use crate::launch;
 use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex]";
+const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux]";
 
 /// What the person has said
 #[derive(Default)]
@@ -548,7 +549,13 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let is_sound = !matches!(&trial, Err(refusal) if refusal.kind == Kind::Problems);
     if is_sound && let Event::Adopt { goal, .. } = &event {
         let alone = Queue::from_json(json!({"goals": [goal]}))?;
-        let missing = files::missing(settings, alone.goals());
+        let mut missing = files::missing(settings, alone.goals());
+        missing.extend(
+            alone
+                .goals()
+                .first()
+                .and_then(|goal| launch::refusal(settings, goal)),
+        );
         if !missing.is_empty() {
             return told(missing.join("\n"));
         }

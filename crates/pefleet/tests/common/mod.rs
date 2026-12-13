@@ -17,7 +17,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pefleet::drivers::delivery::Pace;
 use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
+use pefleet::drivers::reports::Reports;
 use pefleet::drivers::rex::Rex;
+use pefleet::drivers::tmux::{Tmux, server_for};
 use pefleet::drivers::{Fact, Level};
 use pefleet::settings::{Given, Loaded, Settings, Stop, load};
 use serde_json::{Value, json};
@@ -119,6 +121,7 @@ impl Stage {
             scratch: self.dir.to_path_buf(),
             handover_limit: Duration::from_secs(10),
             stop: None,
+            inside: true,
         }
     }
 
@@ -129,6 +132,43 @@ impl Stage {
             read_lines: 400,
             ready_secs: 3,
             enter_delay: Duration::ZERO,
+            second: Duration::from_millis(5),
+            osascript: Program::new(self.dir.join("no-osascript")),
+            notify_send: Program::new(self.dir.join("no-notify-send")),
+        }
+    }
+
+    /// A directory with the stand-in for Claude Code under its real name
+    pub fn agents(&self) -> PathBuf {
+        let dir = self.stub.join("bin");
+        if fs::create_dir(&dir).is_ok() {
+            std::os::unix::fs::symlink(root().join("tests/fake-claude"), dir.join("claude"))
+                .unwrap();
+        }
+        dir
+    }
+
+    pub fn tmux(&self) -> Tmux {
+        let program = self.fake("tmux");
+        Tmux {
+            server: server_for(&self.home()),
+            conf: "/dev/null".into(),
+            reports: Reports {
+                workers: self.home().join("workers"),
+                pefleet: executable(),
+                search_path: self.agents().into(),
+                config_dir: None,
+                env: program.env.clone(),
+                limit: Duration::from_secs(10),
+                pause: Duration::from_millis(5),
+            },
+            program,
+            ps: self.fake("ps"),
+            read_lines: 400,
+            ready_secs: 3,
+            enter_delay: Duration::ZERO,
+            verify: Duration::from_millis(50),
+            settle: Duration::from_millis(5),
             second: Duration::from_millis(5),
             osascript: Program::new(self.dir.join("no-osascript")),
             notify_send: Program::new(self.dir.join("no-notify-send")),
@@ -165,12 +205,16 @@ impl Stage {
             ("PEFLEET_BACKEND", backend.into()),
             ("PEFLEET_HERDR", fake("fake-herdr")),
             ("PEFLEET_REX", fake("fake-rex")),
+            ("PEFLEET_TMUX", fake("fake-tmux")),
+            ("PEFLEET_TMUX_ENTER_DELAY", "0".into()),
             ("PEFLEET_CLAUDE", fake("fake-claude")),
             ("PEFLEET_PS", fake("fake-ps")),
             ("PEFLEET_NOTIFY", fake("fake-notify")),
             ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
             ("PEFLEET_REX_ENTER_DELAY", "0".into()),
             ("PEFLEET_AGENT_ARGS", "--model opus".into()),
+            // As in a pane of Herdr, wherever the tests run
+            ("HERDR_ENV", "1".into()),
         ]
     }
 
@@ -228,7 +272,11 @@ impl Stage {
                 None => command.env_remove(name),
             };
         }
+        let mut path = self.agents().into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
         command
+            .env("PATH", path)
             .env("STUB", &self.stub)
             .env("LC_ALL", "en_US.UTF-8")
             .envs(self.variables(backend))
@@ -395,6 +443,19 @@ impl Session {
         self
     }
 
+    /// One record of an answer. `numbers`: new input, written to the cache, from the cache, output
+    pub fn uses(self, at: i64, id: &str, model: &str, numbers: [u64; 4]) -> Self {
+        self.record(serde_json::json!({
+            "type": "assistant", "timestamp": time(at),
+            "message": {"role": "assistant", "id": id, "model": model, "content": [], "usage": usage(numbers)}
+        }))
+    }
+
+    pub fn record(mut self, record: serde_json::Value) -> Self {
+        self.0.push(record);
+        self
+    }
+
     pub fn calls(mut self, at: i64, id: &str, tool: &str, input: serde_json::Value) -> Self {
         let call = serde_json::json!({"type": "tool_use", "id": id, "name": tool, "input": input});
         self.0.push(serde_json::json!({
@@ -434,10 +495,15 @@ impl Session {
     }
 }
 
+pub fn usage([input, cache_write, cache_read, output]: [u64; 4]) -> serde_json::Value {
+    serde_json::json!({"input_tokens": input, "cache_creation_input_tokens": cache_write,
+        "cache_read_input_tokens": cache_read, "output_tokens": output})
+}
+
 /// 2026-12-13, in seconds since 1970
 pub const DAY: i64 = 1_797_120_000;
 
-fn time(at: i64) -> String {
+pub fn time(at: i64) -> String {
     let (hour, minute, second) = (at / 3600, at / 60 % 60, at % 60);
     format!("2026-12-13T{hour:02}:{minute:02}:{second:02}.000Z")
 }

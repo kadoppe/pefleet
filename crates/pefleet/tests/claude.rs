@@ -6,10 +6,10 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{DAY, Session, Temp, script, write};
+use common::{DAY, Session, Temp, script, time, usage, write};
 use pefleet::drivers::claude::ClaudeCode;
 use pefleet::drivers::program::Program;
-use pefleet::drivers::{Background, Harness, LaunchSpec};
+use pefleet::drivers::{Background, Found, Harness, LaunchSpec, Request, Tokens};
 use serde_json::json;
 
 fn claude(projects: &Path) -> ClaudeCode {
@@ -220,4 +220,180 @@ fn running_sessions_are_not_waited_for() {
     let why = "Claude Code does not say which sessions are running";
     assert_eq!(claude.running(), Err(why.into()));
     assert!(started.elapsed() < Duration::from_secs(30));
+}
+
+// --- Tokens -----------------------------------------------------------------------
+
+/// Sessions in the directory `work`, by name, and what was used for the requests with these tokens
+fn used(t: &Temp, sessions: &[(&str, String)], tokens: &[&str]) -> Vec<Found> {
+    let (projects, dir) = (t.join("projects"), t.join("work"));
+    fs::create_dir_all(&dir).unwrap();
+    for (name, text) in sessions {
+        record(&projects, &dir, name, text);
+    }
+    let requests = tokens.iter().map(|token| Request { dir: &dir, token });
+    claude(&projects).usage(&requests.collect::<Vec<_>>())
+}
+
+fn by(models: &[(&str, [u64; 4])]) -> Found {
+    let models = models.iter().map(|(model, numbers)| {
+        let [input, cache_write, cache_read, output] = *numbers;
+        let tokens = Tokens {
+            input,
+            cache_write,
+            cache_read,
+            output,
+        };
+        (model.to_string(), tokens)
+    });
+    Found::Used(models.collect())
+}
+
+#[test]
+fn an_answer_in_several_records_counts_once_with_all_its_calls() {
+    let mut twice = usage([4, 30, 300, 7]);
+    let mut call = |model: Option<&str>, kind: &str, numbers| {
+        let mut call = usage(numbers);
+        call["type"] = kind.into();
+        if let Some(model) = model {
+            call["model"] = model.into();
+        }
+        let calls = twice["iterations"].as_array().cloned().unwrap_or_default();
+        twice["iterations"] = [calls, vec![call]].concat().into();
+    };
+    call(None, "message", [2, 10, 100, 3]);
+    call(Some("model-b"), "advisor_message", [5000, 0, 0, 60]);
+    call(None, "message", [2, 20, 200, 4]);
+    let message = json!({"id": "m2", "model": "model-a", "content": [], "usage": twice});
+    let advised = json!({"type": "assistant", "timestamp": time(30), "message": message});
+    let session = Session::new(10, "0a1b")
+        .uses(20, "m1", "model-a", [1, 2, 3, 4])
+        .uses(21, "m1", "model-a", [1, 2, 3, 4])
+        .record(advised.clone())
+        .record(advised)
+        // Claude Code itself speaks like this.
+        .uses(40, "m3", "<synthetic>", [0, 0, 0, 0]);
+    let expected = by(&[("model-a", [5, 32, 303, 11]), ("model-b", [5000, 0, 0, 60])]);
+    let found = used(&Temp::new(), &[("s", session.text())], &["0a1b"]);
+    assert_eq!(found, [expected]);
+}
+
+#[test]
+fn answers_belong_to_the_request_before_them_in_their_session() {
+    let t = Temp::new();
+    let queued = json!({"type": "queued_command", "prompt": "errand `cccc`"});
+    let session = Session(Vec::new())
+        .uses(5, "before", "model-a", [1000, 0, 0, 0])
+        .record(Session::new(10, "aaaa").0.remove(0))
+        .uses(20, "m1", "model-a", [1, 0, 0, 0])
+        // The second record of this answer is from after the next request.
+        .uses(30, "m2", "model-a", [10, 0, 0, 0])
+        .record(Session::new(40, "bbbb").0.remove(0))
+        .uses(41, "m2", "model-a", [10, 0, 0, 0])
+        // As after a compaction: an old request again, with its own time or a new one
+        .record(Session::new(10, "aaaa").0.remove(0))
+        .record(Session::new(45, "aaaa").0.remove(0))
+        .uses(50, "m3", "model-a", [100, 0, 0, 0])
+        .record(json!({"type": "attachment", "timestamp": time(60), "attachment": queued}))
+        .uses(60, "m4", "model-a", [200, 0, 0, 0])
+        .answers(61, "t1", json!({"agentId": "1"}));
+    // It goes on while the worker has its next request.
+    let subagent = Session(Vec::new())
+        .uses(35, "s1", "model-b", [7, 0, 0, 0])
+        .uses(45, "s2", "model-b", [8, 0, 0, 0]);
+    let deeper = Session(Vec::new()).uses(45, "s3", "model-b", [80, 0, 0, 0]);
+    let copied = session.text() + &Session::new(70, "dddd").text();
+    let copied = copied
+        + &Session(Vec::new())
+            .uses(80, "m5", "model-a", [3, 0, 0, 0])
+            .text();
+    let print = json!([{"type": "tool_result", "content": "`aaaa`"}]);
+    let other = Session(Vec::new())
+        .record(json!({"type": "user", "timestamp": time(1), "message": {"content": print}}))
+        .uses(90, "other", "model-a", [5000, 0, 0, 0]);
+    let sessions = [
+        ("s", session.text()),
+        ("s/subagents/agent-1", subagent.text()),
+        ("s/subagents/workflows/w/agent-2", deeper.text()),
+        // The session was continued under another name, and somebody else has looked at the requests.
+        ("t", copied),
+        ("u", other.text()),
+    ];
+    let found = used(&t, &sessions, &["aaaa", "bbbb", "cccc", "dddd", "eeee"]);
+    let expected = [
+        by(&[("model-a", [11, 0, 0, 0]), ("model-b", [7, 0, 0, 0])]),
+        by(&[("model-a", [100, 0, 0, 0]), ("model-b", [88, 0, 0, 0])]),
+        by(&[("model-a", [200, 0, 0, 0])]),
+        by(&[("model-a", [3, 0, 0, 0])]),
+        Found::NotThere,
+    ];
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn what_is_not_understood_is_unknown() {
+    let asked = || Session::new(10, "aaaa");
+    let sound = asked().uses(20, "m1", "model-a", [1, 2, 3, 4]);
+    let cut = sound.text() + "{\"type\": \"assistant\", \"mess";
+    let fine = by(&[("model-a", [1, 2, 3, 4])]);
+    let found = |text: String| used(&Temp::new(), &[("s", text)], &["aaaa"]).remove(0);
+    assert_eq!(
+        found(cut.clone()),
+        fine,
+        "the last line may still be written"
+    );
+
+    let without = |key: &str| {
+        let mut session = asked().uses(20, "m1", "model-a", [1, 2, 3, 4]);
+        let (parent, key) = key.rsplit_once('/').unwrap();
+        let parent = session.0[1].pointer_mut(parent).unwrap();
+        parent.as_object_mut().unwrap().remove(key).unwrap();
+        session.text()
+    };
+    for (what, text) in [
+        ("a broken line", cut + "\n" + &sound.text()),
+        ("no answer", asked().says(20, "x").text()),
+        ("no record of an answer", asked().text()),
+        ("no model", without("/message/model")),
+        ("no ID", without("/message/id")),
+        ("no time", without("/timestamp")),
+        ("no kind", without("/message/usage/cache_read_input_tokens")),
+        (
+            "another request",
+            Session::new(1, "bbbb")
+                .uses(2, "m", "model-a", [1; 4])
+                .text(),
+        ),
+    ] {
+        assert_eq!(found(text), Found::Unknown, "{what}");
+    }
+    let broken = [
+        ("s", sound.text()),
+        ("s/subagents/agent-1", asked().says(20, "x").text()),
+    ];
+    let t = Temp::new();
+    assert_eq!(used(&t, &broken, &["aaaa"]), [Found::Unknown]);
+    assert_eq!(used(&Temp::new(), &[], &["aaaa"]), [Found::Unknown]);
+    let gone =
+        asked()
+            .uses(20, "m1", "model-a", [1, 2, 3, 4])
+            .answers(30, "t1", json!({"agentId": "1"}));
+    assert_eq!(
+        found(gone.text()),
+        Found::Unknown,
+        "a subagent without a file"
+    );
+    // One session of two
+    let both = [("s", sound.text()), ("t", asked().text())];
+    assert_eq!(used(&Temp::new(), &both, &["aaaa"]), [Found::Unknown]);
+
+    let off = ClaudeCode {
+        projects: None,
+        ..claude(&t)
+    };
+    let request = Request {
+        dir: &t,
+        token: "aaaa",
+    };
+    assert_eq!(off.usage(&[request]), [Found::Unknown]);
 }

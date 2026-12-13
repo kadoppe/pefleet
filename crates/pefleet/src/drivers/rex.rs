@@ -3,17 +3,17 @@
 //! A block is addressed by its id, because labels need not be unique. A full id also names its
 //! session, so the worker is still found after a person moves it to another session.
 
-use std::io::ErrorKind;
 use std::thread::sleep;
 use std::time::Duration;
 
 use serde_json::Value;
 
+use super::desktop;
 use super::processes::Processes;
-use super::program::{Program, text};
+use super::program::{End, Program, text};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Status, Terminal,
-    Worker, beginning, found, json, raw,
+    AT_A_DIALOG, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
+    Terminal, Worker, beginning, found, json, last_lines, last_words, not_found, raw, with_version,
 };
 
 pub struct Rex {
@@ -45,18 +45,37 @@ impl Rex {
         self.call(worker, "process")
             .is_some_and(|answer| !null(&answer, "child") && null(&answer, "last_exit"))
     }
-
-    /// The last lines of a worker that has ended, for a message.
-    fn last_words(&self, worker: &Worker) -> String {
-        let out = self.read(worker);
-        let lines: Vec<&str> = out.lines().filter(|line| !line.trim().is_empty()).collect();
-        let last = &lines[lines.len().saturating_sub(3)..];
-        let text: String = last.iter().map(|line| format!("{line} ")).collect();
-        text.chars().take(200).collect()
-    }
 }
 
+/// Every command of Rex starts a missing server, unless it is told not to.
+const START_NOTHING: &str = "--autostart=false";
+
 impl Terminal for Rex {
+    fn look(&self, probe: &Probe) -> Look {
+        if self.program.find().is_none() {
+            let name = self.program.path.to_string_lossy();
+            let repair = "install Rex (https://www.superlogical.com/rex) and its command";
+            return Look::obstacle(not_found(&name), repair);
+        }
+        let rex = || with_version("Rex", &self.program, &[START_NOTHING, "version"], probe);
+        let repair = "see whether `rex ls` works in this terminal";
+        match self.program.limited(&[START_NOTHING, "ls", "--json"], probe) {
+            (End::Exited(0), _) => Look::Fine(rex()),
+            // The server could not be reached.
+            (End::Exited(4), _) => Look::Fine(format!(
+                "{} (no server is running; Rex starts one with the first goal, unless its autostart is switched off)",
+                rex()
+            )),
+            // It does not know the words.
+            (End::Exited(2), _) => Look::Unclear("this version of Rex cannot be asked without starting its server. See whether `rex ls` works in this terminal".into()),
+            (End::TimedOut, _) => Look::obstacle(
+                format!("Rex did not answer within {}s", probe.limit.as_secs()),
+                repair,
+            ),
+            (_, out) => Look::obstacle(format!("Rex does not answer: {}", last_words(&out)), repair),
+        }
+    }
+
     fn open(&self, opening: &Opening) -> Result<Place, String> {
         // --keep-open leaves the session of an agent that has exited. Nobody needs it once a new one
         // starts.
@@ -93,7 +112,7 @@ impl Terminal for Rex {
                 _ => {}
             }
             if round > 0 && !self.alive(worker) {
-                let words = self.last_words(worker);
+                let words = last_lines(&self.read(worker));
                 return Err(StartError::Final(format!(
                     "cannot start the agent: {words}"
                 )));
@@ -184,19 +203,6 @@ impl Terminal for Rex {
     }
 
     fn notify(&self, title: &str, body: &str) {
-        let script = [
-            "-e",
-            "on run a",
-            "-e",
-            "display notification (item 2 of a) with title (item 1 of a)",
-            "-e",
-            "end run",
-            title,
-            body,
-        ];
-        let shown = self.osascript.status(&script);
-        if shown.is_err_and(|error| error.kind() == ErrorKind::NotFound) {
-            self.notify_send.succeeds(&[title, body]);
-        }
+        desktop::show(&self.osascript, &self.notify_send, title, body);
     }
 }

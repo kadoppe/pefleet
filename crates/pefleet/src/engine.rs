@@ -1,12 +1,16 @@
 //! The one place where a decision of the kernel gets into the queue. What follows from it is in [`crate::chain`].
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::mem::ManuallyDrop;
+use std::os::fd::FromRawFd;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
 
-use crate::drivers;
+use crate::drivers::{self, program::Program};
 use crate::settings::Settings;
 use crate::store::{Locked, Store};
 
@@ -103,26 +107,59 @@ impl Engine {
 
     /// Write a line to the log and to the standard error.
     pub fn log(&self, text: &str) {
-        let line = format!("{} {text}", local_time(now()));
-        complain(&line);
-        let path = &self.settings.log;
-        if let Some(dir) = path.parent() {
-            let _ = fs::create_dir_all(dir);
-        }
-        // One write, so that the lines of two processes do not mix
-        let file = OpenOptions::new().create(true).append(true).open(path);
-        let written = file.and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
-        if let Err(error) = written {
-            complain(&format!("cannot write {}: {error}", path.display()));
-        }
+        write_entry(&self.settings.log, text);
     }
 
     pub fn notify(&self, title: &str, body: &str) {
+        let own = self.settings.notifier();
+        let in_home = |own: Program| self.is_in_home(own.path.as_ref());
+        // The notification is shown in any case, also if this process has to end.
+        let trusted =
+            !own.is_some_and(in_home) || self.need_own_home().is_ok() || self.has_own_home();
+        self.show(title, body, trusted);
+    }
+
+    /// The same without a question to git. Unless `trusted`, a program in the directory of the queue does not run,
+    /// and the terminal shows the notification.
+    pub fn show(&self, title: &str, body: &str, trusted: bool) {
+        let own = self.settings.notifier();
+        let own = own.filter(|own| trusted || !self.is_in_home(own.path.as_ref()));
         if let Some(terminal) = self.settings.terminal(&self.settings.backend) {
-            let own = self.settings.notifier();
             drivers::notify(own.as_ref(), &*terminal, title, body);
         }
     }
+}
+
+/// A text as it stands in the log
+pub fn entry(text: &str) -> String {
+    format!("{} {text}", local_time(now()))
+}
+
+/// Write an entry to the log and to the standard error. For a daemon in the background, both are the same file, which
+/// then gets it once.
+pub fn write_entry(log: &Path, text: &str) {
+    let line = entry(text);
+    if let Some(dir) = log.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let file = OpenOptions::new().create(true).append(true).open(log);
+    if !file.as_ref().is_ok_and(is_standard_error) {
+        complain(&line);
+    }
+    // One write, so that the lines of two processes do not mix
+    let written = file.and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
+    if let Err(error) = written {
+        complain(&format!("cannot write {}: {error}", log.display()));
+    }
+}
+
+fn is_standard_error(file: &File) -> bool {
+    // SAFETY: nothing in pefleet closes the standard error, and the standard library opens it at the start if it was
+    // closed. `ManuallyDrop` keeps it open here.
+    let standard = ManuallyDrop::new(unsafe { File::from_raw_fd(libc::STDERR_FILENO) });
+    let id = |file: &File| file.metadata().map(|about| (about.dev(), about.ino())).ok();
+    let file = id(file);
+    file.is_some() && file == id(&standard)
 }
 
 /// Print to the standard output. Whoever reads it may have gone, as in `list | head`.
