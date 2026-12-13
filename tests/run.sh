@@ -2953,7 +2953,7 @@ test_github_screenshots_check() {
 
 test_github_watchers_without_pull_requests() {
   local w bad; goal_with_work
-  for w in conflicts; do
+  for w in conflicts ci; do
     run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
     for bad in '' '{}' '[{"url": 1}]' 'no json'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
     rm "$S/prs.json"
@@ -2995,6 +2995,88 @@ test_github_conflicts_and_closed_pull_requests() {
   ng grep -q "^- pefleet/a-1" <<<"$OUT"
   change_pull 1 '.state = "OPEN" | .mergeable = "MERGEABLE"'; change_pull 2 '.state = "CLOSED"'
   run_ext github/conflicts; answers 10 "- pefleet/a-2, merge pefleet/a-1 into it (https://github.invalid/pull/2, closed)"; has "$OUT" "Do not reopen"
+}
+
+# A check of a pull request. $1: name, $2: conclusion (empty: still running), $3: start, $4: event
+check_run() {
+  jq -cn --arg n "$1" --arg c "$2" --arg s "${3:-2026-01-01T00:00:00Z}" --arg e "${4:-pull_request}" \
+    '{__typename: "CheckRun", name: $n, status: (if $c == "" then "IN_PROGRESS" else "COMPLETED" end), conclusion: (if $c == "" then null else $c end),
+      startedAt: $s, detailsUrl: "https://ci.invalid/\($n)", checkSuite: {workflowRun: {event: $e, workflow: {name: "w"}}}}'
+}
+check_status() { jq -cn --arg n "$1" --arg s "$2" '{__typename: "StatusContext", context: $n, state: $s, targetUrl: "https://status.invalid/\($n)", createdAt: "2026-01-01T00:00:00Z"}'; }
+# Give a pull request checks. $1: number, $2...: checks
+set_checks() { local n="$1"; shift; change_pull "$n" ".checks = [$(IFS=,; echo "$*")]"; }
+
+test_github_ci_watcher() {
+  goal_with_work; pull pefleet/a 1; write_prs; run_ext github/ci; answers 0
+  set_checks 1 "$(check_run a SUCCESS)" "$(check_run b CANCELLED)" "$(check_run c SKIPPED)" "$(check_run d NEUTRAL)" "$(check_run e STALE)" "$(check_status f SUCCESS)"
+  run_ext github/ci; answers 0
+  # The failures are on later pages
+  set_checks 1 "$(check_run a SUCCESS)" "$(check_run b CANCELLED)" "$(check_run lint FAILURE)" "$(check_run c SKIPPED)" "$(check_status deploy ERROR)"
+  run_ext github/ci; answers 10 "- lint: https://ci.invalid/lint"; has "$OUT" "- deploy: https://status.invalid/deploy"
+  eq "ci:$(git rev-parse pefleet/a | cut -c1-12)" "$(key)"; ng grep -q "ci.invalid/[abc]" <<<"$OUT"; ng grep -q "into pefleet/a" <<<"$OUT"
+  local c; for c in TIMED_OUT ACTION_REQUIRED STARTUP_FAILURE; do set_checks 1 "$(check_run x "$c")"; run_ext github/ci; answers 10 "- x:"; done
+  set_checks 1 "$(check_run x ODD)"; run_ext github/ci; answers 30 "unexpected state"
+}
+
+test_github_ci_waits_until_all_checks_have_ended() {
+  stack_of_three; set_checks 1 "$(check_run a FAILURE)"; set_checks 3 "$(check_run b "")"
+  run_ext github/ci; answers 30 "still running on https://github.invalid/pull/3"
+  set_checks 3 "$(check_status b PENDING)"; run_ext github/ci; answers 30
+  set_checks 3 "$(check_status b SUCCESS)"; run_ext github/ci; answers 10
+  set_checks 1 "$(check_run a FAILURE)" "$(check_run c "")"; run_ext github/ci; answers 30
+}
+
+test_github_ci_counts_only_the_latest_run() {
+  goal_with_work; pull pefleet/a 1; write_prs; local old=2026-01-01T00:00:00Z new=2026-01-02T00:00:00Z
+  set_checks 1 "$(check_run a FAILURE $old)" "$(check_run a SUCCESS $new)"; run_ext github/ci; answers 0
+  set_checks 1 "$(check_run a FAILURE $new)" "$(check_run a SUCCESS $old)"; run_ext github/ci; answers 10
+  set_checks 1 "$(check_run a "" | jq -c '.startedAt = null')" "$(check_run a FAILURE $old)"; run_ext github/ci; answers 30
+  set_checks 1 "$(check_run a FAILURE $old push)" "$(check_run a SUCCESS $new)"; run_ext github/ci; answers 10
+}
+
+test_github_ci_ignores_checks_by_name() {
+  goal_with_work; pull pefleet/a 1; write_prs; export PEFLEET_GITHUB_CI_IGNORE='^(cov|rev)'
+  set_checks 1 "$(check_run coverage FAILURE)" "$(check_status review PENDING)"; run_ext github/ci; answers 0
+  set_checks 1 "$(check_run coverage FAILURE)" "$(check_run discover FAILURE)"; run_ext github/ci; answers 10 "- discover"; ng grep -q "coverage" <<<"$OUT"
+  PEFLEET_GITHUB_CI_IGNORE=""; run_ext github/ci; answers 10 "- coverage"
+  PEFLEET_GITHUB_CI_IGNORE="("; run_ext github/ci; answers 1 "not a valid regular expression"
+  change_pull 1 'del(.checks)'; run_ext github/ci; answers 1
+}
+
+test_github_ci_key_has_only_heads_with_failures() {
+  stack_of_three; set_checks 2 "$(check_run a FAILURE)"; run_ext github/ci; answers 10; eq "ci:222222222222" "$(key)"
+  has "$OUT" "into pefleet/a, which"; ng grep -q "segments.json" <<<"$OUT"
+  change_pull 1 '.state = "MERGED"'; set_checks 1 "$(check_run a FAILURE)"; segments '{}'; run_ext github/ci; eq "ci:222222222222" "$(key)"
+  has "$OUT" "in the order of $S/segments.json"
+  set_checks 3 "$(check_run a FAILURE)"; run_ext github/ci; eq "ci:222222222222,333333333333" "$(key)"
+  change_pull 2 '.state = "CLOSED"'; change_pull 3 '.state = "CLOSED"'; run_ext github/ci; answers 0
+}
+
+test_github_ci_passes_on_names_and_links_only() {
+  goal_with_work; pull pefleet/a 1 OPEN "EVIL body"; write_prs
+  set_checks 1 "$(check_run $'two\nlines\033[2J' FAILURE | jq -c '.description = "EVIL" | .detailsUrl = "javascript:EVIL"')" \
+    "$(check_status spaced ERROR | jq -c '.description = "EVIL" | .targetUrl = "https://x.invalid/ EVIL"')"
+  run_ext github/ci; answers 10; ng grep -q EVIL <<<"$OUT"
+  ok grep -qx -- '- two lines \[2J' <<<"$OUT"; ok grep -qx -- "- spaced" <<<"$OUT"
+}
+
+test_github_ci_output_fits() {
+  stack_of_three; local n i long checks; long=$(printf 'n%.0s' {1..78})
+  for n in 1 2 3; do
+    checks=(); for i in 10 11 12 13 14 15 16 17 18 19; do
+      checks+=("$(check_run "$i$long" FAILURE | jq -c '.detailsUrl = "https://ci.invalid/" + "l" * 180 + "E"')"); done
+    set_checks "$n" "${checks[@]}"
+  done
+  run_ext github/ci; answers 10; ok test "${#OUT}" -le 3800; local shown; shown=$(grep -c '^- 1' <<<"$OUT")
+  ok test "$shown" -gt 5; eq "- and $((30 - shown)) more" "$(tail -1 <<<"$OUT")"; eq "$shown" "$(grep -c '^- 1.*: https.*lE$' <<<"$OUT")"
+}
+
+test_github_ci_with_unexpected_answers() {
+  goal_with_work; pull pefleet/a 1; write_prs
+  local page='{"data":{"resource":{"number":1,"state":"OPEN","commits":{"nodes":[{"commit":{"oid":"h","statusCheckRollup":null}}]}}}}'
+  echo "$page" > "$STUB/gh-answer"; run_ext github/ci; answers 0
+  nonsense github/ci '{"data":{"resource":{"number":1,"state":"OPEN"}}}' "$page$(sed 's/"h"/"pushed"/' <<<"$page")" "$(sed 's/null/{"contexts":{"nodes":null}}/' <<<"$page")"
 }
 
 # Answers of gh that make no sense. $1: the watcher
