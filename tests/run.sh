@@ -25,6 +25,7 @@ setup() {
   export PEFLEET_WORKTREE=0 PEFLEET_REQUIRE_COMMIT=1
   unset PEFLEET_QUEUE PEFLEET_LOG PEFLEET_AGENT_KIND PEFLEET_AGENT_ARGS PEFLEET_SNAPSHOT
   unset PEFLEET_MERGE_AFTER PEFLEET_WORKTREE_COPY PEFLEET_VERDICT_DIR PEFLEET_WORKTREE_SETUP PEFLEET_SETUP_TIMEOUT_SECS
+  unset PEFLEET_GITHUB_CI_IGNORE PEFLEET_GITHUB_CLOSE_STALE PEFLEET_ERRAND_KEY
   unset PEFLEET_WORKTREE_ROOT PEFLEET_BASE PEFLEET_BRANCH_PREFIX PEFLEET_STALL_SECS PEFLEET_TRANSCRIPT PEFLEET_TRANSCRIPT_TAIL
   # By default run ends once no goal can progress on its own, so that a test can wait for it to finish.
   # Staying up while goals wait for a person is the real default. Dedicated tests check it with PEFLEET_WAIT_HUMAN=1
@@ -2825,7 +2826,7 @@ test_home_with_an_ampersand() {
 run_ext() {
   OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$PEFLEET_HOME/goals/a" \
     PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TRANSCRIPT="${TRANSCRIPT:-}" \
-    PEFLEET_STEP_STARTED_AT="${STARTED:-0}" "$ROOT/extensions/$1" 2>&1); RC=$?
+    PEFLEET_STEP_STARTED_AT="${STARTED:-0}" PEFLEET_ERRAND_KEY="${ERRAND:-}" PEFLEET_GITHUB_RETRY_SECS=0 "$ROOT/extensions/$1" 2>&1); RC=$?
 }
 answers() { eq "$1" "$RC" "exit code ($OUT)"; [ -z "${2:-}" ] || has "$OUT" "$2"; }
 # The goal a with two commits on its branch: one.txt and ui/two.txt
@@ -2842,6 +2843,19 @@ pull() {
   jq --arg b "$1" --arg u "https://github.invalid/pull/$2" --arg s "${3:-OPEN}" --arg body "${4:-}" --arg oid "$(git rev-parse "$1")" \
     '. + [{branch: $b, url: $u, state: $s, isDraft: true, headRefOid: $oid, baseRefName: "main", body: $body}]' "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"
 }
+# Change a pull request. $1: number, $2: jq filter
+change_pull() { jq "map(if (.url | endswith(\"/$1\")) then $2 else . end)" "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"; }
+# The prs.json that github/pr would write for the pull requests as they are now
+write_prs() { jq 'map({branch, url, state, isDraft, headRefOid, baseRefName})' "$STUB/gh.json" > "$S/prs.json"; }
+# Three stacked pull requests of the goal a, 1 to 3, on the branches pefleet/a-1 to pefleet/a-3
+stack_of_three() {
+  local n; goal_with_work
+  for n in 1 2 3; do git branch "pefleet/a-$n" pefleet/a; pull "pefleet/a-$n" "$n"; change_pull "$n" ".headRefOid = (\"$n\" * 40)"; done
+  change_pull 2 '.baseRefName = "pefleet/a-1"'; change_pull 3 '.baseRefName = "pefleet/a-2"'
+  write_prs
+}
+gh_calls() { cat "$STUB/gh-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
+key() { head -1 <<<"$OUT"; }
 
 test_split_check() {
   goal_with_work
@@ -2935,6 +2949,69 @@ test_github_screenshots_check() {
   export PEFLEET_SCREENSHOT_PATHS='^ui/é'; ( cd "$WT/a" && echo x > ui/é.txt && git add . && git commit -qm accent )
   run_ext github/screenshots; answers 10 "ui/é.txt"
   rm "$S/prs.json"; run_ext github/screenshots; answers 1
+}
+
+test_github_watchers_without_pull_requests() {
+  local w bad; goal_with_work
+  for w in conflicts; do
+    run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
+    for bad in '' '{}' '[{"url": 1}]' 'no json'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
+    rm "$S/prs.json"
+  done
+}
+
+test_github_conflicts_watcher() {
+  goal_with_work; pull pefleet/a 7; write_prs; run_ext github/conflicts; answers 0
+  change_pull 7 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "https://github.invalid/pull/7 conflicts"
+  local first; first=$(key); eq "conflict:7@$(git rev-parse pefleet/a | cut -c1-12)+bbbbbbbbbbbb" "$first"
+  has "$OUT" "- pefleet/a, merge main into it (https://github.invalid/pull/7)"; ng grep -q "Merge pefleet/a into" <<<"$OUT"
+  run_ext github/conflicts; eq "$first" "$(key)"
+  change_pull 7 '.baseRefOid = "old" | .baseTip = "c" * 40'; run_ext github/conflicts; ng test "$first" = "$(key)"; first=$(key)
+  change_pull 7 '.headRefOid = "d" * 40'; run_ext github/conflicts; eq "conflict:7@dddddddddddd+cccccccccccc" "$(key)"
+}
+
+test_github_conflicts_waits_for_the_answer() {
+  stack_of_three; change_pull 2 '.mergeable = ["UNKNOWN", "UNKNOWN", "CONFLICTING"]'
+  run_ext github/conflicts; answers 10 "pull/2 conflicts"
+  change_pull 1 '.mergeable = "UNKNOWN"'; run_ext github/conflicts; answers 30 "still computing"
+  change_pull 1 '.state = "MERGED"'; run_ext github/conflicts; answers 10
+}
+
+test_github_conflicts_in_a_stack() {
+  stack_of_three; change_pull 3 '.mergeable = "CONFLICTING"'; change_pull 1 '.mergeable = "CONFLICTING"'
+  run_ext github/conflicts; answers 10; eq "conflict:1@111111111111+bbbbbbbbbbbb,3@333333333333+bbbbbbbbbbbb" "$(key)"
+  eq "pefleet/a-1 main,pefleet/a-2 pefleet/a-1,pefleet/a-3 pefleet/a-2," "$(sed -n 's/^- \(.*\), merge \(.*\) into it (.*/\1 \2/p' <<<"$OUT" | tr '\n' ',')"
+  has "$OUT" "Merge pefleet/a-3 into pefleet/a too"
+  # The bottom one was merged since github/pr ran, and its branch deleted
+  change_pull 1 '.state = "MERGED"'; change_pull 2 '.baseRefName = "main"'
+  run_ext github/conflicts; answers 10 "- pefleet/a-2, merge main into it"; ng grep -q "pefleet/a-1" <<<"$OUT"; has "$(key)" "conflict:3@"
+  # It is not asked about once prs.json knows
+  write_prs; rm "$STUB/gh-calls.log"; run_ext github/conflicts; answers 10; eq 0 "$(gh_calls pull/1)"
+}
+
+test_github_conflicts_and_closed_pull_requests() {
+  stack_of_three; change_pull 1 '.mergeable = "CONFLICTING" | .state = "CLOSED"'; run_ext github/conflicts; answers 0
+  change_pull 3 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "- pefleet/a-2, merge"
+  ng grep -q "^- pefleet/a-1" <<<"$OUT"
+  change_pull 1 '.state = "OPEN" | .mergeable = "MERGEABLE"'; change_pull 2 '.state = "CLOSED"'
+  run_ext github/conflicts; answers 10 "- pefleet/a-2, merge pefleet/a-1 into it (https://github.invalid/pull/2, closed)"; has "$OUT" "Do not reopen"
+}
+
+# Answers of gh that make no sense. $1: the watcher
+nonsense() {
+  local a
+  for a in '' 'no json' '{}' '{"data":{"resource":null}}' '{"data":{"resource":{}}}' '{"data":{"resource":{"number":1,"state":"ODD"}}}' "${@:2}"; do
+    echo "$a" > "$STUB/gh-answer"; run_ext "$1"; answers 30 "unexpected answer"
+  done
+  rm "$STUB/gh-answer"; mv "$STUB/gh.json" "$T/away"; run_ext "$1"; answers 30 "unexpected answer"; mv "$T/away" "$STUB/gh.json"
+  touch "$STUB/gh-down"; run_ext "$1"; answers 30 "error connecting"; rm "$STUB/gh-down"
+}
+
+test_github_conflicts_with_unexpected_answers() {
+  goal_with_work; pull pefleet/a 1; write_prs
+  local open='"number":1,"state":"OPEN","headRefOid":"h","baseRefName":"main"'
+  nonsense github/conflicts "{\"data\":{\"resource\":{$open,\"mergeable\":\"ODD\",\"baseRef\":{\"target\":{\"oid\":\"b\"}}}}}" \
+    "{\"data\":{\"resource\":{$open,\"mergeable\":\"CONFLICTING\",\"baseRef\":null}}}"
 }
 
 test_review_ran_check() {
