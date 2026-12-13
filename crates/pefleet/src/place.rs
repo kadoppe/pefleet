@@ -99,8 +99,9 @@ pub struct Tracked {
     tree: PathBuf,
     /// A file that git tracks, from the top of the working tree
     file: PathBuf,
-    /// What git has to forget, as it calls that: the directory, or the link or submodule that leads to it
-    part: PathBuf,
+    /// The directory as git calls it. `None` if more than that would have to be taken out of git: it is the top of
+    /// the working tree, or a link or submodule above it is tracked.
+    part: Option<PathBuf>,
 }
 
 struct Repository {
@@ -246,13 +247,12 @@ impl Place {
             "{home} is part of the repository, because git tracks {}. pefleet runs programs from this directory, so everybody who can change the repository could run programs on your machine.\n",
             file.escape_debug()
         );
-        // Not if the directory is the top of the working tree. That would take everything out.
-        if !tracked.part.as_os_str().is_empty() {
+        if let Some(part) = &tracked.part {
             // It leaves the files where they are, also with -f, which changed files need.
             why += &format!(
                 "If you have added it yourself, take it out of git: git -C {} rm -r -f --cached -- {}\nThen put it into .gitignore, and commit both.\n",
                 quoted(&tracked.tree),
-                quoted(&tracked.part)
+                quoted(part)
             );
         }
         Err(format!(
@@ -402,9 +402,13 @@ fn way(top: &Path, path: &Path) -> Option<Way> {
 }
 
 /// The first file that is at the end of the way or below, or that is itself a step of it, as a link or a submodule
-/// is. With it comes the part of its path that is on the way. Names are not compared, because the file system can take two different ones for the same: `.Pefleet` and
+/// is. With it comes the part of its path that is on the way, if that goes to the end. Names are not compared, because the file system can take two different ones for the same: `.Pefleet` and
 /// `.pefleet`, and on macOS many others that git tells apart.
-fn first_on<'a>(way: &Way, top: &Path, files: &'a [PathBuf]) -> Option<(&'a PathBuf, PathBuf)> {
+fn first_on<'a>(
+    way: &Way,
+    top: &Path,
+    files: &'a [PathBuf],
+) -> Option<(&'a PathBuf, Option<PathBuf>)> {
     let mut before = None;
     files.iter().find_map(|file| {
         let names: Vec<_> = file.components().take(way.len() - 1).collect();
@@ -416,7 +420,8 @@ fn first_on<'a>(way: &Way, top: &Path, files: &'a [PathBuf]) -> Option<(&'a Path
         }
         let there = itself(&top.join(&start));
         before = Some(start.clone());
-        (there.is_some() && there == way[depth]).then_some((file, start))
+        let whole = depth > 0 && depth == way.len() - 1;
+        (there.is_some() && there == way[depth]).then(|| (file, whole.then_some(start)))
     })
 }
 

@@ -528,13 +528,13 @@ fn a_queue_that_comes_with_the_repository_is_refused() {
     at(&mut start, "repo");
     fs::remove_file(start.dir.join("ran")).unwrap();
     run_git(&repo, &["add", ".pefleet/queue.json"]);
-    refuses(&mut start, "repo", ".pefleet/queue.json");
-    commit_all(&repo);
-    run_git(&start.dir, &["clone", "-q", "repo", "clone"]);
     // In a hook, git names an index, and a person can change what a path means to git.
     let environment = &mut start.given.environment;
     environment.insert("GIT_INDEX_FILE".into(), "/no/such/index".into());
     environment.insert("GIT_LITERAL_PATHSPECS".into(), "1".into());
+    refuses(&mut start, "repo", ".pefleet/queue.json");
+    commit_all(&repo);
+    run_git(&start.dir, &["clone", "-q", "repo", "clone"]);
     for dir in ["clone", "clone/sub", "repo", "linked/sub"] {
         refuses(&mut start, dir, ".pefleet/pefleet.conf");
     }
@@ -604,6 +604,8 @@ fn a_tracked_link_or_submodule_is_no_way_around() {
         run_git(&repo, &[&local[..], &add].concat());
         set_home(&start, "repo", home);
         refuses(&mut start, "repo", module);
+        let advice = refused(&mut start, "repo").contains("take it out");
+        assert_eq!(advice, home.is_empty(), "{module}");
     }
 }
 
@@ -622,6 +624,9 @@ fn a_place_that_was_set_is_refused_too_if_it_is_tracked() {
     ] {
         set_home(&start, "repo", home);
         refuses(&mut start, "linked", file);
+        // Not the link of the repository that is above it
+        let advice = refused(&mut start, "linked").contains("take it out");
+        assert_eq!(advice, file != "link", "{home}");
     }
     // Beside tracked files, and outside of the repository, where git has nothing to say
     for home in ["sub/mine", "../outside"] {
