@@ -80,7 +80,9 @@ impl Look<'_> {
     /// What the worker wants a person to decide, as the reason for a park
     pub fn human_decision(&self) -> Result<Option<String>, Refusal> {
         let worker = self.worker()?;
-        if *worker == Worker::Gone || (*worker == Worker::Working && !self.settled()?) {
+        if matches!(worker, Worker::Gone | Worker::NoAnswer)
+            || (*worker == Worker::Working && !self.settled()?)
+        {
             return Ok(None);
         }
         Ok(match self.screen()? {
@@ -139,6 +141,7 @@ impl Look<'_> {
                 let name = text::agent_name(goal.id());
                 return Ok(Err(format!("the worker is gone ({name})")));
             }
+            Worker::NoAnswer => return why("the terminal does not answer"),
             // A busy worker is still writing, and may yet ask for a decision after its declaration.
             Worker::Working if !self.settled()? => return why("the worker is busy"),
             _ => {}
@@ -209,7 +212,9 @@ impl Work<'_> {
 
         // Look at the evidence first. After finishing and declaring, an agent can end up blocked by a dialog
         // that has nothing to do with the work. Evidence outranks the status.
-        if *worker != Worker::Working || look.settled()? {
+        // Without an answer there is no evidence either.
+        let silent = *worker == Worker::NoAnswer;
+        if !silent && (*worker != Worker::Working || look.settled()?) {
             match look.screen()? {
                 Screen::Human { human, .. } => return give_up(self, &human_decision(human)),
                 Screen::Done if !look.agent_running()? => {
@@ -242,6 +247,7 @@ impl Work<'_> {
         if self.now - look.goal.int("started_at") > limit {
             let status = match worker {
                 Worker::Gone => "gone",
+                Worker::NoAnswer => "no answer",
                 Worker::Idle => "idle",
                 Worker::Done => "done",
                 Worker::Working => "working",
@@ -250,6 +256,9 @@ impl Work<'_> {
             };
             let why = format!("timed out ({} min, agent status: {status})", limit / 60);
             return give_up(self, &why);
+        }
+        if silent {
+            return Ok(());
         }
 
         match look.silence()? {
@@ -311,7 +320,7 @@ impl Work<'_> {
                 };
                 self.nudge(id, What::Nudge, text::STALL_WORKING, &why, token)
             }
-            Worker::Gone | Worker::Blocked | Worker::Other(_) => Ok(()),
+            Worker::Gone | Worker::NoAnswer | Worker::Blocked | Worker::Other(_) => Ok(()),
         }
     }
 
@@ -401,6 +410,10 @@ impl Work<'_> {
     /// after all, that is recorded and announced. A person decides whether it counts.
     fn watch_parked(&mut self, id: &str, look: &Look, was_ready: bool) -> Done {
         let ready = look.park_ready()?.is_ok();
+        if look.facts.worker == Some(Worker::NoAnswer) {
+            // What was announced may still be true. Otherwise the same would be announced again later.
+            return Ok(());
+        }
         let now = self.now;
         if ready && !was_ready {
             self.update(id, |g| g.set("done_ready_at", now));

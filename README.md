@@ -586,7 +586,7 @@ While the worker is on an errand:
 - `reject`, `done` and `reset` cancel the errand. pefleet cannot interrupt the worker, so it may still be busy with it for a while. The request for the next step tells it to stop.
 - `rm` is refused, and `clean` keeps the goal.
 
-A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, `list` says so. pefleet does not start a new one just to watch.
+A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, or its terminal does not answer, `list` says so. pefleet does not start a new one just to watch.
 
 #### Shipped watchers
 
@@ -630,6 +630,8 @@ Look at the worker in its terminal, then choose:
 The last three can free resources that a busy worker is still using. They warn you then, see [How long resources are held](#how-long-resources-are-held).
 
 If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
+
+If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. Start the terminal again if it has ended.
 
 A parked worker may still finish. pefleet sends it nothing, but keeps watching. When the conditions are met, `list` says so:
 
@@ -878,7 +880,7 @@ None of them opens a new place in front of what you are looking at.
 
 Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, and its goal is parked. Claude Code is the only agent checked.
 
-To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
+To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. It is cut off after 5 seconds, so let it do in the background what can take longer. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
 
 ### Workers in tmux
 

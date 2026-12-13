@@ -523,7 +523,7 @@ fn a_signal() {
         assert!(started.elapsed() < Duration::from_secs(20));
         thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(files_in(&temp).len(), 2, "its own directory and the answer");
+    assert_eq!(files_in(&temp).len(), 1, "its own directory");
     // SAFETY: it only sends a signal, to a child that has not been waited for.
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
     let found = child.wait_with_output().unwrap();

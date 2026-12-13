@@ -5,11 +5,12 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 use std::{env, fs, process};
@@ -122,43 +123,73 @@ impl Program {
         })
     }
 
-    /// Give the program a text on its standard input.
-    pub fn feed<S: AsRef<OsStr>>(&self, args: &[S], input: &str) -> bool {
-        let run = |mut command: Command| -> io::Result<bool> {
-            let mut child = apart(&mut command)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()?;
-            let written = match child.stdin.take() {
-                Some(mut stdin) => stdin.write_all(input.as_bytes()),
-                None => Ok(()),
-            };
-            let status = child.wait()?;
-            Ok(written.is_ok() && status.success())
-        };
-        self.start(args, run).unwrap_or(false)
-    }
-
     /// Both outputs in the order in which they were written, and how the program ended. It is stopped if it takes
     /// longer than the limit.
-    pub fn limited(&self, args: &[&str], probe: &Probe) -> (End, String) {
-        static CALLS: AtomicU32 = AtomicU32::new(0);
-        let call = CALLS.fetch_add(1, Ordering::Relaxed);
-        let name = format!("call.{}.{call}.out", process::id());
-        let out = probe.scratch.join(name);
-        // What another process with the same number has left behind
-        let _ = fs::remove_file(&out);
-        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let end = Run {
+    ///
+    /// What it has left running lives on, here and in the three calls below: the first call of a terminal may start
+    /// its server. Like the short calls above, it does not notice Ctrl-C.
+    pub fn limited<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> (End, String) {
+        let Ok(out) = Scratch::new(probe.scratch) else {
+            return (End::NoDirectory, NO_SCRATCH.into());
+        };
+        let end = self.bounded(args, probe, None, Some((&out, &out)));
+        (end, text(&out.read()))
+    }
+
+    /// The same with the two outputs apart, as they are.
+    pub fn outputs<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> Outputs {
+        let files = (Scratch::new(probe.scratch), Scratch::new(probe.scratch));
+        let (Ok(out), Ok(err)) = files else {
+            return Outputs {
+                end: End::NoDirectory,
+                out: Vec::new(),
+                err: NO_SCRATCH.into(),
+            };
+        };
+        let end = self.bounded(args, probe, None, Some((&out, &err)));
+        let (out, err) = (out.read(), err.read());
+        Outputs { end, out, err }
+    }
+
+    /// The same for a program whose output does not matter.
+    pub fn finish<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> End {
+        self.bounded(args, probe, None, None)
+    }
+
+    /// The same for one that gets a text on its standard input.
+    pub fn feed<S: AsRef<OsStr>>(&self, args: &[S], input: &str, probe: &Probe) -> End {
+        self.bounded(args, probe, Some(input), None)
+    }
+
+    fn bounded<S: AsRef<OsStr>>(
+        &self,
+        args: &[S],
+        probe: &Probe,
+        input: Option<&str>,
+        files: Option<(&Scratch, &Scratch)>,
+    ) -> End {
+        let args: Vec<OsString> = args.iter().map(|arg| arg.as_ref().into()).collect();
+        let nowhere = Path::new("/dev/null");
+        let (out, err) = files.map_or((nowhere, nowhere), |(out, err)| (&*out.path, &*err.path));
+        // From then on it is open, and nothing is left behind even if pefleet is killed.
+        let started = |_| {
+            if let Some((out, err)) = files {
+                out.remove();
+                err.remove();
+            }
+        };
+        Run {
+            err,
             limit: probe.limit,
+            grace: Duration::from_secs(1),
+            keep_children: true,
             stop: probe.stop,
-            ..Run::new(self, &args, &out)
+            input,
+            apart: true,
+            started: Some(&started),
+            ..Run::new(self, &args, out)
         }
-        .run();
-        let answer = fs::read(&out).unwrap_or_default();
-        let _ = fs::remove_file(&out);
-        (end, text(&answer))
+        .run()
     }
 
     /// The file that would be started. `None` if there is none.
@@ -249,6 +280,52 @@ fn lacks_interpreter(path: &Path) -> bool {
     read.is_ok() && !start.starts_with(b"#!") && !start.contains(&0)
 }
 
+/// What a program printed, and how it ended
+pub struct Outputs {
+    pub end: End,
+    pub out: Vec<u8>,
+    pub err: Vec<u8>,
+}
+
+const NO_SCRATCH: &str = "cannot create a file for the answer";
+
+/// A short-lived file for what a program prints. Only the user can read it: it may be the screen of a worker.
+struct Scratch {
+    path: PathBuf,
+    file: File,
+}
+
+impl Scratch {
+    fn new(dir: &Path) -> io::Result<Scratch> {
+        static CALLS: AtomicU32 = AtomicU32::new(0);
+        let call = CALLS.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("call.{}.{call}.out", process::id()));
+        // What another process with the same number has left behind
+        let _ = fs::remove_file(&path);
+        let mut options = OpenOptions::new();
+        options.read(true).append(true).create_new(true).mode(0o600);
+        let file = options.open(&path)?;
+        Ok(Scratch { path, file })
+    }
+
+    fn remove(&self) {
+        let _ = fs::remove_file(&self.path);
+    }
+
+    /// Everything so far. The program has a position of its own in the file.
+    fn read(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        let _ = (&self.file).read_to_end(&mut bytes);
+        bytes
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        self.remove();
+    }
+}
+
 /// What a program printed, without the line breaks at the end.
 pub(super) fn text(bytes: &[u8]) -> String {
     let mut text = String::from_utf8_lossy(bytes).into_owned();
@@ -272,6 +349,10 @@ pub struct Run<'a> {
     pub grace: Duration,
     /// Let children live on when the program ends by itself. A setup may start a server.
     pub keep_children: bool,
+    /// A text for its standard input. A program that ends well without reading it counts as failed.
+    pub input: Option<&'a str>,
+    /// Give it a session of its own, as [`apart`] does.
+    pub apart: bool,
     /// Set from elsewhere to end the run early.
     pub stop: Option<&'a AtomicBool>,
     /// An open file that the program and its children inherit
@@ -287,11 +368,17 @@ pub enum End {
     Exited(i32),
     TimedOut,
     Stopped,
-    /// There is no such directory to run in.
+    /// There is no such directory to run in, or none for the output.
     NoDirectory,
 }
 
 impl End {
+    /// Has the program itself ended with this? Not if it was cut off, could not be started, or was ended by a
+    /// signal. A shell in between reports the last two with 126, 127, and 128 and the number of the signal.
+    pub fn is_answer(self) -> bool {
+        matches!(self, End::Exited(code) if !(126..=192).contains(&code))
+    }
+
     pub fn code(self) -> i32 {
         match self {
             End::Exited(code) => code,
@@ -314,6 +401,8 @@ impl<'a> Run<'a> {
             limit: Duration::ZERO,
             grace: Duration::from_secs(5),
             keep_children: false,
+            input: None,
+            apart: false,
             stop: None,
             pass: None,
             started: None,
@@ -328,7 +417,7 @@ impl<'a> Run<'a> {
         let Ok((out, mut err)) = self.files() else {
             return End::Exited(1);
         };
-        let child = match self.spawn(&out, &err) {
+        let mut child = match self.spawn(&out, &err) {
             Ok(child) => child,
             Err(error) => {
                 let _ = writeln!(err, "{}", self.program.cannot_run(&error));
@@ -336,6 +425,7 @@ impl<'a> Run<'a> {
                 return End::Exited(if missing { 127 } else { 126 });
             }
         };
+        let written = self.input.and_then(|input| write(&mut child, input));
         let mut group = Group {
             leader: child,
             reaped: false,
@@ -353,6 +443,7 @@ impl<'a> Run<'a> {
         }
         match stopped_by.map_or_else(|| code_of(status), |signal| 128 + signal) {
             124 => End::Exited(1),
+            0 if written.is_some_and(|done| !has_written(&done)) => End::Exited(1),
             code => End::Exited(code),
         }
     }
@@ -373,19 +464,27 @@ impl<'a> Run<'a> {
             if let Some(dir) = self.dir {
                 command.current_dir(dir);
             }
-            if let Some(file) = self.pass {
+            if self.pass.is_some() || self.apart {
                 let path = Path::new(command.get_program());
                 // Without a slash it is a name to look up in PATH, such as `bash`.
                 if path.components().count() > 1 && lacks_interpreter(path) {
                     return Err(io::Error::from_raw_os_error(libc::ENOEXEC));
                 }
+            }
+            if let Some(file) = self.pass {
                 pass_on(&mut command, file);
             }
-            command
-                .stdout(out.try_clone()?)
-                .stderr(err.try_clone()?)
-                .process_group(0)
-                .spawn()
+            if self.input.is_some() {
+                command.stdin(Stdio::piped());
+            }
+            // Either way the program leads a group of its own.
+            match self.apart {
+                true => apart(&mut command),
+                false => command.process_group(0),
+            }
+            .stdout(out.try_clone()?)
+            .stderr(err.try_clone()?)
+            .spawn()
         })
     }
 
@@ -427,6 +526,20 @@ impl<'a> Run<'a> {
             pause = (pause * 2).min(Duration::from_millis(50));
         }
     }
+}
+
+/// Write a text to the standard input of a program in the background, because one that hangs does not read it. The
+/// answer comes when all of it is written.
+fn write(child: &mut Child, input: &str) -> Option<Receiver<bool>> {
+    let (mut stdin, input) = (child.stdin.take()?, input.to_string());
+    let (tell, done) = mpsc::channel();
+    thread::spawn(move || tell.send(stdin.write_all(input.as_bytes()).is_ok()));
+    Some(done)
+}
+
+/// Ask after the program has ended. Then nothing holds up the writing, unless a child of it keeps the pipe open.
+fn has_written(done: &Receiver<bool>) -> bool {
+    done.recv_timeout(Duration::from_secs(1)) == Ok(true)
 }
 
 fn code_of(status: io::Result<ExitStatus>) -> i32 {

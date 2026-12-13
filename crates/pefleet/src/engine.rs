@@ -132,7 +132,8 @@ impl Engine {
         let own = self.settings.notifier();
         let own = own.filter(|own| trusted || !self.is_in_home(own.path.as_ref()));
         if let Some(terminal) = self.settings.terminal(&self.settings.backend) {
-            drivers::notify(own.as_ref(), &*terminal, title, body);
+            let limits = self.settings.limits();
+            drivers::notify(own.as_ref(), &*terminal, &limits, title, body);
         }
     }
 }

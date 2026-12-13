@@ -16,13 +16,19 @@ use super::processes::Processes;
 use super::program::{End, Program, text};
 use super::reports::{self, Launch, Listed, Reports};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
-    Terminal, Worker, beginning, desktop, last_lines, last_words, not_found,
+    AT_A_DIALOG, LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer,
+    StartError, Status, Terminal, Worker, beginning, desktop, last_lines, last_words, not_found,
+    too_late, too_late_to_tell,
 };
 
 /// The first version that takes `*` in `update-environment`. An older one would not say so, and the worker would
 /// get the environment of the server.
 const OLDEST: [u32; 2] = [3, 2];
+
+const SILENT: &str = "tmux does not answer";
+/// What it says if there is no server: the first with a socket that an old server has left, the second without one.
+/// Every other error leaves open whether there is a worker.
+const NO_SERVER: [&str; 2] = ["no server running", "(No such file or directory)"];
 
 pub struct Tmux {
     pub program: Program,
@@ -32,6 +38,7 @@ pub struct Tmux {
     pub conf: PathBuf,
     pub reports: Reports,
     pub ps: Program,
+    pub limits: Limits,
     pub read_lines: usize,
     /// How many rounds to wait for a started agent to accept input
     pub ready_secs: u32,
@@ -147,21 +154,35 @@ impl Tmux {
         all
     }
 
-    fn succeeds(&self, server: &str, args: &[&str]) -> bool {
-        self.program.succeeds(&self.args(server, args))
+    /// Change something. Tells how that ended.
+    fn change(&self, server: &str, args: &[&str]) -> End {
+        let args = self.args(server, args);
+        self.program.finish(&args, &self.limits.change())
+    }
+
+    /// Clear something away that nobody needs any more.
+    fn clear(&self, server: &str, args: &[&str]) {
+        let args = self.args(server, args);
+        self.program.finish(&args, &self.limits.question());
     }
 
     /// The pane with the mark of a launch. The directory may have another beginning than now, if `PEFLEET_HOME` was
     /// moved.
-    fn find(&self, address: &Address, goal: Option<&str>) -> Option<Pane> {
+    fn find(&self, address: &Address, goal: Option<&str>) -> Result<Option<Pane>, NoAnswer> {
         let format = "#{pane_id}|#{pane_pid}|#{pane_dead}|#{@pefleet}";
         let args = self.args(address.server, &["list-panes", "-a", "-F", format]);
         let wanted = match goal {
             Some(goal) => Path::new("workers").join(goal).join(address.launch),
             None => address.launch.into(),
         };
-        let panes = self.program.stdout(&args);
-        panes.lines().find_map(|line| {
+        let said = self.program.outputs(&args, &self.limits.question());
+        if said.end != End::Exited(0) {
+            let why = text(&said.err);
+            let none = NO_SERVER.iter().any(|known| why.contains(known));
+            return if none { Ok(None) } else { Err(NoAnswer) };
+        }
+        let panes = text(&said.out);
+        Ok(panes.lines().find_map(|line| {
             let mut fields = line.splitn(4, '|').map(String::from);
             let pane = Pane {
                 id: fields.next()?,
@@ -172,29 +193,33 @@ impl Tmux {
                 },
             };
             pane.launch.dir.ends_with(&wanted).then_some(pane)
-        })
+        }))
     }
 
     /// The pane of a worker that is alive
-    fn alive(&self, worker: &Worker) -> Option<Pane> {
-        let pane = self.find(&Address::of(worker.place)?, Some(goal(worker)))?;
-        (!pane.dead).then_some(pane)
+    fn alive(&self, worker: &Worker) -> Result<Option<Pane>, NoAnswer> {
+        let Some(address) = Address::of(worker.place) else {
+            return Ok(None);
+        };
+        let pane = self.find(&address, Some(goal(worker)))?;
+        Ok(pane.filter(|pane| !pane.dead))
     }
 
     /// The pane of a worker that is alive, and what the agent in it does. If that is unclear, look again a little
     /// later: one call that failed must not park a goal.
-    fn look_at(&self, worker: &Worker) -> Option<(Pane, reports::Look)> {
-        for _ in 0..2 {
-            let pane = self.alive(worker)?;
+    fn look_at(&self, worker: &Worker) -> Result<Option<(Pane, reports::Look)>, NoAnswer> {
+        let mut attempt = 1;
+        loop {
+            let Some(pane) = self.alive(worker)? else {
+                return Ok(None);
+            };
             let look = self.reports.look(&pane.launch, &pane.pid);
-            if look.is_clear() {
-                return Some((pane, look));
+            if look.is_clear() || attempt == 3 {
+                return Ok(Some((pane, look)));
             }
+            attempt += 1;
             sleep(self.reports.pause);
         }
-        let pane = self.alive(worker)?;
-        let look = self.reports.look(&pane.launch, &pane.pid);
-        Some((pane, look))
     }
 
     /// `answer` is what `-V` says.
@@ -213,14 +238,14 @@ impl Tmux {
         }
     }
 
-    /// One attempt to open a session with this name.
+    /// One attempt to open a session with this name. A failure comes with what tmux said.
     fn open_session(
         &self,
         session: &str,
         dir: &Path,
         command: &[String],
         launch: &Launch,
-    ) -> Result<String, String> {
+    ) -> Result<String, (End, String)> {
         // tmux expands formats in the directory.
         let dir = argument(&dir.to_string_lossy().replace('#', "##"));
         let target = format!("={session}:");
@@ -241,19 +266,20 @@ impl Tmux {
         // So that a person who watches in a small window does not shrink the worker
         args.extend([";", "set-option", "-w", "-t", &target]);
         args.extend(["window-size", "manual"]);
-        let (opened, out) = self.program.merged(&self.args(&self.server, &args));
+        let args = self.args(&self.server, &args);
+        let (end, out) = self.program.limited(&args, &self.limits.change());
         // A configuration file may have something to say first.
         let pane = out.lines().find(|line| {
             line.strip_prefix('%')
                 .is_some_and(|number| number.parse::<u32>().is_ok())
         });
         match pane {
-            Some(pane) if opened => Ok(pane.into()),
+            Some(pane) if end == End::Exited(0) => Ok(pane.into()),
             _ => {
                 if let Some(pane) = pane {
-                    self.succeeds(&self.server, &["kill-pane", "-t", pane]);
+                    self.clear(&self.server, &["kill-pane", "-t", pane]);
                 }
-                Err(out)
+                Err((end, out))
             }
         }
     }
@@ -318,18 +344,26 @@ impl Terminal for Tmux {
         if let Some(why) = self.refuses(opening.launch) {
             return Err(why);
         }
-        Tmux::check_version(&self.program.stdout(&["-V"]))?;
+        let (end, version) = self.program.limited(&["-V"], &self.limits.question());
+        if end == End::TimedOut {
+            return Err(too_late("tmux", self.limits.question));
+        }
+        Tmux::check_version(&version)?;
+        // The session of an agent that has ended is kept for its last words. Nobody needs it once a new one starts.
+        let old = match Address::of(opening.old.place) {
+            Some(address) => {
+                let pane = self.find(&address, Some(goal(&opening.old)));
+                let pane = pane.map_err(|NoAnswer| SILENT)?;
+                pane.filter(|pane| pane.dead).map(|pane| (address, pane))
+            }
+            None => None,
+        };
         let name = opening.old.name;
         let (agent, launch) = self
             .reports
             .prepare(goal(&opening.old), &opening.launch.kind)?;
-        // The session of an agent that has ended is kept for its last words. Nobody needs it once a new one starts.
-        if let Some(old) = Address::of(opening.old.place)
-            && let Some(pane) = self
-                .find(&old, Some(goal(&opening.old)))
-                .filter(|pane| pane.dead)
-        {
-            self.succeeds(old.server, &["kill-pane", "-t", &pane.id]);
+        if let Some((address, pane)) = old {
+            self.clear(address.server, &["kill-pane", "-t", &pane.id]);
             pane.launch.remove();
         }
         let mut command = vec![
@@ -354,8 +388,13 @@ impl Terminal for Tmux {
                         workspace: Some(format!("{}:{session}:{}", self.server, launch.name())),
                     });
                 }
-                Err(why) if why.contains("duplicate session") && attempt < 9 => attempt += 1,
-                Err(why) => {
+                // Its reports stay, because the agent may be there.
+                Err((End::TimedOut, _)) => {
+                    let why = too_late_to_tell("tmux", self.limits.change);
+                    return Err(format!("cannot create a tmux session: {why}"));
+                }
+                Err((_, why)) if why.contains("duplicate session") && attempt < 9 => attempt += 1,
+                Err((_, why)) => {
                     launch.remove();
                     return Err(format!("cannot create a tmux session: {}", beginning(&why)));
                 }
@@ -367,8 +406,11 @@ impl Terminal for Tmux {
     fn start(&self, worker: &Worker, _launch: &LaunchSpec) -> Result<(), StartError> {
         let mut trouble = "nobody has looked".to_string();
         for _ in 0..self.ready_secs {
-            let Some(pane) = self.alive(worker) else {
-                let words = last_lines(&self.read(worker));
+            let pane = self.alive(worker).map_err(|NoAnswer| {
+                StartError::Final(format!("cannot start the agent: {SILENT}"))
+            })?;
+            let Some(pane) = pane else {
+                let words = last_lines(&self.read(worker).unwrap_or_default());
                 return Err(StartError::Final(format!(
                     "cannot start the agent: {words}"
                 )));
@@ -392,8 +434,9 @@ impl Terminal for Tmux {
     /// The number of events serves as the marker.
     fn state(&self, worker: &Worker) -> Presence {
         match self.look_at(worker) {
-            None => Presence::Gone,
-            Some((_, look)) => Presence::Alive {
+            Err(NoAnswer) => Presence::NoAnswer,
+            Ok(None) => Presence::Gone,
+            Ok(Some((_, look))) => Presence::Alive {
                 status: look.status(),
                 marker: look.events.len().to_string(),
             },
@@ -404,9 +447,13 @@ impl Terminal for Tmux {
         // tmux passes escape sequences on. One that ends the paste would turn the rest into key presses.
         let plain = |c: &char| !c.is_control() || *c == '\n' || *c == '\t';
         let text: String = text.chars().filter(plain).collect();
-        let (Some(address), Some((pane, look))) = (Address::of(worker.place), self.look_at(worker))
-        else {
+        let Some(address) = Address::of(worker.place) else {
             return SendAnswer::CannotType;
+        };
+        let (pane, look) = match self.look_at(worker) {
+            Ok(Some(found)) => found,
+            Ok(None) => return SendAnswer::CannotType,
+            Err(NoAnswer) => return SendAnswer::NotTyped,
         };
         if look.status() == Status::Blocked {
             return SendAnswer::AtDialog;
@@ -420,14 +467,25 @@ impl Terminal for Tmux {
         let paste = ["paste-buffer", "-p", "-d", "-b", &buffer, "-t", &pane.id];
         let paste = [&leave[..], &paste].concat();
         let enter = [&leave[..], &["send-keys", "-t", &pane.id, "Enter"]].concat();
-        if !self.program.feed(&load, &text) || !self.succeeds(address.server, &paste) {
-            self.succeeds(address.server, &["delete-buffer", "-b", &buffer]);
-            return SendAnswer::CannotType;
+        let mut done = self.program.feed(&load, &text, &self.limits.change());
+        let loaded = done == End::Exited(0);
+        if loaded {
+            done = self.change(address.server, &paste);
+        }
+        if done != End::Exited(0) {
+            self.clear(address.server, &["delete-buffer", "-b", &buffer]);
+            return match loaded && done == End::TimedOut {
+                true => SendAnswer::NoSign,
+                false => SendAnswer::CannotType,
+            };
         }
         sleep(self.enter_delay);
         // A dialog may have opened meanwhile, and an Enter would answer it.
-        let now = self.look_at(worker).map(|(_, look)| look.status());
-        if matches!(now, None | Some(Status::Blocked)) || !self.succeeds(address.server, &enter) {
+        let Ok(Some((_, now))) = self.look_at(worker) else {
+            return SendAnswer::NoSign;
+        };
+        if now.status() == Status::Blocked || self.change(address.server, &enter) != End::Exited(0)
+        {
             return SendAnswer::NoSign;
         }
         self.wait_for(&pane.launch, look.events.len(), &text)
@@ -435,26 +493,30 @@ impl Terminal for Tmux {
 
     /// The screen, and then what the agent got and said last in each turn. The screen alone can break a long line,
     /// or lose one in a long answer. But it is all there is of what came before a tool call.
-    fn read(&self, worker: &Worker) -> String {
-        let pane = Address::of(worker.place)
-            .and_then(|address| Some((self.find(&address, Some(goal(worker)))?, address)));
-        let Some((pane, address)) = pane else {
-            return String::new();
+    fn read(&self, worker: &Worker) -> Option<String> {
+        let Some(address) = Address::of(worker.place) else {
+            return Some(String::new());
+        };
+        let Some(pane) = self.find(&address, Some(goal(worker))).ok()? else {
+            return Some(String::new());
         };
         let start = format!("-{}", self.read_lines);
         let capture = ["capture-pane", "-p", "-J", "-S", &start, "-t", &pane.id];
-        let (_, screen) = self.program.bytes(&self.args(address.server, &capture));
+        let capture = self.args(address.server, &capture);
+        let said = self.program.outputs(&capture, &self.limits.question());
+        if !said.end.is_answer() {
+            return None;
+        }
         let events = pane.launch.events().into_iter();
-        let said = events.filter_map(|event| event.prompt.or(event.message));
-        std::iter::once(text(&screen))
-            .chain(said)
-            .collect::<Vec<_>>()
-            .join("\n")
+        let said_before = events.filter_map(|event| event.prompt.or(event.message));
+        let screen = text(&said.out);
+        let all: Vec<String> = std::iter::once(screen).chain(said_before).collect();
+        Some(all.join("\n"))
     }
 
     /// The agent is the command of the pane, so it leads the group in the foreground.
     fn process_group(&self, worker: &Worker) -> Option<u32> {
-        let pid = self.alive(worker)?.pid.parse().ok()?;
+        let pid = self.alive(worker).ok()??.pid.parse().ok()?;
         Processes::list(&self.ps)?.group_of(pid)
     }
 
@@ -462,12 +524,13 @@ impl Terminal for Tmux {
         let Some(address) = Address::parse(workspace) else {
             return false;
         };
-        let Some(pane) = self.find(&address, None) else {
+        let Ok(Some(pane)) = self.find(&address, None) else {
             return false;
         };
         // Not the session: a person may have put the pane next to another worker, or opened a shell beside it. The
         // session ends with its last pane.
-        let closed = self.succeeds(address.server, &["kill-pane", "-t", &pane.id]);
+        let kill = ["kill-pane", "-t", &pane.id];
+        let closed = self.change(address.server, &kill) == End::Exited(0);
         if closed {
             pane.launch.remove();
         }
@@ -475,7 +538,8 @@ impl Terminal for Tmux {
     }
 
     fn notify(&self, title: &str, body: &str) {
-        desktop::show(&self.osascript, &self.notify_send, title, body);
+        let probe = &self.limits.question();
+        desktop::show(&self.osascript, &self.notify_send, probe, title, body);
     }
 
     /// With the configuration file, because this command starts the server if there is none. The session is in quotes

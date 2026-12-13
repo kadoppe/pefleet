@@ -33,7 +33,7 @@ pub struct Checkout<'a> {
     pub worktree: &'a Path,
 }
 
-/// Open a place and start the agent in it. Call this only if the worker is gone.
+/// Open a place and start the agent in it. Call this only if the terminal says that the worker is gone.
 pub fn launch(
     terminal: &dyn Terminal,
     opening: &Opening,
@@ -157,7 +157,8 @@ enum Sent {
 /// Send a prompt and confirm from a change of the status that it arrived, unless the terminal knows better.
 fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) -> Sent {
     let before = match terminal.state(worker) {
-        Presence::Gone => return Sent::NoSign { again: true },
+        // Nothing is typed, so another attempt is safe.
+        Presence::Gone | Presence::NoAnswer => return Sent::NoSign { again: true },
         Presence::Alive {
             status: Status::Blocked,
             ..
@@ -174,11 +175,16 @@ fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) 
         SendAnswer::CannotType => return Sent::Impossible,
     };
     for _ in 0..pace.verify_secs {
-        if let Presence::Alive { status, marker } = terminal.state(worker) {
+        match terminal.state(worker) {
             // A short turn can finish before we see "working". A new marker means the prompt arrived.
-            if matches!(status, Status::Working | Status::Blocked) || marker != before {
+            Presence::Alive { status, marker }
+                if matches!(status, Status::Working | Status::Blocked) || marker != before =>
+            {
                 return Sent::Arrived { alone: true };
             }
+            Presence::Alive { .. } | Presence::Gone => {}
+            // Each look could take as long as this one. What became of the text stays unknown.
+            Presence::NoAnswer => return Sent::NoSign { again: false },
         }
         sleep(pace.second);
     }

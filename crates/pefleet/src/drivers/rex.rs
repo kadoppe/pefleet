@@ -12,13 +12,15 @@ use super::desktop;
 use super::processes::Processes;
 use super::program::{End, Program, text};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
-    Terminal, Worker, beginning, found, json, last_lines, last_words, not_found, raw, with_version,
+    AT_A_DIALOG, LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer,
+    StartError, Status, Terminal, Worker, beginning, found, json, last_lines, last_words,
+    not_found, raw, too_late, too_late_to_tell, with_version,
 };
 
 pub struct Rex {
     pub program: Program,
     pub ps: Program,
+    pub limits: Limits,
     /// How many lines of output to read.
     pub read_lines: usize,
     /// How many rounds to wait for a started agent to accept input.
@@ -34,18 +36,29 @@ pub struct Rex {
 }
 
 impl Rex {
-    fn call(&self, worker: &Worker, method: &str) -> Option<Value> {
-        let block = worker.place.pane()?;
+    /// What the block of the worker says. `Null` if there is no such block.
+    fn call(&self, worker: &Worker, method: &str) -> Result<Value, NoAnswer> {
+        let Some(block) = worker.place.pane() else {
+            return Ok(Value::Null);
+        };
         let args = ["block", "call", "-s", block, "-b", block, method];
-        Some(json(&self.program.stdout(&args), ""))
+        let said = self.program.outputs(&args, &self.limits.question());
+        if !said.end.is_answer() || said.end == NO_SERVER {
+            return Err(NoAnswer);
+        }
+        Ok(json(&text(&said.out), ""))
     }
 
-    fn alive(&self, worker: &Worker) -> bool {
+    fn alive(&self, worker: &Worker) -> Result<bool, NoAnswer> {
         let null = |answer: &Value, field| answer.get(field).is_none_or(Value::is_null);
-        self.call(worker, "process")
-            .is_some_and(|answer| !null(&answer, "child") && null(&answer, "last_exit"))
+        let answer = self.call(worker, "process")?;
+        Ok(!null(&answer, "child") && null(&answer, "last_exit"))
     }
 }
+
+/// The server could not be reached. That says nothing about a worker.
+const NO_SERVER: End = End::Exited(4);
+const SILENT: &str = "Rex does not answer";
 
 /// Every command of Rex starts a missing server, unless it is told not to.
 const START_NOTHING: &str = "--autostart=false";
@@ -61,8 +74,7 @@ impl Terminal for Rex {
         let repair = "see whether `rex ls` works in this terminal";
         match self.program.limited(&[START_NOTHING, "ls", "--json"], probe) {
             (End::Exited(0), _) => Look::Fine(rex()),
-            // The server could not be reached.
-            (End::Exited(4), _) => Look::Fine(format!(
+            (NO_SERVER, _) => Look::Fine(format!(
                 "{} (no server is running; Rex starts one with the first goal, unless its autostart is switched off)",
                 rex()
             )),
@@ -81,19 +93,23 @@ impl Terminal for Rex {
         // starts.
         if let Some(old) = &opening.old.place.workspace
             && old.starts_with("session:")
-            && !self.alive(&opening.old)
+            && !self.alive(&opening.old).map_err(|NoAnswer| SILENT)?
         {
-            self.program.succeeds(&["kill", old]);
+            self.program.finish(&["kill", old], &self.limits.question());
         }
         let dir = opening.dir.to_string_lossy();
         let mut args = vec!["new", opening.label, "--cwd", &dir, "--keep-open", "--json"];
         args.extend(["--", &opening.launch.kind]);
         args.extend(opening.launch.args.iter().map(String::as_str));
-        let (_, out) = self.program.merged(&args);
+        let (end, out) = self.program.limited(&args, &self.limits.change());
         let answer = json(&out, "/initial_windows/0/block_ids/0");
         let pane =
             found(&answer, "/initial_windows/0/block_ids/0").filter(|block| !block.is_empty());
         if pane.is_none() {
+            if end == End::TimedOut {
+                let why = too_late_to_tell("Rex", self.limits.change);
+                return Err(format!("cannot create a Rex session: {why}"));
+            }
             return Err(format!("cannot create a Rex session: {}", beginning(&out)));
         }
         Ok(Place {
@@ -104,15 +120,16 @@ impl Terminal for Rex {
 
     /// The agent is already running. Wait until it reports that it accepts input.
     fn start(&self, worker: &Worker, _launch: &LaunchSpec) -> Result<(), StartError> {
+        let silent = |NoAnswer| StartError::Final(format!("cannot start the agent: {SILENT}"));
         for round in 0..self.ready_secs {
-            let answer = self.call(worker, "program_status").unwrap_or_default();
+            let answer = self.call(worker, "program_status").map_err(silent)?;
             match found(&answer, "/records/0/state").as_deref() {
                 Some("idle" | "done") => return Ok(()),
                 Some("blocked") => return Err(StartError::Final(AT_A_DIALOG.into())),
                 _ => {}
             }
-            if round > 0 && !self.alive(worker) {
-                let words = last_lines(&self.read(worker));
+            if round > 0 && !self.alive(worker).map_err(silent)? {
+                let words = last_lines(&self.read(worker).unwrap_or_default());
                 return Err(StartError::Final(format!(
                     "cannot start the agent: {words}"
                 )));
@@ -129,7 +146,9 @@ impl Terminal for Rex {
     /// showing something Rex does not recognize, so it counts as blocked: a person looks, and nothing
     /// is typed.
     fn state(&self, worker: &Worker) -> Presence {
-        let answer = self.call(worker, "program_status").unwrap_or_default();
+        let Ok(answer) = self.call(worker, "program_status") else {
+            return Presence::NoAnswer;
+        };
         let record = answer
             .pointer("/records/0")
             .filter(|record| record.is_object());
@@ -139,12 +158,13 @@ impl Terminal for Rex {
                 marker: raw(&record["updated_at"]),
             };
         }
-        if !self.alive(worker) {
-            return Presence::Gone;
-        }
-        Presence::Alive {
-            status: Status::Blocked,
-            marker: "0".into(),
+        match self.alive(worker) {
+            Err(NoAnswer) => Presence::NoAnswer,
+            Ok(false) => Presence::Gone,
+            Ok(true) => Presence::Alive {
+                status: Status::Blocked,
+                marker: "0".into(),
+            },
         }
     }
 
@@ -154,34 +174,43 @@ impl Terminal for Rex {
         let Some(block) = worker.place.pane() else {
             return SendAnswer::NotTyped;
         };
-        if !self.program.feed(&["send", "-s", block, "-b", block], text) {
-            return SendAnswer::NotTyped;
+        let write = ["send", "-s", block, "-b", block];
+        let written = self.program.feed(&write, text, &self.limits.change());
+        if written != End::Exited(0) {
+            return SendAnswer::from_end(written);
         }
         sleep(self.enter_delay);
         // Without the Enter the text stays in the input, and yet this counts as "not typed", so it is sent again.
         let enter = ["send-key", "-s", block, "-b", block, "enter"];
-        SendAnswer::from_success(self.program.succeeds(&enter))
+        SendAnswer::from_end(self.program.finish(&enter, &self.limits.change()))
     }
 
-    fn read(&self, worker: &Worker) -> String {
+    fn read(&self, worker: &Worker) -> Option<String> {
         let Some(block) = worker.place.pane() else {
-            return String::new();
+            return Some(String::new());
         };
         let args = ["capture", "-s", block, "-b", block, "--trim", "--unwrap"];
         // Empty lines at the end count, as they do for the tail command.
-        let (_, out) = self.program.bytes(&args);
-        let lines: Vec<&[u8]> = out.split_inclusive(|byte| *byte == b'\n').collect();
-        text(&lines[lines.len().saturating_sub(self.read_lines)..].concat())
+        let said = self.program.outputs(&args, &self.limits.question());
+        if !said.end.is_answer() || said.end == NO_SERVER {
+            return None;
+        }
+        let lines = said.out.split_inclusive(|byte| *byte == b'\n');
+        let lines: Vec<&[u8]> = lines.collect();
+        Some(text(
+            &lines[lines.len().saturating_sub(self.read_lines)..].concat(),
+        ))
     }
 
     fn process_group(&self, worker: &Worker) -> Option<u32> {
-        let answer = self.call(worker, "process")?;
+        let answer = self.call(worker, "process").ok()?;
         let pid = found(&answer, "/foreground/pid")?.parse().ok()?;
         Processes::list(&self.ps)?.group_of(pid)
     }
 
     fn close(&self, workspace: &str) -> bool {
-        self.program.succeeds(&["kill", workspace])
+        let args = ["kill", workspace];
+        self.program.finish(&args, &self.limits.change()) == End::Exited(0)
     }
 
     /// A tab is a window here. Rex takes the one that contains the block of this variable. Without it, it would
@@ -194,15 +223,16 @@ impl Terminal for Rex {
         let block = variable("REX_BLOCK").filter(|block| !block.is_empty())?;
         let mut program = self.program.clone();
         program.env.push(("REX_BLOCK".into(), Some(block.into())));
-        let (renamed, out) = program.merged(&["window", "rename", name]);
-        Some(if renamed {
-            Ok(())
-        } else {
-            Err(beginning(&out))
+        let args = ["window", "rename", name];
+        Some(match program.limited(&args, &self.limits.question()) {
+            (End::Exited(0), _) => Ok(()),
+            (End::TimedOut, _) => Err(too_late("Rex", self.limits.question)),
+            (_, out) => Err(beginning(&out)),
         })
     }
 
     fn notify(&self, title: &str, body: &str) {
-        desktop::show(&self.osascript, &self.notify_send, title, body);
+        let probe = &self.limits.question();
+        desktop::show(&self.osascript, &self.notify_send, probe, title, body);
     }
 }

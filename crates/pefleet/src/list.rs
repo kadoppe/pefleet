@@ -4,6 +4,7 @@ use pefleet_kernel::json::{get, text, truthy};
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::{Goal, Queue, Status, Time};
 
+use crate::drivers::Presence;
 use crate::facts;
 use crate::settings::Settings;
 
@@ -178,8 +179,14 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
     }
     let watching = goal.get("watching").as_object().into_iter().flatten();
     notes.extend(watching.map(|(name, about)| format!("{name}: {}", text(get(about, "note")))));
-    if !goal.has_errand() && !facts::is_there(settings, goal) {
-        notes.push("not watched, because its worker is gone".into());
+    if !goal.has_errand() {
+        match facts::presence(settings, goal) {
+            Presence::Alive { .. } => {}
+            Presence::Gone => notes.push("not watched, because its worker is gone".into()),
+            Presence::NoAnswer => {
+                notes.push("not watched, because its terminal does not answer".into());
+            }
+        }
     }
     notes
 }

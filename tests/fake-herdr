@@ -13,6 +13,7 @@
 #   after-rename     the same, but it runs after the rename. If it fails, the answer is an error although the agent has the name
 #   down             if this file exists, agent get and workspace list fail
 #   hang             if this file exists, workspace list never answers
+#   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
 #   no-tab-rename    if this file exists, tab rename fails
 # It finds the token of a request by the words "`<id>` and `<token>`", with a token of hexadecimal digits.
 # An agent without a name is stored under its pane ID.
@@ -55,6 +56,9 @@ resolve() { # resolve <name or pane>: print what the agent is stored under
   return 1
 }
 
+case "${1:-} ${2:-}" in
+  "agent get"|"agent read") if first_line "$STUB/silent/$3" && [ "$LINE" = "$2" ]; then exec sleep 60; fi ;;
+esac
 case "${1:-} ${2:-}" in
   "--version ") echo "herdr 0.9.5" ;;
   "workspace list")

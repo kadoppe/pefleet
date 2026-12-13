@@ -2000,6 +2000,49 @@
     "do": []
   },
   {
+    "name": "also if the terminal does not answer",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "later",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "queued",
+            "index": 1,
+            "name": "c/b",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1"
+          }
+        }
+      }
+    },
+    "do": []
+  },
+  {
     "name": "while a check runs, a worker that is gone, a dialog and the time limit do not matter",
     "now": 10000,
     "queue": {

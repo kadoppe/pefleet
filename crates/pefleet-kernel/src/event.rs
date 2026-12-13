@@ -303,7 +303,10 @@ pub struct Facts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Worker {
+    /// There is none, and the terminal says so.
     Gone,
+    /// The terminal did not say whether there is one. Nothing follows from that.
+    NoAnswer,
     Idle,
     Done,
     Working,

@@ -26,7 +26,7 @@ use crate::drivers::reports::Reports;
 use crate::drivers::rex::Rex;
 use crate::drivers::tmux::{self, Tmux};
 use crate::drivers::worktree::{PlainDirectory, Worktrees};
-use crate::drivers::{Terminal, Tool, Workspace};
+use crate::drivers::{Limits, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 
@@ -606,7 +606,7 @@ impl Settings {
             "herdr" => Some(Box::new(Herdr {
                 program: self.program("PEFLEET_HERDR"),
                 read_lines: self.read_lines,
-                scratch: self.home.clone(),
+                limits: self.limits(),
                 handover_limit: Duration::from_secs(10),
                 stop: self.stop,
                 inside: self.inside_herdr,
@@ -614,6 +614,7 @@ impl Settings {
             "rex" => Some(Box::new(Rex {
                 program: self.program("PEFLEET_REX"),
                 ps: self.ps(),
+                limits: self.limits(),
                 read_lines: self.read_lines as usize,
                 ready_secs: self.rex_ready_secs,
                 enter_delay: self.rex_enter_delay,
@@ -650,6 +651,7 @@ impl Settings {
                 pause: Duration::from_millis(500),
             },
             ps: self.ps(),
+            limits: self.limits(),
             read_lines: self.read_lines as usize,
             ready_secs: self.tmux_ready_secs,
             enter_delay: self.tmux_enter_delay,
@@ -659,6 +661,11 @@ impl Settings {
             osascript: Program::new("osascript"),
             notify_send: Program::new("notify-send"),
         }
+    }
+
+    /// How long a terminal may take, and the user's own command for notifications
+    pub fn limits(&self) -> Limits {
+        Limits::new(self.home.clone())
     }
 
     pub fn harness(&self) -> ClaudeCode {

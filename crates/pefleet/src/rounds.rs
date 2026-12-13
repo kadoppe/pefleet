@@ -12,6 +12,7 @@ use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 
 use crate::chain::{Chain, contain};
 use crate::checks::Locks;
+use crate::drivers::Presence;
 use crate::engine::{Engine, Failure, complain, now};
 use crate::{facts, files, store, verdicts};
 
@@ -324,7 +325,10 @@ impl Engine {
     fn watches_done(&self, queue: &Queue) -> bool {
         let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
         let mut watched = queue.goals().iter().filter(done);
-        watched.any(|goal| !goal.watchers().is_empty() && facts::is_there(&self.settings, goal))
+        // Without an answer the worker may be there.
+        watched.any(|goal| {
+            !goal.watchers().is_empty() && facts::presence(&self.settings, goal) != Presence::Gone
+        })
     }
 
     /// Wait for the next round, but not after a signal.
