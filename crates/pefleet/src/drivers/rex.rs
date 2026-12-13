@@ -3,17 +3,17 @@
 //! A block is addressed by its id, because labels need not be unique. A full id also names its
 //! session, so the worker is still found after a person moves it to another session.
 
-use std::io::ErrorKind;
 use std::thread::sleep;
 use std::time::Duration;
 
 use serde_json::Value;
 
+use super::desktop;
 use super::processes::Processes;
 use super::program::{End, Program, text};
 use super::{
     AT_A_DIALOG, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
-    Terminal, Worker, beginning, found, json, last_words, not_found, raw, with_version,
+    Terminal, Worker, beginning, found, json, last_lines, last_words, not_found, raw, with_version,
 };
 
 pub struct Rex {
@@ -44,15 +44,6 @@ impl Rex {
         let null = |answer: &Value, field| answer.get(field).is_none_or(Value::is_null);
         self.call(worker, "process")
             .is_some_and(|answer| !null(&answer, "child") && null(&answer, "last_exit"))
-    }
-
-    /// The last lines of a worker that has ended, for a message.
-    fn last_words(&self, worker: &Worker) -> String {
-        let out = self.read(worker);
-        let lines: Vec<&str> = out.lines().filter(|line| !line.trim().is_empty()).collect();
-        let last = &lines[lines.len().saturating_sub(3)..];
-        let text: String = last.iter().map(|line| format!("{line} ")).collect();
-        text.chars().take(200).collect()
     }
 }
 
@@ -121,7 +112,7 @@ impl Terminal for Rex {
                 _ => {}
             }
             if round > 0 && !self.alive(worker) {
-                let words = self.last_words(worker);
+                let words = last_lines(&self.read(worker));
                 return Err(StartError::Final(format!(
                     "cannot start the agent: {words}"
                 )));
@@ -212,19 +203,6 @@ impl Terminal for Rex {
     }
 
     fn notify(&self, title: &str, body: &str) {
-        let script = [
-            "-e",
-            "on run a",
-            "-e",
-            "display notification (item 2 of a) with title (item 1 of a)",
-            "-e",
-            "end run",
-            title,
-            body,
-        ];
-        let shown = self.osascript.status(&script);
-        if shown.is_err_and(|error| error.kind() == ErrorKind::NotFound) {
-            self.notify_send.succeeds(&[title, body]);
-        }
+        desktop::show(&self.osascript, &self.notify_send, title, body);
     }
 }

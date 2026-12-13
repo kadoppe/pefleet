@@ -458,7 +458,8 @@ fn nothing_of_pefleet_changes() {
     }
     assert_eq!(left(&stage), 1, "only the one that was named");
     // Nobody was told, and no terminal was asked.
-    let used = content(&stage.stub);
+    let mut used = content(&stage.stub);
+    used.retain(|path, _| !path.starts_with(stage.stub.join("bin")));
     assert!(used.is_empty(), "{used:?}");
 }
 

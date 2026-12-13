@@ -21,14 +21,16 @@ commands  ──▶  orchestrator  ──▶  kernel
 | Kernel | `crates/pefleet-kernel` | The rules: what an event does to the queue, and what has to be done then | Files, clocks, processes, the environment, any tool |
 | Orchestrator | `crates/pefleet/src`, see below | How to carry out a decision of the kernel and come back with the answer | Which terminal or agent it deals with. The rules belong to the kernel |
 | Drivers | `crates/pefleet/src/drivers` | One tool each. `mod.rs` has the traits and the types that they share | The queue, what a goal is in the middle of, and environment variables |
-| Commands | `main.rs`, `commands.rs`, `adopt.rs`, `author.rs` (`extension`), `doctor.rs`, `list.rs`, `orchestrate.rs`, `times.rs`, `wait.rs` | What a person types and reads | Nothing is further out, so no module of another layer may use these |
+| Commands | `main.rs`, `commands.rs`, and a module for each larger command | What a person types and reads | Nothing is further out, so no module of another layer may use these |
 
 Two files in `drivers/` are no drivers but helpers that the orchestrator may use as well: `program.rs`
 runs any program, and `delivery.rs` starts a worker and gives it a request through any `Terminal`.
 
 The compiler keeps the kernel apart, because it is a crate of its own that does not depend on
-`crates/pefleet`. The other layers are modules of one crate. There, only a review notices a dependency
-that points outwards.
+`crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that
+points outwards: [`crates/pefleet/tests/layers.rs`](../crates/pefleet/tests/layers.rs). Its table `LAYERS`
+says which module is in which layer, and divides them more finely than this page. A new module has to be
+added there. When the test fails, its message says what to do.
 
 ## The kernel
 
@@ -43,7 +45,7 @@ This is what keeps it free of input and output:
 - **Nothing is done.** An effect such as `Launch` or `Send` only says what to do. If that has a result,
   it comes back as another event.
 - **There are no tools for it.** The only dependencies are `serde` and `serde_json`. The compiler would
-  still accept `std::fs`, so a review has to look for that.
+  still accept `std::fs`, but the test does not. A review has to look for `Path::exists` and the like.
 
 [`spec/`](../spec/README.md) has the rules as data, without any Rust.
 
@@ -53,15 +55,20 @@ This is what keeps it free of input and output:
 |---|---|
 | `engine.rs` | The one place where a decision gets into the queue |
 | `chain.rs` | From one decision to the next: look up facts, write, carry out the effects, come back |
-| `rounds.rs` | A round over all goals, and the daemon |
+| `rounds.rs` | A round over all goals, and what the daemon does |
+| `daemon.rs` | Which process is the daemon: starting, finding and stopping it |
 | `launch.rs`, `setup.rs` | The worker of a goal, and the command that prepares its worktree |
 | `facts.rs` | Looking up what the kernel asks for, without judging it |
+| `own.rs` | Asking again whether the files in the state are the person's own, before they are used |
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
+| `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs |
+| `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, so it has to know the terminals and agents by name |
+| `project.rs` | What a project brings in `.pefleet-project`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid and the files it names exist |
 | `stop.rs` | Being told to end |
 | `scratch.rs` | A directory for short-lived files outside of the state |
@@ -82,7 +89,7 @@ Three things hold for all of them:
 | New | Where |
 |---|---|
 | A rule | The kernel, with a case in `spec/`. If it needs a fact, add a `Need` and look it up in `facts.rs` |
-| A terminal | A file in `drivers/` that implements `Terminal`. `Settings::real_terminal` creates it. It needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/terminals.rs` and `tests/run.sh`. Its name goes into several lists, also in the kernel, the help, the tests and the CI. Search for `rex` in the whole repository to find them |
+| A terminal | A file in `drivers/` that implements `Terminal`. `Settings::real_terminal` creates it. It needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh`. Its name goes into several lists, also in the kernel, the help, the tests and the CI. In `crates/pefleet/tests/layers.rs`, these are `DRIVERS` and `NAMES`. Search for `rex` in the whole repository to find them |
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check or a watcher | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The README says what one gets and answers, for [checks](../README.md#checks) and for [watchers](../README.md#watching-goals-that-wait) |
 | A command | `commands::run`, `usage.txt` and the README. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
@@ -92,7 +99,7 @@ Three things hold for all of them:
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
 
 **Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
-has Herdr and Rex behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
+has Herdr, Rex and tmux behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
 agent are read.
 
 ## What does not follow the rule today

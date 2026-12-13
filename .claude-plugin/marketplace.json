@@ -1,0 +1,12 @@
+{
+  "name": "pefleet",
+  "description": "Skills for agents that work with pefleet",
+  "owner": { "name": "pefleet" },
+  "plugins": [
+    {
+      "name": "pefleet",
+      "source": "./claude-plugin",
+      "description": "Put goals into the queue of pefleet, and look after it"
+    }
+  ]
+}
