@@ -1432,6 +1432,10 @@ tests/fake-notify            stand-in for the notification program
 
 [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test it, and what a change needs. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how the program is layered.
 
+## The name
+
+The name is "pe", the end of the account name of the maintainer on GitHub, plus "fleet". It is also a play on Ifrit, the spirit of fire, because pefleet and Ifrit sound alike in Japanese.
+
 ## License
 
 [MIT License](LICENSE)
