@@ -47,6 +47,29 @@ repository() {
 }
 tip() { git -C "$T/repo" rev-parse "$1"; }
 
+# --- Pull requests ------------------------------------------------------------
+# The segments of a split, as a worker describes them in the state directory S, and what tests/fake-gh knows of GitHub
+segment() { jq -n --arg n "$1" --arg b "$2" --arg base "$3" '{name: $n, branch: $b, base: $base, releasable_why: "w"}'; }
+segments() { printf '%s\n' "$@" | jq -s '{segments: .}' > "$S/segments.json"; }
+# $1 branch, $2 number, $3 state, $4 body
+pull() {
+  [ -e "$STUB/gh.json" ] || echo '[]' > "$STUB/gh.json"
+  jq --arg b "$1" --arg u "https://github.invalid/pull/$2" --arg s "${3:-OPEN}" --arg body "${4:-}" --arg oid "$(git rev-parse "$1")" \
+    '. + [{branch: $b, url: $u, state: $s, isDraft: true, headRefOid: $oid, baseRefName: "main", body: $body}]' "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"
+}
+# Change a pull request. $1: number, $2: jq filter
+change_pull() { jq "map(if (.url | endswith(\"/$1\")) then $2 else . end)" "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"; }
+# The prs.json that github/pr would write for the pull requests as they are now
+write_prs() { jq 'map({branch, url, state, isDraft, headRefOid, baseRefName})' "$STUB/gh.json" > "$S/prs.json"; }
+# A check of a pull request. $1: name, $2: conclusion (empty: still running), $3: start, $4: event
+check_run() {
+  jq -cn --arg n "$1" --arg c "$2" --arg s "${3:-2026-01-01T00:00:00Z}" --arg e "${4:-pull_request}" \
+    '{__typename: "CheckRun", name: $n, status: (if $c == "" then "IN_PROGRESS" else "COMPLETED" end), conclusion: (if $c == "" then null else $c end),
+      startedAt: $s, detailsUrl: "https://ci.invalid/\($n)", checkSuite: {workflowRun: {event: $e, workflow: {name: "w"}}}}'
+}
+# Give a pull request checks. $1: number, $2...: checks
+set_checks() { local n="$1"; shift; change_pull "$n" ".checks = [$(IFS=,; echo "$*")]"; }
+
 # --- Running the tests --------------------------------------------------------
 # Each test runs in a process of its own, so that several can run at the same time. $1: the test, $2: its title
 one_test() {
