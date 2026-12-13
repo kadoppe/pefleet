@@ -433,7 +433,15 @@ pub trait Terminal: Send + Sync {
     /// Close a place by its workspace.
     fn close(&self, workspace: &str) -> bool;
 
-    fn notify(&self, title: &str, body: &str);
+    /// Show a notification. An error says in a few words why it may not have been seen. The same trouble has to give
+    /// the same words each time.
+    fn notify(&self, title: &str, body: &str) -> Result<(), String>;
+
+    /// What keeps it from showing notifications, if that is known without trying. Trouble with the terminal itself is
+    /// for [`Terminal::look`].
+    fn cannot_notify(&self) -> Option<Obstacle> {
+        None
+    }
 
     /// The command with which a person gets to see a worker, if the terminal does not show it by itself.
     fn how_to_look(&self, _place: &Place) -> Option<String> {
@@ -478,20 +486,35 @@ pub struct FoundAgent {
 }
 
 /// Show a notification with the user's own command, or else with the terminal of the setting, which
-/// need not be the one a goal runs in. Nobody learns whether it worked. The command may take as long as a question
-/// to a terminal.
+/// need not be the one a goal runs in. The command may take as long as a question to a terminal. The error is that of
+/// [`Terminal::notify`].
 pub fn notify(
     custom: Option<&Program>,
     terminal: &dyn Terminal,
     limits: &Limits,
     title: &str,
     body: &str,
-) {
+) -> Result<(), String> {
     match custom {
-        Some(program) => {
-            program.finish(&[title, body], &limits.question());
-        }
+        Some(program) => tell(program, &[title, body], &limits.question()),
         None => terminal.notify(title, body),
+    }
+}
+
+/// Run a program that shows a notification. What it prints is not read: it may leave something running that goes on
+/// printing.
+fn tell(program: &Program, args: &[&str], probe: &Probe) -> Result<(), String> {
+    let end = program.finish(args, probe);
+    let name = program.path.to_string_lossy();
+    match end {
+        End::Exited(0) => Ok(()),
+        End::TimedOut => Err(format!(
+            "{name} took longer than {}s and was stopped",
+            probe.limit.as_secs()
+        )),
+        // The exit code of a script can also mean that something in it is missing.
+        _ if program.find().is_none() => Err(not_found(&name)),
+        end => Err(format!("{name} failed with exit code {}", end.code())),
     }
 }
 

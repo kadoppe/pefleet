@@ -182,15 +182,8 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
 
-    if let Some(program) = settings
-        .notifier()
-        .filter(|program| program.find().is_none())
-    {
-        let name = program.path.to_string_lossy();
-        let why = format!(
-            "PEFLEET_NOTIFY is {name}, but there is no such program. Nobody would be told when a goal waits for a person"
-        );
-        let repair = "set it to a program that exists, or leave it empty".into();
+    if let Some(Obstacle { why, repair }) = cannot_notify(engine) {
+        let why = format!("{why}. Nobody would be told when a goal waits for a person");
         report.add(Scope::Later, Obstacle { why, repair });
     }
     for dir in dirs {
@@ -210,6 +203,21 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         ),
     });
     report
+}
+
+/// What keeps notifications from a person, as far as that is known without showing one
+fn cannot_notify(engine: &Engine) -> Option<Obstacle> {
+    let settings = &engine.settings;
+    let Some(program) = settings.notifier() else {
+        let Obstacle { why, repair } = settings.terminal(&settings.backend)?.cannot_notify()?;
+        let repair = format!("{repair}, or set PEFLEET_NOTIFY to a program that reaches you");
+        return Some(Obstacle { why, repair });
+    };
+    let name = program.path.to_string_lossy();
+    program.find().is_none().then(|| Obstacle {
+        why: format!("PEFLEET_NOTIFY is {name}, but there is no such program"),
+        repair: "set it to a program that exists, or leave it empty".into(),
+    })
 }
 
 fn look_at_queue(engine: &Engine, report: &mut Report) -> Option<Queue> {

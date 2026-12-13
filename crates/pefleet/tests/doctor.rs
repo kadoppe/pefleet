@@ -741,6 +741,29 @@ fn a_notifier_and_the_daemon() {
     assert!(text.contains(&running), "{text}");
 }
 
+/// With a PATH that has neither `osascript` nor `notify-send`, as on a server. Nothing else is there either, but that
+/// is for the other sections.
+#[test]
+fn notifications_without_a_program_for_them() {
+    let stage = scene();
+    let bin = stage.dir.join("bin");
+    let told = |backend: &str, own: &str| {
+        let mut command = stage.command(executable(), backend);
+        command.env("PATH", &bin).env("PEFLEET_NOTIFY", own);
+        command.current_dir(stage.dir.join("repo")).arg("doctor");
+        let text = outcome(&stage, command, "").out;
+        assert!(text.contains("\nState: "), "{text}");
+        later(&text).contains("- notify-send is not in the PATH. Nobody would be told when a goal waits for a person\n  Repair: install notify-send if this machine has a desktop, or set PEFLEET_NOTIFY to a program that reaches you")
+    };
+    assert!(told("tmux", ""));
+    assert!(told("rex", ""));
+    assert!(!told("herdr", ""), "it shows them itself");
+    let own = script(&bin.join("own"), "#!/bin/bash");
+    assert!(!told("tmux", own.path.to_str().unwrap()));
+    script(&bin.join("notify-send"), "#!/bin/bash");
+    assert!(!told("tmux", ""));
+}
+
 #[test]
 fn init_names_it() {
     let stage = Stage::new();

@@ -10,7 +10,7 @@ use super::terminals::{Kind, Needs};
 use super::{
     AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, Opening, Place, Presence, Probe,
     SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json, not_found,
-    program::text, too_late, with_version,
+    program::text, tell, too_late, with_version,
 };
 
 pub const KIND: Kind = Kind {
@@ -209,10 +209,10 @@ impl Terminal for Herdr {
         self.program.finish(&args, &self.limits.change()) == End::Exited(0)
     }
 
-    fn notify(&self, title: &str, body: &str) {
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
         let args = ["notification", "show", title, "--body", body];
         let args = [&args[..], &["--sound", "request"]].concat();
-        self.program.finish(&args, &self.limits.question());
+        tell(&self.program, &args, &self.limits.question())
     }
 
     fn name_tab(

@@ -59,7 +59,7 @@ impl Terminal for Scripted {
     fn close(&self, _: &str) -> bool {
         unreachable!()
     }
-    fn notify(&self, _: &str, _: &str) {
+    fn notify(&self, _: &str, _: &str) -> Result<(), String> {
         unreachable!()
     }
 }

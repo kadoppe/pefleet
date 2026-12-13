@@ -381,15 +381,49 @@ fn notification_that_hangs_is_cut_off() {
     };
     let begin = Instant::now();
     let herdr = troubled(Kind::Herdr, &stage, "*", HANGS);
-    notify(Some(&hangs), &*herdr, &limits, "title", "body");
-    notify(None, &*herdr, &limits, "title", "body");
+    let late = |shown: Result<(), String>| {
+        let why = shown.unwrap_err();
+        assert!(why.ends_with("s and was stopped"), "{why}");
+    };
+    late(notify(Some(&hangs), &*herdr, &limits, "title", "body"));
+    late(notify(None, &*herdr, &limits, "title", "body"));
     let rex = Rex {
         osascript: hangs,
         limits,
         ..stage.rex()
     };
-    rex.notify("title", "body");
+    late(rex.notify("title", "body"));
     assert!(begin.elapsed() < Duration::from_secs(30));
+}
+
+/// What a machine without a desktop does: nothing there shows a notification, or `notify-send` fails at once.
+#[test]
+fn a_terminal_says_why_a_notification_was_not_shown() {
+    let stage = Stage::new();
+    let missing = stage.dir.join("no-notify-send").display().to_string();
+    let fails = script(&stage.dir.join("fails"), "#!/usr/bin/env bash\nexit 3");
+    let failed = format!(
+        "{} failed with exit code 3",
+        stage.dir.join("fails").display()
+    );
+    let (mut rex, mut tmux) = (stage.rex(), stage.tmux());
+    for terminal in [&rex as &dyn Terminal, &tmux] {
+        let why = format!("there is no program {missing}");
+        assert_eq!(terminal.notify("title", "body"), Err(why.clone()));
+        assert_eq!(terminal.cannot_notify().unwrap().why, why);
+    }
+    rex.notify_send = fails.clone();
+    tmux.osascript = fails.clone();
+    for terminal in [&rex as &dyn Terminal, &tmux] {
+        assert_eq!(terminal.notify("title", "body"), Err(failed.clone()));
+        assert_eq!(terminal.cannot_notify(), None, "nobody has tried");
+    }
+
+    let herdr = stage.herdr();
+    assert_eq!(herdr.notify("title", "body"), Ok(()));
+    let herdr = troubled(Kind::Herdr, &stage, "notification*", "exit 3");
+    let why = herdr.notify("title", "body").unwrap_err();
+    assert!(why.ends_with(" failed with exit code 3"), "{why}");
 }
 
 // --- Herdr ------------------------------------------------------------------
@@ -659,10 +693,10 @@ fn rex_shows_notifications_with_the_desktop() {
         log.display()
     );
     rex.notify_send = script(&stage.dir.join("notify-send"), &record);
-    rex.notify("title", "body");
+    assert_eq!(rex.notify("title", "body"), Ok(()));
     assert_eq!(read(&log), "title|body|", "there is no osascript");
     rex.osascript = script(&stage.dir.join("osascript"), &record);
-    rex.notify("title", "body");
+    assert_eq!(rex.notify("title", "body"), Ok(()));
     assert!(read(&log).ends_with("|end run|title|body|"));
 }
 
