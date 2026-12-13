@@ -18,7 +18,8 @@ case "$*" in
       name=$(cat "$pane/session"); pane="${pane##*/}"
       [ -f "$STUB/agents/${name%%_*}" ] || continue
       read -r state _ < "$STUB/agents/${name%%_*}"
-      case "$state" in working) state=busy ;; blocked) state=waiting ;; esac
+      # "done" is a word of Herdr: the turn is over, and nobody has looked yet. Claude Code says idle.
+      case "$state" in working) state=busy ;; blocked) state=waiting ;; "done") state=idle ;; esac
       # Where a test sets the process of a pane, two agents can have the same one.
       pid=""; [ -f "$STUB/procinfo/$pane" ] || pid="\"pid\": 900${pane#%}, "
       printf ', {%s"sessionId": "session-%s", "status": "%s"}' "$pid" "$pane" "$state"
