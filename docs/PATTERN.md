@@ -482,9 +482,12 @@ examine.
 
 Cleaning up is a separate command, `clean`, that a person runs. It only handles finished goals,
 leaves the removal to git, and never forces it. If there are uncommitted changes or untracked files
-that are not ignored, git refuses and the worktree stays. Branches are never deleted, so the results
-remain on them. The worker's place in the terminal loses its working directory, so it is closed, but
-only if the worktree was removed.
+that are not ignored, git refuses and the worktree stays. git does not refuse if a worker left commits
+on a detached `HEAD` that are on no branch, so pefleet looks for those itself and keeps such a worktree
+too. Branches are never deleted, so the results remain on them. The worker's place in the terminal loses its working directory, so it is closed, but
+only if the worktree was removed. A worktree that does not exist any more, and that git does not list
+either, counts as removed: pefleet may have died before it wrote that down, and the rest still has to
+be done.
 
 ## Confirming that a prompt arrived
 

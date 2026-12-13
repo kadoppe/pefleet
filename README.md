@@ -530,7 +530,7 @@ pefleet clean
 pefleet clean tags-schema
 ```
 
-`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker [was taken over](#taking-over-existing-work). That also ends watching. It keeps a worktree that has uncommitted changes or untracked files. Files that git ignores are deleted with the worktree. Branches are always kept. `rm` removes a goal from the queue and keeps both its worktree and its branch.
+`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker [was taken over](#taking-over-existing-work). That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, or whose `HEAD` is detached at a commit that no branch or tag contains. Files that git ignores are deleted with the worktree. Branches are always kept. `rm` removes a goal from the queue and keeps both its worktree and its branch.
 
 ### Copying untracked files
 

@@ -1117,6 +1117,24 @@ test_clean_keeps_worktree_with_uncommitted_changes() {
   eq "$WT/a" "$(field a .worktree)"
 }
 
+test_clean_keeps_commits_that_are_on_no_branch() {
+  setup_repo; quiet p add a "A"; behave a commit:from-a.txt; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  git -C "$WT/a" switch -q --detach; git -C "$WT/a" commit -q --allow-empty -m "on no branch"
+  has "$(p clean a 2>&1)" "a: worktree kept (its HEAD is detached at $(git -C "$WT/a" rev-parse --short=7 HEAD)"
+  ok test -e "$WT/a/from-a.txt"; eq "$WT/a" "$(field a .worktree)"; ok has_field a .workdir; eq 0 "$(closed)"
+  git -C "$WT/a" branch saved; ok quiet p clean a
+  ng test -e "$WT/a"; eq null "$(field a .worktree)"; eq 1 "$(closed)"
+}
+
+# What a crash leaves after git has removed the worktree
+test_clean_finishes_a_removal_that_was_cut_off() {
+  setup_repo; quiet p add a "A"; behave a commit:from-a.txt; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  set_queue '.goals[0] |= (.cleaning = .workdir | del(.workdir))'; git worktree remove "$WT/a"
+  has "$(p clean 2>&1)" "CLEAN a: removed the worktree $WT/a"
+  eq null "$(field a .worktree)"; eq null "$(field a .cleaning)"; ok has_field a .cleaned_at; eq 1 "$(closed)"
+  ok quiet git rev-parse --verify refs/heads/pefleet/a
+}
+
 test_rm_keeps_worktree_and_branch() {
   setup_repo
   quiet p add a "A"

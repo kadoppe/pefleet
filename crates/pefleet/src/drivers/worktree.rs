@@ -1,11 +1,12 @@
 //! Where a worker works: a git worktree of its own, or the directory as it is.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use super::git::Repo;
+use super::git::{Listed, Repo};
 use super::program::{End, Program, Run};
 use super::{Fact, Inspection, Level, Made, Prepared, Tell, Workspace, WorkspaceSpec};
 
@@ -390,8 +391,30 @@ impl Workspace for Worktrees {
     }
 
     /// git does the removal, without --force: it refuses if there are uncommitted changes or untracked
-    /// files.
+    /// files. It does not mind commits that only a detached HEAD holds, so look for those first.
+    ///
+    /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
+    /// died before it could write that down.
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
+        let asked = self.repo(repo);
+        let listed = asked.worktrees();
+        let place = real(dir);
+        match listed.iter().find(|listed| real(&listed.path) == place) {
+            Some(Listed {
+                branch: None, head, ..
+            }) => {
+                let head = head.as_deref().unwrap_or_default();
+                if !asked.is_on_a_ref(head) {
+                    let short = head.get(..7).unwrap_or(head);
+                    return Err(format!(
+                        "its HEAD is detached at {short}, and no branch or tag contains that commit"
+                    ));
+                }
+            }
+            // The list is empty if git did not answer. Otherwise it has at least the main checkout.
+            None if !listed.is_empty() && is_gone(dir) => return Ok(()),
+            _ => {}
+        }
         let dir = dir.to_string_lossy();
         match self.git_in(repo, &["worktree", "remove", &dir]) {
             (true, _) => Ok(()),
@@ -402,6 +425,19 @@ impl Workspace for Worktrees {
 
 fn own_base(spec: &WorkspaceSpec) -> Option<&str> {
     spec.base.as_deref().filter(|base| !base.is_empty())
+}
+
+/// The path without symbolic links, also if its last part does not exist.
+fn real(path: &Path) -> PathBuf {
+    let parent = || Some(path.parent()?.canonicalize().ok()?.join(path.file_name()?));
+    let real = path.canonicalize().ok().or_else(parent);
+    real.unwrap_or_else(|| path.into())
+}
+
+/// Is there certainly nothing at this path? Not being able to look is no answer.
+fn is_gone(path: &Path) -> bool {
+    let found = path.symlink_metadata();
+    found.is_err_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
 fn last_line(out: &str) -> String {
