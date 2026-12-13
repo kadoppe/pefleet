@@ -91,6 +91,8 @@ fn gate_docs_agrees_only_if_nothing_but_documents_has_changed() {
         work(s, "docs/old.md", "one\n");
         s.set("PEFLEET_GATE_DOCS", "^notes/");
         s.answers("gate/docs", 20, "docs/old.md is no document");
+        s.set("PEFLEET_GATE_DOCS", "^notes/\n");
+        s.answers("gate/docs", 1, "more than one line");
         s.set("PEFLEET_GATE_DOCS", "(");
         s.answers("gate/docs", 1, "");
         // An empty expression would match everything.
@@ -190,6 +192,17 @@ fn a_change_that_lines_do_not_show_is_for_a_person() {
         work(s, "docs/b.md", "a\0b\n");
         both(20, "git does not show the lines of docs/b.md");
         anew(s);
+        let pointer = |id: &str| {
+            format!(
+                "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 9\n",
+                id.repeat(64)
+            )
+        };
+        commit_text(&s.dir(), "docs/lfs.md", &pointer("a"));
+        anew(s);
+        work(s, "docs/lfs.md", &pointer("b"));
+        both(20, "docs/lfs.md is in Git LFS");
+        anew(s);
         symlink("../src/old.rs", a.join("docs/link.md")).unwrap();
         git(s, &["add", "docs/link.md"]);
         commit("link");
@@ -264,9 +277,17 @@ fn the_conditions_compare_with_the_newest_target() {
         s.git("remote add origin ../none");
         s.git(&format!("update-ref refs/remotes/origin/main {newer}"));
         s.answers("gate/docs", 0, "1 line in 1 document");
-        // A remote that is behind does not matter.
-        s.git("remote add old ../none");
-        s.git("update-ref refs/remotes/old/main main~1");
+        // A fork can have anything under this name, unless the person has chosen it.
+        s.git("update-ref -d refs/remotes/origin/main");
+        s.git("remote add fork ../none");
+        s.git(&format!("update-ref refs/remotes/fork/main {newer}"));
+        s.answers("gate/docs", 20, "src/theirs.rs is no document");
+        s.set("PEFLEET_BASE", "fork/main");
+        s.answers("gate/docs", 0, "1 line in 1 document");
+        s.set("PEFLEET_BASE", "HEAD");
+        s.git("config branch.main.remote fork");
+        s.git("config branch.main.merge refs/heads/main");
+        s.git("config remote.fork.fetch +refs/heads/*:refs/remotes/fork/*");
         s.answers("gate/docs", 0, "1 line in 1 document");
         // Nor does it matter how far the target has moved since.
         s.git(&format!("reset -q --hard {newer}"));
@@ -295,6 +316,15 @@ fn the_conditions_do_not_judge_what_they_cannot_compare() {
         s.git("merge -q pefleet/first");
         s.answers("gate/docs", 0, "1 line in 1 document");
 
+        // git has lost a file, and the worktree still has it.
+        let blob = run_git(&s.worktree("a"), &["rev-parse", "HEAD:docs/new.md"]);
+        let (dir, file) = blob.trim().split_at(2);
+        let lost = s.dir().join(".git/objects").join(dir).join(file);
+        let kept = s.dir().join("kept");
+        fs::rename(&lost, &kept).unwrap();
+        s.answers("gate/docs", 1, "unable to read");
+        fs::rename(&kept, &lost).unwrap();
+
         // Two places where the goal has left main
         commit_text(&s.dir(), "docs/main.md", "one\n");
         let (main, goal) = (s.tip("main"), s.tip("pefleet/a"));
@@ -303,5 +333,21 @@ fn the_conditions_do_not_judge_what_they_cannot_compare() {
         s.answers("gate/docs", 20, "does not show one place");
         s.git("branch -q -m main gone");
         s.answers("gate/docs", 20, "there is no branch main");
+    });
+}
+
+#[test]
+fn the_conditions_want_to_know_the_target() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let start = s.tip("main");
+        s.run(&format!("add a A --base {}", start.trim()));
+        s.behave("a", "commit:docs/a.md");
+        s.run("tick");
+        s.answers(
+            "gate/docs",
+            20,
+            "the goal has no branch that it is meant for",
+        );
     });
 }

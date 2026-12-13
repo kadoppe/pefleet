@@ -661,6 +661,7 @@ A gate can name **conditions**, programs that look at the result in your place. 
 **First, what can go wrong.** Nobody reads what passes such a gate, and with `trunk/land` after it, the work is on your branch when you wake up.
 
 - **A program cannot know whether a change is right.** A document can say something wrong. One line can switch off a login. A small change can remove the assertion that would have noticed a mistake.
+- **The shipped conditions look at the result, and not at the commits on the way to it.** If the worker commits a password and removes it again, it is still in the history that lands.
 - **Some documents are instructions.** Agents follow `CLAUDE.md`, prompts and everything that these name, and some programs read Markdown files or have them built in. pefleet knows only the usual names. You have to name the others in `PEFLEET_GATE_PROTECTED`.
 - **What a worker says is no evidence.** That all tests passed, or that users have to do nothing, is its own word. `suite/ran` only looks for a note of the worker. If it matters, let a [check](#checks) of your own run the tests in the step before the gate.
 - **This is no protection against a hostile agent.** There is no sandbox. A worker without permission checks can run `pefleet approve`, write a verdict, or change `queue.json` and the conditions. What this does is keep the normal work of a worker, such as edits, commits and merges, from opening a gate that should stay shut.
@@ -674,10 +675,10 @@ A gate can name **conditions**, programs that look at the result in your place. 
 Name the documents that agents and programs follow in `pefleet.conf`, and restart the daemon:
 
 ```bash
-PEFLEET_GATE_PROTECTED='^(prompts|rules)/|^CONTRIBUTING\.md$'
+PEFLEET_GATE_PROTECTED='^(prompts|rules)/|(^|/)(skills|commands|agents)/|^CONTRIBUTING\.md$'
 ```
 
-The gate is the only place to switch it on. Goals get a copy of their steps from `add`, so those in the queue stay as they are. Put the gate right before the step that lands. If there is another work step in between, nobody looks at what that one does.
+The gate is the only place to switch it on. Goals get a copy of their steps from `add`, so those in the queue stay as they are. Put the gate right before the step that lands. If there is another work step in between, nobody looks at what that one does. In the `-pr` pipelines, an opening merges nothing: the goal is done, goals that wait for it with `--after` start, and the pull request still waits for you.
 
 #### Shipped conditions
 
@@ -686,9 +687,9 @@ The gate is the only place to switch it on. Goals get a copy of their steps from
 | `gate/docs` | only documents have changed, none of them is protected, and none can be run as a program | `PEFLEET_GATE_DOCS`: regular expression for the paths of documents. By default `\.(md\|markdown\|rst\|adoc)$` |
 | `gate/small` | at most 50 lines were added and deleted, taken together, no new line has more than 500 characters, and no changed file is protected | `PEFLEET_GATE_LINES`: another number. `PEFLEET_GATE_PROTECTED` is required here |
 
-- **`PEFLEET_GATE_PROTECTED`** is an extended regular expression for paths, without regard to case. Use it also for what is dangerous in your project, such as `(^|/)(Cargo\.(toml|lock)|package(-lock)?\.json|Makefile)$|^(migrations|src/login)/`. Always protected are `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and `SKILL.md`, also as `CLAUDE.local.md` and the like, and every path with a name in it that begins with a dot, such as `.github/`. If one of these is a link, name the file behind it too.
-- Both compare the commit at the gate with the place where it has left `{{target}}`, here or on a remote, whichever is newer. A merge of the trunk therefore does not count as a change of the goal.
-- Both leave it to you if lines do not show the change: binary files, links, submodules, a changed mode, and names with unusual characters. Also if the goal started from work that is not on `{{target}}` yet.
+- **`PEFLEET_GATE_PROTECTED`** is an extended regular expression for paths. Upper and lower case are the same, except for letters such as `Ä`. Use it also for what is dangerous in your project, such as `(^|/)(Cargo\.(toml|lock)|package(-lock)?\.json|Makefile)$|^(migrations|src/login)/`. Always protected are `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and `SKILL.md`, also as `CLAUDE.local.md` and the like, and every path with a name in it that begins with a dot, such as `.github/`. If one of these is a link, name the file behind it too.
+- Both compare the commit at the gate with the place where it has left `{{target}}`, so a merge of the trunk does not count as a change of the goal. If the branch that your `{{target}}` tracks (or that of `origin`, if it tracks none), or the one in `PEFLEET_BASE`, has the same name and more of the goal's commits, they take that one. What is already there lands too, and they do not count it. Branches of other remotes, such as a fork, do not matter.
+- Both leave it to you if lines do not show the change: binary files, files in Git LFS, links, submodules, a changed mode, and names with unusual characters. Also if the goal started from work that is not on `{{target}}` yet.
 - To try one on a goal that is at a gate, use `pefleet extension run gate/docs --goal ID`. It words the answer as for a check.
 
 #### Conditions of your own
@@ -704,7 +705,8 @@ A condition is an executable file below `$PEFLEET_HOME/extensions/gate/`, and it
 ```bash
 #!/usr/bin/env bash
 # .pefleet/extensions/gate/nothing-to-do: the changelog must not ask users to do something
-# Plain git diff would follow the .gitattributes of the worker.
+# Without this variable and --text, the repository of the worker could hide a change.
+export GIT_NO_REPLACE_OBJECTS=1
 changes=$(git diff-tree -p --text --no-textconv "$PEFLEET_GOAL_BASE" "$PEFLEET_STEP_COMMIT" -- changelog.d) || exit 1
 if grep -q '^+.*What you have to do' <<<"$changes"; then echo "users have to do something"; exit 20; fi
 echo "the changelog asks for nothing"
@@ -718,7 +720,7 @@ This one is only useful as a veto next to another one, as in `["gate/small", "ga
   ```bash
   #!/usr/bin/env bash
   # .pefleet/extensions/gate/docs-or-small
-  "$PEFLEET_DIR/extensions/gate/docs" && exit 0
+  if said=$("$PEFLEET_DIR/extensions/gate/docs"); then echo "$said"; exit 0; fi
   exec "$PEFLEET_DIR/extensions/gate/small"
   ```
 
@@ -732,6 +734,7 @@ Once, in the round in which the goal arrives. If CI is still running then, the g
 - you have switched them off, see below,
 - the goal has been rejected before, at any gate,
 - a check has left a warning,
+- nobody knows the commit, for example because the goal has no branch of its own,
 - you have used `adopt` to bring the goal to this gate. Later gates of the goal are asked.
 
 If the daemon ends while they are asked, you decide as well. `approve`, `reject` and `done` work at any time, also in this moment, and then the answers no longer count.
@@ -757,7 +760,11 @@ $ pefleet opened --since 12h
   git diff 5fe98feb31...3f2a9c1b7e
 ```
 
-It also has goals that you have removed or reset since. Without `--since`, it shows all, and `--since` also takes `2d` or a local time such as `"2026-12-13 22:00"`. `--json` prints one object per line. If conditions did not agree, the notification, the log and `list` say why.
+It also has goals that you have removed or reset since. Without `--since`, it shows all, and `--since` also takes `2d` or a local time such as `"2026-12-13 22:00"`. The command in the last line shows the work of the goal, and also what came in if the worker merged the trunk before the gate.
+
+`--json` prints one object per line, with `goal`, `status` (that of now, or `removed`), `gate`, `at` (seconds since 1970), `source` (the names of the conditions), `said`, `commit`, `base` and `repo`. The last four can be `null`.
+
+If conditions did not agree, the notification, the log and `list` say why.
 
 ### Watching goals that wait
 
@@ -1502,7 +1509,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - Merge conflicts between earlier goals are left to a person.
 - A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0`. Goals for different repositories in one queue wait for each other there too.
 - `land` stops if the trunk is checked out in a worktree other than the main checkout.
-- A worker that wants to can open a gate, for example with `pefleet approve`, or by moving the branch that [`gate/docs` and `gate/small`](#shipped-conditions) compare with. Nothing here stops an agent that works against you.
+- A worker that wants to can open a gate, for example with `pefleet approve`, or by moving the trunk, with which [`gate/docs` and `gate/small`](#shipped-conditions) compare. Nothing here stops an agent that works against you.
 - If a gate opens by itself just before you type `approve`, and the next step is a gate too, you approve that one. The answer of `approve` names the gate.
 - That a goal has no branch to land on comes up only after the approval.
 - If `trunk/land` is cut off while git updates your checkout, for example by `PEFLEET_EXTENSION_TIMEOUT_SECS` in a very large repository, some files can be new while the branch is not. They look like changes of yours. `git status` shows them. Restore them, remove `.git/index.lock` if it was left behind, and use `accept`.

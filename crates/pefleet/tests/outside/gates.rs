@@ -1,5 +1,7 @@
 //! Gates: what opens one without a person, and what is known about it afterwards
 
+use std::fs;
+
 use serde_json::{Value, json};
 
 use crate::scene::play_on_one_terminal;
@@ -51,18 +53,24 @@ fn a_change_of_documents_opens_a_gate_and_anything_else_waits() {
             {"name": "impl", "prompt": "I"},
             {"name": "look", "type": "gate", "approve_if": ["gate/docs"]},
         ]));
-        for (id, file) in [("a", "docs/a.md"), ("b", "src/b.rs")] {
+        let conf = "PEFLEET_GATE_PROTECTED='^rules/'\n";
+        fs::write(s.home().join("pefleet.conf"), conf).unwrap();
+        for (id, file) in [("a", "docs/a.md"), ("b", "src/b.rs"), ("c", "rules/c.md")] {
             s.run(&format!("add {id} {id} --steps-file steps.json"));
             s.behave(id, &format!("commit:{file}"));
         }
         let _daemon = s.daemon();
-        s.wait_until("both have arrived", || {
-            s.status("a") == "done" && s.goal("b")["conditions"]["state"] == "person"
+        let waits = |id: &str| s.goal(id)["conditions"]["state"] == "person";
+        s.wait_until("all have arrived", || {
+            s.status("a") == "done" && waits("b") && waits("c")
         });
         let log = s.log();
         assert!(log.contains(" (gate/docs: 1 line in 1 document)"), "{log}");
         let no = "GATE b: waiting for a person at 2/2 look (gate/docs: src/b.rs is no document)";
         assert!(log.contains(no), "{log}");
-        assert_eq!(s.status("b"), "gate");
+        assert!(
+            log.contains("(gate/docs: rules/c.md is protected)"),
+            "{log}"
+        );
     });
 }

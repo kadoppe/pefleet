@@ -4,11 +4,13 @@
 # This is no condition for a gate and no check, but a helper for them: $PEFLEET_DIR/extensions/changes/list
 # It looks at the commit with which the goal has reached its step, and only at what git has stored, because the
 # worker can change everything in the worktree. It ends with 20 and a reason if nobody can tell what has changed, or
-# if lines do not show it, as with a link, a submodule, a binary file or a changed mode.
+# if lines do not show it, as with a link, a submodule, a binary file, one in Git LFS or a changed mode.
 set -uo pipefail
 # What the repository says about its own history does not count: the worker can write that too. There is no such file
 # with grafts. git would have something to say about an empty one.
 export LC_ALL=C GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null/none
+# Nor is there such an index. With that of the worktree, git can read a file from there instead of its own copy.
+export GIT_INDEX_FILE="$PEFLEET_DIR/no-index"
 person() { printf '%s\n' "$*"; exit 20; }
 commit() { git rev-parse -q --verify "$1^{commit}"; }
 
@@ -17,10 +19,15 @@ target="${PEFLEET_GOAL_TARGET:-}"
 work=$(commit "${PEFLEET_STEP_COMMIT:-}") || person "nobody knows at which commit the goal is"
 start=$(commit "${PEFLEET_GOAL_BASE:-}") || person "nobody knows where the goal started"
 
-# The target here and on the remotes. The local one is often old, so the one that leaves the fewest commits counts.
+# The target here and where it comes from. The local one is often old, so the one that leaves the fewest commits
+# counts. Other remotes do not: a fork can have work under the same name that nobody here has taken over.
 trunk=""; fewest=""; started_there=""
 refs=("refs/heads/$target")
-for remote in $(git remote); do refs+=("refs/remotes/$remote/$target"); done
+upstream=$(git for-each-ref --format='%(upstream)' "refs/heads/$target") || exit 1
+case "$upstream" in refs/remotes/*"/$target") ;; *) upstream="refs/remotes/origin/$target" ;; esac
+refs+=("$upstream")
+# The person has chosen this one as the place where goals start.
+case "${PEFLEET_BASE:-}" in *"/$target") refs+=("refs/remotes/$PEFLEET_BASE") ;; esac
 for ref in "${refs[@]}"; do
   tip=$(commit "$ref") || continue
   count=$(git rev-list --count "$work" --not "$tip") || exit 1
@@ -43,6 +50,8 @@ git -c core.quotePath=false diff-tree -r --raw --numstat -p -U0 --text --no-colo
   function plain(mode) { return mode == "100644" || mode == "100755" }
   shown && /^diff --git / { shown++; inside = 0; next }
   shown && /^@@ / { inside = 1; next }
+  # All that git has of a file in Git LFS. This line changes with each version.
+  shown && inside && /^[-+]oid sha256:[0-9a-f]+$/ && length($0) == 76 { person(path[shown - 1] " is in Git LFS") }
   shown && inside && /^\+/ {
     size = length($0) - 1
     # These bytes only go on with a character.

@@ -10,13 +10,15 @@ export LC_ALL=C
 helpers="$PEFLEET_DIR/extensions/changes"
 person() { printf '%s\n' "$*"; exit 20; }
 
+# grep would take each line for an expression of its own, and an empty one fits everything.
+[[ "$PEFLEET_GATE_DOCS" != *$'\n'* ]] || { echo "PEFLEET_GATE_DOCS has more than one line" >&2; exit 1; }
 list=$("$helpers/list"); code=$?
 [ "$code" -eq 0 ] || { printf '%s\n' "$list"; exit "$code"; }
 [ -n "$list" ] || person "there is no change"
 paths=$(cut -f5- <<<"$list") || exit 1
 
 # grep fails with 1 if nothing is left, and with more if the expression is wrong.
-other=$(grep -a -v -E -e "$PEFLEET_GATE_DOCS" <<<"$paths"); [ $? -le 1 ] || exit 1
+other=$(printf '%s\n' "$paths" | grep -a -v -E -e "$PEFLEET_GATE_DOCS"); [ $? -le 1 ] || exit 1
 [ -z "$other" ] || person "$(head -1 <<<"$other") is no document"
 program=$(awk -F '\t' '$1 != "100644" { print $5 }' <<<"$list") || exit 1
 [ -z "$program" ] || person "$(head -1 <<<"$program") can be run as a program"

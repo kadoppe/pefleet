@@ -983,7 +983,7 @@ look. Approved goals, which only had to be landed, lost as much time to this as 
 So all goals that could go on stand in one line: first those that a person has marked as urgent, then those that
 only have to land, then those under way, then new ones, and within each group in the order of the queue. Nobody
 takes a resource that somebody further ahead needs, whether a goal starts, moves on or is approved. Landings come
-early because they are short and a person has already looked. Goals under way come before new ones because finishing them
+early because they are short and the work has been approved. Goals under way come before new ones because finishing them
 shortens the time that a working tree and a worker are kept around.
 
 Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
@@ -993,8 +993,8 @@ The price is that a resource can be idle while the goal ahead waits for a second
 reserve the first one, because holding one resource while waiting for another leads to deadlocks. Keeping clear
 holds nothing. It is also worth it only if the wait ends by itself. If a goal waits for something that another
 goal holds at a gate or parked, only a person can end that, so it is not in line and nobody keeps clear for it.
-A gate that is still asking its conditions is different: it answers by itself, so those who wait keep their place.
 The moment the person does, it is in line again, and the goal that goes on takes nothing new in front of it.
+A gate that is still asking its conditions is different: it answers by itself, so those who wait keep their place.
 
 Nobody can take what the first in line needs, and those who hold it get on by themselves, so the first in
 line always gets its turn. One gap remains: goals under way can pass a new goal for as long as somebody
