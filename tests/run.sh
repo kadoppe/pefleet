@@ -9,17 +9,20 @@
 #   - be a single file that can be copied, linked and replaced by a rename
 #   - find pipelines/, prompts/ and extensions/ with the content of this repository
 #   - stay the process that was started, also for run. A wrapper has to use exec
-#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX and PEFLEET_PS instead of the real ones
+#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_PS and PEFLEET_NOTIFY instead of the real ones
 #   - read queue.json again for every decision, and replace it with a rename
 #   - share the queue with other versions of pefleet. The lock is the directory queue.json.lock with the PID of
-#     its owner in the file pid, and is stale only if that process is dead. daemon.pid has the PID of the daemon.
+#     its owner in the file pid, and is stale only if that process is dead. The file comes a moment after the
+#     directory, so a lock without it is not stale. daemon.pid has the PID of the daemon.
 #     Workers of another version go on, so names, labels, tokens and the lines of the declaration are the same too
-#   - write the lines of the log, the messages and the reasons for parking with the words that the tests look for
+#   - write the lines of the log, the messages and the reasons for parking with the words that the tests look for.
+#     If a failure inside a round does not end the round, the log says "crashed"
 set -uo pipefail
+unset CDPATH   # with it, cd can print the directory
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # pefleet passes every variable that starts with PEFLEET_ on to checks, so this one must not stay in the environment
-PEFLEET="${PEFLEET_UNDER_TEST:-$ROOT/pefleet.sh}"
+PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/pefleet.sh}"   # an empty path is an error, not the default
 [ -f "$PEFLEET" ] && [ -x "$PEFLEET" ] || { echo "PEFLEET_UNDER_TEST is not an executable file: $PEFLEET" >&2; exit 2; }
 PEFLEET="$(cd "$(dirname "$PEFLEET")" && pwd)/$(basename "$PEFLEET")"
 unset PEFLEET_UNDER_TEST
@@ -238,27 +241,36 @@ other_process() { sleep 60 & OTHER=$!; trap 'kill "$OTHER" 2>/dev/null' EXIT; }
 
 test_lock_of_another_process_is_respected() {
   local lock="${PEFLEET_HOME:?}/queue.json.lock" pid
-  other_process; mkdir "$lock"; echo "$OTHER" > "$lock/pid"
+  other_process; mkdir "$lock"
   quiet p add a "A" & pid=$!
-  sleep 1; eq "" "$(status a)" "waits for the owner"; eq "$OTHER" "$(cat "$lock/pid")"
+  sleep 1; eq "" "$(status a)" "the owner has not written its PID yet"; ok test -d "$lock"
+  echo "$OTHER" > "$lock/pid"
+  sleep 1; eq "" "$(status a)" "the owner is alive"; eq "$OTHER" "$(cat "$lock/pid")"
   rm -r "$lock"; wait "$pid"; eq 0 "$?"; eq pending "$(status a)"; ng test -e "$lock"
 }
 
 test_lock_names_its_owner() {
-  # The agent is renamed under the lock. Another version would remove a lock without a live owner
-  with_agent; on_rename <<< "kill -0 \"\$(cat '$PEFLEET_HOME/queue.json.lock/pid')\" && touch '$T/alive'"
-  ok quiet adopt impl --worktree "$OLD" --agent searcher; ok test -e "$T/alive"
+  # The agent is renamed under the lock
+  with_agent; on_rename <<< "cp '$PEFLEET_HOME/queue.json.lock/pid' '$T/owner'"; local pid
+  "$PEFLEET" adopt x "X" --steps-file "$T/steps.json" --branch feature/x --at impl --worktree "$OLD" --agent searcher >/dev/null 2>&1 & pid=$!
+  wait "$pid"; eq 0 "$?"; eq "$pid" "$(cat "$T/owner")"
+}
+
+test_queue_is_replaced_and_not_rewritten() {
+  # Readers take no lock, so they must never see half a file. The old file stays as it was, under its second name
+  local before; before=$(cat "$PEFLEET_HOME/queue.json"); ln "$PEFLEET_HOME/queue.json" "$T/old"
+  quiet p add a "A"; eq pending "$(status a)"; eq "$before" "$(cat "$T/old")"
 }
 
 test_unknown_keys_in_the_queue_survive() {
   add_gated a; set_queue '.later = {x: [1, null]} | .goals[0].later = {y: null} | .goals[0].steps[0].later = false'
-  to_gate a; quiet p approve a; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  to_gate a; quiet p reject a "again"; to_gate a; quiet p approve a; quiet p tick; quiet p tick; eq "done" "$(status a)"
   eq '[{"x":[1,null]},{"y":null},false]' "$(jq -c '[.later, .goals[0].later, .goals[0].steps[0].later]' "$PEFLEET_HOME/queue.json")"
 }
 
 test_second_daemon_is_refused() {
   other_process; echo "$OTHER" > "$PEFLEET_HOME/daemon.pid"; quiet p add a "A"
-  has "$(p run 2>&1)" "already running"; eq pending "$(status a)"; eq "$OTHER" "$(cat "$PEFLEET_HOME/daemon.pid")"
+  OUT=$(p run 2>&1); RC=$?; answers 1 "already running"; eq pending "$(status a)"; eq "$OTHER" "$(cat "$PEFLEET_HOME/daemon.pid")"
 }
 
 # --- Scheduling ---------------------------------------------------------------
@@ -4168,6 +4180,7 @@ test_suite_runs_against_another_executable() {
   suite ./another-name test_run_survives_; answers 0 "1 passed, 0 failed, 1 skipped"
   suite nothing test_need_human_parks; answers 1 "0 passed, 1 failed"
   suite ./absent test_need_human_parks; answers 2 "not an executable file: ./absent"
+  suite "" test_need_human_parks; answers 2 "not an executable file"
 }
 
 # --- Running the tests --------------------------------------------------------
