@@ -503,6 +503,12 @@ arrive" from "it arrived, but we missed it". In the second case, sending again g
 instruction twice, and the agent does the work twice. If two attempts cannot be confirmed, the cause
 is probably not one that more attempts would solve, and the goal is parked.
 
+Herdr and Rex only say whether the command succeeded. A terminal may know more, and then its answer
+decides. If nothing was typed, the prompt is sent again at once. If it was typed, or if the terminal
+does not know, the orchestrator waits for a change as above, but never sends again: a goal that waits
+for a person is better than the same work done twice. If the terminal refused because the agent sits
+at a dialog, the goal is parked at once.
+
 If the agent is already blocked by an approval or a question, nothing is sent. Text typed into a
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
 right after starting is not started again. On Herdr, in a directory that was not trusted yet, the
