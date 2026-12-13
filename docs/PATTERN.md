@@ -9,8 +9,9 @@ next. The decisions below hand that tracking over to code.
 
 The setup in mind is several interactive coding agents (here, Claude Code), each running in a
 terminal that programs can control (here, [Herdr](https://herdr.dev),
-[Rex](https://www.superlogical.com/rex) or [tmux](https://github.com/tmux/tmux)). The text says "the
-terminal" where a point holds for all of them, and names one where it does not.
+[Rex](https://www.superlogical.com/rex), [tmux](https://github.com/tmux/tmux) or
+[Orca](https://github.com/stablyai/orca)). The text says "the terminal" where a point holds for all
+of them, and names one where it does not.
 
 Unless the text says otherwise, observations from running the minimal implementation were made on
 Herdr with Claude Code. They explain why a decision was made, and do not claim that the others behave
@@ -591,11 +592,12 @@ does not know, the orchestrator waits for a change as above, but never sends aga
 waits for a person is better than the same work done twice. If the terminal refused because the
 agent sits at a dialog, the goal is parked at once.
 
-A terminal may also be able to confirm the arrival by itself. The driver for tmux can: a hook in the
-agent reports each request with its text, so no change of status has to be interpreted. If the report
-does not come in time, the goal is parked without another look at the status. A dialog that opened
+A terminal may also be able to confirm the arrival by itself. The drivers for tmux and Orca can: a
+hook in the agent reports each request with its text, so no change of status has to be interpreted.
+If the report does not come in time, the goal is parked without another look at the status. A dialog that opened
 between the paste and Enter would look like a change. The report also shows whether a draft in the
-input line was sent along with the request, which nobody can see beforehand.
+input line was sent along with the request. tmux cannot show that beforehand. Orca can, and then
+nothing is sent.
 
 If the agent is already blocked by an approval or a question, nothing is sent. Text typed into a
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
@@ -604,7 +606,7 @@ agent stopped at the question whether to trust the folder, and the goal was park
 
 ## Keeping the terminal replaceable
 
-Workers can run in Herdr, in Rex or in tmux. This is cheap to support because the orchestrator needs very
+Workers can run in Herdr, in Rex, in tmux or in Orca. This is cheap to support because the orchestrator needs very
 little from a terminal:
 
 - open a place for a worker in a directory without stealing the focus
@@ -627,7 +629,7 @@ wrong terminal. It also means that goals on different backends can run side by s
 
 A live agent that reports nothing counts as blocked. It may be showing a screen that the terminal
 does not recognize. Typing into an unknown screen is worse than stopping, so the goal is parked and
-a person looks. This case comes up under Rex and in tmux. If no agent is alive either, the worker is gone.
+a person looks. This case comes up under Rex, in tmux and in Orca. If no agent is alive either, the worker is gone.
 
 A terminal that does not answer is a third case, next to a worker that is there and one that is gone. Its
 server may be down, or the call may hang. Every call has a time limit, because one that hangs would hold
@@ -654,18 +656,24 @@ The differences between the terminals stay inside the backend functions.
   that arrives too early is lost.
 - **Starting.** Under Herdr, the agent is started from a shell in the new place. That shell may not
   be ready yet, so a failed start is worth retrying. Under Rex, the agent is the block's own
-  command. If it exits at startup, there is nothing left to retry in, and the failure is final.
+  command. If it exits at startup, there is nothing left to retry in, and the failure is final. Orca
+  types a line into a login shell, which may be any. So the line has only what all shells read in the
+  same way, and the shell ends with the agent. Otherwise it would run the next request as commands.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
   In tmux neither would do. A new server gives out the same pane IDs again, and a person can rename a
   session. So the pane gets a mark of pefleet's own when it is opened, and only the mark counts.
+  Orca gives all its terminals new names when it starts again, and the agents go on meanwhile. So the
+  driver also stores the ID of the pseudo terminal, which stays, and looks for the process of the
+  agent, which has the path of its own hooks in its arguments. A worker is gone only if both its
+  terminal and its process are. If one is left, a new agent could be the second.
 - **Sharing.** Two queues on one machine can have goals with the same ID. Each queue has a tmux server
   of its own, with a name derived from its directory. One server with longer session names would also
   keep them apart, but the configuration of the first queue would count for all, and ending the server
   of one would end the workers of the others.
 
-The tests about the terminal run against stubs of all three, and all others can. A test describes what the
+The tests about the terminal run against stubs of all four, and all others can. A test describes what the
 worker does, not how the terminal reports it, so the same one fits each. Only where the backends differ on
 purpose, as with retries at startup, do the expectations differ.
 

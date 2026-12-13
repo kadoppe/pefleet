@@ -38,7 +38,7 @@ tests/extensions.sh
 cargo build --release
 tests/run.sh
 
-# Only one of the groups: general, herdr, rex or tmux
+# Only one of the groups: general, herdr, rex, tmux or orca
 tests/run.sh --group tmux
 
 # Every test on one terminal, as before a release

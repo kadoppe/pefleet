@@ -102,7 +102,7 @@ Three things hold for all of them:
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
 
 **Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
-has Herdr, Rex and tmux behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
+has Herdr, Rex, tmux and Orca behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
 agent are read.
 
 ## What does not follow the rule today

@@ -14,7 +14,7 @@ pefleet itself never pushes or opens pull requests. It moves a branch of yours o
 
 [docs/PATTERN.md](docs/PATTERN.md) explains the design and the reasons behind it.
 
-> **Status:** a personal project, published as a small reference implementation. There is no promise of support. It depends on details of Herdr, Rex, tmux and Claude Code that can change and break it. See [What has been tested](#what-has-been-tested).
+> **Status:** a personal project, published as a small reference implementation. There is no promise of support. It depends on details of Herdr, Rex, tmux, Orca and Claude Code that can change and break it. See [What has been tested](#what-has-been-tested).
 
 ## Before you run it
 
@@ -24,13 +24,14 @@ pefleet itself never pushes or opens pull requests. It moves a branch of yours o
 
 ## Requirements
 
-You need one of these three terminals. The workers run in it.
+You need one of these four terminals. The workers run in it.
 
 | Terminal | What must hold |
 |---|---|
 | [Herdr](https://herdr.dev) (default) | Herdr is running. Start pefleet inside one of its panes. It should also work from any other terminal, but that has never been tried, and [a named session](#the-daemon) has to be set there |
 | [Rex](https://www.superlogical.com/rex) | The `rex` CLI works. You can run pefleet from any terminal |
 | [tmux](https://github.com/tmux/tmux) | Version 3.2 or later, and Claude Code 2.1.335 or later as the agent. You can run pefleet from any terminal |
+| [Orca](https://github.com/stablyai/orca) | Orca is running and knows your repository, its `orca` command works, and Claude Code 2.1.335 or later is the agent. macOS only. See [Workers in Orca](#workers-in-orca) before you start Orca for the first time. You can run pefleet from any terminal |
 
 You also need:
 
@@ -40,9 +41,9 @@ You also need:
 - git 2.38 or later, if you use these two.
 - macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 
-Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
+Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346. Orca 1.4.309 has been tried only [without pefleet](#what-has-been-tested).
 
-[`pefleet doctor`](#check-or-doctor) says whether the terminal, the agent and git are there, and jq and the GitHub CLI if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux shows when a goal starts.
+[`pefleet doctor`](#check-or-doctor) says whether the terminal, the agent and git are there, and jq and the GitHub CLI if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux or Orca shows when a goal starts.
 
 ## Install
 
@@ -90,10 +91,10 @@ pefleet init
 
 If git asks who you are, tell it with `git config --global user.name "Your Name"` and the same with `user.email`, and commit again. The worker needs this too.
 
-If you use Rex or tmux, say so in the settings file:
+If you use Rex, tmux or Orca, say so in the settings file:
 
 ```bash
-echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf    # or tmux
+echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf    # or tmux, or orca
 ```
 
 Add a goal, and see whether anything is missing for it:
@@ -197,7 +198,7 @@ A **goal** is a piece of work with a prompt. The [**daemon**](#the-daemon) (`sta
 6. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time, and some beyond that. See [Who goes first](#who-goes-first),
 7. runs the watchers of goals that wait, when it is time. See [Watching goals that wait](#watching-goals-that-wait).
 
-To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace, or a session of Rex or tmux), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal. In tmux, Claude Code itself reports the prompt, and there is only one attempt.
+To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace, a session of Rex or tmux, or a terminal in Orca), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal. In tmux and Orca, Claude Code itself reports the prompt, and there is only one attempt.
 
 ### When a goal is complete
 
@@ -1191,14 +1192,14 @@ The timeout applies to each step, and starts again with each new request and wit
 
 ## Terminals and agents
 
-`PEFLEET_BACKEND` chooses the terminal: `herdr` (default), `rex` or `tmux`. A goal can have its own, with `add --backend rex` or `"backend": "rex"` in `queue.json`. Goals on different terminals can run side by side. The backend is written to the goal at launch, so changing the setting later does not affect workers that already exist.
+`PEFLEET_BACKEND` chooses the terminal: `herdr` (default), `rex`, `tmux` or `orca`. A goal can have its own, with `add --backend rex` or `"backend": "rex"` in `queue.json`. Goals on different terminals can run side by side. The backend is written to the goal at launch, so changing the setting later does not affect workers that already exist.
 
-| | Herdr | Rex | tmux |
-|---|---|---|---|
-| The worker's place | A workspace labeled `pefleet:<id>`, listed under the one of its repository | A session labeled `pefleet:<id>`, with the worker as its only block | A session called `pf-<id>` on a tmux server of pefleet's own |
-| `PEFLEET_AGENT_KIND` | Passed to `herdr agent start --kind` | The command to run | The command to run. It has to be `claude` |
-| Which agents can work | Those Herdr supports | Those that report their state to Rex | Claude Code only. `add` refuses others |
-| Notifications | Herdr's own | The desktop: `osascript` on macOS, `notify-send` elsewhere | As with Rex |
+| | Herdr | Rex | tmux | Orca |
+|---|---|---|---|---|
+| The worker's place | A workspace labeled `pefleet:<id>`, listed under the one of its repository | A session labeled `pefleet:<id>`, with the worker as its only block | A session called `pf-<id>` on a tmux server of pefleet's own | A terminal called `pf-<id>` under the worktree of the goal |
+| `PEFLEET_AGENT_KIND` | Passed to `herdr agent start --kind` | The command to run | The command to run. It has to be `claude` | As in tmux |
+| Which agents can work | Those Herdr supports | Those that report their state to Rex | Claude Code only. `add` refuses others | As in tmux |
+| Notifications | Herdr's own | The desktop: `osascript` on macOS, `notify-send` elsewhere | As with Rex | As with Rex |
 
 None of them opens a new place in front of what you are looking at.
 
@@ -1233,6 +1234,38 @@ A few things are different from the other terminals:
 - A worker gets the environment of the pefleet that starts it, usually that of `pefleet run`, with what `pefleet.conf` exports. It does not get that of a new login shell. If an agent started that pefleet, variables that begin with `CLAUDE_` are left out, except `CLAUDE_CONFIG_DIR`, because most of them describe the session of that agent. If you set such a variable yourself, for example to choose a provider, start pefleet from your own shell, or put the variable into the settings of Claude Code. A variable that was there when the tmux server started, and is not set any more, stays until the server ends.
 - If `TMUX_TMPDIR` is set, it has to be the same for every call of pefleet, and for you.
 - Without `clean`, workers of finished goals stay on a server that you may never see. Goals without a worktree have nothing to clean up, so end their sessions yourself.
+
+### Workers in Orca
+
+Orca is an app, and pefleet calls its `orca` command. You set up three things yourself, because pefleet never starts Orca, never adds a repository to it and changes none of its settings:
+
+1. **Decide whether Orca may write into the settings of your agents.** When it starts, it adds hooks and a status line to the settings of Claude Code, and files for other agents. pefleet needs none of them. If you do not want them, run `orca agent hooks off` **before the first start of Orca**. That command changes some files too: in our trial, it left the existing settings of Claude Code and Codex alone, but rewrote `~/.gemini/settings.json` (and kept a `.bak`) and created files for Cursor and Command Code.
+2. **Start Orca, and leave it running.** Register its command in its settings if `orca status` does not work in your shell.
+3. **Add your repository:**
+
+   ```bash
+   orca repo add --path /path/to/repo
+   orca repo set --repo path:/path/to/repo --external-worktree-visibility show
+   ```
+
+   The second line only makes the worktrees of pefleet visible in the sidebar. Workers run without it too. A goal with another `cwd` needs its own repository in Orca.
+
+`pefleet doctor` says whether the command is there, whether Orca runs, and whether it knows the repository of the main checkout. It does not look at the repositories of goals with another `cwd`.
+
+What a worker does is learned as [in tmux](#workers-in-tmux): from hooks in a file of pefleet's own and from `claude agents --json`. So the same version of Claude Code is needed, and `--settings` is refused. Whether the worker runs comes from the list of processes.
+
+To look at a worker, take the command from the log, such as `orca terminal switch --terminal term_...`, or click the terminal `pf-<id>` in Orca. The name in the command is valid until Orca is started again.
+
+What is different from the other terminals:
+
+- **If you quit Orca, the workers go on**, and pefleet waits. It starts no second agent and sends nothing, `continue` is refused, and only the timeout of the step counts. When Orca runs again, pefleet finds the workers again.
+- **Nothing is sent while there is text in the input line of a worker.** The goal is parked, and the log says that nothing was sent. Send or delete your text, and use `continue`.
+- Nothing is sent either if the agent is not in front in its terminal, for example after `Ctrl-Z`. The text would be a command for the shell.
+- A worker gets the environment of a login shell that Orca starts. It gets neither that of pefleet nor what `pefleet.conf` exports, except `CLAUDE_CONFIG_DIR`.
+- Orca types the command into your login shell, and bash, zsh and fish have to read it in the same way. So the arguments of the agent, and the paths of the worktree, of the agent and of `PEFLEET_HOME`, cannot contain a single quote, a backslash or a control character. With fish, a goal that starts below the top of its worktree needs fish 3.0 or later.
+- When a worker ends, its terminal closes. pefleet keeps what the agent has reported.
+- Leave *Agent hibernation* off in the experimental settings of Orca, as it is by default, and do not put a worktree with a worker to sleep. Both end idle agents, and a worker at a gate is idle.
+- `adopt` cannot take over an agent that runs in Orca, and workers cannot run in an Orca on another machine.
 
 ## Gate verdicts from other tools
 
@@ -1326,7 +1359,7 @@ Options of `add`:
 | `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` |
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
-| `--backend herdr\|rex\|tmux` | Terminal for this goal |
+| `--backend herdr\|rex\|tmux\|orca` | Terminal for this goal |
 | `--ask-person` | No gate of this goal [opens by itself](#gates-that-open-by-themselves) |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
@@ -1366,7 +1399,7 @@ You can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your
 | `done_when.artifacts` | Array of files that must exist, relative to the directory the worker starts in. Ignored if the goal has steps |
 | `copy` | Array of untracked paths to copy, relative to the top of the repository |
 | `setup` | Setup command. Replaces `PEFLEET_WORKTREE_SETUP`. An empty string turns setup off |
-| `backend` | `herdr`, `rex` or `tmux`. Defaults to `PEFLEET_BACKEND` and is fixed at launch |
+| `backend` | `herdr`, `rex`, `tmux` or `orca`. Defaults to `PEFLEET_BACKEND` and is fixed at launch |
 | `steps` | Array of steps. Without it, the goal is a single step |
 | `status` | See [Goal status](#goal-status) |
 
@@ -1447,13 +1480,13 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check, watcher or condition in seconds. `0` means no limit |
 | `PEFLEET_APPROVE_IF` | `1` | Let conditions [open gates](#gates-that-open-by-themselves). With `0`, every gate waits for a person |
 | **Terminal and agent** | | |
-| `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex` or `tmux` |
+| `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](#terminals-and-agents) |
 | `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces |
 | `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
 | `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
-| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux for a report of the agent, after sending a prompt |
+| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux and Orca for a report of the agent, after sending a prompt |
 | `PEFLEET_READ_LINES` | `400` | Lines of output to search for the declaration |
 | `PEFLEET_REX_READY_SECS` | `60` | Rex: seconds to wait until a started agent accepts input |
 | `PEFLEET_REX_ENTER_DELAY` | `1` | Rex: seconds between writing a prompt and pressing Enter |
@@ -1461,6 +1494,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_TMUX_CONF` | empty | tmux: configuration file of that server. Empty means none |
 | `PEFLEET_TMUX_READY_SECS` | `60` | tmux: seconds to wait until a started agent accepts input |
 | `PEFLEET_TMUX_ENTER_DELAY` | `0.3` | tmux: seconds between pasting a prompt and pressing Enter |
+| `PEFLEET_ORCA_READY_SECS` | `60` | Orca: seconds to wait until a started agent accepts input |
 | **Worktrees** | | |
 | `PEFLEET_WORKTREE` | `1` | Create a worktree for each goal |
 | `PEFLEET_WORKTREE_ROOT` | empty | Where worktrees go. Empty means `<repository>.worktrees` next to the repository |
@@ -1486,10 +1520,11 @@ For settings that are on or off, `1` means on and `0` means off.
 
 The real runs below were made with `pefleet.sh`, the bash script that pefleet was up to v0.3.0. The program in Rust passes the same stub tests, and it drives the work on this repository on Herdr, on macOS. The runs below have not been repeated with it one by one.
 
-- **Stub tests:** the test suite covers the features above, and what depends on the terminal on all three backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
+- **Stub tests:** the test suite covers the features above, and what depends on the terminal on all four backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
 - **Real runs on Herdr with Claude Code:** steps, gates, approval, completion after park, starting at a reached step, and stall detection. Each was tried once, on macOS, before the prompts were translated into English. With the English prompts, one goal with two work steps and a gate has run to the end.
 - **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
 - **Real runs in tmux with Claude Code, with the program in Rust on macOS, each tried once:** one goal with two work steps and a gate, from `add` to `done` under `pefleet run`. Also the trust confirmation and `continue` after it, a request with many special characters, a question to a person, `continue` while the question was still open (nothing was typed), a draft in the input line, a request while the pane was in copy mode, and `clean`.
+- **Orca has not been tried with pefleet yet.** Before this was written, its commands were tried by hand, with `orca serve` 1.4.309 (Orca without its window), zsh and Claude Code on macOS, each once or twice: starting a worker, long requests, a request at a dialog (Orca refused to type), reading, closing, and ending and starting `orca serve` while workers ran. The app with its window, fish and Linux have not been tried at all.
 - **Real runs of the newer features, on Herdr and Rex:** a check that sent the worker back and passed after the fix, a step that pushed to a local remote, a pipeline with a prompt file and rules, and a wait for a background command. On Herdr only: a setup command, a branch name and a model set for one goal, a step that ended on another branch, and a check that only warns. On Rex only: a nudge for an agent that stopped without a declaration, a check that asked for a person, and a check that ran into its time limit. Each was tried once or twice, on macOS.
 - **One real run of `full-pr`, when it was still called `overnight`, on Herdr on macOS:** a small command-line program, from the requirements to two stacked pull requests, then a rejection back to `impl` and the same way again. The remote was local, and a script took the place of the GitHub CLI. The checks `github/pr` and `github/screenshots` have been tried on their own with pull requests on GitHub, without changing them.
 - **Real run of watchers and errands, on Herdr on macOS:** one goal, with a watcher that looked for conflicts with a local branch. The worker resolved a conflict and then did what a `watch_checks` entry asked for. An errand went on after the daemon was killed, another was cancelled by a rejection, and a done goal got one too. `approve`, `rm` and `clean` were refused during an errand.
@@ -1518,8 +1553,8 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - There is no limit to the number of errands of a goal. While a conflict waits for your decision, each new commit on the base leads to another errand, and a worker that keeps pushing fixes that do not work gets one for each push. An approval does not end this, but `clean` does.
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
-- What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
-- In tmux, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
+- What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens. In Orca, the request is not sent.
+- In tmux and Orca, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
 - In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
@@ -1560,7 +1595,8 @@ tests/lib.sh                 what these two share
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
 tests/fake-tmux              stand-in for tmux
-tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux
+tests/fake-orca              stand-in for the orca CLI and the shells in its terminals
+tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux and Orca
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
 tests/fake-notify            stand-in for the notification program
