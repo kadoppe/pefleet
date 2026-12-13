@@ -5,8 +5,9 @@ mod common;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-use common::{pace, warn};
+use common::{Stage, pace, root, script, warn, write};
 use pefleet::drivers::delivery::{Delivery, deliver};
+use pefleet::drivers::program::Program;
 use pefleet::drivers::{
     Fact, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Status, Terminal, Worker,
 };
@@ -145,4 +146,60 @@ fn terminal_that_only_says_yes_gets_one_more_attempt_after_the_wait() {
     assert_eq!(give(accepted, true), (ARRIVED, calls, 0));
     let calls = "ask look send look look ask look send look look".into();
     assert_eq!(give(accepted, false), (Delivery::Unconfirmed, calls, 2));
+}
+
+/// A stand-in whose calls fail if they begin with one of these words. It notes them in the file `failed`.
+fn failing(stage: &Stage, fake: &str, calls: &str) -> Program {
+    let (fake, failed) = (root().join("tests").join(fake), stage.dir.join("failed"));
+    let text = format!(
+        "#!/usr/bin/env bash\ncase \"$* \" in {calls}) echo \"$1\" >> '{}'; cat > /dev/null; exit 1 ;; esac\nexec '{}' \"$@\"",
+        failed.display(),
+        fake.display()
+    );
+    stage.on_stage(script(&stage.dir.join("failing"), &text))
+}
+
+/// Send a request to an idle agent, and give back which calls have failed.
+fn give_in_vain(stage: &Stage, terminal: &dyn Terminal) -> String {
+    write(&stage.stub.join("blocks/block:1"), "pf-a\n");
+    stage.agent("pf-a", "idle 1");
+    let place = Place {
+        pane: Some("block:1".into()),
+        workspace: None,
+    };
+    let worker = Worker {
+        name: "pf-a",
+        place: &place,
+    };
+    let delivery = deliver(
+        terminal,
+        &worker,
+        "Do it",
+        &pace(),
+        &mut || true,
+        &mut |_| {},
+    );
+    assert_eq!(delivery, Delivery::Unconfirmed);
+    common::read(&stage.dir.join("failed"))
+}
+
+#[test]
+fn herdr_gets_a_second_attempt_after_a_command_that_failed() {
+    let stage = Stage::new();
+    let mut herdr = stage.herdr();
+    herdr.program = failing(&stage, "fake-herdr", "'agent prompt '*");
+    assert_eq!(give_in_vain(&stage, &herdr), "agent\nagent\n");
+}
+
+#[test]
+fn rex_gets_a_second_attempt_after_a_command_that_failed() {
+    for (calls, failed) in [
+        ("'send '*", "send\nsend\n"),
+        ("'send-key '*", "send-key\nsend-key\n"),
+    ] {
+        let stage = Stage::new();
+        let mut rex = stage.rex();
+        rex.program = failing(&stage, "fake-rex", calls);
+        assert_eq!(give_in_vain(&stage, &rex), failed);
+    }
 }

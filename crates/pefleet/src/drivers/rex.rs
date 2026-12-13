@@ -139,6 +139,7 @@ impl Terminal for Rex {
             return SendAnswer::NotTyped;
         }
         sleep(self.enter_delay);
+        // Without the Enter the text stays in the input, and yet this counts as "not typed", so it is sent again.
         let enter = ["send-key", "-s", block, "-b", block, "enter"];
         SendAnswer::from_success(self.program.succeeds(&enter))
     }

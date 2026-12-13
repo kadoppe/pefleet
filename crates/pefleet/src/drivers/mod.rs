@@ -110,7 +110,8 @@ pub enum StartError {
 pub enum SendAnswer {
     /// The text is in the terminal. It must not be sent again.
     Typed,
-    /// Nothing was typed, so another attempt is safe.
+    /// Nothing was typed, so another attempt is safe. Herdr and Rex also answer this when their command
+    /// failed, which proves less. A terminal that can tell the difference answers `Unknown` then.
     NotTyped,
     /// The agent sits at a dialog, and the terminal has typed nothing for that reason.
     AtDialog,
@@ -146,7 +147,7 @@ pub trait Terminal: Send + Sync {
 
     fn state(&self, worker: &Worker) -> Presence;
 
-    /// Type a text and press Enter. No answer says whether the agent received it.
+    /// Type a text and press Enter. None of the answers says whether the agent received it.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
     /// The recent output with wrapped lines joined. Empty if it cannot be read.
