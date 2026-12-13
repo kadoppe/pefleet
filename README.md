@@ -44,7 +44,9 @@ Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
 
 ## Install
 
-With Homebrew, on macOS and Linux. This brings jq if your system has none.
+Each release has an archive for Macs with Apple silicon, and for Linux on arm64 and x86_64. 0.6.0 was the last version with one for Intel Macs. On an Intel Mac, you can build pefleet from source as shown below, but nobody tests it there.
+
+With Homebrew, on Apple silicon and Linux. This brings jq if your system has none.
 
 ```bash
 brew install kadoppe/tap/pefleet

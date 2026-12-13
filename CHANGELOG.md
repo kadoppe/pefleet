@@ -4,6 +4,10 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+### What you have to do
+
+- **If you have an Intel Mac, build pefleet from source from now on.** There are no more archives for Intel Macs, and `brew install` ends there with a message that says so. `cargo build --release` should still work, but nobody tests it there. [The README](README.md#install) has the steps. An installed 0.6.0 goes on working, and `brew upgrade` leaves it alone. Nothing changes for Macs with Apple silicon and for Linux.
+
 ## 0.6.0 - 2026-12-13
 
 ### What you have to do

@@ -9,13 +9,21 @@ class Pefleet < Formula
   uses_from_macos "jq", since: :sequoia
 
   on_macos do
+    # Stops `brew install --force` on an Intel Mac, which ignores disable!
+    depends_on arch: :arm64
+
     on_arm do
       url "https://github.com/kadoppe/pefleet/releases/download/v#{version}/pefleet-#{version}-aarch64-apple-darwin.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
     end
     on_intel do
-      url "https://github.com/kadoppe/pefleet/releases/download/v#{version}/pefleet-#{version}-x86_64-apple-darwin.tar.gz"
+      # There is no archive for Intel Macs. This is the one for the others, because Homebrew cannot read a formula
+      # that has no url.
+      url "https://github.com/kadoppe/pefleet/releases/download/v#{version}/pefleet-#{version}-aarch64-apple-darwin.tar.gz"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000"
+      # Ends the installation before any download. `brew upgrade` leaves an installed version alone.
+      disable! date:    "2026-12-13",
+               because: "has no archive for Intel Macs after 0.6.0, but you can build it from source (see the README)"
     end
   end
 
