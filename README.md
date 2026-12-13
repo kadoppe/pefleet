@@ -36,7 +36,7 @@ You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
 - git, and bash 3.2 or later. The bash that comes with macOS is enough.
-- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The two pipelines that land on the trunk do not use the GitHub CLI.
+- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The GitHub CLI 2.4 of Ubuntu 22.04 is too old for `github/pr`, which both `-pr` pipelines use, so [install a current one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) there. The two pipelines that land on the trunk do not use the GitHub CLI.
 - git 2.38 or later, if you use these two. Ubuntu 22.04 has 2.34, so install a newer one there if you need them. bash, jq and tmux are new enough there, and all four are in Ubuntu 24.04 and Debian 13.
 - macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 

@@ -165,8 +165,12 @@ fn a_package_belongs_to_root_and_has_the_files_next_to_the_executable() {
         .collect();
     for (mode, owner, path) in &entries {
         assert_eq!(*owner, "root/root", "{path}");
-        let modes = ["drwxr-xr-x", "-rwxr-xr-x", "-rw-r--r--", "lrwxrwxrwx"];
-        assert!(modes.contains(mode), "{mode} {path}");
+        // That of a link depends on the system, and means nothing.
+        let modes = ["drwxr-xr-x", "-rwxr-xr-x", "-rw-r--r--"];
+        assert!(
+            mode.starts_with('l') || modes.contains(mode),
+            "{mode} {path}"
+        );
     }
     let has = |mode: &str, path: &str| {
         let found = entries
@@ -175,10 +179,15 @@ fn a_package_belongs_to_root_and_has_the_files_next_to_the_executable() {
         assert!(found, "no {mode} {path}: {list}");
     };
     has("-rwxr-xr-x", "./usr/lib/pefleet/pefleet");
-    has("lrwxrwxrwx", "./usr/bin/pefleet -> ../lib/pefleet/pefleet");
     has("-rw-r--r--", "./usr/lib/pefleet/pipelines/quick-pr.json");
     has("-rwxr-xr-x", "./usr/lib/pefleet/extensions/github/pr");
     has("-rw-r--r--", "./usr/share/doc/pefleet/copyright");
+
+    let link = "./usr/bin/pefleet -> ../lib/pefleet/pefleet";
+    assert!(entries.iter().any(|(_, _, name)| name == link), "{list}");
+
+    // Not jq: only some checks need it. And ps is not on every system, but pefleet calls it.
+    assert_eq!(field(&package, "Depends"), "git, procps");
 
     // A script of the package could stop a daemon or leave something behind.
     let control = dir.join("control");

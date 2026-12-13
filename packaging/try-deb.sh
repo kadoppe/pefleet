@@ -11,7 +11,8 @@ set -euo pipefail
 fail() { echo "FAILED: $*" >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 
-apt-get update -qq
+# Without this option, it ends with 0 although no server has answered.
+apt-get update -qq -o APT::Update::Error-Mode=any -o Acquire::Retries=3
 # Only what the package requires, to see that this is enough
 apt-get install -y -qq --no-install-recommends "$1"
 

@@ -10,6 +10,8 @@ case "$2" in
   x86_64-unknown-linux-musl) arch=amd64 ;;
   *) echo "there is no package for $2" >&2; exit 2 ;;
 esac
+# A "-" would begin the revision of the package. With "~", 1.2.3-rc1 is older than 1.2.3.
+version=$(tr - "~" <<< "$1")
 package="$4/pefleet_$1_$arch.deb"
 root=$(cd "$(dirname "$0")/.." && pwd)
 stage=$(mktemp -d)
@@ -26,11 +28,11 @@ ln -s ../lib/pefleet/pefleet "$tree/usr/bin/pefleet"
 git -C "$root" show HEAD:LICENSE > "$tree/usr/share/doc/pefleet/copyright"
 
 # There are no scripts for the installation, so an update leaves a daemon alone that runs, and a removal takes
-# everything away. A "-" would begin the revision of the package. With "~", 1.2.3-rc1 is older than 1.2.3.
+# everything away.
 # Without procps, which has ps, a worker that waits for a command counts as one that has stopped.
 cat > "$tree/DEBIAN/control" <<CONTROL
 Package: pefleet
-Version: ${1//-/\~}
+Version: $version
 Architecture: $arch
 Maintainer: pefleet <https://github.com/kadoppe/pefleet/issues>
 Installed-Size: $(du -sk "$tree/usr" | cut -f1)
