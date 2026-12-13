@@ -7,7 +7,12 @@
 #   cwd/<name>       the directory the agent started in
 #   behavior/<name>  what to do with the next prompt (written by the test, "done" by default)
 #   procinfo/<pane>  the foreground process group of the pane (written by the test; without it the call fails)
+#   pane/<name>      the pane of the agent
 #   calls.log        every call
+#   on-rename        a script of the test that runs before each rename, with its arguments. If it fails, so does the rename
+#   after-rename     the same, but it runs after the rename. If it fails, the answer is an error although the agent has the name
+#   down             if this file exists, agent get fails
+# An agent without a name is stored under its pane ID.
 #
 # Behaviors:
 #   done          declare completion and go idle
@@ -24,12 +29,20 @@
 # agent start behaves differently only for start-blocked and start-fail.
 set -u
 STUB="${STUB:?STUB is not set}"
-mkdir -p "$STUB/agents" "$STUB/out" "$STUB/cwd" "$STUB/behavior" "$STUB/panes"
+mkdir -p "$STUB/agents" "$STUB/out" "$STUB/cwd" "$STUB/behavior" "$STUB/panes" "$STUB/pane"
 echo "$*" | head -1 >> "$STUB/calls.log"
 err() { echo "{\"error\":{\"code\":\"$1\",\"message\":\"stub\"}}" >&2; exit 1; }
 behavior() { cat "$STUB/behavior/$1" 2>/dev/null || echo "done"; }
 bump() { # bump <name> <status> <increment>
   local st seq; read -r st seq < "$STUB/agents/$1"; echo "$2 $((seq + $3))" > "$STUB/agents/$1"
+}
+resolve() { # resolve <name or pane>: print what the agent is stored under
+  local f
+  [ ! -f "$STUB/agents/$1" ] || { echo "$1"; return; }
+  for f in "$STUB"/pane/*; do
+    [ "$(cat "$f" 2>/dev/null)" = "$1" ] && [ -f "$STUB/agents/${f##*/}" ] && { echo "${f##*/}"; return; }
+  done
+  return 1
 }
 
 case "${1:-} ${2:-}" in
@@ -45,9 +58,27 @@ case "${1:-} ${2:-}" in
   "workspace close")
     echo '{"result":{"type":"ok"}}' ;;
   "agent get")
-    [ -f "$STUB/agents/$3" ] || err agent_not_found
-    read -r st seq < "$STUB/agents/$3"
-    echo "{\"result\":{\"agent\":{\"name\":\"$3\",\"agent_status\":\"$st\",\"state_change_seq\":$seq}}}" ;;
+    [ ! -f "$STUB/down" ] || err server_unavailable
+    key=$(resolve "$3") || err agent_not_found
+    read -r st seq < "$STUB/agents/$key"
+    jq -cn --arg n "$key" --arg st "$st" --argjson seq "$seq" --arg pane "$(cat "$STUB/pane/$key" 2>/dev/null)" --arg cwd "$(cat "$STUB/cwd/$key" 2>/dev/null)" \
+      '{result: {agent: {name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
+        pane_id: $pane, workspace_id: ($pane | split(":")[0]), cwd: $cwd, foreground_cwd: $cwd}}}' ;;
+  "agent rename")
+    if [ -f "$STUB/on-rename" ]; then bash "$STUB/on-rename" "$3" "$4" || err rename_failed; fi
+    key=$(resolve "$3") || err agent_not_found
+    new="$4"; [ "$new" != --clear ] || new=$(cat "$STUB/pane/$key")
+    [ "$4" = --clear ] || [[ "$new" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || err invalid_agent_name
+    if [ "$new" != "$key" ]; then
+      [ ! -f "$STUB/agents/$new" ] || err agent_name_taken
+      # What a test has already set for the new name stays
+      for f in out cwd behavior pane agents; do
+        if [ -f "$STUB/$f/$key" ] && [ ! -f "$STUB/$f/$new" ]; then mv "$STUB/$f/$key" "$STUB/$f/$new"; fi
+      done
+      [ ! -f "$STUB/token.$key" ] || mv "$STUB/token.$key" "$STUB/token.$new"
+    fi
+    if [ -f "$STUB/after-rename" ]; then bash "$STUB/after-rename" "$3" "$4" || err timeout; fi
+    echo '{"result":{}}' ;;
   "agent start")
     name="$3"; pane=""; shift 3
     while [ $# -gt 0 ]; do case "$1" in --pane) pane="$2"; shift 2 ;; *) shift ;; esac; done
@@ -56,7 +87,7 @@ case "${1:-} ${2:-}" in
       start-fail) err pane_not_available ;;
       start-blocked) echo "blocked 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"; err agent_not_ready ;;
     esac
-    cat "$STUB/panes/$pane" > "$STUB/cwd/$name"
+    cat "$STUB/panes/$pane" > "$STUB/cwd/$name"; echo "$pane" > "$STUB/pane/$name"
     echo "idle 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"
     echo '{"result":{}}' ;;
   "agent prompt")

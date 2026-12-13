@@ -344,6 +344,9 @@ that continues from it. Unfinished work therefore survives when a parked goal is
 and started again. If something other than a worktree is in that place, or the worktree is on
 another branch, the goal is parked and nothing is touched.
 
+Once there is a record of the worktree, the record counts and not the location that follows from the
+ID. The setting for the location may have changed, or the worktree may have existed before the goal.
+
 The queue records the worktree, the branch, the starting point and the original repository as facts
 about the run. The working directory that the user declared is not changed. With declarations and
 records kept apart, deleting the records is enough to start over from the same declaration.
@@ -1053,6 +1056,35 @@ nothing from then on.
 
 A goal that is done is watched too, until it is cleaned up. Its pull requests can get conflicts
 until they are merged. This is also why the daemon keeps running for such a goal.
+
+### Taking over work in progress
+
+Work that was started by hand, or with another orchestrator, can join the queue at a later step. The
+command writes a goal that looks as if the orchestrator had brought it there itself: position,
+branch, worktree, starting point, and the commit at each step that counts as reached. The rest of the
+code then needs no special case. The commits of the earlier steps are not known, so all get the
+current one. That is not history, but it keeps the promise that goals which build on such a step
+start from a fixed commit. Nothing else is made up: there is no token and no request, so nobody can
+accept a step that the worker was never given.
+
+An agent is taken over by renaming it, because the orchestrator finds workers by a name that follows
+from the goal ID. The terminal guarantees that the name is unique, so the rename is also the claim.
+It comes before the write to the queue, and both happen under the queue lock. The other way round,
+a round could find the goal without a worker and start a second one in the same worktree. If the
+write fails, the agent gets its old name back. If that fails too, the command says what is left. If
+the process is killed in between, the agent has a new name and nothing else has happened. The same
+command completes it, with the agent under its new name. The terminal gets little time to answer,
+because everybody else waits for the lock meanwhile.
+
+The command touches things that the orchestrator did not make, so it checks everything first and
+refuses when in doubt. It is easier to allow more later than to repair a branch that two workers
+used.
+
+For the same reason, the goal remembers what it did not create. Cleaning up closes the place of a
+worker, but not a terminal that a person has opened, where other work may be running. A branch that
+was taken over is not created again after it is gone, because a new one under the name of an open
+pull request would look like the old one. Setup does not run in a worktree that somebody else has
+prepared.
 
 ## Snapshot self-exec: protection against edits while running
 

@@ -217,6 +217,8 @@ def duty: if .errand != null then steps_of[:step_idx + 1] as $past
   else {name: (watch_gate // cur_step).name, artifacts: (cur_step.done_when.artifacts // []), checks: (cur_step.checks // []),
        timeout_min: (cur_step.timeout_min // .timeout_min), push: (cur_step.push == true), any_branch: (cur_step.any_branch == true)} end;
 def needs: ((.resources // []) + (cur_step.resources // [])) | unique;
+# May the worktree be on a branch other than that of the goal by now?
+def may_stray: any(steps_of[:step_idx + 1][]; .any_branch == true);
 # Split a dependency ("<id>" or "<id>@<step>")
 def dep_goal: split("@")[0];
 def dep_step: split("@") | if length > 1 then .[1] else null end;
@@ -260,6 +262,14 @@ def open_errand($e; $token): watch_gate.name as $g
 def end_errand($result; $why; $now): if .errand == null then . else .errand.key as $k
   | .errands |= map(if .key == $k then . + {result: $result, ended_at: $now} + (if $why then {why: $why} else {} end) else . end)
   | .watched_at = $now | del(.errand, .nudges, .idle_since, .nudged_at, .command_wait, .check_state) end;
+# Put a goal that pefleet has not run so far at the step $at. The commits at which it reached the steps
+# before that are unknown, so all get the current one. Without ended_at, no request mentions the errands.
+def adopted($at; $sha; $reason; $asked; $now): .step = $at
+  | (if $at > 0 then .reached = ([steps_of[1:$at + 1][] | {(.name): {at: $now, commit: $sha}}] | add) else . end)
+  | (if $asked != [] then .errands = ($asked | unique_by(.key) | map(. + {at: $now, result: "adopted"})) else . end)
+  | if is_gate then .status = "gate" | .gate_since = $now
+    elif $reason != "" then .status = "park" | .park_reason = $reason | .parked_at = $now
+    else .status = "waiting" end;
 # What the watchers found is about one stop.
 def leave_stop: del(.watching, .watched_at, .errand_wait);
 # Make a goal wait for its turn to resume. $kept is what it held until now, $others what other goals hold.
@@ -337,8 +347,8 @@ def problems:
   [.goals[].id] as $ids
   | [ ($ids | group_by(.) | map(select(length > 1) | "duplicate ID: \(.[0])"))[],
       (.goals[] | select(.id | test("^[a-z][a-z0-9-]{0,28}$") | not) | "malformed ID: \(.id)"),
-      # A goal with a worktree has a branch that git accepted.
-      (.goals[] | select(.branch != null and .worktree == null
+      # A goal with a repository has a branch that git accepted.
+      (.goals[] | select(.branch != null and .repo == null
           and ((.branch | type) != "string" or (.branch | test("^[A-Za-z0-9_][A-Za-z0-9._/-]*$") | not)))
         | "\(.id): malformed branch: \(.branch)"),
       (.goals[] | select(has("agent_args") and (.agent_args | type) != "string") | "\(.id): agent_args must be a string"),
@@ -499,6 +509,25 @@ herdr_read()  { herdr_cli agent read "$(agent_name "$1")" --source recent-unwrap
 herdr_group() {
   local pane; pane=$(get_field "$1" '.pane // empty'); [ -n "$pane" ] || return 1
   herdr_cli pane process-info --pane "$pane" 2>/dev/null | jq -r '.result.process_info.foreground_process_group_id // empty' 2>/dev/null
+}
+# Only Herdr can hand over an agent that somebody else has started (see cmd_adopt). A target is a name or a
+# pane ID. Both print the error code and fail if it does not work. They run under the queue lock, which the
+# others wait for, so a Herdr that does not answer must not hold it for long.
+herdr_limited() {
+  local out="$PEFLEET_HOME/herdr.$$.out" rc
+  : > "$out"; run_limited 10 "$out" "$out" "$PEFLEET_HERDR" "$@"; rc=$?
+  cat "$out"; rm -f "$out"; return "$rc"
+}
+herdr_error() { jq -r '.error.code // empty' <<<"$1" 2>/dev/null | grep . || head -c 200 <<<"${1:-no answer from Herdr}"; }
+herdr_agent() { # TARGET: print what Herdr knows about the agent, as JSON
+  local out
+  out=$(herdr_limited agent get "$1") && jq -ce '.result.agent // empty' <<<"$out" 2>/dev/null && return 0
+  herdr_error "$out"; return 1
+}
+herdr_rename() { # TARGET NAME: an empty name takes the name away
+  local out
+  out=$(herdr_limited agent rename "$1" "${2:---clear}") && return 0
+  herdr_error "$out"; return 1
 }
 herdr_close()  { herdr_cli workspace close "$1"; }
 herdr_notify() { herdr_cli notification show "$1" --body "$2" --sound request; }
@@ -775,28 +804,38 @@ supply_untracked() {
   [ "$copied" = "[]" ] || log "INFO $id: copied untracked files into the worktree: $(jq -r 'join(", ")' <<<"$copied")"
 }
 
+# The main checkout of the repository that DIR is in, even if DIR is inside another worktree
+main_checkout() { git -C "$1" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p'; }
+# Where new worktrees go, for the main checkout $1
+worktree_root() { printf '%s' "${PEFLEET_WORKTREE_ROOT:-$(dirname "$1")/$(basename "$1").worktrees}"; }
+
 # Prepare the goal's own worktree and print the directory the worker starts in.
-# An existing worktree is used as it is, so that unfinished work is not lost.
+# An existing worktree is used as it is, so that unfinished work is not lost. The recorded one comes
+# first: it may be somewhere else, because it was taken over or the setting for the place has changed.
 prepare_worktree() {
   local id="$1" cwd="$2" top main prefix root wt branch plan first sha label labels files out cur fresh=1
   top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) \
     || { park "$id" "not a git repository: ${cwd} (set PEFLEET_WORKTREE=0 to work without worktrees)"; return 1; }
   prefix=$(git -C "$cwd" rev-parse --show-prefix); prefix="${prefix%/}"
-  # Even when cwd is inside another worktree, the location is based on the main checkout
-  main=$(git -C "$top" worktree list --porcelain | sed -n '1s/^worktree //p')
-  root="$PEFLEET_WORKTREE_ROOT"; [ -n "$root" ] || root="$(dirname "$main")/$(basename "$main").worktrees"
-  if ! mkdir -p "$root" 2>/dev/null; then park "$id" "cannot create the directory for worktrees: $root"; return 1; fi
-  root=$(cd "$root" && pwd -P)
-  wt="$root/$id"; branch=$(branch_of "$id")
+  main=$(main_checkout "$top"); branch=$(branch_of "$id")
+  wt=$(get_field "$id" '.worktree // empty')
+  if [ ! -d "$wt" ] || ! git -C "$top" worktree list --porcelain | grep -F -x "worktree $wt" >/dev/null; then
+    root=$(worktree_root "$main")
+    if ! mkdir -p "$root" 2>/dev/null; then park "$id" "cannot create the directory for worktrees: $root"; return 1; fi
+    wt="$(cd "$root" && pwd -P)/$id"
+  fi
 
   if git -C "$top" worktree list --porcelain | grep -F -x "worktree $wt" >/dev/null; then
     cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
-    [ "$cur" = "$branch" ] || { [ -n "$cur" ] && [ "$(get_field "$id" 'any(steps_of[:step_idx + 1][]; .any_branch == true)')" = true ]; } \
+    [ "$cur" = "$branch" ] || { [ -n "$cur" ] && [ "$(get_field "$id" may_stray)" = true ]; } \
       || { park "$id" "the existing worktree is on another branch: ${wt} (${cur:-detached})"; return 1; }
     log "INFO $id: reusing the existing worktree $wt"
     fresh=0
   elif [ -e "$wt" ]; then
     park "$id" "something else is in the place of the worktree: $wt"; return 1
+  elif [ "$(get_field "$id" '.adopted != null')" = true ] && ! git -C "$top" rev-parse -q --verify "refs/heads/$branch" >/dev/null 2>&1; then
+    # A new branch under the name of, say, an open pull request would be a trap.
+    park "$id" "the branch $branch was taken over, but it does not exist any more"; return 1
   elif git -C "$top" rev-parse -q --verify "refs/heads/$branch" >/dev/null 2>&1; then
     # Only the branch is left (the worktree was cleaned up). Continue from the branch.
     out=$(git -C "$top" worktree add "$wt" "$branch" 2>&1) \
@@ -834,7 +873,7 @@ prepare_worktree() {
   [ "$fresh" = 0 ] || supply_untracked "$id" "$top" "$wt"
   # A new worktree has none of the results of an earlier setup, so forget that record too.
   qset --arg id "$id" --arg wt "$wt" --arg b "$branch" --arg repo "$main" --argjson fresh "$fresh" \
-    '(.goals[] | select(.id == $id)) |= (.worktree = $wt | .branch = $b | .repo = $repo | if $fresh == 1 then del(.setup_run) else . end)' || return 1
+    '(.goals[] | select(.id == $id)) |= (.worktree = $wt | .branch = $b | .repo = $repo | if $fresh == 1 then del(.setup_run, .adopted.worktree) else . end)' || return 1
   printf '%s' "${wt}${prefix:+/$prefix}"
 }
 
@@ -844,6 +883,7 @@ prepare_worktree() {
 #           (an empty setup on a goal turns it off for that goal even if the setting exists)
 #   where   the top of the goal's worktree, with bash -c and no standard input
 #   when    after the worktree is ready (merges, copied files) and before the worker starts
+#           Never in a worktree that was taken over: whoever made it has prepared it
 #   repeat  until it succeeds once per worktree. It does not run again when that worktree is reused
 #   failure a nonzero exit or exceeding the time limit parks the goal without starting the worker
 run_setup() {
@@ -851,6 +891,9 @@ run_setup() {
   if [ "$(get_field "$id" 'has("setup")')" = true ]; then cmd=$(get_field "$id" .setup)
   else cmd="$PEFLEET_WORKTREE_SETUP"; from="config"; fi
   [ -n "$cmd" ] || return 0
+  if [ "$(get_field "$id" '.adopted.worktree != null and .adopted.worktree == .worktree')" = true ]; then
+    log "INFO $id: this worktree was taken over, so setup does not run"; return 0
+  fi
   if [ "$(get_field "$id" '.setup_run.ok == true')" = true ]; then
     log "INFO $id: setup has already succeeded in this worktree (not run again)"; return 0
   fi
@@ -896,10 +939,15 @@ run_setup() {
 # builds on others, without the name of the remote. Empty if that is not a branch. It is settled when the
 # worktree is created, because a person may switch branches in the original checkout later.
 target_of() {
-  local ref dir remote
+  local ref
   ref=$(get_field "$1" '.target // empty'); [ -z "$ref" ] || { printf '%s' "$ref"; return; }
-  ref=$(get_field "$1" '.base // empty'); dir=$(get_field "$1" '.cwd // "."')
-  ref=$(git -C "$dir" rev-parse --symbolic-full-name "${ref:-$PEFLEET_BASE}" 2>/dev/null)
+  ref=$(get_field "$1" '.base // empty')
+  target_from "$(get_field "$1" '.cwd // "."')" "${ref:-$PEFLEET_BASE}"
+}
+# The same for the ref $2 in the directory $1
+target_from() {
+  local ref dir="$1" remote
+  ref=$(git -C "$dir" rev-parse --symbolic-full-name "$2" 2>/dev/null)
   case "$ref" in
     refs/heads/*) printf '%s' "${ref#refs/heads/}" ;;
     refs/remotes/*)
@@ -972,6 +1020,10 @@ step_body() {
 start_step() {
   local id="$1" extra="${2:-}" name token body
   name=$(agent_name "$id"); token=$(new_token)
+  # clean leaves an agent that was taken over running, but its worktree is gone.
+  if [ "$PEFLEET_WORKTREE" = 1 ] && [ "$(get_field "$id" '.adopted != null and .worktree == null')" = true ]; then
+    park "$id" "the agent $name is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"; return 1
+  fi
   qset --arg id "$id" --arg t "$token" --arg n "$name" "$JQ_DEFS"'
     (.goals[] | select(.id == $id)) |= (cur_step.name as $s | .token = $t | .agent = $n | .nudges = 0 | .attempts[$s] += 1
       | (if .warnings then .warnings |= map(select(.step != $s)) else . end)
@@ -1400,10 +1452,10 @@ watch_parked() {
   fi
 }
 
-# The current commit of the goal's branch (empty without a worktree). The worktree may be on another one.
+# The current commit of the goal's branch (empty if the goal has none). The worktree may be on another one.
 head_commit() {
-  local wt; wt=$(get_field "$1" '.worktree // empty')
-  [ -z "$wt" ] || git -C "$wt" rev-parse -q --verify "refs/heads/$(get_field "$1" .branch)" 2>/dev/null
+  local repo; repo=$(get_field "$1" '.repo // .worktree // empty')
+  [ -z "$repo" ] || git -C "$repo" rev-parse -q --verify "refs/heads/$(get_field "$1" .branch)" 2>/dev/null
 }
 
 announce_gate() {
@@ -1565,11 +1617,16 @@ tell_repeat() {
   notify_human "pefleet: $id needs a person" "$name: $text"
 }
 
-# The goal's own prompt is left out. An errand never goes to a new worker, so the worker knows it.
+# The goal's own prompt is left out. An errand never goes to a new worker, so the worker knows it, unless
+# it was taken over and has not had a step yet.
 # On failure print the reason and return 1.
 errand_body() {
   local id="$1" name="$2" text="$3"
   printf '%s\n' "This is an errand, not a step of the goal. $(get_field "$id" 'if .status == "done" then "The goal is done, but its result is still being watched." else "The goal waits for a person at the gate " + cur_step.name + "." end') Meanwhile $name found something to fix. Fix only this, on top of your earlier work, and then stop. Do not go on to other steps."
+  if [ "$(get_field "$id" '.attempts == null')" = true ]; then
+    printf '\n%s\n' "For context, this is the goal. Do not start on it:"
+    get_field "$id" .prompt | awk '{ print "> " $0 }'
+  fi
   printf '\n%s\n' "--- What $name found ---"
   awk '{ print "> " $0 }' <<<"$text"
   rules_text "$id" "$(get_field "$id" duty.name)"
@@ -1862,6 +1919,19 @@ cmd_init() {
   echo "Created $PEFLEET_QUEUE"
 }
 
+# Print the steps from a file, or those of a pipeline. On failure print the reason and return 1.
+read_steps() {
+  local json
+  json=$(jq -c . "$1" 2>/dev/null) || { printf 'cannot read the %s: %s' "${2:-step definitions}" "$1"; return 1; }
+  printf '%s' "$json"
+}
+read_pipeline() {
+  local file
+  case "$1" in *[!a-z0-9-]*|"") printf 'malformed pipeline name: %s' "$1"; return 1 ;; esac
+  file=$(find_file pipelines "$1.json") || { printf 'no such pipeline: %s' "$1"; return 1; }
+  read_steps "$file" pipeline
+}
+
 csv_json() { jq -cn --arg s "$1" '$s | split(",") | map(select(length > 0))'; }
 
 # Print the files that goals refer to and that do not exist. Reads an array of goals.
@@ -1887,7 +1957,7 @@ cmd_check() {
 
 cmd_add() {
   need_queue
-  local id="${1:-}" prompt="${2:-}" after="" res="" tmo="null" cwd="$PWD" arts="[]" base="" steps="null" copy="[]" setup="null" backend="" branch="" agent_args="" file
+  local id="${1:-}" prompt="${2:-}" after="" res="" tmo="null" cwd="$PWD" arts="[]" base="" steps="null" copy="[]" setup="null" backend="" branch="" agent_args=""
   [ -n "$id" ] && [ -n "$prompt" ] || die "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]"
   shift 2
   while [ $# -gt 0 ]; do
@@ -1899,11 +1969,9 @@ cmd_add() {
       --base) base="$2"; shift 2 ;;
       --pipeline)
         [ "$steps" = null ] || die "use either --pipeline or --steps-file"
-        case "$2" in *[!a-z0-9-]*|"") die "malformed pipeline name: $2" ;; esac
-        file=$(find_file pipelines "$2.json") || die "no such pipeline: $2"
-        steps=$(jq -c . "$file" 2>/dev/null) || die "cannot read the pipeline: $file"; shift 2 ;;
+        steps=$(read_pipeline "$2") || die "$steps"; shift 2 ;;
       --steps-file) [ "$steps" = null ] || die "use either --pipeline or --steps-file"
-        steps=$(jq -c . "$2" 2>/dev/null) || die "cannot read the step definitions: $2"; shift 2 ;;
+        steps=$(read_steps "$2") || die "$steps"; shift 2 ;;
       --artifact) arts=$(jq -c --arg a "$2" '. + [$a]' <<<"$arts"); shift 2 ;;
       --copy) copy=$(jq -c --arg a "$2" '. + [$a]' <<<"$copy"); shift 2 ;;
       --setup) setup=$(jq -cn --arg a "$2" '$a'); shift 2 ;;
@@ -1935,6 +2003,205 @@ cmd_add() {
   lock_release
   echo "Added $id"
 }
+
+# --- Taking over existing work ----------------------------------------------------
+# Put work that was started without pefleet into the queue at a later step, as if pefleet had brought it
+# there. Everything is checked before anything changes. The rename of the agent and the write happen
+# under the queue lock, the rename first: if the goal were visible before its worker has the name that
+# pefleet looks for, a daemon would start a second worker.
+cmd_adopt() {
+  need_queue
+  local id="${1:-}" prompt="${2:-}" res="" tmo=null cwd="$PWD" base="" base_commit="" steps=null copy="[]" setup=null backend="" branch="" agent_args=""
+  local at="" given="" target="" parked="" reason="" asked="[]" usage
+  usage="usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s] [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex]"
+  [ -n "$id" ] && [ -n "$prompt" ] || die "$usage"
+  shift 2
+  while [ $# -gt 0 ]; do
+    [ $# -ge 2 ] || die "unknown option, or one without a value: $1"
+    case "$1" in
+      --pipeline) [ "$steps" = null ] || die "use either --pipeline or --steps-file"; steps=$(read_pipeline "$2") || die "$steps" ;;
+      --steps-file) [ "$steps" = null ] || die "use either --pipeline or --steps-file"; steps=$(read_steps "$2") || die "$steps" ;;
+      --branch) branch="$2" ;;
+      --at) at="$2" ;;
+      --worktree) given="$2"; [ -n "$2" ] || die "--worktree is empty" ;;
+      --agent) target="$2"; [ -n "$2" ] || die "--agent is empty" ;;
+      --park) parked=1; reason="$2" ;;
+      --base) base="$2" ;;
+      --base-commit) base_commit="$2" ;;
+      --asked) asked=$(jq -c --arg a "$2" '. + [$a]' <<<"$asked") ;;
+      --resources) res="$2" ;;
+      --timeout-min) tmo="$2" ;;
+      --cwd) cwd="$2" ;;
+      --agent-args) agent_args="$2" ;;
+      --copy) copy=$(jq -c --arg a "$2" '. + [$a]' <<<"$copy") ;;
+      --setup) setup=$(jq -cn --arg a "$2" '$a') ;;
+      --backend) backend="$2" ;;
+      *) die "unknown option: $1" ;;
+    esac
+    shift 2
+  done
+  [ "$steps" != null ] && [ -n "$branch" ] && [ -n "$at" ] || die "$usage"
+  [ "$PEFLEET_WORKTREE" = 1 ] || die "adopt needs worktrees, but PEFLEET_WORKTREE turns them off"
+  if [ -n "$target" ]; then
+    [ -n "$given" ] || die "--agent needs --worktree, the worktree the agent works in"
+    [ "${backend:-$PEFLEET_BACKEND}" = herdr ] || die "only Herdr can hand over an agent. Leave out --agent to start a new worker"
+    backend=herdr
+  fi
+
+  # The step, and the errands that were tried before
+  local idx why
+  idx=$(jq -r --arg at "$at" 'if type == "array" then [.[] | .name?] | index([$at]) // empty else empty end' <<<"$steps")
+  [ -n "$idx" ] || die "there is no step $at"
+  if [ -n "$parked" ]; then
+    [ -n "$reason" ] || die "--park needs a reason"
+    [ "$(jq -r --argjson i "$idx" '.[$i].type // "agent"' <<<"$steps")" != gate ] || die "$at is a gate, where the goal waits for a person anyway. Leave out --park"
+  fi
+  # A key can contain "=". Blanks around it do not count, as in the output of a watcher.
+  asked=$(jq -c 'map(split("=") | {watcher: .[0], key: (.[1:] | join("=") | sub("^\\s+"; "") | sub("\\s+$"; ""))})' <<<"$asked")
+  why=$(jq -r --argjson steps "$steps" '[$steps[] | .watch? // [] | .[]?] as $w | [.[]
+    | if .key == "" or (.key | test("\n")) then "--asked needs WATCHER=KEY with a key on one line: \(.watcher)"
+      elif .watcher | IN($w[]) | not then "--asked: no gate has the watcher \(.watcher)" else empty end] | .[0] // empty' <<<"$asked")
+  [ -z "$why" ] || die "$why"
+
+  # The repository. None of this depends on the queue, and it can take a while.
+  local main top prefix wt="" cur place ref meant tip start dir other
+  cwd=$(cd "$cwd" 2>/dev/null && pwd) || die "the working directory does not exist"
+  top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) && main=$(main_checkout "$cwd") && [ -n "$main" ] || die "not a git repository: $cwd"
+  prefix=$(git -C "$cwd" rev-parse --show-prefix); prefix="${prefix%/}"
+  # Compare the whole name: where the file system ignores case, git finds a branch under a wrong spelling too.
+  git -C "$main" for-each-ref --format='%(refname)' refs/heads | grep -F -x -- "refs/heads/$branch" >/dev/null \
+    || die "there is no local branch $branch (adopt never creates one)"
+  place=$(git -C "$main" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree / { w = substr($0, 10) } $0 == b { print w; exit }')
+  if [ -n "$given" ]; then
+    wt=$(git -C "$given" rev-parse --show-toplevel 2>/dev/null)
+    git -C "$main" worktree list --porcelain | grep -F -x -- "worktree ${wt:-?}" >/dev/null || die "not a worktree of $main: $given"
+    [ "$wt" != "$main" ] || die "the main checkout cannot be the worktree of a goal: $wt"
+    cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
+    [ -n "$cur" ] || die "the worktree is not on any branch (detached HEAD): $wt"
+    [ "$cur" = "$branch" ] || [ "$(jq -n --argjson s "$steps" --argjson i "$idx" "$JQ_DEFS"'{steps: $s, step: $i} | may_stray')" = true ] \
+      || die "the worktree is on another branch: $wt ($cur)"
+    [ -d "$wt/$prefix" ] || die "the working directory does not exist in the worktree: $prefix"
+    # The directory has to outlive the worktree.
+    if [ "$top" = "$wt" ]; then
+      cwd="$main${prefix:+/$prefix}"
+      [ "$(git -C "$cwd" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || die "there is no ${prefix:-working tree} in the main checkout. Say with --cwd where a new worker would start"
+    fi
+  else
+    cur=$(worktree_root "$main"); cur="$(cd "$cur" 2>/dev/null && pwd -P || printf '%s' "$cur")/$id"
+    if [ ! -e "$cur" ] && git -C "$main" worktree list --porcelain | grep -F -x -- "worktree $cur" >/dev/null; then
+      die "the worktree $cur is gone, but git still lists it. Run git worktree prune first"
+    fi
+    [ ! -e "$cur" ] && [ ! -L "$cur" ] || [ "$cur" -ef "$place" ] || die "something is in the place of the worktree: $cur"
+  fi
+  if [ -n "$place" ] && [ "$place" != "$wt" ]; then
+    if [ "$place" = "$main" ]; then die "the main checkout is on the branch $branch. Switch it to another one first: $main"
+    elif [ ! -d "$place" ]; then die "the worktree of the branch $branch is gone: $place. Run git worktree prune first"
+    else die "the branch $branch is checked out in $place. Use --worktree to take that over too"; fi
+  fi
+  # During a rebase, git does not list the branch, but does not let anybody else check it out either.
+  dir=$(cd "$main" && cd "$(git rev-parse --git-common-dir)" && pwd)
+  other=$(cat "$dir"/rebase-*/head-name "$dir"/worktrees/*/rebase-*/head-name 2>/dev/null)
+  if grep -F -x -- "refs/heads/$branch" <<<"$other" >/dev/null; then
+    die "the branch $branch is in the middle of a rebase. Finish that first"
+  fi
+  # Look at the base from the main checkout. In the worktree of the goal, HEAD would be the goal itself.
+  ref="${base:-$PEFLEET_BASE}"; meant=$(target_from "$main" "$ref")
+  [ -n "$meant" ] && [ "$meant" != "$branch" ] || die "cannot tell which branch the work is meant for (from $ref). Name one with --base"
+  tip=$(git -C "$main" rev-parse -q --verify "refs/heads/$branch^{commit}") || die "cannot read the branch $branch"
+  if [ -n "$base_commit" ]; then
+    start=$(git -C "$main" rev-parse -q --verify "$base_commit^{commit}" 2>/dev/null) || die "no such commit: $base_commit"
+    git -C "$main" merge-base --is-ancestor "$start" "$tip" || die "the base commit is not an ancestor of $branch: $base_commit"
+  else
+    start=$(git -C "$main" merge-base "$tip" "$ref" 2>/dev/null) || die "$branch and $ref have no commit in common. Name the start with --base-commit"
+  fi
+
+  local goal problems agent="" pane="" old="" name
+  name=$(agent_name "$id")
+  goal=$(jq -cn --arg id "$id" --arg p "$prompt" --arg cwd "$cwd" --arg base "$base" --arg backend "$backend" --arg branch "$branch" --arg args "$agent_args" \
+    --argjson tmo "$tmo" --argjson res "$(csv_json "$res")" --argjson steps "$steps" --argjson copy "$copy" --argjson setup "$setup" \
+    --arg repo "$main" --arg wt "$wt" --arg workdir "${wt:+$wt${prefix:+/$prefix}}" --arg start "$start" --arg ref "$ref" --arg meant "$meant" \
+    --argjson at "$idx" --arg sha "$tip" --arg reason "$reason" --argjson asked "$asked" --argjson now "$(now)" "$JQ_DEFS"'
+    {id: $id, prompt: $p, cwd: $cwd, after: [], resources: $res, steps: $steps, branch: $branch, repo: $repo,
+       base_commit: $start, base_ref: $ref, target: $meant, adopted: {at: $now}}
+     + (if $tmo != null then {timeout_min: $tmo} else {} end)
+     + (if $base != "" then {base: $base} else {} end)
+     + (if $backend != "" then {backend: $backend} else {} end)
+     + (if $args != "" then {agent_args: $args} else {} end)
+     + (if $copy != [] then {copy: $copy} else {} end)
+     + (if $setup != null then {setup: $setup} else {} end)
+     + (if $wt != "" then {worktree: $wt, workdir: $workdir} else {} end)
+     | (if $wt != "" then .adopted.worktree = $wt else . end) | adopted($at; $sha; $reason; $asked; $now)') || die "cannot parse the arguments"
+
+  lock_acquire
+  problems=$(q -r --argjson g "$goal" "$JQ_DEFS .goals += [\$g] | problems | .[]") || refuse "cannot read queue.json"
+  [ -n "$problems" ] || problems=$(jq -cn --argjson g "$goal" '[$g]' | missing_files)
+  [ -z "$problems" ] || refuse "$problems"
+  # A done goal counts here, because clean would remove the worktree.
+  other=$(q -r --arg wt "$wt" '[.goals[] | select(.worktree != null and .worktree == $wt) | .id] | .[0] // empty')
+  [ -z "$other" ] || refuse "the goal $other uses this worktree: $wt"
+  # A goal that has not started would find the worktree at its own place, and use it.
+  other=$(basename "${wt:-/}")
+  if [ "$(get_field "$other" '.status != "done" and .worktree == null')" = true ] \
+    && [ "$(worktree_root "$(main_checkout "$(get_field "$other" '.cwd // "."')")")/$other" -ef "$wt" ]; then
+    refuse "the goal $other will use this worktree: $wt"
+  fi
+  for other in $(q -r --arg b "$branch" --arg p "$PEFLEET_BRANCH_PREFIX" '.goals[] | select(.status != "done" and (.branch // ($p + .id)) == $b) | .id'); do
+    [ "$(main_checkout "$(get_field "$other" '.repo // .cwd // "."')")" != "$main" ] || refuse "the goal $other uses the branch $branch"
+  done
+  other=$(q -r --argjson g "$goal" --argjson ph "$(ph)" "$JQ_DEFS"'held_except($g.id; $ph) as $h | $g | holds($ph) | map(select(IN($h[]))) | join(", ")')
+  [ -z "$other" ] || refuse "another goal holds resources that $id would hold from now on: $other"
+
+  if [ -n "$target" ]; then
+    if ! agent=$(herdr_agent "$target"); then
+      ! herdr_agent "$name" >/dev/null || agent="$agent. There is one named $name. If that is the one you mean, use --agent $name"
+      refuse "cannot find the agent $target: $agent"
+    fi
+    pane=$(jq -r '.pane_id // empty' <<<"$agent"); old=$(jq -r '.name // empty' <<<"$agent")
+    [ -n "$pane" ] || refuse "Herdr does not say in which pane the agent $target is"
+    [ "$(q --arg n "$old" 'any(.goals[]; "pf-" + .id == $n)')" != true ] || refuse "the agent $target is the worker of the goal ${old#pf-}"
+    case "$(jq -r .agent_status <<<"$agent")" in
+      idle|"done") ;;
+      *) refuse "the agent $target is not free (status: $(jq -r .agent_status <<<"$agent")). Wait until it is idle" ;;
+    esac
+    dir=$(jq -r '.foreground_cwd // .cwd // empty' <<<"$agent")
+    [ -n "$dir" ] && [ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" = "$wt" ] || refuse "the agent $target does not work in the worktree, but in ${dir:-an unknown directory}"
+  fi
+  # A worker that is there already would get the next step, whoever started it.
+  if [ "${backend:-$PEFLEET_BACKEND}" = herdr ] && other=$(herdr_agent "$name") && [ "$(jq -r .pane_id <<<"$other")" != "$pane" ]; then
+    refuse "there is an agent named $name already$([ -n "$target" ] || printf ' (take it over with --agent %s, or rename it)' "$name")"
+  fi
+
+  # From here on, a signal must not leave the agent renamed without a goal. It is taken, but does nothing.
+  trap : HUP INT TERM
+  if [ -n "$target" ]; then
+    if [ "$old" = "$name" ]; then old=""
+    elif ! why=$(herdr_rename "$pane" "$name"); then
+      # A missing answer does not mean that nothing happened.
+      other=$(herdr_agent "$pane") || refuse "cannot rename the agent $target: $why. It is unknown whether the agent in the pane $pane is called $name now. The goal is not in the queue. To give the agent its name back: herdr agent rename $pane ${old:---clear}"
+      [ "$(jq -r '.name // empty' <<<"$other")" = "$name" ] || refuse "cannot rename the agent $target: $why"
+    fi
+    goal=$(jq -c --arg pane "$pane" --arg old "$old" --arg name "$name" --arg dir "$dir" \
+      '. + {agent: $name, pane: $pane, workdir: $dir} | .adopted.agent = {name: (if $old == "" then null else $old end), pane: $pane}' <<<"$goal")
+  fi
+  if ! _qwrite --argjson g "$goal" '.goals += [$g]'; then
+    if [ -n "$target" ] && [ "$(jq -r '.name // empty' <<<"$agent")" != "$name" ] && ! why=$(herdr_rename "$pane" "$old"); then
+      refuse "cannot write the queue, and cannot give the agent its name back ($why). The goal is not in the queue, but the agent in the pane $pane is still called $name. ${old:+Its name was $old. }Run: herdr agent rename $pane ${old:---clear}"
+    fi
+    refuse "cannot write the queue, so nothing was changed"
+  fi
+  lock_release
+  trap - HUP INT TERM
+
+  why=$(jq -r "$JQ_DEFS"'"\(step_label) (\(.status))"' <<<"$goal")
+  log "ADOPT $id: at $why, branch $branch${target:+, agent ${old:-$pane} is now $name}"
+  echo "Adopted $id at $why"
+  echo "  branch    $branch at ${tip:0:12}, from ${start:0:12}, meant for $meant"
+  [ -z "$wt" ] || echo "  worktree  $wt$([ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || printf ' (has uncommitted changes)')"
+  [ -z "$target" ] || echo "  agent     ${old:-$pane} is now $name"
+  echo "To go back: pefleet.sh rm $id${target:+, then: herdr agent rename $name ${old:---clear}}"
+}
+# Give up while holding the queue lock
+refuse() { lock_release; die "$@"; }
 
 cmd_list() {
   need_queue
@@ -1985,18 +2252,27 @@ cmd_rm() {
     launching|running) die "$id is running. Stop it first (done or reset)" ;;
   esac
   [ "$(get_field "$id" '.errand != null')" != true ] || die "the worker of $id is on an errand. Cancel it first (reject, done or reset)"
-  local wt; wt=$(get_field "$id" '.worktree // empty')
+  local wt note; wt=$(get_field "$id" '.worktree // empty'); note=$(adopted_note "$id")
   qset --arg id "$id" 'del(.goals[] | select(.id == $id))' || die "cannot write the queue"
   rm -rf "${PEFLEET_HOME:?}/goals/$id"
   echo "Removed $id"
   [ -z "$wt" ] || echo "The worktree and its branch are kept: $wt"
+  [ -z "$note" ] || echo "$note"
+}
+# What a person has to know about an agent that was taken over: pefleet did not open its terminal, so it
+# does not close it. A goal with a workspace has another worker by now, one that pefleet started.
+adopted_note() {
+  [ "$(get_field "$1" '.adopted.agent != null and .workspace == null')" = true ] && [ -n "$(term_state "$1")" ] || return 0
+  get_field "$1" '"The agent pf-\(.id) was taken over, so it keeps running. "
+    + (if .adopted.agent.name then "To give it its old name back: herdr agent rename pf-\(.id) \(.adopted.agent.name)"
+       else "To take its name away: herdr agent rename pf-\(.id) --clear" end)'
 }
 
 # Remove the worktrees of finished goals. Branches stay, and so do the results on them.
 # git does the removal, without --force: it refuses if there are uncommitted changes or untracked files.
 cmd_clean() {
   need_queue
-  local ids id wt repo ws out rc=0
+  local ids id wt repo ws out note rc=0
   if [ $# -gt 0 ]; then ids="$*"; else ids=$(q -r '.goals[] | select(.status == "done" and .worktree != null) | .id'); fi
   for id in $ids; do
     [ "$(get_field "$id" .status)" = "done" ] || { echo "$id: kept, because it is not done" >&2; rc=1; continue; }
@@ -2005,12 +2281,14 @@ cmd_clean() {
     # Without .workdir the goal is no longer watched, so no errand can start while the worktree goes away.
     goal_if "$id" '.status == "done" and .errand == null' '(if .workdir then .cleaning = .workdir else . end) | del(.workdir)' \
       || { echo "$id: kept, because its worker is on an errand (done cancels it)" >&2; rc=1; continue; }
+    note=$(adopted_note "$id")
     if out=$(git -C "$repo" worktree remove "$wt" 2>&1); then
       # The worker's place has lost its working directory, so close it too
       [ -z "$ws" ] || term_close "$id" "$ws" >/dev/null 2>&1 || true
       qset --arg id "$id" --argjson now "$(now)" \
-        '(.goals[] | select(.id == $id)) |= (.cleaned_at = $now | del(.worktree, .workdir, .workspace, .pane, .cleaning))'
+        '(.goals[] | select(.id == $id)) |= (.cleaned_at = $now | del(.worktree, .workdir, .workspace, .pane, .cleaning, .adopted.worktree))'
       log "CLEAN $id: removed the worktree ${wt} (branch $(get_field "$id" .branch) is kept)"
+      [ -z "$note" ] || echo "$note"
     else
       goal_if "$id" '.cleaning != null' '(.workdir //= .cleaning) | del(.cleaning)'
       echo "$id: worktree kept ($(tail -1 <<<"$out"))" >&2; rc=1
@@ -2145,6 +2423,16 @@ Usage: pefleet.sh <command> [arguments]
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend herdr|rex
                              --branch NAME       --agent-args ARGS
+  adopt <id> <prompt> --branch NAME --at STEP [...]
+                           take over existing work at a later step. Options:
+                             --pipeline NAME, --steps-file JSON (one of them is required)
+                             --worktree PATH     a worktree that exists
+                             --agent NAME|PANE   a running agent of Herdr that works in it
+                             --park REASON       park it there instead of going on
+                             --base-commit SHA   where the branch started
+                             --asked WATCHER=KEY an errand that was tried before (repeatable)
+                             and from add: --resources --timeout-min --cwd --base --copy --setup
+                             --backend --agent-args
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   next                     print the goals that could start or resume now, without starting them
@@ -2170,6 +2458,7 @@ cmd="${1:-help}"; [ $# -gt 0 ] && shift
 case "$cmd" in
   init) cmd_init ;;
   add) cmd_add "$@" ;;
+  adopt) cmd_adopt "$@" ;;
   list|ls) cmd_list ;;
   check) cmd_check ;;
   next) need_queue; q -r --argjson ph "$(ph)" "$JQ_DEFS claimable(\$ph) | .[].id" ;;
