@@ -4,6 +4,8 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-13
+
 pefleet is a program in Rust now, and the bash script `pefleet.sh` is gone. Commands, settings, `queue.json` and everything else in `.pefleet` work as before.
 
 ### Changing over from `pefleet.sh`

@@ -41,7 +41,11 @@ Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
 
 ## Install
 
-With Homebrew, on macOS and Linux. This brings jq if your system has none. The command is on the page of the [releases](https://github.com/kadoppe/pefleet/releases).
+With Homebrew, on macOS and Linux. This brings jq if your system has none.
+
+```bash
+brew install kadoppe/tap/pefleet
+```
 
 Or download the archive for your system from the [releases](https://github.com/kadoppe/pefleet/releases), unpack it, and link `pefleet` into a directory in your `PATH`. Leave the executable next to the directories that come with it. macOS blocks an archive that a browser has downloaded, because pefleet is not notarized. Get it with `curl -LO` or `gh release download` instead.
 
