@@ -329,13 +329,6 @@ test_parked_goal_holds_resource_and_blocks_dependents() {
 }
 
 # --- Deciding completion ------------------------------------------------------
-test_done_requires_declaration_and_artifact() {
-  quiet p add a "A" --artifact out/result.txt
-  behave a make:out/result.txt
-  quiet p tick; eq running "$(status a)"
-  quiet p tick; eq "done" "$(status a)"
-}
-
 test_declaration_without_artifact_is_nudged_once_then_parked() {
   quiet p add a "A" --artifact result.txt
   quiet p tick
@@ -393,14 +386,6 @@ test_stale_declaration_is_ignored_after_continue() {
 }
 
 # --- Handing over to a person -------------------------------------------------
-test_blocked_agent_parks() {
-  quiet p add a "A"
-  behave a blocked
-  quiet p tick; quiet p tick
-  eq park "$(status a)"
-  eq 1 "$(calls '^agent prompt pf-a')" "nothing is sent to an agent that waits at a dialog"
-}
-
 test_undelivered_prompt_parks_after_two_sends() {
   quiet p add a "A"
   behave a nodeliver
@@ -1275,17 +1260,6 @@ test_step_permissions_must_be_booleans() {
   ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "p", "any_branch": 1}]')"
 }
 
-test_continue_resumes_the_parked_step() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "design"}, {"name": "impl", "prompt": "implement"}]')"
-  quiet p tick; behave a human; quiet p tick; quiet p tick
-  eq park "$(status a)"; eq "2/2 impl" "$(step a)"
-  behave a "done"
-  quiet p continue a "use approach A"
-  eq running "$(status a)"; eq "2/2 impl" "$(step a)"
-  quiet p tick; eq "done" "$(status a)"
-}
-
 test_step_timeout_overrides_goal_timeout() {
   quiet p add a "A" --timeout-min 60 --steps-file "$(steps_file '[
     {"name": "design", "prompt": "design", "timeout_min": 0}, {"name": "impl", "prompt": "implement"}]')"
@@ -1459,16 +1433,6 @@ checked() { steps_file "[{\"name\": \"impl\", \"prompt\": \"I\", \"checks\": $1}
 # The check passes once fixed.txt exists
 ext_wants_file() { echo 'test -e fixed.txt || { echo "please create fixed.txt"; exit 10; }' | ext team/file; }
 
-test_failed_check_sends_the_reason_and_passes_after_the_fix() {
-  ext_wants_file; quiet p add a "A" --steps-file "$(checked '["team/file"]')"
-  quiet p tick; local before; before=$(field a .token)
-  behave a make:fixed.txt; quiet p tick
-  eq running "$(status a)"; has "$(last_request a)" "please create fixed.txt"
-  ng test "$before" = "$(field a .token)"
-  quiet p tick; eq "done" "$(status a)"
-  ng grep -q ERROR "$PEFLEET_HOME/pefleet.log"
-}
-
 test_declaration_from_before_the_check_does_not_count_again() {
   ext_wants_file; quiet p add a "A" --steps-file "$(checked '["team/file"]')"
   quiet p tick; behave a silent; quiet p tick
@@ -1599,17 +1563,6 @@ add_gated() { # add_gated <id> [more arguments for add...]
     {"name": "design", "prompt": "write a design note"},
     {"name": "review", "type": "gate", "note": "check the design"},
     {"name": "impl", "prompt": "implement it"}]')"
-}
-
-test_gate_stops_and_waits_for_human() {
-  add_gated a
-  quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq "2/3 review" "$(step a)"
-  eq 1 "$(calls '^agent prompt pf-a')" "nothing is requested from the worker at a gate"
-  eq 1 "$(wc -l < "$STUB/notify.log" | tr -d ' ')" "a person is notified"
-  has "$(p list)" "check the design"
-  quiet p tick; quiet p tick
-  eq gate "$(status a)" "further rounds do not move the goal on"
 }
 
 test_run_exits_while_goal_is_at_gate() {

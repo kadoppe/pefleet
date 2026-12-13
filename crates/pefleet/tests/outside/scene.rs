@@ -1,0 +1,419 @@
+//! What a test from outside can do: use pefleet, play the workers, and look at what came of it.
+//!
+//! The stand-ins are described in `tests/fake-herdr`, which also plays the workers of the other terminals. Helpers
+//! that can fail have `track_caller`, so that a failure names the line of the test.
+#![allow(dead_code)] // tests that are still to come need some of it
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::{Child, Command, Output, Stdio};
+use std::thread::{self, sleep};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::common::{Stage, executable, finished, read, repository, root, run_git, script, write};
+
+/// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
+const TERMINALS: [&str; 2] = ["herdr", "rex"];
+
+/// Play a story on every terminal, on each with a queue of its own.
+pub fn play(story: impl Fn(&mut Scene) + Sync) {
+    play_on(&TERMINALS, &story);
+}
+
+/// Play a story that has nothing to do with the terminal. It is only there so that the goals get on.
+pub fn play_on_one_terminal(story: impl Fn(&mut Scene) + Sync) {
+    play_on(&TERMINALS[..1], &story);
+}
+
+fn play_on(terminals: &[&'static str], story: &(impl Fn(&mut Scene) + Sync)) {
+    let test = thread::current().name().unwrap_or("a test").to_string();
+    let failed = thread::scope(|scope| {
+        let start = |terminal: &&'static str| {
+            let terminal = *terminal;
+            // A panic says the name of its thread.
+            let thread = thread::Builder::new().name(format!("{test} on {terminal}"));
+            let play = move || play_once(terminal, story);
+            thread.spawn_scoped(scope, play).unwrap()
+        };
+        let playing: Vec<_> = terminals.iter().map(start).collect();
+        let ends = playing.into_iter().map(|thread| thread.join());
+        ends.filter(Result::is_err).count()
+    });
+    let all = terminals.len();
+    assert!(failed == 0, "failed on {failed} of {all} terminals");
+}
+
+fn play_once(terminal: &'static str, story: &impl Fn(&mut Scene)) {
+    let mut scene = Scene::new(terminal);
+    story(&mut scene);
+    // A round survives a crash while it handles one goal, and only the log tells.
+    assert!(!scene.log().contains("crashed"), "pefleet crashed");
+    let dir = scene.stage.dir.to_path_buf();
+    drop(scene);
+    let gone = !dir.exists();
+    assert!(gone, "something still writes to {}", dir.display());
+}
+
+/// A queue of its own, with a terminal and whatever the test adds
+pub struct Scene {
+    stage: Stage,
+    terminal: &'static str,
+    settings: Vec<(String, String)>,
+}
+
+impl Scene {
+    fn new(terminal: &'static str) -> Self {
+        let mut scene = Scene {
+            stage: Stage::new(),
+            terminal,
+            settings: vec![],
+        };
+        for (name, value) in [
+            ("PEFLEET_WORKTREE", "0"),
+            ("PEFLEET_REQUIRE_COMMIT", "1"),
+            ("PEFLEET_VERIFY_SECS", "1"),
+            ("PEFLEET_IDLE_GRACE_SECS", "0"),
+            ("PEFLEET_TICK_SECS", "0.2"),
+            ("PEFLEET_MAX_PARALLEL", "2"),
+            ("PEFLEET_TIMEOUT_MIN", "60"),
+            ("PEFLEET_PARK_HOLDS", "1"),
+            ("PEFLEET_REX_READY_SECS", "3"),
+            // The daemon ends when no goal can go on by itself. To stay then is the real default.
+            ("PEFLEET_WAIT_HUMAN", "0"),
+        ] {
+            scene.set(name, value);
+        }
+        scene.run("init");
+        scene
+    }
+
+    // --- Using pefleet ---
+
+    /// A setting for the commands that follow
+    pub fn set(&mut self, name: &str, value: &str) {
+        self.settings.push((name.into(), value.into()));
+    }
+
+    /// Run a command that has to succeed, such as `reject a 'go with plan B'`, and give back what it says.
+    /// Single quotes hold words together. Paths start at [`Scene::dir`].
+    #[track_caller]
+    pub fn run(&self, line: &str) -> String {
+        let (code, said) = said(finished(self.pefleet(line), ""));
+        assert_eq!(code, Some(0), "pefleet {line}: {said}");
+        said
+    }
+
+    /// Run a command that pefleet has to refuse, and give back what it says.
+    #[track_caller]
+    pub fn refused(&self, line: &str) -> String {
+        let (code, said) = said(finished(self.pefleet(line), ""));
+        assert_eq!(code, Some(1), "pefleet {line}: {said}");
+        said
+    }
+
+    /// Start `run`. It ends with the test at the latest.
+    pub fn daemon(&self) -> Daemon {
+        let mut command = self.pefleet("run");
+        // What it says is in the log as well.
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+        Daemon(command.spawn().unwrap())
+    }
+
+    fn pefleet(&self, line: &str) -> Command {
+        let mut command = self.command(under_test());
+        command.args(words(line));
+        command
+    }
+
+    fn command(&self, program: PathBuf) -> Command {
+        let mut command = self.stage.command(program, self.terminal);
+        // Other tests want these of the stage.
+        command
+            .env_remove("PEFLEET_AGENT_ARGS")
+            .env_remove("HERDR_ENV");
+        let dir = self.dir();
+        command.current_dir(&dir).env("PWD", dir);
+        command.envs(self.settings.iter().cloned());
+        command
+    }
+
+    // --- What is there ---
+
+    /// Where commands run: the repository if there is one, or else an empty directory
+    pub fn dir(&self) -> PathBuf {
+        let repo = self.stage.dir.join("repo");
+        if repo.exists() {
+            repo
+        } else {
+            self.stage.dir.to_path_buf()
+        }
+    }
+
+    /// Create a repository with one commit on main, and work there from now on. Goals get worktrees.
+    pub fn repository(&mut self) {
+        repository(&self.stage.dir.join("repo"));
+        self.set("PEFLEET_WORKTREE", "1");
+    }
+
+    pub fn worktree(&self, id: &str) -> PathBuf {
+        self.stage.dir.join("repo.worktrees").join(id)
+    }
+
+    /// Run git in the repository, and give back what it prints.
+    pub fn git(&self, line: &str) -> String {
+        let words = words(line);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        run_git(&self.dir(), &words)
+    }
+
+    /// The commit that a branch is at
+    pub fn tip(&self, branch: &str) -> String {
+        self.git(&format!("rev-parse --verify refs/heads/{branch}"))
+    }
+
+    /// Write `steps.json`, for `add ... --steps-file steps.json`.
+    pub fn steps(&self, steps: &Value) {
+        write(&self.dir().join("steps.json"), &steps.to_string());
+    }
+
+    /// A check or a watcher of the person's own, in bash
+    pub fn extension(&self, name: &str, text: &str) {
+        let path = self.stage.home().join("extensions").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        script(&path, &format!("#!/usr/bin/env bash\n{text}"));
+    }
+
+    /// The directory for the notes of a goal
+    pub fn goal_dir(&self, id: &str) -> PathBuf {
+        self.stage.home().join("goals").join(id)
+    }
+
+    // --- The workers ---
+
+    /// What the worker of a goal does with its next request: `done`, `working`, `human`, `commit:FILE`, ...
+    pub fn behave(&self, id: &str, behavior: &str) {
+        self.stage.behave(&format!("pf-{id}"), behavior);
+    }
+
+    /// A worker that was left `working` declares its step done.
+    #[track_caller]
+    pub fn finish(&self, id: &str) {
+        let token = read(&self.stage.stub.join(format!("token.pf-{id}")));
+        assert!(!token.is_empty(), "the worker of {id} has no request");
+        let screen = self.screen(id) + &format!("⏺ PEFLEET_DONE: {id} {token}");
+        write(&self.screen_file(id), &screen);
+        self.stage.agent(&format!("pf-{id}"), "idle 99");
+    }
+
+    fn screen_file(&self, id: &str) -> PathBuf {
+        self.stage.stub.join("out").join(format!("pf-{id}"))
+    }
+
+    fn screen(&self, id: &str) -> String {
+        read(&self.screen_file(id))
+    }
+
+    /// The last thing that the worker of a goal was asked to do
+    #[track_caller]
+    pub fn last_request(&self, id: &str) -> String {
+        let screen = "\n".to_string() + &self.screen(id);
+        let (_, request) = screen
+            .rsplit_once("\n❯ ")
+            .unwrap_or_else(|| panic!("the worker of {id} has no request"));
+        request.into()
+    }
+
+    /// How often a text was sent to the worker of a goal
+    pub fn prompts(&self, id: &str) -> usize {
+        let call = format!("agent prompt pf-{id} ");
+        self.stage.count("calls.log", &call)
+    }
+
+    /// How many places of workers were closed
+    pub fn closed(&self) -> usize {
+        self.stage.count("calls.log", "workspace close")
+            + self.stage.count("rex-calls.log", "kill ")
+    }
+
+    // --- What came of it ---
+
+    #[track_caller]
+    pub fn goal(&self, id: &str) -> Value {
+        let queue: Value = serde_json::from_str(&read(&self.stage.queue())).unwrap();
+        let mut goals = queue["goals"].as_array().unwrap().iter();
+        let goal = goals.find(|goal| goal["id"] == id);
+        goal.unwrap_or_else(|| panic!("there is no goal {id} in {queue}"))
+            .clone()
+    }
+
+    #[track_caller]
+    pub fn status(&self, id: &str) -> String {
+        self.goal(id)["status"].as_str().unwrap().into()
+    }
+
+    /// The step that a goal is at, as `list` shows it, such as `2/3 review`
+    #[track_caller]
+    pub fn step(&self, id: &str) -> String {
+        let goal = self.goal(id);
+        let steps = goal["steps"].as_array().unwrap();
+        let at = goal["step"].as_u64().unwrap_or(0) as usize;
+        let name = steps[at]["name"].as_str().unwrap();
+        format!("{}/{} {name}", at + 1, steps.len())
+    }
+
+    pub fn log(&self) -> String {
+        read(&self.stage.home().join("pefleet.log"))
+    }
+
+    /// How many notifications a person got
+    pub fn notices(&self) -> usize {
+        self.stage.calls("notify.log").len()
+    }
+
+    /// Wait for something that another process does.
+    #[track_caller]
+    pub fn wait_until(&self, what: &str, holds: impl FnMut() -> bool) {
+        let limit = Duration::from_secs(30);
+        assert!(within(limit, holds), "waited in vain until {what}");
+    }
+
+    // --- Shipped extensions, one at a time ---
+
+    /// Run a shipped check or watcher for the goal `a`, which has a worktree. It has to end with this code and say
+    /// this. GitHub is `tests/fake-gh`, with the pull requests from [`Scene::pull`].
+    #[track_caller]
+    pub fn answers(&self, extension: &str, code: i32, text: &str) {
+        let goal = self.goal("a");
+        fs::create_dir_all(self.goal_dir("a")).unwrap();
+        let mut command = self.command(root().join("extensions").join(extension));
+        let worktree = self.worktree("a");
+        command.current_dir(&worktree).env("PWD", &worktree);
+        command
+            .env("PEFLEET_GH", root().join("tests/fake-gh"))
+            .env("PEFLEET_GITHUB_RETRY_SECS", "0")
+            .env("PEFLEET_GOAL_ID", "a")
+            .env("PEFLEET_GOAL_STATE", self.goal_dir("a"))
+            .env("PEFLEET_GOAL_BRANCH", goal["branch"].as_str().unwrap())
+            .env("PEFLEET_GOAL_BASE", goal["base_commit"].as_str().unwrap())
+            .env("PEFLEET_GOAL_TRANSCRIPT", "")
+            .env("PEFLEET_STEP_STARTED_AT", "0")
+            .env("PEFLEET_ERRAND_KEY", "");
+        let (found, said) = said(finished(command, ""));
+        assert_eq!(found, Some(code), "{extension}: {said}");
+        assert!(said.contains(text), "{extension}: no {text:?} in: {said}");
+    }
+
+    /// A pull request from a branch to main, with the commits that the branch has now. The state is `OPEN`, `MERGED`
+    /// or `CLOSED`.
+    pub fn pull(&self, branch: &str, number: u32, state: &str) {
+        let file = self.stage.stub.join("gh.json");
+        let mut pulls: Vec<Value> = match read(&file) {
+            none if none.is_empty() => vec![],
+            some => serde_json::from_str(&some).unwrap(),
+        };
+        pulls.push(json!({
+            "url": format!("https://github.invalid/pull/{number}"),
+            "branch": branch, "headRefOid": self.tip(branch), "baseRefName": "main",
+            "state": state, "isDraft": true, "body": "",
+        }));
+        write(&file, &json!(pulls).to_string());
+    }
+    /// From now on, every call of the GitHub CLI fails.
+    pub fn github_is_down(&self) {
+        write(&self.stage.stub.join("gh-down"), "");
+    }
+}
+
+impl Drop for Scene {
+    fn drop(&mut self) {
+        // Nobody can look at it later.
+        if thread::panicking() {
+            eprintln!("--- the log on {}\n{}", self.terminal, self.log());
+        }
+    }
+}
+
+/// `pefleet run`, in the background. If the test ends first, so does this.
+#[must_use = "it ends at once if it is not kept in a variable"]
+pub struct Daemon(Child);
+
+impl Daemon {
+    /// Wait until it ends by itself. The exit code is `None` if a signal has ended it.
+    #[track_caller]
+    pub fn ends(&mut self) -> Option<i32> {
+        let limit = Duration::from_secs(30);
+        assert!(within(limit, || !self.is_running()), "run does not end");
+        self.0.wait().unwrap().code()
+    }
+
+    pub fn is_running(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if !self.is_running() {
+            return;
+        }
+        // What it has started, such as a check, is in a process group of its own. Only pefleet can end that, so it
+        // has to get the chance.
+        // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
+        unsafe { libc::kill(self.0.id().cast_signed(), libc::SIGTERM) };
+        if !within(Duration::from_secs(10), || !self.is_running()) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+            assert!(thread::panicking(), "run did not end when it was told to");
+        }
+    }
+}
+
+fn within(limit: Duration, mut holds: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while !holds() {
+        if start.elapsed() > limit {
+            return false;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// The executable that cargo has built for these tests, or the one that a person names, as for `tests/run.sh`
+fn under_test() -> PathBuf {
+    let Some(named) = std::env::var_os("PEFLEET_UNDER_TEST") else {
+        return executable();
+    };
+    let path = PathBuf::from(named);
+    // cargo does not run the tests where it was started.
+    let fine = path.is_absolute() && path.is_file();
+    assert!(
+        fine,
+        "PEFLEET_UNDER_TEST is not the absolute path of a file: {path:?}"
+    );
+    path
+}
+
+fn said(output: Output) -> (Option<i32>, String) {
+    let text = [output.stdout, output.stderr].concat();
+    (output.status.code(), String::from_utf8(text).unwrap())
+}
+
+fn words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quoted) = (vec![], None::<String>, false);
+    for c in line.chars() {
+        if c == '\'' {
+            quoted = !quoted;
+            word.get_or_insert_default();
+        } else if c.is_whitespace() && !quoted {
+            words.extend(word.take());
+        } else {
+            word.get_or_insert_default().push(c);
+        }
+    }
+    assert!(!quoted, "a quote is not closed: {line}");
+    words.extend(word);
+    words
+}
