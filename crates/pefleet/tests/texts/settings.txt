@@ -7,6 +7,9 @@ $ pefleet done a
 $ pefleet list
 ID  STATUS  STEP  QUIET  WAITING-ON  NOTE
 a   done    -     -      -           -
+$ pefleet ls
+ID  STATUS  STEP  QUIET  WAITING-ON  NOTE
+a   done    -     -      -           -
 
 === mine.json
 {

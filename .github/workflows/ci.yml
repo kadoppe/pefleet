@@ -55,6 +55,7 @@ jobs:
           PEFLEET_UNDER_TEST: target/release/pefleet
           TEST_BACKEND: herdr
       - name: tests/run.sh against the release build, on rex
+        if: ${{ !cancelled() }}   # also if the one before has failed
         run: tests/run.sh
         env:
           PEFLEET_UNDER_TEST: target/release/pefleet

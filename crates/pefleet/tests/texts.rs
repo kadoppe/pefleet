@@ -6,10 +6,11 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use common::{Stage, Version, git, now, plain, put, read, repository, root, run, run_git, script};
-use common::{worker, write};
+use common::{outcome, worker, write};
 use pefleet::request::Requests;
 use pefleet::settings::Settings;
 use pefleet::{commands, extension};
@@ -312,6 +313,21 @@ fn what_add_says_and_writes() {
 }
 
 #[test]
+fn a_goal_gets_the_name_that_the_shell_has_for_the_directory() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    fs::create_dir(stage.dir.join("real")).unwrap();
+    let link = stage.dir.join("link");
+    symlink("real", &link).unwrap();
+    let mut command = stage.command(Version::Rust.path(), "herdr");
+    command.args(["add", "a", "x"]).current_dir(&link);
+    command.env("PWD", &link);
+    assert_eq!(outcome(&stage, command, "").code, Some(0));
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    assert_eq!(queue["goals"][0]["cwd"], json!(link));
+}
+
+#[test]
 fn what_decisions_say_and_write() {
     let stage = Stage::new();
     let repo = stage.dir.join("repo");
@@ -355,6 +371,7 @@ fn what_decisions_say_and_write() {
         &["reject", "d", "-"],
         &["reject", "g", "x", "--to", "three"],
         &["reject", "g", "x", "--to", "first"],
+        &["reject", "g", "x", "--to", ""],
         &["reject", "e", "x"],
         &["reject", "f", "x"],
         &["reject", "nobody", "x"],
@@ -485,7 +502,13 @@ fn every_command_goes_by_the_file_with_settings() {
     let stage = Stage::new();
     let conf = |text: &str| write(&stage.home().join("pefleet.conf"), text);
     conf("PEFLEET_QUEUE=\"$PEFLEET_HOME/mine.json\"\nPEFLEET_LOG=$PEFLEET_HOME/a/b.log\n");
-    let commands: &[&[&str]] = &[&["init"], &["add", "a", "x"], &["done", "a"], &["list"]];
+    let commands: &[&[&str]] = &[
+        &["init"],
+        &["add", "a", "x"],
+        &["done", "a"],
+        &["list"],
+        &["ls"],
+    ];
     let mut text = session(&stage, "rex", commands);
     text += &left(&stage, "mine.json");
     text += &left(&stage, "a/b.log");
@@ -775,11 +798,12 @@ fn what_an_extension_says_is_read_like_this() {
             "it took longer than 1s",
         ),
     ] {
+        let limit = if text.starts_with("sleep") { "1" } else { "60" };
         let found = extend(
             &stage,
             &goal,
             text,
-            &[("PEFLEET_EXTENSION_TIMEOUT_SECS", "1")],
+            &[("PEFLEET_EXTENSION_TIMEOUT_SECS", limit)],
         );
         assert_eq!(found, (answer, message.into()), "{text}");
     }
@@ -804,13 +828,21 @@ fn what_an_extension_learns_about_its_goal() {
         "errand": {"key": "conflict:1 2", "watcher": "w", "at": 88}, "step_started_at": 77});
     let show = |names: &str| format!("env | grep -E '^({names}|PWD=)' | LC_ALL=C sort");
     let about = "PEFLEET_(GOAL|STEP|ERRAND)_?";
+    // An extension also inherits the environment of this test, which may have a setting of its own.
+    let expected = read(&root().join("crates/pefleet/tests/texts/environment.txt"));
+    let stray = |line: &&str| {
+        let name = line.split('=').next().unwrap();
+        std::env::var_os(name).is_some() && !expected.contains(&format!("\n{name}="))
+    };
     let mut text = String::new();
     for (title, goal, names) in [("a step", work, "PEFLEET_"), ("an errand", errand, about)] {
         let (answer, _) = extend(&stage, &goal, &show(names), &[("PEFLEET_MINE", "my own")]);
         assert_eq!(answer, Answer::Fine);
         // The message is cut off, and the file is not.
         let said = read(&stage.home().join("extension-logs/a.team.mine.out"));
-        text += &format!("=== {title}\n{said}\n");
+        let said: Vec<&str> = said.lines().filter(|line| !stray(line)).collect();
+        let said = said.join("\n");
+        text += &format!("=== {title}\n{said}\n\n");
     }
     let text = text.replace(&*root().to_string_lossy(), "ROOT");
     expect("environment.txt", &plain(&stage, &text));
