@@ -143,7 +143,8 @@ impl Goal {
         names.extend(self.running_check().into_iter().flat_map(|c| c.holds));
         unique(names)
     }
-    fn holds_by_status(&self, park_holds: bool) -> Vec<String> {
+    /// The same without the program of a check. This is what is left when that has ended.
+    pub fn holds_by_status(&self, park_holds: bool) -> Vec<String> {
         if self.has_errand() {
             return self.needs_after_work();
         }

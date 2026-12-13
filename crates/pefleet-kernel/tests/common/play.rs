@@ -178,8 +178,8 @@ impl Player {
                     parked && g.running_check().is_some_and(|c| !c.cancelled)
                 });
                 if accepting {
-                    let passed = String::new();
-                    let why = Over::Answered { passed };
+                    let (answer, message) = (self.check_answer(), "look here".into());
+                    let why = Over::Answered { answer, message };
                     return Some(Event::CheckOver { goal, run, why });
                 }
                 Event::CheckAnswered {

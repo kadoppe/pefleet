@@ -457,7 +457,7 @@
         "type": "check_answered",
         "run": "r1",
         "answer": "fix",
-        "message": "",
+        "message": "hm",
         "token": "t2",
         "commit": "abc",
         "head": "abc"
@@ -470,7 +470,7 @@
         "done, check cancelled"
       ],
       "change": {"a": {"unset": ["check_run"]}},
-      "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+      "do": [{"log": "CHECK a: c/a: hm"}, {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
     },
     {
       "event": {"type": "check_over", "run": "r1", "why": "crashed"},
@@ -498,7 +498,12 @@
         "park, check of accept",
         "done, check cancelled"
       ],
-      "change": {"a": {"unset": ["check_run"]}}
+      "change": {"a": {"unset": ["check_run"]}},
+      "do": [
+        {
+          "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+        }
+      ]
     },
     {
       "event": {"type": "check_over", "run": "r1", "why": "stopped"},
@@ -526,7 +531,12 @@
         "park, check of accept",
         "done, check cancelled"
       ],
-      "change": {"a": {"unset": ["check_run"]}}
+      "change": {"a": {"unset": ["check_run"]}},
+      "do": [
+        {
+          "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+        }
+      ]
     },
     {
       "event": {"type": "look", "facts": {"worker": "idle", "record": "none"}},

@@ -774,7 +774,7 @@
     }
   },
   {
-    "name": "a check warns",
+    "name": "a check warns. What another one says has been logged when it ended",
     "now": 10000,
     "queue": {
       "goals": [
@@ -795,7 +795,7 @@
       "goal": "a",
       "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
       "checks": [
-        {"name": "c/a", "answer": "fine", "commit": "abc", "head": "def"},
+        {"name": "c/a", "answer": "fine", "commit": "abc", "head": "def", "message": "moved it"},
         {"name": "c/b", "answer": "fix", "message": "hm", "commit": "abc", "head": "def"}
       ]
     },

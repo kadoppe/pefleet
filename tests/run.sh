@@ -2948,6 +2948,15 @@ test_what_a_check_did_is_in_the_log_although_its_goal_is_done() {
   quiet p add b "B" --steps-file "$(two_steps)"; quiet p tick; quiet p tick; eq park "$(status b)"
   slow_check 'echo "moved it"; exit 0'; during_check "accept b" p "done" b
   eq "done" "$(status b)"; eq null "$(field b .step)"; has "$(plog)" "CHECK b: slow: moved it"
+  eq 1 "$(plog | grep -c "CHECK b: slow: moved it")"
+}
+
+test_done_during_a_check_warns_about_a_busy_worker() {
+  slow_check 'exit 0'; quiet p add a "A" --steps-file "$(two_steps)" --resources db; quiet p tick
+  # shellcheck disable=SC2329  # during_check calls it
+  finish_busy() { echo "working 50" > "$STUB/agents/pf-a"; p "done" a; }
+  during_check tick finish_busy
+  has "$(plog)" "WARN a: its worker pf-a is still working, but these resources will be free when the check slow has ended: db. Stop"
 }
 
 test_goal_that_is_damaged_during_a_check_can_be_removed() {

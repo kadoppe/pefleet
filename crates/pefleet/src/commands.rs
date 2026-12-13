@@ -493,21 +493,24 @@ fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Don
 /// How long to wait for the terminal before a warning is left out
 const WARNING_LIMIT: Duration = Duration::from_secs(2);
 
-/// Change the queue, and say so if that frees resources which the worker of the goal may still be using. A busy
-/// worker does not keep them, because one that is stuck would block them for good.
+/// Change the queue, and say so if that frees resources which the worker of the goal may still be using, now or at
+/// the end of a check that still runs. A busy worker does not keep them, because one that is stuck would block them
+/// for good.
 fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
     let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
     let park_holds = engine.settings.kernel.park_holds;
     // These commands also repair a goal that is damaged. One beyond its last step holds nothing that counts, and
     // looking for its last work step could take for ever.
     let sound = |goal: &&Goal| goal.step_idx() <= goal.step_count();
-    let held = |queue: &Queue| {
-        let goal = queue.goal(id).filter(sound);
-        goal.map(|goal| goal.holds(park_holds))
-    };
-    let kept = held(&settled.queue).unwrap_or_default();
-    let mut freed = held(&settled.before).unwrap_or_default();
-    freed.retain(|name| !kept.contains(name));
+    let after = settled.queue.goal(id).filter(sound);
+    let kept = after.map(|goal| goal.holds_by_status(park_holds));
+    let check = after.and_then(Goal::running_check);
+    let when = check.map_or("are free now".into(), |check| {
+        format!("will be free when the check {} has ended", check.name)
+    });
+    let held = settled.before.goal(id).filter(sound);
+    let mut freed = held.map_or_else(Vec::new, |goal| goal.holds(park_holds));
+    freed.retain(|name| !kept.iter().flatten().any(|kept| kept == name));
     let before = settled.before.goal(id).cloned();
     finish(engine, engine.follow(settled))?;
 
@@ -521,7 +524,7 @@ fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
         _ => return Ok(()),
     };
     engine.log(&format!(
-        "WARN {id}: its worker {} {doing}, but these resources are free now: {}. Stop the worker, or let it finish before another goal that needs them starts",
+        "WARN {id}: its worker {} {doing}, but these resources {when}: {}. Stop the worker, or let it finish before another goal that needs them starts",
         agent_name(id),
         freed.join(",")
     ));

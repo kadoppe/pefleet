@@ -283,12 +283,12 @@ impl Engine {
             commit: facts::branch_tip(&self.settings, goal),
             head: facts::head(&self.settings, goal),
         };
-        // In the log now, because `accept` can still be refused, and the check may have changed something.
-        let passed = match result.answer {
-            Answer::Fine => result.message.clone(),
-            _ => String::new(),
+        // The log gets it now, because `accept` can still be refused, and the check may have changed something.
+        let answered = Over::Answered {
+            answer,
+            message: result.message.clone(),
         };
-        match self.check_over(id, &begun.run, Over::Answered { passed }) {
+        match self.check_over(id, &begun.run, answered) {
             // Somebody has removed the record. Whether the goal is still the same comes out at the end.
             Ok(()) | Err(Halt::Overtaken(_)) => Ok(result),
             Err(halt) => Err(halt),

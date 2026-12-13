@@ -225,8 +225,8 @@ pub enum Event {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Over {
-    /// `accept` has its answer. `passed` is what the check said, if it passed.
-    Answered { passed: String },
+    /// `accept` has its answer.
+    Answered { answer: Answer, message: String },
     /// pefleet was told to end, and has ended it.
     Stopped,
     /// It has lost its pefleet, and has ended since.

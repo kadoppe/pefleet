@@ -6,6 +6,7 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ### What you have to do
 
+- **A check must not commit any more**, because its answer stands for the commit at which the checks began. If you have one that does, let the worker make the commit. Otherwise its goal is parked.
 - **The pipelines have new names.** `overnight` is now `full-pr`, and `quick` is now `quick-pr`. The old names no longer work, so change scripts and aliases that use them. Goals that are already in the queue are not affected. Restart the daemon after the update: while an old one runs, `add` still sees the old names.
 - **`quick-pr` ends with a gate.** Its pull request is watched for conflicts and failed checks like those of `full-pr`, and the goal is done only when you approve it. Goals that wait for it with `--after` wait for that too, and the daemon keeps running until then.
 
@@ -23,7 +24,7 @@ What users notice, newest version first. The version is that of the program. Bef
 ### Changed
 
 - The request that comes with pefleet for the step `impl` asks the worker to run only the affected tests while it works, and everything once at the end. This one and the one for `verify` also ask it not to prove more than somebody needs to know.
-- The answer of a check counts only if the branch and the worktree are still at the commit at which the checks began. Otherwise the checks begin again in the next round, and the third time the goal is parked. So a check must not commit any more.
+- The answer of a check counts only if the branch and the worktree are still at the commit at which the checks began. Otherwise the checks begin again in the next round, and the third time the goal is parked.
 - After a check that cannot tell yet (exit code 30), the next round asks only this check again, and not the ones before it.
 - `done` and `reset` during a check still take effect at once, but the goal keeps its resources and does not start again until the program of the check has ended. Until then, `rm`, `clean`, `continue` and `accept` refuse the goal.
 - `accept` refuses a goal whose step has checks while another goal holds the resources of that step. This can happen only with `PEFLEET_PARK_HOLDS=0`.

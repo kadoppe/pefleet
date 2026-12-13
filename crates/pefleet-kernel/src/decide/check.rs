@@ -169,13 +169,9 @@ impl Work<'_> {
         let name = &*record.name;
         // The program has ended, whatever its answer is worth.
         self.update(id, |g| g.del(&["check_run"]));
-        if answer == Answer::Fine {
-            self.log_passed(id, name, message);
-        }
-        if record.cancelled || !goal.is_busy() {
-            self.log(format!(
-                "INFO {id}: the check {name} has ended. Nobody needs its answer any more"
-            ));
+        let wanted = !record.cancelled && goal.is_busy();
+        self.log_end(id, name, answer, message, wanted);
+        if !wanted {
             return Ok(());
         }
         let duty = goal.duty();
@@ -283,12 +279,17 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// What a check says although it passes. It may have changed something, and the log has to show that, also if
-    /// nobody needs the answer any more.
-    fn log_passed(&mut self, id: &str, name: &str, message: &str) {
+    /// What a check says although it passes, or although nobody needs its answer any more. It may have changed
+    /// something, and nothing else would show that.
+    fn log_end(&mut self, id: &str, name: &str, answer: Answer, message: &str, wanted: bool) {
         let first = first_line(message);
-        if !first.is_empty() {
+        if !first.is_empty() && (answer == Answer::Fine || !wanted) {
             self.log(format!("CHECK {id}: {name}: {first}"));
+        }
+        if !wanted {
+            self.log(format!(
+                "INFO {id}: the check {name} has ended. Nobody needs its answer any more"
+            ));
         }
     }
 
@@ -378,12 +379,16 @@ impl Work<'_> {
                 ));
                 self.put_check(id, Phase::Queued, &CheckRun { lost, ..record });
             }
-            // It was cancelled, or belongs to `accept`.
-            Over::Answered { .. } | Over::Stopped | Over::Crashed => {
+            // From here on, it was cancelled or belongs to `accept`, so nobody runs it again.
+            Over::Answered { answer, message } => {
                 self.update(id, |g| g.del(&["check_run"]));
-                if let Over::Answered { passed } = why {
-                    self.log_passed(id, name, passed);
-                }
+                self.log_end(id, name, *answer, message, !record.cancelled);
+            }
+            Over::Stopped | Over::Crashed => {
+                self.update(id, |g| g.del(&["check_run"]));
+                self.log(format!(
+                    "INFO {id}: the answer of the check {name} is lost, because pefleet ended or could not write it. The check may have done its work"
+                ));
             }
         }
         Ok(())

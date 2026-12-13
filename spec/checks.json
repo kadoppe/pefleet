@@ -1828,7 +1828,7 @@
       "head": "abc"
     },
     "change": {"a": {"unset": ["check_run"]}},
-    "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+    "do": [{"log": "CHECK a: c/a: hm"}, {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
   },
   {
     "name": "an older version has finished the goal and left the record",
@@ -2621,9 +2621,9 @@
         }
       ]
     },
-    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"passed": ""}}},
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"answer": "fine", "message": ""}}},
     "change": {"a": {"unset": ["check_run"]}},
-    "do": []
+    "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
   },
   {
     "name": "a cancelled check is over (answered), and the log has what it said",
@@ -2654,9 +2654,58 @@
         }
       ]
     },
-    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"passed": "moved it\nand more"}}},
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "fine", "message": "moved it\nand more"}}
+    },
     "change": {"a": {"unset": ["check_run"]}},
-    "do": [{"log": "CHECK a: c/a: moved it"}]
+    "do": [
+      {"log": "CHECK a: c/a: moved it"},
+      {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}
+    ]
+  },
+  {
+    "name": "a cancelled check is over (answered), and it did not pass",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "person", "message": "moved it\nand more"}}
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {"log": "CHECK a: c/a: moved it"},
+      {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}
+    ]
   },
   {
     "name": "a check of accept is over (answered)",
@@ -2686,7 +2735,7 @@
         }
       ]
     },
-    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"passed": ""}}},
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"answer": "fine", "message": ""}}},
     "change": {"a": {"unset": ["check_run"]}},
     "do": []
   },
@@ -2718,9 +2767,51 @@
         }
       ]
     },
-    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"passed": "moved it\nand more"}}},
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "fine", "message": "moved it\nand more"}}
+    },
     "change": {"a": {"unset": ["check_run"]}},
     "do": [{"log": "CHECK a: c/a: moved it"}]
+  },
+  {
+    "name": "a check of accept is over (answered), and it did not pass",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "person", "message": "moved it\nand more"}}
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": []
   },
   {
     "name": "a cancelled check is over (stopped)",
@@ -2753,7 +2844,11 @@
     },
     "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "stopped"},
     "change": {"a": {"unset": ["check_run"]}},
-    "do": []
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
   },
   {
     "name": "a check of accept is over (stopped)",
@@ -2785,7 +2880,11 @@
     },
     "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "stopped"},
     "change": {"a": {"unset": ["check_run"]}},
-    "do": []
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
   },
   {
     "name": "a cancelled check is over (crashed)",
@@ -2818,7 +2917,11 @@
     },
     "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
     "change": {"a": {"unset": ["check_run"]}},
-    "do": []
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
   },
   {
     "name": "a check of accept is over (crashed)",
@@ -2850,7 +2953,11 @@
     },
     "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
     "change": {"a": {"unset": ["check_run"]}},
-    "do": []
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
   },
   {
     "name": "the end of an earlier run",
@@ -3657,7 +3764,11 @@
     },
     "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
     "change": {"a": {"unset": ["check_run"]}},
-    "do": []
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
   },
   {
     "name": "a damaged goal that still needs the check has to be repaired first",

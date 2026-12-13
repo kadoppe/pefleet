@@ -61,7 +61,7 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 
 `check_answered` and `check_over` carry no `seen`, because a check can outlast what happens to its goal. They carry `run`, the name that the caller gave the check in
 `start_check`. If the goal has no running `check_run` with that name, the answer is `stale`. If the record has `cancelled`, or a `token` that is not the one of the goal,
-the record goes away and nothing else happens.
+the record goes away, and the log says so. Nothing else happens.
 
 ## `times.json`
 

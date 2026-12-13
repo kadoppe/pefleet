@@ -1830,6 +1830,10 @@
     },
     "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
     "change": {"a": {"unset": ["check_run"]}},
-    "do": []
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
   }
 ]
