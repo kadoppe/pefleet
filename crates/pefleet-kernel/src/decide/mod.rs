@@ -12,7 +12,7 @@ use crate::effect::{Decision, Effect, Kind, Refusal, What};
 use crate::event::Event;
 use crate::queue::{Goal, Queue, Stamp};
 use crate::status::Time;
-use crate::{problems, text};
+use crate::{problems, text, times};
 
 /// Decide what follows from an event. Nothing has happened yet when this returns: the caller writes the queue,
 /// and then does what the effects say.
@@ -92,7 +92,7 @@ pub fn decide(
             };
             work.check_answered(&checked, *answer, message)?
         }
-        Event::CheckOver { goal, run, why } => work.check_over(goal, run, *why)?,
+        Event::CheckOver { goal, run, why } => work.check_over(goal, run, why)?,
         Event::Look { goal, seen, facts } => work.look(goal, seen, facts)?,
         Event::WatchAnswered {
             goal,
@@ -180,6 +180,8 @@ pub fn decide(
         Event::Clean { goal } => work.clean(goal)?,
         Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
     }
+    let sent_back = matches!(event, Event::Reject { .. });
+    times::record(queue, &mut work.queue, sent_back, now);
     Ok(Decision {
         queue: work.queue,
         effects: work.effects,

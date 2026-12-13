@@ -9,7 +9,7 @@ Use it when you have more work than you want to hand out one prompt at a time, a
 - **Trouble comes to you.** When a goal times out, stalls or needs an answer, pefleet parks it and sends a notification.
 - **The control is plain code.** pefleet never calls an LLM itself. Locks, timeouts and completion checks are deterministic.
 
-pefleet itself never pushes, opens pull requests or merges into your own branches. It tells the agents not to push either, except in steps that you mark with `push`.
+pefleet itself never pushes or opens pull requests. It moves a branch of yours only if you choose a pipeline that [lands on the trunk](#landing-on-the-trunk), and only after your approval. It tells the agents not to push either, except in steps that you mark with `push`.
 
 [docs/PATTERN.md](docs/PATTERN.md) explains the design and the reasons behind it.
 
@@ -34,14 +34,19 @@ You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
 - git, and bash 3.2 or later. The bash that comes with macOS is enough.
-- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/) for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own.
+- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/) for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The two pipelines that land on the trunk do not use the GitHub CLI.
+- git 2.38 or later, if you use these two.
 - macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 
 Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
 
 ## Install
 
-With Homebrew, on macOS and Linux. This brings jq if your system has none. The command is on the page of the [releases](https://github.com/kadoppe/pefleet/releases).
+With Homebrew, on macOS and Linux. This brings jq if your system has none.
+
+```bash
+brew install kadoppe/tap/pefleet
+```
 
 Or download the archive for your system from the [releases](https://github.com/kadoppe/pefleet/releases), unpack it, and link `pefleet` into a directory in your `PATH`. Leave the executable next to the directories that come with it. macOS blocks an archive that a browser has downloaded, because pefleet is not notarized. Get it with `curl -LO` or `gh release download` instead.
 
@@ -109,6 +114,14 @@ git show pefleet/hello
 pefleet clean
 ```
 
+For real work, give a goal a [pipeline](#shipped-pipelines-and-checks). `quick-trunk` implements it, runs all tests, waits for your approval and puts the result on your branch. `quick-pr` ends in a pull request instead:
+
+```bash
+pefleet add greeting "Greet people by their name" --pipeline quick-trunk
+```
+
+Its worker needs more permissions than the settings above give, such as running the tests and `git merge`, and writing to `.pefleet/goals`.
+
 The state lives in `./.pefleet`, so run every command from the same directory, or set `PEFLEET_HOME`.
 
 ## How it works
@@ -159,6 +172,61 @@ search-docs  pending  -           -      after:search@acceptance  -
 
 Under WAITING-ON, `after:` is a goal or step that has to come first, `res:` a resource that another goal has, and `check` a [check](#checks) of the goal itself that has not ended yet.
 
+For a goal at a gate, NOTE says how long ago it got there: `waiting for review for 3h12m`. This includes [errands](#watching-goals-that-wait).
+
+### Where the time goes
+
+`times` shows how long each goal has spent working and waiting. With an ID, it shows the steps of that goal:
+
+```text
+$ pefleet times
+GOAL    WORKING  WAITING  PARKED  GATE   ERRANDS  NOTE
+search  1h48m    5m12s    -       3h12m  6m40s    now at impl: working
+tags    22m05s   -        41m10s  -      -        now at main: parked; incomplete, recorded since 2026-12-13 14:02:10
+export  -        -        -       -      -        not started
+
+$ pefleet times search
+STEP           VISITS  WORKING  WAITING  PARKED  GATE   ERRANDS  NOTE
+design         2       43m10s   5m12s    -       -      -        -
+design-review  2       -        -        -       3h12m  6m40s    -
+impl           1       1h05m    -        -       -      -        now: working
+total          -       1h48m    5m12s    -       3h12m  6m40s    -
+```
+
+| Column | Meaning |
+|---|---|
+| VISITS | How often the goal came to the step. After a rejection, the time of the new visit is added to that of the earlier ones |
+| WORKING | The worker had the step. This includes the launch, the setup and the checks |
+| WAITING | The goal waited for a slot or a resource before a step |
+| PARKED, GATE | It waited for a person |
+| ERRANDS | The worker was on an [errand](#watching-goals-that-wait). This time is not part of GATE. An errand of a done goal counts for the last gate it passed |
+
+- Time passes by the clock, also while no daemon is running. The end of a step counts from the round that notices it, and a parked goal counts as parked even if its worker goes on.
+- The time before the first start does not count, nor does the time after `reset` until the next start. What was recorded before a `reset` stays. `continue` has the same effect as `reset` if the goal is at its first step and its worker is gone.
+- A goal without steps has one step called `main`.
+- pefleet does not guess. `incomplete` means that a part of the time is missing: the goal was under way before pefleet recorded times, it was taken over with `adopt`, or an older pefleet or an edit of `queue.json` has moved it since. Setting the clock back can have the same effect. `not recorded` means that nothing is known.
+
+For other programs, `times --json` and `times <id> --json` print one JSON object per line and goal, always with the steps. This one is shortened to its first step:
+
+```json
+{"goal":"search","status":"running","as_of":1797163900,"since":1797150000,"complete":true,"now":{"step":"impl","state":"working","since":1797160000},"steps":[{"step":"design","visits":2,"working":2590,"starting":45,"waiting":312,"parked":0,"gate":0,"errand":0}]}
+```
+
+| Key | Meaning |
+|---|---|
+| `goal`, `status` | The ID, and the [status](#goal-status) |
+| `as_of` | The time at which the numbers are right, in seconds since 1970 like all times here |
+| `since` | When the record begins. `null` if nothing was recorded, or nothing is known |
+| `complete` | `false` if a part of the time is missing. The numbers are then what is known, and the real ones can be higher |
+| `now` | What is being counted: `step`, `state` (`starting`, `working`, `waiting`, `parked`, `gate` or `errand`) and `since`, from when it is being counted, which is `null` if unknown. `now` itself is `null` if nothing is being counted, because the goal has not started or is done |
+| `steps` | The steps that the goal has come to, in its order. All durations are in seconds and include the time up to `as_of` |
+| `step`, `visits` | The name of the step, and how often the goal came to it |
+| `working` | As WORKING above |
+| `starting` | The part of `working` before the request had arrived, with the setup |
+| `waiting`, `parked`, `gate`, `errand` | As the columns above |
+
+`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
+
 ## Dependencies and resources
 
 ```bash
@@ -195,6 +263,7 @@ The work you build on may still change. Use this form only where that is accepta
 - A goal can reach a gate with `hold` after it released its resources: when the step before is a gate without `hold`, or when you `accept` it with `PEFLEET_PARK_HOLDS=0`. It gets them back if all of them are free. If another goal has one of them, it stops at the gate without any, and the log, the notification and `list` say so. It does not get them later at that gate, except for an [errand](#watching-goals-that-wait). The next work step waits until what it needs is free.
 - A parked goal keeps its resources, unless `PEFLEET_PARK_HOLDS=0`. With that setting, `continue` refuses while another goal has them, and so does `accept` if the step has checks.
 - When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, it releases everything and waits.
+- `done` and `reset` free the resources at once, or at the end of a [check](#checks) that still runs, even if the worker is still busy, and so does `reject` with those that the earlier step does not need. pefleet cannot interrupt the worker, so another goal may then start and use the same resources. The command warns you about that, also if the worker is blocked, for example at a dialog. Stop the worker, or let it finish before another goal that needs them starts. There is no warning if the terminal does not answer.
 
 ## Steps and gates
 
@@ -277,7 +346,9 @@ out=$(make test 2>&1) && exit 0
 echo "The tests fail:"; tail -30 <<<"$out"; exit 10
 ```
 
-A check that runs longer than `PEFLEET_EXTENSION_TIMEOUT_SECS` is stopped and counts as `30`. All rounds wait while a check runs, so keep checks short. `accept` runs them too, and `done` does not. The full output of the last run is in `$PEFLEET_HOME/extension-logs/`.
+A check that runs longer than `PEFLEET_EXTENSION_TIMEOUT_SECS` is stopped and counts as `30`. All rounds wait while a check runs, so keep checks short. `accept` runs them too, and `done` does not. The full output of the last run is in `$PEFLEET_HOME/extension-logs/`. If a check passes and prints something, the first line goes to the log, also if its answer does not count any more.
+
+A check can run more than once for the same result, for example after the daemon was stopped. If it changes something, the second run must do no harm.
 
 **The answer stands for the work that the check saw.** pefleet compares the branch of the goal and the commit in its worktree with those from the time when the first check began. If they differ, because the worker went on or a check made a commit, no answer counts, and the checks begin again in the next round. The third time, the goal is parked. So a check must not commit. If git does not name these commits any more, that counts as `30`. Without worktrees there is nothing to compare. If a check leaves files that git does not ignore, its answer counts and the log has a warning, unless the worker has been active meanwhile. With `PEFLEET_REQUIRE_COMMIT=0`, such files do not matter.
 
@@ -297,8 +368,11 @@ Checks get these variables, and every `PEFLEET_*` setting, including your own fr
 | `PEFLEET_GOAL_WORKTREE`, `PEFLEET_GOAL_WORKDIR`, `PEFLEET_GOAL_REPO` | The worktree, the directory the worker started in, and the main checkout |
 | `PEFLEET_GOAL_BASE` | The commit the branch started from |
 | `PEFLEET_GOAL_STATE` | A directory for files of this goal outside the repository |
+| `PEFLEET_GOAL_TARGET` | The branch the work is meant for, as in `{{target}}`. Empty if there is none |
+| `PEFLEET_GOAL_STATUS` | The [status](#goal-status) of the goal. `park` means that a person runs the check with `accept` |
 | `PEFLEET_GOAL_TRANSCRIPT` | The transcript of the worker, if there is one |
 | `PEFLEET_STEP`, `PEFLEET_STEP_ATTEMPT`, `PEFLEET_STEP_STARTED_AT` | The step, how often it has been started, and when (epoch seconds). For `watch_checks`, the time is that of the errand |
+| `PEFLEET_STEP_COMMIT` | The commit at which the goal reached the step. After a gate, that is the one you approved. Empty for the first step |
 | `PEFLEET_ERRAND_KEY` | The key of the errand while `watch_checks` run, otherwise empty |
 
 **The output of a check is an instruction to an agent.** Do not print text that strangers can write, such as comments on a public pull request.
@@ -307,14 +381,23 @@ Checks get these variables, and every `PEFLEET_*` setting, including your own fr
 
 | Pipeline | Steps |
 |---|---|
-| `overnight` | `requirements`, `design`, `impl`, `split`, `pr`, `verify`, and the gate `await-review` |
-| `quick` | `impl`, `pr` |
+| `full-pr` | `requirements`, `design`, `impl`, `split`, `pr`, `verify`, and the gate `await-review` |
+| `full-trunk` | `requirements`, `design`, `impl`, `verify`, `suite`, the gate `await-review`, and `land` |
+| `quick-pr` | `impl`, `pr`, and the gate `await-review` |
+| `quick-trunk` | `impl`, `suite`, the gate `await-review`, and `land` |
 
 ```bash
-pefleet add search "Build the search API" --pipeline overnight
+pefleet add search "Build the search API" --pipeline full-pr
 ```
 
-Both end in draft pull requests on GitHub. While a goal of `overnight` waits for your review, and after that until `clean`, its pull requests are [watched](#shipped-watchers) for conflicts and failed checks. They need worktrees, Claude Code, the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. The design goes to `{{state}}/design.md`, outside the repository, so the agent also needs permission to write there.
+The first half of the name says how the work starts: `full` with a design, `quick` with the implementation. The second half says where it ends. `full-pr` was called `overnight` up to version 0.4.0, and `quick-pr` was called `quick`.
+
+All of them need worktrees and Claude Code. Designs, notes and records go to `{{state}}`, outside the repository, so the agent also needs permission to write there.
+
+- **`-pr`** ends in draft pull requests on GitHub. While a goal waits for your review, and after that until `clean`, its pull requests are [watched](#shipped-watchers) for conflicts and failed checks. These pipelines need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. They leave running all tests to your CI.
+- **`-trunk`** ends on the branch that the work is meant for, in your local repository. All tests run in the step `suite` before you are asked. See [Landing on the trunk](#landing-on-the-trunk).
+
+The step `suite` runs what your repository asks for before a change goes in. It holds the resource `suite`, so two goals never run all tests at the same time. To add it to a pipeline of your own, for example because you have no CI, copy the step from `quick-trunk`.
 
 Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough.
 
@@ -322,12 +405,47 @@ Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/pro
 |---|---|---|
 | `review/ran` | it has not started another agent in this step | `PEFLEET_REVIEW_AGENT`: the type of agent that has to run. By default any agent counts, whatever its task was |
 | `split/check` | `segments.json` is malformed, a branch lacks commits of the one before it, or the last branch does not have the same files as the branch of the goal | |
+| `suite/ran` | there is no record that all tests passed on the files it has now. The worker writes the commit to `{{state}}/tested`. The check cannot see whether the tests really ran | |
+| `trunk/merged` | its branch does not contain the latest commits of the trunk | |
+| `trunk/land` | as for the two checks above. Otherwise it [puts the work on the trunk](#landing-on-the-trunk) | |
 | `github/pr` | a branch has no pull request, or the pull request is at another commit or goes to another branch | `PEFLEET_GITHUB_CLOSE_STALE=1`: close drafts of this goal that a new split left behind |
 | `github/screenshots` | the goal changes certain files, and no pull request has an uploaded picture | `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`: regular expressions. Without the first, the check always passes |
 
-`github/pr` and `github/screenshots` ask again later when GitHub cannot be reached. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `overnight`, a missing screenshot is only a warning.
+`github/pr` and `github/screenshots` ask again later when GitHub cannot be reached. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `full-pr`, a missing screenshot is only a warning.
 
 The pull request of a goal that builds on another one with `--after` goes to the same branch. Until the other goal is merged, it contains that goal's changes too.
+
+### Landing on the trunk
+
+In `full-trunk` and `quick-trunk`, approving at the gate means: this may go into the **trunk**, the branch that the work is meant for. That is `{{target}}`, usually the branch that was checked out when the goal started. The step `land` then does this:
+
+1. The worker merges the current trunk into the branch of the goal, and resolves conflicts. It asks you if a conflict needs a decision about behavior.
+2. If that changed any file, it runs all tests again.
+3. The check `trunk/land` moves the trunk forward to the result. It never forces anything.
+
+Goals land one after the other, each tested on top of the one before. **Nothing is pushed.** pefleet does not fetch either, so if somebody else has pushed in the meantime, you find out when you push.
+
+**Your checkout.** If the trunk is checked out in the main checkout, your files are updated with it, as `git merge` does. That leaves out the directories of submodules. Unstaged changes, staged changes and untracked files stay as they are. If one of them is in the way, or you are in the middle of a merge, a rebase or the like, nothing changes and the goal is parked. The same happens if another worktree has the trunk checked out. Git hooks do not run when the trunk moves.
+
+**What you approved.** The merge can change the result after your approval. If only files with conflicts differ from what git makes of the commit you approved and the trunk, the work lands. The log names these files, and `git show --remerge-diff <merge>` shows how they were resolved. If the worker changed other files too, for example because a test failed after the merge, the goal is parked and you look again. The difference is in `{{state}}/landing.diff`. You are also asked if the work of another goal would land with this one, because it builds on that goal or has merged its branch, and that one has not landed.
+
+When a goal is parked in `land`:
+
+| Command | What it does |
+|---|---|
+| `accept` | Runs the checks again, and lands the goal if nothing is in the way any more. Use it when you have looked at the difference, or cleared your checkout |
+| `continue` | Lets the worker go on. Use it if the trunk has moved, for example because you committed your changes to it |
+| `reject` | Goes back to `suite`, or to `--to impl`, and then through the gate again |
+| `done` | Ends the goal. **It does not land**, unless `trunk/land` is already running. The same goes for `done` at the gate. You can still run `git merge pefleet/<goal ID>` yourself |
+
+Good to know:
+
+- `reject` at the gate goes back to `suite`, the work step before it. Use `--to impl` if the code has to change.
+- `done`, `reset` and `reject` do not stop a check that is running, for example during `accept`. If that is `trunk/land`, the work can still land after the command. The log then has a line with `trunk/land` and the old and the new commit of the trunk. Undo it with git if you do not want it.
+- If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on.
+- `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it. See [How long resources are held](#how-long-resources-are-held).
+- A goal with `--after` starts when the other one has landed, from that result. If you use `done` on the other goal instead, the new one starts from work that is not on the trunk, and you are asked before it lands.
+- A goal that started from a tag, a commit or a detached HEAD has no branch to land on, and is parked when `land` begins. Stop the daemon, set `target` of the goal in `queue.json`, start the daemon, and use `continue`.
 
 ### Approving and rejecting
 
@@ -405,7 +523,7 @@ A goal is not watched while its worker is busy or sits at a dialog. If the worke
 | `github/conflicts` | an open pull request of the goal conflicts with its base. A new commit on either side makes it a new problem | GitHub is still computing whether it can be merged |
 | `github/ci` | a check failed on an open pull request. Cancelled runs do not count. A new commit on the pull request makes it a new problem | any check on an open pull request is still running |
 
-Both look at the pull requests in `prs.json`, which the check `github/pr` writes to the state directory of the goal. Merged and closed ones are left alone. All pull requests with the same trouble go into one errand and one key, so if one of them is merged, closed or recovers, the rest counts as a new problem too. Without that file there is nothing to watch. The gate of `overnight` has both watchers. For a gate of your own:
+Both look at the pull requests in `prs.json`, which the check `github/pr` writes to the state directory of the goal. Merged and closed ones are left alone. All pull requests with the same trouble go into one errand and one key, so if one of them is merged, closed or recovers, the rest counts as a new problem too. Without that file there is nothing to watch. The gates of `full-pr` and `quick-pr` have both watchers. For a gate of your own:
 
 - An earlier step needs the check `github/pr` and `push`, and also `any_branch` if the work is split into several branches.
 - Put `github/pr` into `watch_checks`. It makes sure that the fix was pushed, and updates `prs.json`. During an errand it accepts a pull request that you have closed, so that the worker does not open another one. It leaves out pull requests from forks, unless the fork is a git remote of the repository.
@@ -436,6 +554,8 @@ Look at the worker in its terminal, then choose:
 | `reject <id> <feedback>` | Sends the goal back to an earlier work step |
 | `done <id>` | Marks the whole goal as done without checking anything. Remaining steps are skipped |
 | `reset <id>` | Sets the goal back to pending at its first step. The worktree and its commits stay |
+
+The last three can free resources that a busy worker is still using. They warn you then, see [How long resources are held](#how-long-resources-are-held).
 
 If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, `continue` sends all of it again, with any feedback. If the worker is gone, the next round starts a new one.
 
@@ -545,11 +665,11 @@ The command gets these variables:
 
 ```bash
 # The pull requests are open and wait for a review. Keep the agent and its conversation
-pefleet adopt search "Build the search API" --pipeline overnight --at await-review \
+pefleet adopt search "Build the search API" --pipeline full-pr --at await-review \
   --branch feature/search --worktree ../search --agent searcher --base origin/main
 
 # Only a branch is left. A new worker goes on with the implementation
-pefleet adopt tags "Add tags to bookmarks" --pipeline quick --at impl --branch feature/tags
+pefleet adopt tags "Add tags to bookmarks" --pipeline quick-pr --at impl --branch feature/tags
 ```
 
 `--at` names a gate or a work step:
@@ -693,6 +813,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `tick` | Run a single round |
 | `stop` | Stop the daemon. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
+| `times [id] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](#where-the-time-goes) |
 | `approve <id>` | Approve a gate. Refused during an errand |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. `-` reads the feedback from standard input |
 | `continue <id> [text]` | Resume a parked goal |
@@ -750,7 +871,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 |---|---|
 | `worktree`, `repo`, `workdir` | The worktree, the main checkout, and the directory the worker started in |
 | `base_commit`, `base_ref` | The starting point and where it came from |
-| `target` | The branch the work is meant for |
+| `target` | The branch the work is meant for, settled when the worktree is created. Empty if there is none |
 | `adopted` | When the goal was taken over, and the worktree and the agent that came with it |
 | `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason |
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
@@ -759,6 +880,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `released` | `true` at a gate with `hold` that the goal reached without its resources |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
+| `times` | How long the goal has spent where. See [Where the time goes](#where-the-time-goes) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran |
 | `feedback`, `approvals` | Rejections and approvals, with who decided |
@@ -824,11 +946,11 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real runs on Herdr with Claude Code:** steps, gates, approval, completion after park, starting at a reached step, and stall detection. Each was tried once, on macOS, before the prompts were translated into English. With the English prompts, one goal with two work steps and a gate has run to the end.
 - **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
 - **Real runs of the newer features, on both terminals:** a check that sent the worker back and passed after the fix, a step that pushed to a local remote, a pipeline with a prompt file and rules, and a wait for a background command. On Herdr only: a setup command, a branch name and a model set for one goal, a step that ended on another branch, and a check that only warns. On Rex only: a nudge for an agent that stopped without a declaration, a check that asked for a person, and a check that ran into its time limit. Each was tried once or twice, on macOS.
-- **One real run of `overnight`, on Herdr on macOS:** a small command-line program, from the requirements to two stacked pull requests, then a rejection back to `impl` and the same way again. The remote was local, and a script took the place of the GitHub CLI. The checks `github/pr` and `github/screenshots` have been tried on their own with pull requests on GitHub, without changing them.
+- **One real run of `full-pr`, when it was still called `overnight`, on Herdr on macOS:** a small command-line program, from the requirements to two stacked pull requests, then a rejection back to `impl` and the same way again. The remote was local, and a script took the place of the GitHub CLI. The checks `github/pr` and `github/screenshots` have been tried on their own with pull requests on GitHub, without changing them.
 - **Real run of watchers and errands, on Herdr on macOS:** one goal, with a watcher that looked for conflicts with a local branch. The worker resolved a conflict and then did what a `watch_checks` entry asked for. An errand went on after the daemon was killed, another was cancelled by a rejection, and a done goal got one too. `approve`, `rm` and `clean` were refused during an errand.
 - **Real run of `github/conflicts` and `github/ci`, on Herdr on macOS:** one goal with two stacked pull requests. The remote was local, and a script took the place of the GitHub CLI. The worker asked for a decision about one conflict, carried the solution of the next one up the stack, and fixed a check that failed because of somebody else's commit. Each watcher has also been run on its own for public pull requests on GitHub, without changing them.
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
-- **Never tried for real:** `adopt` without an agent, watchers and errands on Rex, errands with pull requests on GitHub, `quick`, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **Never tried for real:** `adopt` without an agent, watchers and errands on Rex, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 
@@ -838,6 +960,10 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - Nobody is reminded about a goal that has waited for a person for a long time, and there is no limit to that wait.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
+- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0`. Goals for different repositories in one queue wait for each other there too.
+- `land` stops if the trunk is checked out in a worktree other than the main checkout.
+- That a goal has no branch to land on comes up only after your approval.
+- If `trunk/land` is cut off while git updates your checkout, for example by `PEFLEET_EXTENSION_TIMEOUT_SECS` in a very large repository, some files can be new while the branch is not. They look like changes of yours. `git status` shows them. Restore them, remove `.git/index.lock` if it was left behind, and use `accept`.
 - All rounds stop while a setup command, a check or a watcher runs. Once the watchers of a round have taken longer than `PEFLEET_TICK_SECS`, the goals that are left wait for the next round.
 - Nobody is told when the watchers for GitHub cannot ask it for a long time, or when a check never finishes. See [Shipped watchers](#shipped-watchers).
 - There is no limit to the number of errands of a goal. While a conflict waits for your decision, each new commit on the base leads to another errand, and a worker that keeps pushing fixes that do not work gets one for each push. An approval does not end this, but `clean` does.

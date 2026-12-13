@@ -249,6 +249,7 @@ impl Work<'_> {
             }
             let message = &answer.message;
             match answer.answer {
+                // `check_over` has logged what it said.
                 Answer::Fine => {}
                 Answer::Fix if warns => {
                     self.update(id, |g| g.warn(name, message, now));

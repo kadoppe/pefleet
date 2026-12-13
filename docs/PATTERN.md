@@ -90,6 +90,13 @@ expected to take long, releasing fits better (see "Where to put gates"). When pa
 their resources, resuming one has to check that they are free again. If they are not, the command
 refuses and changes nothing.
 
+A person can get around this. Finishing or resetting a goal frees its resources at once, or when a
+check that still runs has ended (see "Checks from outside"), even if the worker is still writing, and so does rejecting a parked goal to a step that does not need them. The
+next goal may then start and use the same resource. A busy worker could keep the resources until it
+is idle, but one that is stuck would block them for good, and these commands are the way out for
+exactly that case. So the command does what it was told, then asks the terminal, and warns if the
+worker is still busy. If the terminal does not answer, the warning is left out.
+
 When a goal is added, the queue is checked for duplicate IDs, dependencies on unknown goals, and
 cycles. Goals in a cycle never become startable, and nothing reports an error. Once rounds are
 running, that is hard to notice.
@@ -227,6 +234,13 @@ instruction.
 A check sends the worker back once. A worker that did not fix the problem after being told what it is
 rarely does so the second time. The request carries a new token: the declaration that was just checked
 is still on the screen, and with the old token it would count as the next one.
+
+A check that passes may have done something, and not only looked. The one that lands work does (see
+"Landing"). Nothing guarantees that a check runs only once: the orchestrator can stop between the end of
+the check and the write of its answer, and then asks again. So such a check first looks whether its work
+is already done. What it prints goes to the log, because nothing else would show what it did.
+This also holds if a person has finished the goal in the meantime: the decision stands, but the check
+has done its work.
 
 Checks run inside the round. This keeps the order of events simple, at the price that a slow check
 delays all goals, which is why there is a time limit.
@@ -960,6 +974,47 @@ A parked goal can be sent back to an earlier work step with the same command. Th
 as a goal parked during the implementation, where it turns out that the design was based on a wrong
 assumption. To continue the same step, resume it instead.
 
+### Landing
+
+The gate before a merge is one of the typical ones above. Without pull requests, somebody then has to do
+the merge, and with several approved goals, each one needs the trunk with the one before it, and a new
+run of the tests. This can be a step after the gate. An approval there means that the work may go in.
+
+The work is divided as everywhere else. Merging can need understanding, so the worker does that, in its
+own worktree. Moving the trunk must be right every time, so a program does that: a check at the end of
+the step. It moves the trunk only if that is still the commit that was merged and tested, and git
+itself compares the two. An agent that is told the same would be one forced move away from losing work.
+
+The trunk belongs to a person, and is usually checked out where they work. To move only the branch
+would leave their files behind. They would look like changes that undo the landed work, and the next
+commit could do just that. So the files are updated with the branch. git can do this without touching
+anything it does not have to, and refuses if something is in the way. Stashing the changes of the
+person and bringing them back was rejected: that can end in a conflict, in a checkout that nobody is
+looking at. If it cannot be done safely, the goal is parked, like everything that code cannot decide.
+
+**What an approval covers.** The person approved one commit, and something else lands, because the trunk
+has moved on. Asking again every time would make the approval worthless. Never asking would let code in
+that nobody has seen. What git makes of the approved commit and the trunk without help needs no new
+look. Neither do files in which git found a conflict, since resolving these is what the worker was asked
+to do. Everything else does. The check repeats the merge on its own and compares, so this does not
+depend on what the worker says. For the same reason, the commits of another goal that has not landed
+need a look, even if they came in before the approval: the person who approved one goal may not know
+that it brings another one.
+
+The person answers with `accept`. The check remembers what it has shown, and lets exactly that pass when
+a person runs it. The record alone would not be enough, because the orchestrator could stop after
+writing it and before anybody was asked.
+
+**A trunk that keeps moving.** A person may commit to the trunk while the tests run. The worker looks
+once more before it declares completion, and a check of its own looks after that. It is apart from the
+others because a check sends the worker back only once, and a moving trunk is not a mistake of the
+worker. Each has a limit, and after that a person is asked.
+
+One goal lands at a time. The step holds a resource for that, and the one for running all tests too,
+because it may have to. Both are taken at once, so there is no deadlock. A goal that is parked while
+landing keeps them. That holds up the others, but it also means that the result is still up to date when
+the person has made room for it.
+
 ### Receiving verdicts from outside
 
 A verdict on a gate does not always come from a command. If design notes or code are reviewed in a
@@ -1099,6 +1154,29 @@ nothing from then on.
 
 A goal that is done is watched too, until it is cleaned up. Its pull requests can get conflicts
 until they are merged. This is also why the daemon keeps running for such a goal.
+
+### Where the time goes
+
+Why did a goal take so long? Often it was not the work. Measured by hand for one day, goals waited at
+gates for longer than anybody worked on them. The person who could change that does not see it, because
+every single wait looks short. So the orchestrator keeps count.
+
+The queue holds sums: for each step, the seconds spent working, waiting for a turn, parked, at the gate
+and on errands. The log has the same events, but it is written for people, and to add them up, a program
+would have to understand its sentences. A list of all changes in the queue would grow with every
+rejection. Sums do not, and they answer the question.
+
+They are brought up to date at one place, after each decision, by comparing the goals before and after.
+The result is part of the same write. The rules that move a goal know nothing about it, and a new rule
+cannot forget it.
+
+Next to the sums stands what is being counted, and since when. If the goal is found somewhere else, an
+older version of the orchestrator has moved it. The time in between is then dropped, and the record is
+marked as incomplete. The same goes for goals that were under way before there was a record, and for
+those that were taken over. A number that is known to be too small is more useful than one that may be
+wrong.
+
+No rule depends on these numbers, so a damaged record never stops a goal.
 
 ### Taking over work in progress
 

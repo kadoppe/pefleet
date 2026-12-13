@@ -255,5 +255,117 @@
     },
     "next_check": "e",
     "outlook": {"busy": 5, "waiting_for_a_person": 0, "summary": "running=5"}
+  },
+  {
+    "name": "the times of a goal: what the record says, and what has passed since",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 2,
+          "step_started_at": 9000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}],
+          "times": {
+            "since": 1000,
+            "at": 9000,
+            "step": "two",
+            "state": "working",
+            "steps": {
+              "two": {"visits": 1, "starting": 50, "working": 10},
+              "old": {"visits": 1, "parked": 5},
+              "one": {"visits": 2, "starting": 40, "working": 60, "waiting": 30}
+            }
+          }
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "done",
+          "times": {"since": 1000, "at": 3000, "steps": {"main": {"visits": 1, "working": 2000}}}
+        },
+        {"id": "c", "prompt": "do c", "status": "pending"},
+        {"id": "d", "prompt": "a person has set it to done at once", "status": "done"},
+        {
+          "id": "e",
+          "prompt": "a person has given two steps the same name",
+          "status": "done",
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "one", "prompt": "y"}],
+          "times": {"since": 1000, "at": 1095, "steps": {"one": {"visits": 1, "working": 95}}}
+        }
+      ]
+    },
+    "times": {
+      "a": {
+        "since": 1000,
+        "complete": true,
+        "now": {"step": "two", "state": "working", "since": 9000},
+        "steps": [
+          {"step": "one", "visits": 2, "working": 100, "starting": 40, "waiting": 30, "parked": 0, "gate": 0, "errand": 0},
+          {"step": "two", "visits": 1, "working": 1060, "starting": 50, "waiting": 0, "parked": 0, "gate": 0, "errand": 0},
+          {"step": "old", "visits": 1, "working": 0, "starting": 0, "waiting": 0, "parked": 5, "gate": 0, "errand": 0}
+        ]
+      },
+      "b": {
+        "since": 1000,
+        "complete": true,
+        "now": null,
+        "steps": [{"step": "main", "visits": 1, "working": 2000, "starting": 0, "waiting": 0, "parked": 0, "gate": 0, "errand": 0}]
+      },
+      "c": {"since": null, "complete": true, "now": null, "steps": []},
+      "d": {"since": null, "complete": true, "now": null, "steps": []},
+      "e": {
+        "since": 1000,
+        "complete": true,
+        "now": null,
+        "steps": [{"step": "one", "visits": 1, "working": 95, "starting": 0, "waiting": 0, "parked": 0, "gate": 0, "errand": 0}]
+      }
+    }
+  },
+  {
+    "name": "the times of goals that this version has not recorded, or not all the time: nothing is guessed",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 4000, "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]},
+        {"id": "b", "prompt": "do b", "status": "waiting", "step": 2, "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}]},
+        {"id": "c", "prompt": "do c", "status": "done", "claimed_at": 4, "done_at": 5},
+        {
+          "id": "d",
+          "prompt": "do d",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9900,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}],
+          "times": {"since": 1000, "at": 3000, "step": "one", "state": "working", "steps": {"one": {"visits": 1, "starting": 7}}}
+        }
+      ]
+    },
+    "times": {
+      "a": {
+        "since": 4000,
+        "complete": false,
+        "now": {"step": "look", "state": "gate", "since": 4000},
+        "steps": [{"step": "look", "visits": 1, "working": 0, "starting": 0, "waiting": 0, "parked": 0, "gate": 6000, "errand": 0}]
+      },
+      "b": {
+        "since": null,
+        "complete": false,
+        "now": {"step": "two", "state": "waiting", "since": null},
+        "steps": [{"step": "two", "visits": 1, "working": 0, "starting": 0, "waiting": 0, "parked": 0, "gate": 0, "errand": 0}]
+      },
+      "c": {"since": null, "complete": false, "now": null, "steps": []},
+      "d": {
+        "since": 1000,
+        "complete": false,
+        "now": {"step": "look", "state": "gate", "since": 9900},
+        "steps": [
+          {"step": "one", "visits": 1, "working": 7, "starting": 7, "waiting": 0, "parked": 0, "gate": 0, "errand": 0},
+          {"step": "look", "visits": 1, "working": 0, "starting": 0, "waiting": 0, "parked": 0, "gate": 100, "errand": 0}
+        ]
+      }
+    }
   }
 ]

@@ -239,7 +239,7 @@ impl Engine {
         let settled = self.ask(None, &|_| Event::CheckOver {
             goal: id.into(),
             run: run.into(),
-            why,
+            why: why.clone(),
         })?;
         settled.map_or(Ok(()), |settled| self.follow(settled).map(drop))
     }
@@ -283,7 +283,12 @@ impl Engine {
             commit: facts::branch_tip(&self.settings, goal),
             head: facts::head(&self.settings, goal),
         };
-        match self.check_over(id, &begun.run, Over::Answered) {
+        // In the log now, because `accept` can still be refused, and the check may have changed something.
+        let passed = match result.answer {
+            Answer::Fine => result.message.clone(),
+            _ => String::new(),
+        };
+        match self.check_over(id, &begun.run, Over::Answered { passed }) {
             // Somebody has removed the record. Whether the goal is still the same comes out at the end.
             Ok(()) | Err(Halt::Overtaken(_)) => Ok(result),
             Err(halt) => Err(halt),

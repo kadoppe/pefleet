@@ -1,0 +1,1835 @@
+[
+  {
+    "name": "a goal that has never been started: the record begins now and is complete",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "launching",
+          "claimed_at": 10000,
+          "times": {"since": 10000, "at": 10000, "step": "one", "state": "starting", "steps": {"one": {"visits": 1}}}
+        }
+      }
+    },
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "the request has arrived: the launch and the setup are over",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "claimed_at": 9900,
+          "times": {"since": 9900, "at": 9900, "step": "one", "state": "starting", "steps": {"one": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "delivered", "goal": "a", "what": "step", "sends": 1},
+    "change": {
+      "a": {
+        "set": {
+          "status": "running",
+          "started_at": 10000,
+          "step_started_at": 10000,
+          "prompted_step": 0,
+          "prompt_sends": 1,
+          "times": {
+            "since": 9900,
+            "at": 10000,
+            "step": "one",
+            "state": "working",
+            "steps": {"one": {"visits": 1, "starting": 100}}
+          }
+        }
+      }
+    },
+    "do": [{"log": "START a: pf-a (step 1/3 one)"}]
+  },
+  {
+    "name": "a completed step: the next one counts from the same moment",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {
+            "since": 8900,
+            "at": 9000,
+            "step": "one",
+            "state": "working",
+            "steps": {"one": {"visits": 1, "starting": 100}}
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "unmet": [], "commit": "abc", "record": "none"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abc"}},
+          "times": {
+            "since": 8900,
+            "at": 10000,
+            "step": "look",
+            "state": "gate",
+            "steps": {"one": {"visits": 1, "starting": 100, "working": 1000}, "look": {"visits": 1}}
+          }
+        }
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look"}}
+    ]
+  },
+  {
+    "name": "approved: the goal waits for a slot",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "times": {
+            "since": 1000,
+            "at": 4000,
+            "step": "look",
+            "state": "gate",
+            "steps": {"one": {"visits": 1, "working": 3000}, "look": {"visits": 1}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 2,
+          "reserved": false,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "two",
+            "state": "waiting",
+            "steps": {"one": {"visits": 1, "working": 3000}, "look": {"visits": 1, "gate": 6000}, "two": {"visits": 1}}
+          }
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "rejected at a gate: the second visit to the step is added to the first",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "times": {
+            "since": 1000,
+            "at": 4000,
+            "step": "look",
+            "state": "gate",
+            "steps": {"one": {"visits": 1, "working": 3000}, "look": {"visits": 1}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 0,
+          "reserved": false,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}],
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "one",
+            "state": "waiting",
+            "steps": {"one": {"visits": 2, "working": 3000}, "look": {"visits": 1, "gate": 6000}}
+          }
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a parked goal that is rejected to the same step comes to it once more",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 0,
+          "parked_at": 9000,
+          "times": {
+            "since": 1000,
+            "at": 9000,
+            "step": "one",
+            "state": "parked",
+            "steps": {"one": {"visits": 1, "working": 8000}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "to": "one", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 0,
+          "reserved": false,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "one", "text": "again", "at": 10000, "source": "human", "via": "cli"}],
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "one",
+            "state": "waiting",
+            "steps": {"one": {"visits": 2, "working": 8000, "parked": 1000}}
+          }
+        }
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "continue is no new visit",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 2,
+          "parked_at": 9000,
+          "token": "t1",
+          "prompted_step": 2,
+          "times": {
+            "since": 1000,
+            "at": 9000,
+            "step": "two",
+            "state": "parked",
+            "steps": {"two": {"visits": 1, "working": 500}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "launching",
+          "token": "t2",
+          "nudges": 0,
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "two",
+            "state": "starting",
+            "steps": {"two": {"visits": 1, "working": 500, "parked": 1000}}
+          }
+        }
+      }
+    },
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}]
+  },
+  {
+    "name": "nor is it with a worker that is gone, at a later step",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 2,
+          "parked_at": 9000,
+          "times": {
+            "since": 1000,
+            "at": 9000,
+            "step": "two",
+            "state": "parked",
+            "steps": {"two": {"visits": 1, "working": 500}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": false, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "two",
+            "state": "waiting",
+            "steps": {"two": {"visits": 1, "working": 500, "parked": 1000}}
+          }
+        }
+      }
+    },
+    "do": [{"reply": "a: the worker is gone. The next round starts a new one at step 3/3 two"}]
+  },
+  {
+    "name": "at the first step the goal becomes pending, so nothing counts until it starts again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 0,
+          "parked_at": 9000,
+          "times": {
+            "since": 1000,
+            "at": 9000,
+            "step": "one",
+            "state": "parked",
+            "steps": {"one": {"visits": 1, "working": 500}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": false, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "pending",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "at": 10000, "steps": {"one": {"visits": 1, "working": 500, "parked": 1000}}}
+        },
+        "unset": ["step"]
+      }
+    },
+    "do": [{"log": "MARK a: set to pending by a person"}, {"reply": "a: the worker is gone, so the goal is pending again"}]
+  },
+  {
+    "name": "a goal that is parked again at once: the time goes on, and the new parked_at is no gap",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 0,
+          "parked_at": 9000,
+          "adopted": {"at": 1},
+          "times": {"since": 1000, "at": 9000, "step": "one", "state": "parked", "steps": {"one": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "parked_at": 10000,
+          "park_reason": "the agent pf-a is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker",
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "one",
+            "state": "parked",
+            "steps": {"one": {"visits": 1, "parked": 1000}}
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PARK a: the agent pf-a is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a is parked",
+          "body": "the agent pf-a is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"
+        }
+      }
+    ]
+  },
+  {
+    "name": "parked while it was working",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {"since": 1000, "at": 9000, "step": "one", "state": "working", "steps": {"one": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone"}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "the worker is gone (pf-a)",
+          "parked_at": 10000,
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "one",
+            "state": "parked",
+            "steps": {"one": {"visits": 1, "working": 1000}}
+          }
+        }
+      }
+    },
+    "do": [
+      {"log": "PARK a: the worker is gone (pf-a)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the worker is gone (pf-a)"}}
+    ]
+  },
+  {
+    "name": "an errand at a gate counts for itself, and is no new visit",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "workdir": "/w",
+          "watched_at": 1,
+          "times": {"since": 1000, "at": 4000, "step": "look", "state": "gate", "steps": {"look": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "k1\nfix it",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t9",
+      "sender": 7
+    },
+    "change": {
+      "a": {
+        "set": {
+          "errand": {"watcher": "w/x", "key": "k1", "text": "fix it", "at": 10000, "sender": 7, "sent_at": null},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 10000}],
+          "token": "t9",
+          "started_at": 10000,
+          "nudges": 0,
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "look",
+            "state": "errand",
+            "steps": {"look": {"visits": 1, "gate": 6000}}
+          }
+        }
+      }
+    },
+    "do": [{"log": "ERRAND a: from w/x (k1): fix it"}, {"send": {"goal": "a", "what": "errand", "text": "fix it"}}]
+  },
+  {
+    "name": "after the errand the gate counts again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "workdir": "/w",
+          "token": "t1",
+          "started_at": 9000,
+          "nudges": 0,
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9000},
+          "errands": [{"key": "k1", "at": 9000}],
+          "times": {
+            "since": 1000,
+            "at": 9000,
+            "step": "look",
+            "state": "errand",
+            "steps": {"look": {"visits": 1, "gate": 5000}}
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "unmet": [], "commit": "abc", "record": "none"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "errands": [{"key": "k1", "at": 9000, "result": "done", "ended_at": 10000}],
+          "watched_at": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abc"}},
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "look",
+            "state": "gate",
+            "steps": {"look": {"visits": 1, "gate": 5000, "errand": 1000}}
+          }
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [{"log": "ERRAND a: done"}]
+  },
+  {
+    "name": "and so it does after one that failed",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "workdir": "/w",
+          "token": "t1",
+          "started_at": 9000,
+          "nudges": 0,
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9000},
+          "errands": [{"key": "k1", "at": 9000}],
+          "times": {
+            "since": 1000,
+            "at": 9000,
+            "step": "look",
+            "state": "errand",
+            "steps": {"look": {"visits": 1, "gate": 5000}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone"}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "errands": [{"key": "k1", "at": 9000, "result": "failed", "ended_at": 10000, "why": "the worker is gone (pf-a)"}],
+          "watched_at": 10000,
+          "watching": {"w/x": {"note": "its errand failed: the worker is gone (pf-a)"}},
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "look",
+            "state": "gate",
+            "steps": {"look": {"visits": 1, "gate": 5000, "errand": 1000}}
+          }
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: the worker is gone (pf-a)"},
+      {"notify": {"title": "pefleet: an errand of a failed", "body": "the worker is gone (pf-a)"}}
+    ]
+  },
+  {
+    "name": "a rejection ends the errand",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "workdir": "/w",
+          "token": "t1",
+          "started_at": 9000,
+          "nudges": 0,
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9000},
+          "errands": [{"key": "k1", "at": 9000}],
+          "times": {
+            "since": 1000,
+            "at": 9000,
+            "step": "look",
+            "state": "errand",
+            "steps": {"look": {"visits": 1, "gate": 5000}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 0,
+          "reserved": false,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}],
+          "errands": [{"key": "k1", "at": 9000, "result": "cancelled", "ended_at": 10000}],
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "one",
+            "state": "waiting",
+            "steps": {"look": {"visits": 1, "gate": 5000, "errand": 1000}, "one": {"visits": 1}}
+          }
+        },
+        "unset": ["gate_since", "errand"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "an errand of a done goal counts for the gate whose watcher asked",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 2,
+          "done_at": 5000,
+          "workdir": "/w",
+          "watched_at": 1,
+          "times": {"since": 1000, "at": 5000, "steps": {"two": {"visits": 1, "working": 9}}}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "k1\nfix it",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t9",
+      "sender": 7
+    },
+    "change": {
+      "a": {
+        "set": {
+          "errand": {"watcher": "w/x", "key": "k1", "text": "fix it", "at": 10000, "sender": 7, "sent_at": null},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 10000}],
+          "token": "t9",
+          "started_at": 10000,
+          "nudges": 0,
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "look",
+            "state": "errand",
+            "steps": {"two": {"visits": 1, "working": 9}}
+          }
+        }
+      }
+    },
+    "do": [{"log": "ERRAND a: from w/x (k1): fix it"}, {"send": {"goal": "a", "what": "errand", "text": "fix it"}}]
+  },
+  {
+    "name": "done: nothing counts from then on",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {"since": 1000, "at": 9000, "step": "one", "state": "working", "steps": {"one": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "at": 10000, "steps": {"one": {"visits": 1, "working": 1000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "reset keeps what was recorded",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "times": {
+            "since": 1000,
+            "at": 4000,
+            "step": "look",
+            "state": "gate",
+            "steps": {"one": {"visits": 1, "working": 3000}, "look": {"visits": 1}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "reset", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "pending",
+          "marked_by_human_at": 10000,
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "steps": {"one": {"visits": 1, "working": 3000}, "look": {"visits": 1, "gate": 6000}}
+          }
+        },
+        "unset": ["step"]
+      }
+    },
+    "do": [{"log": "MARK a: set to pending by a person"}]
+  },
+  {
+    "name": "the start after a reset is another visit. The time until then does not count",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "claimed_at": 900,
+          "marked_by_human_at": 5000,
+          "times": {"since": 1000, "at": 5000, "steps": {"one": {"visits": 1, "working": 3000}}}
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "launching",
+          "claimed_at": 10000,
+          "times": {
+            "since": 1000,
+            "at": 10000,
+            "step": "one",
+            "state": "starting",
+            "steps": {"one": {"visits": 2, "working": 3000}}
+          }
+        }
+      }
+    },
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "the clock went back: no negative time",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 12000,
+          "step_started_at": 12000,
+          "times": {
+            "since": 1000,
+            "at": 12000,
+            "step": "one",
+            "state": "working",
+            "steps": {"one": {"visits": 1, "working": 70}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "at": 10000, "steps": {"one": {"visits": 1, "working": 70}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "nothing is written as long as the goal stays where it is",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {"since": 1000, "at": 9000, "step": "one", "state": "working", "steps": {"one": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "nothing"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"idle_since": 10000}}}
+  },
+  {
+    "name": "keys that this version does not know stay",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {
+            "since": 1000,
+            "later": [1],
+            "at": 9000,
+            "step": "one",
+            "state": "working",
+            "steps": {"one": {"visits": 1, "checking": 5}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "later": [1], "at": 10000, "steps": {"one": {"visits": 1, "working": 1000, "checking": 5}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "no record yet, at a gate: the wait is known, the rest is not",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 4000, "partial": true, "at": 10000, "steps": {"look": {"visits": 1, "gate": 6000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "no record yet, at a gate after an errand: the wait is known from its end",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "errands": [{"key": "k1", "ended_at": 7000}, {"key": "k2", "ended_at": 6000}]
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 7000, "partial": true, "at": 10000, "steps": {"look": {"visits": 1, "gate": 3000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "no record yet, parked",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "parked_at": 8000
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 8000, "partial": true, "at": 10000, "steps": {"one": {"visits": 1, "parked": 2000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "no record yet, working",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "started_at": 9500,
+          "step_started_at": 9000,
+          "parked_at": 3000
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 9000, "partial": true, "at": 10000, "steps": {"one": {"visits": 1, "working": 1000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "no record yet, working after a park in the same step: known from the last request",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "started_at": 9500,
+          "step_started_at": 9000,
+          "parked_at": 9200
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 9500, "partial": true, "at": 10000, "steps": {"one": {"visits": 1, "working": 500}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "no record yet, on an errand",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "workdir": "/w",
+          "token": "t1",
+          "started_at": 9000,
+          "nudges": 0,
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9000},
+          "errands": [{"key": "k1", "at": 9000}]
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "errands": [{"key": "k1", "at": 9000, "result": "cancelled", "ended_at": 10000}],
+          "watched_at": 10000,
+          "times": {"since": 9000, "partial": true, "at": 10000, "steps": {"look": {"visits": 1, "errand": 1000}}}
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "no record yet, on an errand of a done goal: that is no visit to the gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "workdir": "/w",
+          "token": "t1",
+          "started_at": 9000,
+          "nudges": 0,
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9000},
+          "errands": [{"key": "k1", "at": 9000}]
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "marked_by_human_at": 10000,
+          "errands": [{"key": "k1", "at": 9000, "result": "cancelled", "ended_at": 10000}],
+          "watched_at": 10000,
+          "times": {"since": 9000, "partial": true, "at": 10000, "steps": {"look": {"errand": 1000}}}
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "no record yet, waiting: nobody knows since when, so the record begins now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 2
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "launching",
+          "claimed_at": 10000,
+          "times": {
+            "since": 10000,
+            "partial": true,
+            "at": 10000,
+            "step": "two",
+            "state": "starting",
+            "steps": {"two": {"visits": 1}}
+          }
+        }
+      }
+    },
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "no record yet, pending after a reset: something is missing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "claimed_at": 900
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "launching",
+          "claimed_at": 10000,
+          "times": {
+            "since": 10000,
+            "partial": true,
+            "at": 10000,
+            "step": "one",
+            "state": "starting",
+            "steps": {"one": {"visits": 1}}
+          }
+        }
+      }
+    },
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a goal that was taken over: what was before is not known",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "a",
+        "prompt": "p",
+        "cwd": "/r",
+        "branch": "b",
+        "steps": [
+          {"name": "one", "prompt": "do one"},
+          {"name": "look", "type": "gate", "watch": ["w/x"]},
+          {"name": "two", "prompt": "do two"}
+        ]
+      },
+      "at": 1,
+      "commit": "abc",
+      "asked": []
+    },
+    "added": [
+      {
+        "id": "a",
+        "prompt": "p",
+        "cwd": "/r",
+        "branch": "b",
+        "steps": [
+          {"name": "one", "prompt": "do one"},
+          {"name": "look", "type": "gate", "watch": ["w/x"]},
+          {"name": "two", "prompt": "do two"}
+        ],
+        "adopted": {"at": 10000},
+        "step": 1,
+        "reached": {"look": {"at": 10000, "commit": "abc"}},
+        "status": "gate",
+        "gate_since": 10000,
+        "times": {
+          "since": 10000,
+          "partial": true,
+          "at": 10000,
+          "step": "look",
+          "state": "gate",
+          "steps": {"look": {"visits": 1}}
+        }
+      }
+    ],
+    "do": [{"log": "ADOPT a: at 2/3 look (gate), branch b"}]
+  },
+  {
+    "name": "an older version has moved the goal to another step: the time until then is dropped",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 8000,
+          "times": {
+            "since": 1000,
+            "at": 5000,
+            "step": "one",
+            "state": "waiting",
+            "steps": {"one": {"visits": 1, "waiting": 7}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {
+            "since": 1000,
+            "partial": true,
+            "at": 10000,
+            "steps": {"one": {"visits": 1, "waiting": 7}, "look": {"visits": 1, "gate": 2000}}
+          }
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "it has moved the goal away from the gate and back",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 8000,
+          "times": {"since": 1000, "at": 5000, "step": "look", "state": "gate", "steps": {"look": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "partial": true, "at": 10000, "steps": {"look": {"visits": 1, "gate": 2000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "it has sent an errand from the gate, which has ended: only the list of errands shows that",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "errands": [{"key": "k1", "at": 7000, "result": "done", "ended_at": 8000}],
+          "times": {"since": 1000, "at": 4000, "step": "look", "state": "gate", "steps": {"look": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "partial": true, "at": 10000, "steps": {"look": {"visits": 1, "gate": 2000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "the same for a done goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "claimed_at": 900,
+          "done_at": 5000,
+          "errands": [{"key": "k1", "at": 7000, "result": "done", "ended_at": 8000}],
+          "workdir": "/w",
+          "times": {"since": 1000, "at": 5000, "steps": {"look": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "k2\nfix it",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t9",
+      "sender": 7
+    },
+    "change": {
+      "a": {
+        "set": {
+          "errand": {"watcher": "w/x", "key": "k2", "text": "fix it", "at": 10000, "sender": 7, "sent_at": null},
+          "errands": [
+            {"key": "k1", "at": 7000, "result": "done", "ended_at": 8000},
+            {"key": "k2", "watcher": "w/x", "gate": "look", "at": 10000}
+          ],
+          "token": "t9",
+          "started_at": 10000,
+          "nudges": 0,
+          "times": {
+            "since": 1000,
+            "partial": true,
+            "at": 10000,
+            "step": "look",
+            "state": "errand",
+            "steps": {"look": {"visits": 1}}
+          }
+        }
+      }
+    },
+    "do": [{"log": "ERRAND a: from w/x (k2): fix it"}, {"send": {"goal": "a", "what": "errand", "text": "fix it"}}]
+  },
+  {
+    "name": "a person has edited the status: a park from before the record stood there says nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 0,
+          "parked_at": 2000,
+          "times": {
+            "since": 1000,
+            "at": 5000,
+            "step": "one",
+            "state": "working",
+            "steps": {"one": {"visits": 1, "working": 1000}}
+          }
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "partial": true, "at": 10000, "steps": {"one": {"visits": 1, "working": 1000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "it has finished the goal, and a person resets it: nothing is made up for the time in between",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 0,
+          "done_at": 8000,
+          "times": {"since": 1000, "at": 5000, "step": "one", "state": "working", "steps": {"one": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "reset", "goal": "a"},
+    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["step"]}},
+    "do": [{"log": "MARK a: set to pending by a person"}]
+  },
+  {
+    "name": "the gap shows in the next change",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "claimed_at": 900,
+          "times": {"since": 1000, "at": 5000, "step": "one", "state": "working", "steps": {"one": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "launching",
+          "claimed_at": 10000,
+          "times": {
+            "since": 1000,
+            "partial": true,
+            "at": 10000,
+            "step": "one",
+            "state": "starting",
+            "steps": {"one": {"visits": 2}}
+          }
+        }
+      }
+    },
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a damaged record stops nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "times": {"at": "x", "step": 5, "steps": {"look": []}}
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 4000, "at": 10000, "steps": {"look": {"visits": 1, "gate": 6000}}, "partial": true}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "a record that is no object counts as none",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "step": 1,
+          "gate_since": 4000,
+          "times": "x"
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 4000, "partial": true, "at": 10000, "steps": {"look": {"visits": 1, "gate": 6000}}}
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "a goal whose check runs goes on working",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one", "checks": ["c/a"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {"since": 1000, "at": 9000, "step": "one", "state": "working", "steps": {"one": {"visits": 1}}},
+          "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 9500, "commit": "", "head": "", "token": "t1"}
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "", "head": ""}},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9500,
+            "commit": "",
+            "head": "",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 10000,
+            "holds": []
+          }
+        }
+      }
+    },
+    "do": [{"run_check": {"goal": "a", "run": "r1", "name": "c/a"}}]
+  },
+  {
+    "name": "done while a check runs: the program that is still alive counts as nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one", "checks": ["c/a"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {"since": 1000, "at": 9000, "step": "one", "state": "working", "steps": {"one": {"visits": 1}}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9500,
+            "commit": "",
+            "head": "",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9600,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "at": 10000, "steps": {"one": {"visits": 1, "working": 1000}}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9500,
+            "commit": "",
+            "head": "",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9600,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "nor does its end change the record",
+    "now": 10500,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one", "checks": ["c/a"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {"since": 1000, "at": 10000, "steps": {"one": {"visits": 1, "working": 1000}}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9500,
+            "commit": "",
+            "head": "",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9600,
+            "holds": [],
+            "cancelled": true
+          },
+          "marked_by_human_at": 10000
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": []
+  }
+]

@@ -169,6 +169,9 @@ impl Work<'_> {
         let name = &*record.name;
         // The program has ended, whatever its answer is worth.
         self.update(id, |g| g.del(&["check_run"]));
+        if answer == Answer::Fine {
+            self.log_passed(id, name, message);
+        }
         if record.cancelled || !goal.is_busy() {
             self.log(format!(
                 "INFO {id}: the check {name} has ended. Nobody needs its answer any more"
@@ -280,6 +283,15 @@ impl Work<'_> {
         Ok(())
     }
 
+    /// What a check says although it passes. It may have changed something, and the log has to show that, also if
+    /// nobody needs the answer any more.
+    fn log_passed(&mut self, id: &str, name: &str, message: &str) {
+        let first = first_line(message);
+        if !first.is_empty() {
+            self.log(format!("CHECK {id}: {name}: {first}"));
+        }
+    }
+
     /// The next round asks this check again, but not for ever.
     fn put_off(&mut self, id: &str, record: CheckRun, message: &str) {
         let name = &*record.name;
@@ -329,7 +341,7 @@ impl Work<'_> {
         ));
     }
 
-    pub fn check_over(&mut self, id: &str, run: &str, why: Over) -> Done {
+    pub fn check_over(&mut self, id: &str, run: &str, why: &Over) -> Done {
         let (goal, record) = self.record_of(id, run)?;
         let name = &*record.name;
         let wanted = !record.cancelled && goal.is_busy();
@@ -367,8 +379,11 @@ impl Work<'_> {
                 self.put_check(id, Phase::Queued, &CheckRun { lost, ..record });
             }
             // It was cancelled, or belongs to `accept`.
-            Over::Answered | Over::Stopped | Over::Crashed => {
+            Over::Answered { .. } | Over::Stopped | Over::Crashed => {
                 self.update(id, |g| g.del(&["check_run"]));
+                if let Over::Answered { passed } = why {
+                    self.log_passed(id, name, passed);
+                }
             }
         }
         Ok(())

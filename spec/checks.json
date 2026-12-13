@@ -424,7 +424,7 @@
       "goal": "a",
       "run": "r1",
       "answer": "fine",
-      "message": "",
+      "message": "moved it\nand more",
       "token": "t2",
       "commit": "abc",
       "head": "abc",
@@ -433,7 +433,7 @@
     "change": {
       "a": {"set": {"status": "done", "done_at": 10000, "check_state": {"c/b": {"sent": true}}}, "unset": ["check_run"]}
     },
-    "do": [{"log": "DONE a"}]
+    "do": [{"log": "CHECK a: c/b: moved it"}, {"log": "DONE a"}]
   },
   {
     "name": "a check sends the worker back",
@@ -1052,6 +1052,51 @@
     },
     "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
     "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "the same with a check that has changed something",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "moved it",
+      "token": "t2",
+      "commit": "new",
+      "head": "new",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9950, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [
+      {"log": "CHECK a: c/a: moved it"},
+      {"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}
+    ]
   },
   {
     "name": "not even one that asks for a fix",
@@ -1696,6 +1741,52 @@
     },
     "change": {"a": {"unset": ["check_run"]}},
     "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+  },
+  {
+    "name": "it may have changed something, so the log has what it said",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          },
+          "marked_by_human_at": 9970
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "moved it\nand more",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc"
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {"log": "CHECK a: c/a: moved it"},
+      {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}
+    ]
   },
   {
     "name": "the same with an answer that asks for a fix",
@@ -2530,9 +2621,42 @@
         }
       ]
     },
-    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "answered"},
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"passed": ""}}},
     "change": {"a": {"unset": ["check_run"]}},
     "do": []
+  },
+  {
+    "name": "a cancelled check is over (answered), and the log has what it said",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"passed": "moved it\nand more"}}},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: c/a: moved it"}]
   },
   {
     "name": "a check of accept is over (answered)",
@@ -2562,9 +2686,41 @@
         }
       ]
     },
-    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "answered"},
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"passed": ""}}},
     "change": {"a": {"unset": ["check_run"]}},
     "do": []
+  },
+  {
+    "name": "a check of accept is over (answered), and the log has what it said",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": {"answered": {"passed": "moved it\nand more"}}},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: c/a: moved it"}]
   },
   {
     "name": "a cancelled check is over (stopped)",

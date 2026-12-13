@@ -353,7 +353,7 @@ impl Workspace for Worktrees {
             self.create_branch(spec, &top, &place, tell)?;
         }
 
-        let target = spec.target.clone().filter(|target| !target.is_empty());
+        let target = spec.target.clone();
         let target = target.or_else(|| cwd.target_from(self.base_of(spec)));
         tell(Fact::Target(target.unwrap_or_default()));
         let dir = if prefix.is_empty() {

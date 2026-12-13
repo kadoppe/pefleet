@@ -120,7 +120,7 @@ impl Player {
             let Effect::RunCheck { goal, run, .. } = effect else {
                 return None;
             };
-            let why = *self.rng.pick(&[Over::Crashed, Over::Stopped]);
+            let why = self.rng.pick(&[Over::Crashed, Over::Stopped]).clone();
             return Some(Event::CheckOver { goal, run, why });
         }
         let token = self.token();
@@ -178,7 +178,8 @@ impl Player {
                     parked && g.running_check().is_some_and(|c| !c.cancelled)
                 });
                 if accepting {
-                    let why = Over::Answered;
+                    let passed = String::new();
+                    let why = Over::Answered { passed };
                     return Some(Event::CheckOver { goal, run, why });
                 }
                 Event::CheckAnswered {

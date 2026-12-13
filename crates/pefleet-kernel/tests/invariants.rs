@@ -14,6 +14,22 @@ struct Witness {
     passed: HashMap<(String, Value), HashSet<usize>>,
     /// How often each event was accepted, and goals became done
     seen: HashMap<String, usize>,
+    /// Seconds that goals were seen to spend, by goal and state. The states have the names that the record uses.
+    spent: HashMap<(String, &'static str), i64>,
+    last: i64,
+}
+
+/// The state whose time a goal spends
+fn counts_as(goal: &Goal) -> Option<&'static str> {
+    Some(match goal.status() {
+        _ if goal.has_errand() => "errand",
+        Status::Launching => "starting",
+        Status::Running { .. } => "working",
+        Status::Waiting { .. } => "waiting",
+        Status::Park { .. } => "parked",
+        Status::Gate { .. } => "gate",
+        _ => return None,
+    })
 }
 
 #[test]
@@ -23,6 +39,8 @@ fn invariants_hold_in_random_sequences() {
         let mut player = Player::new(seed);
         witness.tokens.clear();
         witness.passed.clear();
+        witness.spent.clear();
+        witness.last = player.now;
         for i in 0..80 {
             let turn = player.turn();
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -80,6 +98,15 @@ impl Witness {
             .unwrap_or_default()
             .to_string();
 
+        // The time up to this event belongs to the states before it.
+        for goal in turn.before.goals() {
+            if let Some(state) = counts_as(goal) {
+                let spent = self.spent.entry((goal.id().into(), state)).or_default();
+                *spent += player.now - self.last;
+            }
+        }
+        self.last = player.now;
+
         // 4. An answer about an earlier state changes nothing.
         let seen = value(event, "seen");
         if !seen.is_null() {
@@ -110,6 +137,8 @@ impl Witness {
         for goal in queue.goals() {
             let before = turn.before.goal(goal.id());
             self.check_done(event, before, goal);
+
+            self.check_times(goal, player.now);
 
             // 3. One request at a time, and a token is never used again
             let stopped = matches!(goal.status(), Status::Gate { .. } | Status::Done { .. });
@@ -235,6 +264,27 @@ impl Witness {
             let on = |g: &Goal| (g.get("step").clone(), g.get("token").clone());
             assert!(on(before) == on(after) && after.check_run().is_none());
         }
+    }
+
+    /// 7. The record of times accounts for every second, and does not grow with what happens.
+    fn check_times(&self, goal: &Goal, now: i64) {
+        let times = goal.times(now);
+        // What a goal did before it was taken over is not known.
+        assert!(times.complete == goal.get("adopted").is_null());
+        assert!(times.steps.len() <= goal.step_count());
+        let sum = |key: fn(&times::StepTimes) -> i64| times.steps.iter().map(key).sum::<i64>();
+        for (state, sum) in [
+            ("starting", sum(|s| s.starting)),
+            ("working", sum(|s| s.working - s.starting)),
+            ("waiting", sum(|s| s.waiting)),
+            ("parked", sum(|s| s.parked)),
+            ("gate", sum(|s| s.gate)),
+            ("errand", sum(|s| s.errand)),
+        ] {
+            let spent = self.spent.get(&(goal.id().to_string(), state));
+            assert_eq!(sum, spent.copied().unwrap_or(0), "{}: {state}", goal.id());
+        }
+        assert_eq!(times.now.is_some(), counts_as(goal).is_some());
     }
 
     /// Remember declarations that met the conditions, and the checks that passed after them.

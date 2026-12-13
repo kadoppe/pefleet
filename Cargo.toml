@@ -4,6 +4,6 @@ members = ["crates/*"]
 
 # The one place for the version. `cargo update --workspace` brings it into Cargo.lock.
 [workspace.package]
-version = "0.0.0"
+version = "0.4.0"
 
 # Never set `panic = "abort"` in a profile. A round catches a panic, so that only one goal suffers from it.

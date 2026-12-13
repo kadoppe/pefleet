@@ -4,6 +4,9 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use pefleet_kernel::json::{Map, alt, get, text, truthy};
 use pefleet_kernel::problems::{branch_clashes, problems};
@@ -12,9 +15,10 @@ use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
 use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt};
+use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, rounds, stop, store};
+use crate::{adopt, facts, files, list, rounds, stop, store, times};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -54,6 +58,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "check" => check(&engine),
         "next" => next(&engine),
         "gates" => gates(&engine),
+        "times" => show_times(&engine, rest),
         "approve" => approve(&engine, rest),
         "reject" => reject(&engine, rest),
         "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
@@ -182,13 +187,15 @@ pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure
 }
 
 pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
-    let good = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-    if name.is_empty() || !name.bytes().all(good) {
+    if !files::is_pipeline_name(name) {
         return told(format!("malformed pipeline name: {name}"));
     }
     match files::find(settings, "pipelines", &format!("{name}.json")) {
         Some(file) => read_steps(&file, "pipeline", &file.to_string_lossy()),
-        None => told(format!("no such pipeline: {name}")),
+        None => {
+            let there = files::pipelines(settings).join(", ");
+            told(format!("no such pipeline: {name} (there are: {there})"))
+        }
     }
 }
 
@@ -373,6 +380,38 @@ fn gates(engine: &Engine) -> Done {
     Ok(())
 }
 
+/// Print how long goals have spent where: a row for each goal, or for each step of one goal. With --json, one
+/// object per line, for outside programs.
+fn show_times(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let ids: Vec<&str> = words.iter().copied().filter(|w| *w != "--json").collect();
+    let json = ids.len() < words.len();
+    let id = match ids[..] {
+        [] => None,
+        [id] if !id.is_empty() && !id.starts_with('-') => Some(id),
+        _ => return told("usage: times [id] [--json]"),
+    };
+    let queue = engine.store.read()?;
+    let one = match id.map(|id| queue.goal(id).ok_or(id)).transpose() {
+        Ok(one) => one,
+        Err(id) => return told(format!("no such goal: {id}")),
+    };
+    let goals = one.map_or(queue.goals(), std::slice::from_ref);
+    let now = now();
+    if json {
+        for goal in goals {
+            say(&times::json(goal, now).to_string());
+        }
+        return Ok(());
+    }
+    let table = one.map_or_else(
+        || times::of_goals(goals, now),
+        |goal| times::of_steps(goal, now),
+    );
+    say(table.trim_end_matches('\n'));
+    Ok(())
+}
+
 // --- Deciding ---------------------------------------------------------------------
 
 /// The record of a decision made with a command
@@ -432,8 +471,9 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
     if feedback.is_empty() {
         return told("the feedback is empty");
     }
-    change(
+    change_and_warn(
         engine,
+        id,
         &Event::Reject {
             goal: id.to_string(),
             text: feedback,
@@ -446,7 +486,59 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
 
 fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Done {
     need_queue(engine)?;
-    change(engine, &event(first(words, "an ID is required")?))
+    let id = first(words, "an ID is required")?;
+    change_and_warn(engine, &id, &event(id.clone()))
+}
+
+/// How long to wait for the terminal before a warning is left out
+const WARNING_LIMIT: Duration = Duration::from_secs(2);
+
+/// Change the queue, and say so if that frees resources which the worker of the goal may still be using. A busy
+/// worker does not keep them, because one that is stuck would block them for good.
+fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
+    let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
+    let park_holds = engine.settings.kernel.park_holds;
+    // These commands also repair a goal that is damaged. One beyond its last step holds nothing that counts, and
+    // looking for its last work step could take for ever.
+    let sound = |goal: &&Goal| goal.step_idx() <= goal.step_count();
+    let held = |queue: &Queue| {
+        let goal = queue.goal(id).filter(sound);
+        goal.map(|goal| goal.holds(park_holds))
+    };
+    let kept = held(&settled.queue).unwrap_or_default();
+    let mut freed = held(&settled.before).unwrap_or_default();
+    freed.retain(|name| !kept.contains(name));
+    let before = settled.before.goal(id).cloned();
+    finish(engine, engine.follow(settled))?;
+
+    // The terminal is asked last, without the lock, so that it cannot delay the change or prevent it.
+    let Some(goal) = before.filter(|_| !freed.is_empty()) else {
+        return Ok(());
+    };
+    let doing = match worker_status(&engine.settings, &goal) {
+        Some(drivers::Status::Working) => "is still working",
+        Some(drivers::Status::Blocked) => "is blocked, maybe at a dialog, and may still go on",
+        _ => return Ok(()),
+    };
+    engine.log(&format!(
+        "WARN {id}: its worker {} {doing}, but these resources are free now: {}. Stop the worker, or let it finish before another goal that needs them starts",
+        agent_name(id),
+        freed.join(",")
+    ));
+    Ok(())
+}
+
+/// What the terminal says about the worker of a goal. `None` if there is no worker, or no answer in time. The
+/// thread ends with this process then, but a program of the terminal that hangs stays until it ends by itself.
+fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
+    let terminal = settings.terminal(facts::backend(settings, goal))?;
+    let handle = facts::Handle::of(goal);
+    let (tell, answer) = mpsc::channel();
+    thread::spawn(move || tell.send(terminal.state(&handle.worker())));
+    match answer.recv_timeout(WARNING_LIMIT) {
+        Ok(Presence::Alive { status, .. }) => Some(status),
+        Ok(Presence::Gone) | Err(_) => None,
+    }
 }
 
 fn remove(engine: &Engine, words: &[&str]) -> Done {

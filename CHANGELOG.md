@@ -4,6 +4,40 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+### What you have to do
+
+- **The pipelines have new names.** `overnight` is now `full-pr`, and `quick` is now `quick-pr`. The old names no longer work, so change scripts and aliases that use them. Goals that are already in the queue are not affected. Restart the daemon after the update: while an old one runs, `add` still sees the old names.
+- **`quick-pr` ends with a gate.** Its pull request is watched for conflicts and failed checks like those of `full-pr`, and the goal is done only when you approve it. Goals that wait for it with `--after` wait for that too, and the daemon keeps running until then.
+
+### Added
+
+- The pipelines `full-trunk` and `quick-trunk`, for work without pull requests. They run all tests before you review, and after your approval they put the work on your local branch. They never push. The README says what happens to your checkout.
+- The checks `suite/ran`, `trunk/merged` and `trunk/land`, which these pipelines use.
+- Checks get `PEFLEET_GOAL_TARGET`, `PEFLEET_GOAL_STATUS` and `PEFLEET_STEP_COMMIT`.
+- If a check passes and prints something, the first line goes to the log.
+- `add` and `adopt` name the pipelines that exist if they do not know the one you asked for.
+- `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
+- `pefleet times` shows how long goals have spent working, waiting for their turn, parked, at gates and on errands. With an ID, it does so for each step. `--json` is for other programs. Restart the daemon after the update: the times of goals that an older one moves are incomplete, and so are those of goals that are under way now.
+- `list` says how long a goal has been waiting at a gate.
+
+### Changed
+
+- The request that comes with pefleet for the step `impl` asks the worker to run only the affected tests while it works, and everything once at the end. This one and the one for `verify` also ask it not to prove more than somebody needs to know.
+- The answer of a check counts only if the branch and the worktree are still at the commit at which the checks began. Otherwise the checks begin again in the next round, and the third time the goal is parked. So a check must not commit any more.
+- After a check that cannot tell yet (exit code 30), the next round asks only this check again, and not the ones before it.
+- `done` and `reset` during a check still take effect at once, but the goal keeps its resources and does not start again until the program of the check has ended. Until then, `rm`, `clean`, `continue` and `accept` refuse the goal.
+- `accept` refuses a goal whose step has checks while another goal holds the resources of that step. This can happen only with `PEFLEET_PARK_HOLDS=0`.
+- A worker that asks for a human decision while its result is checked stops the goal, even if the check passes.
+- If pefleet is killed while a check runs, the next one waits until the check has ended, and then runs it again. Before, both could run at the same time.
+
+### Fixed
+
+- A goal that moves on to a gate with `hold` no longer takes resources that another goal has by now. This could happen after a gate without `hold`, or after `accept` with `PEFLEET_PARK_HOLDS=0`. It now stops at the gate without them, and the log, the notification and `list` say so.
+- A goal with `after: ["a@step"]` no longer starts from a commit from before a rejection, if `a` was sent back and then marked as `done` before it reached the step again. It starts from the end of the branch of `a`.
+- A goal that has no branch to aim at when its worktree is created, for example because of a detached HEAD, no longer gets one at a later step from whatever is checked out by then.
+
+## 0.4.0 - 2026-12-13
+
 pefleet is a program in Rust now, and the bash script `pefleet.sh` is gone. Commands, settings, `queue.json` and everything else in `.pefleet` work as before.
 
 ### Changing over from `pefleet.sh`
@@ -35,12 +69,6 @@ Also look at these:
 - `stop` and Ctrl-C end a setup that is running. The next `run` parks the goal, and `continue` runs the setup again. Before, `stop` took effect only after the setup and the launch.
 - The first Ctrl-C lets a prompt that is being sent arrive. A second one ends pefleet at once.
 - The lines with "crashed" in the log name the reason.
-- The answer of a check counts only if the branch and the worktree are still at the commit at which the checks began. Otherwise the checks begin again in the next round, and the third time the goal is parked. So a check must not commit any more.
-- After a check that cannot tell yet (exit code 30), the next round asks only this check again, and not the ones before it.
-- `done` and `reset` during a check still take effect at once, but the goal keeps its resources and does not start again until the program of the check has ended. Until then, `rm`, `clean`, `continue` and `accept` refuse the goal.
-- `accept` refuses a goal whose step has checks while another goal holds the resources of that step. This can happen only with `PEFLEET_PARK_HOLDS=0`.
-- A worker that asks for a human decision while its result is checked stops the goal, even if the check passes.
-- If pefleet is killed while a check runs, the next one waits until the check has ended, and then runs it again. Before, both could run at the same time.
 
 ### Fixed
 
@@ -50,8 +78,6 @@ Also look at these:
 - A verdict stays where it is while the queue cannot be read or written. It used to end up in `verdicts/ignored/`.
 - A check, watcher or setup that was cut off because pefleet was told to stop no longer counts as failed.
 - The log no longer reports a crash if a goal was only parked because its next step could not begin.
-- A goal that moves on to a gate with `hold` no longer takes resources that another goal has by now. This could happen after a gate without `hold`, or after `accept` with `PEFLEET_PARK_HOLDS=0`. It now stops at the gate without them, and the log, the notification and `list` say so.
-- A goal with `after: ["a@step"]` no longer starts from a commit from before a rejection, if `a` was sent back and then marked as `done` before it reached the step again. It starts from the end of the branch of `a`.
 
 ## 0.3.0 - 2026-12-13
 
