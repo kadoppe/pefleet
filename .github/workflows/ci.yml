@@ -35,28 +35,25 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast
+
+  # One job for each terminal, so that they run at the same time. Each builds for itself: that takes less time
+  # than to wait for another job and fetch its executable.
+  suite:
+    name: Suite on ${{ matrix.backend }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+        backend: [herdr, rex]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: cargo build --release --locked
-        id: build
-      # bash reads pefleet.conf and runs the extensions. Both have to work with the bash of macOS. Scripts find
-      # bash through env, so that one has to be first in PATH
-      - name: Put bash 3.2 first in PATH
+      - uses: ./.github/actions/bash-3.2
         if: runner.os == 'macOS'
-        run: |
-          mkdir "$RUNNER_TEMP/bash-3.2"
-          ln -s /bin/bash "$RUNNER_TEMP/bash-3.2/bash"
-          echo "$RUNNER_TEMP/bash-3.2" >> "$GITHUB_PATH"
-      - name: Check that bash is 3.2
-        if: runner.os == 'macOS'
-        run: |
-          version=$(env bash -c 'echo "$BASH_VERSION"')
-          echo "$version"
-          [[ "$version" == 3.2.* ]]
-      - name: tests/run.sh on herdr
-        run: tests/run.sh
+      - run: tests/run.sh
         env:
-          TEST_BACKEND: herdr
-      - name: tests/run.sh on rex
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}   # also if the one before has failed
-        run: tests/run.sh
-        env:
-          TEST_BACKEND: rex
+          TEST_BACKEND: ${{ matrix.backend }}

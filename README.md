@@ -1129,7 +1129,7 @@ TEST_JOBS=1 tests/run.sh
 
 The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
 
-GitHub Actions runs all of this on macOS and Linux, for every pull request and every push to `main`.
+GitHub Actions runs all of this on macOS and Linux, for every pull request and every push to `main`. The suite runs on both stand-ins at the same time, in jobs of their own.
 
 ## License
 
