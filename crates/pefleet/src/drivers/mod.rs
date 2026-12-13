@@ -4,6 +4,7 @@
 //! is in the middle of, and they read no environment variables: programs and settings come in as
 //! values. What follows from a fact is decided elsewhere.
 
+pub mod claude;
 pub mod delivery;
 pub mod herdr;
 pub mod processes;
@@ -193,7 +194,7 @@ pub enum Level {
 
 pub type Tell<'a> = &'a mut dyn FnMut(Fact);
 
-/// The start of the agent's kind of a session.
+/// The start of the agent's kind of a session. See [`claude::ClaudeCode`].
 pub trait Harness: Send + Sync {
     /// The arguments of the setting, and after them those of the goal, so that these win.
     fn launch(&self, own_args: Option<&str>) -> LaunchSpec;
