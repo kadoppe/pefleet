@@ -458,7 +458,7 @@ fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
     let park_holds = engine.settings.kernel.park_holds;
     // These commands also repair a goal that is damaged. One beyond its last step holds nothing that counts, and
     // looking for its last work step could take for ever.
-    let sound = |goal: &&Goal| goal.step_idx() < goal.step_count();
+    let sound = |goal: &&Goal| goal.step_idx() <= goal.step_count();
     let held = |queue: &Queue| {
         let goal = queue.goal(id).filter(sound);
         goal.map(|goal| goal.holds(park_holds))

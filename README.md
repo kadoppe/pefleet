@@ -190,7 +190,7 @@ The work you build on may still change. Use this form only where that is accepta
 - At a gate, everything is released. A gate with `"hold": true` keeps the goal's resources and those of the work step before it.
 - A parked goal keeps its resources, unless `PEFLEET_PARK_HOLDS=0`. With that setting, `continue` refuses while another goal has them.
 - When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, it releases everything and waits.
-- `done` and `reset` free the resources at once, even if the worker is still busy, and so does `reject` with those that the earlier step does not need. pefleet cannot interrupt the worker, so another goal may then start and use the same resources. The command warns you about that. Stop the worker, or let it finish before another goal that needs them starts. There is no warning if the terminal does not answer.
+- `done` and `reset` free the resources at once, even if the worker is still busy, and so does `reject` with those that the earlier step does not need. pefleet cannot interrupt the worker, so another goal may then start and use the same resources. The command warns you about that, also if the worker is blocked, for example at a dialog. Stop the worker, or let it finish before another goal that needs them starts. There is no warning if the terminal does not answer.
 
 ## Steps and gates
 

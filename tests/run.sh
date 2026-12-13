@@ -1817,8 +1817,10 @@ test_only_a_worker_that_may_go_on_is_warned_about() {
 test_a_goal_beyond_its_last_step_can_still_be_marked() {
   # The steps before the current one are not looked through, because a damaged goal can have any number there
   quiet p add a "A" --resources db; behave a working; quiet p tick
-  set_queue '.goals[0] += {status: "gate", step: 1000, errand: {key: "k"}}'
-  frees "done" a; eq "done" "$(status a)"; eq 0 "$(busy_warnings)"
+  set_queue '.goals[0] += {status: "done", errand: {key: "k"}}'; cp "$PEFLEET_HOME/queue.json" "$T/queue"
+  frees "done" a; eq null "$(field a .errand)"; has "$OUT" "free now: db." "the errand of a done goal held it"
+  cp "$T/queue" "$PEFLEET_HOME/queue.json"; set_queue '.goals[0].step = 1000'
+  frees "done" a; eq null "$(field a .errand)"; eq 1 "$(busy_warnings)"
 }
 
 test_a_terminal_that_does_not_answer_prevents_nothing() {
