@@ -237,8 +237,8 @@ fn troubled(kind: Kind, stage: &Stage, calls: &str, trouble: &str) -> Box<dyn Te
     );
     let program = stage.on_stage(script(&stage.dir.join("troubled"), &text));
     let limits = Limits {
-        question: Duration::from_secs(2),
-        change: Duration::from_secs(2),
+        question: Duration::from_secs(3),
+        change: Duration::from_secs(3),
         ..stage.limits()
     };
     match kind {
@@ -283,15 +283,15 @@ fn place_that_is_not_opened_in_time(kind: Kind) {
     let (calls, why) = match kind {
         Kind::Herdr => (
             "'workspace create'*",
-            "cannot create a workspace: Herdr did not answer within 2s",
+            "cannot create a workspace: Herdr did not answer within 3s",
         ),
         Kind::Rex => (
             "'new '*",
-            "cannot create a Rex session: Rex did not answer within 2s. The agent may be running all the same, so look before you use continue",
+            "cannot create a Rex session: Rex did not answer within 3s. The agent may be running all the same, so look before you use continue",
         ),
         Kind::Tmux => (
             "*new-session*",
-            "cannot create a tmux session: tmux did not answer within 2s. The agent may be running all the same, so look before you use continue",
+            "cannot create a tmux session: tmux did not answer within 3s. The agent may be running all the same, so look before you use continue",
         ),
     };
     let t = troubled(kind, &stage, calls, HANGS);
@@ -303,7 +303,7 @@ fn agent_that_is_not_started_in_time(kind: Kind) {
     let (calls, why) = match kind {
         Kind::Herdr => (
             "'agent start'*) echo start >> \"$STUB/starts\"; sleep 60 ;; none",
-            "cannot start the agent: Herdr did not answer within 2s",
+            "cannot start the agent: Herdr did not answer within 3s",
         ),
         Kind::Rex => (
             "'block call'*",

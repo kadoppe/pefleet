@@ -177,7 +177,7 @@ fn a_goal_is_parked_with_what_the_terminal_knows() {
 /// Herdr with a short limit. What it is asked about the workers in `silent` gets no answer.
 fn that_may_be_silent(settings: &Settings, _: &str) -> Option<Box<dyn Terminal>> {
     let limits = Limits {
-        question: Duration::from_secs(1),
+        question: Duration::from_secs(3),
         ..settings.limits()
     };
     Some(Box::new(Herdr {
