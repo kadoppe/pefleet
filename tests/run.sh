@@ -4171,7 +4171,7 @@ test_quick_trunk_lands_after_the_approval_and_never_pushes() {
   quiet p add next "N" --after a; behave next working
   quiet p approve a; quiet p tick; eq "4/4 land" "$(step a)"; eq "$before" "$(tip main)"
   has "$(last_request a)" 'git merge --ff --no-edit "refs/heads/main"'; has "$(last_request a)" "Do not push"; eq pending "$(status next)"
-  has "$(last_request a)" "It needs no further review"; has "$(last_request a)" "after the tests have passed goes into \`$PEFLEET_HOME/goals/a/notes.md\`"
+  has "$(last_request a)" "What was approved needs no further review"; has "$(last_request a)" "after the tests have passed goes into \`$PEFLEET_HOME/goals/a/notes.md\`"
   finish a; quiet p tick; eq "done" "$(status a)"; eq "$(tip pefleet/a)" "$(tip main)"; ok test -f a.txt
   has "$(cat "$PEFLEET_HOME/pefleet.log")" "CHECK a: trunk/land: main moved from"; eq "" "$(git -C "$T/remote.git" for-each-ref)"
   quiet p tick; eq running "$(status next)"; eq "$(tip main)" "$(field next .base_commit)" "it starts from what has landed"; eq main "$(field next .target)"
