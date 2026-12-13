@@ -422,13 +422,15 @@ claim_next() {
 notify_human() { "${PEFLEET_NOTIFY:-${PEFLEET_BACKEND}_notify}" "$1" "$2" >/dev/null 2>&1 || true; }
 
 # park: stop driving the goal and leave it to a person. The worker stays alive for inspection.
+# Fails if the queue could not be written.
 park() {
-  local id="$1" reason="$2" by="${3:-}"
+  local id="$1" reason="$2" by="${3:-}" rc
   qset --arg id "$id" --arg r "$reason" --arg by "$by" --argjson now "$(now)" \
     '(.goals[] | select(.id == $id)) |= (.status = "park" | .park_reason = $r | .parked_at = $now | del(.idle_since, .done_ready_at)
-      | if $by == "" then del(.parked_by) else .parked_by = $by end)'
+      | if $by == "" then del(.parked_by) else .parked_by = $by end)'; rc=$?
   log "PARK $id: $reason"
   notify_human "pefleet: $id is parked" "$reason"
+  return "$rc"
 }
 
 # The worker cannot or must not go on with its current request. An errand ends, and the goal stays where it is.
@@ -440,6 +442,12 @@ give_up() {
   log "ERRAND $id: failed: $reason"
   notify_human "pefleet: an errand of $id failed" "$reason"
 }
+
+# give_up for functions whose caller has to stop as well: "hand_over ...; return". The exit status tells
+# the caller that the failure has been dealt with and its reason is in the queue. Any other status means
+# that something went wrong which nobody has dealt with. No command used here ends with this one.
+HANDED_OVER=79
+hand_over() { give_up "$@" || return 1; return "$HANDED_OVER"; }
 
 # --- Workers ------------------------------------------------------------------
 # Herdr allows 32 characters for this name, which is where the limit on goal IDs comes from.
@@ -679,11 +687,10 @@ deliver() {
     still_guarded || overtaken
     send_prompt_verified "$id" "$text"; rc=$?
     [ "$rc" -eq 0 ] && { set_field "$id" prompt_sends "$n"; return 0; }
-    [ "$rc" -eq 2 ] && { give_up "$id" "the agent is waiting for an approval or an answer (prompt not sent)"; return 1; }
+    [ "$rc" -eq 2 ] && { hand_over "$id" "the agent is waiting for an approval or an answer (prompt not sent)"; return; }
     log "WARN $id: cannot confirm that the prompt arrived (attempt ${n})"
   done
-  give_up "$id" "cannot confirm that the prompt arrived (sent twice)"
-  return 1
+  hand_over "$id" "cannot confirm that the prompt arrived (sent twice)"
 }
 
 # --- Running commands with a time limit -----------------------------------------
@@ -815,41 +822,41 @@ worktree_root() { printf '%s' "${PEFLEET_WORKTREE_ROOT:-$(dirname "$1")/$(basena
 prepare_worktree() {
   local id="$1" cwd="$2" top main prefix root wt branch plan first sha label labels files out cur fresh=1
   top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) \
-    || { park "$id" "not a git repository: ${cwd} (set PEFLEET_WORKTREE=0 to work without worktrees)"; return 1; }
+    || { hand_over "$id" "not a git repository: ${cwd} (set PEFLEET_WORKTREE=0 to work without worktrees)"; return; }
   prefix=$(git -C "$cwd" rev-parse --show-prefix); prefix="${prefix%/}"
   main=$(main_checkout "$top"); branch=$(branch_of "$id")
   wt=$(get_field "$id" '.worktree // empty')
   if [ ! -d "$wt" ] || ! git -C "$top" worktree list --porcelain | grep -F -x "worktree $wt" >/dev/null; then
     root=$(worktree_root "$main")
-    if ! mkdir -p "$root" 2>/dev/null; then park "$id" "cannot create the directory for worktrees: $root"; return 1; fi
+    if ! mkdir -p "$root" 2>/dev/null; then hand_over "$id" "cannot create the directory for worktrees: $root"; return; fi
     wt="$(cd "$root" && pwd -P)/$id"
   fi
 
   if git -C "$top" worktree list --porcelain | grep -F -x "worktree $wt" >/dev/null; then
     cur=$(git -C "$wt" symbolic-ref -q --short HEAD 2>/dev/null)
     [ "$cur" = "$branch" ] || { [ -n "$cur" ] && [ "$(get_field "$id" may_stray)" = true ]; } \
-      || { park "$id" "the existing worktree is on another branch: ${wt} (${cur:-detached})"; return 1; }
+      || { hand_over "$id" "the existing worktree is on another branch: ${wt} (${cur:-detached})"; return; }
     log "INFO $id: reusing the existing worktree $wt"
     fresh=0
   elif [ -e "$wt" ]; then
-    park "$id" "something else is in the place of the worktree: $wt"; return 1
+    hand_over "$id" "something else is in the place of the worktree: $wt"; return
   elif [ "$(get_field "$id" '.adopted != null')" = true ] && ! git -C "$top" rev-parse -q --verify "refs/heads/$branch" >/dev/null 2>&1; then
     # A new branch under the name of, say, an open pull request would be a trap.
-    park "$id" "the branch $branch was taken over, but it does not exist any more"; return 1
+    hand_over "$id" "the branch $branch was taken over, but it does not exist any more"; return
   elif git -C "$top" rev-parse -q --verify "refs/heads/$branch" >/dev/null 2>&1; then
     # Only the branch is left (the worktree was cleaned up). Continue from the branch.
     out=$(git -C "$top" worktree add "$wt" "$branch" 2>&1) \
-      || { park "$id" "cannot create the worktree: $(tail -1 <<<"$out")"; return 1; }
+      || { hand_over "$id" "cannot create the worktree: $(tail -1 <<<"$out")"; return; }
     log "INFO $id: created the worktree $wt from the existing branch $branch"
     if [ -z "$(get_field "$id" '.base_commit // empty')" ] && plan=$(base_plan "$id" "$top") \
         && sha=$(git -C "$wt" merge-base HEAD "${plan%% *}" 2>/dev/null); then
       set_field "$id" base_commit "\"$sha\""
     fi
   else
-    plan=$(base_plan "$id" "$top") || { branch=$(get_field "$id" '.base // empty'); park "$id" "cannot resolve the starting commit: ${branch:-$PEFLEET_BASE}"; return 1; }
+    plan=$(base_plan "$id" "$top") || { branch=$(get_field "$id" '.base // empty'); hand_over "$id" "cannot resolve the starting commit: ${branch:-$PEFLEET_BASE}"; return; }
     first=$(sed -n 1p <<<"$plan"); labels="${first#* }"
     out=$(git -C "$top" worktree add -b "$branch" "$wt" "${first%% *}" 2>&1) \
-      || { park "$id" "cannot create the worktree: $(tail -1 <<<"$out")"; return 1; }
+      || { hand_over "$id" "cannot create the worktree: $(tail -1 <<<"$out")"; return; }
     # With several predecessors, merge the remaining results in order on the goal's own branch.
     # Conflicts are not resolved here: remove the new worktree and branch, and hand over to a person.
     while read -r sha label; do
@@ -860,15 +867,15 @@ prepare_worktree() {
       files=$(git -C "$wt" diff --name-only --diff-filter=U 2>/dev/null | head -3 | tr '\n' ' ')
       git -C "$wt" merge --abort >/dev/null 2>&1
       git -C "$top" worktree remove "$wt" >/dev/null 2>&1 && git -C "$top" branch -D "$branch" >/dev/null 2>&1
-      park "$id" "cannot combine the starting point: merging ${label} into ${labels} failed (${files:+conflicts: ${files% }}${files:-$(tail -1 <<<"$out")}). Prepare a merged branch and set it as base"
-      return 1
+      hand_over "$id" "cannot combine the starting point: merging ${label} into ${labels} failed (${files:+conflicts: ${files% }}${files:-$(tail -1 <<<"$out")}). Prepare a merged branch and set it as base"
+      return
     done <<<"$(sed 1d <<<"$plan")"
     qset --arg id "$id" --arg sha "$(git -C "$wt" rev-parse HEAD)" --arg ref "$labels" \
       '(.goals[] | select(.id == $id)) |= (.base_commit = $sha | .base_ref = $ref)'
     log "INFO $id: created the worktree ${wt} (branch ${branch}, from ${labels})"
   fi
   set_field "$id" target "$(jq -n --arg t "$(target_of "$id")" '$t')"
-  [ -d "$wt/$prefix" ] || { park "$id" "the working directory does not exist in the worktree: $prefix"; return 1; }
+  [ -d "$wt/$prefix" ] || { hand_over "$id" "the working directory does not exist in the worktree: $prefix"; return; }
   # Copy only into a new worktree. A reused one may hold unfinished work.
   [ "$fresh" = 0 ] || supply_untracked "$id" "$top" "$wt"
   # A new worktree has none of the results of an earlier setup, so forget that record too.
@@ -928,11 +935,10 @@ run_setup() {
   if [ "$rc" -eq 0 ]; then log "SETUP $id: succeeded (${secs}s)"; return 0; fi
   tail_=$(grep -v '^[[:space:]]*$' "$logf" 2>/dev/null | tail -3 | cut -c1-160 | awk '{ printf "%s%s", (NR > 1 ? " / " : ""), $0 }')
   if [ "$timed_out" = true ]; then
-    park "$id" "setup exceeded the time limit (${limit}s) and was stopped: ${brief}. End of the output: ${tail_:-(none)}. Full output: ${logf}"
+    hand_over "$id" "setup exceeded the time limit (${limit}s) and was stopped: ${brief}. End of the output: ${tail_:-(none)}. Full output: ${logf}"
   else
-    park "$id" "setup failed (exit code ${rc}, ${secs}s): ${brief}. End of the output: ${tail_:-(none)}. Full output: ${logf}"
+    hand_over "$id" "setup failed (exit code ${rc}, ${secs}s): ${brief}. End of the output: ${tail_:-(none)}. Full output: ${logf}"
   fi
-  return 1
 }
 
 # The branch that the work of a goal is meant for: the one it starts from, or PEFLEET_BASE for a goal that
@@ -1022,18 +1028,18 @@ start_step() {
   name=$(agent_name "$id"); token=$(new_token)
   # clean leaves an agent that was taken over running, but its worktree is gone.
   if [ "$PEFLEET_WORKTREE" = 1 ] && [ "$(get_field "$id" '.adopted != null and .worktree == null')" = true ]; then
-    park "$id" "the agent $name is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"; return 1
+    hand_over "$id" "the agent $name is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"; return
   fi
   qset --arg id "$id" --arg t "$token" --arg n "$name" "$JQ_DEFS"'
     (.goals[] | select(.id == $id)) |= (cur_step.name as $s | .token = $t | .agent = $n | .nudges = 0 | .attempts[$s] += 1
       | (if .warnings then .warnings |= map(select(.step != $s)) else . end)
       | del(.idle_since, .park_reason, .nudged_at, .command_wait, .check_state))' || return 1
-  body=$(step_body "$id") || { park "$id" "cannot build the request: $(tail -1 <<<"$body")"; return 1; }
+  body=$(step_body "$id") || { hand_over "$id" "cannot build the request: $(tail -1 <<<"$body")"; return; }
   [ -z "$extra" ] || body="$body
 
 --- Additional instructions ---
 $extra"
-  deliver "$id" "$(build_prompt "$id" "$token" "$body")" || return 1
+  deliver "$id" "$(build_prompt "$id" "$token" "$body")" || return
   # Mark the feedback in this request as delivered, so that the next one does not repeat it.
   qset --arg id "$id" --argjson now "$(now)" "$JQ_DEFS"'
     (.goals[] | select(.id == $id)) |= (cur_step.name as $n | .status = "running" | .started_at = $now | .step_started_at = $now | .prompted_step = step_idx
@@ -1046,25 +1052,25 @@ launch_goal() {
   local id="$1" name cwd workdir why rc try=0
   name=$(agent_name "$id")
   cwd=$(get_field "$id" '.cwd // empty'); [ -n "$cwd" ] || cwd="$PWD"
-  [ -d "$cwd" ] || { park "$id" "the working directory does not exist: $cwd"; return 1; }
+  [ -d "$cwd" ] || { hand_over "$id" "the working directory does not exist: $cwd"; return; }
 
   if [ -n "$(term_state "$id")" ]; then
     log "INFO $id: reusing the existing agent $name"
   else
     if [ "$PEFLEET_WORKTREE" = 1 ]; then
-      workdir=$(prepare_worktree "$id" "$cwd") || return 1
-      run_setup "$id" "$workdir" || return 1
+      workdir=$(prepare_worktree "$id" "$cwd") || return
+      run_setup "$id" "$workdir" || return
     else
       workdir="$cwd"
     fi
     qset --arg id "$id" --arg w "$workdir" --arg b "$(backend_of "$id")" \
       '(.goals[] | select(.id == $id)) |= (.workdir = $w | .backend = $b)' || return 1
-    why=$(term_open "$id" "$workdir") || { park "$id" "$why"; return 1; }
+    why=$(term_open "$id" "$workdir") || { hand_over "$id" "$why"; return; }
     while :; do
       try=$((try + 1))
       why=$(term_start "$id"); rc=$?
       [ "$rc" -ne 0 ] || break
-      if [ "$rc" -eq 2 ] || [ "$try" -ge 3 ]; then park "$id" "$why"; return 1; fi
+      if [ "$rc" -eq 2 ] || [ "$try" -ge 3 ]; then hand_over "$id" "$why"; return; fi
       sleep 2
     done
   fi
@@ -1072,9 +1078,12 @@ launch_goal() {
   start_step "$id"
 }
 
-# launch_goal parks the goal itself when it fails. Only a crash leaves it in launching.
+# launch_goal parks the goal itself when it fails, and nothing is left to do. Only a crash leaves it in
+# launching. Fails only after a crash.
 launch_guarded() {
-  ( launch_goal "$1" ) && return 0
+  local rc
+  ( launch_goal "$1" ); rc=$?
+  case "$rc" in 0|"$HANDED_OVER") return 0 ;; esac
   [ "$(get_field "$1" .status)" = "launching" ] && park "$1" "the launch crashed"
   return 1
 }

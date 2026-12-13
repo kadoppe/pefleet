@@ -336,6 +336,78 @@ test_undelivered_prompt_parks_after_two_sends() {
   eq 2 "$(calls '^agent prompt pf-a')" "a prompt is sent twice at most"
 }
 
+# A goal whose next step cannot begin is parked on purpose. Only the log would show that the round took
+# this for a crash. $@: more arguments for add
+at_the_next_step() {
+  echo "do it" | home_file prompts/later.md; behave a working
+  quiet p add a "A" "$@" --steps-file "$(steps_file '[{"name": "plan", "prompt": "P"}, {"name": "impl", "prompt_file": "later.md"}]')"
+  quiet p tick; eq running "$(status a)"
+}
+parked_without_crash() {
+  eq park "$(status a)"; eq "2/2 impl" "$(field_def a step_label)"; has "$(field a .park_reason)" "$1"
+  has "$(plog)" "PARK a: $1"; ng grep -q "ERROR\|crash" "$PEFLEET_HOME/pefleet.log"
+}
+
+test_next_step_that_meets_a_dialog_is_no_crash() {
+  at_the_next_step; finish a; echo "blocked 99" > "$STUB/agents/pf-a"; quiet p tick
+  parked_without_crash "the agent is waiting for an approval or an answer (prompt not sent)"; eq 1 "$(prompts a)"
+}
+
+test_next_step_that_never_arrives_is_no_crash() {
+  at_the_next_step; finish a; behave a nodeliver; quiet p tick
+  parked_without_crash "cannot confirm that the prompt arrived (sent twice)"; eq 3 "$(prompts a)"
+}
+
+test_next_step_that_cannot_begin_is_no_crash() {
+  at_the_next_step; finish a; rm "$PEFLEET_HOME/prompts/later.md"; quiet p tick
+  parked_without_crash "cannot build the request: the prompt file does not exist: later.md"; eq 1 "$(prompts a)"
+}
+
+test_next_step_without_its_directory_is_no_crash() {
+  mkdir "$T/work"; at_the_next_step --cwd "$T/work"; finish a; rmdir "$T/work"; quiet p tick
+  parked_without_crash "the working directory does not exist: $T/work"; eq 1 "$(prompts a)"
+}
+
+# The worker exits while the round decides about its step, so the next step needs a new one. Standard
+# input: what else happens meanwhile
+worker_exits_after_its_step() {
+  { echo "rm '$STUB/agents/pf-a'"; cat; } | ext leave
+  quiet p add a "A" "$@" --steps-file "$(steps_file '[{"name": "plan", "prompt": "P", "checks": ["leave"]}, {"name": "impl", "prompt": "I"}]')"
+  quiet p tick; eq running "$(status a)"
+}
+
+test_next_step_without_a_new_worker_is_no_crash() {
+  worker_exits_after_its_step < /dev/null; behave a start-blocked; quiet p tick
+  eq park "$(status a)"; parked_without_crash "$(field a .park_reason)"; eq 1 "$(prompts a)"
+}
+
+test_next_step_without_its_worktree_is_no_crash() {
+  setup_repo; echo 'git switch -q -c elsewhere' | worker_exits_after_its_step; quiet p tick
+  parked_without_crash "the existing worktree is on another branch"; eq 1 "$(prompts a)"
+}
+
+test_next_step_whose_setup_fails_is_no_crash() {
+  setup_repo; worker_exits_after_its_step --setup 'test ! -e ../fail' < /dev/null
+  touch "$WT/fail"; set_queue 'del(.goals[0].setup_run)'; quiet p tick
+  parked_without_crash "setup failed (exit code 1"; eq 1 "$(prompts a)"
+}
+
+test_round_that_crashes_while_it_starts_the_next_step() {
+  export PEFLEET_BACKEND=herdr; at_the_next_step; finish a
+  printf '#!/usr/bin/env bash\n[ "$1 $2" != "agent prompt" ] || { kill -9 $PPID; exit 1; }\nexec "%s" "$@"\n' "$ROOT/tests/fake-herdr" > "$T/herdr"
+  chmod +x "$T/herdr"; PEFLEET_HERDR="$T/herdr" quiet p tick
+  eq park "$(status a)"; eq "the launch crashed" "$(field a .park_reason)"
+  has "$(plog)" "ERROR a: collecting the result crashed"; rm "$PEFLEET_HOME/pefleet.log"
+}
+
+test_park_that_cannot_be_written_is_still_a_crash() {
+  at_the_next_step; finish a; echo "blocked 99" > "$STUB/agents/pf-a"; mkdir "$T/bin"
+  printf '#!/usr/bin/env bash\ncase "$*" in *"prompt not sent"*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$T/bin/jq"
+  chmod +x "$T/bin/jq"; PATH="$T/bin:$PATH" quiet p tick
+  eq park "$(status a)"; eq "the launch crashed" "$(field a .park_reason)" "the goal does not stay in launching"
+  has "$(plog)" "ERROR a: collecting the result crashed"; rm "$PEFLEET_HOME/pefleet.log"
+}
+
 test_idle_without_declaration_is_nudged_once_then_parked() {
   quiet p add a "A"
   behave a silent
