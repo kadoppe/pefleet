@@ -285,11 +285,19 @@ impl Engine {
     pub fn run(&mut self) -> Result<(), Failure> {
         let post = daemon::take(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
-        post.announce()?;
         let pid = process::id();
         let limit = self.settings.kernel.max_parallel;
         self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
-        let ended = self.rounds(&post);
+        let seconds = self.settings.values().get("PEFLEET_TICK_SECS");
+        let seconds = seconds.map(|text| text.to_string_lossy());
+        self.log(&format!(
+            "RUN started (up to {limit} goals, every {}s)",
+            seconds.unwrap_or_default()
+        ));
+        // Not before these writes: once `pefleet start` has returned, somebody may move the home, and they would create
+        // it again.
+        let announced = post.announce().map_err(Failure::from);
+        let ended = announced.and_then(|()| self.rounds(&post));
         // Writing would create a home again that is gone.
         if !post.is_lost() {
             self.remember(&[history::stop(now(), pid)]);
@@ -298,17 +306,13 @@ impl Engine {
     }
 
     fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
-        // Nobody knows whether the last process has sent the prompt.
-        self.each(is_launching, "recovering the launch", |id| {
-            self.recover(id, is_launching)
-        });
-        let seconds = self.settings.values().get("PEFLEET_TICK_SECS");
-        let seconds = seconds.map(|text| text.to_string_lossy());
-        self.log(&format!(
-            "RUN started (up to {} goals, every {}s)",
-            self.settings.kernel.max_parallel,
-            seconds.unwrap_or_default()
-        ));
+        // Nobody knows whether the last process has sent the prompt. Finding out can take long, so `pefleet start` does
+        // not wait for it. Without its home, the daemon ends below, and an entry in the log would create that again.
+        if !post.is_lost() {
+            self.each(is_launching, "recovering the launch", |id| {
+                self.recover(id, is_launching)
+            });
+        }
         let mut waiting = false;
         let mut told = BTreeSet::new();
         loop {

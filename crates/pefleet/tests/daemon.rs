@@ -3,8 +3,8 @@
 
 mod common;
 
-use std::fs;
-use std::io::Read;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
@@ -79,6 +79,12 @@ impl Scene {
             sleep(Duration::from_millis(20));
         }
     }
+}
+
+/// What `daemon.pid` says, which `start` waits for
+fn daemon_pid(home: &Path) -> Option<u32> {
+    let text = fs::read_to_string(home.join("daemon.pid")).ok()?;
+    text.trim().parse().ok()
 }
 
 fn signal(pid: i32, signal: i32) {
@@ -271,6 +277,31 @@ fn a_daemon_ends_when_its_home_is_gone() {
     assert!(!home.exists());
     let log = read(&moved.0.join("pefleet.log"));
     assert!(log.contains("has been removed, moved or replaced"), "{log}");
+}
+
+/// Whoever has started it may move the home at once, and a late entry would create that again. Here the log is a pipe,
+/// so the daemon cannot go on before somebody reads it.
+#[test]
+fn a_daemon_has_written_its_start_before_it_says_that_it_runs() {
+    let s = Scene::new();
+    let log = s.0.dir.join("pipe");
+    let made = Command::new("mkfifo").arg(&log).status().unwrap();
+    assert!(made.success());
+    let mut command = s.command(&["run"]);
+    command.env("PEFLEET_LOG", &log).stderr(Stdio::null());
+    let run = Started(command.spawn().unwrap());
+    let announced = || daemon_pid(&s.0.home()) == Some(run.0.id());
+    let history = s.0.home().join("history.jsonl");
+    s.wait_until("the history has its start", || {
+        fs::read_to_string(&history).is_ok_and(|text| text.ends_with('\n'))
+    });
+    assert!(!announced(), "it has not written to the log yet");
+
+    let mut entry = String::new();
+    let mut pipe = BufReader::new(File::open(&log).unwrap());
+    pipe.read_line(&mut entry).unwrap();
+    assert!(entry.contains(" RUN started (up to "), "{entry}");
+    s.wait_until("it says that it runs", announced);
 }
 
 /// A terminal that does not answer keeps it from its end.
