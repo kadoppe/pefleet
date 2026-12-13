@@ -1,0 +1,329 @@
+//! What Claude Code records about its sessions.
+//!
+//! It appends to one file per session: `<projects>/<working directory with everything but letters and
+//! digits replaced by ->/<session id>.jsonl`. Each line is a record, and messages and tool results
+//! carry a timestamp. The modification time of the file says nothing about the last activity, because
+//! bookkeeping records without a timestamp change it too.
+//!
+//! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
+
+use std::collections::BTreeSet;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde_json::Value;
+
+use super::{Background, Harness, LaunchSpec};
+
+pub struct ClaudeCode {
+    /// The kind for Herdr, and the command for Rex.
+    pub kind: String,
+    /// Arguments for every agent, separated by blanks.
+    pub args: String,
+    /// The directory of all sessions. `None` if they must not be read.
+    pub projects: Option<PathBuf>,
+    /// How many lines to read from the end of a session.
+    pub tail: usize,
+}
+
+impl Harness for ClaudeCode {
+    fn launch(&self, own_args: Option<&str>) -> LaunchSpec {
+        let words = self.args.split_whitespace();
+        let own = own_args.unwrap_or_default().split_whitespace();
+        LaunchSpec {
+            kind: self.kind.clone(),
+            args: words.chain(own).map(String::from).collect(),
+        }
+    }
+
+    /// Other sessions may have files in the same directory, so only one that contains the token
+    /// counts. The token is in the request.
+    fn session(&self, dir: &Path, token: &str, known: Option<&Path>) -> Option<PathBuf> {
+        let projects = self.projects.as_ref()?;
+        if token.is_empty() {
+            return None;
+        }
+        if let Some(known) = known.filter(|known| known.is_file()) {
+            return Some(known.into());
+        }
+        // The directory has the name of the working directory as the agent saw it, which may be the
+        // path with links resolved or the path as given.
+        let mut dirs: Vec<PathBuf> = dir.canonicalize().into_iter().collect();
+        if !dirs.iter().any(|resolved| resolved == dir) {
+            dirs.push(dir.into());
+        }
+        let needle = format!("`{token}`");
+        let mut newest: Option<(SystemTime, PathBuf)> = None;
+        for dir in dirs {
+            for file in sessions_in(&projects.join(project_name(&dir))) {
+                if !contains(&file, &needle) {
+                    continue;
+                }
+                let Ok(time) = fs::metadata(&file).and_then(|data| data.modified()) else {
+                    continue;
+                };
+                if newest.as_ref().is_none_or(|(best, _)| time > *best) {
+                    newest = Some((time, file));
+                }
+            }
+        }
+        newest.map(|(_, file)| file)
+    }
+
+    /// Subagents write to files of their own, so those count as well.
+    fn last_record(&self, session: &Path) -> Option<i64> {
+        let mut lines = last_lines(session, self.tail).unwrap_or_default();
+        for file in sessions_in(&session.with_extension("").join("subagents")) {
+            lines.extend(last_lines(&file, 20).unwrap_or_default());
+        }
+        // If the end holds only records without a timestamp, read the whole file.
+        newest_time(lines.into_iter()).or_else(|| newest_time(all_lines(session)))
+    }
+
+    fn open_calls(&self, session: &Path) -> Vec<String> {
+        let lines = last_lines(session, self.tail).unwrap_or_default();
+        let records: Vec<Value> = lines.iter().filter_map(|line| record(line)).collect();
+        let finished: BTreeSet<&str> = records
+            .iter()
+            .flat_map(|record| parts(record, "user", "tool_result"))
+            .filter_map(|result| result["tool_use_id"].as_str())
+            .collect();
+        let open: BTreeSet<&str> = records
+            .iter()
+            .flat_map(|record| parts(record, "assistant", "tool_use"))
+            .filter(|call| !call["id"].as_str().is_some_and(|id| finished.contains(id)))
+            .map(|call| call["name"].as_str().unwrap_or("?"))
+            .collect();
+        open.into_iter().map(String::from).collect()
+    }
+
+    /// The call that starts something in the background returns at once, with an id. A notification
+    /// with this id, or a call that stops it, marks the end. The start can be far back, so this reads
+    /// the whole file.
+    fn background(&self, session: &Path) -> Background {
+        const SIGNS: [&str; 5] = [
+            "backgroundTaskId",
+            "<task-id>",
+            "TaskStop",
+            "\"isAsync\"",
+            "resumedAgentId",
+        ];
+        let mut open = Background::default();
+        for line in all_lines(session) {
+            if !SIGNS.iter().any(|sign| find(&line, sign)) {
+                continue;
+            }
+            let Some(record) = record(&line) else {
+                continue;
+            };
+            let mut ended = notified(&record.to_string());
+            ended.extend(
+                parts(&record, "assistant", "tool_use")
+                    .filter(|call| call["name"] == "TaskStop")
+                    .filter_map(|call| call["input"]["task_id"].as_str())
+                    .map(String::from),
+            );
+            for id in &ended {
+                open.commands.remove(id);
+                open.agents.remove(id);
+            }
+            let result = &record["toolUseResult"];
+            open.commands.extend(text_of(&result["backgroundTaskId"]));
+            if result["isAsync"] == true {
+                open.agents.extend(text_of(&result["agentId"]));
+            }
+            // An agent that has ended goes on when it gets another message.
+            open.agents.extend(text_of(&result["resumedAgentId"]));
+        }
+        open
+    }
+}
+
+fn text_of(value: &Value) -> Option<String> {
+    value.as_str().map(String::from)
+}
+
+fn project_name(dir: &Path) -> String {
+    dir.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// The files of sessions in a directory, sorted by name.
+fn sessions_in(dir: &Path) -> Vec<PathBuf> {
+    let is_session = |path: &PathBuf| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        !name.starts_with('.') && name.ends_with(".jsonl") && path.is_file()
+    };
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut files: Vec<PathBuf> = entries.map(|entry| entry.path()).collect();
+    files.retain(is_session);
+    files.sort();
+    files
+}
+
+fn find(line: &[u8], needle: &str) -> bool {
+    String::from_utf8_lossy(line).contains(needle)
+}
+
+fn contains(file: &Path, needle: &str) -> bool {
+    all_lines(file).any(|line| find(&line, needle))
+}
+
+/// The lines of a file, read one after the other. They are bytes, so that a character that was cut
+/// off harms only its own line.
+fn all_lines(file: &Path) -> impl Iterator<Item = Vec<u8>> {
+    let lines = File::open(file).map(|file| BufReader::new(file).split(b'\n'));
+    lines
+        .into_iter()
+        .flat_map(|lines| lines.map_while(Result::ok))
+}
+
+/// The last lines of a file, without reading what comes before them.
+fn last_lines(path: &Path, count: usize) -> io::Result<Vec<Vec<u8>>> {
+    const BLOCK: u64 = 64 * 1024;
+    let mut file = File::open(path)?;
+    let mut start = file.seek(SeekFrom::End(0))?;
+    let mut blocks: Vec<Vec<u8>> = Vec::new();
+    let mut breaks = 0;
+    // One more line break than lines: the one that ends the line before them
+    while start > 0 && breaks <= count {
+        let size = start.min(BLOCK);
+        start -= size;
+        file.seek(SeekFrom::Start(start))?;
+        let mut block = vec![0; size as usize];
+        file.read_exact(&mut block)?;
+        breaks += block.iter().filter(|byte| **byte == b'\n').count();
+        blocks.push(block);
+    }
+    blocks.reverse();
+    let bytes = blocks.concat();
+    let bytes = bytes.strip_suffix(b"\n").unwrap_or(&bytes);
+    let lines: Vec<&[u8]> = bytes.split(|byte| *byte == b'\n').collect();
+    let last = &lines[lines.len().saturating_sub(count)..];
+    Ok(last.iter().map(|line| line.to_vec()).collect())
+}
+
+fn record(line: &[u8]) -> Option<Value> {
+    let line = String::from_utf8_lossy(line);
+    let value = serde_json::from_str(&line).or_else(|_| serde_json::from_str(&mended(&line)));
+    value.ok().filter(Value::is_object)
+}
+
+/// A line in which every escaped second half of a surrogate pair that has lost its first half stands
+/// for an unknown character. Text that was cut in the middle of an emoji begins like that, and is no
+/// reason to miss what else the record says. serde_json refuses it, jq does not.
+fn mended(line: &str) -> String {
+    let half = |at: &str| {
+        let digits = at.strip_prefix("\\u")?.get(..4)?;
+        u32::from_str_radix(digits, 16).ok()
+    };
+    let mut mended = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(start) = rest.find('\\') {
+        mended.push_str(&rest[..start]);
+        rest = &rest[start..];
+        let length = match half(rest) {
+            Some(0xd800..0xdc00) if matches!(half(&rest[6..]), Some(0xdc00..0xe000)) => 12,
+            Some(0xdc00..0xe000) => {
+                mended.push_str("\\ufffd");
+                rest = &rest[6..];
+                continue;
+            }
+            // The backslash and what it escapes
+            _ => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
+        };
+        mended.push_str(&rest[..length]);
+        rest = &rest[length..];
+    }
+    mended + rest
+}
+
+/// The parts of one kind in the message of a record of one kind.
+fn parts<'a>(record: &'a Value, from: &str, kind: &'a str) -> impl Iterator<Item = &'a Value> {
+    let content = (record["type"] == *from)
+        .then(|| record["message"]["content"].as_array())
+        .flatten();
+    content
+        .into_iter()
+        .flatten()
+        .filter(move |part| part["type"] == *kind)
+}
+
+/// The ids in all `<task-id>ID</task-id>` of a text.
+fn notified(text: &str) -> Vec<String> {
+    text.split("<task-id>")
+        .skip(1)
+        .filter_map(|rest| {
+            let (id, end) = rest.split_at(rest.find('<')?);
+            (!id.is_empty() && end.starts_with("</task-id>")).then(|| id.to_string())
+        })
+        .collect()
+}
+
+fn newest_time(lines: impl Iterator<Item = Vec<u8>>) -> Option<i64> {
+    lines
+        .filter_map(|line| seconds(record(&line)?["timestamp"].as_str()?))
+        .max()
+}
+
+/// `2026-01-31T10:20:30.123Z` in seconds since 1970. The fraction may be missing. Any other form is
+/// not a time.
+fn seconds(text: &str) -> Option<i64> {
+    let text = text.strip_suffix('Z')?;
+    let (text, fraction) = text.split_once('.').unwrap_or((text, "0"));
+    let shape = text.bytes().enumerate().all(|(i, byte)| match i {
+        4 | 7 => byte == b'-',
+        10 => byte == b'T',
+        13 | 16 => byte == b':',
+        _ => byte.is_ascii_digit(),
+    });
+    let digits = !fraction.is_empty() && fraction.bytes().all(|byte| byte.is_ascii_digit());
+    if text.len() != 19 || !shape || !digits {
+        return None;
+    }
+    let number = |from: usize, to: usize| text[from..to].parse::<i64>().ok();
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    if hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    // The days since 1970-01-01 in the Gregorian calendar. A year counts from March here, so that the
+    // leap day is its last day.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let leap_days = year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400);
+    let days = year * 365 + leap_days + (month * 153 + 2) / 5 + day - 1 - 719_468;
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn times_are_read_like_jq_reads_them() {
+        assert_eq!(seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(seconds("2024-02-29T12:00:00.5Z"), Some(1_709_208_000));
+        assert_eq!(seconds("2026-12-13T05:59:07.123Z"), Some(1_797_141_547));
+        for other in [
+            "2026-12-13T05:59:07+09:00",
+            "2026-12-13",
+            "2026-13-01T00:00:00Z",
+            "2026-12-13T05:59:07.Z",
+            "ä026-12-13T05:59:0Z",
+            "",
+        ] {
+            assert_eq!(seconds(other), None, "{other}");
+        }
+    }
+}
