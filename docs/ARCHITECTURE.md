@@ -63,6 +63,7 @@ This is what keeps it free of input and output:
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
+| `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. Nothing is decided by it |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, so it has to know the terminals and agents by name |
 | `queue_check.rs` | Whether the queue is valid and the files it names exist |
 | `stop.rs` | Being told to end |

@@ -10,6 +10,7 @@ pub mod engine;
 pub mod extension;
 pub mod facts;
 pub mod files;
+pub mod history;
 mod launch;
 mod list;
 mod orchestrate;

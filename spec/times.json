@@ -17,6 +17,7 @@
       ]
     },
     "event": {"type": "start"},
+    "moves": [{"at": 10000, "event": "launch", "goal": "a", "was": null, "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": "starting"}],
     "change": {
       "a": {
         "set": {
@@ -48,6 +49,7 @@
       ]
     },
     "event": {"type": "delivered", "goal": "a", "what": "step", "sends": 1},
+    "moves": [{"at": 10000, "event": "start", "goal": "a", "was": "one/starting", "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": "working"}],
     "change": {
       "a": {
         "set": {
@@ -102,6 +104,7 @@
       "facts": {"worker": "idle", "screen": "done", "unmet": [], "commit": "abc", "record": "none"},
       "token": "t2"
     },
+    "moves": [{"at": 10000, "event": "arrive", "goal": "a", "was": "one/working", "step": "look", "index": 1, "of": 3, "gate": true, "resources": [], "state": "gate"}],
     "change": {
       "a": {
         "set": {
@@ -151,6 +154,7 @@
       ]
     },
     "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "moves": [{"at": 10000, "event": "approve", "goal": "a", "was": "look/gate", "step": "two", "index": 2, "of": 3, "gate": false, "resources": [], "state": "waiting"}],
     "change": {
       "a": {
         "set": {
@@ -201,6 +205,7 @@
       ]
     },
     "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "moves": [{"at": 10000, "event": "reject", "goal": "a", "was": "look/gate", "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": "waiting"}],
     "change": {
       "a": {
         "set": {
@@ -252,6 +257,7 @@
       ]
     },
     "event": {"type": "reject", "goal": "a", "text": "again", "to": "one", "by": {"source": "human", "via": "cli"}},
+    "moves": [{"at": 10000, "event": "reject", "goal": "a", "was": "one/parked", "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": "waiting"}],
     "change": {
       "a": {
         "set": {
@@ -304,6 +310,7 @@
       ]
     },
     "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "t2"},
+    "moves": [{"at": 10000, "event": "continue", "goal": "a", "was": "two/parked", "step": "two", "index": 2, "of": 3, "gate": false, "resources": [], "state": "starting"}],
     "change": {
       "a": {
         "set": {
@@ -349,6 +356,7 @@
       ]
     },
     "event": {"type": "continue", "goal": "a", "text": "", "alive": false, "token": "t2"},
+    "moves": [{"at": 10000, "event": "continue", "goal": "a", "was": "two/parked", "step": "two", "index": 2, "of": 3, "gate": false, "resources": [], "state": "waiting"}],
     "change": {
       "a": {
         "set": {
@@ -392,6 +400,7 @@
       ]
     },
     "event": {"type": "continue", "goal": "a", "text": "", "alive": false, "token": "t2"},
+    "moves": [{"at": 10000, "event": "reset", "goal": "a", "was": "one/parked", "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": null}],
     "change": {
       "a": {
         "set": {
@@ -426,6 +435,7 @@
       ]
     },
     "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "t2"},
+    "moves": [{"at": 10000, "event": "park", "goal": "a", "was": "one/parked", "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": "parked"}],
     "change": {
       "a": {
         "set": {
@@ -476,6 +486,7 @@
       ]
     },
     "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone"}, "token": "t2"},
+    "moves": [{"at": 10000, "event": "park", "goal": "a", "was": "one/working", "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": "parked"}],
     "change": {
       "a": {
         "set": {
@@ -531,6 +542,7 @@
       "token": "t9",
       "sender": 7
     },
+    "moves": [{"at": 10000, "event": "errand", "goal": "a", "was": "look/gate", "step": "look", "index": 1, "of": 3, "gate": true, "resources": [], "state": "errand"}],
     "change": {
       "a": {
         "set": {
@@ -589,6 +601,7 @@
       "facts": {"worker": "idle", "screen": "done", "unmet": [], "commit": "abc", "record": "none"},
       "token": "t2"
     },
+    "moves": [{"at": 10000, "event": "return", "goal": "a", "was": "look/errand", "step": "look", "index": 1, "of": 3, "gate": true, "resources": [], "state": "gate"}],
     "change": {
       "a": {
         "set": {
@@ -641,6 +654,7 @@
       ]
     },
     "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone"}, "token": "t2"},
+    "moves": [{"at": 10000, "event": "return", "goal": "a", "was": "look/errand", "step": "look", "index": 1, "of": 3, "gate": true, "resources": [], "state": "gate"}],
     "change": {
       "a": {
         "set": {
@@ -696,6 +710,7 @@
       ]
     },
     "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "moves": [{"at": 10000, "event": "reject", "goal": "a", "was": "look/errand", "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": "waiting"}],
     "change": {
       "a": {
         "set": {
@@ -755,6 +770,7 @@
       "token": "t9",
       "sender": 7
     },
+    "moves": [{"at": 10000, "event": "errand", "goal": "a", "was": null, "step": "look", "index": 1, "of": 3, "gate": true, "resources": [], "state": "errand"}],
     "change": {
       "a": {
         "set": {
@@ -798,6 +814,7 @@
       ]
     },
     "event": {"type": "finish", "goal": "a"},
+    "moves": [{"at": 10000, "event": "done", "goal": "a", "was": "one/working", "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": null}],
     "change": {
       "a": {
         "set": {
@@ -836,6 +853,7 @@
       ]
     },
     "event": {"type": "reset", "goal": "a"},
+    "moves": [{"at": 10000, "event": "reset", "goal": "a", "was": "look/gate", "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": null}],
     "change": {
       "a": {
         "set": {
@@ -957,6 +975,7 @@
       "facts": {"worker": "idle", "record": "none", "screen": "nothing"},
       "token": "t2"
     },
+    "moves": [],
     "change": {"a": {"set": {"idle_since": 10000}}}
   },
   {
@@ -1835,5 +1854,118 @@
         "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
       }
     ]
+  },
+  {
+    "name": "a line has what the goal and the step need, and others who do not move have none",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running", "token": "t1", "started_at": 9000, "step_started_at": 9000},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "resources": ["db"],
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["suite", "db"]}
+          ],
+          "step": 2,
+          "times": {"since": 9000, "at": 9500, "step": "two", "state": "waiting", "steps": {"two": {"visits": 1}}}
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "launching",
+          "claimed_at": 10000,
+          "times": {
+            "since": 9000,
+            "at": 10000,
+            "step": "two",
+            "state": "starting",
+            "steps": {"two": {"visits": 1, "waiting": 500}}
+          }
+        }
+      }
+    },
+    "moves": [{"at": 10000, "event": "launch", "goal": "a", "was": "two/waiting", "step": "two", "index": 2, "of": 3, "gate": false, "resources": ["db", "suite"], "state": "starting"}],
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "an accepted step that leads to a gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}],
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "times": {"since": 8000, "at": 9000, "step": "one", "state": "parked", "steps": {"one": {"visits": 1, "working": 1000}}}
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "accepted_by_human_at": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abc"}},
+          "times": {
+            "since": 8000,
+            "at": 10000,
+            "step": "look",
+            "state": "gate",
+            "steps": {"one": {"visits": 1, "working": 1000, "parked": 1000}, "look": {"visits": 1}}
+          }
+        },
+        "unset": ["park_reason", "parked_at"]
+      }
+    },
+    "moves": [{"at": 10000, "event": "accept", "goal": "a", "was": "one/parked", "step": "look", "index": 1, "of": 2, "gate": true, "resources": [], "state": "gate"}],
+    "do": [
+      {"log": "ACCEPT a: a person accepted the completion reached while parked"},
+      {"log": "GATE a: waiting for a person at 2/2 look"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/2 look"}}
+    ]
+  },
+  {
+    "name": "a goal that is removed leaves a line, and those around it have none",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "park", "parked_at": 9000},
+        {"id": "c", "prompt": "do c", "status": "pending"}
+      ]
+    },
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "moves": [{"at": 10000, "event": "remove", "goal": "a", "was": "main/parked", "step": "main", "index": 0, "of": 1, "gate": false, "resources": [], "state": null}],
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+  },
+  {
+    "name": "reset of a done goal",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "done_at": 9000, "times": {"since": 8000, "at": 9000, "steps": {"main": {"visits": 1, "working": 1000}}}}]},
+    "event": {"type": "reset", "goal": "a"},
+    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}}},
+    "moves": [{"at": 10000, "event": "reset", "goal": "a", "was": null, "step": "main", "index": 0, "of": 1, "gate": false, "resources": [], "state": null}],
+    "do": [{"log": "MARK a: set to pending by a person"}]
   }
 ]

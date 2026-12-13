@@ -2,11 +2,15 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use pefleet_kernel::times::moves;
 use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
+use serde_json::{Value, json};
 
 use crate::drivers::{self, program::Program};
+use crate::history;
 use crate::settings::Settings;
 use crate::store::{Locked, Store};
 
@@ -59,6 +63,8 @@ pub struct Settled {
 pub struct Engine {
     pub settings: Settings,
     pub store: Store,
+    /// Has the log said that the history cannot be written?
+    history_fails: AtomicBool,
 }
 
 impl Engine {
@@ -66,7 +72,11 @@ impl Engine {
         let store = Store {
             path: settings.queue.clone(),
         };
-        Engine { settings, store }
+        Engine {
+            settings,
+            store,
+            history_fails: AtomicBool::new(false),
+        }
     }
 
     /// Decide on the queue as it is under the lock, and write the result. `before_write` gets the new queue
@@ -87,18 +97,31 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
-        let before = lock.read()?;
+        let (before, now) = (lock.read()?, now());
         let Decision { queue, effects } =
-            decide(&before, event, &self.settings.kernel, now()).map_err(Refused::Kernel)?;
+            decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
         before_write(&queue)?;
         if queue != before {
             lock.replace(&queue)?;
+            // Under the same lock, so that the lines are in the order of the decisions
+            let moves = moves(&before, &queue, event, now);
+            let lines: Vec<Value> = moves.iter().map(|line| json!(line)).collect();
+            self.remember(&lines);
         }
         Ok(Settled {
             before,
             queue,
             effects,
         })
+    }
+
+    /// Add to the history. Nothing depends on it, so a failure changes nothing, and the log says so once.
+    pub fn remember(&self, lines: &[Value]) {
+        if let Err(why) = history::append(&self.settings.home, lines)
+            && !self.history_fails.swap(true, Ordering::Relaxed)
+        {
+            self.log(&format!("WARN {why}. The past will have a hole there"));
+        }
     }
 
     /// Write a line to the log and to the standard error.

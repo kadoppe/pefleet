@@ -13,7 +13,7 @@ use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 use crate::chain::{Chain, contain};
 use crate::checks::Locks;
 use crate::engine::{Engine, Failure, complain, now};
-use crate::{facts, files, store, verdicts};
+use crate::{facts, files, history, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
@@ -268,6 +268,15 @@ impl Engine {
     pub fn run(&mut self) -> Result<(), Failure> {
         let _daemon = Daemon::register(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
+        let pid = process::id();
+        let limit = self.settings.kernel.max_parallel;
+        self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
+        let ended = self.rounds();
+        self.remember(&[history::stop(now(), pid)]);
+        ended
+    }
+
+    fn rounds(&self) -> Result<(), Failure> {
         // Nobody knows whether the last process has sent the prompt.
         self.each(is_launching, "recovering the launch", |id| {
             self.recover(id, is_launching)

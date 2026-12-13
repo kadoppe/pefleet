@@ -26,7 +26,7 @@ use std::path::Path;
 /// A row may have a module that does not exist yet.
 const LAYERS: &[&[&str]] = &[
     // Base: needs nothing else of pefleet
-    &["flock", "stop", "store", "values"],
+    &["flock", "history", "stop", "store", "values"],
     // Drivers: carry out what they are told. What they need to know comes from the caller
     &["drivers"],
     // Setting: where the state is and what the person has set. Picks the drivers

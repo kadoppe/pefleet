@@ -35,7 +35,8 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
 | `do` | What has to be done after the queue was written, in this order |
-| `refuse` | In place of the four keys above: the event is refused, and the queue stays as it is |
+| `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
+| `refuse` | In place of the keys above, from `change` on: the event is refused, and the queue stays as it is |
 
 Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
 
@@ -70,6 +71,9 @@ leave it out: there, the test removes `times` from the goals before it compares 
 
 In the record, `steps` has the sums up to `at`, and `step` and `state` say what has been counted since then. Both are missing if nothing is being counted.
 `partial` is `true` if a part of the time is not known. `visits` says how often the goal came to the step.
+
+The cases also have `moves`, one entry for each goal that has come to another step or state. `Move` in `src/times.rs` of the crate describes the keys
+and the events. `was` is the step and the state before. `state` is `null`, and `was` too, if the goal is not under way.
 
 ## Refusals
 

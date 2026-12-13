@@ -14,6 +14,7 @@ What users notice, newest version first. The version is that of the program. Bef
 ### Added
 
 - The last step of a pipeline can have `past_limit`. It then begins although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. `land` in `full-trunk` and `quick-trunk` has it, so an approved goal lands as soon as `suite` and `land` are free.
+- pefleet keeps a history of all goals, also of removed ones, in `.pefleet/history.jsonl`. No command shows it yet. It begins with this version, so restart the daemon after the update. What an older daemon does is missing there.
 
 ### Changed
 

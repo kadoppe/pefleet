@@ -16,6 +16,10 @@ struct Witness {
     seen: HashMap<String, usize>,
     /// Seconds that goals were seen to spend, by goal and state. The states have the names that the record uses.
     spent: HashMap<(String, &'static str), i64>,
+    /// The last line of the history about each goal, if it was under way then
+    lines: HashMap<String, times::Move>,
+    /// The same seconds by the lines of the history, up to the last one
+    told: HashMap<(String, String), i64>,
     last: i64,
 }
 
@@ -73,6 +77,20 @@ fn invariants_hold_in_random_sequences() {
         "clean",
         "cleaned",
         "DONE",
+        "line launch",
+        "line start",
+        "line wait",
+        "line arrive",
+        "line park",
+        "line done",
+        "line approve",
+        "line reject",
+        "line continue",
+        "line accept",
+        "line errand",
+        "line return",
+        "line reset",
+        "line remove",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
@@ -183,6 +201,8 @@ impl Witness {
         self.tokens.clear();
         self.passed.clear();
         self.spent.clear();
+        self.lines.clear();
+        self.told.clear();
         self.last = player.now;
     }
 
@@ -301,6 +321,7 @@ impl Witness {
         *self.seen.entry(kind).or_default() += 1;
         let queue = &decision.queue;
 
+        self.note_lines(times::moves(&turn.before, queue, event, player.now));
         self.note_evidence(event, &id, &turn.before);
         for goal in queue.goals() {
             let before = turn.before.goal(goal.id());
@@ -452,8 +473,32 @@ impl Witness {
         ] {
             let spent = self.spent.get(&(goal.id().to_string(), state));
             assert_eq!(sum, spent.copied().unwrap_or(0), "{}: {state}", goal.id());
+            // The history accounts for the same seconds.
+            let told = self.told.get(&(goal.id().to_string(), state.to_string()));
+            let line = self.lines.get(goal.id());
+            let open = line.filter(|line| json!(line.state) == state);
+            let told = told.copied().unwrap_or(0) + open.map_or(0, |line| now - line.at);
+            assert_eq!(sum, told, "the history of {}: {state}", goal.id());
         }
         assert_eq!(times.now.is_some(), counts_as(goal).is_some());
+    }
+
+    /// Follow the history. Each line goes on where the one before has ended.
+    fn note_lines(&mut self, lines: Vec<times::Move>) {
+        for line in lines {
+            *self.seen.entry(format!("line {}", line.event)).or_default() += 1;
+            let before = self.lines.remove(&line.goal);
+            let place = |line: &times::Move| line.state.map(|state| state.at(&line.step));
+            assert_eq!(line.was, before.as_ref().and_then(place), "{line:?}");
+            if let Some(before) = before {
+                let state = json!(before.state).as_str().unwrap().to_string();
+                let told = self.told.entry((line.goal.clone(), state)).or_default();
+                *told += line.at - before.at;
+            }
+            if line.state.is_some() {
+                self.lines.insert(line.goal.clone(), line);
+            }
+        }
     }
 
     /// Remember declarations that met the conditions, and the checks that passed after them.
