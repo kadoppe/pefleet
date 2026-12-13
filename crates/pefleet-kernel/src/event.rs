@@ -210,14 +210,34 @@ pub enum Event {
         #[serde(default)]
         seen: Option<Stamp>,
     },
-    /// Remove the worktree of a done goal.
+    /// Remove the worktree of a done goal. A person says with it that the goal is over.
     Clean {
         goal: String,
+        /// For cleaning up without a person, when the caller has found out that the work is merged. Only
+        /// [`Next::Worktree`](crate::tidying::Next::Worktree) allows that.
+        #[serde(default)]
+        seen: Option<Stamp>,
     },
-    /// Like `Learned`, this has no stamp.
+    /// What has become of the worktree. `seen` is the stamp after `Clean`.
     Cleaned {
         goal: String,
+        seen: Stamp,
         removed: bool,
+        /// Why it was kept, if nobody waits for the answer
+        #[serde(default)]
+        why: Option<String>,
+    },
+    /// Cleaning up could not go on, for a reason that a person has to know.
+    Keep {
+        goal: String,
+        seen: Stamp,
+        why: String,
+    },
+    /// Take a goal out of the queue that is over and has no worktree any more. Unlike `Remove`, this leaves its files.
+    /// The caller deletes the branch and writes the entry down before the queue is written.
+    Retire {
+        goal: String,
+        seen: Stamp,
     },
 }
 

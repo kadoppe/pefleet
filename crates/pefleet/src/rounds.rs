@@ -13,6 +13,8 @@ use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 use crate::chain::{Chain, contain};
 use crate::checks::Locks;
 use crate::engine::{Engine, Failure, complain, now};
+use crate::settings::Settings;
+use crate::tidy::{self, Pass, Staying};
 use crate::{facts, files, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
@@ -41,7 +43,9 @@ fn is_launching(goal: &Goal) -> bool {
 
 impl Engine {
     /// One round. What happens to one goal, even a crash, does not keep the others from their turn.
-    pub fn tick(&self) {
+    ///
+    /// True if cleaning up took so long that the rest has to wait for the next round.
+    pub fn tick(&self) -> bool {
         verdicts::apply(self);
         self.each(is_sending, "recovering the errand", |id| {
             self.recover(id, is_sending)
@@ -67,11 +71,14 @@ impl Engine {
             verdicts::apply(self);
         }
         self.start_goals();
+        // Before the watchers, so that they do not ask about a goal that goes.
+        let cut = self.settings.tidy && self.tidy(false, Some(self.settings.tick)) == Pass::Cut;
         self.watch_goals();
+        cut
     }
 
     /// The queue, or nothing to do if it cannot be read. The next step of the round tries again.
-    fn look(&self) -> Option<Queue> {
+    pub fn look(&self) -> Option<Queue> {
         let queue = self.store.read();
         queue
             .map_err(|why| complain(&format!("pefleet: {why}")))
@@ -280,8 +287,9 @@ impl Engine {
             seconds.unwrap_or_default()
         ));
         let mut waiting = false;
+        let mut named = Vec::new();
         loop {
-            self.tick();
+            let cut = self.tick();
             if self.settings.stopped() {
                 return Err(Failure::Exit(INTERRUPTED));
             }
@@ -289,27 +297,49 @@ impl Engine {
             // two looks it would be missing from both. And a queue that cannot be read does not mean that
             // nothing is left to do.
             if let Some(queue) = self.look() {
-                let outlook = queue.outlook(&self.settings.kernel);
+                let mut outlook = queue.outlook(&self.settings.kernel);
+                outlook.busy += usize::from(cut);
                 let summary = &outlook.summary;
-                match next(&outlook, self.settings.wait_human, || {
+                let staying = match self.settings.tidy && outlook.busy == 0 {
+                    true => tidy::staying(&self.settings, &queue),
+                    false => Staying::default(),
+                };
+                match next(&outlook, self.settings.wait_human, &staying, || {
                     self.watches_done(&queue)
                 }) {
                     Next::Finish => {
+                        if let Some(left) = left_over(&self.settings, &staying) {
+                            self.log(&left);
+                        }
                         self.log(&format!(
                             "RUN finished: nothing left to do without a person ({summary})"
                         ));
                         return Ok(());
                     }
-                    // Say so once, when it begins.
-                    Next::Wait if !waiting => {
-                        let stop = self.settings.command("stop");
-                        self.log(&format!(
-                            "RUN waiting: only goals that need a person or are being watched are left ({summary}). Stop with: {stop}"
-                        ));
-                        waiting = true;
+                    Next::Wait => {
+                        // Say so once, when it begins.
+                        if !waiting {
+                            let stop = self.settings.command("stop");
+                            self.log(&format!(
+                                "RUN waiting: only goals that need a person, are being watched or wait to be merged are left ({summary}). Stop with: {stop}"
+                            ));
+                            waiting = true;
+                        }
+                        // pefleet cannot see some kinds of merges, and would wait for ever. So name each goal.
+                        if staying.unmerged != named && !staying.unmerged.is_empty() {
+                            let clean = format!("clean {}", staying.unmerged.join(" "));
+                            self.log(&format!(
+                                "RUN waiting: not in their target branch yet: {}. If they were squashed or rebased: {}",
+                                staying.unmerged.join(", "),
+                                self.settings.command(&clean)
+                            ));
+                        }
+                        named = staying.unmerged;
                     }
-                    Next::Wait => {}
-                    Next::GoOn => waiting = false,
+                    Next::GoOn => {
+                        waiting = false;
+                        named.clear();
+                    }
                 }
             }
             self.rest()?;
@@ -352,11 +382,33 @@ enum Next {
     Finish,
 }
 
-/// What the daemon does after a round. A done goal with watchers is not finished either until a person cleans it.
-fn next(outlook: &Outlook, wait_human: bool, watches_done: impl FnOnce() -> bool) -> Next {
+/// The last word about goals whose merge nobody will notice after the end of `run`
+fn left_over(settings: &Settings, staying: &Staying) -> Option<String> {
+    let unmerged = staying.unmerged.iter().map(String::as_str);
+    let pushed = staying.pushed.iter().map(String::as_str);
+    let ids: Vec<&str> = unmerged.chain(pushed).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    let clean = settings.command(&format!("clean {}", ids.join(" ")));
+    Some(format!(
+        "TIDY not cleaned up, because pefleet does not see them in their target branch: {}. If they are merged: {clean}",
+        ids.join(", ")
+    ))
+}
+
+/// What the daemon does after a round. A done goal with watchers is not finished either until a person cleans it, and
+/// neither is one whose merge the daemon can still notice.
+fn next(
+    outlook: &Outlook,
+    wait_human: bool,
+    staying: &Staying,
+    watches_done: impl FnOnce() -> bool,
+) -> Next {
+    let cleaning = !staying.unmerged.is_empty() || staying.others > 0;
     if outlook.busy > 0 {
         Next::GoOn
-    } else if wait_human && (outlook.waiting_for_a_person > 0 || watches_done()) {
+    } else if wait_human && (outlook.waiting_for_a_person > 0 || cleaning || watches_done()) {
         Next::Wait
     } else {
         Next::Finish
@@ -410,16 +462,36 @@ mod tests {
             waiting_for_a_person,
             summary: String::new(),
         };
-        for (busy, human, wait_human, watched, expected) in [
-            (1, 0, false, false, Next::GoOn),
-            (1, 1, true, true, Next::GoOn),
-            (0, 1, true, false, Next::Wait),
-            (0, 0, true, true, Next::Wait),
-            (0, 0, true, false, Next::Finish),
-            (0, 1, false, true, Next::Finish),
+        let unmerged = Staying {
+            unmerged: vec!["a".into()],
+            ..Staying::default()
+        };
+        let kept = Staying {
+            others: 1,
+            ..Staying::default()
+        };
+        let pushed = Staying {
+            pushed: vec!["a".into()],
+            ..Staying::default()
+        };
+        let none = Staying::default();
+        for (busy, human, wait_human, watched, staying, expected) in [
+            (1, 0, false, false, &none, Next::GoOn),
+            (1, 1, true, true, &unmerged, Next::GoOn),
+            (0, 1, true, false, &none, Next::Wait),
+            (0, 0, true, true, &none, Next::Wait),
+            (0, 0, true, false, &none, Next::Finish),
+            (0, 1, false, true, &none, Next::Finish),
+            (0, 0, true, false, &unmerged, Next::Wait),
+            (0, 0, true, false, &kept, Next::Wait),
+            (0, 0, true, false, &pushed, Next::Finish),
+            (0, 0, false, false, &unmerged, Next::Finish),
         ] {
-            let found = next(&outlook(busy, human), wait_human, || watched);
-            assert_eq!(found, expected, "{busy} {human} {wait_human} {watched}");
+            let found = next(&outlook(busy, human), wait_human, staying, || watched);
+            assert_eq!(
+                found, expected,
+                "{busy} {human} {wait_human} {watched} {staying:?}"
+            );
         }
     }
 }

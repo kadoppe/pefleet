@@ -29,7 +29,7 @@ use crate::place::{self, Place, is_same, logical, quoted};
 const BACKENDS: [&str; 2] = ["herdr", "rex"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 34] = [
+const DEFAULTS: [(&str, &str); 35] = [
     ("PEFLEET_BACKEND", "herdr"),
     ("PEFLEET_HERDR", "herdr"),
     ("PEFLEET_REX", "rex"),
@@ -64,6 +64,7 @@ const DEFAULTS: [(&str, &str); 34] = [
     ("PEFLEET_EXTENSION_TIMEOUT_SECS", "60"),
     ("PEFLEET_WATCH_SECS", "300"),
     ("PEFLEET_MAX_ERRANDS", "2"),
+    ("PEFLEET_TIDY", "1"),
 ];
 
 /// Runs `pefleet.conf` and prints the settings (`set`), what other programs get (`env`), and `end`. It
@@ -343,6 +344,8 @@ pub struct Settings {
     pub extension_limit: Duration,
     pub tick: Duration,
     pub wait_human: bool,
+    /// Do rounds clean up after goals that are over?
+    pub tidy: bool,
     /// Set when pefleet is told to end. `None` if nobody listens to signals
     pub stop: Option<&'static AtomicBool>,
     /// How to get a terminal by its name. Only tests want another one.
@@ -425,6 +428,7 @@ impl Settings {
             extension_limit: Duration::from_secs(read.count("PEFLEET_EXTENSION_TIMEOUT_SECS")?),
             tick: read.seconds("PEFLEET_TICK_SECS")?,
             wait_human: read.on("PEFLEET_WAIT_HUMAN"),
+            tidy: read.on("PEFLEET_TIDY"),
             stop: None,
             terminals: Settings::real_terminal,
             merge_after: read.on("PEFLEET_MERGE_AFTER"),

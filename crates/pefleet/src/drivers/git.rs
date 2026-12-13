@@ -1,7 +1,9 @@
 //! Questions to git about a repository. Nothing here changes one.
 
-use std::ffi::OsString;
+use std::collections::BTreeSet;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::program::Program;
@@ -20,6 +22,17 @@ pub struct Listed {
     pub branch: Option<String>,
     /// The commit that is checked out. A bare repository has none.
     pub head: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ref {
+    /// The full name, such as `refs/heads/main`
+    pub name: String,
+    pub commit: String,
+    /// The full name of the ref that this one stands for. Empty for a ref with a commit of its own.
+    pub symbolic: String,
+    /// The full name of the upstream of a branch. Empty if there is none.
+    pub upstream: String,
 }
 
 impl Repo<'_> {
@@ -100,6 +113,32 @@ impl Repo<'_> {
             .any(|line| line == wanted)
     }
 
+    /// The refs with these full names, and those below them. `None` if git does not answer.
+    pub fn refs(&self, names: &[&str]) -> Option<Vec<Ref>> {
+        let format = "--format=%(refname) %(objectname) %(symref) %(upstream)";
+        let args = [&["for-each-ref", format], names].concat();
+        let (known, list) = self.git.output(&self.args(&args));
+        let refs = list.lines().filter_map(|line| {
+            // A name has no blanks.
+            let mut words = line.split(' ').map(String::from);
+            Some(Ref {
+                name: words.next()?,
+                commit: words.next()?,
+                symbolic: words.next()?,
+                upstream: words.next()?,
+            })
+        });
+        known.then(|| refs.collect())
+    }
+
+    /// Which of these refs, given by their full names, the commit contains. `None` if git does not answer.
+    pub fn merged_into(&self, commit: &str, names: &[&str]) -> Option<BTreeSet<String>> {
+        let merged = format!("--merged={commit}");
+        let args = [&["for-each-ref", &merged, "--format=%(refname)"], names].concat();
+        let (known, list) = self.git.output(&self.args(&args));
+        known.then(|| list.lines().map(String::from).collect())
+    }
+
     pub fn commit(&self, reference: &str) -> Option<String> {
         self.ask(&[
             "rev-parse",
@@ -171,6 +210,20 @@ impl Repo<'_> {
             .filter_map(|entry| fs::read_to_string(entry.path().join("head-name")).ok())
             .filter_map(|name| name.trim_end().strip_prefix("refs/heads/").map(Into::into))
             .collect()
+    }
+
+    /// Files that are there although git was told not to look at them (`skip-worktree`, `assume-unchanged`). It does
+    /// not say if they have changed. `sparse-checkout` marks files that are not there, and those do not count.
+    /// `None` if git does not answer.
+    pub fn hidden_files(&self) -> Option<Vec<PathBuf>> {
+        let (known, list) = self.git.bytes(&self.args(&["ls-files", "-v", "-z"]));
+        let hidden = list.split(|byte| *byte == 0).filter_map(|entry| {
+            let (tag, path) = entry.split_at_checked(2)?;
+            let path = self.dir.join(OsStr::from_bytes(path));
+            let is_hidden = tag[0] == b'S' || tag[0].is_ascii_lowercase();
+            (is_hidden && path.symlink_metadata().is_ok()).then_some(path)
+        });
+        known.then(|| hidden.collect())
     }
 
     /// Uncommitted changes and untracked files, one per line of `git status --porcelain`.

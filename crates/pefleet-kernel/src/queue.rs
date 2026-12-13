@@ -159,6 +159,10 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("check_run", Type::Keys(CHECK_RUN_KEYS)),
     ("check_moves", Type::Number),
     ("adopted", Type::Object),
+    (
+        "kept",
+        Type::Keys(&[("why", Type::Text), ("at", Type::Number)]),
+    ),
 ];
 
 /// A time limit

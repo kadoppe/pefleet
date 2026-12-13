@@ -8,7 +8,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use pefleet_kernel::json::{Map, alt, get, text, truthy};
+use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
 use pefleet_kernel::problems::{branch_clashes, problems};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
@@ -18,7 +18,7 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, rounds, stop, store, times, wait};
+use crate::{adopt, facts, files, list, rounds, stop, store, tidy, times, wait};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -30,7 +30,7 @@ pub type Done = Result<(), Failure>;
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept"];
+    let waits = ["tick", "run", "accept", "tidy"];
     if words
         .first()
         .is_some_and(|word| waits.contains(&word.as_str()))
@@ -73,6 +73,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "accept" => accept(&engine, rest),
         "adopt" => adopt::run(&engine, rest),
         "clean" => clean(&engine, rest),
+        "tidy" => clean_up(&engine, rest),
         _ => Err(Failure::Usage),
     }
 }
@@ -323,21 +324,59 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     Ok(goal)
 }
 
+/// Goals that were over leave their files behind, and prompts of other goals may name those. So a new goal must not
+/// take them over.
+pub fn unused(settings: &Settings, id: &str) -> Done {
+    let Some(notes) = files::left_behind(settings, id) else {
+        return Ok(());
+    };
+    let (notes, rm) = (notes.display(), settings.command(&format!("rm {id}")));
+    told(format!(
+        "{id} was finished before, and its notes are in {notes}. Use another ID, or delete them with: {rm}"
+    ))
+}
+
+/// The problems of a new goal. If it builds on a goal that has left the queue by itself, say what to do.
+fn explained(settings: &Settings, mut lines: String, after: &[String]) -> String {
+    for dependency in after {
+        let id = dependency.split('@').next().unwrap_or_default();
+        let unknown = lines.contains(&format!("unknown goal in after: {dependency}"));
+        if let Some(notes) = files::left_behind(settings, id).filter(|_| unknown) {
+            lines += &format!(
+                "\n{id} is finished and has left the queue (see {}). Leave it out of --after, and make sure that the new goal starts from a branch with its work (--base)",
+                notes.join("goal.json").display()
+            );
+        }
+    }
+    lines
+}
+
 fn add(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let goal = new_goal(&engine.settings, words)?;
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
-        let missing = files::missing(&engine.settings, queue.goals().last());
+        let new = queue.goals().last();
+        if let Some(goal) = new {
+            unused(&engine.settings, goal.id())?;
+        }
+        let missing = files::missing(&engine.settings, new);
         if missing.is_empty() {
             return Ok(());
         }
         Err(Failure::Lines(missing.join("\n")))
     };
+    let after: Vec<String> = items(goal.get("after").unwrap_or(&Value::Null))
+        .iter()
+        .map(text)
+        .collect();
     let added = engine.settle(&Event::Add { goal }, &mut files_exist);
     let added = added.map_err(|refused| match refused {
         Refused::Failure(failure) => failure,
-        refused => failure(refused),
+        refused => match failure(refused) {
+            Failure::Lines(lines) => Failure::Lines(explained(&engine.settings, lines, &after)),
+            failure => failure,
+        },
     })?;
     finish(engine, engine.follow(added)).map(drop)
 }
@@ -592,9 +631,31 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
     }
 }
 
+/// Delete the files of a goal that is not in the queue any more. False if there is nothing to delete.
+fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
+    // Nobody can add a goal with this ID meanwhile.
+    let lock = engine.store.lock()?;
+    let gone = lock.read()?.goal(id).is_none();
+    if !gone || files::left_behind(&engine.settings, id).is_none() {
+        return Ok(false);
+    }
+    files::remove_goal_state(&engine.settings, id);
+    drop(lock);
+    if let Some(notes) = files::left_behind(&engine.settings, id) {
+        return told(format!("cannot delete {}", notes.display()));
+    }
+    say(&format!(
+        "Deleted the notes of {id}, which had left the queue"
+    ));
+    Ok(true)
+}
+
 fn remove(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, "usage: rm <id>")?;
+    if remove_left_behind(engine, &id)? {
+        return Ok(());
+    }
     recover_check(engine, &id);
     let queue = engine.store.read()?;
     let goal = queue.goal(&id);
@@ -655,7 +716,8 @@ fn accept(engine: &Engine, words: &[&str]) -> Done {
     }
 }
 
-/// Remove the worktrees of finished goals. Branches stay, and so do the results on them.
+/// Remove the worktrees of finished goals. Branches stay, and so do the results on them. Cleaning up takes these goals
+/// out of the queue later.
 fn clean(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
@@ -669,7 +731,7 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
         let words = words.iter().flat_map(|word| word.split_whitespace());
         words.map(String::from).collect()
     };
-    let mut kept = false;
+    let (mut kept, mut gone) = (false, false);
     for id in ids {
         recover_check(engine, &id);
         let queue = engine.store.read()?;
@@ -681,7 +743,10 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
             say(&format!("{id}: has no worktree"));
             continue;
         }
-        let event = Event::Clean { goal: id.clone() };
+        let event = Event::Clean {
+            goal: id.clone(),
+            seen: None,
+        };
         let settled = engine.settle(&event, &mut |_| Ok(())).map_err(Halt::from);
         let cleaned = settled.and_then(|settled| {
             let note = settled.queue.goal(&id);
@@ -691,6 +756,7 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
         });
         match cleaned {
             Ok(note) => {
+                gone = true;
                 if let Some(note) = note {
                     say(&note);
                 }
@@ -702,6 +768,31 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
             }
             Err(halt) => return Err(failure(halt)),
         }
+    }
+    if gone && engine.settings.tidy {
+        let tidy = engine.settings.command("tidy");
+        say(&format!(
+            "What was cleaned leaves the queue in the next round (or now: {tidy}). Notes stay, and so do branches that are not merged"
+        ));
+    }
+    if kept { Err(Failure::Exit(1)) } else { Ok(()) }
+}
+
+/// Clean up after goals that are over, as a round does it, and say why the others stay.
+fn clean_up(engine: &Engine, words: &[&str]) -> Done {
+    if !words.is_empty() {
+        return told("usage: tidy (for a single goal, use clean)");
+    }
+    need_sound_queue(engine)?;
+    engine.tidy(true, None);
+    if engine.settings.stopped() {
+        return Err(Failure::Exit(stop::exit_code()));
+    }
+    let queue = engine.store.read()?;
+    let mut kept = false;
+    for (id, why, failed) in tidy::left(&engine.settings, &queue, now()) {
+        say(&format!("{id}: {why}"));
+        kept |= failed;
     }
     if kept { Err(Failure::Exit(1)) } else { Ok(()) }
 }

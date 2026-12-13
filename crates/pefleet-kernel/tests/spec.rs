@@ -2,6 +2,7 @@
 
 use pefleet_kernel::json::same;
 use pefleet_kernel::problems::{branch_clashes, problems};
+use pefleet_kernel::tidying::{BranchUse, Next};
 use pefleet_kernel::*;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -76,6 +77,19 @@ struct View {
     #[serde(default, deserialize_with = "given")]
     next_check: Option<Value>,
     outlook: Option<Value>,
+    /// What cleaning up has to do next
+    #[serde(default)]
+    tidy_next: BTreeMap<String, Value>,
+    /// Who else uses the branch
+    #[serde(default)]
+    branch_use: BTreeMap<String, Value>,
+    #[serde(default)]
+    approved_at_the_end: BTreeMap<String, bool>,
+    #[serde(default)]
+    may_have_pushed: BTreeMap<String, bool>,
+    /// Is it too early to try again what did not work?
+    #[serde(default)]
+    kept_for_now: BTreeMap<String, bool>,
     #[serde(default)]
     times: BTreeMap<String, Value>,
 }
@@ -180,6 +194,45 @@ fn wrong_views(case: &View) -> Vec<String> {
         });
         answers.push(("outlook".into(), outlook.clone(), answer));
     }
+    for (id, next) in &case.tidy_next {
+        let answer = match queue.tidy_next(goal(id)) {
+            Next::Nothing => json!("nothing"),
+            Next::Worktree => json!("worktree"),
+            Next::Entry => json!("entry"),
+            Next::Later(why) => json!({"later": why}),
+            Next::Needed(by) => json!({"needed": by}),
+            Next::Adopted => json!("adopted"),
+        };
+        answers.push((format!("tidy_next of {id}"), next.clone(), answer));
+    }
+    for (id, by) in &case.branch_use {
+        let answer = match queue.branch_use(goal(id), &case.config) {
+            BranchUse::Free => json!("free"),
+            BranchUse::Unfinished(id) => json!({"unfinished": id}),
+            BranchUse::Done(id) => json!({"done": id}),
+        };
+        answers.push((format!("branch_use of {id}"), by.clone(), answer));
+    }
+    for (what, expected, ask) in [
+        (
+            "approved_at_the_end",
+            &case.approved_at_the_end,
+            &Goal::approved_at_the_end as &dyn Fn(&Goal) -> bool,
+        ),
+        (
+            "may_have_pushed",
+            &case.may_have_pushed,
+            &Goal::may_have_pushed,
+        ),
+        ("kept_for_now", &case.kept_for_now, &|goal| {
+            goal.kept_for_now(&case.config, case.now)
+        }),
+    ] {
+        for (id, expected) in expected {
+            let answer = json!(ask(goal(id)));
+            answers.push((format!("{what} of {id}"), json!(expected), answer));
+        }
+    }
     for (id, times) in &case.times {
         let answer = json!(goal(id).times(case.now));
         answers.push((format!("times of {id}"), times.clone(), answer));
@@ -253,7 +306,6 @@ fn run(case: &Case, times: bool) -> Result<(), String> {
         "add",
         "adopt",
         "clean",
-        "cleaned",
         "start_check",
         "check_answered",
         "check_over",
@@ -348,7 +400,7 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 21] = [
+const EVENTS: [&str; 23] = [
     "learned",
     "launched",
     "launch_failed",
@@ -370,6 +422,8 @@ const EVENTS: [&str; 21] = [
     "remove",
     "clean",
     "cleaned",
+    "keep",
+    "retire",
 ];
 
 /// What a person can do, and where the check of the goal can be then

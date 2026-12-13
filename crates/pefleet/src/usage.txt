@@ -27,7 +27,8 @@ Usage: pefleet <command> [arguments]
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   next                     print the goals that could start or resume now, without starting them
   tick                     run a single round
-  run                      run rounds until every goal is done. Goals at a gate, parked or watched keep it waiting
+  run                      run rounds until every goal is done. Goals at a gate, parked, watched or waiting to be
+                           merged keep it waiting
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
@@ -39,8 +40,10 @@ Usage: pefleet <command> [arguments]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
-  rm <id>                  remove a goal (its worktree and branch are kept)
-  clean [id...]            remove the worktrees of finished goals (branches are kept)
+  rm <id>                  remove a goal (its worktree and branch are kept), or the notes of one that has left the queue
+  clean [id...]            remove the worktrees of finished goals. Ends those that pefleet does not see as merged
+  tidy                     clean up after all goals that are merged or cleaned, as each round does, and say
+                           why the others stay
   help                     show this text
   --version                print the version
 

@@ -15,6 +15,7 @@ pub mod queue;
 pub mod rules;
 pub mod status;
 pub mod text;
+pub mod tidying;
 pub mod times;
 
 pub use config::Config;

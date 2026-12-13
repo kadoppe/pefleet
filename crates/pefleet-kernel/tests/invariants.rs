@@ -82,6 +82,8 @@ fn invariants_hold_in_random_sequences() {
         "remove",
         "clean",
         "cleaned",
+        "keep",
+        "retire",
         "DONE",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
@@ -117,7 +119,9 @@ impl Witness {
             let fits = now.is_some_and(|now| {
                 (0..6).all(|i| seen[i] == now[i] || (i == 4 && seen[0] != "done"))
             });
-            if !fits {
+            // What `clean` took from the goal comes back in any case, if the worktree is still there.
+            let back = matches!(event, Event::Cleaned { removed: false, .. });
+            if !fits && !back {
                 let kind = turn.result.as_ref().err().map(|r| r.kind);
                 let not_parked = matches!(event, Event::Accept { .. }) && seen[0] != "park";
                 assert!(
@@ -130,6 +134,7 @@ impl Witness {
             return;
         };
         self.check_answers(event, &turn.before, &decision.queue);
+        check_tidying(event, &turn.before, &decision.queue, config);
         *self.seen.entry(kind).or_default() += 1;
         let queue = &decision.queue;
 
@@ -355,6 +360,40 @@ impl Witness {
             _ => panic!("done without a reason"),
         }
     }
+}
+
+/// 8. Cleaning up without a person takes nothing from a goal that is not over, and leaves the others as they are.
+fn check_tidying(event: &Event, before: &Queue, after: &Queue, config: &Config) {
+    use tidying::Next;
+    if let Event::Cleaned {
+        goal,
+        seen,
+        removed: true,
+        ..
+    } = event
+    {
+        let goal = before.goal(goal).unwrap();
+        assert!(matches!(goal.status(), Status::Done { .. }));
+        assert!(goal.stamp() == *seen, "another worktree is written off");
+    }
+    if let Event::Clean {
+        goal,
+        seen: Some(_),
+    } = event
+    {
+        assert_eq!(before.tidy_next(before.goal(goal).unwrap()), Next::Worktree);
+    }
+    let Event::Retire { goal: id, .. } = event else {
+        return;
+    };
+    let goal = before.goal(id).unwrap();
+    assert!(matches!(goal.status(), Status::Done { .. }));
+    assert!(goal.get("worktree").is_null() && !goal.get("cleaned_at").is_null());
+    assert_eq!(before.outlook(config).busy, after.outlook(config).busy);
+    let left: Vec<&Goal> = before.goals().iter().filter(|g| g.id() != id).collect();
+    assert_eq!(left, after.goals().iter().collect::<Vec<_>>());
+    let found = |queue: &Queue| problems::problems(&queue.to_json()).unwrap();
+    assert_eq!(found(before), found(after), "the queue has a new problem");
 }
 
 fn check_resources(queue: &Queue, config: &Config) {

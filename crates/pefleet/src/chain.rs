@@ -344,7 +344,12 @@ impl Engine {
                     worktree,
                     repo,
                     workspace,
-                } => self.remove_worktree(queue, &goal, &worktree, &text(&repo), &workspace)?,
+                    tidying,
+                } => {
+                    let repo = text(&repo);
+                    let place = (Path::new(&repo), Path::new(&worktree));
+                    self.remove_worktree(queue, &goal, place, &workspace, tidying)?
+                }
             };
         }
         Ok(queue)
@@ -494,34 +499,40 @@ impl Engine {
         })
     }
 
-    /// A worktree is not removed if something would be lost. Then everything stays as it is.
+    /// A worktree is not removed if something would be lost. Then everything stays as it is. That is a failure only if
+    /// somebody has asked for it.
     fn remove_worktree(
         &self,
         queue: Queue,
         id: &str,
-        worktree: &str,
-        repo: &str,
+        (repo, worktree): (&Path, &Path),
         workspace: &serde_json::Value,
+        tidying: bool,
     ) -> Chain<Queue> {
         let goal = goal_in(&queue, id)?;
-        let removed = self
-            .settings
-            .worktrees()
-            .remove(Path::new(repo), Path::new(worktree));
+        let seen = goal.stamp();
+        let removed = self.settings.worktrees().remove(repo, worktree);
         let workspace = workspace.as_str().filter(|place| !place.is_empty());
         if let (Ok(()), Some(workspace)) = (&removed, workspace) {
             // The worker's place has lost its working directory, so close it too.
             let backend = facts::backend(&self.settings, goal);
-            if let Some(terminal) = self.settings.terminal(backend) {
-                terminal.close(workspace);
+            let terminal = self.settings.terminal(backend);
+            if !terminal.is_some_and(|terminal| terminal.close(workspace)) {
+                let text =
+                    format!("its place {workspace} was not closed. Maybe it was gone already");
+                self.note(id, Level::Info, &text);
             }
         }
+        let why = removed.as_ref().err().filter(|_| tidying);
         let done = self.answer(queue, id, &|_| Event::Cleaned {
             goal: id.into(),
+            seen: seen.clone(),
             removed: removed.is_ok(),
+            why: why.cloned(),
         })?;
         match removed {
             Ok(()) => Ok(done),
+            Err(_) if tidying => Ok(done),
             Err(why) => Err(Halt::Refused(Refusal {
                 kind: Kind::No,
                 text: format!("{id}: worktree kept ({why})"),

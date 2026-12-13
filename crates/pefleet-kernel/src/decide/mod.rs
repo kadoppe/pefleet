@@ -177,8 +177,15 @@ pub fn decide(
             work.unmoved_for_person(goal, seen.as_ref())?;
             work.remove(goal)?
         }
-        Event::Clean { goal } => work.clean(goal)?,
-        Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
+        Event::Clean { goal, seen } => work.clean(goal, seen.as_ref())?,
+        Event::Cleaned {
+            goal,
+            seen,
+            removed,
+            why,
+        } => work.cleaned(goal, seen, *removed, why.as_deref())?,
+        Event::Keep { goal, seen, why } => work.keep(goal, seen, why)?,
+        Event::Retire { goal, seen } => work.retire(goal, seen)?,
     }
     let sent_back = matches!(event, Event::Reject { .. });
     times::record(queue, &mut work.queue, sent_back, now);

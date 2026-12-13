@@ -301,7 +301,13 @@ impl Work<'_> {
             g.end_errand("cancelled", None, now);
             g.set("status", status);
             g.set("marked_by_human_at", now);
-            g.del(&["idle_since", "park_reason", "done_ready_at", "released"]);
+            g.del(&[
+                "idle_since",
+                "park_reason",
+                "done_ready_at",
+                "released",
+                "kept",
+            ]);
             if status == "pending" {
                 g.leave_stop();
                 g.del(&[
@@ -311,6 +317,8 @@ impl Work<'_> {
                     "attempts",
                     "check_state",
                     "warnings",
+                    "cleaned_at",
+                    "cleaning",
                 ]);
             } else {
                 g.forget_later_arrivals();

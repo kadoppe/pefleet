@@ -12,7 +12,8 @@ use pefleet::drivers::git::{Listed, Repo};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::worktree::{PlainDirectory, Worktrees};
 use pefleet::drivers::{
-    Fact, Inspection, Level, Made, Predecessor, Prepared, Reached, Workspace, WorkspaceSpec,
+    Fact, Inspection, Landed, Level, Made, Predecessor, Prepared, Proof, Reached, Work, Workspace,
+    WorkspaceSpec,
 };
 
 static STOP: AtomicBool = AtomicBool::new(true);
@@ -565,4 +566,355 @@ fn plain_directory_is_used_as_it_is() {
     assert_eq!(PlainDirectory.inspect(&f.repo), None);
     PlainDirectory.remove(&f.repo, &f.repo).unwrap();
     assert!(f.repo.exists());
+}
+
+// --- What a removal must not lose although git would ---
+
+#[test]
+fn removing_keeps_files_that_a_setting_hides() {
+    let f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    run_git(&f.repo, &["config", "status.showUntrackedFiles", "no"]);
+    write(&wt.join("draft"), "");
+    let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+    let expected = format!("uncommitted or untracked files in {}", wt.display());
+    assert_eq!(error, expected);
+    assert!(wt.join("draft").exists());
+}
+
+#[test]
+fn removing_keeps_changes_that_git_was_told_to_ignore() {
+    for option in ["--skip-worktree", "--assume-unchanged"] {
+        let f = fixture();
+        f.prepare(&f.spec("a")).0.unwrap();
+        let wt = f.root.join("a");
+        run_git(&wt, &["update-index", option, "README.txt"]);
+        write(&wt.join("README.txt"), "my own");
+        assert_eq!(f.worktrees.inspect(&wt).unwrap().uncommitted, 0);
+        let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+        assert!(error.contains("README.txt (skip-worktree"), "{error}");
+        assert_eq!(read(&wt.join("README.txt")), "my own");
+    }
+}
+
+#[test]
+fn removing_works_with_files_that_are_left_out() {
+    let f = fixture();
+    commit(&f.repo, "big.txt");
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    let sparse = ["sparse-checkout", "set", "--no-cone", "/README.txt"];
+    run_git(&wt, &sparse);
+    assert!(!wt.join("big.txt").exists());
+    f.worktrees.remove(&f.repo, &wt).unwrap();
+    assert!(!wt.exists());
+}
+
+#[test]
+fn removing_keeps_another_worktree_inside() {
+    let f = fixture();
+    commit_text(&f.repo, ".gitignore", "inner\n");
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    run_git(&wt, &["worktree", "add", "-q", "-b", "b", "inner"]);
+    write(&wt.join("inner/draft"), "");
+    let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+    assert!(error.contains("another worktree inside"), "{error}");
+    assert!(wt.join("inner/draft").exists());
+}
+
+// --- Is it merged? ---
+
+impl Fixture {
+    fn landed(&self, work: &Work) -> Landed {
+        let found = self
+            .worktrees
+            .landed(&self.repo, std::slice::from_ref(work));
+        found.unwrap().remove(0)
+    }
+
+    fn proof(&self, work: &Work) -> Proof {
+        match self.landed(work) {
+            Landed::In(proof) => proof,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn delete(&self, proof: &Proof) -> bool {
+        let deleted = self.worktrees.delete_branch(&self.repo, proof, "test");
+        deleted.unwrap()
+    }
+
+    fn branches(&self) -> String {
+        let list = ["for-each-ref", "--format=%(refname:short)", "refs/heads"];
+        run_git(&self.repo, &list).replace('\n', " ")
+    }
+
+    /// Change main, which is checked out.
+    fn on_main(&self, args: &[&str]) {
+        run_git(&self.repo, &["switch", "-q", "main"]);
+        run_git(&self.repo, args);
+    }
+}
+
+fn work(branch: &str) -> Work {
+    Work {
+        branch: branch.into(),
+        target: Some("main".into()),
+        ..Work::default()
+    }
+}
+
+fn not_yet() -> Landed {
+    let into = "main".into();
+    Landed::NotYet { into }
+}
+
+#[test]
+fn only_a_commit_in_the_target_is_merged() {
+    let f = fixture();
+    let start = f.head();
+    for (name, args) in [
+        ("merged", &["merge", "-q", "--no-ff", "-m", "m"][..]),
+        ("forward", &["merge", "-q", "--ff-only"]),
+        ("squashed", &["merge", "-q", "--squash"]),
+        ("rebased", &["cherry-pick", "-x"]),
+        ("open", &[]),
+    ] {
+        // `git branch` starts each from where main is.
+        f.branch(name, &format!("{name}.txt"), name);
+        match args {
+            [] => f.on_main(&["status"]),
+            args => f.on_main(&[args, &[name]].concat()),
+        }
+        if name == "squashed" {
+            f.on_main(&["commit", "-q", "-m", "squashed"]);
+        }
+    }
+    let works = ["merged", "squashed", "forward", "rebased", "open"].map(work);
+    let found = f.worktrees.landed(&f.repo, &works).unwrap();
+    let is_in: Vec<bool> = found.iter().map(|l| matches!(l, Landed::In(_))).collect();
+    assert_eq!(is_in, [true, false, true, false, false], "{found:?}");
+    assert_eq!(found[1], not_yet());
+
+    // An empty branch is in the target too, and says so.
+    run_git(&f.repo, &["branch", "empty", &start]);
+    let started = |work: Work| Work {
+        started: Some(start.clone()),
+        ..work
+    };
+    assert!(!f.proof(&started(work("empty"))).has_commits);
+    assert!(f.proof(&started(work("merged"))).has_commits);
+    assert!(!f.proof(&work("merged")).has_commits, "nobody knows");
+
+    assert!(f.delete(&f.proof(&work("merged"))) && f.delete(&f.proof(&work("forward"))));
+    assert_eq!(f.branches(), "empty main open rebased squashed");
+}
+
+#[test]
+fn a_merge_on_the_remote_counts_after_a_fetch() {
+    let f = fixture();
+    let tip = f.branch("a", "a.txt", "a");
+    run_git(&f.repo, &["remote", "add", "origin", "/nowhere"]);
+    run_git(&f.repo, &["remote", "add", "fork", "/nowhere"]);
+    f.on_main(&["update-ref", "refs/remotes/origin/a", &tip]);
+    let by_base = |base: &str| Work {
+        base: Some(base.into()),
+        ..work("a")
+    };
+    // It was only pushed, also if somebody has set that as the upstream of main.
+    f.on_main(&["config", "branch.main.remote", "origin"]);
+    f.on_main(&["config", "branch.main.merge", "refs/heads/a"]);
+    for base in ["origin/a", "a", "main"] {
+        assert_eq!(f.landed(&by_base(base)), not_yet(), "{base}");
+    }
+    f.on_main(&["update-ref", "refs/remotes/origin/main", &tip]);
+    f.on_main(&["update-ref", "refs/remotes/origin/next/main", &tip]);
+    assert_eq!(f.landed(&by_base("origin/next/main")), not_yet());
+    assert_eq!(f.landed(&by_base("fork/main")), not_yet());
+    assert_eq!(f.proof(&by_base("origin/main")).into, "origin/main");
+    assert_eq!(f.landed(&work("a")), not_yet());
+    f.on_main(&["config", "branch.main.merge", "refs/heads/main"]);
+    let proof = f.proof(&work("a"));
+    assert_eq!(proof.target, "refs/remotes/origin/main");
+    // Somebody has pushed over it.
+    f.on_main(&["update-ref", "refs/remotes/origin/main", "main"]);
+    assert!(!f.delete(&proof));
+    assert_eq!(f.branches(), "a main");
+}
+
+#[test]
+fn a_branch_that_is_no_branch_of_its_own_proves_nothing() {
+    let f = fixture();
+    let tip = f.branch("a", "a.txt", "a");
+    f.on_main(&["symbolic-ref", "refs/heads/alias", "refs/heads/main"]);
+    let unknown = |work: &Work, why: &str| match f.landed(work) {
+        Landed::Unknown(found) => assert!(found.contains(why), "{found}"),
+        other => panic!("{other:?}"),
+    };
+    unknown(&work("alias"), "another name for refs/heads/main");
+    unknown(&work("main"), "target branch main itself");
+    let to = |target: &str| Work {
+        target: Some(target.into()),
+        ..work("a")
+    };
+    unknown(&to("A"), "itself");
+    unknown(&to(""), "no target");
+    unknown(&to("gone"), "does not exist");
+    // The target stands for the work.
+    f.on_main(&["symbolic-ref", "refs/heads/release", "refs/heads/a"]);
+    unknown(&to("release"), "does not exist");
+    // Where the file system ignores case, git finds this one, and would delete main.
+    assert_eq!(f.landed(&work("MAIN")), Landed::NoBranch);
+    let elsewhere = Work {
+        target: Some("a".into()),
+        ..work("MAIN")
+    };
+    assert_eq!(f.landed(&elsewhere), Landed::NoBranch);
+    // Names that begin like the one that is asked for
+    run_git(&f.repo, &["branch", "x/a", "main"]);
+    run_git(&f.repo, &["branch", "a-b", "main"]);
+    assert_eq!(f.landed(&work("x")), Landed::NoBranch);
+    assert_eq!(f.landed(&work("a")), not_yet());
+    assert_eq!(f.landed(&work("gone")), Landed::NoBranch);
+
+    let mut proof = f.proof(&work("a-b"));
+    // What must never happen in any case: deleting what a wrong proof names.
+    proof.commit = f.head();
+    for branch in ["alias", "MAIN", "main", "x", "release"] {
+        proof.branch = branch.into();
+        assert!(!f.delete(&proof), "{branch}");
+    }
+    assert_eq!(f.branches(), "a a-b alias main release x/a");
+    assert_eq!(run_git(&f.repo, &["rev-parse", "a"]), tip);
+}
+
+#[test]
+fn a_branch_stays_if_anything_has_moved_since_the_proof() {
+    let f = fixture();
+    let before = f.head();
+    f.branch("a", "a.txt", "a");
+    f.on_main(&["merge", "-q", "--ff-only", "a"]);
+    let proof = f.proof(&work("a"));
+
+    f.on_main(&["reset", "-q", "--hard", &before]);
+    assert!(!f.delete(&proof), "the target was moved back");
+    f.on_main(&["reset", "-q", "--hard", "a"]);
+
+    let wt = f.t.join("wt").to_string_lossy().into_owned();
+    f.on_main(&["worktree", "add", "-q", &wt, "a"]);
+    let checked_out = f.proof(&work("a")).in_use.unwrap();
+    assert!(checked_out.contains("checked out in"), "{checked_out}");
+    assert!(!f.delete(&proof), "it is checked out");
+    let tip = commit(Path::new(&wt), "more.txt");
+    run_git(Path::new(&wt), &["switch", "-q", "--detach"]);
+    assert!(!f.delete(&proof), "it has another commit");
+    run_git(&f.repo, &["branch", "-f", "a", &proof.commit]);
+
+    // git changes the branch between the look and the deletion.
+    let mut racing = Worktrees {
+        git: git(),
+        ..fixture().worktrees
+    };
+    let race = format!(
+        r#"#!/bin/sh
+case "$*" in *update-ref*--stdin*) git -C "{0}" update-ref refs/heads/a {tip} ;; esac
+exec git "$@""#,
+        f.repo.display()
+    );
+    racing.git.path = script(&f.t.join("racing-git"), &race).path;
+    assert_eq!(racing.delete_branch(&f.repo, &proof, "test"), Ok(false));
+    assert_eq!(run_git(&f.repo, &["rev-parse", "a"]), tip);
+    assert!(f.branches().contains("a "));
+}
+
+#[test]
+fn a_branch_in_a_rebase_stays() {
+    let f = fixture();
+    f.branch("a", "README.txt", "from a");
+    f.on_main(&["merge", "-q", "--no-ff", "-m", "m", "a"]);
+    run_git(&f.repo, &["switch", "-q", "-c", "onto", "main~1"]);
+    commit_text(&f.repo, "README.txt", "other");
+    let wt = f.t.join("wt").to_string_lossy().into_owned();
+    f.on_main(&["worktree", "add", "-q", &wt, "a"]);
+    let proof = Proof {
+        in_use: None,
+        ..f.proof(&work("a"))
+    };
+    let rebase = git().merged(&["-C", &wt, "rebase", "onto"]);
+    assert!(!rebase.0, "{}", rebase.1);
+    let found = f.proof(&work("a")).in_use;
+    assert_eq!(found.as_deref(), Some("it is in the middle of a rebase"));
+    assert!(!f.delete(&proof));
+    assert_eq!(f.branches(), "a main onto");
+}
+
+#[test]
+fn other_work_in_the_worktree_is_not_merged() {
+    let f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    commit(&wt, "a.txt");
+    f.on_main(&["merge", "-q", "pefleet/a"]);
+    let it = Work {
+        worktree: Some(wt.clone()),
+        ..work("pefleet/a")
+    };
+    f.proof(&it);
+    run_git(&wt, &["switch", "-q", "-c", "part"]);
+    f.proof(&it);
+    commit(&wt, "b.txt");
+    assert_eq!(f.landed(&it), not_yet());
+    f.on_main(&["merge", "-q", "part"]);
+    f.proof(&it);
+}
+
+#[test]
+fn without_an_answer_of_git_nothing_is_merged() {
+    let mut f = fixture();
+    f.branch("a", "a.txt", "a");
+    f.on_main(&["merge", "-q", "a"]);
+    let proof = f.proof(&work("a"));
+    assert!(
+        f.worktrees
+            .landed(&f.t.join("elsewhere"), &[work("a")])
+            .is_err()
+    );
+    for silent in ["worktree list", "refs/heads", "--merged"] {
+        let mute =
+            format!("#!/bin/sh\ncase \"$*\" in *\"{silent}\"*) exit 1 ;; esac\nexec git \"$@\"");
+        f.worktrees.git.path = script(&f.t.join("mute-git"), &mute).path;
+        assert!(
+            f.worktrees.landed(&f.repo, &[work("a")]).is_err(),
+            "{silent}"
+        );
+        if silent != "--merged" {
+            assert!(f.worktrees.delete_branch(&f.repo, &proof, "x").is_err());
+        }
+    }
+    f.worktrees.git = git();
+    assert_eq!(f.branches(), "a main");
+}
+
+#[test]
+fn deleting_a_branch_runs_no_hook_and_forgets_its_settings() {
+    let f = fixture();
+    f.branch("a", "a.txt", "a");
+    f.on_main(&["merge", "-q", "a"]);
+    f.on_main(&["config", "branch.a.remote", "origin"]);
+    let hook = f.repo.join(".git/hooks/reference-transaction");
+    script(&hook, "#!/bin/sh\nexit 1");
+    assert!(f.delete(&f.proof(&work("a"))));
+    assert_eq!(f.branches(), "main");
+    assert!(!git().succeeds(&["-C", &f.repo.to_string_lossy(), "config", "branch.a.remote"]));
+
+    fs::remove_file(&hook).unwrap();
+
+    // git refuses for a reason that lasts: somebody has to hear of it.
+    run_git(&f.repo, &["branch", "b", "main"]);
+    let proof = f.proof(&work("b"));
+    write(&f.repo.join(".git/refs/heads/b.lock"), "");
+    assert!(f.worktrees.delete_branch(&f.repo, &proof, "test").is_err());
+    assert_eq!(f.branches(), "b main");
 }

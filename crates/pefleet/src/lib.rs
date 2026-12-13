@@ -18,6 +18,7 @@ pub mod settings;
 mod setup;
 pub mod stop;
 pub mod store;
+mod tidy;
 mod times;
 mod verdicts;
 mod wait;

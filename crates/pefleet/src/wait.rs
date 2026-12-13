@@ -258,6 +258,7 @@ impl Event {
         let event = match kind {
             "GATE" => "gate",
             "PARK" => "park",
+            "KEEP" => "kept",
             "READY" => "ready",
             "DONE" => "done",
             // A person has taken it over in this state.

@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::commands::{
     CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
+    unused,
 };
 use crate::drivers::git::Repo;
 use crate::drivers::program::Program;
@@ -533,6 +534,9 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     // From here on, nobody else can change the queue. Herdr is asked under the lock too, with a time limit.
     let lock = engine.store.lock()?;
     let queue = lock.read()?;
+    if queue.goal(wish.id).is_none() {
+        unused(settings, wish.id)?;
+    }
     let mut event = Event::Adopt {
         at,
         commit: found.tip.clone(),

@@ -60,6 +60,14 @@ pub fn is_there(settings: &Settings, goal: &Goal) -> bool {
     presence(settings, goal) != Presence::Gone
 }
 
+/// What the worker is doing. `None` if it is gone, or if its terminal does not answer
+pub fn doing(settings: &Settings, goal: &Goal) -> Option<Status> {
+    match presence(settings, goal) {
+        Presence::Alive { status, .. } => Some(status),
+        Presence::Gone => None,
+    }
+}
+
 /// The record of the session that got the current request
 pub fn session(harness: &dyn Harness, goal: &Goal) -> Option<PathBuf> {
     let token = goal.text("token")?;

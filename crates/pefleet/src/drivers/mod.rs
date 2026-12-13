@@ -8,6 +8,7 @@ pub mod claude;
 pub mod delivery;
 pub mod git;
 pub mod herdr;
+mod merges;
 pub mod processes;
 pub mod program;
 pub mod rex;
@@ -257,6 +258,57 @@ pub trait Workspace: Send + Sync {
 
     /// Remove the directory, but not what is committed. Fails if something would be lost.
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+
+    /// Is the work of goals in the branch that it was meant for? One answer for each, in the same order, because
+    /// asking for all at once is much faster. Fails if nobody can tell.
+    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Landed>, String>;
+
+    /// Delete a branch whose work has landed. False if something has moved since the proof. Then, and if this fails,
+    /// the branch stays. `note` is for the record of the tool.
+    fn delete_branch(&self, repo: &Path, proof: &Proof, note: &str) -> Result<bool, String>;
+}
+
+/// The work of a goal, to find out what has become of it
+#[derive(Clone, Debug, Default)]
+pub struct Work {
+    pub branch: String,
+    /// The branch it is meant for
+    pub target: Option<String>,
+    /// What the branch was made from, as people call it. `None` if it was there before the goal
+    pub base: Option<String>,
+    /// The commit that the work started from
+    pub started: Option<String>,
+    /// The worktree, if there still is one
+    pub worktree: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Landed {
+    In(Proof),
+    /// Not merged, or in a way that cannot be proved
+    NotYet {
+        into: String,
+    },
+    /// The branch does not exist any more.
+    NoBranch,
+    /// Nobody can tell, for this reason.
+    Unknown(String),
+}
+
+/// What shows that the work on a branch is merged
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proof {
+    pub branch: String,
+    pub commit: String,
+    /// The full name of a ref that contains the commit, and where that was then
+    pub target: String,
+    pub target_commit: String,
+    /// The target as people call it: `main`, `origin/main`
+    pub into: String,
+    /// Is the branch at another commit than at the start? False if the start is unknown
+    pub has_commits: bool,
+    /// Why the branch cannot be deleted now, if somebody uses it
+    pub in_use: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]

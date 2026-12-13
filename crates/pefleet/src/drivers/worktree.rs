@@ -8,7 +8,10 @@ use std::time::Duration;
 
 use super::git::{Listed, Repo};
 use super::program::{End, Program, Run};
-use super::{Fact, Inspection, Level, Made, Prepared, Tell, Workspace, WorkspaceSpec};
+use super::{
+    Fact, Inspection, Landed, Level, Made, Prepared, Proof, Tell, Work, Workspace, WorkspaceSpec,
+    merges,
+};
 
 pub struct Worktrees {
     pub git: Program,
@@ -391,7 +394,8 @@ impl Workspace for Worktrees {
     }
 
     /// git does the removal, without --force: it refuses if there are uncommitted changes or untracked
-    /// files. It does not mind commits that only a detached HEAD holds, so look for those first.
+    /// files. What it does not mind is looked for first: commits that only a detached HEAD holds, changes that git
+    /// was told not to show, and other worktrees in an ignored directory of this one.
     ///
     /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
     /// died before it could write that down.
@@ -419,11 +423,47 @@ impl Workspace for Worktrees {
             None if is_gone(dir) => return Ok(()),
             _ => {}
         }
-        let dir = dir.to_string_lossy();
-        match self.git_in(repo, &["worktree", "remove", &dir]) {
-            (true, _) => Ok(()),
-            (false, out) => Err(last_line(&out)),
+        let paths = listed.iter().map(|listed| real(&listed.path));
+        let mut inside = paths.filter(|path| *path != place && path.starts_with(&place));
+        if let Some(other) = inside.next() {
+            let other = other.display();
+            return Err(format!("there is another worktree inside: {other}"));
         }
+        let shown = dir.display();
+        if !is_gone(dir) {
+            let hidden = self.repo(dir).hidden_files();
+            let hidden = hidden.ok_or_else(|| format!("git does not list the files of {shown}"))?;
+            if let Some(file) = hidden.first() {
+                let file = file.display();
+                return Err(format!(
+                    "git was told not to show changes in {file} (skip-worktree or assume-unchanged)"
+                ));
+            }
+        }
+        // Without this, the setting of a user can hide untracked files, and git would delete them.
+        let all = ["-c", "status.showUntrackedFiles=normal"];
+        let path = dir.to_string_lossy();
+        let remove = [&all[..], &["worktree", "remove", &path]].concat();
+        let (removed, out) = self.git_in(repo, &remove);
+        if removed {
+            return Ok(());
+        }
+        // git gives the advice to use --force here.
+        let status = [&all[..], &["status", "--porcelain"]].concat();
+        match self.git.output(&self.repo(dir).args(&status)) {
+            (true, changes) if !changes.is_empty() => {
+                Err(format!("uncommitted or untracked files in {shown}"))
+            }
+            _ => Err(last_line(&out)),
+        }
+    }
+
+    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Landed>, String> {
+        merges::landed(&self.repo(repo), works)
+    }
+
+    fn delete_branch(&self, repo: &Path, proof: &Proof, note: &str) -> Result<bool, String> {
+        merges::delete_branch(&self.repo(repo), proof, note)
     }
 }
 
@@ -465,5 +505,13 @@ impl Workspace for PlainDirectory {
 
     fn remove(&self, _repo: &Path, _dir: &Path) -> Result<(), String> {
         Ok(())
+    }
+
+    fn landed(&self, _repo: &Path, _works: &[Work]) -> Result<Vec<Landed>, String> {
+        Err("there are no branches".into())
+    }
+
+    fn delete_branch(&self, _repo: &Path, _proof: &Proof, _note: &str) -> Result<bool, String> {
+        Ok(false)
     }
 }

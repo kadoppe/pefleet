@@ -53,6 +53,17 @@ fn defaults_that_a_stage_replaces() {
     }
 }
 
+/// Cleaning up deletes things, so only the exact word for "on" counts.
+#[test]
+fn cleaning_up_is_on_unless_something_else_is_set() {
+    assert!(Start::new(&[]).load().settings.tidy);
+    for value in ["0", "", "no", "true"] {
+        let start = Start::new(&[]).conf(&format!("PEFLEET_TIDY={value}\n"));
+        // Nothing at all means the default, as for every setting.
+        assert_eq!(start.load().settings.tidy, value.is_empty(), "{value}");
+    }
+}
+
 #[test]
 fn the_file_wins_over_the_environment_unless_it_gives_way() {
     let conf = r#"

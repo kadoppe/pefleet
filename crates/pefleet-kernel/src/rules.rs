@@ -14,7 +14,7 @@ pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
     (parts.next().unwrap_or_default(), parts.next())
 }
 
-fn strings(value: &Value) -> impl Iterator<Item = String> {
+pub(crate) fn strings(value: &Value) -> impl Iterator<Item = String> {
     items(value).iter().map(text)
 }
 
@@ -84,7 +84,7 @@ impl Goal {
                 artifacts: none.clone(),
                 checks: alt(gate("watch_checks"), &none).clone(),
                 timeout_min: self.get("timeout_min").clone(),
-                push: self.steps_so_far().any(|s| s.flag("push")),
+                push: self.may_have_pushed(),
                 any_branch: self.may_stray(),
             };
         }
