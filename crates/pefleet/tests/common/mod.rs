@@ -7,18 +7,21 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use pefleet::daemon;
 use pefleet::drivers::delivery::Pace;
 use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
+use pefleet::drivers::reports::Reports;
 use pefleet::drivers::rex::Rex;
-use pefleet::drivers::{Fact, Level};
+use pefleet::drivers::tmux::{Tmux, server_for};
+use pefleet::drivers::{Fact, Level, Limits};
 use pefleet::settings::{Given, Loaded, Settings, Stop, load};
 use serde_json::{Value, json};
 
@@ -38,10 +41,16 @@ pub struct Temp(PathBuf);
 impl Temp {
     pub fn new() -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("pefleet-test.{}.{n}", process::id()));
-        fs::create_dir(&path).unwrap();
-        Temp(path.canonicalize().unwrap())
+        loop {
+            let n = COUNT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("pefleet-test.{}.{n}", process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Temp(path.canonicalize().unwrap()),
+                // Tests that were killed have left it behind, and their process had the same number.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("cannot create {}: {error}", path.display()),
+            }
+        }
     }
 }
 
@@ -112,11 +121,16 @@ impl Stage {
         program
     }
 
+    /// Those of the real program. So a slow machine does not make a test fail.
+    pub fn limits(&self) -> Limits {
+        Limits::new(self.dir.to_path_buf())
+    }
+
     pub fn herdr(&self) -> Herdr {
         Herdr {
             program: self.fake("herdr"),
             read_lines: 400,
-            scratch: self.dir.to_path_buf(),
+            limits: self.limits(),
             handover_limit: Duration::from_secs(10),
             stop: None,
             inside: true,
@@ -127,9 +141,48 @@ impl Stage {
         Rex {
             program: self.fake("rex"),
             ps: self.fake("ps"),
+            limits: self.limits(),
             read_lines: 400,
             ready_secs: 3,
             enter_delay: Duration::ZERO,
+            second: Duration::from_millis(5),
+            osascript: Program::new(self.dir.join("no-osascript")),
+            notify_send: Program::new(self.dir.join("no-notify-send")),
+        }
+    }
+
+    /// A directory with the stand-in for Claude Code under its real name
+    pub fn agents(&self) -> PathBuf {
+        let dir = self.stub.join("bin");
+        if fs::create_dir(&dir).is_ok() {
+            std::os::unix::fs::symlink(root().join("tests/fake-claude"), dir.join("claude"))
+                .unwrap();
+        }
+        dir
+    }
+
+    pub fn tmux(&self) -> Tmux {
+        let program = self.fake("tmux");
+        Tmux {
+            server: server_for(&self.home()),
+            conf: "/dev/null".into(),
+            reports: Reports {
+                workers: self.home().join("workers"),
+                pefleet: executable(),
+                search_path: self.agents().into(),
+                config_dir: None,
+                env: program.env.clone(),
+                limit: Duration::from_secs(10),
+                pause: Duration::from_millis(5),
+            },
+            program,
+            ps: self.fake("ps"),
+            limits: self.limits(),
+            read_lines: 400,
+            ready_secs: 3,
+            enter_delay: Duration::ZERO,
+            verify: Duration::from_millis(50),
+            settle: Duration::from_millis(5),
             second: Duration::from_millis(5),
             osascript: Program::new(self.dir.join("no-osascript")),
             notify_send: Program::new(self.dir.join("no-notify-send")),
@@ -166,6 +219,8 @@ impl Stage {
             ("PEFLEET_BACKEND", backend.into()),
             ("PEFLEET_HERDR", fake("fake-herdr")),
             ("PEFLEET_REX", fake("fake-rex")),
+            ("PEFLEET_TMUX", fake("fake-tmux")),
+            ("PEFLEET_TMUX_ENTER_DELAY", "0".into()),
             ("PEFLEET_CLAUDE", fake("fake-claude")),
             ("PEFLEET_PS", fake("fake-ps")),
             ("PEFLEET_NOTIFY", fake("fake-notify")),
@@ -231,7 +286,11 @@ impl Stage {
                 None => command.env_remove(name),
             };
         }
+        let mut path = self.agents().into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
         command
+            .env("PATH", path)
             .env("STUB", &self.stub)
             .env("LC_ALL", "en_US.UTF-8")
             .envs(self.variables(backend))
@@ -309,6 +368,7 @@ pub fn git() -> Program {
 }
 
 /// Run git in a directory, and give back what it prints.
+#[track_caller]
 pub fn run_git(dir: &Path, words: &[&str]) -> String {
     let dir = dir.to_str().unwrap();
     let (fine, out) = git().merged(&[&["-C", dir], words].concat());
@@ -368,14 +428,16 @@ impl Start {
     }
 
     pub fn load(&self) -> Loaded {
-        match load(&self.given) {
+        match load(&self.given, daemon::kept) {
             Ok(loaded) => loaded,
             Err(why) => panic!("{why:?}"),
         }
     }
 
     pub fn stop(&self) -> Stop {
-        load(&self.given).err().expect("there are settings")
+        load(&self.given, daemon::kept)
+            .err()
+            .expect("there are settings")
     }
 }
 
@@ -395,6 +457,19 @@ impl Session {
         self.0.push(serde_json::json!({
             "type": "assistant", "timestamp": time(at), "message": {"role": "assistant", "content": text}
         }));
+        self
+    }
+
+    /// One record of an answer. `numbers`: new input, written to the cache, from the cache, output
+    pub fn uses(self, at: i64, id: &str, model: &str, numbers: [u64; 4]) -> Self {
+        self.record(serde_json::json!({
+            "type": "assistant", "timestamp": time(at),
+            "message": {"role": "assistant", "id": id, "model": model, "content": [], "usage": usage(numbers)}
+        }))
+    }
+
+    pub fn record(mut self, record: serde_json::Value) -> Self {
+        self.0.push(record);
         self
     }
 
@@ -425,6 +500,19 @@ impl Session {
         self
     }
 
+    /// A request to the model
+    pub fn asks(mut self, at: i64) -> Self {
+        self.0
+            .push(serde_json::json!({"type": "api-request", "timestamp": time(at)}));
+        self
+    }
+
+    /// A record of any kind
+    pub fn has(mut self, record: serde_json::Value) -> Self {
+        self.0.push(record);
+        self
+    }
+
     /// Records without a time, as they come last in real sessions
     pub fn keeps_books(mut self, count: usize) -> Self {
         let record = serde_json::json!({"type": "mode", "sessionId": "fixture"});
@@ -437,10 +525,31 @@ impl Session {
     }
 }
 
+pub fn usage([input, cache_write, cache_read, output]: [u64; 4]) -> serde_json::Value {
+    serde_json::json!({"input_tokens": input, "cache_creation_input_tokens": cache_write,
+        "cache_read_input_tokens": cache_read, "output_tokens": output})
+}
+
 /// 2026-12-13, in seconds since 1970
 pub const DAY: i64 = 1_797_120_000;
 
-fn time(at: i64) -> String {
+/// Any time, in the form of the records
+pub fn utc(at: i64) -> String {
+    let (days, rest) = (at.div_euclid(86_400), at.rem_euclid(86_400));
+    // Years begin in March here, so that a leap day is the last day of one.
+    let days = days + 719_468;
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = year + era * 400 + i64::from(month <= 2);
+    let (hour, minute, second) = (rest / 3600, rest / 60 % 60, rest % 60);
+    format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.000Z")
+}
+
+pub fn time(at: i64) -> String {
     let (hour, minute, second) = (at / 3600, at / 60 % 60, at % 60);
     format!("2026-12-13T{hour:02}:{minute:02}:{second:02}.000Z")
 }
@@ -514,6 +623,29 @@ pub fn outcome(stage: &Stage, mut command: Command, input: &str) -> Outcome {
         out: plain(stage, &String::from_utf8(output.stdout).unwrap()),
         err: plain(stage, &String::from_utf8(output.stderr).unwrap()),
     }
+}
+
+/// Compare a text with a file in `texts/`.
+pub fn expect(name: &str, actual: &str) {
+    let file = root().join("crates/pefleet/tests/texts").join(name);
+    let expected = read(&file);
+    if actual == expected {
+        return;
+    }
+    let new = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    write(&new, actual);
+    let differs = |(a, b): &(&str, &str)| a != b;
+    let (old, now) = (expected.lines(), actual.lines());
+    let same = old.zip(now).take_while(|pair| !differs(pair)).count();
+    let line = |text: &str| text.lines().nth(same).unwrap_or("(the end)").to_string();
+    panic!(
+        "texts/{name} differs at line {}. See: diff {} {}\nexpected: {}\nactual:   {}",
+        same + 1,
+        file.display(),
+        new.display(),
+        line(&expected),
+        line(actual)
+    );
 }
 
 pub fn put(stage: &Stage, goals: &Value) {

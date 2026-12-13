@@ -38,7 +38,7 @@ impl Work<'_> {
             now: self.now,
         };
         match look.worker()? {
-            Worker::Gone | Worker::Blocked => return Ok(false),
+            Worker::Gone | Worker::NoAnswer | Worker::Blocked => return Ok(false),
             Worker::Working if !look.settled()? => return Ok(false),
             _ => {}
         }

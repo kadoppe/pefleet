@@ -4,11 +4,7 @@
 //! here: whether it stops all of them, only some, or none.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::{self, DirBuilder};
-use std::io::ErrorKind;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
-use std::process;
 use std::time::Duration;
 
 use pefleet_kernel::json::items;
@@ -19,18 +15,19 @@ use crate::drivers::{Foresight, Harness, Look, Obstacle, Probe, WorkspaceSpec};
 use crate::engine::{Engine, Failure, say};
 use crate::place::logical;
 use crate::request::Requests;
-use crate::{facts, files, launch, queue_check, stop};
+use crate::scratch::Scratch;
+use crate::{allow, daemon, facts, files, launch, queue_check, stop};
 
 /// How long a terminal, an agent or another program may take to answer. Only the questions about a repository have no
 /// limit, as in a launch.
 const LIMIT: Duration = Duration::from_secs(10);
 
 pub fn run(engine: &Engine) -> Done {
-    let scratch = Scratch::new()?;
+    let scratch = Scratch::new("doctor")?;
     let report = examine(
         engine,
         &Probe {
-            scratch: &scratch.0,
+            scratch: scratch.path(),
             limit: LIMIT,
             stop: engine.settings.stop,
         },
@@ -44,30 +41,6 @@ pub fn run(engine: &Engine) -> Done {
     match report.stops() {
         0 => Ok(()),
         _ => Err(Failure::Exit(1)),
-    }
-}
-
-/// A directory of its own outside of the state, which may not exist yet
-struct Scratch(PathBuf);
-
-impl Scratch {
-    fn new() -> Result<Scratch, String> {
-        for n in 0.. {
-            let path = std::env::temp_dir().join(format!("pefleet.{}.{n}.doctor", process::id()));
-            match DirBuilder::new().mode(0o700).create(&path) {
-                Ok(()) => return Ok(Scratch(path)),
-                // Another process with the same number has left it behind.
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(format!("cannot create {}: {error}", path.display())),
-            }
-        }
-        unreachable!("the numbers do not end")
-    }
-}
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -201,6 +174,9 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let unfinished = |goal: &&Goal| !matches!(goal.status(), Status::Done { .. });
     let unfinished: Vec<&Goal> = goals.iter().filter(unfinished).collect();
 
+    if let Some(obstacle) = allow::stops(settings) {
+        report.add(Scope::Every, obstacle);
+    }
     look_at_terminals(engine, probe, &unfinished, &mut report);
     report.look(Scope::Every, settings.harness().look(probe));
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
@@ -226,11 +202,11 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     report
         .about
         .push(format!("State: {}", settings.home.display()));
-    report.about.push(match files::daemon(&settings.home) {
+    report.about.push(match daemon::running(&settings.home) {
         Some(pid) => format!("The daemon is running (PID {pid})"),
         None => format!(
             "No daemon is running. To start it: {}",
-            settings.command("run")
+            settings.command("start")
         ),
     });
     report
@@ -251,8 +227,8 @@ fn look_at_queue(engine: &Engine, report: &mut Report) -> Option<Queue> {
             let count = queue.goals().len();
             let goals = if count == 1 { "goal" } else { "goals" };
             let fine = lines.is_empty();
-            for why in lines {
-                let repair = repair.clone();
+            for files::Flaw { why, repair: own } in lines {
+                let repair = own.unwrap_or_else(|| repair.clone());
                 report.add(Scope::Some(BTreeSet::new()), Obstacle { why, repair });
             }
             if fine {
@@ -284,22 +260,20 @@ fn look_at_terminals(engine: &Engine, probe: &Probe, goals: &[&Goal], report: &m
         users.insert(&settings.backend, Vec::new());
     }
     for (backend, goals) in users {
-        let look = match settings.terminal(backend) {
-            Some(terminal) => match terminal.look(probe) {
-                Look::Obstacle(Obstacle { why, repair }) => {
-                    let other = match backend == settings.backend {
-                        true => "Or choose another terminal with PEFLEET_BACKEND",
-                        false => "Or give the goal another backend",
-                    };
-                    let repair = format!("{repair}. {other}");
-                    Look::Obstacle(Obstacle { why, repair })
-                }
-                look => look,
-            },
-            None => Look::Obstacle(Obstacle {
-                why: format!("there is no terminal called {backend}"),
-                repair: "change the backend of the goal in queue.json".into(),
-            }),
+        // If there is no such terminal, that is a problem of the queue, and has been said with the others.
+        let Some(terminal) = settings.terminal(backend) else {
+            continue;
+        };
+        let look = match terminal.look(probe) {
+            Look::Obstacle(Obstacle { why, repair }) => {
+                let other = match backend == settings.backend {
+                    true => "Or choose another terminal with PEFLEET_BACKEND",
+                    false => "Or give the goal another backend",
+                };
+                let repair = format!("{repair}. {other}");
+                Look::Obstacle(Obstacle { why, repair })
+            }
+            look => look,
         };
         let scope = if backend == settings.backend {
             Scope::Every

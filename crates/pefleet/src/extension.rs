@@ -1,4 +1,4 @@
-//! Running an extension: a program of the user that checks or watches the work of a goal. It answers with
+//! Running an extension: a program of the user that checks or watches the work of a goal, or opens a gate. It answers with
 //! its exit code, and what it prints is the message.
 //!
 //! An ordinary failure such as 1 must not mean "fix this", because the output of a crashed script would then
@@ -8,10 +8,10 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pefleet_kernel::json::{alt, get, text, truthy};
-use pefleet_kernel::{Answer, Goal};
+use pefleet_kernel::{Answer, By, Goal};
 use serde_json::Value;
 
 use crate::checks::Share;
@@ -27,6 +27,9 @@ pub struct Job {
 
 struct Work {
     program: Program,
+    /// What a message calls the program
+    name: String,
+    home: PathBuf,
     dir: PathBuf,
     out: PathBuf,
     err: PathBuf,
@@ -34,53 +37,146 @@ struct Work {
     lock: Option<Share>,
 }
 
-/// Look up what the extension needs, and empty its logs. `lock` is for a check, which inherits it.
-pub fn prepare(settings: &Settings, goal: &Goal, name: &str, lock: Option<Share>) -> Job {
-    Job {
-        work: work(settings, goal, name, lock),
+/// Where an extension keeps its files, and where its two outputs go
+#[derive(Clone, Debug)]
+pub struct Places {
+    pub state: PathBuf,
+    pub out: PathBuf,
+    pub err: PathBuf,
+}
+
+impl Places {
+    /// Those of a goal in the queue. This creates nothing.
+    pub fn of(settings: &Settings, id: &str, name: &str) -> Result<Places, String> {
+        let dir = settings.home.join("extension-logs");
+        let file = |ending| dir.join(format!("{id}.{}.{ending}", name.replace('/', ".")));
+        Ok(Places {
+            state: files::goal_state_path(settings, id)?,
+            out: file("out"),
+            err: file("err"),
+        })
+    }
+
+    /// Create them, with both outputs empty.
+    fn create(&self) -> Result<(), String> {
+        files::create_dir(&self.state)?;
+        let empty = |path: &Path| {
+            path.parent().map_or(Ok(()), fs::create_dir_all)?;
+            File::create(path)
+        };
+        for path in [&self.out, &self.err] {
+            empty(path).map_err(|error| format!("cannot write its output: {error}"))?;
+        }
+        Ok(())
     }
 }
 
-fn work(settings: &Settings, goal: &Goal, name: &str, lock: Option<Share>) -> Result<Work, String> {
-    let path = files::find(settings, "extensions", name).ok_or("there is no such extension")?;
-    let state = files::goal_state(settings, goal.id())?;
-    let (out, err) = logs(settings, goal.id(), name)
-        .map_err(|error| format!("cannot write its output: {error}"))?;
-    let here = Value::from(".");
-    let dir = alt(goal.get("worktree"), goal.get("workdir"));
-    let dir = settings
-        .cwd
-        .join(text(alt(alt(dir, goal.get("cwd")), &here)));
+/// Look up what the extension needs, and empty its logs. `lock` is for a check, which inherits it.
+pub fn prepare(settings: &Settings, goal: &Goal, name: &str, lock: Option<Share>) -> Job {
+    let path = files::find(settings, "extensions", name).ok_or("there is no such extension");
+    let work = path.map_err(String::from).and_then(|path| {
+        let places = Places::of(settings, goal.id(), name)?;
+        work(settings, goal, path, places, lock)
+    });
+    Job { work }
+}
+
+/// The same for a file and for places that the caller has chosen. Nothing else is written.
+pub fn prepare_in(settings: &Settings, goal: &Goal, path: PathBuf, places: Places) -> Job {
+    Job {
+        work: work(settings, goal, path, places, None),
+    }
+}
+
+fn work(
+    settings: &Settings,
+    goal: &Goal,
+    path: PathBuf,
+    places: Places,
+    lock: Option<Share>,
+) -> Result<Work, String> {
+    places.create()?;
+    let name = files::called(settings, &path);
+    if !files::is_executable(&path) {
+        // What starting it would give. `add` and `check` refuse this, but it can happen later.
+        let repair = files::make_executable(settings, &path);
+        return Err(format!(
+            "it is broken (exit code 126) [{name}]: not executable. Repair: {repair}"
+        ));
+    }
+    if let Some(needs) = lacks(settings, &path) {
+        return Err(needs);
+    }
+    let dir = dir(settings, goal);
     Ok(Work {
+        name,
+        home: settings.home.clone(),
         program: Program {
             path: path.into(),
-            env: environment(settings, goal, state, &dir),
+            env: environment(settings, goal, places.state, &dir),
         },
         dir,
-        out,
-        err,
+        out: places.out,
+        err: places.err,
         limit: settings.extension_limit,
         lock,
     })
 }
 
+/// What an extension says it needs and does not find here. It is not started then, because it could go on without the
+/// program and answer that all is fine. `doctor` reads the same line.
+pub fn lacks(settings: &Settings, extension: &Path) -> Option<String> {
+    let needs = files::needs(extension);
+    let missing = needs
+        .iter()
+        .filter_map(|need| settings.tool(need).missing());
+    let missing: Vec<String> = missing.collect();
+    (!missing.is_empty()).then(|| format!("it needs {}", missing.join("; ")))
+}
+
+/// Where the extensions of a goal run
+pub fn dir(settings: &Settings, goal: &Goal) -> PathBuf {
+    let here = Value::from(".");
+    let dir = alt(goal.get("worktree"), goal.get("workdir"));
+    settings
+        .cwd
+        .join(text(alt(alt(dir, goal.get("cwd")), &here)))
+}
+
+/// What has become of a run
+pub struct Outcome {
+    pub answer: Answer,
+    pub message: String,
+    pub end: End,
+    pub took: Duration,
+}
+
 impl Job {
     /// Run it and wait for its answer. If `stop` is set, it is cut off, and what this returns is no answer.
     pub fn run(&self, stop: &AtomicBool) -> (Answer, String) {
-        match &self.work {
-            Ok(work) => work.run(stop),
-            Err(why) => (Answer::Broken, why.clone()),
+        match self.outcome(stop) {
+            Ok(outcome) => (outcome.answer, outcome.message),
+            Err(why) => (Answer::Broken, why),
         }
+    }
+
+    /// The same, with how it ended. Fails if it could not be prepared.
+    pub fn outcome(&self, stop: &AtomicBool) -> Result<Outcome, String> {
+        self.work
+            .as_ref()
+            .map(|work| work.run(stop))
+            .map_err(String::clone)
     }
 }
 
 impl Work {
-    fn run(&self, stop: &AtomicBool) -> (Answer, String) {
+    fn run(&self, stop: &AtomicBool) -> Outcome {
         let started = |group| {
             if let Some(lock) = &self.lock {
                 lock.note_group(group);
             }
         };
+        let since = Instant::now();
         let end = Run {
             dir: Some(&self.dir),
             err: &self.err,
@@ -91,13 +187,26 @@ impl Work {
             ..Run::new(&self.program, &[], &self.out)
         }
         .run();
+        let took = since.elapsed();
+        let (answer, message) = self.answer(end);
+        Outcome {
+            answer,
+            message,
+            end,
+            took,
+        }
+    }
 
+    fn answer(&self, end: End) -> (Answer, String) {
         let broken = |why: String| (Answer::Broken, why);
         let message = message(&read(&self.out));
         match end {
             End::TimedOut => (
                 Answer::Later,
-                format!("it took longer than {}s", self.limit.as_secs()),
+                format!(
+                    "it took longer than {}s (PEFLEET_EXTENSION_TIMEOUT_SECS)",
+                    self.limit.as_secs()
+                ),
             ),
             End::Exited(0) => (Answer::Fine, message),
             End::Exited(10) if message.is_empty() => {
@@ -106,28 +215,47 @@ impl Work {
             End::Exited(10) => (Answer::Fix, message),
             End::Exited(20) => (Answer::Person, message),
             End::Exited(30) => (Answer::Later, message),
-            other => broken(format!(
-                "it is broken (exit code {}): {}",
-                other.code(),
-                last_words(&read(&self.err))
-            )),
+            other => broken(self.why_broken(other)),
         }
     }
-}
 
-/// The files for its two outputs, both empty
-fn logs(settings: &Settings, id: &str, name: &str) -> std::io::Result<(PathBuf, PathBuf)> {
-    let dir = settings.home.join("extension-logs");
-    fs::create_dir_all(&dir)?;
-    let file = |ending| dir.join(format!("{id}.{}.{ending}", name.replace('/', ".")));
-    let logs = (file("out"), file("err"));
-    File::create(&logs.0)?;
-    File::create(&logs.1)?;
-    Ok(logs)
+    /// For its author: the exit code, the file, and the end of what it wrote. The kernel cuts this, so the paths are
+    /// short and come first.
+    fn why_broken(&self, end: End) -> String {
+        let [errors, output] = [&self.err, &self.out].map(|path| last_words(&read(path)));
+        // A trial writes to files that do not last, and they are not below this directory.
+        let log = |path: &Path, more| match path.strip_prefix(&self.home) {
+            Ok(path) => format!(", output in {}{more}", path.display()),
+            Err(_) => String::new(),
+        };
+        let (log, why) = match (errors.is_empty(), output.is_empty()) {
+            _ if end == End::NoDirectory => {
+                let dir = self.dir.display();
+                let why = format!("there is no directory {dir} to run it in");
+                (String::new(), why)
+            }
+            (true, true) => (String::new(), "it has written nothing".into()),
+            (true, false) => (log(&self.out, ""), output),
+            (false, true) => (log(&self.err, ""), errors),
+            // The errors can be a mere warning, and the output what matters.
+            (false, false) => (log(&self.err, " and .out"), errors),
+        };
+        format!(
+            "it is broken (exit code {}) [{}{}]: {why}",
+            end.code(),
+            self.name,
+            log
+        )
+    }
 }
 
 fn read(path: &Path) -> String {
     String::from_utf8_lossy(&fs::read(path).unwrap_or_default()).into_owned()
+}
+
+/// What an extension has written to one of its outputs, for a person to read
+pub fn written(path: &Path) -> String {
+    plain(&read(path)).trim_end().into()
 }
 
 /// All settings, and what an extension may want to know about the goal
@@ -160,11 +288,18 @@ fn environment(
     ]
     .map(|(name, value)| (format!("PEFLEET_GOAL_{name}"), value));
     let started = alt(get(errand, "at"), goal.get("step_started_at"));
+    let approved_by = match goal.approved_by() {
+        Some(By::Person) => "person",
+        Some(By::Verdict(_)) => "verdict",
+        Some(By::Conditions) => "conditions",
+        None => "",
+    };
     let request = [
         ("PEFLEET_STEP", text(&duty.name).into()),
         ("PEFLEET_STEP_STARTED_AT", own(started)),
         ("PEFLEET_STEP_ATTEMPT", own(alt(attempts, &Value::from(1)))),
         ("PEFLEET_STEP_COMMIT", own(get(arrival, "commit"))),
+        ("PEFLEET_STEP_APPROVED_BY", approved_by.into()),
         ("PEFLEET_ERRAND_KEY", own(get(errand, "key"))),
         // A shell sets this with `cd`.
         ("PWD", dir.into()),
@@ -186,12 +321,12 @@ fn message(output: &str) -> String {
     message.trim_end().into()
 }
 
-/// The last lines of the errors on one line. The end of each, and of the whole, becomes a blank.
-fn last_words(errors: &str) -> String {
-    let lines: Vec<&str> = errors.split_inclusive('\n').collect();
-    let last = lines[lines.len().saturating_sub(3)..].concat();
-    let line = format!("{}\n", plain(&last)).replace('\n', " ");
-    line.chars().take(200).collect()
+/// The last lines of an output, on one line
+fn last_words(output: &str) -> String {
+    let output = plain(output);
+    let lines: Vec<&str> = output.trim().lines().collect();
+    let last = lines[lines.len().saturating_sub(3)..].join(" ");
+    last.chars().take(200).collect()
 }
 
 /// Drop terminal control sequences and other control characters. The text may go to the worker's terminal,

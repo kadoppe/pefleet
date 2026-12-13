@@ -1,22 +1,42 @@
 //! Workers in Herdr, which finds an agent by its name.
 
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::program::{End, Program};
+use super::terminals::{Kind, Needs};
 use super::{
-    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Look, Opening, Place, Presence, Probe,
+    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, Opening, Place, Presence, Probe,
     SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json, not_found,
-    with_version,
+    program::text, too_late, with_version,
 };
+
+pub const KIND: Kind = Kind {
+    name: "herdr",
+    settings: &[("PEFLEET_HERDR", "herdr")],
+    marks: &["HERDR_"],
+    build,
+};
+
+fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
+    let inside = needs.environment.get(OsStr::new("HERDR_ENV"));
+    Ok(Box::new(Herdr {
+        program: needs.program("PEFLEET_HERDR"),
+        read_lines: needs.values.count("PEFLEET_READ_LINES")?,
+        limits: needs.limits(),
+        handover_limit: Duration::from_secs(10),
+        stop: needs.stop,
+        inside: inside.is_some_and(|value| value == "1"),
+    }))
+}
 
 pub struct Herdr {
     pub program: Program,
     /// How many lines of output to read.
     pub read_lines: u32,
-    /// A directory for short-lived files.
-    pub scratch: PathBuf,
+    pub limits: Limits,
     /// The time limit for finding and renaming an agent. Those run while the queue is locked, so a
     /// Herdr that does not answer must not hold them for long.
     pub handover_limit: Duration,
@@ -28,9 +48,9 @@ pub struct Herdr {
 
 impl Herdr {
     /// Both outputs, and whether the call succeeded within the limit.
-    fn limited(&self, args: &[&str]) -> (bool, String) {
+    fn handover_call(&self, args: &[&str]) -> (bool, String) {
         let probe = Probe {
-            scratch: &self.scratch,
+            scratch: &self.limits.scratch,
             limit: self.handover_limit,
             stop: self.stop,
         };
@@ -41,6 +61,13 @@ impl Herdr {
 
 fn error_code(answer: &str) -> Option<String> {
     found(&json(answer, "/error/code"), "/error/code").filter(|code| !code.is_empty())
+}
+
+/// Herdr has no agent with this name. Any other error says nothing about the agent. There may be warnings before it.
+fn is_unknown(answer: &[u8]) -> bool {
+    let answer = text(answer);
+    let code = |text: &str| error_code(text).is_some_and(|code| code == "agent_not_found");
+    code(&answer) || answer.lines().any(code)
 }
 
 fn error_of(answer: &str) -> String {
@@ -75,18 +102,16 @@ impl Terminal for Herdr {
 
     fn open(&self, opening: &Opening) -> Result<Place, String> {
         let dir = opening.dir.to_string_lossy();
-        let (_, out) = self.program.merged(&[
-            "workspace",
-            "create",
-            "--cwd",
-            &dir,
-            "--label",
-            opening.label,
-            "--no-focus",
-        ]);
+        let args = ["workspace", "create", "--cwd", &dir, "--label"];
+        let args = [&args[..], &[opening.label, "--no-focus"]].concat();
+        let (end, out) = self.program.limited(&args, &self.limits.change());
         let answer = json(&out, "/result/root_pane/pane_id");
         let pane = found(&answer, "/result/root_pane/pane_id").filter(|pane| !pane.is_empty());
         if pane.is_none() {
+            if end == End::TimedOut {
+                let why = too_late("Herdr", self.limits.change);
+                return Err(format!("cannot create a workspace: {why}"));
+            }
             return Err(format!("cannot create a workspace: {}", beginning(&out)));
         }
         let workspace = found(&answer, "/result/workspace/workspace_id").unwrap_or_default();
@@ -101,18 +126,9 @@ impl Terminal for Herdr {
     /// top, even if the goal works in a subdirectory.
     fn file_under(&self, label: &str, repo: &Path, worktree: &Path) -> Result<(), String> {
         let (repo, worktree) = (repo.to_string_lossy(), worktree.to_string_lossy());
-        let listed = self.program.succeeds(&[
-            "worktree",
-            "open",
-            "--cwd",
-            &repo,
-            "--path",
-            &worktree,
-            "--label",
-            label,
-            "--no-focus",
-        ]);
-        if listed {
+        let args = ["worktree", "open", "--cwd", &repo, "--path", &worktree];
+        let args = [&args[..], &["--label", label, "--no-focus"]].concat();
+        if self.program.finish(&args, &self.limits.change()) == End::Exited(0) {
             return Ok(());
         }
         Err("Herdr could not list the workspace under its repository".into())
@@ -126,9 +142,14 @@ impl Terminal for Herdr {
             args.push("--");
             args.extend(launch.args.iter().map(String::as_str));
         }
-        let (started, out) = self.program.merged(&args);
-        if started {
+        let (end, out) = self.program.limited(&args, &self.limits.change());
+        if end == End::Exited(0) {
             return Ok(());
+        }
+        if end == End::TimedOut {
+            // The agent may be running, and another attempt would type into it.
+            let why = too_late("Herdr", self.limits.change);
+            return Err(StartError::Final(format!("cannot start the agent: {why}")));
         }
         Err(match error_code(&out) {
             // The agent is up but sits at a dialog. Another attempt would type into that.
@@ -141,12 +162,14 @@ impl Terminal for Herdr {
     }
 
     fn state(&self, worker: &Worker) -> Presence {
-        let answer = json(
-            &self.program.stdout(&["agent", "get", worker.name]),
-            "/result/agent",
-        );
+        let args = ["agent", "get", worker.name];
+        let said = self.program.outputs(&args, &self.limits.question());
+        let answer = json(&text(&said.out), "/result/agent");
         if found(&answer, "/result/agent").is_none() {
-            return Presence::Gone;
+            return match is_unknown(&said.err) || is_unknown(&said.out) {
+                true => Presence::Gone,
+                false => Presence::NoAnswer,
+            };
         }
         let status = found(&answer, "/result/agent/agent_status");
         Presence::Alive {
@@ -157,45 +180,39 @@ impl Terminal for Herdr {
 
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
         let args = ["agent", "prompt", worker.name, text];
-        SendAnswer::from_success(self.program.succeeds(&args))
+        SendAnswer::from_end(self.program.finish(&args, &self.limits.change()))
     }
 
-    fn read(&self, worker: &Worker) -> String {
+    fn read(&self, worker: &Worker) -> Option<String> {
         let lines = self.read_lines.to_string();
-        self.program.stdout(&[
-            "agent",
-            "read",
-            worker.name,
-            "--source",
-            "recent-unwrapped",
-            "--lines",
-            &lines,
-        ])
+        let args = ["agent", "read", worker.name, "--source"];
+        let args = [&args[..], &["recent-unwrapped", "--lines", &lines]].concat();
+        let said = self.program.outputs(&args, &self.limits.question());
+        if said.end == End::Exited(0) {
+            return Some(text(&said.out));
+        }
+        // Without the agent there is nothing to read.
+        let unknown = is_unknown(&said.err) || is_unknown(&said.out);
+        unknown.then(String::new)
     }
 
     fn process_group(&self, worker: &Worker) -> Option<u32> {
         let pane = worker.place.pane()?;
-        let answer = self
-            .program
-            .stdout(&["pane", "process-info", "--pane", pane]);
+        let args = ["pane", "process-info", "--pane", pane];
+        let said = self.program.outputs(&args, &self.limits.question());
         let group = "/result/process_info/foreground_process_group_id";
-        found(&json(&answer, group), group)?.parse().ok()
+        found(&json(&text(&said.out), group), group)?.parse().ok()
     }
 
     fn close(&self, workspace: &str) -> bool {
-        self.program.succeeds(&["workspace", "close", workspace])
+        let args = ["workspace", "close", workspace];
+        self.program.finish(&args, &self.limits.change()) == End::Exited(0)
     }
 
     fn notify(&self, title: &str, body: &str) {
-        self.program.succeeds(&[
-            "notification",
-            "show",
-            title,
-            "--body",
-            body,
-            "--sound",
-            "request",
-        ]);
+        let args = ["notification", "show", title, "--body", body];
+        let args = [&args[..], &["--sound", "request"]].concat();
+        self.program.finish(&args, &self.limits.question());
     }
 
     fn name_tab(
@@ -204,7 +221,7 @@ impl Terminal for Herdr {
         name: &str,
     ) -> Option<Result<(), String>> {
         let tab = variable("HERDR_TAB_ID").filter(|tab| !tab.is_empty())?;
-        Some(match self.limited(&["tab", "rename", &tab, name]) {
+        Some(match self.handover_call(&["tab", "rename", &tab, name]) {
             (true, _) => Ok(()),
             (false, out) => Err(error_of(&out)),
         })
@@ -215,9 +232,18 @@ impl Terminal for Herdr {
     }
 }
 
+/// Without a name, take the present one away.
+fn rename_words<'a>(target: &'a str, name: Option<&'a str>) -> [&'a str; 4] {
+    ["agent", "rename", target, name.unwrap_or("--clear")]
+}
+
 impl Handover for Herdr {
+    fn title(&self) -> &'static str {
+        "Herdr"
+    }
+
     fn find(&self, target: &str) -> Result<FoundAgent, String> {
-        let (answered, out) = self.limited(&["agent", "get", target]);
+        let (answered, out) = self.handover_call(&["agent", "get", target]);
         let answer = json(&out, "/result/agent");
         if !answered || found(&answer, "/result/agent").is_none() {
             return Err(error_of(&out));
@@ -234,9 +260,13 @@ impl Handover for Herdr {
     }
 
     fn rename(&self, target: &str, name: Option<&str>) -> Result<(), String> {
-        match self.limited(&["agent", "rename", target, name.unwrap_or("--clear")]) {
+        match self.handover_call(&rename_words(target, name)) {
             (true, _) => Ok(()),
             (false, out) => Err(error_of(&out)),
         }
+    }
+
+    fn undo(&self, target: &str, name: Option<&str>) -> String {
+        format!("herdr {}", rename_words(target, name).join(" "))
     }
 }

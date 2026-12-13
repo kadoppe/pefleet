@@ -3,13 +3,19 @@
 use super::round::Look;
 use super::{Done, Work};
 use crate::effect::{Kind, Need, Refusal, What};
-use crate::event::{Answer, CheckResult, Facts, Origin, Stop};
+use crate::event::{Answer, By, CheckResult, Facts, Origin, Stop};
 use crate::json::{self, get};
 use crate::queue::{Check, Goal, Stamp};
+use crate::rules::dependency;
 use crate::status::Status;
 use crate::text;
+use crate::waits::{Wait, in_words};
+use serde_json::Value;
 
 const ANYWAY: &str = "(use done to finish it anyway, or continue to resume the work)";
+
+/// Conditions have an event of their own, which says for which commit they agree.
+const NOT_SO: &str = "conditions cannot approve or reject like a person";
 
 impl Work<'_> {
     /// Is the goal stopped where a verdict from outside says? Checked so that a verdict does not count for a
@@ -46,8 +52,10 @@ impl Work<'_> {
     }
 
     pub fn approve(&mut self, id: &str, by: &Origin, stop: Option<&Stop>, commit: &str) -> Done {
-        if by.verdict().is_some() {
-            self.at_stop(id, stop)?;
+        match by.kind() {
+            By::Person => {}
+            By::Verdict(_) => self.at_stop(id, stop)?,
+            By::Conditions => return Err(Refusal::no(NOT_SO)),
         }
         let at_gate = |g: &&Goal| matches!(g.status(), Status::Gate { .. });
         let Some(goal) = self.queue.goal(id).filter(at_gate) else {
@@ -57,10 +65,9 @@ impl Work<'_> {
             let watcher = json::text(get(goal.get("errand"), "watcher"));
             return Err(Refusal {
                 // A verdict from outside is kept until the errand has ended.
-                kind: if by.verdict().is_some() {
-                    Kind::Wait
-                } else {
-                    Kind::No
+                kind: match by.kind() {
+                    By::Verdict(_) => Kind::Wait,
+                    By::Person | By::Conditions => Kind::No,
                 },
                 text: format!(
                     "the worker of {id} is on an errand from {watcher}, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
@@ -69,19 +76,24 @@ impl Work<'_> {
         }
         let (label, gate) = (goal.step_label(), goal.step_name());
         let now = self.now;
-        self.queue.approve(id, self.config.park_holds, now, by);
+        self.queue.approve(id, self.config, now, by, &Value::Null);
         self.update(id, |g| g.mark_reached(commit, now));
-        self.log(match by.verdict() {
-            None => format!("APPROVE {id}: approved {label}"),
-            Some(file) => {
+        self.log(match by.kind() {
+            By::Person | By::Conditions => format!("APPROVE {id}: approved {label}"),
+            By::Verdict(file) => {
                 let source = &by.source;
                 format!("VERDICT {id}: approved gate {gate} (by {source}, {file})")
             }
         });
         match self.goal(id).status() {
-            Status::Waiting { .. } if by.verdict().is_none() => self.reply_next_round(id),
+            Status::Waiting { .. } if by.kind() == By::Person => self.reply_next_round(id),
             Status::Waiting { .. } => {}
-            _ => self.after_advance(id),
+            _ => {
+                self.after_advance(id);
+                if by.kind() == By::Person {
+                    self.reply_if_due(id);
+                }
+            }
         }
         Ok(())
     }
@@ -94,8 +106,10 @@ impl Work<'_> {
         by: &Origin,
         stop: Option<&Stop>,
     ) -> Done {
-        if by.verdict().is_some() {
-            self.at_stop(id, stop)?;
+        match by.kind() {
+            By::Person => {}
+            By::Verdict(_) => self.at_stop(id, stop)?,
+            By::Conditions => return Err(Refusal::no(NOT_SO)),
         }
         let stopped = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
         let Some(goal) = self.queue.goal(id).filter(stopped) else {
@@ -112,28 +126,28 @@ impl Work<'_> {
             None => goal.agent_idxs_before(goal.step_idx()).pop(),
         };
         let Some(position) = position else {
-            return Err(Refusal::no(match (to, by.verdict()) {
-                (to, Some(_)) => {
+            return Err(Refusal::no(match (to, by.kind()) {
+                (to, By::Verdict(_)) => {
                     let to = to.unwrap_or("(not given)");
                     format!("not a work step at or before the current one: {to}")
                 }
-                (Some(to), None) => format!("{to} is not a work step at or before the current one"),
-                (None, None) => format!(
+                (Some(to), _) => format!("{to} is not a work step at or before the current one"),
+                (None, _) => format!(
                     "{id} has no work step before the current one (use continue to resume the same step)"
                 ),
             }));
         };
         self.queue
-            .reject(id, position, feedback, self.config.park_holds, self.now, by);
+            .reject(id, position, feedback, self.config, self.now, by);
         let step = self.goal(id).step_label();
-        match by.verdict() {
-            None => {
+        match by.kind() {
+            By::Person | By::Conditions => {
                 self.log(format!("REJECT {id}: sent back to step {step}"));
                 self.reply(format!(
                     "{id}: the next round resumes it with your feedback (use run or tick if no daemon is running)"
                 ));
             }
-            Some(file) => {
+            By::Verdict(file) => {
                 let source = &by.source;
                 self.log(format!(
                     "VERDICT {id}: rejected at gate {gate}, back to step {step} (by {source}, {file})"
@@ -151,11 +165,11 @@ impl Work<'_> {
 
     /// If parked goals do not hold their resources, another one may have taken them.
     pub(super) fn resources_free(&self, goal: &Goal) -> Done {
-        let (id, park_holds) = (goal.id(), self.config.park_holds);
-        if goal.can_have(&self.queue.held_except(id, park_holds)) {
+        if goal.can_have(&self.queue.held_from(goal, self.config)) {
             return Ok(());
         }
-        let taken = self.queue.waiting_on(goal, park_holds).join(",");
+        let id = goal.id();
+        let taken = in_words(&self.queue.waiting_on(goal, self.config));
         Err(Refusal::no(format!(
             "{id} needs resources that another goal holds ({taken}). Try again when they are free"
         )))
@@ -268,11 +282,10 @@ impl Work<'_> {
         let commit = look.commit()?;
 
         // If a work step follows, let the normal selection give it resources and a slot (as approve does).
-        let park_holds = self.config.park_holds;
-        let kept = goal.holds(park_holds);
+        let kept = goal.holds(self.config.park_holds);
         let next = goal.step_idx() + 1;
-        let taken = self.queue.taken_at(&goal, next, park_holds);
-        self.queue.advance(id, park_holds, now);
+        let taken = self.queue.taken_at(&goal, next, self.config);
+        self.queue.advance(id, self.config, now);
         self.update(id, |g| {
             g.mark_reached(commit, now);
             g.set("accepted_by_human_at", now);
@@ -286,9 +299,125 @@ impl Work<'_> {
         ));
         match self.goal(id).status() {
             Status::Waiting { .. } => self.reply_next_round(id),
-            _ => self.after_advance(id),
+            _ => {
+                self.after_advance(id);
+                self.reply_if_due(id);
+            }
         }
         Ok(())
+    }
+
+    /// Put a goal first in line, or take that back. Nothing is interrupted, and `after` stays in force.
+    pub fn urgent(&mut self, id: &str, on: bool) -> Done {
+        let Some(goal) = self.queue.goal(id) else {
+            return Err(Refusal::no(format!("no such goal: {id}")));
+        };
+        if matches!(goal.status(), Status::Done { .. }) {
+            return Err(Refusal::no(format!("{id} is done")));
+        }
+        let was = goal.is_urgent();
+        let now = self.now;
+        match on {
+            // Saying it again only asks what the goal waits for.
+            true if was => {}
+            true => {
+                self.update(id, |g| g.set("urgent_at", now));
+                self.log(format!("URGENT {id}: marked by a person"));
+            }
+            false if was => {
+                self.update(id, |g| g.del(&["urgent_at"]));
+                self.log(format!("URGENT {id}: no longer urgent"));
+            }
+            false => {}
+        }
+        self.reply(match on {
+            true => format!("{id} is urgent. {}", self.prospects(self.goal(id))),
+            false => format!("{id} is not urgent"),
+        });
+        Ok(())
+    }
+
+    /// When an urgent goal goes on, for the person who has put it first
+    fn prospects(&self, goal: &Goal) -> String {
+        match goal.status() {
+            Status::Pending | Status::Waiting { .. } => {}
+            Status::Launching | Status::Running { .. } => {
+                let last = goal.step_idx() + 1 >= goal.step_count();
+                return match last {
+                    true => "It is running, at its last step",
+                    false => "It is running, and its next steps come first",
+                }
+                .into();
+            }
+            _ if goal.asks_conditions() => {
+                return "Its gate has conditions that can open it, and it comes first when it goes on"
+                    .into();
+            }
+            _ => return "It waits for a person, and comes first when it goes on".into(),
+        }
+        let waits = self.urgent_waits(goal);
+        let only = |kind: &str| waits.iter().all(|on| on.starts_with(kind));
+        let how = match () {
+            _ if waits.is_empty() => {
+                return "The next round starts it (use run or tick if no daemon is running)".into();
+            }
+            _ if only("after:") && self.queue.has_room(goal, self.config) => {
+                "It starts as soon as these are done"
+            }
+            _ if only("res:") => "It is next for",
+            _ => "It waits for",
+        };
+        format!("{how}: {}", waits.join(", "))
+    }
+
+    /// What an urgent goal waits for, as `list` names it, with more about each
+    fn urgent_waits(&self, goal: &Goal) -> Vec<String> {
+        let (queue, park_holds) = (&self.queue, self.config.park_holds);
+        let next_round = queue.next_round(self.config);
+        let reasons = queue.waits_for(goal, &next_round, self.config);
+        if reasons.is_empty() {
+            return Vec::new();
+        }
+        let mut waits = Vec::new();
+        for on in reasons {
+            let more = match &on {
+                Wait::After(dep) => {
+                    let first = queue.goal(dependency(dep).0);
+                    let urgent = first.is_some_and(Goal::is_urgent);
+                    if urgent { "urgent" } else { "not urgent" }.to_string()
+                }
+                // With several places, more than one goal can hold it.
+                Wait::Resource { name, held_by } => {
+                    let for_a_person = |id: &String| {
+                        let holder = queue.goal(id);
+                        let names = holder.map(|g| g.holds_for_a_person(park_holds));
+                        names.is_some_and(|names| names.contains(name))
+                    };
+                    let holders = held_by.iter().map(|id| match for_a_person(id) {
+                        true => format!("{id}, which waits for a person"),
+                        false => id.clone(),
+                    });
+                    let holders: Vec<String> = holders.collect();
+                    match holders.is_empty() {
+                        true => "held by another goal".into(),
+                        false => format!("held by {}", holders.join(", and by ")),
+                    }
+                }
+                Wait::Check => "its own, which has not ended yet".into(),
+                Wait::Slot if self.config.max_parallel > 0 => {
+                    "only one urgent goal at a time goes beyond the limit".into()
+                }
+                Wait::Turn { .. } | Wait::Slot => continue, // These and a limit of 0 follow
+            };
+            waits.push(format!("{on} ({more})"));
+        }
+        for ahead in queue.urgent_before(goal, self.config) {
+            waits.push(format!("turn:{} (urgent too, and ahead of it)", ahead.id()));
+        }
+        if self.config.max_parallel == 0 {
+            waits.push("slot (no goal starts with a limit of 0)".into());
+        }
+        waits
     }
 
     /// A person sets the state directly. The last resort when the code has nothing to decide by.
@@ -302,7 +431,16 @@ impl Work<'_> {
             g.end_errand("cancelled", None, now);
             g.set("status", status);
             g.set("marked_by_human_at", now);
-            g.del(&["idle_since", "park_reason", "done_ready_at", "released"]);
+            g.del(&[
+                "idle_since",
+                "park_reason",
+                "done_ready_at",
+                "released",
+                "conditions",
+            ]);
+            if status == "done" {
+                g.del(&["urgent_at"]);
+            }
             if status == "pending" {
                 g.leave_stop();
                 g.del(&[

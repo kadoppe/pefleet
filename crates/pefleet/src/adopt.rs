@@ -11,17 +11,19 @@ use serde_json::{Value, json};
 
 use crate::commands::{
     CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
+    with_terminals,
 };
 use crate::drivers::git::Repo;
 use crate::drivers::program::Program;
 use crate::drivers::{FoundAgent, Handover, Status as AgentStatus};
 use crate::engine::{Engine, Failure, now, say};
 use crate::files;
+use crate::launch;
 use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex]";
+const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
 
 /// What the person has said
 #[derive(Default)]
@@ -44,12 +46,13 @@ struct Wish<'a> {
     copy: Vec<&'a str>,
     setup: Option<&'a str>,
     backend: &'a str,
+    ask_person: bool,
 }
 
-fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure> {
+fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure> {
     let (id, prompt, options) = match words {
         [id, prompt, options @ ..] if !id.is_empty() && !prompt.is_empty() => (id, prompt, options),
-        _ => return told(USAGE),
+        _ => return told(with_terminals(USAGE)),
     };
     let mut wish = Wish {
         id,
@@ -58,6 +61,10 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
     };
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
+        if option == "--ask-person" {
+            wish.ask_person = options.flag(option)?;
+            continue;
+        }
         let value = options.value_of(option)?;
         let given = || match value {
             "" => told(format!("{option} is empty")),
@@ -90,7 +97,7 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
         }
     }
     if wish.steps.is_null() || wish.branch.is_empty() || wish.at.is_empty() {
-        return told(USAGE);
+        return told(with_terminals(USAGE));
     }
     if !settings.kernel.worktree {
         return told("adopt needs worktrees, but PEFLEET_WORKTREE turns them off");
@@ -99,12 +106,19 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
         if wish.worktree.is_none() {
             return told("--agent needs --worktree, the worktree the agent works in");
         }
-        if backend(settings, &wish) != "herdr" {
-            return told(
-                "only Herdr can hand over an agent. Leave out --agent to start a new worker",
-            );
+        let backend = backend(settings, &wish);
+        let terminal = settings.terminal(backend);
+        if !terminal.is_some_and(|terminal| terminal.handover().is_some()) {
+            let all = settings.all_terminals();
+            let others = all.iter().filter_map(|terminal| terminal.handover());
+            let others: Vec<&str> = others.map(Handover::title).collect();
+            return told(format!(
+                "only {} can hand over an agent. Leave out --agent to start a new worker",
+                others.join(" and ")
+            ));
         }
-        wish.backend = "herdr";
+        // The agent stays where it is, whatever the setting says later.
+        wish.backend = backend;
     }
     Ok(wish)
 }
@@ -398,6 +412,9 @@ fn new_goal(wish: &Wish, found: &Found) -> Result<Map, Failure> {
     if let Some(setup) = wish.setup {
         set("setup", json!(setup));
     }
+    if wish.ask_person {
+        set("ask_person", json!(true));
+    }
     if let Some(worktree) = &found.worktree {
         let workdir = below(worktree, &found.prefix);
         set("worktree", json!(worktree.to_string_lossy()));
@@ -450,14 +467,14 @@ struct Taken {
 /// Find the agent, and make sure that it is free and works in the worktree.
 fn find_agent(
     settings: &Settings,
-    herdr: &dyn Handover,
+    handover: &dyn Handover,
     queue: &Queue,
     target: &str,
     name: &str,
     worktree: Option<&Path>,
 ) -> Result<Taken, Failure> {
-    let found = herdr.find(target).or_else(|mut why| {
-        if herdr.find(name).is_ok() {
+    let found = handover.find(target).or_else(|mut why| {
+        if handover.find(name).is_ok() {
             why += &format!(
                 ". There is one named {name}. If that is the one you mean, use --agent {name}"
             );
@@ -466,7 +483,8 @@ fn find_agent(
     })?;
     let Some(pane) = found.pane.clone() else {
         return told(format!(
-            "Herdr does not say in which pane the agent {target} is"
+            "{} does not say in which pane the agent {target} is",
+            handover.title()
         ));
     };
     let old = found.name.as_deref().unwrap_or_default();
@@ -505,16 +523,23 @@ fn find_agent(
 }
 
 /// Give the agent the name that pefleet looks for.
-fn rename(herdr: &dyn Handover, target: &str, pane: &str, name: &str, back: &str) -> Done {
-    let Err(why) = herdr.rename(pane, Some(name)) else {
+fn rename(
+    handover: &dyn Handover,
+    target: &str,
+    pane: &str,
+    name: &str,
+    old: Option<&str>,
+) -> Done {
+    let Err(why) = handover.rename(pane, Some(name)) else {
         return Ok(());
     };
     // A missing answer does not mean that nothing happened.
-    match herdr.find(pane) {
+    match handover.find(pane) {
         Ok(agent) if agent.name.as_deref() == Some(name) => Ok(()),
         Ok(_) => told(format!("cannot rename the agent {target}: {why}")),
         Err(_) => told(format!(
-            "cannot rename the agent {target}: {why}. It is unknown whether the agent in the pane {pane} is called {name} now. The goal is not in the queue. To give the agent its name back: herdr agent rename {pane} {back}"
+            "cannot rename the agent {target}: {why}. It is unknown whether the agent in the pane {pane} is called {name} now. The goal is not in the queue. To give the agent its name back: {}",
+            handover.undo(pane, old)
         )),
     }
 }
@@ -530,7 +555,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let name = agent_name(wish.id);
     let worktree = found.worktree.as_deref();
 
-    // From here on, nobody else can change the queue. Herdr is asked under the lock too, with a time limit.
+    // From here on, nobody else can change the queue. The terminal is asked under the lock too, with a time limit.
     let lock = engine.store.lock()?;
     let queue = lock.read()?;
     let mut event = Event::Adopt {
@@ -548,7 +573,14 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let is_sound = !matches!(&trial, Err(refusal) if refusal.kind == Kind::Problems);
     if is_sound && let Event::Adopt { goal, .. } = &event {
         let alone = Queue::from_json(json!({"goals": [goal]}))?;
-        let missing = files::missing(settings, alone.goals());
+        let missing = files::missing(settings, alone.goals()).into_iter();
+        let mut missing: Vec<String> = missing.map(|flaw| flaw.to_string()).collect();
+        missing.extend(
+            alone
+                .goals()
+                .first()
+                .and_then(|goal| launch::refusal(settings, goal)),
+        );
         if !missing.is_empty() {
             return told(missing.join("\n"));
         }
@@ -558,14 +590,14 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     }
 
     let terminal = settings.terminal(backend(settings, &wish));
-    let herdr = terminal.as_ref().and_then(|terminal| terminal.handover());
+    let handover = terminal.as_ref().and_then(|terminal| terminal.handover());
     let mut taken = None;
-    if let (Some(target), Some(herdr)) = (wish.agent, herdr) {
-        let agent = find_agent(settings, herdr, &queue, target, &name, worktree)?;
+    if let (Some(target), Some(handover)) = (wish.agent, handover) {
+        let agent = find_agent(settings, handover, &queue, target, &name, worktree)?;
         taken = Some((target, agent));
     }
     // A worker that is there already would get the next step, whoever started it.
-    if let Some(Ok(other)) = herdr.map(|herdr| herdr.find(&name)) {
+    if let Some(Ok(other)) = handover.map(|handover| handover.find(&name)) {
         let pane = taken.as_ref().map(|(_, taken)| taken.agent.pane.as_str());
         if pane.is_none() || other.pane.as_deref() != pane {
             let hint = format!(" (take it over with --agent {name}, or rename it)");
@@ -577,17 +609,17 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     // From here on, a signal must not leave the agent renamed without a goal.
     let deaf = Deaf::new();
     let mut renamed = None;
-    if let (Some((target, taken)), Some(herdr)) = (&taken, herdr) {
+    if let (Some((target, taken)), Some(handover)) = (&taken, handover) {
         let (pane, old) = (&taken.agent.pane, taken.agent.old_name.as_deref());
         if taken.found.name.as_deref() != Some(&name) {
-            rename(herdr, target, pane, &name, old.unwrap_or("--clear"))?;
-            renamed = Some((herdr, pane.as_str(), old));
+            rename(handover, target, pane, &name, old)?;
+            renamed = Some((handover, pane.as_str(), old));
         }
         if let Event::Adopt { agent, .. } = &mut event {
             *agent = Some(taken.agent.clone());
         }
     }
-    // Decide again, on the queue as it is now: asking Herdr took a while, and not everybody who writes to the
+    // Decide again, on the queue as it is now: asking the terminal took a while, and not everybody who writes to the
     // queue knows the lock.
     let settled = match engine.settle_in(&lock, &event, &mut |_| Ok(())) {
         Ok(settled) => settled,
@@ -595,13 +627,13 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
             let (Failure::Told(why) | Failure::Lines(why)) = failure(refused) else {
                 return told("cannot write the queue, so nothing was changed");
             };
-            if let Some((herdr, pane, old)) = renamed
-                && let Err(not_back) = herdr.rename(pane, old)
+            if let Some((handover, pane, old)) = renamed
+                && let Err(not_back) = handover.rename(pane, old)
             {
                 let was = old.map_or(String::new(), |old| format!("Its name was {old}. "));
-                let back = old.unwrap_or("--clear");
+                let undo = handover.undo(pane, old);
                 return told(format!(
-                    "cannot write the queue, and cannot give the agent its name back ({not_back}). The goal is not in the queue, but the agent in the pane {pane} is still called {name}. {was}Run: herdr agent rename {pane} {back}"
+                    "cannot write the queue, and cannot give the agent its name back ({not_back}). The goal is not in the queue, but the agent in the pane {pane} is still called {name}. {was}Run: {undo}"
                 ));
             }
             return told(format!(
@@ -614,6 +646,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 
     let queue = engine.follow(settled).map_err(failure)?;
     let agent = taken.as_ref().map(|(_, taken)| &taken.agent);
+    let agent = agent.zip(handover);
     tell(settings, &wish, &found, agent, &queue);
     Ok(())
 }
@@ -623,7 +656,7 @@ fn tell(
     settings: &Settings,
     wish: &Wish,
     found: &Found,
-    agent: Option<&AdoptedAgent>,
+    agent: Option<(&AdoptedAgent, &dyn Handover)>,
     queue: &Queue,
 ) {
     let (id, branch) = (wish.id, wish.branch);
@@ -646,17 +679,14 @@ fn tell(
         say(&format!("  worktree  {}{changes}", worktree.display()));
     }
     let mut back = format!("To go back: {}", settings.command(&format!("rm {id}")));
-    if let Some(agent) = agent {
+    if let Some((agent, handover)) = agent {
         let name = agent_name(id);
         let old = agent.old_name.as_deref();
         say(&format!(
             "  agent     {} is now {name}",
             old.unwrap_or(&agent.pane)
         ));
-        back += &format!(
-            ", then: herdr agent rename {name} {}",
-            old.unwrap_or("--clear")
-        );
+        back += &format!(", then: {}", handover.undo(&name, old));
     }
     say(&back);
 }

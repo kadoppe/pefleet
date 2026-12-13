@@ -5,43 +5,19 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
+use common::{Session, outcome, worker, write};
 use common::{
-    Stage, executable, git, now, plain, put, read, repository, root, run, run_git, script,
+    Stage, executable, expect, git, now, plain, put, read, repository, root, run, run_git, script,
 };
-use common::{outcome, worker, write};
 use pefleet::request::Requests;
 use pefleet::settings::Settings;
 use pefleet::{commands, extension};
 use pefleet_kernel::{Answer, Goal, Queue, What};
 use serde_json::{Value, json};
-
-/// Compare a text with a file in `texts/`.
-fn expect(name: &str, actual: &str) {
-    let file = root().join("crates/pefleet/tests/texts").join(name);
-    let expected = read(&file);
-    if actual == expected {
-        return;
-    }
-    let new = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    write(&new, actual);
-    let differs = |(a, b): &(&str, &str)| a != b;
-    let (old, now) = (expected.lines(), actual.lines());
-    let same = old.zip(now).take_while(|pair| !differs(pair)).count();
-    let line = |text: &str| text.lines().nth(same).unwrap_or("(the end)").to_string();
-    panic!(
-        "texts/{name} differs at line {}. See: diff {} {}\nexpected: {}\nactual:   {}",
-        same + 1,
-        file.display(),
-        new.display(),
-        line(&expected),
-        line(actual)
-    );
-}
 
 /// Run commands one after the other, and write down what each of them prints. Lines of the standard error
 /// begin with "! ".
@@ -79,14 +55,14 @@ fn waiting() -> Value {
     json!([
         {"id": "a", "prompt": "x", "status": "done"},
         {"id": "b", "prompt": "x", "status": "launching", "resources": ["\u{ff24}\u{ff22}"]},
-        {"id": "c", "prompt": "x", "status": "pending", "after": ["a", "b"], "resources": ["\u{ff24}\u{ff22}", "x"]},
+        {"id": "c", "prompt": "x", "status": "pending", "after": ["a", "b"], "resources": ["\u{ff24}\u{ff22}", "x"], "urgent_at": 5},
         {"id": "d", "prompt": "x", "status": "pending", "after": ["a"]},
         {"id": "e", "status": "waiting", "prompt": "x", "step": 1, "reserved": true, "steps": [
             {"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x", "resources": ["y"]}]},
         {"id": "f", "prompt": "x", "status": "pending", "after": ["e@two"], "resources": ["y"]},
         {"id": "g", "prompt": "x", "status": "waiting", "feedback": [
             {"step": "main", "from": "gate", "text": "no"}]},
-        {"id": "h", "prompt": "x", "status": "park", "park_reason": "why\nnot", "resources": ["r"]},
+        {"id": "h", "prompt": "x", "status": "park", "park_reason": "why\nnot", "resources": ["r"], "urgent_at": 5},
         {"id": "i", "prompt": "x", "status": "park", "park_reason": "why", "done_ready_at": 5},
         {"id": "j", "prompt": "x", "status": "park"},
         {"id": "k", "prompt": "x", "status": "pending", "resources": ["r"]},
@@ -144,7 +120,7 @@ fn gates() -> Value {
     ])
 }
 
-/// Workers that are silent, with and without a command to wait for
+/// Workers that are silent, with and without something to wait for
 fn running() -> Value {
     let goal = |id: &str, more: Value| {
         let mut goal = json!({"id": id, "prompt": "x", "status": "running", "token": format!("{id}0a"),
@@ -162,6 +138,7 @@ fn running() -> Value {
             "d",
             json!({"command_wait": "in the background", "nudged_at": nudged})
         ),
+        goal("e", json!({"command_wait": "the model"})),
         goal("none", json!({"cwd": "/elsewhere"}))
     ])
 }
@@ -181,7 +158,7 @@ fn what_people_see_of_a_queue() {
         worker(&stage, "pf-queued", "block:queued");
         let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
         write(&stage.home().join("pefleet.conf"), limits);
-        for id in ["a", "b", "c", "d"] {
+        for id in ["a", "b", "c", "d", "e"] {
             let record =
                 json!({"timestamp": "2020-01-01T00:00:00.000Z", "text": format!("`{id}0a`")});
             let file = stage.dir.join(format!("projects/-somewhere/{id}.jsonl"));
@@ -196,6 +173,61 @@ fn what_people_see_of_a_queue() {
         text += &format!("=== {title}\n{seen}\n");
     }
     expect("looking.txt", &text);
+}
+
+/// The times are local ones, so this is the same everywhere.
+#[test]
+fn what_has_opened_without_a_person() {
+    let stage = Stage::new();
+    let at = |time: &str| pefleet::engine::seconds(&format!("{time}:00")).unwrap();
+    let opening = |gate: &str, time: &str, more: Value| {
+        let mut opening =
+            json!({"gate": gate, "at": at(time), "source": "gate/small", "via": "conditions"});
+        let keys = opening.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        opening
+    };
+    let (base, commit) = ("1a2b3c4d5e6f7a8b9c0d", "3f2a9c1d7e6f5a4b3c2d");
+    let small = json!({"base": base, "commit": commit, "said": "gate/small: 12 lines in 2 files"});
+    let odd = json!({"base": null, "commit": commit, "said": format!("gate/small: \u{1b}[2J{}", "x".repeat(130))});
+    put(
+        &stage,
+        &json!([
+            {"id": "typo-in-help", "prompt": "x", "status": "done", "repo": "/r", "approvals": [
+                opening("design-review", "2026-12-13 22:05", odd),
+                {"gate": "other", "at": at("2026-12-14 06:00"), "source": "human", "via": "cli"},
+                opening("await-review", "2026-12-14 03:12", small.clone())]},
+            {"id": "waits", "prompt": "x", "status": "gate"}
+        ]),
+    );
+    let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let mut gone = opening("await-review", "2026-12-14 04:40", small);
+    gone["goal"] = json!("slow-list");
+    let mut bare = opening("await-review", "2026-12-12 23:59", json!({}));
+    bare["goal"] = json!("slow-list");
+    queue["opened"] = json!([bare, gone]);
+    write(&stage.queue(), &queue.to_string());
+    let before = read(&stage.queue());
+
+    let commands: &[&[&str]] = &[
+        &["opened"],
+        &["opened", "--since", "2026-12-14 03:12"],
+        &["opened", "--since", "2026-12-14 04:41"],
+        &["opened", "--since", "2026-12-14 04:41", "--json"],
+        &["opened", "--json"],
+        &["opened", "a"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    for (time, name) in [
+        ("2026-12-14 04:40", "AT-4"),
+        ("2026-12-14 03:12", "AT-3"),
+        ("2026-12-13 22:05", "AT-2"),
+        ("2026-12-12 23:59", "AT-1"),
+    ] {
+        text = text.replace(&at(time).to_string(), name);
+    }
+    expect("opened.txt", &text);
+    assert_eq!(read(&stage.queue()), before);
 }
 
 /// What `times` prints about goals in all kinds of situations. Times that go on have room for some seconds.
@@ -294,6 +326,88 @@ fn what_times_says() {
     assert_eq!(read(&stage.queue()), before, "looking changes nothing");
 }
 
+/// The same with tokens: stored, read from a session, and unknown
+#[test]
+fn what_times_says_about_tokens() {
+    let stage = Stage::new();
+    let hour = now() - 3605;
+    let steps = json!([{"name": "design", "prompt": "x"}, {"name": "review", "type": "gate"}, {"name": "impl", "prompt": "x"}]);
+    let times = |state: &str, step: &str, worked: i64| json!({"since": hour, "at": hour, "step": step, "state": state, "steps": {step: {"visits": 1, "working": worked}}});
+    let request = |token: &str, step: &str| json!({"token": token, "step": step, "dir": "/somewhere", "arrived": true});
+    let counted = |token: &str, step: &str, used: Value| {
+        let mut request = request(token, step);
+        request["used"] = used;
+        request
+    };
+    let tokens = |[input, write, read, output]: [u64; 4]| json!({"input": input, "cache_write": write, "cache_read": read, "output": output});
+    let two = json!({"model-a": tokens([40, 150_000, 2_000_000, 31_500]), "model-b": tokens([310_000, 0, 0, 30_000])});
+    let gate = json!({"model-a": tokens([12, 18_000, 310_000, 4100])});
+    let under_way = json!({"requests": [counted("0a", "design", two.clone()), counted("0b", "review", gate), request("0c", "impl")]});
+    let worked =
+        json!({"since": 100, "at": 2000, "steps": {"main": {"visits": 1, "working": 1900}}});
+    let goal = |id: &str, status: &str, more: Value| {
+        let mut goal = json!({"id": id, "prompt": "x", "status": status});
+        let keys = goal.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        goal
+    };
+    let search = json!({"step": 2, "steps": steps, "token": "0c", "times": times("parked", "impl", 600), "usage": under_way});
+    let unknown = json!({"requests": [counted("0d", "main", Value::Null)]});
+    let partial = json!({"partial": true, "requests": [counted("0e", "main", two)]});
+    put(
+        &stage,
+        &json!([
+            goal("search", "park", search),
+            goal(
+                "gone",
+                "done",
+                json!({"token": "0d", "times": worked, "usage": unknown})
+            ),
+            goal(
+                "partial",
+                "done",
+                json!({"token": "0e", "times": worked, "usage": partial})
+            ),
+            goal("old", "done", json!({"token": "0f", "claimed_at": 5})),
+            goal("new", "pending", json!({})),
+        ]),
+    );
+    let answers = Session::new(10, "0c").uses(20, "m1", "model-a", [7, 999, 1000, 1]);
+    let file = stage.dir.join("projects/-somewhere/s.jsonl");
+    write(&file, &answers.text());
+    let before = read(&stage.queue());
+    let commands: &[&[&str]] = &[
+        &["times", "--tokens"],
+        &["times", "search", "--tokens"],
+        &["times", "--tokens", "gone"],
+        &["times", "new", "--tokens"],
+        &["times", "--tokens", "nobody"],
+    ];
+    expect("tokens.txt", &session(&stage, "herdr", commands));
+
+    let mut command = stage.command(executable(), "herdr");
+    let found = command.args(["times", "--json", "--tokens"]);
+    let found = String::from_utf8(found.output().unwrap().stdout).unwrap();
+    let found: Vec<Value> = found
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let of = |goal: usize, step: usize| &found[goal]["steps"][step];
+    let used = json!({"model-a": tokens([7, 999, 1000, 1])});
+    assert_eq!(
+        of(0, 0)["tokens"]["model-b"],
+        tokens([310_000, 0, 0, 30_000])
+    );
+    assert_eq!(
+        (&of(0, 2)["step"], &of(0, 2)["tokens"]),
+        (&json!("impl"), &used)
+    );
+    assert_eq!(of(1, 0)["tokens"], Value::Null);
+    let complete: Vec<&Value> = found.iter().map(|goal| &goal["tokens_complete"]).collect();
+    assert_eq!(complete, [true, true, false, false, true]);
+    assert_eq!(read(&stage.queue()), before, "looking changes nothing");
+}
+
 #[test]
 fn what_check_says_about_the_files_that_a_goal_names() {
     let stage = Stage::new();
@@ -302,9 +416,11 @@ fn what_check_says_about_the_files_that_a_goal_names() {
     second["steps"] = json!([
         {"name": "one", "prompt_file": "none.md", "checks": ["no/check", {"run": "github/pr"}]},
         {"name": "two", "type": "gate", "watch": ["mine"], "watch_checks": [{"run": "no/such"}]},
-        {"name": "three", "prompt_file": "own.md"}
+        {"name": "three", "prompt_file": "own.md", "checks": ["plain"]},
+        {"name": "four", "prompt_file": "/no/such.md"}
     ]);
     put(&stage, &json!([goal("a"), second]));
+    write(&stage.home().join("extensions/plain"), "exit 0");
     write(&stage.home().join("prompts/own.md"), "x");
     let mut text = session(&stage, "herdr", &[&["check"]]);
     // `list` leaves the cell out if a goal has no status.
@@ -392,7 +508,7 @@ fn what_add_says_and_writes() {
             "",
         ],
         &["add", "a", "x"],
-        &["add", "e", "x", "--after", "nobody", "--backend", "tmux"],
+        &["add", "e", "x", "--after", "nobody", "--backend", "zellij"],
         &["add", "f", "x", "--branch", "topic/b", "--cwd", "sub"],
         &["add", "g", "x", "--pipeline", "lost"],
         &["add", "g", "x", "--pipeline", "nothing"],
@@ -500,9 +616,48 @@ fn what_decisions_say_and_write() {
         goal.shift_remove("steps");
         // Its sums depend on the second.
         goal.shift_remove("times");
+        goal.shift_remove("usage");
         text += &plain(&stage, &format!("{}\n", Value::from(goal)));
     }
     expect("deciding.txt", &text);
+}
+
+#[test]
+fn what_urgent_says_and_writes() {
+    let stage = Stage::new();
+    let goal = |id: &str, status: &str| json!({"id": id, "prompt": "x", "status": status});
+    let (mut search, mut export) = (goal("search", "pending"), goal("export", "pending"));
+    search["after"] = json!(["tags-api"]);
+    export["resources"] = json!(["suite"]);
+    let mut tags = goal("tags-api", "running");
+    tags["resources"] = json!(["suite"]);
+    let goals = [
+        tags,
+        search,
+        export,
+        goal("next", "pending"),
+        goal("old", "done"),
+    ];
+    put(&stage, &json!(goals));
+    let commands: &[&[&str]] = &[
+        &["urgent", "search"],
+        &["urgent", "export"],
+        &["urgent", "next"],
+        &["urgent", "tags-api"],
+        &["urgent", "search"],
+        &["urgent", "next"],
+        &["urgent", "tags-api", "--off"],
+        &["urgent", "tags-api", "--off"],
+        &["urgent", "old"],
+        &["urgent", "nobody"],
+        &["urgent"],
+        &["urgent", "search", "export"],
+        &["urgent", "--off"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    text += &left(&stage, "pefleet.log");
+    text += &left(&stage, "queue.json");
+    expect("urgent.txt", &text);
 }
 
 #[test]
@@ -589,18 +744,22 @@ fn the_help_goes_to_whoever_asks_for_it() {
     let stage = Stage::new();
     for words in [&[][..], &["help"], &[""], &["-h"]] {
         let found = run(&stage, "herdr", words, "");
-        let expected = (Some(0), commands::USAGE, "");
+        let expected = (Some(0), &*commands::usage(), "");
         assert_eq!(
             (found.code, &*found.out, &*found.err),
             expected,
             "{words:?}"
         );
     }
-    for line in ["Usage: pefleet <command>", "  --version  "] {
-        assert!(commands::USAGE.contains(line), "{line}");
+    for line in [
+        "Usage: pefleet <command>",
+        "  --version  ",
+        " --backend herdr|rex|tmux\n",
+    ] {
+        assert!(commands::usage().contains(line), "{line}");
     }
     let found = run(&stage, "herdr", &["nonsense"], "");
-    let expected = (Some(2), "", commands::USAGE);
+    let expected = (Some(2), "", &*commands::usage());
     assert_eq!((found.code, &*found.out, &*found.err), expected);
 }
 
@@ -619,7 +778,7 @@ fn every_command_goes_by_the_file_with_settings() {
     let mut text = session(&stage, "rex", commands);
     text += &left(&stage, "mine.json");
     text += &left(&stage, "a/b.log");
-    conf("PEFLEET_BACKEND=tmux\n");
+    conf("PEFLEET_BACKEND=zellij\n");
     text += &format!(
         "\n=== another backend\n{}",
         session(&stage, "herdr", &[&["next"]])
@@ -926,13 +1085,27 @@ fn what_an_extension_says_is_read_like_this() {
         (
             "echo 'rm -rf x'; seq 5 >&2; exit 1",
             Answer::Broken,
-            "it is broken (exit code 1): 3 4 5  ",
+            "it is broken (exit code 1) [extensions/team/mine, output in extension-logs/a.team.mine.err and .out]: 3 4 5",
         ),
-        ("exit 124", Answer::Broken, "it is broken (exit code 1):  "),
+        (
+            "echo 'one test fails'; echo ' ' >&2; exit 1",
+            Answer::Broken,
+            "it is broken (exit code 1) [extensions/team/mine, output in extension-logs/a.team.mine.out]: one test fails",
+        ),
+        (
+            "exit 124",
+            Answer::Broken,
+            "it is broken (exit code 1) [extensions/team/mine]: it has written nothing",
+        ),
+        (
+            "# pefleet-needs: no-such-tool bash pefleet>=999.1 pefleet>=0.1\ntouch ran",
+            Answer::Broken,
+            "it needs no-such-tool, which is not in the PATH of pefleet; pefleet 999.1 or later, and this is VERSION (a daemon keeps its version until it is restarted)",
+        ),
         (
             "sleep 30 & echo begun; wait",
             Answer::Later,
-            "it took longer than 1s",
+            "it took longer than 1s (PEFLEET_EXTENSION_TIMEOUT_SECS)",
         ),
     ] {
         let limit = if text.starts_with("sleep") { "1" } else { "60" };
@@ -942,17 +1115,99 @@ fn what_an_extension_says_is_read_like_this() {
             text,
             &[("PEFLEET_EXTENSION_TIMEOUT_SECS", limit)],
         );
-        assert_eq!(found, (answer, message.into()), "{text}");
+        let message = message.replace("VERSION", env!("CARGO_PKG_VERSION"));
+        assert_eq!(found, (answer, message), "{text}");
     }
+    assert!(!stage.dir.join("ran").exists(), "it lacks what it needs");
+    let (_, missing) = extend(&stage, &goal, "no-such-tool", &[]);
+    let start = "it is broken (exit code 127) [extensions/team/mine, output in extension-logs/a.team.mine.err]: ";
+    assert!(missing.starts_with(start), "{missing}");
+    assert!(missing.contains("no-such-tool: command not found"));
     // 0 means no limit.
     let no_limit = [("PEFLEET_EXTENSION_TIMEOUT_SECS", "0")];
     let long = extend(&stage, &goal, "printf '%05000d' 5", &no_limit);
     assert_eq!((long.0, long.1.len()), (Answer::Fine, 4000));
     let nowhere = json!({"id": "a", "prompt": "x", "workdir": "/no/such/directory"});
-    assert_eq!(extend(&stage, &nowhere, "exit 0", &[]).0, Answer::Broken);
+    let gone = "it is broken (exit code 1) [extensions/team/mine]: there is no directory /no/such/directory to run it in";
+    assert_eq!(
+        extend(&stage, &nowhere, "exit 0", &[]),
+        (Answer::Broken, gone.into())
+    );
     let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
     let found = answer(&stage.settings(&[]), &queue.goals()[0], "none");
     assert_eq!(found, (Answer::Broken, "there is no such extension".into()));
+}
+
+/// The copies of pefleet are in directories whose names say nothing, and the copy of a project has to stay as it is.
+#[test]
+fn whose_extension_is_broken() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
+    let mut settings = stage.settings(&[]);
+    settings.dir = stage.home().join("shipped/1");
+    let project = stage.home().join("project/1a2b");
+    fs::create_dir_all(&project).unwrap();
+    settings.project.dir = Some(project.clone());
+    for (place, whose) in [
+        (settings.dir.clone(), " of pefleet"),
+        (project.clone(), " of the project"),
+        (stage.home(), ""),
+    ] {
+        let path = place.join("extensions/mine");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        script(&path, "#!/bin/bash\necho oh; exit 3");
+        let (_, message) = answer(&settings, &queue.goals()[0], "mine");
+        let expected = format!(
+            "it is broken (exit code 3) [extensions/mine{whose}, output in extension-logs/a.mine.out]: oh"
+        );
+        assert_eq!(message, expected);
+    }
+
+    fs::remove_file(stage.home().join("extensions/mine")).unwrap();
+    let path = project.join("extensions/mine");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    let (_, message) = answer(&settings, &queue.goals()[0], "mine");
+    let repair = "git update-index --chmod=+x .pefleet-project/extensions/mine, commit that to the base branch, and use allow";
+    let start = format!(
+        "it is broken (exit code 126) [extensions/mine of the project]: not executable. Repair: {repair}"
+    );
+    assert_eq!(message, start);
+}
+
+#[test]
+fn a_line_about_needs_that_cannot_be_read() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    for word in ["bash,", "pefleet>=soon", "pefleet=0.6", "bin/tool"] {
+        let text = format!("# pefleet-needs: {word}");
+        let why = format!(
+            "it needs \"{word}\", which is no name of a program and no version. Write it like this: # pefleet-needs: jq gh pefleet>=0.6"
+        );
+        assert_eq!(extend(&stage, &goal, &text, &[]), (Answer::Broken, why));
+    }
+    assert_eq!(
+        extend(&stage, &goal, "# pefleet-needs: /bin/sh", &[]).0,
+        Answer::Fine
+    );
+}
+
+/// The extensions take the GitHub CLI from this setting, so what is in the PATH does not matter.
+#[test]
+fn the_github_cli_of_the_setting_is_enough() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    let gh = |path: &str| {
+        let text = "# pefleet-needs: gh\necho ran";
+        extend(&stage, &goal, text, &[("PEFLEET_GH", path)])
+    };
+    let asked = stage.dir.join("asked");
+    let own = stage.dir.join("my-gh");
+    script(&own, &format!("#!/bin/bash\ntouch '{}'", asked.display()));
+    assert_eq!(gh(&own.display().to_string()), (Answer::Fine, "ran".into()));
+    assert!(!asked.exists(), "nobody asks GitHub before a run");
+    let why = "it needs /no/such/gh, but there is no such program";
+    assert_eq!(gh("/no/such/gh"), (Answer::Broken, why.into()));
 }
 
 #[test]

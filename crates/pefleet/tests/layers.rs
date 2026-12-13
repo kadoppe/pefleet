@@ -26,7 +26,9 @@ use std::path::Path;
 /// A row may have a module that does not exist yet.
 const LAYERS: &[&[&str]] = &[
     // Base: needs nothing else of pefleet
-    &["flock", "screen", "stop", "store", "values"],
+    &[
+        "flock", "history", "scratch", "screen", "shown", "stop", "store", "values",
+    ],
     // Drivers: carry out what they are told. What they need to know comes from the caller
     &["drivers"],
     // Setting: where the state is and what the person has set. Picks the drivers
@@ -36,17 +38,21 @@ const LAYERS: &[&[&str]] = &[
     // Orchestrator: carries out the decisions of the kernel
     &[
         "chain",
+        "conditions",
+        "daemon",
         "engine",
         "launch",
         "own",
+        "preview",
         "queue_check",
         "rounds",
         "setup",
+        "tokens",
         "verdicts",
     ],
     // Commands: what a person types and reads. First what other commands may use
-    &["list", "options", "times", "wait"],
-    &["adopt", "allow", "doctor", "orchestrate", "top"],
+    &["list", "opened", "options", "state", "times", "wait"],
+    &["adopt", "allow", "author", "doctor", "orchestrate", "top"],
     &["commands"],
 ];
 
@@ -61,8 +67,17 @@ const DRIVERS: &[&str] = &[
     "claude", "desktop", "github", "herdr", "reports", "rex", "tmux", "worktree",
 ];
 
-/// The other files in `drivers/`. Everybody may use these.
-const HELPERS: &[&str] = &["delivery", "git", "mod", "processes", "program"];
+/// The other files in `drivers/`. Everybody may use these. But only `settings.rs` builds a terminal from what
+/// `terminals` has, so that tests can put another one in its place.
+const HELPERS: &[&str] = &[
+    "delivery",
+    "git",
+    "include",
+    "mod",
+    "processes",
+    "program",
+    "terminals",
+];
 
 /// The names that only a driver may contain, in any case. `rex` counts only as a word
 /// of its own, also in `RexWindow`, because others contain these letters: `OsStrExt`.
@@ -77,11 +92,9 @@ const PRINTING: &[&str] = &["dbg!", "eprint!", "eprintln!", "print!", "println!"
 
 /// How many lines outside of the drivers have one of the [`NAMES`]. All other files have none.
 const NAMED: &[(&str, usize)] = &[
-    ("crates/pefleet-kernel/src/problems.rs", 1), // refuses a terminal that it has not heard of
-    ("crates/pefleet/src/adopt.rs", 23),
-    ("crates/pefleet/src/commands.rs", 3),
-    ("crates/pefleet/src/drivers/mod.rs", 3), // one `pub mod` for each driver
-    ("crates/pefleet/src/settings.rs", 33),
+    ("crates/pefleet/src/drivers/mod.rs", 4), // one `pub mod` for each driver
+    ("crates/pefleet/src/drivers/terminals.rs", 3), // one line for each terminal
+    ("crates/pefleet/src/settings.rs", 11),
 ];
 
 /// Who uses something against the rules: the module, what it uses, and why that is so
@@ -90,6 +103,11 @@ const EXCEPTIONS: &[(&str, &str, &str)] = &[
         "adopt",
         "commands",
         "both read the same options, which have no module of their own yet",
+    ),
+    (
+        "author",
+        "commands",
+        "it shares the options, the type of the answer and two helpers, which have no module of their own yet",
     ),
     (
         "doctor",
@@ -347,9 +365,11 @@ fn check_names(file: &str, found: &[(usize, &str)], known: usize) -> Option<Stri
     let repair = if file.starts_with(KERNEL) {
         "The rules of the kernel are the same for all tools. Let the caller in crates/pefleet find out what depends on the tool, and pass in the answer."
     } else if file.strip_prefix(PROGRAM) == Some("settings.rs") {
-        "This file picks the drivers and reads their settings, so a new driver or a new setting of one is named here. Anything else about a tool belongs in its driver."
+        "This file picks the drivers, and reads the settings of those that are no terminals. Anything else about a tool belongs in its driver. For a terminal, that is its `KIND`."
     } else if file.strip_prefix(PROGRAM) == Some("drivers/mod.rs") {
         "This file has the traits, which are the same for all tools, and one `pub mod` for each driver. Anything else about a tool belongs in its driver."
+    } else if file.strip_prefix(PROGRAM) == Some("drivers/terminals.rs") {
+        "This file has one line for each terminal. Anything else about one belongs in the `KIND` in its driver."
     } else {
         "Only the driver of a tool in drivers/ knows its name, so that another tool needs no change here. Put what depends on the tool behind a trait in drivers/mod.rs, such as `Terminal`, and ask that."
     };

@@ -438,6 +438,43 @@
     ]
   },
   {
+    "name": "approved while a parked goal holds the resource too, after the number was lowered: the next gate with hold keeps it",
+    "config": {"places": {"db": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "hold": true},
+            {"name": "try", "type": "gate", "hold": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        }
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"log": "GATE a: waiting for a person at 3/3 try"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/3 try"}}
+    ]
+  },
+  {
     "name": "rejected at a gate with hold that the goal reached without its resources: it waits until they are free",
     "now": 10000,
     "queue": {

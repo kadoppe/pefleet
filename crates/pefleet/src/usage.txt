@@ -9,8 +9,9 @@ Usage: pefleet <command> [arguments]
                              --pipeline NAME     steps from pipelines/NAME.json
                              --artifact PATH     a file that must exist at the end (repeatable)
                              --timeout-min N     --cwd DIR      --base REF
-                             --copy PATH         --setup CMD    --backend herdr|rex
+                             --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
+                             --ask-person        no gate opens without a person, whatever its conditions say
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
@@ -22,32 +23,58 @@ Usage: pefleet <command> [arguments]
                              --base-commit SHA   where the branch started
                              --asked WATCHER=KEY an errand that was tried before (repeatable)
                              and from add: --resources --timeout-min --cwd --base --copy --setup
-                             --backend --agent-args
+                             --backend --agent-args --ask-person
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.
                            Changes nothing. Ends with 1 if something would stop a goal
   next                     print the goals that could start or resume now, whether or not a slot is free
   tick                     run a single round
-  run                      run rounds until every goal is done. Goals at a gate, parked or watched keep it waiting
+  start                    start the daemon in the background. It runs rounds until every goal is done. Goals at a
+                           gate, parked or watched keep it waiting
+  run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
+  ask-person <id>... | --all
+                           from now on, no gate of these goals opens without a person
+  opened [--since 12h|2d|"YYYY-MM-DD HH:MM"] [--json]
+                           show which gates opened without a person, the newest last, also those of goals that
+                           were removed
   gates                    print the goals waiting at a gate as JSON (for review tools)
-  times [id] [--json]      show how long goals spent working and waiting, per step with an ID
+  state [--span 3h] [--work]
+                           print everything about the queue as one JSON object, for programs that show it. --span
+                           is how far back its history goes. --work adds what the workers use their tools for,
+                           which can contain secrets
+  times [id] [--tokens] [--json]
+                           show how long goals spent working and waiting, per step with an ID, or the tokens
+                           that they used
   top --from FILE [--still]
                            show the state of a queue from FILE on the whole screen, and read FILE again each second.
                            --still leaves out what moves only for decoration
   wait [--json] [--timeout-min N]
-                           end as soon as something needs attention, and print what is new since the last call
+                           end as soon as something needs attention, and print what is new since the last call.
+                           The first call ends at once if goals wait already, later ones only for news
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on
+  urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
+                           an agent uses it only when its person asks for it
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)
+  allow [VERSION]          show what the project brings for pefleet in .pefleet-project, or what is new in it, and use
+                           it if you agree. With the full version that was shown, it does not ask
   orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
                            The words are arguments for the agent
+  extension run NAME|./FILE [...]
+                           try a check or a watcher, and say what pefleet would do with its answer. Needs no goal,
+                           and changes nothing of pefleet. The program itself runs for real, without a sandbox.
+                           Ends with its answer: 0, 10, 20 or 30, or 1 if it is broken. Options:
+                             --watch             it is a watcher and not a check
+                             --goal ID           try it on this goal, with a copy of its state directory
+                             --base REF          compare with this, not with PEFLEET_BASE. Not with --goal
+                             --for-real          let it change what it says it changes
   help                     show this text
   --version                print the version
 

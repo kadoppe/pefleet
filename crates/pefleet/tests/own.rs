@@ -146,6 +146,8 @@ impl Scene {
         assert!(outcome.err.contains(why), "{}", outcome.err);
         assert!(!self.log().contains("PARK"), "{}", self.log());
         assert!(!self.log().contains("crashed"), "{}", self.log());
+        // That would say that somebody has stopped it.
+        assert!(!self.log().contains("RUN stopped"), "{}", self.log());
         assert!(!self.home().join("daemon.pid").exists());
     }
 }
@@ -264,6 +266,27 @@ fn a_watcher_that_has_brought_files_sends_no_errand() {
     let goal = scene.goal();
     assert_eq!(goal["status"], "gate", "{}", scene.log());
     assert!(goal["errand"].is_null() && goal["errands"].is_null());
+    assert_eq!(scene.prompts(), 1);
+}
+
+#[test]
+fn a_condition_that_has_brought_files_opens_no_gate() {
+    let steps = json!([
+        {"name": "one", "prompt": "ONE"},
+        {"name": "look", "type": "gate", "approve_if": ["gate/first", "gate/second"]},
+        {"name": "two", "prompt": "TWO"}
+    ]);
+    let scene = Scene::new(&steps);
+    scene.stage.behave("pf-a", "commit:work.txt");
+    let ran = scene.stage.dir.join("ran");
+    scene.extension("gate/first", &scene.pull());
+    scene.extension("gate/second", &format!("touch '{}'", ran.display()));
+    let ended = scene.run(&["run"]);
+    scene.assert_refused(&ended);
+    let goal = scene.goal();
+    assert_eq!(goal["status"], "gate", "{}", scene.log());
+    assert_eq!(goal["conditions"]["state"], "person", "{}", scene.log());
+    assert!(read(&ran).is_empty(), "the second condition has run");
     assert_eq!(scene.prompts(), 1);
 }
 
@@ -444,15 +467,14 @@ fn stop_works_without_using_the_directory() {
     assert_eq!(scene.run(&["list"]).code, Some(1));
 
     // The repository must not choose which process ends.
-    run_git(&scene.repo, &["add", "-f", ".pefleet/daemon.pid"]);
-    let refused = scene.run(&["stop"]);
-    assert_eq!(refused.code, Some(1));
-    assert!(refused.err.contains("is part of the repository"));
-    assert!(daemon.0.try_wait().unwrap().is_none());
-    run_git(
-        &scene.repo,
-        &["rm", "-q", "--cached", ".pefleet/daemon.pid"],
-    );
+    for file in [".pefleet/daemon.pid", ".pefleet/daemon.lock"] {
+        run_git(&scene.repo, &["add", "-f", file]);
+        let refused = scene.run(&["stop"]);
+        assert_eq!(refused.code, Some(1), "{file}");
+        assert!(refused.err.contains("is part of the repository"));
+        assert!(daemon.0.try_wait().unwrap().is_none());
+        run_git(&scene.repo, &["rm", "-q", "--cached", file]);
+    }
 
     let stopped = scene.run(&["stop"]);
     assert_eq!(stopped.code, Some(0), "{}", stopped.err);

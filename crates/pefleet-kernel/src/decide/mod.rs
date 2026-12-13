@@ -1,6 +1,7 @@
 //! What each event does to the queue, and what has to be done after that.
 
 mod check;
+mod conditions;
 mod goals;
 mod launch;
 mod person;
@@ -9,10 +10,11 @@ mod watch;
 
 use crate::config::Config;
 use crate::effect::{Decision, Effect, Kind, Refusal, What};
-use crate::event::Event;
+use crate::event::{By, Event};
 use crate::queue::{Goal, Queue, Stamp};
 use crate::status::Time;
-use crate::{problems, text, times};
+use crate::waits::in_words;
+use crate::{problems, text, times, usage};
 
 /// Decide what follows from an event. Nothing has happened yet when this returns: the caller writes the queue,
 /// and then does what the effects say.
@@ -121,6 +123,31 @@ pub fn decide(
             };
             work.watch_answered(&turn, *answer, message)?
         }
+        Event::AskConditions {
+            goal,
+            seen,
+            sender,
+            facts,
+        } => work.ask_conditions(goal, seen, *sender, facts)?,
+        Event::ConditionsAnswered {
+            goal,
+            gate,
+            since,
+            sender,
+            answers,
+            commit,
+            head,
+            uncommitted,
+        } => work.conditions_answered(&conditions::Answered {
+            id: goal,
+            gate,
+            since,
+            sender: *sender,
+            answers,
+            commit,
+            head,
+            uncommitted: *uncommitted,
+        })?,
         Event::Approve {
             goal,
             seen,
@@ -128,7 +155,7 @@ pub fn decide(
             stop,
             commit,
         } => {
-            if by.verdict().is_none() {
+            if by.kind() == By::Person {
                 work.unmoved_for_person(goal, seen.as_ref())?;
             }
             work.approve(goal, by, stop.as_ref(), commit)?
@@ -152,8 +179,10 @@ pub fn decide(
             facts,
             checks,
         } => work.accept(goal, seen.as_ref(), facts, checks)?,
+        Event::AskPerson { goal } => work.ask_person(goal)?,
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal } => work.mark(goal, "pending")?,
+        Event::Urgent { goal, on } => work.urgent(goal, *on)?,
         Event::Add { goal } => work.add(goal)?,
         Event::Adopt {
             goal,
@@ -180,9 +209,11 @@ pub fn decide(
         }
         Event::Clean { goal } => work.clean(goal)?,
         Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
+        Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
     let sent_back = matches!(event, Event::Reject { .. });
     times::record(queue, &mut work.queue, sent_back, now);
+    usage::record(queue, &mut work.queue);
     Ok(Decision {
         queue: work.queue,
         effects: work.effects,
@@ -217,7 +248,8 @@ impl Work<'_> {
             | Event::NotDelivered { goal, .. }
             | Event::Recovered { goal, .. }
             | Event::CheckOver { goal, .. }
-            | Event::Cleaned { goal, .. } => {
+            | Event::Cleaned { goal, .. }
+            | Event::Counted { goal, .. } => {
                 let mut same = self.queue.goals().iter().filter(|g| g.id() == goal);
                 let Some(goal) = same.next() else {
                     return Ok(());
@@ -381,7 +413,7 @@ impl Work<'_> {
             });
             return self.log(format!("ERRAND {id}: done"));
         }
-        self.queue.advance(id, self.config.park_holds, now);
+        self.queue.advance(id, self.config, now);
         self.update(id, |g| g.mark_reached(commit, now));
         self.after_advance(id);
     }
@@ -391,14 +423,11 @@ impl Work<'_> {
         use crate::Status::*;
         match self.goal(id).status() {
             Done { .. } => self.log(format!("DONE {id}")),
-            Gate { .. } => self.announce_gate(id),
+            Gate { .. } => self.arrive_at_gate(id),
             Launching => self.effects.push(Effect::Launch { goal: id.into() }),
             Waiting { .. } => {
                 let goal = self.goal(id);
-                let why = self
-                    .queue
-                    .waiting_on(goal, self.config.park_holds)
-                    .join(",");
+                let why = in_words(&self.queue.waiting_on(goal, self.config));
                 let step = goal.step_label();
                 self.log(format!(
                     "WAIT {id}: step {step} waits for its resources ({why})"
@@ -408,6 +437,7 @@ impl Work<'_> {
         }
     }
 
+    /// Tell a person that a goal waits for them.
     fn announce_gate(&mut self, id: &str) {
         let goal = self.goal(id);
         let label = goal.step_label();
@@ -424,12 +454,16 @@ impl Work<'_> {
         let mut place = label;
         if *goal.get("released") == true {
             // The person may count on them, for example to try the result out.
-            let held = self.queue.held_except(id, self.config.park_holds);
+            let held = self.queue.held_except(id, self.config);
             let mut taken = goal.needs_after_work();
             taken.retain(|r| held.contains(r));
             let taken = taken.join(", ");
             place += &format!(" (another goal has {taken})");
             body += &format!("  (another goal has {taken})");
+        }
+        if let Some(reason) = goal.conditions().and_then(|c| c.reason()) {
+            place += &format!(" ({reason})");
+            body += &format!("  ({reason})");
         }
         self.log(format!("GATE {id}: waiting for a person at {place}"));
         self.notify(format!("pefleet: {id} is waiting at a gate"), body);

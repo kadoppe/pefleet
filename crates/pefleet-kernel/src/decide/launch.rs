@@ -94,11 +94,11 @@ impl Work<'_> {
     /// The goal is under way, so it waits for its turn and does not become pending again. It keeps its resources.
     pub fn launch_put_off(&mut self, id: &str, seen: &Stamp) -> Done {
         self.launching(id, seen)?;
-        let park_holds = self.config.park_holds;
-        let others = self.queue.held_except(id, park_holds);
+        let (goal, park_holds) = (self.goal(id), self.config.park_holds);
+        let taken = self.queue.held_from(goal, self.config);
         self.update(id, |g| {
             let kept = g.holds(park_holds);
-            g.wait_turn(&kept, &others);
+            g.wait_turn(&kept, &taken);
         });
         self.log(format!("INFO {id}: the launch was put off"));
         Ok(())
@@ -121,6 +121,7 @@ impl Work<'_> {
         let now = self.now;
         self.update(id, |g| {
             g.set("prompt_sends", sends);
+            g.request_arrived();
             match what {
                 What::Step | What::ResumedStep => {
                     let (position, step) = (g.step_idx(), g.step_name());
@@ -196,6 +197,7 @@ impl Work<'_> {
             self.update(id, |g| {
                 g.object("errand").insert("sent_at".into(), now.into());
                 g.set("started_at", now);
+                g.request_arrived();
             });
             self.log(format!(
                 "INFO {id}: carrying on with the errand that was being sent"

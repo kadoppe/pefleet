@@ -62,7 +62,8 @@ pub fn problems(queue: &Value) -> Result<Vec<String>, String> {
     })?);
     out.extend(all(&|goal, id, out| {
         let backend = get(goal, "backend");
-        if has(goal, "backend") && backend != "herdr" && backend != "rex" {
+        // Whether there is such a terminal is for the caller to find out.
+        if has(goal, "backend") && backend.as_str().is_none_or(str::is_empty) {
             out.push(format!("{id}: invalid backend: {}", text(backend)));
         }
         Ok(())
@@ -224,6 +225,28 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
             }
             for bad in bad_checks(checks)? {
                 out.push(format!("{id}: step {name} has an invalid check: {bad}"));
+            }
+        }
+    }
+    for step in steps.iter().filter(|s| !get(s, "approve_if").is_null()) {
+        let (name, conditions) = (name(step), get(step, "approve_if"));
+        if get(step, "type") != "gate" {
+            out.push(format!(
+                "{id}: {name} is not a gate and cannot have approve_if"
+            ));
+        } else if !conditions.is_array() {
+            out.push(format!(
+                "{id}: step {name}: approve_if must be an array of names"
+            ));
+        } else if items(conditions).is_empty() {
+            // Nobody would have to agree.
+            out.push(format!("{id}: step {name}: approve_if names no condition"));
+        }
+        for bad in items(conditions) {
+            if !bad.as_str().is_some_and(is_condition) {
+                out.push(format!(
+                    "{id}: step {name} has an invalid condition: {bad} (its name has to begin with {CONDITION}/)"
+                ));
             }
         }
     }
@@ -408,6 +431,16 @@ fn is_extension(name: &Value) -> bool {
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b))
     };
     name.as_str().is_some_and(|s| line(s).split('/').all(part))
+}
+
+/// The directory of the extensions that can open a gate
+const CONDITION: &str = "gate";
+
+/// An extension that only answers, and whose yes is meant for a gate. A check can say yes because it has nothing to do,
+/// and some do more than answer.
+pub(crate) fn is_condition(name: &str) -> bool {
+    let rest = name.strip_prefix(CONDITION);
+    rest.is_some_and(|rest| rest.starts_with('/')) && is_extension(&name.into())
 }
 
 /// `^[^@]+(@[^@]+)?$`
