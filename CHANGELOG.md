@@ -18,6 +18,8 @@ What users notice, newest version first. The version is that of the program. Bef
 ### Added
 
 - The last step of a pipeline can have `past_limit`. It then begins although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. `land` in `full-trunk` and `quick-trunk` has it, so an approved goal lands as soon as `suite` and `land` are free.
+- `pefleet doctor` says what is missing for a goal to run here, and how to repair it: the terminal, the agent, git, something to start from, the programs that checks need, settings and queue. It changes nothing and ends with 1 if something would stop a goal. `init` names it in a second line of its output.
+- A check or watcher can name the programs it needs for `doctor`: `# pefleet-needs: jq gh`.
 - `pefleet orchestrate` starts the session of Claude Code in which you talk about the queue, or resumes it. The session and its tab have a name that you can find, such as `pefleet: my-project`, and there is one for each queue.
 
 ## 0.5.0 - 2026-12-13
