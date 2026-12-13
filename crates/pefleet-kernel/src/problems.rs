@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 /// Adds the problems of one goal. Gets the goal and its ID.
 type PerGoal<'a> = dyn Fn(&Value, &str, &mut Vec<String>) -> Result<(), String> + 'a;
 
-/// The problems of a queue, one per line. Fails where jq fails: on values that are too far from what is
-/// expected to say anything about them.
+/// The problems of a queue, one per line. Fails on values that are too far from what is expected to say
+/// anything about them.
 pub fn problems(queue: &Value) -> Result<Vec<String>, String> {
     let goals = each(field(queue, "goals")?)?;
     let ids = goals
@@ -300,7 +300,7 @@ pub fn branch_clashes(queue: &Value, prefix: &str) -> Vec<String> {
         .collect()
 }
 
-// --- Reading values the way jq does ---
+// --- Reading values. A missing one is null, and one of the wrong type is an error ---
 
 /// `.key`, which fails for anything but an object or null
 fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value, String> {
@@ -363,7 +363,7 @@ fn bad_checks(checks: &Value) -> Result<Vec<String>, String> {
         .collect())
 }
 
-// --- Patterns. `$` in jq also matches before a newline at the end. ---
+// --- Patterns. `$` stands for the end, or for a newline at the end ---
 
 fn line(s: &str) -> &str {
     s.strip_suffix('\n').unwrap_or(s)

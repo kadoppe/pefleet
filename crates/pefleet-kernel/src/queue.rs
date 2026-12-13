@@ -68,7 +68,7 @@ impl Queue {
         }
     }
 
-    /// Change a goal. Like jq, this changes every goal with the id.
+    /// Change a goal. If several have the id, this changes all of them.
     pub(crate) fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
         self.goals
             .iter_mut()
@@ -80,7 +80,7 @@ impl Queue {
 enum Type {
     Text,
     Number,
-    /// A number, or its digits as a string. `pefleet.sh` calculates with both.
+    /// A number, or its digits as a string, because a person may have put it in quotes
     Minutes,
     Position,
     Texts,

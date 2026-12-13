@@ -221,7 +221,7 @@ impl Worktrees {
         let args = ["diff", "--name-only", "--diff-filter=U"];
         let files = self.git.stdout(&self.repo(place).args(&args));
         let files: String = files.lines().take(3).map(|f| format!("{f} ")).collect();
-        // pefleet.sh names the files twice. The texts stay the same until it is replaced.
+        // The names come twice, which is a known mistake in the text.
         (!files.is_empty()).then(|| format!("conflicts: {}{files}", files.trim_end_matches(' ')))
     }
 

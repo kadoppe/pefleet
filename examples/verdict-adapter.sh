@@ -12,12 +12,12 @@
 # The part that talks to pefleet (reading gates, writing the verdict JSON) is the same for every tool.
 #
 # Usage: verdict-adapter.sh <results directory>
-#   PEFLEET        path of pefleet.sh (default: ../pefleet.sh relative to this file)
+#   PEFLEET        path of the pefleet executable (default: the one in PATH)
 #   PEFLEET_HOME   where pefleet keeps its state (default: ./.pefleet)
 set -uo pipefail
 
 results="${1:?usage: verdict-adapter.sh <results directory>}"
-PEFLEET="${PEFLEET:-$(cd "$(dirname "$0")/.." && pwd)/pefleet.sh}"
+PEFLEET="${PEFLEET:-pefleet}"
 PEFLEET_HOME="${PEFLEET_HOME:-$PWD/.pefleet}"
 verdicts="${PEFLEET_VERDICT_DIR:-$PEFLEET_HOME/verdicts}"
 export PEFLEET_HOME

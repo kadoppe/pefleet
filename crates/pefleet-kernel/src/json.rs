@@ -1,4 +1,4 @@
-//! What jq does with JSON values, as far as the rules rely on it.
+//! Reading and comparing JSON values. The rules mean what jq does with a value, so the comments use its notation.
 
 use serde_json::{Map as JsonMap, Value};
 use std::cmp::Ordering;

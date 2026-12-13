@@ -9,7 +9,7 @@ use std::process::{self, Child};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Stage, Version, read, repository, script, write};
+use common::{Stage, executable, read, repository, script, write};
 use pefleet::chain::Halt;
 use pefleet::commands;
 use pefleet::drivers::{
@@ -307,7 +307,7 @@ fn the_terminal_is_asked_only_for_what_is_needed() {
 
 /// A round in a process of its own, in a repository with worktrees
 fn round(stage: &Stage) -> Child {
-    let mut command = stage.command(Version::Rust.path(), "herdr");
+    let mut command = stage.command(executable(), "herdr");
     command.current_dir(stage.dir.join("repo"));
     command.env("PEFLEET_VERIFY_SECS", "1").arg("tick");
     command.spawn().unwrap()
@@ -348,7 +348,7 @@ fn is_alive(file: &Path) -> bool {
 #[test]
 fn a_person_resets_a_goal_while_its_place_is_prepared() {
     let stage = Stage::new();
-    let pefleet = Version::Rust.path();
+    let pefleet = executable();
     let setup = format!(
         "PEFLEET_HOME='{}' '{}' reset a",
         stage.home().display(),
@@ -373,7 +373,7 @@ fn interrupt(stage: &Stage, program: &str, when: &str) -> Option<i32> {
     let path = stage.dir.join("bin").join(program);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let path_before = std::env::var("PATH").unwrap();
-    let mut command = stage.command(Version::Rust.path(), "herdr");
+    let mut command = stage.command(executable(), "herdr");
     let real = if program == "git" {
         let first = path.parent().unwrap().display();
         command.env("PATH", format!("{first}:{path_before}"));

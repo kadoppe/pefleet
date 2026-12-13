@@ -17,8 +17,7 @@ pub fn fmt_secs(secs: i64) -> String {
     }
 }
 
-/// A message on one line, short enough for a notification and for `list`. As in `pefleet.sh`, the end of the
-/// last line counts as a line break too, and becomes a blank.
+/// A message on one line, short enough for a notification and for `list`
 pub fn brief(message: &str) -> String {
     one_line(message).chars().take(300).collect()
 }

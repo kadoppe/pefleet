@@ -27,20 +27,9 @@ pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-/// The executable of a version of pefleet
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Version {
-    Bash,
-    Rust,
-}
-
-impl Version {
-    pub fn path(self) -> PathBuf {
-        match self {
-            Version::Bash => root().join("pefleet.sh"),
-            Version::Rust => env!("CARGO_BIN_EXE_pefleet").into(),
-        }
-    }
+/// The executable of pefleet
+pub fn executable() -> PathBuf {
+    env!("CARGO_BIN_EXE_pefleet").into()
 }
 
 /// A temporary directory that goes away with the test.
@@ -168,7 +157,7 @@ impl Stage {
         self.home().join("queue.json")
     }
 
-    /// The settings on this stage, for either version of pefleet
+    /// The settings on this stage
     pub fn variables(&self, backend: &str) -> Vec<(&'static str, OsString)> {
         let fake = |name: &str| root().join("tests").join(name).into();
         vec![
@@ -243,23 +232,6 @@ impl Stage {
             .envs(self.variables(backend))
             .current_dir(&*self.dir)
             .stdin(Stdio::null());
-        command
-    }
-
-    /// The functions of `pefleet.sh` in a bash with a script of the test. `words` are its arguments.
-    pub fn with_functions(&self, script: &str, words: &[&str]) -> Command {
-        let all = read(&root().join("pefleet.sh"));
-        let (functions, _) = all.split_once("\ncmd=\"${1:-help}\"").unwrap();
-        let file = self.dir.join("functions.sh");
-        write(&file, functions);
-        let mut command = self.command("bash", "herdr");
-        command
-            .args(["-c", &format!(". \"$0\"\n{script}")])
-            .arg(file)
-            .args(words)
-            // With these two, the functions do not look for their files next to $0.
-            .env("PEFLEET_SNAPSHOT", "none")
-            .env("PEFLEET_DIR", root());
         command
     }
 
@@ -458,35 +430,16 @@ fn digit_as_0(c: char) -> char {
     if c.is_ascii_digit() { '0' } else { c }
 }
 
-/// Every file below a directory, with its content
-fn files(stage: &Stage, dir: &Path, found: &mut BTreeMap<String, String>) {
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            found.insert(plain(stage, &format!("{}/", path.display())), String::new());
-            files(stage, &path, found);
-        } else {
-            found.insert(
-                plain(stage, &path.to_string_lossy()),
-                plain(stage, &read(&path)),
-            );
-        }
-    }
-}
-
-/// What a command printed and left behind, as `plain` writes it
-#[derive(Debug, PartialEq)]
+/// What a command printed, as `plain` writes it
 pub struct Outcome {
     pub code: Option<i32>,
     pub out: String,
     pub err: String,
-    pub files: BTreeMap<String, String>,
-    pub notes: String,
 }
 
 /// Run a command in `repo`, or in the top of the stage without one.
-pub fn run(stage: &Stage, version: Version, backend: &str, words: &[&str], input: &str) -> Outcome {
-    let mut command = stage.command(version.path(), backend);
+pub fn run(stage: &Stage, backend: &str, words: &[&str], input: &str) -> Outcome {
+    let mut command = stage.command(executable(), backend);
     let repo = stage.dir.join("repo");
     if repo.exists() {
         command.current_dir(&repo).env("PWD", &repo);
@@ -504,14 +457,10 @@ pub fn outcome(stage: &Stage, mut command: Command, input: &str) -> Outcome {
     let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
     let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
     let output = child.wait_with_output().unwrap();
-    let mut found = BTreeMap::new();
-    files(stage, &stage.home(), &mut found);
     Outcome {
         code: output.status.code(),
         out: plain(stage, &String::from_utf8(output.stdout).unwrap()),
         err: plain(stage, &String::from_utf8(output.stderr).unwrap()),
-        files: found,
-        notes: plain(stage, &read(&stage.stub.join("notify.log"))),
     }
 }
 

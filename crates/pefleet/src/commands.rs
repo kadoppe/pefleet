@@ -1,4 +1,4 @@
-//! The commands, except for `adopt`. The texts are those of `pefleet.sh`, and so name it.
+//! The commands, except for `adopt`.
 
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
@@ -86,9 +86,7 @@ pub fn need_queue(engine: &Engine) -> Done {
         return Ok(());
     }
     let path = engine.store.path.display();
-    told(format!(
-        "no queue at {path} (create it with: pefleet.sh init)"
-    ))
+    told(format!("no queue at {path} (create it with: pefleet init)"))
 }
 
 /// The first argument, which must not be empty

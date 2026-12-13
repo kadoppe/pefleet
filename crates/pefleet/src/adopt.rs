@@ -668,7 +668,7 @@ fn tell(
         };
         say(&format!("  worktree  {}{changes}", worktree.display()));
     }
-    let mut back = format!("To go back: pefleet.sh rm {id}");
+    let mut back = format!("To go back: pefleet rm {id}");
     if let Some(agent) = agent {
         let name = agent_name(id);
         let old = agent.old_name.as_deref();

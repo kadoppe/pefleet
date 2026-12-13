@@ -1,4 +1,4 @@
-//! What each event does: the functions around `JQ_DEFS` in `pefleet.sh`, without their contact to the outside.
+//! What each event does to the queue, and what has to be done after that.
 
 mod goals;
 mod launch;
