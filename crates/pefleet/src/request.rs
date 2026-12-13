@@ -1,0 +1,281 @@
+//! What a worker is sent: the request itself, and the rules that pefleet adds to it.
+
+use std::fs;
+use std::path::Path;
+
+use pefleet_kernel::json::{alt, get, items, order, text as raw, truthy};
+use pefleet_kernel::{Goal, What};
+use serde_json::Value;
+
+use crate::drivers::git::Repo;
+use crate::drivers::program::Program;
+use crate::files;
+use crate::settings::Settings;
+
+/// The words that declare completion, and ask for a person. The request never has the finished line in it
+/// (word, ID and token in a row): the terminal shows the request, and that would be taken for a declaration.
+pub const DONE_MARK: &str = "PEFLEET_DONE";
+pub const HUMAN_MARK: &str = "PEFLEET_NEED_HUMAN";
+
+pub struct Requests<'a> {
+    pub settings: &'a Settings,
+    pub git: &'a Program,
+}
+
+impl Requests<'_> {
+    /// The whole text for the worker. `goal` is the goal after the decision that led to this, so it has the
+    /// token of this request. Files are read now and not when the goal was added, so an edit counts from the
+    /// next request on.
+    pub fn prompt(&self, goal: &Goal, what: What, text: &str) -> Result<String, String> {
+        let body = match what {
+            What::Nudge => return Ok(text.into()),
+            What::CarryOn | What::DeclareAgain | What::Fix => text.into(),
+            What::Errand => {
+                let watcher = raw(get(goal.get("errand"), "watcher"));
+                self.errand_body(goal, &watcher, text)?
+            }
+            What::Step | What::ResumedStep => {
+                let body = self.step_body(goal)?;
+                if text.is_empty() {
+                    body
+                } else {
+                    format!("{body}\n\n--- Additional instructions ---\n{text}")
+                }
+            }
+        };
+        let prompt = format!("{body}\n\n{}", self.ground_rules(goal)?);
+        Ok(prompt.trim_end_matches('\n').into())
+    }
+
+    /// The files that the current request demands, with placeholders replaced
+    pub fn artifacts(&self, goal: &Goal) -> Result<Vec<String>, String> {
+        let duty = goal.duty();
+        let artifacts = items(&duty.artifacts);
+        if artifacts.is_empty() {
+            return Ok(Vec::new());
+        }
+        let state = self.state(goal)?;
+        let fill = |path| {
+            raw(path)
+                .replace("{{state}}", &state)
+                .replace("{{id}}", goal.id())
+        };
+        Ok(artifacts.iter().map(fill).collect())
+    }
+
+    fn state(&self, goal: &Goal) -> Result<String, String> {
+        let dir = files::goal_state(self.settings, goal.id())?;
+        Ok(dir.to_string_lossy().into_owned())
+    }
+
+    /// A goal with steps puts its own prompt before that of the step, so that a replaced worker has the full
+    /// context at any step.
+    fn step_body(&self, goal: &Goal) -> Result<String, String> {
+        let step = goal.cur_step();
+        let of_step = |key| step.as_ref().map_or(&Value::Null, |step| step.get(key));
+        let mut body = if goal.has_steps() {
+            part(goal.get("prompt"))
+        } else {
+            raw(goal.get("prompt"))
+        };
+        body.push('\n');
+        if goal.has_steps() {
+            body += &format!("\n--- This step ({}) ---\n", goal.step_label());
+            let file = of_step("prompt_file");
+            if truthy(file) && file != "" {
+                let file = raw(file);
+                let path = files::find(self.settings, "prompts", &file)
+                    .ok_or_else(|| format!("the prompt file does not exist: {file}"))?;
+                body += &self.fill_in(goal, &path)?;
+            } else {
+                body += &raw(of_step("prompt"));
+            }
+            body.push('\n');
+        }
+        body += &self.rules(goal, of_step("name"))?;
+        let feedback = goal.pending_feedback();
+        if !feedback.is_empty() {
+            body += "\n--- Feedback ---\nThis step was rejected. Continue from your earlier work and address the following.\n";
+            for entry in feedback {
+                let (from, text) = (part(get(entry, "from")), part(get(entry, "text")));
+                body += &format!("- (from {from}) {text}\n");
+            }
+        }
+        // pefleet cannot interrupt a worker, so it may still be on an errand that was given up or cancelled.
+        let zero = Value::from(0);
+        let started = alt(goal.get("step_started_at"), &zero);
+        let unfinished = |errand: &&Value| {
+            get(errand, "result") != "done" && order(get(errand, "ended_at"), started).is_gt()
+        };
+        if items(goal.get("errands"))
+            .last()
+            .filter(unfinished)
+            .is_some()
+        {
+            body += "\nIf you are still working on the errand you got while the goal was waiting, stop. It no longer counts. Do not declare it.";
+        }
+        Ok(body.trim_end_matches('\n').into())
+    }
+
+    /// The goal's own prompt is left out. An errand never goes to a new worker, so the worker knows it, unless
+    /// it was taken over and has not had a step yet.
+    pub fn errand_body(&self, goal: &Goal, watcher: &str, text: &str) -> Result<String, String> {
+        let duty = goal.duty();
+        let place = if goal.get("status") == "done" {
+            "The goal is done, but its result is still being watched.".to_string()
+        } else {
+            let step = goal.cur_step().map(|step| step.name());
+            let gate = step.unwrap_or_default();
+            format!("The goal waits for a person at the gate {gate}.")
+        };
+        let mut body = format!(
+            "This is an errand, not a step of the goal. {place} Meanwhile {watcher} found something to fix. Fix only this, on top of your earlier work, and then stop. Do not go on to other steps.\n"
+        );
+        if goal.get("attempts").is_null() {
+            body += "\nFor context, this is the goal. Do not start on it:\n";
+            body += &quoted(&raw(goal.get("prompt")));
+        }
+        body += &format!("\n--- What {watcher} found ---\n{}", quoted(text));
+        body += &self.rules(goal, &duty.name)?;
+        Ok(body.trim_end_matches('\n').into())
+    }
+
+    /// The rules that apply to a step: those for all steps, and its own
+    fn rules(&self, goal: &Goal, step: &Value) -> Result<String, String> {
+        let mut rules = String::new();
+        for name in ["all".into(), raw(step)] {
+            let path = self.settings.home.join("rules").join(format!("{name}.md"));
+            if path.is_file() {
+                rules += &format!("\n{}", self.fill_in(goal, &path)?);
+            }
+        }
+        if !rules.is_empty() {
+            rules = format!("\n--- Rules ---{rules}\n");
+        }
+        Ok(rules)
+    }
+
+    /// The branch that the work is meant for. It is settled when the worktree is created, because a person may
+    /// switch branches in the original checkout later.
+    fn target(&self, goal: &Goal) -> Option<String> {
+        if let Some(target) = goal.text("target") {
+            return Some(target.into());
+        }
+        let repo = Repo {
+            git: self.git,
+            dir: Path::new(goal.text("cwd").unwrap_or(".")),
+        };
+        repo.target_from(goal.text("base").unwrap_or(&self.settings.base))
+    }
+
+    /// Replace the placeholders in a prompt file or a rule. Text in the queue is never changed.
+    fn fill_in(&self, goal: &Goal, path: &Path) -> Result<String, String> {
+        let shown = path.display();
+        let bytes = fs::read(path).map_err(|_| format!("cannot read {shown}"))?;
+        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        // A command with a gap in it, such as "git diff ..HEAD", would mislead the worker.
+        let value = |name: &str, value: Option<String>| match value {
+            None if text.contains(&format!("{{{{{name}}}}}")) => Err(format!(
+                "{shown} uses {{{{{name}}}}}, but the goal has none"
+            )),
+            value => Ok(value.unwrap_or_default()),
+        };
+        let own = |key| goal.text(key).map(String::from);
+        let branch = value("branch", own("branch"))?;
+        let base = value("base", own("base_commit"))?;
+        let target = value("target", self.target(goal))?;
+        for (name, value) in [
+            ("{{id}}", goal.id()),
+            ("{{branch}}", &branch),
+            ("{{base}}", &base),
+            ("{{target}}", &target),
+            ("{{state}}", &self.state(goal)?),
+        ] {
+            text = text.replace(name, value);
+        }
+        Ok(text.trim_end_matches('\n').into())
+    }
+
+    /// The token changes with every attempt, so a declaration from an earlier one does not count.
+    fn ground_rules(&self, goal: &Goal) -> Result<String, String> {
+        let (id, token) = (goal.id(), raw(goal.get("token")));
+        let duty = goal.duty();
+        let mut lines = vec![
+            "--- Ground rules (from the orchestrator) ---".to_string(),
+            format!(
+                "- When all the work is finished, declare it on a line of its own at the end of your reply. The line is `{DONE_MARK}`, a colon and a space, then `{id}` and `{token}` separated by a space. Write it as plain text without backticks."
+            ),
+            format!(
+                "- When you need a human decision or cannot continue, do not guess. Stop, and write a line of its own: `{HUMAN_MARK}`, a colon and a space, then `{token}` and the reason. Plain text, no backticks."
+            ),
+        ];
+        let what = if goal.has_errand() { "errand" } else { "step" };
+        if goal.has_errand() {
+            lines.push("- Do only what this errand asks for. It is not a step of the goal.".into());
+        } else if goal.has_steps() {
+            lines.push(
+                "- Do only what this step asks for. Do not go on to the work of later steps."
+                    .into(),
+            );
+        }
+        if let Some(worktree) = goal.text("worktree") {
+            let branch = goal.text("branch").unwrap_or_default();
+            let mut rule = format!(
+                "- The working directory is a git worktree used only for this goal (branch {branch})."
+            );
+            if duty.any_branch {
+                rule += &format!(
+                    " Commit your changes. In this {what} you may create and switch to other branches."
+                );
+            } else {
+                rule += " Commit your changes to this branch. Do not switch branches.";
+                // An earlier step with any_branch may have left the worktree elsewhere.
+                let repo = Repo {
+                    git: self.git,
+                    dir: Path::new(worktree),
+                };
+                let current = repo.current_branch();
+                if current.as_deref().unwrap_or_default() != branch {
+                    let current = current.as_deref().unwrap_or("a detached HEAD");
+                    rule += &format!(
+                        " The worktree is on {current} now, so switch back to {branch} first."
+                    );
+                }
+            }
+            rule += &if duty.push {
+                format!(" You may push, but push only what this {what} asks for.")
+            } else {
+                " Do not push.".into()
+            };
+            lines.push(rule + " Do not remove the worktree.");
+            if self.settings.require_commit {
+                lines.push(
+                    "- The work does not count as finished while there are uncommitted changes."
+                        .into(),
+                );
+            }
+        }
+        let artifacts = self.artifacts(goal)?;
+        if !artifacts.is_empty() {
+            lines.push("- These files must exist. The declaration alone does not count. A relative path starts at the working directory:".into());
+            lines.extend(artifacts.iter().map(|path| format!("  - {path}")));
+        }
+        Ok(lines.join("\n"))
+    }
+}
+
+/// What `"text" + value` adds in jq: nothing, if a person has left the value out
+fn part(value: &Value) -> String {
+    if value.is_null() {
+        String::new()
+    } else {
+        raw(value)
+    }
+}
+
+/// Text from elsewhere, marked as such line by line
+fn quoted(text: &str) -> String {
+    let text = format!("{text}\n");
+    let lines = text.split_terminator('\n');
+    lines.map(|line| format!("> {line}\n")).collect()
+}

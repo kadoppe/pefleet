@@ -38,7 +38,7 @@ impl Work<'_> {
             &self.config.branch_prefix,
         ));
         if !problems.is_empty() {
-            return Err(Refusal::no(problems.join("\n")));
+            return Err(Refusal::problems(&problems));
         }
         self.queue.check_types().map_err(Refusal::no)?;
         self.reply(format!("Added {id}"));
@@ -51,7 +51,7 @@ impl Work<'_> {
         let id = self.put_in(new.goal)?;
         let problems = self.check_problems()?;
         if !problems.is_empty() {
-            return Err(Refusal::no(problems.join("\n")));
+            return Err(Refusal::problems(&problems));
         }
         self.queue.check_types().map_err(Refusal::no)?;
 

@@ -2,50 +2,25 @@
 
 mod common;
 
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::Duration;
 
-use common::{Stage, git, git_env, pace, read, repository, root};
+use common::{Stage, Version, git, pace, read, repository};
 use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch};
 use pefleet::drivers::worktree::Worktrees;
 use pefleet::drivers::{
     LaunchSpec, Opening, Place, Presence, Terminal, Worker, Workspace, WorkspaceSpec,
 };
 
-/// Run pefleet.sh on a stage. These tests can themselves run inside a check or a worker of pefleet,
-/// whose environment names the real queue. Nothing of that may get through.
 fn pefleet(stage: &Stage, backend: &str, words: &[&str]) {
-    let tests = root().join("tests");
-    let mut command = Command::new(root().join("pefleet.sh"));
-    for (name, _) in std::env::vars_os() {
-        if name.to_string_lossy().starts_with("PEFLEET_") {
-            command.env_remove(name);
-        }
-    }
-    for (name, value) in git_env() {
-        match value {
-            Some(value) => command.env(name, value),
-            None => command.env_remove(name),
-        };
-    }
-    let status = command
+    let status = stage
+        .command(Version::Bash.path(), backend)
         .args(words)
         .current_dir(stage.dir.join("repo"))
-        .env("STUB", &stage.stub)
-        .env("PEFLEET_HOME", stage.dir.join("home"))
-        .env("PEFLEET_BACKEND", backend)
-        .env("PEFLEET_HERDR", tests.join("fake-herdr"))
-        .env("PEFLEET_REX", tests.join("fake-rex"))
-        .env("PEFLEET_PS", tests.join("fake-ps"))
-        .env("PEFLEET_NOTIFY", tests.join("fake-notify"))
-        .env("PEFLEET_TRANSCRIPT_ROOT", stage.dir.join("projects"))
-        .env("PEFLEET_REX_ENTER_DELAY", "0")
-        .env("PEFLEET_AGENT_ARGS", "--model opus")
-        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
-    let log = read(&stage.dir.join("home/pefleet.log"));
+    let log = read(&stage.home().join("pefleet.log"));
     assert!(status.unwrap().success(), "pefleet.sh {words:?}: {log}");
 }
 

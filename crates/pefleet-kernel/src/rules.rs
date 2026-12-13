@@ -160,6 +160,13 @@ impl Goal {
         errands.any(|e| get(e, "key") == key)
     }
 
+    /// For how long the worker has been silent. Counts from the last record, the request or the nudge,
+    /// whichever is newest. Otherwise the age of older records would count as a stall right after a request.
+    pub fn silence(&self, last_record: Time, now: Time) -> i64 {
+        let asked = self.int("started_at").max(self.int("nudged_at"));
+        (now - last_record.max(asked)).max(0)
+    }
+
     /// Feedback for the current step that the worker has not been given yet
     pub fn pending_feedback(&self) -> Vec<&Value> {
         let step = self.cur_step();
@@ -551,5 +558,24 @@ impl Goal {
         } else {
             "-".into()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn silence_counts_from_the_newest_sign() {
+        let goal = |value: Value| match value {
+            Value::Object(map) => Goal(map),
+            _ => unreachable!(),
+        };
+        let asked = goal(json!({"id": "a", "started_at": 100}));
+        assert_eq!(asked.silence(150, 160), 10);
+        assert_eq!(asked.silence(50, 160), 60);
+        let nudged = goal(json!({"id": "a", "started_at": 100, "nudged_at": 155}));
+        assert_eq!(nudged.silence(150, 160), 5);
+        assert_eq!(nudged.silence(170, 160), 0);
     }
 }

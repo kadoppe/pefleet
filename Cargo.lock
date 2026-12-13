@@ -53,6 +53,7 @@ name = "pefleet"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "pefleet-kernel",
  "serde_json",
 ]
 

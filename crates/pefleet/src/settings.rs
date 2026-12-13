@@ -1,0 +1,500 @@
+//! The settings: defaults, the environment, and `pefleet.conf`.
+//!
+//! `pefleet.conf` is a shell script that runs after the environment is known, so a plain `NAME=value`
+//! there wins. bash runs it and prints what has become of the variables.
+
+use std::collections::BTreeMap;
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
+
+use pefleet_kernel::Config;
+
+use crate::drivers::Terminal;
+use crate::drivers::claude::ClaudeCode;
+use crate::drivers::herdr::Herdr;
+use crate::drivers::program::Program;
+use crate::drivers::rex::Rex;
+use crate::drivers::worktree::Worktrees;
+use crate::files;
+
+const BACKENDS: [&str; 2] = ["herdr", "rex"];
+
+/// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
+const DEFAULTS: [(&str, &str); 34] = [
+    ("PEFLEET_BACKEND", "herdr"),
+    ("PEFLEET_HERDR", "herdr"),
+    ("PEFLEET_REX", "rex"),
+    ("PEFLEET_REX_READY_SECS", "60"),
+    ("PEFLEET_REX_ENTER_DELAY", "1"),
+    ("PEFLEET_NOTIFY", ""),
+    ("PEFLEET_AGENT_KIND", "claude"),
+    ("PEFLEET_AGENT_ARGS", ""),
+    ("PEFLEET_MAX_PARALLEL", "2"),
+    ("PEFLEET_TICK_SECS", "20"),
+    ("PEFLEET_WAIT_HUMAN", "1"),
+    ("PEFLEET_TIMEOUT_MIN", "60"),
+    ("PEFLEET_IDLE_GRACE_SECS", "120"),
+    ("PEFLEET_STALL_SECS", "300"),
+    ("PEFLEET_COMMAND_WAIT", "1"),
+    ("PEFLEET_STALL_COMMAND_SECS", "1800"),
+    ("PEFLEET_PS", "ps"),
+    ("PEFLEET_TRANSCRIPT", "1"),
+    ("PEFLEET_TRANSCRIPT_TAIL", "200"),
+    ("PEFLEET_VERIFY_SECS", "15"),
+    ("PEFLEET_READ_LINES", "400"),
+    ("PEFLEET_PARK_HOLDS", "1"),
+    ("PEFLEET_WORKTREE", "1"),
+    ("PEFLEET_WORKTREE_ROOT", ""),
+    ("PEFLEET_WORKTREE_COPY", ""),
+    ("PEFLEET_WORKTREE_SETUP", ""),
+    ("PEFLEET_SETUP_TIMEOUT_SECS", "600"),
+    ("PEFLEET_MERGE_AFTER", "1"),
+    ("PEFLEET_BASE", "HEAD"),
+    ("PEFLEET_BRANCH_PREFIX", "pefleet/"),
+    ("PEFLEET_REQUIRE_COMMIT", "1"),
+    ("PEFLEET_EXTENSION_TIMEOUT_SECS", "60"),
+    ("PEFLEET_WATCH_SECS", "300"),
+    ("PEFLEET_MAX_ERRANDS", "2"),
+];
+
+/// Runs `pefleet.conf` and prints the settings (`set`), what other programs get (`env`), and `end`. It
+/// works with bash 3.2. What the file itself prints goes to the standard error. The two directories are
+/// arguments, because as variables of the environment they would count as exported. And a common name for the
+/// variable of the loops could be one that the user has.
+const LOADER: &str = r#"set -uo pipefail
+shopt -u patsub_replacement 2>/dev/null
+exec 3>&1 1>&2
+PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
+. "$PEFLEET_HOME/pefleet.conf" 3>&-
+{
+  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR; do
+    [ -z "${!_pefleet_+x}" ] || printf 'set %s=%s\0' "$_pefleet_" "${!_pefleet_}"
+  done
+  compgen -e | while IFS= read -r _pefleet_; do printf 'env %s=%s\0' "$_pefleet_" "${!_pefleet_-}"; done
+  printf 'end\0'
+} >&3
+"#;
+
+type Environment = BTreeMap<OsString, OsString>;
+
+/// What a process is started with
+pub struct Given {
+    pub environment: Environment,
+    pub executable: PathBuf,
+    /// Without the name of the program
+    pub arguments: Vec<OsString>,
+    /// The current directory, with links resolved
+    pub dir: PathBuf,
+}
+
+impl Given {
+    pub fn of_this_process() -> Result<Given, String> {
+        let dir = std::env::current_dir().map_err(|e| format!("no current directory: {e}"))?;
+        let executable = std::env::current_exe();
+        Ok(Given {
+            environment: std::env::vars_os().collect(),
+            executable: executable.map_err(|e| format!("cannot find the executable: {e}"))?,
+            arguments: std::env::args_os().skip(1).collect(),
+            dir,
+        })
+    }
+
+    fn variable(&self, name: &str) -> Option<&OsString> {
+        let value = self.environment.get(OsStr::new(name));
+        value.filter(|value| !value.is_empty())
+    }
+
+    /// The current directory as the shell calls it. With links in it, `$PWD` is another path than the one
+    /// that the system knows, and goals are added with the former.
+    fn logical_dir(&self) -> PathBuf {
+        let same = |path: &PathBuf| {
+            let place = |path: &Path| fs::metadata(path).ok().map(|m| (m.dev(), m.ino()));
+            path.is_absolute() && place(path).is_some() && place(path) == place(&self.dir)
+        };
+        let shell = self.variable("PWD").map(PathBuf::from).filter(same);
+        shell.unwrap_or_else(|| self.dir.clone())
+    }
+}
+
+pub struct Loaded {
+    pub settings: Settings,
+    /// How the environment of other programs differs from the one that was given. A variable without a
+    /// value is taken away.
+    pub environment: Vec<(OsString, Option<OsString>)>,
+}
+
+/// Why there are no settings
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stop {
+    Failure(String),
+    /// `pefleet.conf` ended the shell. The shell has said why.
+    Exit(i32),
+}
+
+pub fn load(given: &Given) -> Result<Loaded, Stop> {
+    let cwd = given.logical_dir();
+    let home = given.variable("PEFLEET_HOME").map(PathBuf::from);
+    let home = cwd.join(home.unwrap_or_else(|| ".pefleet".into()));
+    // Resolved now, because the executable may be replaced while this process runs. A PEFLEET_DIR from
+    // outside does not count: an extension gets the one of the pefleet that started it.
+    let dir = files::shipped(&given.executable);
+
+    let conf = home.join("pefleet.conf");
+    let (mut set, env) = if conf.is_file() {
+        let printed = run_conf(given, &conf, &home, &dir)?;
+        (printed.set, Some(printed.env))
+    } else {
+        let names = |(name, value): (&OsString, &OsString)| {
+            Some((name.to_str()?.to_string(), value.clone()))
+        };
+        (given.environment.iter().filter_map(names).collect(), None)
+    };
+    for (name, path) in [("PEFLEET_HOME", &home), ("PEFLEET_DIR", &dir)] {
+        // The file may change them.
+        if env.is_none() || set.get(name).is_none_or(|value| value.is_empty()) {
+            set.insert(name.into(), path.into());
+        }
+    }
+    let environment = match env {
+        Some(env) => differences(&given.environment, &env),
+        // Like the shell: what was exported stays so, with the new value.
+        None => [("PEFLEET_HOME", home), ("PEFLEET_DIR", dir)]
+            .into_iter()
+            .filter(|(name, _)| given.environment.contains_key(OsStr::new(name)))
+            .map(|(name, path)| (name.into(), Some(path.into())))
+            .collect(),
+    };
+    let settings = Settings::from_values(cwd, set).map_err(Stop::Failure)?;
+    Ok(Loaded {
+        settings,
+        environment,
+    })
+}
+
+struct Printed {
+    set: BTreeMap<String, OsString>,
+    env: Environment,
+}
+
+fn run_conf(given: &Given, conf: &Path, home: &Path, dir: &Path) -> Result<Printed, Stop> {
+    let failed =
+        |error: io::Error| Stop::Failure(format!("cannot read {}: {error}", conf.display()));
+    let mut out = scratch_file(home)?;
+    let status = Command::new("bash")
+        .args(["-c", LOADER])
+        .arg(&given.executable)
+        .args([home, dir])
+        .args(&given.arguments)
+        .env_clear()
+        .envs(&given.environment)
+        .current_dir(&given.dir)
+        .stdin(Stdio::inherit())
+        .stdout(out.try_clone().map_err(failed)?)
+        .status()
+        .map_err(failed)?;
+    let mut bytes = Vec::new();
+    out.rewind().map_err(failed)?;
+    out.read_to_end(&mut bytes).map_err(failed)?;
+    parse(&bytes).ok_or_else(|| {
+        let signal = || 128 + status.signal().unwrap_or(0);
+        match status.code().unwrap_or_else(signal) {
+            // So ends `bash -c` at a variable that is not set. In a script, the same is a 1.
+            127 => Stop::Exit(1),
+            code => Stop::Exit(code),
+        }
+    })
+}
+
+/// A file without a name. With a pipe, a process that `pefleet.conf` leaves in the background could hold
+/// the other end, and pefleet would wait for that process.
+fn scratch_file(home: &Path) -> Result<File, Stop> {
+    let temporary = std::env::temp_dir();
+    let file = scratch_file_in(&temporary).or_else(|_| scratch_file_in(home));
+    file.map_err(|error| Stop::Failure(format!("cannot create a temporary file: {error}")))
+}
+
+fn scratch_file_in(dir: &Path) -> io::Result<File> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    loop {
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let path = dir.join(format!("pefleet.{}.{n}.conf", process::id()));
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true).mode(0o600);
+        match options.open(&path) {
+            Ok(file) => {
+                fs::remove_file(&path)?;
+                return Ok(file);
+            }
+            // Another process with the same number has left it behind.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// What [`LOADER`] prints. `None` if it did not get to the end.
+fn parse(bytes: &[u8]) -> Option<Printed> {
+    let records = bytes.strip_suffix(b"end\0")?;
+    let mut printed = Printed {
+        set: BTreeMap::new(),
+        env: Environment::new(),
+    };
+    for record in records.split(|byte| *byte == 0) {
+        let Some((kind, variable)) = record.split_at_checked(4) else {
+            continue; // after the last one
+        };
+        let at = variable.iter().position(|byte| *byte == b'=')?;
+        let name = OsStr::from_bytes(&variable[..at]);
+        let value = OsString::from_vec(variable[at + 1..].to_vec());
+        if kind == b"set " {
+            printed.set.insert(name.to_str()?.into(), value);
+        } else {
+            printed.env.insert(name.into(), value);
+        }
+    }
+    Some(printed)
+}
+
+fn differences(before: &Environment, after: &Environment) -> Vec<(OsString, Option<OsString>)> {
+    // The shell sets these for itself. And it does not pass on what cannot be the name of a variable.
+    let own = |name: &OsStr| {
+        ["_", "_pefleet_", "SHLVL", "PWD", "OLDPWD"]
+            .iter()
+            .any(|own| name == *own)
+    };
+    let changed = after
+        .iter()
+        .filter(|(name, value)| !own(name) && before.get(*name) != Some(value))
+        .map(|(name, value)| (name.clone(), Some(value.clone())));
+    let gone = before
+        .keys()
+        .filter(|name| !own(name) && !after.contains_key(*name) && is_variable(name))
+        .map(|name| (name.clone(), None));
+    changed.chain(gone).collect()
+}
+
+fn is_variable(name: &OsStr) -> bool {
+    let bytes = name.as_bytes();
+    let word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    !bytes.is_empty() && !bytes[0].is_ascii_digit() && bytes.iter().all(word)
+}
+
+#[derive(Debug)]
+pub struct Settings {
+    /// `PEFLEET_HOME`
+    pub home: PathBuf,
+    /// `PEFLEET_DIR`, where the files are that come with pefleet
+    pub dir: PathBuf,
+    /// The directory in which pefleet was started
+    pub cwd: PathBuf,
+    pub queue: PathBuf,
+    pub log: PathBuf,
+    pub verdicts: PathBuf,
+    /// The terminal for goals that name none, and for notifications
+    pub backend: String,
+    pub kernel: Config,
+    /// Where goals start from that say nothing else
+    pub base: String,
+    pub require_commit: bool,
+    /// The command for a new worktree. Empty if there is none
+    pub setup: String,
+    /// Zero means no limit, here and for extensions.
+    pub setup_limit: Duration,
+    pub extension_limit: Duration,
+    pub tick: Duration,
+    pub wait_human: bool,
+    merge_after: bool,
+    transcripts: Option<PathBuf>,
+    transcript_tail: usize,
+    read_lines: u32,
+    rex_ready_secs: u32,
+    rex_enter_delay: Duration,
+    values: BTreeMap<String, OsString>,
+}
+
+impl Settings {
+    /// `set` has the variables of the shell. An empty one counts as unset.
+    pub fn from_values(cwd: PathBuf, set: BTreeMap<String, OsString>) -> Result<Settings, String> {
+        let given = |name: &str| set.get(name).filter(|value| !value.is_empty()).cloned();
+        let home = PathBuf::from(given("PEFLEET_HOME").unwrap_or_else(|| ".pefleet".into()));
+        let claude = given("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+        let claude = claude
+            .unwrap_or_else(|| PathBuf::from(given("HOME").unwrap_or_default()).join(".claude"));
+
+        // An extension gets all of them, so the defaults are part of it.
+        let mut values: BTreeMap<String, OsString> = set
+            .iter()
+            .filter(|(name, _)| name.starts_with("PEFLEET_") && is_variable(name.as_ref()))
+            .filter(|(name, _)| *name != "PEFLEET_SNAPSHOT")
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect();
+        let mut default = |name: &str, value: OsString| {
+            if given(name).is_none() {
+                values.insert(name.into(), value);
+            }
+        };
+        for (name, value) in DEFAULTS {
+            default(name, value.into());
+        }
+        default("PEFLEET_QUEUE", home.join("queue.json").into());
+        default("PEFLEET_LOG", home.join("pefleet.log").into());
+        default("PEFLEET_VERDICT_DIR", home.join("verdicts").into());
+        default("PEFLEET_TRANSCRIPT_ROOT", claude.join("projects").into());
+
+        let read = Values(&values);
+        let backend = read.text("PEFLEET_BACKEND");
+        if !BACKENDS.contains(&backend.as_str()) {
+            let all = BACKENDS.join(" ");
+            return Err(format!(
+                "invalid PEFLEET_BACKEND: {backend} (use one of: {all})"
+            ));
+        }
+        Ok(Settings {
+            dir: read.path("PEFLEET_DIR"),
+            cwd,
+            queue: read.path("PEFLEET_QUEUE"),
+            log: read.path("PEFLEET_LOG"),
+            verdicts: read.path("PEFLEET_VERDICT_DIR"),
+            backend,
+            kernel: Config {
+                max_parallel: read.count("PEFLEET_MAX_PARALLEL")?,
+                park_holds: read.on("PEFLEET_PARK_HOLDS"),
+                timeout_min: read.number("PEFLEET_TIMEOUT_MIN")?,
+                idle_grace_secs: read.number("PEFLEET_IDLE_GRACE_SECS")?,
+                stall_secs: read.number("PEFLEET_STALL_SECS")?,
+                command_wait: read.on("PEFLEET_COMMAND_WAIT"),
+                stall_command_secs: read.number("PEFLEET_STALL_COMMAND_SECS")?,
+                worktree: read.on("PEFLEET_WORKTREE"),
+                branch_prefix: read.text("PEFLEET_BRANCH_PREFIX"),
+                watch_secs: read.number("PEFLEET_WATCH_SECS")?,
+                max_errands: read.count("PEFLEET_MAX_ERRANDS")?,
+                verify_secs: read.number("PEFLEET_VERIFY_SECS")?,
+            },
+            base: read.text("PEFLEET_BASE"),
+            require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),
+            setup: read.text("PEFLEET_WORKTREE_SETUP"),
+            setup_limit: Duration::from_secs(read.count("PEFLEET_SETUP_TIMEOUT_SECS")?),
+            extension_limit: Duration::from_secs(read.count("PEFLEET_EXTENSION_TIMEOUT_SECS")?),
+            tick: read.seconds("PEFLEET_TICK_SECS")?,
+            wait_human: read.on("PEFLEET_WAIT_HUMAN"),
+            merge_after: read.on("PEFLEET_MERGE_AFTER"),
+            transcripts: read
+                .on("PEFLEET_TRANSCRIPT")
+                .then(|| read.path("PEFLEET_TRANSCRIPT_ROOT")),
+            transcript_tail: read.count("PEFLEET_TRANSCRIPT_TAIL")?,
+            read_lines: read.count("PEFLEET_READ_LINES")?,
+            rex_ready_secs: read.count("PEFLEET_REX_READY_SECS")?,
+            rex_enter_delay: read.seconds("PEFLEET_REX_ENTER_DELAY")?,
+            home,
+            values,
+        })
+    }
+
+    /// Every `PEFLEET_*`, also those that only the user knows
+    pub fn values(&self) -> &BTreeMap<String, OsString> {
+        &self.values
+    }
+
+    fn program(&self, name: &str) -> Program {
+        Program::new(self.values.get(name).cloned().unwrap_or_default())
+    }
+
+    pub fn git(&self) -> Program {
+        Program::new("git")
+    }
+
+    /// `None` if there is no such terminal. A person can write anything into the queue.
+    pub fn terminal(&self, backend: &str) -> Option<Box<dyn Terminal>> {
+        match backend {
+            "herdr" => Some(Box::new(Herdr {
+                program: self.program("PEFLEET_HERDR"),
+                read_lines: self.read_lines,
+                scratch: self.home.clone(),
+                handover_limit: Duration::from_secs(10),
+                stop: None,
+            })),
+            "rex" => Some(Box::new(Rex {
+                program: self.program("PEFLEET_REX"),
+                ps: self.program("PEFLEET_PS"),
+                read_lines: self.read_lines as usize,
+                ready_secs: self.rex_ready_secs,
+                enter_delay: self.rex_enter_delay,
+                second: Duration::from_secs(1),
+                osascript: Program::new("osascript"),
+                notify_send: Program::new("notify-send"),
+            })),
+            _ => None,
+        }
+    }
+
+    pub fn harness(&self) -> ClaudeCode {
+        let text = |name| Values(&self.values).text(name);
+        ClaudeCode {
+            kind: text("PEFLEET_AGENT_KIND"),
+            args: text("PEFLEET_AGENT_ARGS"),
+            projects: self.transcripts.clone(),
+            tail: self.transcript_tail,
+        }
+    }
+
+    pub fn worktrees(&self) -> Worktrees {
+        let read = Values(&self.values);
+        let root = read.path("PEFLEET_WORKTREE_ROOT");
+        Worktrees {
+            git: self.git(),
+            root: (!root.as_os_str().is_empty()).then_some(root),
+            copy: read.text("PEFLEET_WORKTREE_COPY"),
+            merge_after: self.merge_after,
+            base: self.base.clone(),
+            fetch_log: self.home.join("fetch.log"),
+            fetch_limit: Duration::from_secs(60),
+            stop: None,
+        }
+    }
+
+    /// The user's own command for notifications
+    pub fn notifier(&self) -> Option<Program> {
+        Some(self.program("PEFLEET_NOTIFY")).filter(|program| !program.path.is_empty())
+    }
+}
+
+struct Values<'a>(&'a BTreeMap<String, OsString>);
+
+impl Values<'_> {
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.get(name).map(PathBuf::from).unwrap_or_default()
+    }
+    fn text(&self, name: &str) -> String {
+        let value = self.0.get(name).map(|value| value.to_string_lossy());
+        value.unwrap_or_default().into_owned()
+    }
+    fn on(&self, name: &str) -> bool {
+        self.text(name) == "1"
+    }
+    fn not_a_number(&self, name: &str) -> String {
+        format!("invalid {name}: {} (a number is needed)", self.text(name))
+    }
+    fn number(&self, name: &str) -> Result<i64, String> {
+        let number = self.text(name).trim().parse();
+        number.map_err(|_| self.not_a_number(name))
+    }
+    /// A negative number counts as 0.
+    fn count<T: TryFrom<i64>>(&self, name: &str) -> Result<T, String> {
+        let number = self.number(name)?.max(0);
+        T::try_from(number).map_err(|_| self.not_a_number(name))
+    }
+    /// May have a fraction, as for `sleep`
+    fn seconds(&self, name: &str) -> Result<Duration, String> {
+        let seconds = self.text(name).trim().parse().ok();
+        let seconds = seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+        seconds.ok_or_else(|| self.not_a_number(name))
+    }
+}

@@ -188,7 +188,7 @@ fn run(case: &Case) -> Result<(), String> {
 /// The text is compared where the case gives one. It has to, unless the kind says everything.
 fn refusal_json(refusal: &Refusal, expected: &Value) -> Value {
     let mut actual = match refusal.kind {
-        Kind::No => json!({"kind": "no", "text": refusal.text}),
+        Kind::No | Kind::Problems => json!({"kind": "no", "text": refusal.text}),
         Kind::Wait => json!({"kind": "wait", "text": refusal.text}),
         Kind::Stale => json!({"kind": "stale"}),
         Kind::Need(Need::Check(i)) => json!({"kind": "need", "fact": {"check": i}}),

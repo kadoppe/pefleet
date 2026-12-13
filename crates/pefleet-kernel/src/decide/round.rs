@@ -44,9 +44,7 @@ impl Look<'_> {
             .ok_or(Refusal::need(Need::Commit))
     }
 
-    /// The transcript, and for how long the worker has been silent. Counts from the last record, the request or
-    /// the nudge, whichever is newest. Otherwise the age of older records would count as a stall right after a
-    /// request.
+    /// The transcript, and for how long the worker has been silent
     fn silence(&self) -> Result<Option<(&Transcript, i64)>, Refusal> {
         match self
             .facts
@@ -55,10 +53,7 @@ impl Look<'_> {
             .ok_or(Refusal::need(Need::Record))?
         {
             Record::None => Ok(None),
-            Record::Found(t) => {
-                let asked = self.goal.int("started_at").max(self.goal.int("nudged_at"));
-                Ok(Some((t, (self.now - t.last.max(asked)).max(0))))
-            }
+            Record::Found(t) => Ok(Some((t, self.goal.silence(t.last, self.now)))),
         }
     }
 
