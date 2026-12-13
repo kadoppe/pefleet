@@ -295,6 +295,9 @@ impl Work<'_> {
                     "check_state",
                     "warnings",
                 ]);
+            } else {
+                // A rejection has done this already, unless it was one of an earlier version.
+                g.forget_later_arrivals();
             }
         });
         self.log(format!("MARK {id}: set to {status} by a person"));

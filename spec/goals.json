@@ -580,6 +580,31 @@
     "do": [{"log": "MARK a: set to done by a person"}]
   },
   {
+    "name": "a person says that a goal is done that an earlier version sent back: it is not known when it reached the later steps",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "two", "prompt": "do two"},
+            {"name": "look", "type": "gate"}
+          ],
+          "reached": {"two": {"at": 1, "commit": "c1"}, "look": {"at": 2, "commit": "c2"}}
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {"set": {"status": "done", "marked_by_human_at": 10000, "reached": {"two": {"at": 1, "commit": "c1"}}}}
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
     "name": "reset forgets the progress",
     "now": 10000,
     "queue": {

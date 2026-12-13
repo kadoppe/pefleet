@@ -419,6 +419,45 @@
     ]
   },
   {
+    "name": "accepted: the next step is a gate with hold, and another goal has the resources by now",
+    "now": 10000,
+    "config": {"park_holds": false},
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "hold": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]}
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": ""}
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "gate_since": 10000, "released": true, "step": 1, "accepted_by_human_at": 10000},
+        "unset": ["park_reason", "parked_at"]
+      }
+    },
+    "do": [
+      {"log": "ACCEPT a: a person accepted the completion reached while parked"},
+      {"log": "GATE a: waiting for a person at 2/2 look (another goal has db)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/2 look  (another goal has db)"}}
+    ]
+  },
+  {
     "name": "not accepted: it never got the step",
     "now": 10000,
     "queue": {

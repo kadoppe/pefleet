@@ -44,6 +44,8 @@ Also look at these:
 - A verdict stays where it is while the queue cannot be read or written. It used to end up in `verdicts/ignored/`.
 - A check, watcher or setup that was cut off because pefleet was told to stop no longer counts as failed.
 - The log no longer reports a crash if a goal was only parked because its next step could not begin.
+- A goal that moves on to a gate with `hold` no longer takes resources that another goal has by now. This could happen after a gate without `hold`, or after `accept` with `PEFLEET_PARK_HOLDS=0`. It now stops at the gate without them, and the log, the notification and `list` say so.
+- A goal with `after: ["a@step"]` no longer starts from a commit from before a rejection, if `a` was sent back and then marked as `done` before it reached the step again. It starts from the end of the branch of `a`.
 
 ## 0.3.0 - 2026-12-13
 

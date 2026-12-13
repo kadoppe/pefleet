@@ -389,7 +389,17 @@ impl Work<'_> {
         if !warned.is_empty() {
             body += &format!("  ({warned})");
         }
-        self.log(format!("GATE {id}: waiting for a person at {label}"));
+        let mut place = label;
+        if *goal.get("released") == true {
+            // The person may count on them, for example to try the result out.
+            let held = self.queue.held_except(id, self.config.park_holds);
+            let mut taken = goal.needs_after_work();
+            taken.retain(|r| held.contains(r));
+            let taken = taken.join(", ");
+            place += &format!(" (another goal has {taken})");
+            body += &format!("  (another goal has {taken})");
+        }
+        self.log(format!("GATE {id}: waiting for a person at {place}"));
         self.notify(format!("pefleet: {id} is waiting at a gate"), body);
     }
 

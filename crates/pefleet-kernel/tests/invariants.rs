@@ -153,6 +153,13 @@ impl Witness {
                 }));
             }
 
+            // 7. No goal has a record of reaching a step that comes after its current one.
+            let reached = goal.get("reached").as_object();
+            for step in reached.into_iter().flat_map(|steps| steps.keys()) {
+                let at = goal.step_pos(step).expect("a step of the goal");
+                assert!(at <= goal.step_idx(), "{} is not at {step}", goal.id());
+            }
+
             // Nothing that the kernel does not know gets lost.
             if let Some(before) = before {
                 assert_eq!(before.get("later"), goal.get("later"));
@@ -232,20 +239,13 @@ impl Witness {
 
 fn check_resources(queue: &Queue, config: &Config) {
     let ph = config.park_holds;
-    let hold_gate = |g: &Goal| matches!(g.status(), Status::Gate { errand: None, .. });
     let is_waiting = |g: &Goal| matches!(g.status(), Status::Waiting { .. });
     for (i, a) in queue.goals().iter().enumerate() {
         let holds = a.holds(ph);
         for b in &queue.goals()[i + 1..] {
-            // 1. A resource belongs to one goal. Except for a gate with hold: a goal that arrives there from
-            // another gate takes its resources back without asking.
+            // 1. A resource belongs to one goal.
             let both = b.holds(ph).iter().any(|r| holds.contains(r));
-            assert!(
-                !both || hold_gate(a) || hold_gate(b),
-                "{} and {}",
-                a.id(),
-                b.id()
-            );
+            assert!(!both, "{} and {}", a.id(), b.id());
         }
         // 6. Goals that wait do not wait for each other.
         if let Status::Waiting { reserved } = a.status() {

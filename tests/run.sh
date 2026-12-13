@@ -1711,6 +1711,27 @@ test_gate_with_hold_keeps_resources() {
   eq pending "$(status b)" "after a rejection the goal resumes with the same resources"
 }
 
+test_gate_with_hold_takes_nothing_from_another_goal() {
+  quiet p add a "A" --steps-file "$(steps_file '[
+    {"name": "migrate", "prompt": "migrate", "resources": ["db"]},
+    {"name": "review", "type": "gate"},
+    {"name": "try", "type": "gate", "hold": true},
+    {"name": "docs", "prompt": "document", "resources": ["db"]}]')"
+  quiet p add b "B" --steps-file "$(steps_file '[
+    {"name": "one", "prompt": "1", "resources": ["db"]}, {"name": "two", "prompt": "2", "resources": ["db"]}]')"
+  behave b working
+  quiet p tick; quiet p tick
+  eq gate "$(status a)"; eq running "$(status b)" "the first gate has released the resource"
+  quiet p approve a
+  eq "3/4 try" "$(step a)"; has "$(p list)" "without its resources"; has "$(plog)" "another goal has db"
+  finish b; behave b working; quiet p tick
+  eq "2/2 two" "$(step b)"; eq running "$(status b)" "the other goal keeps the resource for its next step"
+  quiet p approve a; quiet p tick
+  eq waiting "$(status a)" "after the approval, the goal waits for the resource"
+  finish b; quiet p tick; quiet p tick
+  eq "done" "$(status b)"; eq "4/4 docs" "$(step a)"; ng test "$(status a)" = waiting
+}
+
 # Put b (first in the queue, waiting for db) next to a (which has db and is at a gate with hold)
 hold_contest() { # hold_contest <last step of a, as JSON>
   local def='[{"name": "migrate", "prompt": "migrate", "resources": ["db"]}, {"name": "review", "type": "gate", "hold": true}, '"$1]"
@@ -2513,6 +2534,20 @@ test_step_dependency_base_after_rewind_uses_latest_arrival() {
   ng test "$first" = "$(field a .reached.review.commit)"
   quiet p add b "B" --after a@review; behave b working; quiet p tick
   ok test -e "$WT/b/design2.txt"   # after a rejection, the goal starts from the commit of the latest arrival
+}
+
+test_step_dependency_base_after_rewind_and_done_has_the_rework() {
+  setup_repo
+  add_gated a; behave a commit:design.txt
+  quiet p tick; quiet p tick
+  eq gate "$(status a)"
+  behave a human; quiet p reject a "fix it"; quiet p tick; quiet p tick
+  eq park "$(status a)"; eq "null" "$(field a .reached.review)" "a rejection takes back the arrival at later steps"
+  ( cd "$WT/a" && echo 2 > rework.txt && git add . && git commit -qm rework )
+  quiet p "done" a
+  quiet p add b "B" --after a@review; behave b working; quiet p tick
+  ok test -e "$WT/b/rework.txt"   # the goal never got back to the review, so the tip of its branch counts
+  eq "pefleet/a" "$(field b .base_ref)"
 }
 
 test_step_dependency_without_worktree() {

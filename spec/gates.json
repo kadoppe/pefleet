@@ -113,7 +113,7 @@
     ]
   },
   {
-    "name": "the next step is a gate too. With hold, it takes the resources back although another goal has them",
+    "name": "the next step is a gate with hold, and another goal has the resources by now: the goal stops there without them",
     "now": 10000,
     "queue": {
       "goals": [
@@ -139,6 +139,7 @@
           "status": "gate",
           "step": 2,
           "gate_since": 10000,
+          "released": true,
           "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
           "reached": {"try": {"at": 10000, "commit": "abc"}}
         }
@@ -146,8 +147,205 @@
     },
     "do": [
       {"log": "APPROVE a: approved 2/3 look"},
+      {"log": "GATE a: waiting for a person at 3/3 try (another goal has db)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/3 try  (another goal has db)"}}
+    ]
+  },
+  {
+    "name": "the next step is a gate with hold, and the resources are free: the goal has them again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "try", "type": "gate", "hold": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["port"]}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        }
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
       {"log": "GATE a: waiting for a person at 3/3 try"},
       {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/3 try"}}
+    ]
+  },
+  {
+    "name": "a gate with hold gets all of the resources or none",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "resources": ["port"],
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "try", "type": "gate", "hold": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 2,
+          "gate_since": 10000,
+          "released": true,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        }
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"log": "GATE a: waiting for a person at 3/3 try (another goal has db)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/3 try  (another goal has db)"}}
+    ]
+  },
+  {
+    "name": "approved at a gate with hold that the goal reached without its resources: it reserves nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "gate_since": 1000,
+          "released": true,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "try", "type": "gate", "hold": true},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 3,
+          "approvals": [{"gate": "try", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since", "released"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 3/4 try"},
+      {"reply": "a: the next round starts step 4/4 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "rejected at a gate with hold that the goal reached without its resources: it waits until they are free",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "gate_since": 1000,
+          "released": true,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "try", "type": "gate", "hold": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "try", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since", "released"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a rejection forgets when the goal reached the steps after the one it goes back to",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 3,
+          "gate_since": 1,
+          "reached": {
+            "two": {"at": 1, "commit": "c1"},
+            "look": {"at": 2, "commit": "c2"},
+            "try": {"at": 3, "commit": "c3"}
+          },
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "two", "prompt": "do two"},
+            {"name": "look", "type": "gate"},
+            {"name": "try", "type": "gate"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 1,
+          "nudges": 0,
+          "reached": {"two": {"at": 1, "commit": "c1"}},
+          "feedback": [{"step": "two", "from": "try", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 2/4 two"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
     ]
   },
   {
