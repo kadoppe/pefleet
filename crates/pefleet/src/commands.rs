@@ -18,7 +18,7 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, rounds, stop, store, times, wait};
+use crate::{adopt, facts, files, list, orchestrate, rounds, stop, store, times, wait};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -73,6 +73,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "accept" => accept(&engine, rest),
         "adopt" => adopt::run(&engine, rest),
         "clean" => clean(&engine, rest),
+        "orchestrate" => orchestrate::run(&engine, rest),
         _ => Err(Failure::Usage),
     }
 }

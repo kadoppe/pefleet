@@ -311,6 +311,22 @@ impl Place {
             .then(|| top.into())
     }
 
+    /// What a person calls the project of this queue. It is the same from everywhere in a repository.
+    pub fn project(&self) -> String {
+        if self.main {
+            return project_in(&self.cwd);
+        }
+        let mut home = logical(&self.home);
+        if !home.ends_with(STATE) {
+            // It may be a link to such a directory.
+            home = fs::canonicalize(&home).unwrap_or(home);
+        }
+        match home.parent() {
+            Some(above) if home.ends_with(STATE) => project_in(above),
+            _ => project_in(&home),
+        }
+    }
+
     /// Another queue, the nearest from here up to the top of the working tree, or else the one at the usual place.
     /// It may be a copy for a worker, or the one that the person used before pefleet looked in the main checkout, or
     /// before they set another place. Nothing here can tell.
@@ -429,6 +445,13 @@ fn first_on<'a>(
 fn itself(path: &Path) -> Option<(u64, u64)> {
     let about = fs::symlink_metadata(path).ok()?;
     Some((about.dev(), about.ino()))
+}
+
+/// The name of a directory, whichever links lead there
+pub fn project_in(dir: &Path) -> String {
+    let real = fs::canonicalize(dir).unwrap_or_else(|_| dir.into());
+    let name = real.file_name().unwrap_or(real.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 /// Are these the same directory?

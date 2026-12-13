@@ -1,5 +1,6 @@
 //! Running other programs: short calls that are waited for, and runs with a time limit.
 
+use std::convert::Infallible;
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
@@ -134,6 +135,16 @@ impl Program {
             Ok(written.is_ok() && status.success())
         };
         self.start(args, run).unwrap_or(false)
+    }
+
+    /// Become this program, with the terminal as it is: it gets every key, every change of the window and the job
+    /// control of the shell, as after a direct call. This returns only if that fails, and says why.
+    pub fn replace<S: AsRef<OsStr>>(&self, args: &[S]) -> String {
+        let run = |mut command: Command| -> io::Result<Infallible> {
+            Err(command.stdin(Stdio::inherit()).exec())
+        };
+        let Err(error) = self.start(args, run);
+        self.cannot_run(&error)
     }
 
     fn cannot_run(&self, error: &io::Error) -> String {

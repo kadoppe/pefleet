@@ -304,6 +304,38 @@ fn a_given_home_wins_and_needs_no_git() {
     assert!(dir.join("called").exists());
 }
 
+/// The session that looks after the queue has the name of the project, wherever it is started.
+#[test]
+fn the_project_has_the_name_of_its_directory() {
+    let mut start = scene();
+    let top = start.dir.to_path_buf();
+    symlink("repo", top.join("link")).unwrap();
+    let mut name = |dir: &str, home: Option<&str>| {
+        let shell = top.join(dir);
+        let environment = &mut start.given.environment;
+        environment.insert("PWD".into(), shell.into());
+        environment.remove(OsStr::new("PEFLEET_HOME"));
+        if let Some(home) = home {
+            environment.insert("PEFLEET_HOME".into(), home.into());
+        }
+        at(&mut start, &dir.replace("link/", "repo/"))
+            .settings
+            .session_name()
+    };
+    for dir in ["repo", "linked/sub", "link/sub"] {
+        assert_eq!(name(dir, None), "pefleet: repo", "{dir}");
+    }
+    // Not from the current directory, which says nothing about the queue
+    assert_eq!(name("linked", Some("../repo/.pefleet")), "pefleet: repo");
+    assert_eq!(name("linked", Some("../notes/mine")), "pefleet: mine");
+    queue(&top.join("repo/.pefleet"));
+    symlink("repo/.pefleet", top.join("state")).unwrap();
+    assert_eq!(name("linked", Some("../state")), "pefleet: repo");
+    run_git(&top.join("repo"), &["config", "pefleet.home", "../notes/x"]);
+    queue(&top.join("notes/x"));
+    assert_eq!(name("linked", None), "pefleet: repo");
+}
+
 #[test]
 fn a_git_that_does_not_know_is_no_reason_to_guess() {
     let mut start = scene();

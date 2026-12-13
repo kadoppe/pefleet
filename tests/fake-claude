@@ -1,0 +1,18 @@
+#!/bin/bash
+# A stand-in for Claude Code as a person starts it. Workers are played by fake-herdr.
+#
+# State, under $STUB:
+#   claude-sessions.json  what "agents --json" prints (written by the test, an empty list by default)
+#   claude-old            if this file exists, "agents --json" fails as in a version without it
+#   claude-started        one line each: the PID, the directory, the first line of the standard input, and the arguments
+set -u
+STUB="${STUB:?STUB is not set}"
+
+if [ "$*" = "agents --json" ]; then
+  [ ! -f "$STUB/claude-old" ] || { echo "error: unknown option '--json'" >&2; exit 1; }
+  cat "$STUB/claude-sessions.json" 2>/dev/null || echo "[]"
+  exit 0
+fi
+IFS= read -r typed || true
+printf '%s\n' "$$" "$(pwd -P)" "$typed" "$@" > "$STUB/claude-started"
+exit 7

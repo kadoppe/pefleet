@@ -7,6 +7,7 @@
 #
 #   blocks/<block>   the agent's name. Gone once the session is killed
 #   typed/<block>    text written but not submitted yet
+#   no-tab-rename    if this file exists, window rename fails
 set -u
 STUB="${STUB:?STUB is not set}"
 HERDR="$(dirname "$0")/fake-herdr"
@@ -52,6 +53,11 @@ case "${words[*]:0:1}" in
         else echo '{"records":[]}'; fi ;;
       *) fail "unsupported method: ${words[2]}" ;;
     esac ;;
+  window)
+    # Without this variable, the real one renames a window that somebody else may be looking at.
+    [ "${words[1]}" = "rename" ] && [ -n "${REX_BLOCK:-}" ] || fail "not from a block: $*"
+    [ ! -f "$STUB/no-tab-rename" ] || fail "no such window"
+    echo "renamed the window of $REX_BLOCK" >> "$STUB/rex-calls.log" ;;
   send) cat >> "$STUB/typed/$block" ;;
   send-key)
     [ "${words[1]}" = "enter" ] || fail "unsupported key: ${words[1]}"

@@ -29,15 +29,17 @@ use crate::place::{self, Place, is_same, logical, quoted};
 const BACKENDS: [&str; 2] = ["herdr", "rex"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 34] = [
+const DEFAULTS: [(&str, &str); 36] = [
     ("PEFLEET_BACKEND", "herdr"),
     ("PEFLEET_HERDR", "herdr"),
     ("PEFLEET_REX", "rex"),
+    ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_REX_READY_SECS", "60"),
     ("PEFLEET_REX_ENTER_DELAY", "1"),
     ("PEFLEET_NOTIFY", ""),
     ("PEFLEET_AGENT_KIND", "claude"),
     ("PEFLEET_AGENT_ARGS", ""),
+    ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_TICK_SECS", "20"),
     ("PEFLEET_WAIT_HUMAN", "1"),
@@ -194,6 +196,7 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     {
         return Err(Stop::Failure(place.refusal(&settings.home, &other)));
     }
+    settings.project = place.project();
     settings.here = place.here;
     settings.linked = place.linked;
     settings.given_home = place.given;
@@ -336,6 +339,8 @@ pub struct Settings {
     linked: Option<PathBuf>,
     /// `PEFLEET_HOME` from the environment, absolute
     given_home: Option<PathBuf>,
+    /// What a person calls the project of this queue
+    project: String,
     pub queue: PathBuf,
     pub log: PathBuf,
     pub verdicts: PathBuf,
@@ -409,6 +414,7 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
+            project: place::project_in(&cwd),
             cwd,
             log: read.path("PEFLEET_LOG"),
             verdicts: read.path("PEFLEET_VERDICT_DIR"),
@@ -456,6 +462,15 @@ impl Settings {
             Some(home) => format!("PEFLEET_HOME={} pefleet {words}", quoted(home)),
             None => format!("pefleet {words}"),
         }
+    }
+
+    /// The name of the session in which a person talks to an agent about this queue
+    pub fn session_name(&self) -> String {
+        let name = Values(&self.values).text("PEFLEET_ORCHESTRATE_NAME");
+        if name.is_empty() {
+            return format!("pefleet: {}", self.project);
+        }
+        name
     }
 
     /// The directory for a goal, from what a person has typed. A goal means the same wherever it is added, so a
@@ -516,6 +531,12 @@ impl Settings {
         (self.terminals)(self, backend)
     }
 
+    /// Every terminal that pefleet knows, for what does not depend on where the workers run
+    pub fn all_terminals(&self) -> Vec<Box<dyn Terminal>> {
+        let known = BACKENDS.iter();
+        known.filter_map(|backend| self.terminal(backend)).collect()
+    }
+
     pub fn real_terminal(&self, backend: &str) -> Option<Box<dyn Terminal>> {
         match backend {
             "herdr" => Some(Box::new(Herdr {
@@ -542,6 +563,9 @@ impl Settings {
     pub fn harness(&self) -> ClaudeCode {
         let text = |name| Values(&self.values).text(name);
         ClaudeCode {
+            program: self.program("PEFLEET_CLAUDE"),
+            list_limit: Duration::from_secs(10),
+            scratch: self.home.clone(),
             kind: text("PEFLEET_AGENT_KIND"),
             args: text("PEFLEET_AGENT_ARGS"),
             projects: self.transcripts.clone(),

@@ -12,6 +12,10 @@ What users notice, newest version first. The version is that of the program. Bef
   - Go on as before, from the top of the main checkout: `PEFLEET_HOME=/path/to/.pefleet pefleet ...`. Read what is in the directory first, and again when a pull has changed it.
 - **If a daemon is running during the update** and your `.pefleet` is tracked, `pefleet stop` needs `PEFLEET_HOME` as well.
 
+### Added
+
+- `pefleet orchestrate` starts the session of Claude Code in which you talk about the queue, or resumes it. The session and its tab have a name that you can find, such as `pefleet: my-project`, and there is one for each queue.
+
 ## 0.5.0 - 2026-12-13
 
 ### What you have to do

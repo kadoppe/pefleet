@@ -189,6 +189,18 @@ impl Terminal for Herdr {
         ]);
     }
 
+    fn name_tab(
+        &self,
+        variable: &dyn Fn(&str) -> Option<String>,
+        name: &str,
+    ) -> Option<Result<(), String>> {
+        let tab = variable("HERDR_TAB_ID").filter(|tab| !tab.is_empty())?;
+        Some(match self.limited(&["tab", "rename", &tab, name]) {
+            (true, _) => Ok(()),
+            (false, out) => Err(error_of(&out)),
+        })
+    }
+
     fn handover(&self) -> Option<&dyn Handover> {
         Some(self)
     }
