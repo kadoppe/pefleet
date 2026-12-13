@@ -1028,6 +1028,15 @@ goal never gets two errands for the same key. The key is written to the queue to
 errand, before anything is sent. If the orchestrator dies in between, an errand may be lost, and a
 person hears about it. It is never sent twice.
 
+The key decides what counts as the same problem. For a conflict it is made of the commits on both
+sides, for a failed check of the commits it failed on. A worker that could not fix anything is left
+alone, until somebody pushes and the situation is a new one. Such a watcher also has to wait for the
+whole answer. If it reported the first failed check while others still run, the key would be used up
+before the rest is known.
+
+The worker gets the names and links of the failed checks, and not the logs. Strangers can write into
+logs and descriptions, and what a watcher prints is an instruction.
+
 A request that cannot be sent yet, because a resource is taken, is thrown away. By the time there is
 room, the problem may be gone or another one. The watcher is asked again instead.
 
@@ -1094,8 +1103,10 @@ at gates. It does not do the following.
 - **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
   another notification or end the daemon. The daemon waits until someone acts on the goal or stops
   it.
-- **Watchers for real tools.** The mechanism for looking after goals at a gate exists, but no watcher
-  that detects conflicts or CI failures comes with it.
+- **Watching anything but conflicts and CI on GitHub.** The watchers that come with it look at these
+  two. Review comments and other services need a watcher of your own.
+- **A limit on errands.** The key keeps a goal from getting two errands for the same problem. A worker
+  whose fixes never work makes a new problem with every push, and gets an errand for each.
 - **Splitting up work.** There is no way to have an agent propose goals from a large request and
   queue them after validation and approval.
 - **Limits on automatic intake.** If goals were imported from an external task tracker, they would

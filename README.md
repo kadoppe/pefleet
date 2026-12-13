@@ -276,7 +276,7 @@ Checks get these variables, and every `PEFLEET_*` setting, including your own fr
 ./pefleet.sh add search "Build the search API" --pipeline overnight
 ```
 
-Both end in draft pull requests on GitHub. They need worktrees, Claude Code, the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. The design goes to `{{state}}/design.md`, outside the repository, so the agent also needs permission to write there.
+Both end in draft pull requests on GitHub. While a goal of `overnight` waits for your review, and after that until `clean`, its pull requests are [watched](#shipped-watchers) for conflicts and failed checks. They need worktrees, Claude Code, the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. The design goes to `{{state}}/design.md`, outside the repository, so the agent also needs permission to write there.
 
 Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough.
 
@@ -315,13 +315,13 @@ The pull request of a goal that builds on another one with `--after` goes to the
 
 ### Watching goals that wait
 
-A goal can wait at a gate for days. Meanwhile its pull requests can get conflicts, or their CI can fail. A gate can name **watchers**, programs of yours that notice such things, and the worker then fixes them while the goal goes on waiting.
+A goal can wait at a gate for days. Meanwhile its pull requests can get conflicts, or their CI can fail. A gate can name **watchers**, programs that notice such things, and the worker then fixes them while the goal goes on waiting.
 
 ```json
-{ "name": "await-review", "type": "gate", "watch": ["ci/state"], "watch_checks": ["tests"] }
+{ "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci"], "watch_checks": ["github/pr"] }
 ```
 
-A watcher is found, run and limited in time like a [check](#checks), and gets the same variables. `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until `clean`, with the last gate the goal passed. No watcher comes with pefleet.
+A watcher is found, run and limited in time like a [check](#checks), and gets the same variables. `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until `clean`, with the last gate the goal passed. Two watchers [come with pefleet](#shipped-watchers), and you can write your own.
 
 | Exit code | Meaning | What pefleet does |
 |---|---|---|
@@ -359,6 +359,27 @@ While the worker is on an errand:
 - `rm` is refused, and `clean` keeps the goal.
 
 A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, `list` says so. pefleet does not start a new one just to watch.
+
+#### Shipped watchers
+
+| Watcher | Sends an errand when | Looks again later while |
+|---|---|---|
+| `github/conflicts` | an open pull request of the goal conflicts with its base. A new commit on either side counts as a new problem | GitHub is still computing whether it can be merged |
+| `github/ci` | a check failed on an open pull request. Cancelled runs do not count. A new commit on the pull request counts as a new problem | any check on an open pull request is still running |
+
+Both look at the pull requests in `prs.json`, which the check `github/pr` writes to the state directory of the goal. Merged and closed ones are left alone. Without that file there is nothing to watch. The gate of `overnight` has both watchers. For a gate of your own:
+
+- An earlier step needs the check `github/pr` and `push`, and also `any_branch` if the work is split into several branches.
+- Put `github/pr` into `watch_checks`. It makes sure that the fix was pushed, and updates `prs.json`. During an errand it accepts a pull request that you have closed, so that the worker does not open another one.
+- If there is a `segments.json`, put `split/check` before it. It makes sure that the fix is in all branches. Without a `segments.json` it fails.
+
+For a conflict, the worker merges the base into the lowest open branch and that branch into the ones above it. It never rebases. If a conflict needs a decision about behavior, it pushes nothing and you are notified. For a failed check, it finds the cause. It does not fix what fails on the base branch as well, but says so. The request contains the names and links of the failed checks and nothing else from them, because strangers can write into logs and descriptions.
+
+`PEFLEET_GITHUB_CI_IGNORE` is an extended regular expression for the names of checks that do not matter, for example `^(coverage|review)`. It is empty by default, so all matter. If it is not valid, you are notified that the watcher is broken. **Ignore checks that can stay unfinished**, such as a status that waits for an approval. Until they end, `github/ci` reports no failure at all.
+
+Both watchers and the checks above use the [GitHub CLI](https://cli.github.com/). It has to be logged in (`gh auth login`) for the user and in the environment that the daemon runs in, and to be allowed to read pull requests, checks and commit statuses. The login that `gh auth login` creates in the browser is enough. Others report that fine-grained personal access tokens cannot read checks. We have not tried them. For GitHub Enterprise, log in to its host.
+
+If GitHub cannot be asked, or the answer is not as expected, the watchers look again at the next interval and tell nobody, even if `gh` is logged out. The last answer is in `$PEFLEET_HOME/extension-logs/<goal>.github.conflicts.out` and `<goal>.github.ci.out`.
 
 ## When a goal waits for a person
 
@@ -695,7 +716,8 @@ For settings that are on or off, `1` means on and `0` means off.
 - **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
 - **Real runs of the newer features, on both terminals:** a check that sent the worker back and passed after the fix, a step that pushed to a local remote, a pipeline with a prompt file and rules, and a wait for a background command. On Herdr only: a setup command, a branch name and a model set for one goal, a step that ended on another branch, and a check that only warns. On Rex only: a nudge for an agent that stopped without a declaration, a check that asked for a person, and a check that ran into its time limit. Each was tried once or twice, on macOS.
 - **One real run of `overnight`, on Herdr on macOS:** a small command-line program, from the requirements to two stacked pull requests, then a rejection back to `impl` and the same way again. The remote was local, and a script took the place of the GitHub CLI. The checks `github/pr` and `github/screenshots` have been tried on their own with pull requests on GitHub, without changing them.
-- **Never tried for real:** watchers and errands, `quick`, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **Asked the real GitHub, without changing anything:** `github/conflicts` and `github/ci`, each run on its own for public pull requests with conflicts, failed checks, running checks and no checks.
+- **Never tried for real:** errands, also those from `github/conflicts` and `github/ci`, `quick`, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 
@@ -706,6 +728,8 @@ For settings that are on or off, `1` means on and `0` means off.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
 - All rounds stop while a setup command, a check or a watcher runs. Once the watchers of a round have taken longer than `PEFLEET_TICK_SECS`, the goals that are left wait for the next round.
+- Nobody is told when the watchers for GitHub cannot ask it for a long time, or when a check never finishes. See [Shipped watchers](#shipped-watchers).
+- There is no limit to the number of errands of a goal. While a conflict waits for your decision, each new commit on the base leads to another errand, and a worker that keeps pushing fixes that do not work gets one for each push. An approval does not end this, but `clean` does.
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
@@ -717,7 +741,7 @@ The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
 
 ```text
 pefleet.sh                   the whole program
-extensions/                  checks that come with pefleet
+extensions/                  checks and watchers that come with pefleet
 pipelines/, prompts/         pipelines and their requests
 docs/PATTERN.md              the design and its reasons
 examples/queue.sample.json   a sample queue for a made-up project
