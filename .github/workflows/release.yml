@@ -90,6 +90,9 @@ jobs:
           for backend in herdr rex; do
             TEST_BACKEND=$backend PEFLEET_UNDER_TEST="$EXECUTABLE" tests/run.sh
           done
+      # These choose the terminals themselves. cargo runs them in another directory
+      - name: Run the tests from outside in Rust against it
+        run: PEFLEET_UNDER_TEST="$PWD/$EXECUTABLE" cargo test -p pefleet --test outside --locked --no-fail-fast --target "$TARGET"
       - run: packaging/pack.sh "$VERSION" "$TARGET" "$EXECUTABLE" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

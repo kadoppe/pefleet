@@ -34,9 +34,6 @@ jobs:
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked --no-fail-fast
-      - run: cargo build --release --locked
-        id: build
       # bash reads pefleet.conf and runs the extensions. Both have to work with the bash of macOS. Scripts find
       # bash through env, so that one has to be first in PATH
       - name: Put bash 3.2 first in PATH
@@ -51,6 +48,9 @@ jobs:
           version=$(env bash -c 'echo "$BASH_VERSION"')
           echo "$version"
           [[ "$version" == 3.2.* ]]
+      - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo build --release --locked
+        id: build
       - name: tests/run.sh on herdr
         run: tests/run.sh
         env:
