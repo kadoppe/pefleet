@@ -398,6 +398,11 @@ impl Workspace for Worktrees {
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
         let asked = self.repo(repo);
         let listed = asked.worktrees();
+        // It has at least the main checkout. Without an answer, nobody knows what would be lost.
+        if listed.is_empty() {
+            let repo = repo.display();
+            return Err(format!("git does not list the worktrees of {repo}"));
+        }
         let place = real(dir);
         match listed.iter().find(|listed| real(&listed.path) == place) {
             Some(Listed {
@@ -407,12 +412,11 @@ impl Workspace for Worktrees {
                 if !asked.is_on_a_ref(head) {
                     let short = head.get(..7).unwrap_or(head);
                     return Err(format!(
-                        "its HEAD is detached at {short}, and no branch or tag contains that commit"
+                        "its HEAD is detached at {short}, and git finds no branch or tag with that commit"
                     ));
                 }
             }
-            // The list is empty if git did not answer. Otherwise it has at least the main checkout.
-            None if !listed.is_empty() && is_gone(dir) => return Ok(()),
+            None if is_gone(dir) => return Ok(()),
             _ => {}
         }
         let dir = dir.to_string_lossy();

@@ -18,7 +18,7 @@ What users notice, newest version first. The version is that of the program. Bef
 
 - A goal that moves on to a gate with `hold` no longer takes resources that another goal has by now. This could happen after a gate without `hold`, or after `accept` with `PEFLEET_PARK_HOLDS=0`. It now stops at the gate without them, and the log, the notification and `list` say so.
 - A goal with `after: ["a@step"]` no longer starts from a commit from before a rejection, if `a` was sent back and then marked as `done` before it reached the step again. It starts from the end of the branch of `a`.
-- `clean` no longer loses commits that were made on a detached `HEAD`. It keeps the worktree unless a branch, a remote-tracking branch or a tag contains them.
+- `clean` no longer removes a worktree whose `HEAD` is detached at a commit that no branch, remote-tracking branch or tag contains. That commit was lost before.
 - `clean` finishes its work if pefleet ended in the middle of an earlier one. Before, it refused every time, because the worktree was already gone, and the worker's place was never closed.
 
 ## 0.4.0 - 2026-12-13

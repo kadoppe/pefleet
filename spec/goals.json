@@ -750,6 +750,13 @@
     "do": []
   },
   {
+    "name": "another clean has written down the removal already",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "cleaned_at": 9999}]},
+    "event": {"type": "cleaned", "goal": "a", "removed": true},
+    "refuse": {"kind": "stale", "text": "INFO a: changed by a person in the meantime, leaving it as it is"}
+  },
+  {
     "name": "there is no worktree",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},

@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use common::{Temp, commit, commit_text, git, info, read, repository, run_git, warn, write};
+use common::{
+    Temp, commit, commit_text, git, info, read, repository, run_git, script, warn, write,
+};
 use pefleet::drivers::git::{Listed, Repo};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::worktree::{PlainDirectory, Worktrees};
@@ -491,6 +493,18 @@ fn worktree_that_is_gone_counts_as_removed() {
     write(&wt.join("draft"), "");
     assert!(f.worktrees.remove(&f.repo, &wt).is_err());
     assert!(wt.join("draft").exists());
+}
+
+#[test]
+fn nothing_is_removed_if_git_does_not_list_the_worktrees() {
+    let mut f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    let mute = r#"#!/bin/sh
+case "$*" in *"worktree list"*) exit 1 ;; esac
+exec git "$@""#;
+    f.worktrees.git.path = script(&f.t.join("mute-git"), mute).path;
+    assert!(f.worktrees.remove(&f.repo, &wt).is_err() && wt.exists());
 }
 
 #[test]
