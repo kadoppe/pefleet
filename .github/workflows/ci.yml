@@ -34,7 +34,7 @@ jobs:
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
 
   bash:
     name: pefleet.sh on ${{ matrix.backend }} (${{ matrix.os }})

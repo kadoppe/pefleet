@@ -110,6 +110,16 @@ fn outcome(stage: &Stage, mut command: Command, input: &str) -> Outcome {
 /// Prepare two stages alike, and run the commands on both, one after the other. Returns what the last one
 /// printed, so that a test can make sure that it compares the right thing.
 fn same(backend: &str, prepare: impl Fn(&Stage), commands: &[&[&str]]) -> String {
+    same_except(backend, prepare, commands, None)
+}
+
+/// As `same`, but the standard output of the command `except` may differ.
+fn same_except(
+    backend: &str,
+    prepare: impl Fn(&Stage),
+    commands: &[&[&str]],
+    except: Option<&str>,
+) -> String {
     let stages = [Version::Bash, Version::Rust].map(|version| {
         let stage = Stage::new();
         prepare(&stage);
@@ -117,10 +127,13 @@ fn same(backend: &str, prepare: impl Fn(&Stage), commands: &[&[&str]]) -> String
     });
     let mut last = String::new();
     for words in commands {
-        let [bash, rust] = [0, 1].map(|i| {
+        let [mut bash, rust] = [0, 1].map(|i| {
             let (version, stage) = &stages[i];
             run(stage, *version, backend, words, "Fix it\n- and this\n\n")
         });
+        if except.is_some_and(|except| words[0] == except) {
+            bash.out.clone_from(&rust.out);
+        }
         assert_eq!(rust, bash, "{backend}: {words:?}");
         last = rust.out + &rust.err;
     }
@@ -142,17 +155,16 @@ fn worker(stage: &Stage, name: &str, pane: &str) {
 
 // --- Looking at queues ------------------------------------------------------------
 
+/// The commands that only look
+const LOOKING: &[&[&str]] = &[&["gates"], &["check"], &["next"], &["list"]];
+
 /// Compare the commands that only look. Returns the output of `list`.
 fn look(backend: &str, goals: &Value, prepare: impl Fn(&Stage)) -> String {
     let prepare = |stage: &Stage| {
         put(stage, goals);
         prepare(stage);
     };
-    same(
-        backend,
-        prepare,
-        &[&["gates"], &["check"], &["next"], &["list"]],
-    )
+    same(backend, prepare, LOOKING)
 }
 
 fn nothing(_: &Stage) {}
@@ -313,7 +325,12 @@ fn queues_with_problems() {
         {"id": "A b", "prompt": "x", "status": "odd", "copy": ["/x", "../y"]},
         {"id": "a", "prompt": "x", "status": "pending", "setup": 5}
     ]);
-    look("herdr", &goals, nothing);
+    // The first goal has no status, so `list` has an empty cell. `pefleet.sh` lines up the table with `column`:
+    // that of macOS drops an empty cell and moves the rest of the row to the left, that of Linux keeps its
+    // place. The Rust version does it as on macOS on every system, so only there the tables are the same.
+    let except = (!cfg!(target_os = "macos")).then_some("list");
+    let list = same_except("herdr", |stage| put(stage, &goals), LOOKING, except);
+    assert!(list.contains("\na    -        -     -      -\n"), "{list}");
     let goals = json!([
         {"id": "a", "prompt": "x", "status": "pending", "cwd": "/r", "branch": "same"},
         {"id": "b", "prompt": "x", "status": "pending", "cwd": "/r", "branch": "same", "steps": [
