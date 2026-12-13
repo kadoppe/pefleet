@@ -7,6 +7,8 @@
 //!
 //! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
 
+mod usage;
+
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -15,7 +17,7 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use super::{Background, Harness, LaunchSpec};
+use super::{Background, Found, Harness, LaunchSpec, Request};
 
 pub struct ClaudeCode {
     /// The kind for Herdr, and the command for Rex.
@@ -48,25 +50,17 @@ impl Harness for ClaudeCode {
         if let Some(known) = known.filter(|known| known.is_file()) {
             return Some(known.into());
         }
-        // The directory has the name of the working directory as the agent saw it, which may be the
-        // path with links resolved or the path as given.
-        let mut dirs: Vec<PathBuf> = dir.canonicalize().into_iter().collect();
-        if !dirs.iter().any(|resolved| resolved == dir) {
-            dirs.push(dir.into());
-        }
         let needle = format!("`{token}`");
         let mut newest: Option<(SystemTime, PathBuf)> = None;
-        for dir in dirs {
-            for file in sessions_in(&projects.join(project_name(&dir))) {
-                if !contains(&file, &needle) {
-                    continue;
-                }
-                let Ok(time) = fs::metadata(&file).and_then(|data| data.modified()) else {
-                    continue;
-                };
-                if newest.as_ref().is_none_or(|(best, _)| time > *best) {
-                    newest = Some((time, file));
-                }
+        for file in files_for(projects, dir) {
+            if !contains(&file, &needle) {
+                continue;
+            }
+            let Ok(time) = fs::metadata(&file).and_then(|data| data.modified()) else {
+                continue;
+            };
+            if newest.as_ref().is_none_or(|(best, _)| time > *best) {
+                newest = Some((time, file));
             }
         }
         newest.map(|(_, file)| file)
@@ -139,6 +133,24 @@ impl Harness for ClaudeCode {
         }
         open
     }
+
+    fn usage(&self, requests: &[Request]) -> Vec<Found> {
+        match &self.projects {
+            Some(projects) => usage::usage(projects, requests),
+            None => vec![Found::Unknown; requests.len()],
+        }
+    }
+}
+
+/// The sessions of agents that have worked in a directory. The place has the name of the directory as the agent saw
+/// it, which may be the path with links resolved or the path as given.
+fn files_for(projects: &Path, dir: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = dir.canonicalize().into_iter().collect();
+    if !dirs.iter().any(|resolved| resolved == dir) {
+        dirs.push(dir.into());
+    }
+    let places = dirs.iter().map(|dir| projects.join(project_name(dir)));
+    places.flat_map(|place| sessions_in(&place)).collect()
 }
 
 fn text_of(value: &Value) -> Option<String> {

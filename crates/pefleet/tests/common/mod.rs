@@ -393,6 +393,19 @@ impl Session {
         self
     }
 
+    /// One record of an answer. `numbers`: new input, written to the cache, from the cache, output
+    pub fn uses(self, at: i64, id: &str, model: &str, numbers: [u64; 4]) -> Self {
+        self.record(serde_json::json!({
+            "type": "assistant", "timestamp": time(at),
+            "message": {"role": "assistant", "id": id, "model": model, "content": [], "usage": usage(numbers)}
+        }))
+    }
+
+    pub fn record(mut self, record: serde_json::Value) -> Self {
+        self.0.push(record);
+        self
+    }
+
     pub fn calls(mut self, at: i64, id: &str, tool: &str, input: serde_json::Value) -> Self {
         let call = serde_json::json!({"type": "tool_use", "id": id, "name": tool, "input": input});
         self.0.push(serde_json::json!({
@@ -432,10 +445,15 @@ impl Session {
     }
 }
 
+pub fn usage([input, cache_write, cache_read, output]: [u64; 4]) -> serde_json::Value {
+    serde_json::json!({"input_tokens": input, "cache_creation_input_tokens": cache_write,
+        "cache_read_input_tokens": cache_read, "output_tokens": output})
+}
+
 /// 2026-12-13, in seconds since 1970
 pub const DAY: i64 = 1_797_120_000;
 
-fn time(at: i64) -> String {
+pub fn time(at: i64) -> String {
     let (hour, minute, second) = (at / 3600, at / 60 % 60, at % 60);
     format!("2026-12-13T{hour:02}:{minute:02}:{second:02}.000Z")
 }
