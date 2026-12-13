@@ -10,8 +10,9 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
-use crate::drivers::git::Repo;
+use crate::drivers::git::{ABOUT_ANOTHER, Repo};
 use crate::drivers::program::Program;
+use crate::project;
 use crate::settings::Given;
 
 const STATE: &str = ".pefleet";
@@ -120,13 +121,7 @@ fn git(given: &Given) -> Program {
     let mut env: Vec<(OsString, Option<OsString>)> = all
         .map(|(name, value)| (name.clone(), Some(value.clone())))
         .collect();
-    let about_another = [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_INDEX_FILE",
-    ];
-    for name in about_another {
+    for name in ABOUT_ANOTHER {
         env.push((name.into(), None));
     }
     env.push(("LC_ALL".into(), Some("C".into())));
@@ -257,7 +252,9 @@ impl Place {
         }
         Err(format!(
             "{why}If it came with the repository, keep your queue elsewhere: git config pefleet.home DIR\n\
+             Files for the whole team belong into {}, where each person looks at them and allows them.\n\
              To use it anyway, read what is in it first: {}",
+            project::DIR,
             self.anyway(&self.home)
         ))
     }

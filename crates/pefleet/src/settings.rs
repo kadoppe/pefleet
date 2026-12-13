@@ -3,7 +3,7 @@
 //! `pefleet.conf` is a shell script that runs after the environment is known, so a plain `NAME=value`
 //! there wins. bash runs it and prints what has become of the variables.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
@@ -19,17 +19,19 @@ use pefleet_kernel::Config;
 
 use crate::drivers::Terminal;
 use crate::drivers::claude::ClaudeCode;
+use crate::drivers::git::{ABOUT_ANOTHER, Repo};
 use crate::drivers::herdr::Herdr;
 use crate::drivers::program::Program;
 use crate::drivers::rex::Rex;
 use crate::drivers::worktree::Worktrees;
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
+use crate::project::{self, Allowed, InUse, Standing};
 
 const BACKENDS: [&str; 2] = ["herdr", "rex"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 36] = [
+const DEFAULTS: [(&str, &str); 37] = [
     ("PEFLEET_BACKEND", "herdr"),
     ("PEFLEET_HERDR", "herdr"),
     ("PEFLEET_REX", "rex"),
@@ -57,16 +59,21 @@ const DEFAULTS: [(&str, &str); 36] = [
     ("PEFLEET_WORKTREE", "1"),
     ("PEFLEET_WORKTREE_ROOT", ""),
     ("PEFLEET_WORKTREE_COPY", ""),
-    ("PEFLEET_WORKTREE_SETUP", ""),
+    (SETUP, ""),
     ("PEFLEET_SETUP_TIMEOUT_SECS", "600"),
     ("PEFLEET_MERGE_AFTER", "1"),
-    ("PEFLEET_BASE", "HEAD"),
+    (project::BASE, HEAD),
     ("PEFLEET_BRANCH_PREFIX", "pefleet/"),
     ("PEFLEET_REQUIRE_COMMIT", "1"),
     ("PEFLEET_EXTENSION_TIMEOUT_SECS", "60"),
     ("PEFLEET_WATCH_SECS", "300"),
     ("PEFLEET_MAX_ERRANDS", "2"),
+    (PROJECT, "1"),
 ];
+
+const HEAD: &str = "HEAD";
+const PROJECT: &str = "PEFLEET_PROJECT";
+const SETUP: &str = "PEFLEET_WORKTREE_SETUP";
 
 /// Runs `pefleet.conf` and prints the settings (`set`), what other programs get (`env`), and `end`. It
 /// works with bash 3.2. What the file itself prints goes to the standard error. The two directories are
@@ -181,7 +188,9 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     if moved {
         environment.push(("PWD".into(), Some(place.cwd.clone().into())));
     }
-    let mut settings = Settings::from_values(place.cwd.clone(), set).map_err(Stop::Failure)?;
+    let (project, values) = project_files(&set, &place.cwd);
+    let mut settings =
+        Settings::with_project(place.cwd.clone(), set, project, values).map_err(Stop::Failure)?;
     let other = place.other(&settings.home);
     let brought = other.as_ref().map(|it| place.tracked(given, it));
     let brought = brought.transpose().map_err(Stop::Failure)?.flatten();
@@ -196,7 +205,7 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     {
         return Err(Stop::Failure(place.refusal(&settings.home, &other)));
     }
-    settings.project = place.project();
+    settings.project_name = place.project();
     settings.here = place.here;
     settings.linked = place.linked;
     settings.given_home = place.given;
@@ -205,6 +214,38 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
         environment,
         note,
     })
+}
+
+/// The files of the project that this process has to use, and what they set. If they cannot be used, that is no
+/// failure here, because the command that repairs it needs the settings too.
+fn project_files(set: &BTreeMap<String, OsString>, cwd: &Path) -> (InUse, project::Values) {
+    let given = |name: &str| set.get(name).filter(|value| !value.is_empty());
+    let mut project = InUse {
+        on: given(PROJECT).is_none_or(|value| value == "1"),
+        ..InUse::default()
+    };
+    if !project.on {
+        return (project, project::Values::new());
+    }
+    let path = |name| cwd.join(given(name).map(PathBuf::from).unwrap_or_default());
+    let kept = files::of_daemon(&path("PEFLEET_HOME"));
+    let found = project::in_use(&path("PEFLEET_HOME"), kept.as_deref());
+    let read = found.and_then(|dir| {
+        let names = project::names_of_checks(&kept.unwrap_or_else(|| path("PEFLEET_DIR")));
+        let values = dir.as_ref().map(|dir| project::settings(dir, &names));
+        let values = values.transpose().map_err(|wrong| wrong.join("\n"))?;
+        Ok((dir, values.unwrap_or_default()))
+    });
+    match read {
+        Ok((dir, values)) => {
+            project.dir = dir;
+            (project, values)
+        }
+        Err(why) => {
+            project.broken = Some(why);
+            (project, project::Values::new())
+        }
+    }
 }
 
 struct Printed {
@@ -322,6 +363,15 @@ fn is_variable(name: &OsStr) -> bool {
     !bytes.is_empty() && !bytes[0].is_ascii_digit() && bytes.iter().all(word)
 }
 
+/// What prepares a new worktree, if the goal says nothing about it
+pub enum Setup {
+    None,
+    /// A shell command
+    Person(String),
+    /// A program
+    Project(PathBuf),
+}
+
 pub type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
 
 #[derive(Debug)]
@@ -340,7 +390,11 @@ pub struct Settings {
     /// `PEFLEET_HOME` from the environment, absolute
     given_home: Option<PathBuf>,
     /// What a person calls the project of this queue
-    project: String,
+    project_name: String,
+    /// What it brings for everybody who works on it
+    pub project: InUse,
+    /// The settings that the person has given, also with an empty value
+    own: BTreeSet<String>,
     pub queue: PathBuf,
     pub log: PathBuf,
     pub verdicts: PathBuf,
@@ -350,8 +404,6 @@ pub struct Settings {
     /// Where goals start from that say nothing else
     pub base: String,
     pub require_commit: bool,
-    /// The command for a new worktree. Empty if there is none
-    pub setup: String,
     /// Zero means no limit, here and for extensions.
     pub setup_limit: Duration,
     pub extension_limit: Duration,
@@ -373,6 +425,21 @@ pub struct Settings {
 impl Settings {
     /// `set` has the variables of the shell. An empty one counts as unset.
     pub fn from_values(cwd: PathBuf, set: BTreeMap<String, OsString>) -> Result<Settings, String> {
+        Settings::with_project(cwd, set, InUse::default(), project::Values::new())
+    }
+
+    /// The values of the project come between those of the person and the defaults. An empty one of the person still
+    /// wins, and leads to the default.
+    fn with_project(
+        cwd: PathBuf,
+        mut set: BTreeMap<String, OsString>,
+        project: InUse,
+        of_project: project::Values,
+    ) -> Result<Settings, String> {
+        let own = set.keys().cloned().collect();
+        for (name, value) in of_project {
+            set.entry(name).or_insert(value);
+        }
         let given = |name: &str| set.get(name).filter(|value| !value.is_empty()).cloned();
         let home = PathBuf::from(given("PEFLEET_HOME").unwrap_or_else(|| ".pefleet".into()));
         let claude = given("CLAUDE_CONFIG_DIR").map(PathBuf::from);
@@ -414,7 +481,9 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
-            project: place::project_in(&cwd),
+            project_name: place::project_in(&cwd),
+            project,
+            own,
             cwd,
             log: read.path("PEFLEET_LOG"),
             verdicts: read.path("PEFLEET_VERDICT_DIR"),
@@ -433,9 +502,8 @@ impl Settings {
                 max_errands: read.count("PEFLEET_MAX_ERRANDS")?,
                 verify_secs: read.number("PEFLEET_VERIFY_SECS")?,
             },
-            base: read.text("PEFLEET_BASE"),
+            base: read.text(project::BASE),
             require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),
-            setup: read.text("PEFLEET_WORKTREE_SETUP"),
             setup_limit: Duration::from_secs(read.count("PEFLEET_SETUP_TIMEOUT_SECS")?),
             extension_limit: Duration::from_secs(read.count("PEFLEET_EXTENSION_TIMEOUT_SECS")?),
             tick: read.seconds("PEFLEET_TICK_SECS")?,
@@ -468,7 +536,7 @@ impl Settings {
     pub fn session_name(&self) -> String {
         let name = Values(&self.values).text("PEFLEET_ORCHESTRATE_NAME");
         if name.is_empty() {
-            return format!("pefleet: {}", self.project);
+            return format!("pefleet: {}", self.project_name);
         }
         name
     }
@@ -498,8 +566,90 @@ impl Settings {
         Ok(in_main)
     }
 
-    /// Take the files that come with pefleet from another directory.
+    /// Has the person given this setting?
+    pub fn is_own(&self, name: &str) -> bool {
+        self.own.contains(name)
+    }
+
+    pub fn setup(&self) -> Setup {
+        if self.is_own(SETUP) {
+            let command = Values(&self.values).text(SETUP);
+            return if command.is_empty() {
+                Setup::None
+            } else {
+                Setup::Person(command)
+            };
+        }
+        let program = self
+            .project
+            .dir
+            .as_ref()
+            .map(|dir| dir.join(project::SETUP));
+        let program = program.filter(|program| program.is_file());
+        program.map_or(Setup::None, Setup::Project)
+    }
+
+    /// What the files of a project may set, and do
+    pub fn values_of_project(&self, dir: &Path) -> Result<project::Values, Vec<String>> {
+        project::settings(dir, &project::names_of_checks(&self.dir))
+    }
+
+    pub fn names_of_project(&self, dir: &Path) -> Vec<String> {
+        let values = self.values_of_project(dir).unwrap_or_default();
+        values.into_keys().collect()
+    }
+
+    /// The branch on which the files of the project count. An allowed version may name another one than that in which
+    /// it was found, and a daemon may still go by an earlier version.
+    pub fn base_of_project(&self, allowed: Option<&Allowed>) -> String {
+        if self.is_own(project::BASE) {
+            return self.base.clone();
+        }
+        let Some(allowed) = allowed.filter(|allowed| allowed.version.is_some()) else {
+            return HEAD.into();
+        };
+        let dir = allowed.copy(&self.home).ok().flatten();
+        let Some(Ok(mut values)) = dir.map(|dir| self.values_of_project(&dir)) else {
+            return allowed.reference.clone();
+        };
+        let base = values.remove(project::BASE);
+        base.map_or(HEAD.into(), |base| base.to_string_lossy().into_owned())
+    }
+
+    /// How the files of the project that the person has allowed compare with those in the repository
+    pub fn standing(&self) -> Standing {
+        if !self.project.on {
+            return Standing::None;
+        }
+        let allowed = match Allowed::read(&self.home) {
+            Ok(allowed) => allowed,
+            Err(why) => return Standing::Unknown(why),
+        };
+        let base = self.base_of_project(allowed.as_ref());
+        let mut git = self.git_for_project();
+        // Commands ask this every time, so it must not wait for a server if the clone is a partial one.
+        git.env.push(("GIT_NO_LAZY_FETCH".into(), Some("1".into())));
+        let repo = Repo {
+            git: &git,
+            dir: &self.cwd,
+        };
+        project::standing(repo, &base, allowed.as_ref())
+    }
+
+    /// The repository of the project is the one in which pefleet works, whatever a hook says about another one.
+    pub fn git_for_project(&self) -> Program {
+        let mut git = self.git();
+        let gone = ABOUT_ANOTHER.iter().map(|name| (name.into(), None));
+        git.env.extend(gone);
+        git.env.push(("LC_ALL".into(), Some("C".into())));
+        git
+    }
+
+    /// Take the files that come with pefleet from what a daemon keeps, and with them those of the project.
     pub fn use_shipped(&mut self, dir: PathBuf) {
+        if self.project.on {
+            self.project.dir = project::kept(&dir);
+        }
         self.values.insert("PEFLEET_DIR".into(), dir.clone().into());
         self.dir = dir;
     }
@@ -624,5 +774,42 @@ impl Values<'_> {
         let seconds = self.text(name).trim().parse().ok();
         let seconds = seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
         seconds.ok_or_else(|| self.not_a_number(name))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new setting is not for projects, until somebody decides that and changes this list.
+    #[test]
+    fn a_project_can_set_only_these() {
+        let dir = std::env::temp_dir().join(format!("pefleet-settings.{}", process::id()));
+        fs::create_dir(&dir).unwrap();
+        let checks = [
+            "PEFLEET_GH",
+            "PEFLEET_REVIEW_AGENT",
+            "PEFLEET_GITHUB_CI_IGNORE",
+        ];
+        let names = DEFAULTS.iter().map(|(name, _)| *name).chain(checks);
+        let shipped =
+            project::names_of_checks(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let allowed: Vec<&str> = names
+            .filter(|name| {
+                fs::write(dir.join(project::SETTINGS), format!("{name}=1\n")).unwrap();
+                project::settings(&dir, &shipped).is_ok()
+            })
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        let expected = [
+            "PEFLEET_TIMEOUT_MIN",
+            "PEFLEET_SETUP_TIMEOUT_SECS",
+            "PEFLEET_BASE",
+            "PEFLEET_EXTENSION_TIMEOUT_SECS",
+            "PEFLEET_REVIEW_AGENT",
+            "PEFLEET_GITHUB_CI_IGNORE",
+        ];
+        assert_eq!(allowed, expected);
+        assert_eq!(shipped.len(), 5);
     }
 }

@@ -17,7 +17,7 @@ use pefleet_kernel::{Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::engine::{Engine, Failure, local_time, now, seconds};
-use crate::rounds;
+use crate::files;
 
 const POSITION: &str = "wait.json";
 const PAUSE: Duration = Duration::from_secs(1);
@@ -52,7 +52,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         let mut events = position.news(log)?;
-        let daemon = rounds::daemon(home).is_some();
+        let daemon = files::daemon(home).is_some();
         if daemon {
             position.gone_since = None;
         } else {

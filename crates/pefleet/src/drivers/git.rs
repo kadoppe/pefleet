@@ -7,6 +7,14 @@ use std::path::{Path, PathBuf};
 
 use super::program::Program;
 
+/// Variables that tell git about a repository or its index, as in a hook. With them, it would answer for that one.
+pub const ABOUT_ANOTHER: [&str; 4] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+];
+
 /// The repository that a directory is in. The directory may also be a linked worktree.
 #[derive(Clone, Copy)]
 pub struct Repo<'a> {
@@ -21,6 +29,25 @@ pub struct Listed {
     pub branch: Option<String>,
     /// The commit that is checked out. A bare repository has none.
     pub head: Option<String>,
+}
+
+/// Something in a tree
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// `100644`, `100755`, `120000` for a link, `160000` for a submodule, `040000` for a directory
+    pub mode: String,
+    pub id: String,
+    /// From the top of the tree
+    pub path: PathBuf,
+}
+
+/// Where a reference leads
+#[derive(Debug)]
+pub struct Lead {
+    /// The directory that all working trees of the repository share, with links resolved
+    pub common: PathBuf,
+    /// `None` if there is no such commit
+    pub commit: Option<String>,
 }
 
 impl Repo<'_> {
@@ -202,4 +229,90 @@ impl Repo<'_> {
         let files = files.filter(|file| !file.is_empty());
         Ok(files.map(|file| OsStr::from_bytes(file).into()).collect())
     }
+
+    /// Arguments for what has to be exact. Somebody can put another object in the place of one with `git replace`, and
+    /// then an ID says nothing about the content. And git does not take the current directory for a bare repository,
+    /// because a clone can contain one, with a configuration of its own.
+    fn exact(&self, args: &[&str]) -> Vec<OsString> {
+        let first = ["--no-replace-objects", "-c", "safe.bareRepository=explicit"];
+        let first = first.into_iter().map(OsString::from);
+        first.chain(self.args(args)).collect()
+    }
+
+    fn exactly(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        let args = self.exact(args);
+        let (known, bytes) = self.git.bytes(&args);
+        if !known {
+            return Err(self.git.merged(&args).1);
+        }
+        Ok(bytes)
+    }
+
+    /// `Ok(None)` outside of a repository, or without git. Compares what git says, so it needs `LC_ALL=C`.
+    pub fn lead(&self, reference: &str) -> Result<Option<Lead>, String> {
+        let args = self.exact(&[
+            "rev-parse",
+            "--git-common-dir",
+            &format!("{reference}^{{commit}}"),
+        ]);
+        // If there is no such commit, git repeats the question and fails.
+        let (known, answer) = self.git.output(&args);
+        let mut lines = answer.lines();
+        let Some(common) = lines.next() else {
+            let why = self.git.merged(&args).1;
+            let outside =
+                why.contains("not a git repository") || !self.git.succeeds(&["--version"]);
+            return if outside { Ok(None) } else { Err(why) };
+        };
+        let common = self.dir.join(common);
+        let common = common
+            .canonicalize()
+            .map_err(|error| format!("cannot find {}: {error}", common.display()))?;
+        let commit = lines.next().filter(|_| known).map(String::from);
+        Ok(Some(Lead { common, commit }))
+    }
+
+    /// What has this name at the top of a commit. Fails if git cannot tell, because nothing would mean something else.
+    pub fn entry(&self, commit: &str, name: &str) -> Result<Option<Entry>, String> {
+        let list = self.exactly(&["ls-tree", "-z", "--full-tree", commit, name])?;
+        Ok(entries(&list)?.pop())
+    }
+
+    /// All files of a tree, also links and submodules
+    pub fn tree_files(&self, id: &str) -> Result<Vec<Entry>, String> {
+        entries(&self.exactly(&["ls-tree", "-r", "-z", "--full-tree", id])?)
+    }
+
+    /// The content of a file as it was committed, without any of the changes that a checkout makes
+    pub fn blob(&self, id: &str) -> Result<Vec<u8>, String> {
+        self.exactly(&["cat-file", "blob", id])
+    }
+
+    /// The first line of the message of a commit. No command that shows commits, because settings change what those
+    /// print.
+    pub fn subject(&self, commit: &str) -> Option<String> {
+        let commit = self.exactly(&["cat-file", "commit", commit]).ok()?;
+        let commit = String::from_utf8_lossy(&commit).into_owned();
+        let (_, message) = commit.split_once("\n\n")?;
+        message.lines().next().map(String::from)
+    }
+}
+
+/// What `git ls-tree -z` prints: `MODE TYPE ID<tab>PATH`, each with a zero at the end
+fn entries(list: &[u8]) -> Result<Vec<Entry>, String> {
+    let lines = list
+        .split(|byte| *byte == 0)
+        .filter(|line| !line.is_empty());
+    let entry = |line: &[u8]| {
+        let tab = line.iter().position(|byte| *byte == b'\t')?;
+        let about = std::str::from_utf8(&line[..tab]).ok()?;
+        let mut about = about.split(' ');
+        Some(Entry {
+            mode: about.next()?.into(),
+            id: about.nth(1)?.into(),
+            path: OsStr::from_bytes(&line[tab + 1..]).into(),
+        })
+    };
+    let all: Option<Vec<_>> = lines.map(entry).collect();
+    all.ok_or_else(|| "cannot read the answer of git ls-tree".into())
 }

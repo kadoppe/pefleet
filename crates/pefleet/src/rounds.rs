@@ -1,5 +1,6 @@
 //! Rounds: look at every goal once, one after the other. And the daemon, which does that again and again.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -13,6 +14,7 @@ use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 use crate::chain::{Chain, contain};
 use crate::checks::Locks;
 use crate::engine::{Engine, Failure, complain, now};
+use crate::project::{self, Standing};
 use crate::{facts, files, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
@@ -280,7 +282,9 @@ impl Engine {
             seconds.unwrap_or_default()
         ));
         let mut waiting = false;
+        let mut told = BTreeSet::new();
         loop {
+            self.look_at_project(&mut told);
             self.tick();
             if self.settings.stopped() {
                 return Err(Failure::Exit(INTERRUPTED));
@@ -314,6 +318,28 @@ impl Engine {
             }
             self.rest()?;
         }
+    }
+
+    /// Say once for each version that the project has new files. The daemon goes on with what it has: only a person can
+    /// allow another version, and only the next daemon uses it.
+    fn look_at_project(&self, told: &mut BTreeSet<Option<String>>) {
+        let (found, what) = match self.settings.standing() {
+            Standing::New(found) => (found, "there are files for pefleet in"),
+            Standing::Changed(found) => (found, "there is another version of"),
+            Standing::Gone(found) => (found, "there is no longer a"),
+            _ => return,
+        };
+        if !told.insert(found.version) {
+            return;
+        }
+        let news = format!(
+            "{what} {} on {}. Nothing changes until you have looked at it with: {}",
+            project::DIR,
+            found.reference,
+            self.settings.command("allow")
+        );
+        self.log(&format!("PROJECT {news}"));
+        self.notify("pefleet: the project has changed", &news);
     }
 
     /// Is there a done goal whose worker can still get an errand?
@@ -368,10 +394,10 @@ struct Daemon(PathBuf);
 
 impl Daemon {
     fn register(home: &Path) -> Result<Daemon, Failure> {
-        if let Some(pid) = daemon(home) {
+        if let Some(pid) = files::daemon(home) {
             return Err(Failure::Told(format!("already running (PID {pid})")));
         }
-        let path = home.join(PID_FILE);
+        let path = home.join(files::PID_FILE);
         fs::write(&path, format!("{}\n", process::id()))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
         Ok(Daemon(path))
@@ -380,23 +406,10 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        if read_pid(&self.0).is_some_and(|pid| pid.unsigned_abs() == process::id()) {
+        if files::read_pid(&self.0).is_some_and(|pid| pid.unsigned_abs() == process::id()) {
             let _ = fs::remove_file(&self.0);
         }
     }
-}
-
-const PID_FILE: &str = "daemon.pid";
-
-/// The PID of the daemon, if one is running
-pub fn daemon(home: &Path) -> Option<i32> {
-    read_pid(&home.join(PID_FILE)).filter(|pid| store::is_alive(*pid))
-}
-
-/// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
-fn read_pid(path: &Path) -> Option<i32> {
-    let pid = fs::read_to_string(path).ok()?;
-    pid.trim().parse().ok().filter(|pid| *pid > 0)
 }
 
 #[cfg(test)]

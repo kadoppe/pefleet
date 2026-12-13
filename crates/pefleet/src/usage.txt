@@ -41,6 +41,8 @@ Usage: pefleet <command> [arguments]
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)
+  allow [VERSION]          show what the project brings for pefleet in .pefleet-project, or what is new in it, and use
+                           it if you agree. With the full version that was shown, it does not ask
   orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
                            The words are arguments for the agent
   help                     show this text

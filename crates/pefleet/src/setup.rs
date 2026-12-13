@@ -13,6 +13,8 @@ use crate::chain::{Chain, Halt, goal_in};
 use crate::drivers::git::Repo;
 use crate::drivers::program::{End, Program, Run};
 use crate::engine::{Engine, now};
+use crate::place::quoted;
+use crate::settings::Setup;
 
 impl Engine {
     /// Run the setup, if there is one and it has not succeeded in this worktree yet. Never in one that was
@@ -29,7 +31,11 @@ impl Engine {
         // An empty one on the goal turns it off, also if there is one in the settings.
         let (command, from) = match goal.json().get("setup") {
             Some(own) => (text(own), "goal"),
-            None => (settings.setup.clone(), "config"),
+            None => match settings.setup() {
+                Setup::None => (String::new(), ""),
+                Setup::Person(command) => (command, "config"),
+                Setup::Project(program) => (quoted(&program), "project"),
+            },
         };
         if command.is_empty() {
             return Ok((queue, None));

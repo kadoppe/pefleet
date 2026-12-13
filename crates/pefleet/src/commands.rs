@@ -18,7 +18,7 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, orchestrate, rounds, stop, store, times, wait};
+use crate::{adopt, allow, facts, files, list, orchestrate, stop, times, wait};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -39,12 +39,13 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     }
     // A daemon may be older than this executable. What a command does for a goal has to fit what the daemon does
     // with it, so both use the same files.
-    if words.first().is_none_or(|word| word != "run") {
-        let pid = rounds::daemon(&settings.home);
-        let kept = pid.map(|pid| files::kept(&settings.home, pid));
-        if let Some(kept) = kept.filter(|kept| kept.is_dir()) {
-            settings.use_shipped(kept);
-        }
+    if words.first().is_none_or(|word| word != "run")
+        && let Some(kept) = files::of_daemon(&settings.home)
+    {
+        settings.use_shipped(kept);
+    }
+    if let Some(command) = words.first() {
+        allow::before(&settings, command)?;
     }
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -72,6 +73,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "continue" => resume(&engine, rest),
         "accept" => accept(&engine, rest),
         "adopt" => adopt::run(&engine, rest),
+        "allow" => allow::run(&mut engine, rest),
         "clean" => clean(&engine, rest),
         "orchestrate" => orchestrate::run(&engine, rest),
         _ => Err(Failure::Usage),
@@ -192,16 +194,9 @@ fn finish(engine: &Engine, result: Chain<Queue>) -> Result<Option<Queue>, Failur
 
 pub const CANNOT_PARSE: &str = "cannot parse the arguments";
 
-/// The documents in a file. `None` if it cannot be read.
-fn documents(file: &Path) -> Option<Vec<Value>> {
-    let bytes = fs::read(file).ok()?;
-    let documents = serde_json::Deserializer::from_slice(store::without_mark(&bytes)).into_iter();
-    documents.collect::<Result<_, _>>().ok()
-}
-
 /// The steps in a file. `shown` is what the user calls it.
 pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure> {
-    let Some(mut documents) = documents(file) else {
+    let Some(mut documents) = files::documents(file) else {
         return told(format!("cannot read the {what}: {shown}"));
     };
     match (documents.pop(), documents.is_empty()) {
@@ -370,6 +365,9 @@ fn check(engine: &Engine) -> Done {
     }
     // With the place, because it does not depend on the directory that the person is in
     say(&format!("OK: {}", engine.settings.home.display()));
+    for line in files::own_beside_project(&engine.settings) {
+        say(&line);
+    }
     Ok(())
 }
 
@@ -751,7 +749,7 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
 }
 
 fn stop_daemon(engine: &Engine) -> Done {
-    let Some(pid) = rounds::daemon(&engine.settings.home) else {
+    let Some(pid) = files::daemon(&engine.settings.home) else {
         say("No daemon is running");
         return Ok(());
     };
