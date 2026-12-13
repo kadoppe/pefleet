@@ -7,10 +7,10 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
+use std::process::{self, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -38,10 +38,16 @@ pub struct Temp(PathBuf);
 impl Temp {
     pub fn new() -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("pefleet-test.{}.{n}", process::id()));
-        fs::create_dir(&path).unwrap();
-        Temp(path.canonicalize().unwrap())
+        loop {
+            let n = COUNT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("pefleet-test.{}.{n}", process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Temp(path.canonicalize().unwrap()),
+                // Tests that were killed have left it behind, and their process had the same number.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("cannot create {}: {error}", path.display()),
+            }
+        }
     }
 }
 
@@ -504,11 +510,16 @@ pub fn run(stage: &Stage, backend: &str, words: &[&str], input: &str) -> Outcome
     outcome(stage, command, input)
 }
 
-pub fn outcome(stage: &Stage, mut command: Command, input: &str) -> Outcome {
+/// Run a command to its end, with its output as it is.
+pub fn finished(mut command: Command, input: &str) -> Output {
     let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
     let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
-    let output = child.wait_with_output().unwrap();
+    child.wait_with_output().unwrap()
+}
+
+pub fn outcome(stage: &Stage, command: Command, input: &str) -> Outcome {
+    let output = finished(command, input);
     Outcome {
         code: output.status.code(),
         out: plain(stage, &String::from_utf8(output.stdout).unwrap()),
