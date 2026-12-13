@@ -6,11 +6,15 @@ use std::mem::ManuallyDrop;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use pefleet_kernel::times::moves;
 use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
+use serde_json::{Value, json};
 
 use crate::drivers::{self, program::Program};
+use crate::history;
 use crate::settings::Settings;
 use crate::store::{Locked, Store};
 
@@ -63,6 +67,8 @@ pub struct Settled {
 pub struct Engine {
     pub settings: Settings,
     pub store: Store,
+    /// Has the log said that the history cannot be written?
+    history_fails: AtomicBool,
 }
 
 impl Engine {
@@ -70,7 +76,11 @@ impl Engine {
         let store = Store {
             path: settings.queue.clone(),
         };
-        Engine { settings, store }
+        Engine {
+            settings,
+            store,
+            history_fails: AtomicBool::new(false),
+        }
     }
 
     /// Decide on the queue as it is under the lock, and write the result. `before_write` gets the new queue
@@ -91,12 +101,16 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
-        let before = lock.read()?;
+        let (before, now) = (lock.read()?, now());
         let Decision { queue, effects } =
-            decide(&before, event, &self.settings.kernel, now()).map_err(Refused::Kernel)?;
+            decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
         before_write(&queue)?;
         if queue != before {
             lock.replace(&queue)?;
+            // Under the same lock, so that the lines are in the order of the decisions
+            let moves = moves(&before, &queue, event, now);
+            let lines: Vec<Value> = moves.iter().map(|line| json!(line)).collect();
+            self.remember(&lines);
         }
         Ok(Settled {
             before,
@@ -105,9 +119,18 @@ impl Engine {
         })
     }
 
+    /// Add to the history. Nothing depends on it, so a failure changes nothing, and the log says so once.
+    pub fn remember(&self, lines: &[Value]) {
+        if let Err(why) = history::append(&self.settings.home, lines)
+            && !self.history_fails.swap(true, Ordering::Relaxed)
+        {
+            self.log(&format!("WARN {why}. The past will have a hole there"));
+        }
+    }
+
     /// Write a line to the log and to the standard error.
     pub fn log(&self, text: &str) {
-        write_entry(&self.settings.log, text);
+        write_entry(&self.settings.home, &self.settings.log, text);
     }
 
     pub fn notify(&self, title: &str, body: &str) {
@@ -125,7 +148,8 @@ impl Engine {
         let own = self.settings.notifier();
         let own = own.filter(|own| trusted || !self.is_in_home(own.path.as_ref()));
         if let Some(terminal) = self.settings.terminal(&self.settings.backend) {
-            drivers::notify(own.as_ref(), &*terminal, title, body);
+            let limits = self.settings.limits();
+            drivers::notify(own.as_ref(), &*terminal, &limits, title, body);
         }
     }
 }
@@ -137,10 +161,10 @@ pub fn entry(text: &str) -> String {
 
 /// Write an entry to the log and to the standard error. For a daemon in the background, both are the same file, which
 /// then gets it once.
-pub fn write_entry(log: &Path, text: &str) {
+pub fn write_entry(home: &Path, log: &Path, text: &str) {
     let line = entry(text);
     if let Some(dir) = log.parent() {
-        let _ = fs::create_dir_all(dir);
+        create_log_dir(home, dir);
     }
     let file = OpenOptions::new().create(true).append(true).open(log);
     if !file.as_ref().is_ok_and(is_standard_error) {
@@ -150,6 +174,20 @@ pub fn write_entry(log: &Path, text: &str) {
     let written = file.and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
     if let Err(error) = written {
         complain(&format!("cannot write {}: {error}", log.display()));
+    }
+}
+
+/// Create the directory of the log, but never the home: somebody may have moved or removed that while a daemon runs.
+/// If this fails, so does opening the log, which says why.
+fn create_log_dir(home: &Path, dir: &Path) {
+    let Ok(below) = dir.strip_prefix(home) else {
+        let _ = fs::create_dir_all(dir);
+        return;
+    };
+    let mut path = home.to_path_buf();
+    for part in below {
+        path.push(part);
+        let _ = fs::create_dir(&path);
     }
 }
 

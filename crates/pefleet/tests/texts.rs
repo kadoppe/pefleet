@@ -79,14 +79,14 @@ fn waiting() -> Value {
     json!([
         {"id": "a", "prompt": "x", "status": "done"},
         {"id": "b", "prompt": "x", "status": "launching", "resources": ["\u{ff24}\u{ff22}"]},
-        {"id": "c", "prompt": "x", "status": "pending", "after": ["a", "b"], "resources": ["\u{ff24}\u{ff22}", "x"]},
+        {"id": "c", "prompt": "x", "status": "pending", "after": ["a", "b"], "resources": ["\u{ff24}\u{ff22}", "x"], "urgent_at": 5},
         {"id": "d", "prompt": "x", "status": "pending", "after": ["a"]},
         {"id": "e", "status": "waiting", "prompt": "x", "step": 1, "reserved": true, "steps": [
             {"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x", "resources": ["y"]}]},
         {"id": "f", "prompt": "x", "status": "pending", "after": ["e@two"], "resources": ["y"]},
         {"id": "g", "prompt": "x", "status": "waiting", "feedback": [
             {"step": "main", "from": "gate", "text": "no"}]},
-        {"id": "h", "prompt": "x", "status": "park", "park_reason": "why\nnot", "resources": ["r"]},
+        {"id": "h", "prompt": "x", "status": "park", "park_reason": "why\nnot", "resources": ["r"], "urgent_at": 5},
         {"id": "i", "prompt": "x", "status": "park", "park_reason": "why", "done_ready_at": 5},
         {"id": "j", "prompt": "x", "status": "park"},
         {"id": "k", "prompt": "x", "status": "pending", "resources": ["r"]},
@@ -144,7 +144,7 @@ fn gates() -> Value {
     ])
 }
 
-/// Workers that are silent, with and without a command to wait for
+/// Workers that are silent, with and without something to wait for
 fn running() -> Value {
     let goal = |id: &str, more: Value| {
         let mut goal = json!({"id": id, "prompt": "x", "status": "running", "token": format!("{id}0a"),
@@ -162,6 +162,7 @@ fn running() -> Value {
             "d",
             json!({"command_wait": "in the background", "nudged_at": nudged})
         ),
+        goal("e", json!({"command_wait": "the model"})),
         goal("none", json!({"cwd": "/elsewhere"}))
     ])
 }
@@ -181,7 +182,7 @@ fn what_people_see_of_a_queue() {
         worker(&stage, "pf-queued", "block:queued");
         let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
         write(&stage.home().join("pefleet.conf"), limits);
-        for id in ["a", "b", "c", "d"] {
+        for id in ["a", "b", "c", "d", "e"] {
             let record =
                 json!({"timestamp": "2020-01-01T00:00:00.000Z", "text": format!("`{id}0a`")});
             let file = stage.dir.join(format!("projects/-somewhere/{id}.jsonl"));
@@ -196,6 +197,61 @@ fn what_people_see_of_a_queue() {
         text += &format!("=== {title}\n{seen}\n");
     }
     expect("looking.txt", &text);
+}
+
+/// The times are local ones, so this is the same everywhere.
+#[test]
+fn what_has_opened_without_a_person() {
+    let stage = Stage::new();
+    let at = |time: &str| pefleet::engine::seconds(&format!("{time}:00")).unwrap();
+    let opening = |gate: &str, time: &str, more: Value| {
+        let mut opening =
+            json!({"gate": gate, "at": at(time), "source": "gate/small", "via": "conditions"});
+        let keys = opening.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        opening
+    };
+    let (base, commit) = ("1a2b3c4d5e6f7a8b9c0d", "3f2a9c1d7e6f5a4b3c2d");
+    let small = json!({"base": base, "commit": commit, "said": "gate/small: 12 lines in 2 files"});
+    let odd = json!({"base": null, "commit": commit, "said": format!("gate/small: \u{1b}[2J{}", "x".repeat(130))});
+    put(
+        &stage,
+        &json!([
+            {"id": "typo-in-help", "prompt": "x", "status": "done", "repo": "/r", "approvals": [
+                opening("design-review", "2026-12-13 22:05", odd),
+                {"gate": "other", "at": at("2026-12-14 06:00"), "source": "human", "via": "cli"},
+                opening("await-review", "2026-12-14 03:12", small.clone())]},
+            {"id": "waits", "prompt": "x", "status": "gate"}
+        ]),
+    );
+    let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let mut gone = opening("await-review", "2026-12-14 04:40", small);
+    gone["goal"] = json!("slow-list");
+    let mut bare = opening("await-review", "2026-12-12 23:59", json!({}));
+    bare["goal"] = json!("slow-list");
+    queue["opened"] = json!([bare, gone]);
+    write(&stage.queue(), &queue.to_string());
+    let before = read(&stage.queue());
+
+    let commands: &[&[&str]] = &[
+        &["opened"],
+        &["opened", "--since", "2026-12-14 03:12"],
+        &["opened", "--since", "2026-12-14 04:41"],
+        &["opened", "--since", "2026-12-14 04:41", "--json"],
+        &["opened", "--json"],
+        &["opened", "a"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    for (time, name) in [
+        ("2026-12-14 04:40", "AT-4"),
+        ("2026-12-14 03:12", "AT-3"),
+        ("2026-12-13 22:05", "AT-2"),
+        ("2026-12-12 23:59", "AT-1"),
+    ] {
+        text = text.replace(&at(time).to_string(), name);
+    }
+    expect("opened.txt", &text);
+    assert_eq!(read(&stage.queue()), before);
 }
 
 /// What `times` prints about goals in all kinds of situations. Times that go on have room for some seconds.
@@ -589,6 +645,44 @@ fn what_decisions_say_and_write() {
 }
 
 #[test]
+fn what_urgent_says_and_writes() {
+    let stage = Stage::new();
+    let goal = |id: &str, status: &str| json!({"id": id, "prompt": "x", "status": status});
+    let (mut search, mut export) = (goal("search", "pending"), goal("export", "pending"));
+    search["after"] = json!(["tags-api"]);
+    export["resources"] = json!(["suite"]);
+    let mut tags = goal("tags-api", "running");
+    tags["resources"] = json!(["suite"]);
+    let goals = [
+        tags,
+        search,
+        export,
+        goal("next", "pending"),
+        goal("old", "done"),
+    ];
+    put(&stage, &json!(goals));
+    let commands: &[&[&str]] = &[
+        &["urgent", "search"],
+        &["urgent", "export"],
+        &["urgent", "next"],
+        &["urgent", "tags-api"],
+        &["urgent", "search"],
+        &["urgent", "next"],
+        &["urgent", "tags-api", "--off"],
+        &["urgent", "tags-api", "--off"],
+        &["urgent", "old"],
+        &["urgent", "nobody"],
+        &["urgent"],
+        &["urgent", "search", "export"],
+        &["urgent", "--off"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    text += &left(&stage, "pefleet.log");
+    text += &left(&stage, "queue.json");
+    expect("urgent.txt", &text);
+}
+
+#[test]
 fn what_clean_says_and_does() {
     let stage = Stage::new();
     let repo = stage.dir.join("repo");
@@ -672,18 +766,22 @@ fn the_help_goes_to_whoever_asks_for_it() {
     let stage = Stage::new();
     for words in [&[][..], &["help"], &[""], &["-h"]] {
         let found = run(&stage, "herdr", words, "");
-        let expected = (Some(0), commands::USAGE, "");
+        let expected = (Some(0), &*commands::usage(), "");
         assert_eq!(
             (found.code, &*found.out, &*found.err),
             expected,
             "{words:?}"
         );
     }
-    for line in ["Usage: pefleet <command>", "  --version  "] {
-        assert!(commands::USAGE.contains(line), "{line}");
+    for line in [
+        "Usage: pefleet <command>",
+        "  --version  ",
+        " --backend herdr|rex|tmux\n",
+    ] {
+        assert!(commands::usage().contains(line), "{line}");
     }
     let found = run(&stage, "herdr", &["nonsense"], "");
-    let expected = (Some(2), "", commands::USAGE);
+    let expected = (Some(2), "", &*commands::usage());
     assert_eq!((found.code, &*found.out, &*found.err), expected);
 }
 

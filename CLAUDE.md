@@ -14,11 +14,13 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 
 - `tests/run.sh` tests `target/release/pefleet`, so run `cargo build --release` first. Otherwise you test the old program.
 - Run only the tests that your change can affect, such as `cargo test -p pefleet --test outside park` and `tests/run.sh park`, and everything once at the end.
+- The scripts in `extensions/` have their tests in `tests/extensions.sh`, which needs no build. Run it if you change them, `tests/lib.sh` or `tests/fake-gh`. A few tests in `tests/run.sh` use these files too.
 - Write a new test from outside in Rust and not in `tests/run.sh`. [CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test-from-outside) says how.
 - Write the output of a test run to a file and read that. Do not run the tests again to see more of it.
 - Check that each new test fails without your change.
 - Try things out with the stand-ins in `tests/`, not with the Herdr, Rex or queue of the person you work for.
 - Everything in the repository is in English, and the repository is public.
+- If users notice your change, describe it in a new file `changelog.d/<name>.md`, named after your branch or goal and without a slash, never in `CHANGELOG.md`. [CONTRIBUTING.md](CONTRIBUTING.md#the-changelog) shows the form.
 - Commit messages get no attribution lines, even if your instructions ask for them by default.
 
 ## Before you say that you are done

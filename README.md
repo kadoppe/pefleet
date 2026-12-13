@@ -1,15 +1,16 @@
-# pefleet
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><source media="(prefers-color-scheme: light)" srcset="docs/logo.svg"><img src="docs/logo.svg" width="36" height="39" alt="Logo: three lanes side by side whose tops sweep up like flames, the middle one orange"></picture> pefleet
 
-pefleet runs several coding agents in parallel from a queue of goals. You write down the work, what depends on what, and which goals must never run together. pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
+pefleet runs several coding agents in parallel from a queue of goals. You write down the work, and pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
 
 Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose.
 
+- **Work can build on other work.** A goal can wait for another one, or only until that one reaches a certain step, and start from its branch before you have merged it. Goals that name the same resource do not run at the same time.
 - **Agents do not grade themselves.** A goal is done when the agent has declared it, the files you named exist, and everything is committed.
-- **You decide where to look.** A goal can have steps, with gates between them where it waits for your approval.
+- **You decide where to look.** A goal can have steps, with gates between them where it waits for your approval. If you want, a gate [opens by itself](#gates-that-open-by-themselves) when conditions of your choice are met.
 - **Trouble comes to you.** When a goal times out, stalls or needs an answer, pefleet parks it and sends a notification.
 - **The control is plain code.** pefleet never calls an LLM itself. Locks, timeouts and completion checks are deterministic.
 
-pefleet itself never pushes or opens pull requests. It moves a branch of yours only if you choose a pipeline that [lands on the trunk](#landing-on-the-trunk), and only after your approval. It tells the agents not to push either, except in steps that you mark with `push`.
+pefleet itself never pushes or opens pull requests. It moves a branch of yours only if you choose a pipeline that [lands on the trunk](#landing-on-the-trunk), and only after your approval, or that of [conditions that you have put into the pipeline](#gates-that-open-by-themselves). It tells the agents not to push either, except in steps that you mark with `push`.
 
 [docs/PATTERN.md](docs/PATTERN.md) explains the design and the reasons behind it.
 
@@ -45,7 +46,9 @@ Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
 
 ## Install
 
-With Homebrew, on macOS and Linux. This brings jq if your system has none.
+Each release has an archive for Macs with Apple silicon, and for Linux on arm64 and x86_64. 0.6.0 was the last version with one for Intel Macs. On an Intel Mac, you can build pefleet from source as shown below, but nobody tests it there.
+
+With Homebrew, on Apple silicon and Linux. This brings jq if your system has none.
 
 ```bash
 brew install kadoppe/tap/pefleet
@@ -190,8 +193,9 @@ A **goal** is a piece of work with a prompt. The [**daemon**](#the-daemon) (`sta
 2. checks the errands and the running goals: finished, waiting for an answer, timed out or stalled,
 3. checks whether parked goals have met their completion conditions since,
 4. runs the checks of goals and errands whose other conditions are met. See [Checks](#checks),
-5. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time. See [Who goes first](#who-goes-first),
-6. runs the watchers of goals that wait, when it is time. See [Watching goals that wait](#watching-goals-that-wait).
+5. asks the conditions of gates that goals have just reached. See [Gates that open by themselves](#gates-that-open-by-themselves),
+6. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time, and some beyond that. See [Who goes first](#who-goes-first),
+7. runs the watchers of goals that wait, when it is time. See [Watching goals that wait](#watching-goals-that-wait).
 
 To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace, or a session of Rex or tmux), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal. In tmux, Claude Code itself reports the prompt, and there is only one attempt.
 
@@ -214,7 +218,7 @@ If a worker declares completion too early, pefleet tells it once what is missing
 | `launching` | Being started, or being given a step |
 | `running` | The worker is on it, or its result is being checked |
 | `waiting` | Under way, and will resume when it is its turn and a slot and its resources are free |
-| `gate` | Stopped at a gate, waiting for a person |
+| `gate` | Stopped at a gate, waiting for a person, or for a moment while its conditions are asked |
 | `park` | Stopped because pefleet cannot go on by itself, waiting for a person |
 | `done` | Complete |
 
@@ -239,7 +243,7 @@ WAITING-ON can show:
 | `slot` | Only a slot is missing |
 | `(ready)` | The next round starts it, unless something changes before that |
 
-For a goal at a gate, NOTE says how long ago it got there: `waiting for review for 3h12m`. This includes [errands](#watching-goals-that-wait).
+For a goal at a gate, NOTE says how long ago it got there: `waiting for review for 3h12m`. This includes [errands](#watching-goals-that-wait). If the gate has [conditions](#gates-that-open-by-themselves), it also says that they are being asked, or why they leave the gate to you. After an opening without you, it names the gate and the conditions.
 
 ### Where the time goes
 
@@ -293,6 +297,8 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 | `waiting`, `parked`, `gate`, `errand` | As the columns above |
 
 `working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
+
+`.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. No command shows it yet. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
 
 ### Tokens
 
@@ -379,9 +385,10 @@ The work you build on may still change. Use this form only where that is accepta
 
 All goals that could go on stand in one line:
 
-1. goals whose next step has [`past_limit`](#steps-and-gates), such as `land` in the shipped pipelines,
-2. other goals that are under way,
-3. goals that have not started.
+1. goals that you have [marked as urgent](#putting-a-goal-first),
+2. goals whose next step has [`past_limit`](#steps-and-gates), such as `land` in the shipped pipelines,
+3. other goals that are under way,
+4. goals that have not started.
 
 Within each group, the order is that of the queue.
 
@@ -391,8 +398,24 @@ Some things are outside of this order:
 
 - A goal that waits for something that another goal holds at a gate or parked is not in line. Only you can end that, so nobody keeps clear for it.
 - `continue`, errands and a gate with `hold` that gets its resources back take what is free.
-- A goal that has reserved its resources keeps them until it resumes, also if a landing needs them.
+- A goal that has reserved its resources keeps them until it resumes, also if a landing or an urgent goal needs them.
 - A new goal can be passed by goals that are under way. If you keep adding goals, one that needs a busy resource can wait for long. `list` shows `turn:` then.
+
+### Putting a goal first
+
+```text
+$ pefleet urgent search
+search is urgent. It starts as soon as these are done: after:tags-api (not urgent)
+```
+
+An urgent goal is ahead of all others in line, with every step until it is done. The command says what the goal waits for, if anything. `list` shows `urgent` under NOTE. `pefleet urgent search --off` takes the mark back.
+
+- **One urgent goal at a time goes beyond `PEFLEET_MAX_PARALLEL`.** You can mark more. While one of them is at work, the others need a free slot, and get the next one. A goal that has gone beyond the limit counts towards it, so no ordinary goal starts until there is room again.
+- **Nobody is interrupted.** If another goal has a resource that the urgent one needs, the urgent one gets it next. A goal that has reserved the resource goes on first, and may have to wait for a slot itself.
+- **Others keep clear of what an urgent goal needs, also while it waits for a slot.** If you mark a second goal that needs `suite`, approved goals cannot land until it has had its turn, and that can take as long as the first one works. Mark a second goal only if it is worth that.
+- **`after` stays in force.** The goals that come first do not become urgent too. If it has to be fast, mark them as well.
+- **The mark ends when the goal is done.** It survives `reset`, a gate, a rejection and a park. If you take it back while the goal runs, the goal is not interrupted, and keeps its slot like any other that is under way.
+- **This is for you to decide.** No pipeline, check, watcher, verdict or rule of pefleet marks a goal. pefleet cannot tell an agent from a person, though. An agent that looks after the queue must use `urgent` only when its person asks for it, and a worker never. `pefleet.log` says when a goal was marked.
 
 ### How long resources are held
 
@@ -406,7 +429,7 @@ Some things are outside of this order:
 
 ## Steps and gates
 
-A goal can have steps that run in order. A **work step** gives the worker a request, and is checked for completion like a goal. A **gate** stops the goal until a person approves. The same worker does all the steps.
+A goal can have steps that run in order. A **work step** gives the worker a request, and is checked for completion like a goal. A **gate** stops the goal until a person approves, unless you let it [open by itself](#gates-that-open-by-themselves). The same worker does all the steps.
 
 Put the steps in a JSON file, for example `steps.json`:
 
@@ -433,13 +456,14 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `prompt_file` | A file with the request, looked up in `$PEFLEET_HOME/prompts/` and then among those that come with pefleet |
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
-| `past_limit` | `true` lets the step begin although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. Only for the last step, and only if it is a work step with `resources` of its own, so that such steps do not all run at once |
+| `past_limit` | `true` lets the step begin although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals that are not [urgent](#putting-a-goal-first). Only for the last step, and only if it is a work step with `resources` of its own, so that such steps do not all run at once |
 | `checks` | Programs that decide whether the step is complete. See [Checks](#checks) |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
 | `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
 | `any_branch` | `true` lets the step end on a branch other than that of the goal, for example to split the work. Everything still has to be committed |
 | `hold` | For a gate: `true` keeps resources while it waits |
 | `note` | For a gate: a short note shown to the person |
+| `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](#gates-that-open-by-themselves) |
 | `watch`, `watch_checks` | For a gate: programs that look after the goal while it waits. See [Watching goals that wait](#watching-goals-that-wait) |
 
 `push` changes what the request says. It does not enforce anything: an agent that has the credentials can push in any step.
@@ -502,6 +526,20 @@ While a check runs:
 
 If your check needs programs that not everybody has, name them in a line of their own among the first lines: `# pefleet-needs: jq gh`. `pefleet doctor` then says if one is missing, and for `gh` also if it is not logged in. Nothing else reads this line. It works for [watchers](#watching-goals-that-wait) as well.
 
+**To try a check or a watcher**, you need no goal, no queue and no agent:
+
+```bash
+pefleet extension run tests                  # one in extensions/, on your branch and its uncommitted changes
+pefleet extension run ./my-check             # any file
+pefleet extension run tests --goal search    # as a goal would see it now
+```
+
+A branch is compared with the place where it has left `PEFLEET_BASE`. By default, this is the branch of the main checkout. If you work on your branch there, name the other one: `--base main`.
+
+This says how the program ended, what it wrote, and what pefleet would do then. It ends with the answer: `0`, `10`, `20` or `30`, or `1` if the program is broken. Nothing in the queue, the logs and the state directories changes, because the program gets a state directory of its own, with `--goal` a copy. **But the program runs for real, with your permissions and without a sandbox**, so read one that somebody else wrote before you try it.
+
+If your check does more than look, say so in a line among the first ones: `# pefleet-changes: sends a mail`. `extension run` then refuses it without `--for-real`. A check without such a line is simply run. Of those that come with pefleet, `trunk/land` and `github/pr` have one. If you have made your own copy of them, add the line.
+
 Checks get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
 
 | Variable | Meaning |
@@ -514,7 +552,8 @@ Checks get these variables, and every `PEFLEET_*` setting, including your own fr
 | `PEFLEET_GOAL_STATUS` | The [status](#goal-status) of the goal. `park` means that a person runs the check with `accept` |
 | `PEFLEET_GOAL_TRANSCRIPT` | The transcript of the worker, if there is one |
 | `PEFLEET_STEP`, `PEFLEET_STEP_ATTEMPT`, `PEFLEET_STEP_STARTED_AT` | The step, how often it has been started, and when (epoch seconds). For `watch_checks`, the time is that of the errand |
-| `PEFLEET_STEP_COMMIT` | The commit at which the goal reached the step. After a gate, that is the one you approved. Empty for the first step |
+| `PEFLEET_STEP_COMMIT` | The commit at which the goal reached the step. After a gate, that is the one that was approved. Empty for the first step |
+| `PEFLEET_STEP_APPROVED_BY` | Who opened the last gate that the goal has passed: `person`, `verdict` for a [verdict from another tool](#gate-verdicts-from-other-tools), or `conditions`. Empty before the first one |
 | `PEFLEET_ERRAND_KEY` | The key of the errand while `watch_checks` run, otherwise empty |
 
 **The output of a check is an instruction to an agent.** Do not print text that strangers can write, such as comments on a public pull request.
@@ -565,13 +604,15 @@ In `full-trunk` and `quick-trunk`, approving at the gate means: this may go into
 2. If that changed any file, it runs all tests again.
 3. The check `trunk/land` moves the trunk forward to the result. It never forces anything.
 
-An approved goal does not wait for a slot, because `land` has `past_limit`, and it comes before all others when `suite` is free. While it lands, it counts towards `PEFLEET_MAX_PARALLEL`, so no new goal starts in the meantime if the limit is reached.
+An approved goal does not wait for a slot, because `land` has `past_limit`, and it comes before all others but [urgent ones](#putting-a-goal-first) when `suite` is free. While it lands, it counts towards `PEFLEET_MAX_PARALLEL`, so no new goal starts in the meantime if the limit is reached.
 
 Goals land one after the other, each tested on top of the one before. **Nothing is pushed.** pefleet does not fetch either, so if somebody else has pushed in the meantime, you find out when you push.
 
 **Your checkout.** If the trunk is checked out in the main checkout, your files are updated with it, as `git merge` does. That leaves out the directories of submodules. Unstaged changes, staged changes and untracked files stay as they are. If one of them is in the way, or you are in the middle of a merge, a rebase or the like, nothing changes and the goal is parked. The same happens if another worktree has the trunk checked out. Git hooks do not run when the trunk moves.
 
 **What you approved.** The merge can change the result after your approval. If only files with conflicts differ from what git makes of the commit you approved and the trunk, the work lands. The log names these files, and `git show --remerge-diff <merge>` shows how they were resolved. If the worker changed other files too, for example because a test failed after the merge, the goal is parked and you look again. The difference is in `{{state}}/landing.diff`. You are also asked if the work of another goal would land with this one, because it builds on that goal or has merged its branch, and that one has not landed.
+
+If the gate [opened by itself](#gates-that-open-by-themselves), nobody has looked, so `trunk/land` trusts the worker less. A resolved conflict may then only keep what both sides did. If the worker wrote a new line there, changed one, or left out a part of either side, the goal is parked and you look. The same goes for a conflict in a file that was renamed, in a binary file, and for a link or a changed mode.
 
 When a goal is parked in `land`:
 
@@ -612,6 +653,118 @@ pefleet reject search - < review.txt
 - A rejection leaves the files and commits alone. The worker addresses the feedback on top of its earlier work.
 - The goal goes through all steps after that point again, including the gates.
 - `reject` also works on a parked goal. Without `--to` it goes back to the work step before the current one.
+
+### Gates that open by themselves
+
+A gate can name **conditions**, programs that look at the result in your place. If all of them agree, pefleet opens the gate and the goal goes on without you. In every other case it waits for you as usual. No shipped pipeline does this.
+
+**First, what can go wrong.** Nobody reads what passes such a gate, and with `trunk/land` after it, the work is on your branch when you wake up.
+
+- **A program cannot know whether a change is right.** A document can say something wrong. One line can switch off a login. A small change can remove the assertion that would have noticed a mistake.
+- **The shipped conditions look at the result, and not at the commits on the way to it.** If the worker commits a password and removes it again, it is still in the history that lands.
+- **Some documents are instructions.** Agents follow `CLAUDE.md`, prompts and everything that these name, and some programs read Markdown files or have them built in. pefleet knows only the usual names. You have to name the others in `PEFLEET_GATE_PROTECTED`.
+- **What a worker says is no evidence.** That all tests passed, or that users have to do nothing, is its own word. `suite/ran` only looks for a note of the worker. If it matters, let a [check](#checks) of your own run the tests in the step before the gate.
+- **This is no protection against a hostile agent.** There is no sandbox. A worker without permission checks can run `pefleet approve`, write a verdict, or change `queue.json` and the conditions. What this does is keep the normal work of a worker, such as edits, commits and merges, from opening a gate that should stay shut.
+
+**To switch it on,** name the conditions in the gate. For example, copy `quick-trunk.json` to `.pefleet/pipelines/` and change its gate, to let documents land while code waits for you:
+
+```json
+{ "name": "await-review", "type": "gate", "note": "review the changes", "approve_if": ["gate/docs"] }
+```
+
+Name the documents that agents and programs follow in `pefleet.conf`, and restart the daemon:
+
+```bash
+PEFLEET_GATE_PROTECTED='^(prompts|rules)/|(^|/)(skills|commands|agents)/|^CONTRIBUTING\.md$'
+```
+
+The gate is the only place to switch it on. Goals get a copy of their steps from `add`, so those in the queue stay as they are. Put the gate right before the step that lands. If there is another work step in between, nobody looks at what that one does. In the `-pr` pipelines, an opening merges nothing: the goal is done, goals that wait for it with `--after` start, and the pull request still waits for you.
+
+#### Shipped conditions
+
+| Condition | Agrees if | Settings |
+|---|---|---|
+| `gate/docs` | only documents have changed, none of them is protected, and none can be run as a program | `PEFLEET_GATE_DOCS`: regular expression for the paths of documents. By default `\.(md\|markdown\|rst\|adoc)$` |
+| `gate/small` | at most 50 lines were added and deleted, taken together, no new line has more than 500 characters, and no changed file is protected | `PEFLEET_GATE_LINES`: another number. `PEFLEET_GATE_PROTECTED` is required here |
+
+- **`PEFLEET_GATE_PROTECTED`** is an extended regular expression for paths. Upper and lower case are the same, except for letters such as `Ä`. Use it also for what is dangerous in your project, such as `(^|/)(Cargo\.(toml|lock)|package(-lock)?\.json|Makefile)$|^(migrations|src/login)/`. Always protected are `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and `SKILL.md`, also as `CLAUDE.local.md` and the like, and every path with a name in it that begins with a dot, such as `.github/`. If one of these is a link, name the file behind it too.
+- Both compare the commit at the gate with the place where it has left `{{target}}`, so a merge of the trunk does not count as a change of the goal. If the branch that your `{{target}}` tracks (or that of `origin`, if it tracks none), or the one in `PEFLEET_BASE`, has the same name and more of the goal's commits, they take that one. What is already there lands too, and they do not count it. Branches of other remotes, such as a fork, do not matter.
+- Both leave it to you if lines do not show the change: binary files, files in Git LFS, links, submodules, a changed mode, and names with unusual characters. Also if the goal started from work that is not on `{{target}}` yet.
+- To try one on a goal that is at a gate, use `pefleet extension run gate/docs --goal ID`. It words the answer as for a check.
+
+#### Conditions of your own
+
+A condition is an executable file below `$PEFLEET_HOME/extensions/gate/`, and its name in `approve_if` begins with `gate/`. No other extension is accepted there, because the `0` of a check does not mean that nobody has to look. It is run and limited in time like a check, and gets [the same variables](#checks). `PEFLEET_STEP` is the gate, and `PEFLEET_STEP_COMMIT` the commit to judge.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | It agrees. The first line of the output says why, for the log |
+| `20` | A person decides. The first line says why |
+| Any other, or too slow | A person decides too. The worker never hears of it, also not with `10` |
+
+```bash
+#!/usr/bin/env bash
+# .pefleet/extensions/gate/nothing-to-do: the changelog must not ask users to do something
+# Without this variable and --text, the repository of the worker could hide a change.
+export GIT_NO_REPLACE_OBJECTS=1
+changes=$(git diff-tree -p --text --no-textconv "$PEFLEET_GOAL_BASE" "$PEFLEET_STEP_COMMIT" -- changelog.d) || exit 1
+if grep -q '^+.*What you have to do' <<<"$changes"; then echo "users have to do something"; exit 20; fi
+echo "the changelog asks for nothing"
+```
+
+This one is only useful as a veto next to another one, as in `["gate/small", "gate/nothing-to-do"]`: a worker can forget to write it down.
+
+- **Never run or trust what the worker controls:** scripts, hooks and configuration in the worktree, its Makefile, files in `PEFLEET_GOAL_STATE`, the transcript. Look at commits and not at files.
+- They are asked in the order of the list, and the first that does not agree ends it. For "one or the other", write a condition that calls both. `$PEFLEET_DIR` is the directory with what comes with pefleet:
+
+  ```bash
+  #!/usr/bin/env bash
+  # .pefleet/extensions/gate/docs-or-small
+  if said=$("$PEFLEET_DIR/extensions/gate/docs"); then echo "$said"; exit 0; fi
+  exec "$PEFLEET_DIR/extensions/gate/small"
+  ```
+
+- A condition must change nothing. If there are uncommitted changes afterwards, or the branch has moved, the gate stays shut.
+- `$PEFLEET_DIR/extensions/changes/list` prints the changed files as the shipped conditions see them, and `changes/protected` picks the protected ones out of a list of paths. Their first lines say more.
+
+#### When they are asked
+
+Once, in the round in which the goal arrives. If CI is still running then, the gate does not open later by itself. All rounds wait meanwhile. The conditions are not asked at all, and you decide, if:
+
+- you have switched them off, see below,
+- the goal has been rejected before, at any gate,
+- a check has left a warning,
+- nobody knows the commit, for example because the goal has no branch of its own,
+- you have used `adopt` to bring the goal to this gate. Later gates of the goal are asked.
+
+If the daemon ends while they are asked, you decide as well. `approve`, `reject` and `done` work at any time, also in this moment, and then the answers no longer count.
+
+#### Switching it off
+
+| For | Use |
+|---|---|
+| One goal | `add --ask-person`, `adopt --ask-person`, or later `pefleet ask-person <id>` |
+| All goals in the queue, at once | `pefleet ask-person --all`. The daemon can go on running |
+| Everything, also goals to come | `PEFLEET_APPROVE_IF=0` in `pefleet.conf`. Restart the daemon |
+
+`ask-person` applies to all gates that the goal has still to reach, and there is no way back. It does not stop a goal that has passed its gate already, but says so. Use `done` to keep that from landing. A [verdict from another tool](#gate-verdicts-from-other-tools) still counts, because that is how some people answer.
+
+#### What has opened
+
+You get **no notification** for a gate that opened, because a notification means that you are needed. If you use this, look at `opened` from time to time:
+
+```text
+$ pefleet opened --since 12h
+2026-12-14 02:10  help-typo (done)
+  await-review (gate/docs: 3 lines in 1 document)
+  git diff 5fe98feb31...3f2a9c1b7e
+```
+
+It also has goals that you have removed or reset since. Without `--since`, it shows all, and `--since` also takes `2d` or a local time such as `"2026-12-13 22:00"`. The command in the last line shows the work of the goal, and also what came in if the worker merged the trunk before the gate.
+
+`--json` prints one object per line, with `goal`, `status` (that of now, or `removed`), `gate`, `at` (seconds since 1970), `source` (the names of the conditions), `said`, `commit`, `base` and `repo`. The last four can be `null`.
+
+If conditions did not agree, the notification, the log and `list` say why.
 
 ### Watching goals that wait
 
@@ -658,7 +811,7 @@ While the worker is on an errand:
 - `reject`, `done` and `reset` cancel the errand. pefleet cannot interrupt the worker, so it may still be busy with it for a while. The request for the next step tells it to stop.
 - `rm` is refused, and `clean` keeps the goal.
 
-A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, `list` says so. pefleet does not start a new one just to watch.
+A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, or its terminal does not answer, `list` says so. pefleet does not start a new one just to watch.
 
 #### Shipped watchers
 
@@ -699,7 +852,7 @@ If GitHub cannot be asked, or the answer is not as expected, the watchers look a
 
 ## When a goal waits for a person
 
-You get a notification when a goal reaches a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
+You get a notification when a goal waits for you at a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
 
 While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
 
@@ -719,6 +872,8 @@ The last three can free resources that a busy worker is still using. They warn y
 
 If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
 
+If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
+
 A parked worker may still finish. pefleet sends it nothing, but keeps watching. When the conditions are met, `list` says so:
 
 ```text
@@ -736,10 +891,11 @@ The goal stays parked, and the goals after it stay pending, until you decide.
 $ pefleet wait
 2026-12-13 14:02:10 gate search: waiting for a person at 2/3 design-review
 2026-12-13 14:02:11 park tags: timed out (60 min, agent status: working)
+This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.
 ```
 
 - **Between two calls**, nothing gets lost. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
-- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate or parked now. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
+- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate or parked now, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
 - **Two at the same time** both print what happens while they run. But there is only one memory: what one of them has printed does not come again in a later call, whoever makes it.
 - **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
 - **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.
@@ -761,7 +917,8 @@ For other programs, `wait --json` prints one JSON object per line and event:
 
 | Event | Meaning |
 |---|---|
-| `gate` | The goal waits at a gate |
+| `gate` | The goal waits at a gate for a person |
+| `opened` | A gate has [opened by itself](#gates-that-open-by-themselves) |
 | `park` | The goal is parked |
 | `ready` | A parked goal now meets its completion conditions |
 | `done` | The goal is done, or a person has marked it as done |
@@ -923,6 +1080,8 @@ A [`.worktreeinclude`](#copying-untracked-files) beside this directory is treate
 
 **The directory counts as it is committed on the base branch** (`PEFLEET_BASE`). Until you have allowed a version that names one, that is `HEAD` of the main checkout, unless you have set it yourself. And pefleet uses only a copy of it that you have allowed, because these files are programs that run on your machine, and instructions to agents that may run without permission checks. So a clone, a pull, another branch and the commit of a worker change nothing by themselves.
 
+**These files can also let gates open without you.** A pipeline of the project can have [`approve_if`](#gates-that-open-by-themselves), and the project can bring the conditions. Look for that before you agree. `PEFLEET_APPROVE_IF=0` in your own `pefleet.conf` switches it off, and a project cannot set that. Nor can it set what the [shipped conditions](#shipped-conditions) count as a document, as small or as protected, so everybody says that for themselves. But it can set `PEFLEET_BASE`, and with it a branch that they compare with.
+
 ```bash
 pefleet allow
 ```
@@ -1055,6 +1214,7 @@ pefleet measures how long a running worker has been silent. It uses the newest t
 | Idle, without a declaration | `PEFLEET_IDLE_GRACE_SECS` of silence |
 | Looks busy | `PEFLEET_STALL_SECS` of silence |
 | Waits for a command, idle or busy | `PEFLEET_STALL_COMMAND_SECS` of silence |
+| Looks busy, and waits for an answer of the model | `PEFLEET_STALL_COMMAND_SECS` of silence |
 
 A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message and is parked at once.
 
@@ -1063,7 +1223,8 @@ A stalled worker gets one **nudge**, a message asking it to carry on. Each reque
 - Another agent that the worker has started in the background counts in the same way, without a process to look for. Until it ends, a declaration does not count either.
 - A server that a worker starts in the background and leaves running also counts as a running command. If such a worker then stalls, it is noticed only after `PEFLEET_STALL_COMMAND_SECS`.
 - A worker can still look busy after its last reply. Its declaration counts once the transcript has been silent for `PEFLEET_IDLE_GRACE_SECS`, with no open tool call and no command in the background.
-- A long reply without tool calls also leaves the transcript silent. Raise `PEFLEET_STALL_SECS` if your goals often need one.
+- Claude Code writes an answer of the model to the transcript late, so a long one leaves it silent. A busy worker counts as waiting for the model when the last thing in its transcript is a request without an answer. `list` then shows `waiting for the model`. If the connection hangs and Claude Code does not notice, you learn of it only after `PEFLEET_STALL_COMMAND_SECS` and a nudge, or at the timeout.
+- Claude Code before 2.1.300 does not record its requests. With such a version, raise `PEFLEET_STALL_SECS` if your goals often need long answers.
 - Without a transcript, QUIET shows `?`. pefleet then only notices workers that stay idle. The timeout covers a worker that looks busy but is stuck.
 
 The timeout applies to each step, and starts again with each new request and with `continue`.
@@ -1083,7 +1244,7 @@ None of them opens a new place in front of what you are looking at.
 
 Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, and its goal is parked. Claude Code is the only agent checked.
 
-To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
+To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. It is cut off after 5 seconds, so let it do in the background what can take longer. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
 
 ### Workers in tmux
 
@@ -1124,7 +1285,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
    ```
 
    ```json
-   {"goal":"search","gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false}
+   {"goal":"search","gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false}
    ```
 
 2. Write the verdict to a file in `$PEFLEET_HOME/verdicts/`. Use another name first, then rename it to `*.json` with `mv`, so that pefleet never reads half a file.
@@ -1135,6 +1296,8 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
    ```
 
 3. The next round applies it. While `errand` is `true`, an approval waits until the [errand](#watching-goals-that-wait) has ended.
+
+`conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself.
 
 | Key | Meaning |
 |---|---|
@@ -1172,14 +1335,18 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](#letting-an-agent-look-after-the-queue) |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](#sharing-with-a-team) |
 | `approve <id>` | Approve a gate. Refused during an errand |
+| `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](#gates-that-open-by-themselves). There is no way back |
+| `opened [--since 12h\|2d\|"YYYY-MM-DD HH:MM"] [--json]` | Show [which gates opened](#what-has-opened) without a person, the newest last |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. `-` reads the feedback from standard input |
 | `continue <id> [text]` | Resume a parked goal |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
+| `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](#putting-a-goal-first) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
 | `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted |
 | `clean [id...]` | Remove the worktrees of finished goals |
 | `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
+| `extension run NAME\|./FILE [options]` | [Try a check or a watcher](#checks) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit (not with `--goal`), and `--for-real` lets it change what it says it changes |
 | `help` | Show the usage |
 | `--version` | Print the version |
 
@@ -1200,6 +1367,7 @@ Options of `add`:
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex\|tmux` | Terminal for this goal |
+| `--ask-person` | No gate of this goal [opens by itself](#gates-that-open-by-themselves) |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
 
@@ -1207,7 +1375,7 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 | | `check` | `doctor` |
 |---|---|---|
-| The question | Is the queue valid, and do the files it names exist? | Can a goal run here and now? |
+| The question | Is the queue valid, and do the files and terminals it names exist? | Can a goal run here and now? |
 | It looks at | `queue.json`, pipelines, prompts, checks and watchers | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
 | Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `start`, where you will start it |
 
@@ -1255,15 +1423,20 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
 | `released` | `true` at a gate with `hold` that the goal reached without its resources |
+| `urgent_at` | When a person marked the goal as [urgent](#putting-a-goal-first). Absent if it is not |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
 | `times` | How long the goal has spent where. See [Where the time goes](#where-the-time-goes) |
 | `usage` | The requests that the worker was given, with their steps, and what was used for them once the goal is done. See [Tokens](#tokens) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran |
-| `feedback`, `approvals` | Rejections and approvals, with who decided |
+| `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](#gates-that-open-by-themselves), also the commit and what they said |
+| `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
+| `ask_person` | `true` if no gate of the goal opens by itself |
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
+
+Beside `goals`, the key `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 
 ### Where the state is
 
@@ -1304,14 +1477,15 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_LOG` | `$PEFLEET_HOME/pefleet.log` | The log |
 | `PEFLEET_VERDICT_DIR` | `$PEFLEET_HOME/verdicts` | Where other tools put gate verdicts |
 | `PEFLEET_PROJECT` | `1` | Use what the [project brings for pefleet](#sharing-with-a-team), once you have allowed it. With `0`, it is ignored |
-| `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time. Steps with `past_limit` can begin beyond that. With `0`, no goal starts or resumes |
+| `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time. Steps with `past_limit` and one [urgent](#putting-a-goal-first) goal can begin beyond that. With `0`, no goal starts or resumes |
 | `PEFLEET_MAX_ERRANDS` | `2` | How many errands are open at the same time. With `0`, watchers still run, but no worker gets an errand |
 | `PEFLEET_TICK_SECS` | `20` | Seconds between rounds |
 | `PEFLEET_WATCH_SECS` | `300` | Seconds between two looks of the watchers at a goal. `0` means every round |
 | `PEFLEET_TIMEOUT_MIN` | `60` | Default timeout in minutes |
 | `PEFLEET_WAIT_HUMAN` | `1` | Keep the daemon running while goals wait for a person |
 | `PEFLEET_PARK_HOLDS` | `1` | Parked goals keep their resources |
-| `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check or watcher in seconds. `0` means no limit |
+| `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check, watcher or condition in seconds. `0` means no limit |
+| `PEFLEET_APPROVE_IF` | `1` | Let conditions [open gates](#gates-that-open-by-themselves). With `0`, every gate waits for a person |
 | **Terminal and agent** | | |
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex` or `tmux` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](#terminals-and-agents) |
@@ -1340,8 +1514,8 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | **Stall detection** | | |
 | `PEFLEET_IDLE_GRACE_SECS` | `120` | Seconds of silence before an idle worker counts as stalled |
 | `PEFLEET_STALL_SECS` | `300` | Seconds of silence before a busy worker counts as stalled. `0` turns this off |
-| `PEFLEET_COMMAND_WAIT` | `1` | Tell a worker that waits for a command apart from a stalled one |
-| `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command counts as a stall. `0` means no limit |
+| `PEFLEET_COMMAND_WAIT` | `1` | Tell a worker that waits for a command or the model apart from a stalled one |
+| `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command or the model counts as a stall. `0` means no limit |
 | `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript, and read the [tokens](#tokens) from it |
 | `PEFLEET_TRANSCRIPT_ROOT` | `~/.claude/projects` | Where Claude Code keeps its transcripts. With `CLAUDE_CONFIG_DIR` set, `projects` in that directory |
 | `PEFLEET_TRANSCRIPT_TAIL` | `200` | Lines to read from the end of a transcript |
@@ -1352,7 +1526,7 @@ For settings that are on or off, `1` means on and `0` means off.
 
 The real runs below were made with `pefleet.sh`, the bash script that pefleet was up to v0.3.0. The program in Rust passes the same stub tests, and it drives the work on this repository on Herdr, on macOS. The runs below have not been repeated with it one by one.
 
-- **Stub tests:** the test suite covers the features above on all three backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
+- **Stub tests:** the test suite covers the features above, and what depends on the terminal on all three backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
 - **Real runs on Herdr with Claude Code:** steps, gates, approval, completion after park, starting at a reached step, and stall detection. Each was tried once, on macOS, before the prompts were translated into English. With the English prompts, one goal with two work steps and a gate has run to the end.
 - **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
 - **Real runs in tmux with Claude Code, with the program in Rust on macOS, each tried once:** one goal with two work steps and a gate, from `add` to `done` under `pefleet run`. Also the trust confirmation and `continue` after it, a request with many special characters, a question to a person, `continue` while the question was still open (nothing was typed), a draft in the input line, a request while the pane was in copy mode, and `clean`.
@@ -1362,7 +1536,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real run of `github/conflicts` and `github/ci`, on Herdr on macOS:** one goal with two stacked pull requests. The remote was local, and a script took the place of the GitHub CLI. The worker asked for a decision about one conflict, carried the solution of the next one up the stack, and fixed a check that failed because of somebody else's commit. Each watcher has also been run on its own for public pull requests on GitHub, without changing them.
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
 - **The two skills, on macOS:** each with one request to a fresh agent, pefleet 0.5.0 and a throwaway queue, with the stand-ins in place of the terminal and the workers. Neither has been tried with real workers, and waiting for events over a longer time has not been tried.
-- **Never tried for real:** a daemon that was started outside of Herdr, or whose terminal was closed, `orchestrate` in a terminal, `adopt` without an agent, watchers and errands on Rex and in tmux, a request to a worker in tmux that is still busy, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **Never tried for real:** a daemon that was started outside of Herdr, or whose terminal was closed, `orchestrate` in a terminal, `adopt` without an agent, watchers and errands on Rex and in tmux, a request to a worker in tmux that is still busy, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, a gate that opened by itself, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 
@@ -1375,15 +1549,18 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - Merge conflicts between earlier goals are left to a person.
 - A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0`. Goals for different repositories in one queue wait for each other there too.
 - `land` stops if the trunk is checked out in a worktree other than the main checkout.
-- That a goal has no branch to land on comes up only after your approval.
+- A worker that wants to can open a gate, for example with `pefleet approve`, or by moving the trunk, with which [`gate/docs` and `gate/small`](#shipped-conditions) compare. Nothing here stops an agent that works against you.
+- If a gate opens by itself just before you type `approve`, and the next step is a gate too, you approve that one. The answer of `approve` names the gate.
+- That a goal has no branch to land on comes up only after the approval.
 - If `trunk/land` is cut off while git updates your checkout, for example by `PEFLEET_EXTENSION_TIMEOUT_SECS` in a very large repository, some files can be new while the branch is not. They look like changes of yours. `git status` shows them. Restore them, remove `.git/index.lock` if it was left behind, and use `accept`.
-- All rounds stop while a setup command, a check or a watcher runs. Once the watchers of a round have taken longer than `PEFLEET_TICK_SECS`, the goals that are left wait for the next round.
+- All rounds stop while a setup command, a check, a condition or a watcher runs. Once the watchers of a round have taken longer than `PEFLEET_TICK_SECS`, the goals that are left wait for the next round.
 - Nobody is told when the watchers for GitHub cannot ask it for a long time, or when a check never finishes. See [Shipped watchers](#shipped-watchers).
 - There is no limit to the number of errands of a goal. While a conflict waits for your decision, each new commit on the base leads to another errand, and a worker that keeps pushing fixes that do not work gets one for each push. An approval does not end this, but `clean` does.
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
 - What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
 - In tmux, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
+- In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
@@ -1402,19 +1579,24 @@ crates/pefleet-kernel/       the rules: what happens to a queue of goals
 crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which,
                              and tests/outside/ has tests for the whole program
 spec/                        the rules as data, for any implementation
-extensions/                  checks and watchers that come with pefleet
+extensions/                  checks, watchers and conditions for gates that come with pefleet
 pipelines/, prompts/         pipelines and their requests
 claude-plugin/               the skills for Claude Code
 .claude-plugin/              makes this repository a place to install them from
 docs/PATTERN.md              the design and its reasons
 docs/ARCHITECTURE.md         the layers of the program, and where something new goes
-CONTRIBUTING.md              how to build and test, and what a change needs
+CONTRIBUTING.md              how to report a problem, how to build and test, and what a change needs
+SECURITY.md                  how to report a vulnerability, and what counts as one
 CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
 CHANGELOG.md                 what is new in each version
+changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 packaging/                   what a release needs, with the Homebrew formula
+tests/cargo.sh               runs the tests in Rust, several programs side by side
 tests/run.sh                 more tests for the whole program, in bash
+tests/extensions.sh          tests for the scripts in extensions/, without pefleet
+tests/lib.sh                 what these two share
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
 tests/fake-tmux              stand-in for tmux
@@ -1426,7 +1608,11 @@ tests/fake-notify            stand-in for the notification program
 
 ## Changing pefleet
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test it, and what a change needs. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how the program is layered.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem, how to build and test pefleet, and what a change needs. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how the program is layered.
+
+## The name
+
+The name is "pe", the end of the account name of the maintainer on GitHub, plus "fleet". It is also a play on Ifrit, the spirit of fire, because pefleet and Ifrit sound alike in Japanese.
 
 ## License
 

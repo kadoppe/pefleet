@@ -51,6 +51,9 @@ fn steps(rng: &mut Rng) -> Value {
             if rng.chance(50) {
                 step["note"] = "have a look".into();
             }
+            if rng.chance(50) {
+                step["approve_if"] = json!(["gate/one", "gate/two"][..1 + rng.below(2)]);
+            }
             if rng.chance(60) {
                 step["watch"] = json!(["w/one", "w/two"][..1 + rng.below(2)]);
                 if rng.chance(50) {
@@ -146,6 +149,27 @@ pub fn pending_queue(rng: &mut Rng) -> Value {
         goals.push(goal);
     }
     json!({"version": 1, "goals": goals, "later": [1, null]})
+}
+
+/// Two goals that get to their gates soon, where nothing but the conditions and people keeps them
+pub fn gated_queue(rng: &mut Rng) -> Value {
+    let goal = |id: &str, rng: &mut Rng| {
+        let conditions = |rng: &mut Rng| json!(["gate/one", "gate/two"][..1 + rng.below(2)]);
+        let warns = json!([{"run": "c/two", "on_fail": "warn"}]);
+        let checks = if rng.chance(40) { warns } else { json!([]) };
+        let steps = json!([
+            {"name": "impl", "prompt": "p", "checks": checks},
+            {"name": "look", "type": "gate", "hold": rng.chance(50), "approve_if": conditions(rng)},
+            {"name": "look-2", "type": "gate", "watch": ["w/one"], "approve_if": conditions(rng)},
+            {"name": "land", "prompt": "p"},
+            {"name": "watch", "type": "gate", "approve_if": conditions(rng)},
+        ]);
+        let count = 2 + rng.below(4);
+        json!({"id": id, "prompt": "p", "status": "pending", "resources": rng.some(&RESOURCES, 20),
+               "steps": steps.as_array().unwrap()[..count], "later": {"x": null}})
+    };
+    let goals = [goal("a", rng), goal("b", rng)];
+    json!({"version": 1, "later": [1, null], "goals": goals})
 }
 
 /// Goals with steps like those of the shipped pipelines, which end with a landing

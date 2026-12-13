@@ -167,6 +167,12 @@ impl Repo<'_> {
         self.ask(&["merge-base", one, other])
     }
 
+    /// How many commits HEAD has that this one does not have, if git can tell
+    pub fn commits_since(&self, commit: &str) -> Option<usize> {
+        let range = format!("{commit}..HEAD");
+        self.ask(&["rev-list", "--count", &range])?.parse().ok()
+    }
+
     pub fn is_ancestor(&self, ancestor: &str, of: &str) -> bool {
         self.holds(&["merge-base", "--is-ancestor", ancestor, of])
     }
@@ -227,6 +233,19 @@ impl Repo<'_> {
     pub fn status(&self) -> Vec<String> {
         let status = self.git.stdout(&self.args(&["status", "--porcelain"]));
         status.lines().map(String::from).collect()
+    }
+
+    /// How many uncommitted changes and untracked files there are, whatever the settings of the repository hide.
+    /// `None` if git cannot tell.
+    pub fn changes(&self) -> Option<usize> {
+        let args = [
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ];
+        let (known, status) = self.git.output(&self.args(&args));
+        known.then(|| status.lines().count())
     }
 
     /// The files that git tracks, as paths from the top of the working tree, which this directory has to be. Staged

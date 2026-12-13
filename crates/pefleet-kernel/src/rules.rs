@@ -2,8 +2,8 @@
 //! Functions that change something work on a goal, or on the queue if they depend on other goals.
 
 use crate::config::Config;
-use crate::event::Origin;
-use crate::json::{Map, alt, get, items, same, text, truthy, unique};
+use crate::event::{By, Origin};
+use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, object_at};
 use crate::status::{Phase, Status, Time};
 use serde_json::{Value, json};
@@ -16,6 +16,24 @@ pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
 
 fn strings(value: &Value) -> impl Iterator<Item = String> {
     items(value).iter().map(text)
+}
+
+/// A gate that has opened without a person
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opening<'a> {
+    pub goal: String,
+    /// The status that the goal has now, or `None` if it has been removed
+    pub status: Option<String>,
+    /// The repository of the goal, or null
+    pub repo: &'a Value,
+    /// The entry in `approvals`
+    pub record: &'a Value,
+}
+
+impl Opening<'_> {
+    pub fn at(&self) -> Time {
+        int(get(self.record, "at"))
+    }
 }
 
 // --- A goal by itself ---
@@ -71,6 +89,49 @@ impl Goal {
     pub fn watchers(&self) -> Vec<String> {
         self.watch_gate()
             .map_or(Vec::new(), |gate| strings(gate.get("watch")).collect())
+    }
+
+    /// The conditions of the gate at which the goal is
+    pub fn approve_if(&self) -> Vec<String> {
+        let gate = self.cur_step().filter(Step::is_gate);
+        gate.map_or(Vec::new(), |gate| strings(gate.get("approve_if")).collect())
+    }
+
+    /// The commit with which the goal has arrived at the current step, or nothing
+    pub(crate) fn reached_commit(&self) -> &str {
+        let arrival = get(self.get("reached"), &self.step_name());
+        get(arrival, "commit").as_str().unwrap_or_default()
+    }
+
+    /// Who approved the last gate. `None` before the first approval
+    pub fn approved_by(&self) -> Option<By<'_>> {
+        let last = items(self.get("approvals")).last()?;
+        Some(By::of(get(last, "via").as_str().unwrap_or_default()))
+    }
+
+    /// The gates behind the goal that opened without a person, each with the names of its conditions. A gate that
+    /// was passed again after a rejection counts as it was passed last.
+    pub fn opened(&self) -> Vec<(String, String)> {
+        // `done` at a gate does not approve it, and leaves the time of the stop.
+        let passed_last =
+            matches!(self.status(), Status::Done { .. }) && self.get("gate_since").is_null();
+        let end = (self.step_idx() + usize::from(passed_last)).min(self.step_count());
+        let gates = (0..end).filter_map(|i| self.step(i)).filter(Step::is_gate);
+        gates
+            .filter_map(|gate| {
+                let mut approvals = items(self.get("approvals")).iter().rev();
+                let last = approvals.find(|a| same(get(a, "gate"), gate.get("name")))?;
+                let by = By::of(get(last, "via").as_str()?);
+                (by == By::Conditions).then(|| (gate.name(), text(get(last, "source"))))
+            })
+            .collect()
+    }
+
+    /// Every approval that conditions have given, the oldest first. Unlike [`Goal::opened`], this is a history: it
+    /// also has those of gates that the goal has to pass again.
+    pub(crate) fn openings(&self) -> impl Iterator<Item = &Value> {
+        let approvals = items(self.get("approvals")).iter();
+        approvals.filter(|a| By::of(get(a, "via").as_str().unwrap_or_default()) == By::Conditions)
     }
 
     /// What the current request demands of the worker. An errand may do what an earlier step was allowed to.
@@ -319,6 +380,7 @@ impl Goal {
     fn enter_done(&mut self, now: Time) {
         self.set("status", "done");
         self.set("done_at", now);
+        self.del(&["urgent_at"]);
     }
 
     /// What the watchers found is about one stop.
@@ -429,6 +491,7 @@ impl Queue {
     /// Is it time to run the watchers? An errand that could not start is looked at again as soon as it can.
     pub fn look_due(&self, goal: &Goal, config: &Config, now: Time) -> bool {
         !goal.has_errand()
+            && !goal.asks_conditions()
             && !goal.watchers().is_empty()
             && (now - goal.int("watched_at") >= config.watch_secs
                 || (*goal.get("errand_wait") == true
@@ -514,20 +577,53 @@ impl Queue {
         });
     }
 
+    /// Every gate that has opened without a person, the newest last, also those of goals that have been removed. Fails
+    /// if some of them cannot be read, because nobody would miss them.
+    pub fn openings(&self) -> Result<Vec<Opening<'_>>, String> {
+        self.check_openings()?;
+        let removed = self.opened_before().iter().map(|record| Opening {
+            goal: text(get(record, "goal")),
+            status: None,
+            repo: get(record, "repo"),
+            record,
+        });
+        let there = self.goals.iter().flat_map(|goal| {
+            goal.openings().map(|record| Opening {
+                goal: goal.id().into(),
+                status: Some(goal.status_text()),
+                repo: goal.get("repo"),
+                record,
+            })
+        });
+        let mut all: Vec<Opening> = removed.chain(there).collect();
+        // Two gates in a row can open in the same second. They stay in their order.
+        all.sort_by_key(Opening::at);
+        Ok(all)
+    }
+
     /// Approve a gate. If a work step follows, the goal becomes waiting and the normal selection gives it
-    /// a slot and, unless it has reserved them, its resources. `by` is kept on record.
-    pub(crate) fn approve(&mut self, id: &str, park_holds: bool, now: Time, by: &Origin) {
+    /// a slot and, unless it has reserved them, its resources. `by` is kept on record, with what else `more` says
+    /// about it.
+    pub(crate) fn approve(
+        &mut self,
+        id: &str,
+        park_holds: bool,
+        now: Time,
+        by: &Origin,
+        more: &Value,
+    ) {
         let Some(goal) = self.goal(id) else { return };
         let held = self.held_except(id, park_holds);
         let taken = self.taken_at(goal, goal.step_idx() + 1, park_holds);
         self.update(id, |g| {
             let kept = g.holds(park_holds);
             let gate = g.step_name();
-            g.push(
-                "approvals",
-                json!({"gate": gate, "at": now, "source": by.source, "via": by.via}),
-            );
-            g.del(&["gate_since", "released"]);
+            let mut approval = json!({"gate": gate, "at": now, "source": by.source, "via": by.via});
+            for (key, value) in more.as_object().into_iter().flatten() {
+                approval[key] = value.clone();
+            }
+            g.push("approvals", approval);
+            g.del(&["gate_since", "released", "conditions"]);
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
@@ -575,6 +671,7 @@ impl Queue {
                 "prompted_step",
                 "gate_since",
                 "released",
+                "conditions",
                 "idle_since",
                 "park_reason",
             ]);
@@ -584,7 +681,10 @@ impl Queue {
     /// What `run` has to know at the end of a round, from one look at the queue
     pub fn outlook(&self, config: &Config) -> Outlook {
         let mut names: Vec<String> = self.goals().iter().map(|g| text(g.get("status"))).collect();
-        let human = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
+        let human = |g: &&Goal| {
+            matches!(g.status(), Status::Gate { .. } | Status::Park { .. }) && !g.asks_conditions()
+        };
+        let asking = self.goals().iter().filter(|g| g.asks_conditions()).count();
         let waiting = self.goals().iter().filter(human).count();
         // Whatever the goal does now, somebody has to see the end of the program. It may hold up others.
         let left = |g: &&Goal| g.check_run().is_some() && !g.is_active() && !g.has_errand();
@@ -596,7 +696,8 @@ impl Queue {
             busy: self.active()
                 + self.claimable(config.park_holds).len()
                 + self.open_errands()
-                + checks,
+                + checks
+                + asking,
             waiting_for_a_person: waiting,
             summary: summary.join(" "),
         }
@@ -605,7 +706,7 @@ impl Queue {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlook {
-    /// Goals, errands and checks that get on without a person
+    /// Goals, errands, checks and conditions that get on without a person
     pub busy: usize,
     /// Goals at a gate, and parked ones
     pub waiting_for_a_person: usize,
@@ -619,7 +720,7 @@ impl Goal {
         matches!(self.status(), Status::Running { .. }) || self.errand_sent()
     }
     /// Does it take one of the slots for goals?
-    fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         matches!(self.status(), Status::Launching | Status::Running { .. })
     }
     pub(crate) fn status_text(&self) -> String {

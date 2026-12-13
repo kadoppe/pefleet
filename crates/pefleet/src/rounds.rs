@@ -15,9 +15,10 @@ use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 
 use crate::chain::{Chain, contain, said};
 use crate::checks::Locks;
+use crate::drivers::Presence;
 use crate::engine::{Engine, Failure, now, write_entry};
 use crate::project::{self, Standing};
-use crate::{daemon, facts, files, store, verdicts};
+use crate::{daemon, facts, files, history, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
@@ -70,6 +71,9 @@ impl Engine {
         if errands {
             verdicts::apply(self);
         }
+        // After the verdicts, which need no program, and before the goals start, so that one whose gate opens goes on
+        // in the same round.
+        self.ask_conditions();
         self.start_goals();
         self.watch_goals();
         // Last, because nobody waits for it. It is due once for each goal, when that is done.
@@ -79,7 +83,7 @@ impl Engine {
     }
 
     /// The queue, or nothing to do if it cannot be read. The next step of the round tries again.
-    fn look(&self) -> Option<Queue> {
+    pub(crate) fn look(&self) -> Option<Queue> {
         let queue = self.store.read();
         queue
             .map_err(|why| self.log(&format!("SKIP part of a round: {why}")))
@@ -87,7 +91,12 @@ impl Engine {
     }
 
     /// Handle every goal that is like this now. Tells whether there was one.
-    fn each(&self, like: fn(&Goal) -> bool, what: &str, work: impl Fn(&str) -> Chain<()>) -> bool {
+    pub(crate) fn each(
+        &self,
+        like: fn(&Goal) -> bool,
+        what: &str,
+        work: impl Fn(&str) -> Chain<()>,
+    ) -> bool {
         let Some(queue) = self.look() else {
             return false;
         };
@@ -277,6 +286,18 @@ impl Engine {
         let post = daemon::take(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
         post.announce()?;
+        let pid = process::id();
+        let limit = self.settings.kernel.max_parallel;
+        self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
+        let ended = self.rounds(&post);
+        // Another home in its place has a history of its own.
+        if !post.is_lost() {
+            self.remember(&[history::stop(now(), pid)]);
+        }
+        ended
+    }
+
+    fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
         // Nobody knows whether the last process has sent the prompt.
         self.each(is_launching, "recovering the launch", |id| {
             self.recover(id, is_launching)
@@ -291,7 +312,7 @@ impl Engine {
         let mut waiting = false;
         let mut told = BTreeSet::new();
         loop {
-            // Not an entry in the log, which would create the home again.
+            // Not an entry in the log, which has usually gone with the home, or belongs to another one now.
             if post.is_lost() {
                 let home = self.settings.home.display();
                 return Err(Failure::Told(format!(
@@ -412,7 +433,10 @@ impl Engine {
     fn watches_done(&self, queue: &Queue) -> bool {
         let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
         let mut watched = queue.goals().iter().filter(done);
-        watched.any(|goal| !goal.watchers().is_empty() && facts::is_there(&self.settings, goal))
+        // Without an answer the worker may be there.
+        watched.any(|goal| {
+            !goal.watchers().is_empty() && facts::presence(&self.settings, goal) != Presence::Gone
+        })
     }
 
     /// Wait for the next round, but not after a signal.
@@ -457,7 +481,7 @@ fn next(outlook: &Outlook, wait_human: bool, watches_done: impl FnOnce() -> bool
 
 /// Let the log have each panic of this process, with the place in the program. Nobody may be looking at the standard
 /// error, and the entry that follows from a panic in a round has only its text.
-pub fn note_panics(log: PathBuf) {
+pub fn note_panics(home: PathBuf, log: PathBuf) {
     panic::set_hook(Box::new(move |info| {
         let place = info.location();
         let place = place.map_or_else(|| "an unknown place".into(), ToString::to_string);
@@ -468,7 +492,7 @@ pub fn note_panics(log: PathBuf) {
         if trace.status() == BacktraceStatus::Captured {
             text += &format!("\n{trace}");
         }
-        write_entry(&log, &text);
+        write_entry(&home, &log, &text);
     }));
 }
 

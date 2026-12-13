@@ -26,6 +26,8 @@ mkdir -p "$verdicts" || exit 1
 # Go through the gates that wait for a review, one by one
 "$PEFLEET" gates | while IFS= read -r waiting; do
   goal=$(jq -r .goal <<<"$waiting"); gate=$(jq -r .gate <<<"$waiting"); since=$(jq -r .since <<<"$waiting")
+  # pefleet is still asking the conditions of this gate (approve_if). A person is only needed if they do not open it
+  case "$(jq -r '.conditions.state // ""' <<<"$waiting")" in due | asking) continue ;; esac
   review="$results/$goal.$gate.review"
   [ -f "$review" ] || continue                      # not reviewed yet
 
