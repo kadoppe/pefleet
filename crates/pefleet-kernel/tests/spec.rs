@@ -121,17 +121,17 @@ fn expand(states: States) -> Vec<Case> {
 fn run(case: &Case) -> Result<(), String> {
     let queue = Queue::from_json(case.queue.clone())?;
     let mut event = case.event.clone();
-    // An event without a stamp is about the present.
+    // An event without a stamp is about the present. null stands for a missing one.
     let kind = event["type"].as_str().unwrap_or_default();
     let unstamped = [
-        "start", "learned", "approve", "reject", "continue", "finish", "reset", "add", "adopt",
-        "remove", "clean", "cleaned",
+        "start", "learned", "reject", "continue", "finish", "reset", "add", "adopt", "clean",
+        "cleaned",
     ];
     if event.get("seen").is_none() && !unstamped.contains(&kind) {
-        let stamp = queue
-            .stamp(event["goal"].as_str().unwrap())
-            .ok_or("no such goal")?;
-        event["seen"] = serde_json::to_value(stamp).unwrap();
+        // There is none for an unknown goal, which some events can still be about.
+        if let Some(stamp) = queue.stamp(event["goal"].as_str().unwrap()) {
+            event["seen"] = serde_json::to_value(stamp).unwrap();
+        }
     }
     let event: Event =
         serde_json::from_value(event).map_err(|e| format!("cannot read the event: {e}"))?;

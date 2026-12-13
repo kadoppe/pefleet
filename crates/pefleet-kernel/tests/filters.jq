@@ -41,9 +41,6 @@ def later($id; $n):
 def ready($id; $now):
 (.goals[] | select(.id == $id and .status == "park")).done_ready_at = $now
 ;
-def transcript($id; $f; $t):
-(.goals[] | select(.id == $id)) |= (.transcript = $f | .transcript_token = $t | del(.idle_since))
-;
 def errand_done($id; $sha; $now):
 (.goals[] | select(.id == $id)) |= end_errand("done"; null; $now) | mark_reached($id; $sha; $now)
 ;

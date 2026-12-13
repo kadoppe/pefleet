@@ -3,8 +3,12 @@
 Each case here says what one event does to a queue. The cases belong to no programming language, so that another
 implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
-The behaviour is that of `pefleet.sh`, with one exception: the result of a launch is dropped if a person has used `done` or `reset` in
-the meantime.
+The behaviour is that of `pefleet.sh`, with these exceptions:
+
+- The result of a launch is dropped if a person has used `done` or `reset` in the meantime.
+- A refused `accept` changes nothing. `pefleet.sh` keeps the warnings of the checks that had already run.
+- If a key of any goal has a value of the wrong type, or two goals have the same ID, most events are refused. `finish`, `reset` and `remove` always work,
+  and what a launch or `clean` reports needs only its own goal to be readable. `pefleet.sh` fails where it reads such a key.
 
 ## A case
 
@@ -43,15 +47,16 @@ Numbers are equal if their values are (`1` and `1.0`). The order of the keys in 
 
 An event is an object with `type`. `src/event.rs` in the crate describes the fields of each one.
 
-Some events answer something that took time, such as a launch or a check. They carry `seen`, which describes the goal at the time when that began:
+Some events answer something that took time, such as a launch or a check, or are commands that look something up first (`approve`, `accept`, `remove`). They carry `seen`, which describes the goal at the time when that began:
 
 ```json
 ["running", "t1", null, null, null, false]
 ```
 
 These are `status`, `token`, `step`, `marked_by_human_at`, `workdir`, and whether the goal has an errand. `null` stands for a missing key.
-If one of them differs now, the answer is `stale`. `workdir` counts only if the first value is `done`.
-A case gives `seen` only if it is about an old answer. Otherwise the test fills in the values of the goal in `queue`.
+If one of them differs now, the answer is `stale`. There are two exceptions: `workdir` counts only if the first value is `done`, and `accept` for a goal that
+was not parked in the first place is `no`.
+A case gives `seen` only if it is about an old answer. Otherwise the test fills in the values of the goal in `queue`. `"seen": null` stands for an event without it.
 
 ## Refusals
 

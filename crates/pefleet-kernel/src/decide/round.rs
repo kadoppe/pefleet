@@ -5,7 +5,7 @@ use crate::config::{CHECK_WAITS_MAX, Config};
 use crate::effect::{Effect, Need, Refusal, What};
 use crate::event::{Answer, Facts, Record, Screen, Transcript, Worker};
 use crate::json::{get, int, items, truthy};
-use crate::queue::{Goal, Stamp, object_at};
+use crate::queue::{Goal, Stamp, minutes, object_at};
 use crate::status::{ParkedBy, Status, Time};
 use crate::text::{self, brief, first_line, fmt_secs, one_line};
 
@@ -227,7 +227,7 @@ impl Work<'_> {
         }
 
         let limit = match &look.goal.duty().timeout_min {
-            min if truthy(min) => (min.as_f64().unwrap_or(0.0) * 60.0) as i64,
+            min if truthy(min) => (minutes(min).unwrap_or(0.0) * 60.0) as i64,
             _ => self.config.timeout_min * 60,
         };
         if self.now - look.goal.int("started_at") > limit {

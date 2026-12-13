@@ -1129,6 +1129,34 @@
     "do": []
   },
   {
+    "name": "up to that age, the process is taken for the sender",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9670, "sent_at": null, "sender": 77},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "recovered", "goal": "a", "sender_alive": true},
+    "do": []
+  },
+  {
     "name": "after that long, the process is another one",
     "now": 10000,
     "queue": {

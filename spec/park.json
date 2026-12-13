@@ -713,6 +713,46 @@
     "refuse": {"kind": "stale", "text": "a changed in the meantime, so nothing was done"}
   },
   {
+    "name": "a person has finished it while the checks ran",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "token": "t1"}]},
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "seen": ["park", "t1", null, null, null, false]
+    },
+    "refuse": {"kind": "stale", "text": "a changed in the meantime, so nothing was done"}
+  },
+  {
+    "name": "the declaration of the step before does not count for a step that was never sent",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a does not meet its completion conditions: the worker has not been given this step (use done to finish it anyway, or continue to resume the work)"
+    }
+  },
+  {
     "name": "a parked goal meets its conditions after all",
     "now": 10000,
     "queue": {

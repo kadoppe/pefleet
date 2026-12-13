@@ -296,6 +296,32 @@
     "do": [{"log": "START a: pf-a (step 2/2 two)"}]
   },
   {
+    "name": "a launch can end next to a damaged goal, and next to two with one ID",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "launching", "token": "t1"},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": 3},
+        {"id": "c", "prompt": "do c", "status": "done"},
+        {"id": "c", "prompt": "do c", "status": "done"}
+      ]
+    },
+    "event": {"type": "delivered", "goal": "a", "what": "step", "sends": 1},
+    "change": {
+      "a": {
+        "set": {"status": "running", "prompt_sends": 1, "started_at": 10000, "step_started_at": 10000, "prompted_step": 0}
+      }
+    },
+    "do": [{"log": "START a: pf-a"}]
+  },
+  {
+    "name": "but the goal itself has to be readable",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "token": "t1", "step": "one"}]},
+    "event": {"type": "delivered", "goal": "a", "what": "step", "sends": 1},
+    "refuse": {"kind": "no", "text": "cannot read queue.json: a: step: not a position"}
+  },
+  {
     "name": "nobody knows whether the prompt has arrived",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "token": "t1"}]},

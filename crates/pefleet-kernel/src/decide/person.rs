@@ -37,6 +37,11 @@ impl Work<'_> {
             let why = format!("outdated verdict (not for the current stop of {id})");
             return Err(Refusal::no(why));
         }
+        if goal.get("gate_since").is_null() {
+            // The check above takes a missing time for 0, but a verdict never counts for such a stop.
+            let why = format!("{id} changed just before the verdict was applied");
+            return Err(Refusal::no(why));
+        }
         Ok(())
     }
 
@@ -99,6 +104,7 @@ impl Work<'_> {
             return Err(Refusal::no(why));
         };
         let gate = goal.step_name();
+        let to = to.filter(|to| !to.is_empty());
         let position = match to {
             Some(to) => goal
                 .step_pos(to)
@@ -200,15 +206,16 @@ impl Work<'_> {
     pub fn accept(
         &mut self,
         id: &str,
-        seen: &Stamp,
+        seen: Option<&Stamp>,
         facts: &Facts,
         checks: &[CheckResult],
     ) -> Done {
+        // A goal that was parked when the person asked has changed. One that was not never qualified.
+        if seen.is_some_and(Stamp::is_parked) {
+            self.unmoved_for_person(id, seen)?;
+        }
         let goal = self.parked(id)?.clone();
-        self.unmoved(id, seen).map_err(|stale| Refusal {
-            text: format!("{id} changed in the meantime, so nothing was done"),
-            ..stale
-        })?;
+        self.unmoved_for_person(id, seen)?;
         let look = Look {
             goal: &goal,
             facts,

@@ -219,6 +219,93 @@
     "refuse": {"kind": "no", "text": "zzz is not waiting at a gate"}
   },
   {
+    "name": "somebody else has approved this gate meanwhile, and the goal is at the next one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "gate_since": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "try", "type": "gate", "hold": true}
+          ],
+          "token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "seen": ["gate", "t1", 1, null, null, false]
+    },
+    "refuse": {"kind": "stale", "text": "a changed in the meantime, so nothing was done"}
+  },
+  {
+    "name": "a command has to say which state it saw",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "seen": null},
+    "refuse": {"kind": "no", "text": "seen is missing"}
+  },
+  {
+    "name": "an empty step to go back to is none",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}, "to": ""},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
     "name": "rejected: back to the last work step",
     "now": 10000,
     "queue": {

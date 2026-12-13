@@ -53,6 +53,11 @@ impl Queue {
         self.goal(id).map(Goal::stamp)
     }
 
+    /// Can the rules read every goal?
+    pub(crate) fn check_types(&self) -> Result<(), String> {
+        self.goals.iter().try_for_each(Goal::check_types)
+    }
+
     /// Change a goal. Like jq, this changes every goal with the id.
     pub(crate) fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
         self.goals
@@ -60,21 +65,13 @@ impl Queue {
             .filter(|g| g.id() == id)
             .for_each(change);
     }
-
-    /// Do the keys that the rules read have the right types? `problems` does not look at all of them.
-    pub(crate) fn check_types(&self) -> Result<(), String> {
-        for goal in &self.goals {
-            if let Some(key) = wrong_type(&goal.0, GOAL_KEYS) {
-                return Err(format!("cannot read queue.json: {}: {key}", goal.id()));
-            }
-        }
-        Ok(())
-    }
 }
 
 enum Type {
     Text,
     Number,
+    /// A number, or its digits as a string. `pefleet.sh` calculates with both.
+    Minutes,
     Position,
     Texts,
     /// An object with any content
@@ -101,7 +98,7 @@ const STEP_KEYS: &[(&str, Type)] = &[
     ("name", Type::Text),
     ("type", Type::Text),
     ("resources", Type::Texts),
-    ("timeout_min", Type::Number),
+    ("timeout_min", Type::Minutes),
     ("done_when", Type::Keys(&[("artifacts", Type::Texts)])),
     ("checks", Type::Checks),
     ("watch", Type::Texts),
@@ -113,7 +110,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("steps", Type::List(STEP_KEYS)),
     ("after", Type::Texts),
     ("resources", Type::Texts),
-    ("timeout_min", Type::Number),
+    ("timeout_min", Type::Minutes),
     ("done_when", Type::Keys(&[("artifacts", Type::Texts)])),
     ("token", Type::Text),
     ("started_at", Type::Number),
@@ -139,6 +136,15 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("adopted", Type::Object),
 ];
 
+/// A time limit
+pub(crate) fn minutes(value: &Value) -> Option<f64> {
+    let digits = |s: &&str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    match value {
+        Value::String(s) => Some(s.as_str()).filter(digits)?.parse().ok(),
+        _ => value.as_f64(),
+    }
+}
+
 /// The first key with a value of another type. Absent keys and null are fine.
 fn wrong_type(map: &Map, keys: &[(&str, Type)]) -> Option<String> {
     keys.iter().find_map(|(key, kind)| {
@@ -150,6 +156,7 @@ fn wrong_type(map: &Map, keys: &[(&str, Type)]) -> Option<String> {
         let wrong = match kind {
             Type::Text => (!value.is_string()).then(|| "not a string".to_string()),
             Type::Number => (!value.is_number()).then(|| "not a number".into()),
+            Type::Minutes => minutes(value).is_none().then(|| "not a number".into()),
             Type::Position => value.as_u64().is_none().then(|| "not a position".into()),
             Type::Texts => (!value.is_array() || !items(value).iter().all(Value::is_string))
                 .then(|| "not an array of strings".into()),
@@ -183,6 +190,10 @@ fn wrong_type(map: &Map, keys: &[(&str, Type)]) -> Option<String> {
 pub struct Stamp([Value; 6]);
 
 impl Stamp {
+    pub(crate) fn is_parked(&self) -> bool {
+        self.0[0] == "park"
+    }
+
     /// Is the goal still where it was? Only `clean` takes the workdir of a goal away, and only from a done one.
     /// A launch sets it itself, so it says nothing in the other states.
     pub fn matches(&self, now: &Stamp) -> bool {
@@ -315,6 +326,14 @@ impl Goal {
     /// Is the worker on an errand whose prompt has arrived?
     pub fn errand_sent(&self) -> bool {
         !get(self.get("errand"), "sent_at").is_null()
+    }
+
+    /// Do the keys that the rules read have the right types? `problems` does not look at all of them.
+    pub(crate) fn check_types(&self) -> Result<(), String> {
+        match wrong_type(&self.0, GOAL_KEYS) {
+            Some(key) => Err(format!("cannot read queue.json: {}: {key}", self.id())),
+            None => Ok(()),
+        }
     }
 
     pub fn stamp(&self) -> Stamp {

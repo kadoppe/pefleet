@@ -201,6 +201,32 @@
     "refuse": {"kind": "no", "text": "outdated verdict (not for the current stop of a)"}
   },
   {
+    "name": "a gate without a time takes no verdict",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 0}
+    },
+    "refuse": {"kind": "no", "text": "a changed just before the verdict was applied"}
+  },
+  {
     "name": "a verdict that names a step that is none",
     "now": 10000,
     "queue": {

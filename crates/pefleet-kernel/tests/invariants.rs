@@ -90,7 +90,7 @@ impl Witness {
             });
             if !fits {
                 let kind = turn.result.as_ref().err().map(|r| r.kind);
-                let not_parked = matches!(event, Event::Accept { .. }) && kind == Some(Kind::No);
+                let not_parked = matches!(event, Event::Accept { .. }) && seen[0] != "park";
                 assert!(
                     kind == Some(Kind::Stale) || not_parked,
                     "an old answer counts"
@@ -136,6 +136,7 @@ impl Witness {
                 }));
                 let approve = Event::Approve {
                     goal: goal_id(),
+                    seen: Some(goal.stamp()),
                     by: by(),
                     stop: None,
                     commit: String::new(),

@@ -109,10 +109,16 @@ pub fn decide(
         }
         Event::Approve {
             goal,
+            seen,
             by,
             stop,
             commit,
-        } => work.approve(goal, by, stop.as_ref(), commit)?,
+        } => {
+            if by.verdict().is_none() {
+                work.unmoved_for_person(goal, seen.as_ref())?;
+            }
+            work.approve(goal, by, stop.as_ref(), commit)?
+        }
         Event::Reject {
             goal,
             text,
@@ -131,7 +137,7 @@ pub fn decide(
             seen,
             facts,
             checks,
-        } => work.accept(goal, seen, facts, checks)?,
+        } => work.accept(goal, seen.as_ref(), facts, checks)?,
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal } => work.mark(goal, "pending")?,
         Event::Add { goal } => work.add(goal)?,
@@ -154,7 +160,10 @@ pub fn decide(
             uses_place: uses_place.as_deref(),
             uses_branch: uses_branch.as_deref(),
         })?,
-        Event::Remove { goal } => work.remove(goal)?,
+        Event::Remove { goal, seen } => {
+            work.unmoved_for_person(goal, seen.as_ref())?;
+            work.remove(goal)?
+        }
         Event::Clean { goal } => work.clean(goal)?,
         Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
     }
@@ -182,6 +191,24 @@ impl Work<'_> {
             Event::Finish { .. } | Event::Reset { .. } | Event::Remove { .. } => return Ok(()),
             // These look at the problems of the whole queue themselves.
             Event::Add { .. } | Event::Adopt { .. } => return Ok(()),
+            // What already happened to one goal must get into the queue, whatever another goal looks like.
+            // Otherwise a launch would stay unfinished although its worker works.
+            Event::Learned { goal, .. }
+            | Event::Launched { goal, .. }
+            | Event::LaunchFailed { goal, .. }
+            | Event::Delivered { goal, .. }
+            | Event::NotDelivered { goal, .. }
+            | Event::Recovered { goal, .. }
+            | Event::Cleaned { goal, .. } => {
+                let mut same = self.queue.goals().iter().filter(|g| g.id() == goal);
+                let Some(goal) = same.next() else {
+                    return Ok(());
+                };
+                if same.next().is_some() {
+                    return Err(Refusal::no(format!("duplicate ID: {}", goal.id())));
+                }
+                return goal.check_types().map_err(Refusal::no);
+            }
             _ => {}
         }
         let mut ids: Vec<&str> = self.queue.goals().iter().map(Goal::id).collect();
@@ -213,6 +240,18 @@ impl Work<'_> {
         match self.queue.stamp(id) {
             Some(now) if seen.matches(&now) => Ok(()),
             _ => Err(stale(id)),
+        }
+    }
+
+    /// The same for a command: the person has to hear that nothing was done.
+    fn unmoved_for_person(&self, id: &str, seen: Option<&Stamp>) -> Done {
+        match seen {
+            Some(seen) => self.unmoved(id, seen).map_err(|stale| Refusal {
+                text: format!("{id} changed in the meantime, so nothing was done"),
+                ..stale
+            }),
+            None if self.queue.goal(id).is_some() => Err(Refusal::no("seen is missing")),
+            None => Ok(()),
         }
     }
 

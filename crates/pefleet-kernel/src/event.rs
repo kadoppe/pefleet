@@ -110,10 +110,13 @@ pub enum Event {
     },
 
     // --- People ---
+    /// A command needs `seen`, unless there is no such goal. A verdict needs `stop`, and nothing compares its `seen`.
     Approve {
         goal: String,
+        #[serde(default)]
+        seen: Option<Stamp>,
         by: Origin,
-        /// The stop that a verdict from outside is for. A command means the current one.
+        /// The stop that a verdict from outside is for
         #[serde(default)]
         stop: Option<Stop>,
         #[serde(default)]
@@ -137,10 +140,11 @@ pub enum Event {
         alive: bool,
         token: Token,
     },
-    /// `checks` are the answers of the checks so far, in order.
+    /// `checks` are the answers of the checks so far, in order. `seen` is needed unless there is no such goal.
     Accept {
         goal: String,
-        seen: Stamp,
+        #[serde(default)]
+        seen: Option<Stamp>,
         facts: Facts,
         #[serde(default)]
         checks: Vec<CheckResult>,
@@ -178,8 +182,11 @@ pub enum Event {
         #[serde(default)]
         uses_branch: Option<String>,
     },
+    /// `seen` is needed unless there is no such goal.
     Remove {
         goal: String,
+        #[serde(default)]
+        seen: Option<Stamp>,
     },
     /// Remove the worktree of a done goal.
     Clean {

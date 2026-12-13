@@ -274,24 +274,25 @@ impl Player {
                     let since = if self.rng.chance(80) { since } else { json!(5) };
                     Event::Approve {
                         goal: id,
+                        seen: None,
                         by: Origin { source: "tool".into(), via },
                         stop: Some(Stop { gate, since }),
                         commit: "c0ffee".into(),
                     }
                 }
                 1 => Event::Reject { goal: id, text: "again".into(), to: None, by, stop: None },
-                _ => Event::Approve { goal: id, by, stop: None, commit: String::new() },
+                _ => Event::Approve { goal: id, seen: Some(goal.stamp()), by, stop: None, commit: String::new() },
             },
             Status::Park { .. } if self.rng.chance(80) => match self.rng.below(6) {
                 0 => {
                     let to = goal.step(0)?.name();
                     Event::Reject { goal: id, text: "no".into(), to: Some(to), by, stop: None }
                 }
-                1..4 => Event::Accept { goal: id, seen: goal.stamp(), facts: Facts::default(), checks: Vec::new() },
+                1..4 => Event::Accept { goal: id, seen: Some(goal.stamp()), facts: Facts::default(), checks: Vec::new() },
                 _ => Event::Continue { goal: id, text: String::new(), alive: self.rng.chance(70), token },
             },
             Status::Done { .. } => match self.rng.below(6) {
-                0 => Event::Remove { goal: id },
+                0 => Event::Remove { goal: id, seen: Some(goal.stamp()) },
                 1 => Event::Reset { goal: id },
                 2 => self.adopt(),
                 _ => Event::Clean { goal: id },
@@ -299,7 +300,7 @@ impl Player {
             _ => match self.rng.below(8) {
                 0 => Event::Finish { goal: id },
                 1 => Event::Reset { goal: id },
-                2 => Event::Remove { goal: id },
+                2 => Event::Remove { goal: id, seen: Some(goal.stamp()) },
                 3 => Event::Add { goal: json!({"id": format!("n{}", self.tokens), "prompt": "new", "status": "pending", "resources": ["db"]}).as_object()?.clone() },
                 _ => return None,
             },

@@ -549,5 +549,64 @@
       "seen": ["running", "t0", null, null, null, false]
     },
     "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "a busy worker with a command in the background has not stopped",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9500, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "working",
+        "record": {"path": "/t", "last": 9879, "background": true},
+        "screen": "done",
+        "unmet": [],
+        "commit": "abc"
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"transcript": "/t", "transcript_token": "t1"}}},
+    "do": []
+  },
+  {
+    "name": "a busy worker with an agent in the background has not stopped",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9500, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": {"human": "x"}, "record": {"path": "/t", "last": 9879, "agents": true}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"transcript": "/t", "transcript_token": "t1"}}},
+    "do": []
+  },
+  {
+    "name": "a time limit in a string works too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9699,
+          "prompted_step": 0,
+          "timeout_min": "5"
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing"}, "token": "t2"},
+    "change": {"a": {"set": {"status": "park", "park_reason": "timed out (5 min, agent status: idle)", "parked_at": 10000}}},
+    "do": [
+      {"log": "PARK a: timed out (5 min, agent status: idle)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "timed out (5 min, agent status: idle)"}}
+    ]
   }
 ]

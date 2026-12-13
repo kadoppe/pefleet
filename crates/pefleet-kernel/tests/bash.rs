@@ -55,6 +55,16 @@ fn same_answers_as_pefleet_sh() {
     for queue in &cases {
         assert_eq!(problems(&queue.queue), Ok(vec![]), "{}", queue.queue);
     }
+    // Several goals whose watchers are due, in any order
+    for _ in 0..10 {
+        let goals = ["a", "b", "c"].map(|id| {
+            let watched_at = NOW - 600 - rng.below(1000) as i64;
+            json!({"id": id, "prompt": "p", "cwd": "/repo", "status": "gate", "step": 1, "watched_at": watched_at,
+                   "workdir": "/w", "token": id, "steps": [{"name": "impl", "prompt": "p"},
+                   {"name": "review", "type": "gate", "watch": ["w/one"]}]})
+        });
+        cases.push(case(&mut rng, json!({"version": 1, "goals": goals})));
+    }
     // States that really come about
     for seed in 0..25 {
         let mut player = Player::new(1000 + seed);
@@ -338,7 +348,7 @@ fn ask_for_changes(case: &mut Case, goal: &Goal) {
             let jq_by = r#"{source: "human", via: "cli"}"#;
             if errand.is_none() {
                 case.event(
-                    Event::Approve { goal: id.clone(), by: by.clone(), stop: None, commit: COMMIT.into() },
+                    Event::Approve { goal: id.clone(), seen: Some(seen.clone()), by: by.clone(), stop: None, commit: COMMIT.into() },
                     format!(r#"approve("{id}"; $ph; $now; {jq_by}) | mark_reached("{id}"; "{COMMIT}"; $now)"#),
                 );
             }
@@ -498,7 +508,7 @@ fn ask_for_park(case: &mut Case, goal: &Goal, by_check: bool) {
         case.event(
             Event::Accept {
                 goal: id.clone(),
-                seen: seen.clone(),
+                seen: Some(seen.clone()),
                 facts: facts.clone(),
                 checks: checks.collect(),
             },
