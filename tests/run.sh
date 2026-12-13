@@ -3560,25 +3560,29 @@ test_goal_is_not_watched_without_a_free_worker() {
   has "$(p list)" "not watched, because its worker is gone"
 }
 
-test_errand_that_fails_leaves_the_goal_at_its_gate() {
-  local how
-  for how in gone blocked human silent nodeliver timeout; do
-    at_watched_gate a; broken_build; behave a working
-    case "$how" in human|silent|nodeliver) behave a "$how" ;; esac
-    quiet p tick
-    case "$how" in
-      gone) rm "$STUB/agents/pf-a" ;;
-      blocked) echo "blocked 70" > "$STUB/agents/pf-a" ;;
-      timeout) set_queue '.goals[0].started_at -= 100000' ;;
-      silent) quiet p tick; sleep 1; quiet p tick; age_nudge a; sleep 1; quiet p tick; sleep 1 ;;
-    esac
-    quiet p tick
-    eq failed "$(field a '.errands[0].result')" "$how"; eq gate "$(status a)" "$how"; eq null "$(field a .park_reason)"
-    eq 1 "$(notices 'errand of a failed')" "$how"; has "$(p list)" "its errand failed" "$how"
-    echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
-    quiet p rm a; rm -f "$STUB/agents/pf-a" "$STUB/notify.log"; behave a "done"
-  done
+# Usage: errand_fails <gone|blocked|human|silent|nodeliver|timeout>
+errand_fails() {
+  local how="$1"
+  at_watched_gate a; broken_build; behave a working
+  case "$how" in human|silent|nodeliver) behave a "$how" ;; esac
+  quiet p tick
+  case "$how" in
+    gone) rm "$STUB/agents/pf-a" ;;
+    blocked) echo "blocked 70" > "$STUB/agents/pf-a" ;;
+    timeout) set_queue '.goals[0].started_at -= 100000' ;;
+    silent) quiet p tick; sleep 1; quiet p tick; age_nudge a; sleep 1; quiet p tick; sleep 1 ;;
+  esac
+  quiet p tick
+  eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq null "$(field a .park_reason)"
+  eq 1 "$(notices 'errand of a failed')"; has "$(p list)" "its errand failed"
+  echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
 }
+test_errand_that_fails_leaves_the_goal_at_its_gate_gone() { errand_fails gone; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_blocked() { errand_fails blocked; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_human() { errand_fails human; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_silent() { errand_fails silent; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_nodeliver() { errand_fails nodeliver; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_timeout() { errand_fails timeout; }
 
 test_watcher_that_never_knows_bothers_nobody() {
   local i; at_watched_gate a; echo 'echo "GitHub does not answer"; exit 30' | ci; i=$(looks a)
@@ -3586,16 +3590,17 @@ test_watcher_that_never_knows_bothers_nobody() {
   eq $((i + 15)) "$(looks a)"; eq 1 "$(notices)"; eq null "$(field a .watching)"; eq 1 "$(prompts a)"
 }
 
-test_person_is_notified_once_until_the_watcher_is_content() {
-  local end
-  for end in 'echo "decide this"; exit 20' 'exit 1' 'echo "only a key"; exit 10' 'printf "\nno key\n"; exit 10'; do
-    rm -f "$STUB/notify.log"; at_watched_gate a; echo "$end" | ci
-    quiet p tick; quiet p tick; quiet p tick
-    eq 1 "$(notices 'needs a person')" "$end"; has "$(p list)" "; ci: "; eq 1 "$(prompts a)" "$end"
-    echo 'exit 0' | ci; quiet p tick; echo "$end" | ci; quiet p tick; eq 2 "$(notices 'needs a person')" "$end"
-    quiet p rm a; rm "$STUB/agents/pf-a" "$STUB/calls.log"
-  done
+# Usage: notified_once <what the watcher does>
+notified_once() {
+  at_watched_gate a; echo "$1" | ci
+  quiet p tick; quiet p tick; quiet p tick
+  eq 1 "$(notices 'needs a person')"; has "$(p list)" "; ci: "; eq 1 "$(prompts a)"
+  echo 'exit 0' | ci; quiet p tick; echo "$1" | ci; quiet p tick; eq 2 "$(notices 'needs a person')"
 }
+test_person_is_notified_once_until_the_watcher_is_content_asking() { notified_once 'echo "decide this"; exit 20'; }
+test_person_is_notified_once_until_the_watcher_is_content_crashing() { notified_once 'exit 1'; }
+test_person_is_notified_once_until_the_watcher_is_content_without_text() { notified_once 'echo "only a key"; exit 10'; }
+test_person_is_notified_once_until_the_watcher_is_content_without_key() { notified_once 'printf "\nno key\n"; exit 10'; }
 
 test_person_is_notified_again_after_an_errand_and_at_another_stop() {
   at_watched_gate a; echo 'echo "look"; exit 20' | ci; quiet p tick; eq 1 "$(notices 'needs a person')"
