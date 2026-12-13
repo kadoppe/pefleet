@@ -362,7 +362,8 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
         let goal = queue.goals().last();
-        let mut missing = files::missing(&engine.settings, goal);
+        let missing = files::missing(&engine.settings, goal).into_iter();
+        let mut missing: Vec<String> = missing.map(|flaw| flaw.to_string()).collect();
         missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
         if missing.is_empty() {
             return Ok(());
@@ -397,7 +398,8 @@ fn check(engine: &Engine) -> Done {
     need_queue(engine)?;
     let (_, found) = queue_check::inspect(engine)?;
     if !found.is_empty() {
-        return told(found.join("\n"));
+        let lines: Vec<String> = found.iter().map(files::Flaw::to_string).collect();
+        return told(lines.join("\n"));
     }
     // With the place, because it does not depend on the directory that the person is in
     say(&format!("OK: {}", engine.settings.home.display()));

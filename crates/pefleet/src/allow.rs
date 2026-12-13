@@ -364,8 +364,8 @@ fn afterwards(engine: &mut Engine, dir: Option<PathBuf>) {
     settings.project.dir = dir;
     let queue = engine.store.path.is_file().then(|| engine.store.read());
     if let Some(Ok(queue)) = queue {
-        for line in files::missing(&engine.settings, queue.goals()) {
-            say(&line);
+        for flaw in files::missing(&engine.settings, queue.goals()) {
+            say(&flaw.to_string());
         }
     }
     for line in files::own_beside_project(&engine.settings) {

@@ -148,16 +148,81 @@ impl Look {
 
 /// A program that an extension needs.
 pub trait Tool {
+    /// What is missing, to follow the words "it needs". Asked before each run of an extension, so it only looks for the
+    /// tool and starts nothing.
+    fn missing(&self) -> Option<String>;
+
     fn look(&self, probe: &Probe) -> Look;
 }
 
 /// One that nothing is known about, except that it has to be there.
 impl Tool for Program {
+    fn missing(&self) -> Option<String> {
+        if self.find().is_some() {
+            return None;
+        }
+        let name = self.path.to_string_lossy();
+        Some(match name.contains('/') {
+            true => format!("{name}, but there is no such program"),
+            false => format!("{name}, which is not in the PATH of pefleet"),
+        })
+    }
+
     fn look(&self, _probe: &Probe) -> Look {
         let name = self.path.to_string_lossy();
         match self.find() {
             Some(_) => Look::Fine(name.into()),
             None => Look::obstacle(not_found(&name), format!("install {name}")),
+        }
+    }
+}
+
+/// This version of pefleet, for an extension that needs at least the one in the text, such as `0.6`
+pub struct SinceVersion(pub String);
+
+impl SinceVersion {
+    const OURS: &str = env!("CARGO_PKG_VERSION");
+
+    /// `None` if the text is no version.
+    fn holds(&self) -> Option<bool> {
+        // What follows a `-` is about a version that is not finished.
+        let ours = Self::OURS.split(['-', '+']).next().unwrap_or_default();
+        Some(numbers(ours)? >= numbers(&self.0)?)
+    }
+}
+
+/// The numbers of a version, without zeros at the end: 0.6 is the same as 0.6.0.
+fn numbers(version: &str) -> Option<Vec<u64>> {
+    let numbers = version.split('.').map(|number| number.parse().ok());
+    let mut numbers: Vec<u64> = numbers.collect::<Option<_>>()?;
+    while numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    Some(numbers)
+}
+
+impl Tool for SinceVersion {
+    fn missing(&self) -> Option<String> {
+        let (wanted, ours) = (&self.0, Self::OURS);
+        match self.holds() {
+            Some(true) => None,
+            Some(false) => Some(format!("pefleet {wanted} or later, and this is {ours}")),
+            None => Some(format!("pefleet>={wanted}, but that is no version")),
+        }
+    }
+
+    fn look(&self, _probe: &Probe) -> Look {
+        let (wanted, ours) = (&self.0, Self::OURS);
+        match self.holds() {
+            Some(true) => Look::Fine(format!("pefleet {ours}")),
+            Some(false) => Look::obstacle(
+                format!("pefleet {wanted} or later is needed, and this is {ours}"),
+                "update pefleet, and restart the daemon",
+            ),
+            None => Look::obstacle(
+                format!("pefleet>={wanted} names no version"),
+                "correct the line `# pefleet-needs:`, as in pefleet>=0.6",
+            ),
         }
     }
 }
@@ -594,3 +659,18 @@ fn last_lines(output: &str) -> String {
 }
 
 const AT_A_DIALOG: &str = "the agent stopped at a dialog right after it started";
+
+#[cfg(test)]
+mod tests {
+    use super::numbers;
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        assert_eq!(numbers("0.6"), numbers("0.6.0"));
+        assert!(numbers("0.10") > numbers("0.9.9"));
+        assert!(numbers("1") > numbers("0.10"));
+        for text in ["", "0.", "v1", "0.6-rc", "soon"] {
+            assert_eq!(numbers(text), None, "{text}");
+        }
+    }
+}

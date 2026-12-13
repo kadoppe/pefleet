@@ -227,8 +227,8 @@ fn look_at_queue(engine: &Engine, report: &mut Report) -> Option<Queue> {
             let count = queue.goals().len();
             let goals = if count == 1 { "goal" } else { "goals" };
             let fine = lines.is_empty();
-            for why in lines {
-                let repair = repair.clone();
+            for files::Flaw { why, repair: own } in lines {
+                let repair = own.unwrap_or_else(|| repair.clone());
                 report.add(Scope::Some(BTreeSet::new()), Obstacle { why, repair });
             }
             if fine {

@@ -1513,13 +1513,10 @@ test_check_can_ask_for_a_person_or_for_time() {
 test_broken_check_goes_to_a_person_not_to_the_worker() {
   echo 'echo "half a message"; no_such_command; exit 1' | ext crash
   echo 'exit 10' | ext mute
-  echo 'exit 0' | home_file extensions/plain
   quiet p add a "A" --steps-file "$(checked '["crash"]')"; quiet p add b "B" --steps-file "$(checked '["mute"]')"
   quiet p tick; quiet p tick
   eq park "$(status a)"; has "$(field a .park_reason)" "no_such_command"; eq 1 "$(calls '^agent prompt pf-a')"
   eq park "$(status b)"; has "$(field b .park_reason)" "without saying what"; eq 1 "$(calls '^agent prompt pf-b')"
-  quiet p add c "C" --steps-file "$(checked '["plain"]')"; quiet p tick; quiet p tick
-  eq park "$(status c)" "a file that is not executable does not pass"
 }
 
 test_slow_check_is_stopped_and_tried_again() {

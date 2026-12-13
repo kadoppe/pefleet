@@ -962,5 +962,8 @@ fn allow_names_what_goals_will_miss() {
     s.fine(&["add", "a", "A", "--pipeline", "ours"]);
     fs::remove_file(s.repo().join(Path::new(DIR)).join("extensions/tests")).unwrap();
     s.commit();
-    has(&s.allow().out, "\na: no such file in extensions: tests\n");
+    has(
+        &s.allow().out,
+        "\na: no such file in extensions: tests (looked in DIR/repo/.pefleet/extensions, in those of the project and in those that come with pefleet)\n",
+    );
 }

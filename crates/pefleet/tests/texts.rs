@@ -5,7 +5,7 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::thread;
@@ -384,9 +384,11 @@ fn what_check_says_about_the_files_that_a_goal_names() {
     second["steps"] = json!([
         {"name": "one", "prompt_file": "none.md", "checks": ["no/check", {"run": "github/pr"}]},
         {"name": "two", "type": "gate", "watch": ["mine"], "watch_checks": [{"run": "no/such"}]},
-        {"name": "three", "prompt_file": "own.md"}
+        {"name": "three", "prompt_file": "own.md", "checks": ["plain"]},
+        {"name": "four", "prompt_file": "/no/such.md"}
     ]);
     put(&stage, &json!([goal("a"), second]));
+    write(&stage.home().join("extensions/plain"), "exit 0");
     write(&stage.home().join("prompts/own.md"), "x");
     let mut text = session(&stage, "herdr", &[&["check"]]);
     // `list` leaves the cell out if a goal has no status.
@@ -1009,13 +1011,27 @@ fn what_an_extension_says_is_read_like_this() {
         (
             "echo 'rm -rf x'; seq 5 >&2; exit 1",
             Answer::Broken,
-            "it is broken (exit code 1): 3 4 5  ",
+            "it is broken (exit code 1) [extensions/team/mine, output in extension-logs/a.team.mine.err]: 3 4 5",
         ),
-        ("exit 124", Answer::Broken, "it is broken (exit code 1):  "),
+        (
+            "echo 'one test fails'; echo ' ' >&2; exit 1",
+            Answer::Broken,
+            "it is broken (exit code 1) [extensions/team/mine, output in extension-logs/a.team.mine.out]: one test fails",
+        ),
+        (
+            "exit 124",
+            Answer::Broken,
+            "it is broken (exit code 1) [extensions/team/mine]: it has written nothing",
+        ),
+        (
+            "# pefleet-needs: no-such-tool bash pefleet>=999.1 pefleet>=soon pefleet>=0.1\ntouch ran",
+            Answer::Broken,
+            "it needs no-such-tool, which is not in the PATH of pefleet; pefleet 999.1 or later, and this is VERSION; pefleet>=soon, but that is no version",
+        ),
         (
             "sleep 30 & echo begun; wait",
             Answer::Later,
-            "it took longer than 1s",
+            "it took longer than 1s (PEFLEET_EXTENSION_TIMEOUT_SECS)",
         ),
     ] {
         let limit = if text.starts_with("sleep") { "1" } else { "60" };
@@ -1025,17 +1041,81 @@ fn what_an_extension_says_is_read_like_this() {
             text,
             &[("PEFLEET_EXTENSION_TIMEOUT_SECS", limit)],
         );
-        assert_eq!(found, (answer, message.into()), "{text}");
+        let message = message.replace("VERSION", env!("CARGO_PKG_VERSION"));
+        assert_eq!(found, (answer, message), "{text}");
     }
+    assert!(!stage.dir.join("ran").exists(), "it lacks what it needs");
+    let (_, missing) = extend(&stage, &goal, "no-such-tool", &[]);
+    let start = "it is broken (exit code 127) [extensions/team/mine, output in extension-logs/a.team.mine.err]: ";
+    assert!(missing.starts_with(start), "{missing}");
+    assert!(missing.contains("no-such-tool: command not found"));
     // 0 means no limit.
     let no_limit = [("PEFLEET_EXTENSION_TIMEOUT_SECS", "0")];
     let long = extend(&stage, &goal, "printf '%05000d' 5", &no_limit);
     assert_eq!((long.0, long.1.len()), (Answer::Fine, 4000));
     let nowhere = json!({"id": "a", "prompt": "x", "workdir": "/no/such/directory"});
-    assert_eq!(extend(&stage, &nowhere, "exit 0", &[]).0, Answer::Broken);
+    let gone = "it is broken (exit code 1) [extensions/team/mine]: there is no directory /no/such/directory to run it in";
+    assert_eq!(
+        extend(&stage, &nowhere, "exit 0", &[]),
+        (Answer::Broken, gone.into())
+    );
     let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
     let found = answer(&stage.settings(&[]), &queue.goals()[0], "none");
     assert_eq!(found, (Answer::Broken, "there is no such extension".into()));
+}
+
+/// The copies of pefleet are in directories whose names say nothing, and the copy of a project has to stay as it is.
+#[test]
+fn whose_extension_is_broken() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
+    let mut settings = stage.settings(&[]);
+    settings.dir = stage.home().join("shipped/1");
+    let project = stage.home().join("project/1a2b");
+    fs::create_dir_all(&project).unwrap();
+    settings.project.dir = Some(project.clone());
+    for (place, whose) in [
+        (settings.dir.clone(), " of pefleet"),
+        (project.clone(), " of the project"),
+        (stage.home(), ""),
+    ] {
+        let path = place.join("extensions/mine");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        script(&path, "#!/bin/bash\necho oh; exit 3");
+        let (_, message) = answer(&settings, &queue.goals()[0], "mine");
+        let expected = format!(
+            "it is broken (exit code 3) [extensions/mine{whose}, output in extension-logs/a.mine.out]: oh"
+        );
+        assert_eq!(message, expected);
+    }
+
+    fs::remove_file(stage.home().join("extensions/mine")).unwrap();
+    let path = project.join("extensions/mine");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    let (_, message) = answer(&settings, &queue.goals()[0], "mine");
+    let repair = "git update-index --chmod=+x .pefleet-project/extensions/mine, commit that to the base branch, then: ";
+    let start = format!(
+        "it is broken (exit code 126) [extensions/mine of the project]: not executable. Repair: {repair}"
+    );
+    assert!(message.starts_with(&start), "{message}");
+    assert!(message.ends_with("pefleet allow"), "{message}");
+}
+
+/// The extensions take the GitHub CLI from this setting, so what is in the PATH does not matter.
+#[test]
+fn the_github_cli_of_the_setting_is_enough() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    let gh = |path: &str| {
+        let text = "# pefleet-needs: gh\necho ran";
+        extend(&stage, &goal, text, &[("PEFLEET_GH", path)])
+    };
+    let fake = root().join("tests/fake-gh").display().to_string();
+    assert_eq!(gh(&fake), (Answer::Fine, "ran".into()));
+    assert!(stage.calls("gh.log").is_empty(), "nobody asks GitHub");
+    let why = "it needs /no/such/gh, but there is no such program";
+    assert_eq!(gh("/no/such/gh"), (Answer::Broken, why.into()));
 }
 
 #[test]

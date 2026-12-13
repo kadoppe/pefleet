@@ -10,6 +10,7 @@ What users notice, newest version first. The version is that of the program. Bef
 - **Scripts that read `pefleet next` or `(ready)` in `pefleet list`** get fewer goals. `next` leaves out goals that have to let another one pass. `(ready)` now means that the next round starts the goal. Where only a slot is missing, `list` shows `slot`, and where a goal ahead needs the resource, `turn:ID`.
 - **To let approved goals land without waiting for a slot,** restart the daemon. Goals that are in the queue already have a copy of their steps: stop the daemon, add `"past_limit": true` to their step `land` in `queue.json`, run `pefleet check`, and start it again. Copies of the shipped pipelines and pipelines of your own need the key too. Without it, they go on working as before, apart from the order.
 - **The directory of your queue must not become part of the repository while the daemon runs either.** If a pull or the landing of a goal does that, the daemon starts nothing more with the files in it, sends one notification and ends. The goals wait. `pefleet check` says what you can do. After that, look into the directory, and start the daemon again.
+- **A check or watcher with `# pefleet-needs:` no longer runs if something in that line is missing.** It counts as broken, so a check parks the goal. Before, only `doctor` read the line. `pefleet doctor` says what is missing. If your program finds what it needs outside of the `PATH` of pefleet, take that out of the line.
 
 ### Added
 
@@ -24,9 +25,12 @@ What users notice, newest version first. The version is that of the program. Bef
 - `pefleet extension run` tries a check or a watcher without a goal, and says what pefleet would do with its answer. With `--goal`, it uses the worktree of a goal and a copy of its state directory. Nothing in pefleet changes, but the program itself runs for real.
 - A check or watcher that changes something can say so: `# pefleet-changes: sends a mail`. `extension run` then refuses it without `--for-real`. `trunk/land` and `github/pr` have this line. If you have your own copy of one of them, add it.
 - The lines `# pefleet-needs:` and `# pefleet-changes:` may be indented, and the blank after `#` may be missing.
+- A check or watcher can name the version of pefleet that it needs: `# pefleet-needs: jq pefleet>=0.7`.
 
 ### Changed
 
+- `add`, `adopt` and `check` refuse a goal with a check or watcher that is not executable, and say how to repair it. Before, the goal was parked after the worker had done its work. Goals that are in the queue already go on.
+- The message about a broken check or watcher names the file and where its output is. If the program wrote no errors, it quotes the standard output. `no such file` says where pefleet has looked, and a program that took too long names the setting for its limit.
 - The daemon waits while another git command changes the main checkout, such as a pull or a `git commit -a` whose editor is open. After a minute, it tells you.
 - `pefleet stop` works without `PEFLEET_HOME` if your `.pefleet` is part of the repository, unless git tracks `daemon.pid` or `daemon.lock` in it or the directory itself as a link or a submodule.
 - You can close the Herdr pane in which you started the daemon with `pefleet start`. It should also work to start it outside of Herdr, but that has never been tried. If you use a named session of Herdr, set `HERDR_SESSION` there.

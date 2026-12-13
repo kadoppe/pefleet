@@ -28,7 +28,7 @@ $ pefleet add f x --branch topic/b --cwd sub
 ! several goals use the branch topic/b: b, f
 (exit code 1)
 $ pefleet add g x --pipeline lost
-! g: no such file in prompts: lost.md
+! g: no such file in prompts: lost.md (looked in DIR/home/prompts and in those that come with pefleet)
 (exit code 1)
 $ pefleet add g x --pipeline nothing
 ! pefleet: no such pipeline: nothing (there are: full-pr, full-trunk, lost, mine, quick-pr, quick-trunk)

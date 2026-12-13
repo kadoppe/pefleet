@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use crate::commands::{Done, Options, need_queue, told};
 use crate::drivers::git::Repo;
-use crate::drivers::program::{End, Program};
+use crate::drivers::program::End;
 use crate::engine::{Engine, Failure, now, say};
 use crate::extension::{self, Outcome, Places};
 use crate::place::logical;
@@ -115,6 +115,10 @@ fn try_out(engine: &Engine, wish: &Wish) -> Done {
         return told(format!(
             "{name} {changes}. To let it do that now{unasked}: --for-real"
         ));
+    }
+
+    if let Some(needs) = extension::lacks(settings, &path) {
+        return told(format!("{name} cannot run here: {needs}"));
     }
 
     let scratch = Scratch::new("extension")?;
@@ -219,9 +223,10 @@ fn find(settings: &Settings, name: &str) -> Result<PathBuf, Failure> {
         };
         path
     };
-    if Program::new(&path).find().is_none() {
+    if !files::is_executable(&path) {
+        let repair = files::make_executable(settings, &path);
         let path = path.display();
-        return told(format!("not executable: {path}. Repair: chmod +x {path}"));
+        return told(format!("not executable: {path}. Repair: {repair}"));
     }
     Ok(path)
 }
@@ -665,7 +670,12 @@ impl Report<'_> {
                 "the worker has something to fix, but there is no text that says what".into()
             }
             Answer::Broken => {
-                format!("the {kind} itself is broken. An answer is 0, 10, 20 or 30")
+                // Beyond 125, the code comes from a shell or a signal, and not from the author.
+                let hint = match outcome.end {
+                    End::Exited(1..=125) => ". If the worker has to fix this, end with 10",
+                    _ => "",
+                };
+                format!("the {kind} itself is broken. An answer is 0, 10, 20 or 30{hint}")
             }
         };
         let secs = outcome.took.as_secs_f64();
