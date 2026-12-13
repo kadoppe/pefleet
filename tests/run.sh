@@ -5,7 +5,7 @@
 #   Runs the tests whose names contain any of the parts, or all tests. --slowest lists the N slowest ones at the end
 #   PEFLEET_UNDER_TEST   path of the executable to test (default: pefleet.sh of this repository)
 #   TEST_BACKEND         herdr (default) or rex
-#   TEST_JOBS            how many tests run at the same time (default: 8)
+#   TEST_JOBS            how many tests run at the same time (default: the number of cores)
 # Requires bash, jq and git
 #
 # The tests see pefleet from outside: its commands, its files and its environment. The executable has to
@@ -4315,7 +4315,12 @@ for part in "$@"; do
   parts+=(-e "$part")
 done
 grep -F "${parts[@]}" "$TMPDIR/names" > "$TMPDIR/selected"
-jobs="${TEST_JOBS:-8}"
+# On macOS, /usr/bin/git only looks up the real one and starts it. That doubles the cost of every call
+if [ "$(command -v git)" = /usr/bin/git ] && real=$(xcrun -f git 2>/dev/null) && [ -x "$real" ]; then
+  mkdir "$TMPDIR/bin" && ln -s "$real" "$TMPDIR/bin/git" && export PATH="$TMPDIR/bin:$PATH"
+fi
+cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null); case "$cores" in ""|0*|*[!0-9]*) cores=8 ;; esac
+jobs="${TEST_JOBS:-$cores}"
 < "$TMPDIR/selected" PEFLEET_UNDER_TEST="$PEFLEET" xargs -P "$jobs" -n 1 "$BASH" "$0" --one | tee "$TMPDIR/results"
 n_failed=$(grep -c '^FAIL  ' "$TMPDIR/results"); n_passed=$(grep -c '^ok    ' "$TMPDIR/results")
 n_skipped=$(grep -c '^skip  ' "$TMPDIR/results")

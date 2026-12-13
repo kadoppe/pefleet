@@ -838,7 +838,7 @@ tests/run.sh park adopt
 # All tests, with a list of the ten slowest at the end
 tests/run.sh --slowest 10
 
-# One at a time instead of eight, if a slow machine makes tests fail
+# One at a time instead of as many as there are cores, if a slow machine makes tests fail
 TEST_JOBS=1 tests/run.sh
 ```
 
