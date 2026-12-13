@@ -25,7 +25,12 @@ fn the_links_in_security_md_lead_somewhere() {
         let (file, wanted) = target.split_once('#').unwrap_or((target, ""));
         assert!(root().join(file).is_file(), "there is no {file}");
         let page = read(&root().join(file));
-        let mut headings = page.lines().filter(|line| line.starts_with('#'));
+        // A line with # in a block of code is no heading.
+        let mut code = false;
+        let mut headings = page.lines().filter(|line| {
+            code ^= line.trim_start().starts_with("```");
+            !code && line.starts_with('#')
+        });
         assert!(
             wanted.is_empty()
                 || headings.any(|line| anchor(line.trim_start_matches('#')) == wanted),

@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Everything here is public.** The output of pefleet, its log and its queue can contain private things, such as paths, names of projects and branches, and what you have asked an agent to do. Read what you paste, and replace what nobody should see.
+        **Everything here is public.** The output of pefleet, its log and its queue can contain private things, such as paths, names of accounts, projects and branches, and what you have asked an agent to do. Read what you paste, and replace what nobody should see.
 
         Do not report a vulnerability here. [SECURITY.md](https://github.com/kadoppe/pefleet/blob/main/SECURITY.md) says where.
   - type: textarea
@@ -27,5 +27,5 @@ body:
     id: log
     attributes:
       label: Lines of the log
-      description: Those from around that time, in `.pefleet/pefleet.log` unless you keep the state elsewhere. A few are enough. Please do not attach the whole log or the queue.
+      description: Those from around that time, in `pefleet.log` in the directory that `doctor` prints after `State:`. A few are enough. Please do not attach the whole log or the queue.
       render: text
