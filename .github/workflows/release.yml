@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+# A tag that was moved replaces the run for its old commit
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 defaults:
   run:
     shell: bash
@@ -35,7 +40,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           if [ "$GITHUB_REF_NAME" != "v$VERSION" ]; then
-            echo "The tag is $GITHUB_REF_NAME, but Cargo.toml says $VERSION" >&2
+            echo "The tag is $GITHUB_REF_NAME, but the version is $VERSION (see Cargo.toml and Cargo.lock)" >&2
             exit 1
           fi
           packaging/changelog.sh "$VERSION"
@@ -45,7 +50,7 @@ jobs:
     name: Build (${{ matrix.target }})
     needs: version
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -119,8 +124,14 @@ jobs:
         run: packaging/formula.sh "$VERSION" < dist/SHA256SUMS
       - name: Create the draft
         run: |
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$commit" != "$(git rev-parse HEAD)" ]; then
+            echo "$GITHUB_REF_NAME is at $commit by now, which this run has not built" >&2
+            exit 1
+          fi
           # A second draft for the same tag would be confusing
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+          releases=$(gh release list --limit 1000 --json tagName --jq '.[].tagName')
+          if grep -qxF -e "$GITHUB_REF_NAME" <<< "$releases"; then
             echo "There is a release for $GITHUB_REF_NAME. If it is a draft, delete it and run this job again" >&2
             exit 1
           fi

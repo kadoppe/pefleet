@@ -303,7 +303,6 @@ impl Daemon {
         if let Some(pid) = daemon(home) {
             return Err(Failure::Told(format!("already running (PID {pid})")));
         }
-        files::forget(home)?;
         let path = home.join(PID_FILE);
         fs::write(&path, format!("{}\n", process::id()))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;

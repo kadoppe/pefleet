@@ -192,15 +192,26 @@ fn a_copy_without_its_daemon_does_not_count() {
     write(&pid, &std::process::id().to_string());
     assert_eq!(s.add("b", &[]), "of-1");
 
+    // `run` removes the old copy, but neither what a person keeps there nor the copy of a process that lives.
+    let alive = std::process::id().to_string();
+    write(&copies.join(&alive).join("x"), "");
+    write(&copies.join("note"), "mine");
+    // An editor marks a file that it has changed with a link to nowhere.
+    let prompts = s.keg("1").join("libexec/prompts");
+    symlink("me@here.1", prompts.join(".#trial.md")).unwrap();
     write(&pid, &gone);
     let mut daemon = s.daemon();
     s.wait_until("the daemon ends", || daemon.0.try_wait().unwrap().is_some());
     assert_eq!(s.goal("b")["status"], "done", "{}", s.log());
-    assert_eq!(names(&copies), [daemon.0.id().to_string()]);
+    let mut expected = [daemon.0.id().to_string(), alive, "note".into()];
+    expected.sort();
+    assert_eq!(names(&copies), expected);
 }
 
 fn names(dir: &Path) -> Vec<String> {
     let entries = fs::read_dir(dir).unwrap();
     let names = entries.map(|entry| entry.unwrap().file_name());
-    names.map(|name| name.into_string().unwrap()).collect()
+    let mut names: Vec<_> = names.map(|name| name.into_string().unwrap()).collect();
+    names.sort();
+    names
 }
