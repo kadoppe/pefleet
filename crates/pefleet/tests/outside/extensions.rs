@@ -2,6 +2,8 @@
 
 use std::fs;
 
+use serde_json::Value;
+
 use crate::scene::play_on_one_terminal;
 
 #[test]
@@ -17,7 +19,9 @@ fn github_pr_wants_a_pull_request_with_the_latest_commits() {
         s.pull("pefleet/a", 2, "OPEN");
         s.answers("github/pr", 0, "");
         let prs = fs::read_to_string(s.goal_dir("a").join("prs.json")).unwrap();
-        assert!(prs.contains("/pull/2") && !prs.contains("/pull/1"), "{prs}");
+        let prs: Vec<Value> = serde_json::from_str(&prs).unwrap();
+        let urls: Vec<_> = prs.iter().map(|pr| &pr["url"]).collect();
+        assert_eq!(urls, ["https://github.invalid/pull/2"]);
 
         s.git("-C ../repo.worktrees/a commit -q --allow-empty -m more");
         s.answers("github/pr", 10, "different commits");

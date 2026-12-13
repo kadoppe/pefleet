@@ -4,18 +4,25 @@
 //! that can fail have `track_caller`, so that a failure names the line of the test.
 #![allow(dead_code)] // tests that are still to come need some of it
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::common::{Stage, executable, finished, read, repository, root, run_git, script, write};
+use crate::common::{Stage, executable, read, repository, root, run_git, script, write};
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
 const TERMINALS: [&str; 2] = ["herdr", "rex"];
+
+const TICK_SECS: &str = "PEFLEET_TICK_SECS";
+
+/// How long a test waits for something before it fails
+const LIMIT: Duration = Duration::from_secs(30);
 
 /// Play a story on every terminal, on each with a queue of its own.
 pub fn play(story: impl Fn(&mut Scene) + Sync) {
@@ -75,7 +82,6 @@ impl Scene {
             ("PEFLEET_REQUIRE_COMMIT", "1"),
             ("PEFLEET_VERIFY_SECS", "1"),
             ("PEFLEET_IDLE_GRACE_SECS", "0"),
-            ("PEFLEET_TICK_SECS", "0.2"),
             ("PEFLEET_MAX_PARALLEL", "2"),
             ("PEFLEET_TIMEOUT_MIN", "60"),
             ("PEFLEET_PARK_HOLDS", "1"),
@@ -100,7 +106,7 @@ impl Scene {
     /// Single quotes hold words together. Paths start at [`Scene::dir`].
     #[track_caller]
     pub fn run(&self, line: &str) -> String {
-        let (code, said) = said(finished(self.pefleet(line), ""));
+        let (code, said) = self.said(self.pefleet(line));
         assert_eq!(code, Some(0), "pefleet {line}: {said}");
         said
     }
@@ -108,17 +114,42 @@ impl Scene {
     /// Run a command that pefleet has to refuse, and give back what it says.
     #[track_caller]
     pub fn refused(&self, line: &str) -> String {
-        let (code, said) = said(finished(self.pefleet(line), ""));
+        let (code, said) = self.said(self.pefleet(line));
         assert_eq!(code, Some(1), "pefleet {line}: {said}");
         said
     }
 
     /// Start `run`. It ends with the test at the latest.
+    #[track_caller]
     pub fn daemon(&self) -> Daemon {
         let mut command = self.pefleet("run");
-        // What it says is in the log as well.
-        command.stdout(Stdio::null()).stderr(Stdio::null());
-        Daemon(command.spawn().unwrap())
+        if !self.settings.iter().any(|(name, _)| name == TICK_SECS) {
+            command.env(TICK_SECS, "0.2");
+        }
+        let mut file = OpenOptions::new();
+        let file = file.create(true).append(true).open(self.said_by_run());
+        Daemon(start(command, &file.unwrap()))
+    }
+
+    /// Why `run` refuses to start is not in the log.
+    fn said_by_run(&self) -> PathBuf {
+        self.stage.stub.join("run.said")
+    }
+
+    /// Run a program to its end. Gives the exit code and all that it has said.
+    #[track_caller]
+    fn said(&self, command: Command) -> (Option<i32>, String) {
+        static COUNT: AtomicU32 = AtomicU32::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        // Not a pipe: something that outlives the program could keep that open.
+        let path = self.stage.stub.join(format!("said.{n}"));
+        let words: Vec<_> = command.get_args().collect();
+        let what = format!("{:?} {words:?}", command.get_program());
+        let mut running = Daemon(start(command, &File::create(&path).unwrap()));
+        let ended = within(LIMIT, || !running.is_running());
+        let said = read(&path);
+        assert!(ended, "it does not end: {what}\n{said}");
+        (running.0.wait().unwrap().code(), said)
     }
 
     fn pefleet(&self, line: &str) -> Command {
@@ -132,7 +163,10 @@ impl Scene {
         // Other tests want these of the stage.
         command
             .env_remove("PEFLEET_AGENT_ARGS")
-            .env_remove("HERDR_ENV");
+            .env_remove("HERDR_ENV")
+            .env_remove("LC_ALL")
+            .envs(std::env::var_os("LC_ALL").map(|locale| ("LC_ALL", locale)))
+            .env(TICK_SECS, "1");
         let dir = self.dir();
         command.current_dir(&dir).env("PWD", dir);
         command.envs(self.settings.iter().cloned());
@@ -152,6 +186,7 @@ impl Scene {
     }
 
     /// Create a repository with one commit on main, and work there from now on. Goals get worktrees.
+    #[track_caller]
     pub fn repository(&mut self) {
         repository(&self.stage.dir.join("repo"));
         self.set("PEFLEET_WORKTREE", "1");
@@ -162,6 +197,7 @@ impl Scene {
     }
 
     /// Run git in the repository, and give back what it prints.
+    #[track_caller]
     pub fn git(&self, line: &str) -> String {
         let words = words(line);
         let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -169,16 +205,19 @@ impl Scene {
     }
 
     /// The commit that a branch is at
+    #[track_caller]
     pub fn tip(&self, branch: &str) -> String {
         self.git(&format!("rev-parse --verify refs/heads/{branch}"))
     }
 
     /// Write `steps.json`, for `add ... --steps-file steps.json`.
+    #[track_caller]
     pub fn steps(&self, steps: &Value) {
         write(&self.dir().join("steps.json"), &steps.to_string());
     }
 
     /// A check or a watcher of the person's own, in bash
+    #[track_caller]
     pub fn extension(&self, name: &str, text: &str) {
         let path = self.stage.home().join("extensions").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -202,8 +241,8 @@ impl Scene {
     pub fn finish(&self, id: &str) {
         let token = read(&self.stage.stub.join(format!("token.pf-{id}")));
         assert!(!token.is_empty(), "the worker of {id} has no request");
-        let screen = self.screen(id) + &format!("⏺ PEFLEET_DONE: {id} {token}");
-        write(&self.screen_file(id), &screen);
+        let screen = OpenOptions::new().append(true).open(self.screen_file(id));
+        write!(screen.unwrap(), "⏺ PEFLEET_DONE: {id} {token}").unwrap();
         self.stage.agent(&format!("pf-{id}"), "idle 99");
     }
 
@@ -219,9 +258,9 @@ impl Scene {
     #[track_caller]
     pub fn last_request(&self, id: &str) -> String {
         let screen = "\n".to_string() + &self.screen(id);
-        let (_, request) = screen
-            .rsplit_once("\n❯ ")
-            .unwrap_or_else(|| panic!("the worker of {id} has no request"));
+        let Some((_, request)) = screen.rsplit_once("\n❯ ") else {
+            panic!("the worker of {id} has no request");
+        };
         request.into()
     }
 
@@ -239,13 +278,19 @@ impl Scene {
 
     // --- What came of it ---
 
+    /// The directory with the queue
+    pub fn home(&self) -> PathBuf {
+        self.stage.home()
+    }
+
     #[track_caller]
     pub fn goal(&self, id: &str) -> Value {
         let queue: Value = serde_json::from_str(&read(&self.stage.queue())).unwrap();
         let mut goals = queue["goals"].as_array().unwrap().iter();
-        let goal = goals.find(|goal| goal["id"] == id);
-        goal.unwrap_or_else(|| panic!("there is no goal {id} in {queue}"))
-            .clone()
+        let Some(goal) = goals.find(|goal| goal["id"] == id) else {
+            panic!("there is no goal {id} in {queue}");
+        };
+        goal.clone()
     }
 
     #[track_caller]
@@ -275,8 +320,7 @@ impl Scene {
     /// Wait for something that another process does.
     #[track_caller]
     pub fn wait_until(&self, what: &str, holds: impl FnMut() -> bool) {
-        let limit = Duration::from_secs(30);
-        assert!(within(limit, holds), "waited in vain until {what}");
+        assert!(within(LIMIT, holds), "waited in vain until {what}");
     }
 
     // --- Shipped extensions, one at a time ---
@@ -300,13 +344,14 @@ impl Scene {
             .env("PEFLEET_GOAL_TRANSCRIPT", "")
             .env("PEFLEET_STEP_STARTED_AT", "0")
             .env("PEFLEET_ERRAND_KEY", "");
-        let (found, said) = said(finished(command, ""));
+        let (found, said) = self.said(command);
         assert_eq!(found, Some(code), "{extension}: {said}");
         assert!(said.contains(text), "{extension}: no {text:?} in: {said}");
     }
 
     /// A pull request from a branch to main, with the commits that the branch has now. The state is `OPEN`, `MERGED`
     /// or `CLOSED`.
+    #[track_caller]
     pub fn pull(&self, branch: &str, number: u32, state: &str) {
         let file = self.stage.stub.join("gh.json");
         let mut pulls: Vec<Value> = match read(&file) {
@@ -330,12 +375,17 @@ impl Drop for Scene {
     fn drop(&mut self) {
         // Nobody can look at it later.
         if thread::panicking() {
-            eprintln!("--- the log on {}\n{}", self.terminal, self.log());
+            let log = self.log();
+            eprintln!("--- the log on {}\n{log}", self.terminal);
+            let said = read(&self.said_by_run());
+            for line in said.lines().filter(|line| !log.contains(line)) {
+                eprintln!("--- run has said: {line}");
+            }
         }
     }
 }
 
-/// `pefleet run`, in the background. If the test ends first, so does this.
+/// A running pefleet, mostly `run` in the background. If the test ends first, so does this.
 #[must_use = "it ends at once if it is not kept in a variable"]
 pub struct Daemon(Child);
 
@@ -343,8 +393,7 @@ impl Daemon {
     /// Wait until it ends by itself. The exit code is `None` if a signal has ended it.
     #[track_caller]
     pub fn ends(&mut self) -> Option<i32> {
-        let limit = Duration::from_secs(30);
-        assert!(within(limit, || !self.is_running()), "run does not end");
+        assert!(within(LIMIT, || !self.is_running()), "run does not end");
         self.0.wait().unwrap().code()
     }
 
@@ -359,14 +408,18 @@ impl Drop for Daemon {
             return;
         }
         // What it has started, such as a check, is in a process group of its own. Only pefleet can end that, so it
-        // has to get the chance.
-        // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
-        unsafe { libc::kill(self.0.id().cast_signed(), libc::SIGTERM) };
-        if !within(Duration::from_secs(10), || !self.is_running()) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-            assert!(thread::panicking(), "run did not end when it was told to");
+        // has to get the chance. A second signal of the same kind would end it at once, and `pefleet stop` may have
+        // sent SIGTERM. So that comes second, for a shell that lets its programs ignore SIGINT.
+        for signal in [libc::SIGINT, libc::SIGTERM] {
+            // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
+            unsafe { libc::kill(self.0.id().cast_signed(), signal) };
+            if within(Duration::from_secs(5), || !self.is_running()) {
+                return;
+            }
         }
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+        assert!(thread::panicking(), "it did not end when it was told to");
     }
 }
 
@@ -396,9 +449,9 @@ fn under_test() -> PathBuf {
     path
 }
 
-fn said(output: Output) -> (Option<i32>, String) {
-    let text = [output.stdout, output.stderr].concat();
-    (output.status.code(), String::from_utf8(text).unwrap())
+fn start(mut command: Command, said: &File) -> Child {
+    let copy = || said.try_clone().unwrap();
+    command.stdout(copy()).stderr(copy()).spawn().unwrap()
 }
 
 fn words(line: &str) -> Vec<String> {

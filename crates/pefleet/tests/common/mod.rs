@@ -10,7 +10,7 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Output, Stdio};
+use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -315,6 +315,7 @@ pub fn git() -> Program {
 }
 
 /// Run git in a directory, and give back what it prints.
+#[track_caller]
 pub fn run_git(dir: &Path, words: &[&str]) -> String {
     let dir = dir.to_str().unwrap();
     let (fine, out) = git().merged(&[&["-C", dir], words].concat());
@@ -510,16 +511,11 @@ pub fn run(stage: &Stage, backend: &str, words: &[&str], input: &str) -> Outcome
     outcome(stage, command, input)
 }
 
-/// Run a command to its end, with its output as it is.
-pub fn finished(mut command: Command, input: &str) -> Output {
+pub fn outcome(stage: &Stage, mut command: Command, input: &str) -> Outcome {
     let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
     let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
     let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
-    child.wait_with_output().unwrap()
-}
-
-pub fn outcome(stage: &Stage, command: Command, input: &str) -> Outcome {
-    let output = finished(command, input);
+    let output = child.wait_with_output().unwrap();
     Outcome {
         code: output.status.code(),
         out: plain(stage, &String::from_utf8(output.stdout).unwrap()),

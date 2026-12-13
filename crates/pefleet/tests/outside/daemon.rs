@@ -20,6 +20,7 @@ fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
 
         assert!(s.run("stop").contains("Stopped the daemon"));
         daemon.ends();
+        assert!(!s.home().join("daemon.pid").exists());
         assert_eq!(s.status("a"), "park", "the queue stays as it is");
         assert!(s.run("stop").contains("No daemon is running"));
     });
