@@ -2,7 +2,7 @@
 //! Functions that change something work on a goal, or on the queue if they depend on other goals.
 
 use crate::config::Config;
-use crate::event::Origin;
+use crate::event::{By, Origin};
 use crate::json::{Map, alt, get, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, object_at};
 use crate::status::{Phase, Status, Time};
@@ -71,6 +71,42 @@ impl Goal {
     pub fn watchers(&self) -> Vec<String> {
         self.watch_gate()
             .map_or(Vec::new(), |gate| strings(gate.get("watch")).collect())
+    }
+
+    /// The conditions of the gate at which the goal is
+    pub fn approve_if(&self) -> Vec<String> {
+        let gate = self.cur_step().filter(Step::is_gate);
+        gate.map_or(Vec::new(), |gate| strings(gate.get("approve_if")).collect())
+    }
+
+    /// The commit with which the goal has arrived at the current step, or nothing
+    pub(crate) fn reached_commit(&self) -> &str {
+        let arrival = get(self.get("reached"), &self.step_name());
+        get(arrival, "commit").as_str().unwrap_or_default()
+    }
+
+    /// Who approved the last gate. `None` before the first approval
+    pub fn approved_by(&self) -> Option<By<'_>> {
+        let last = items(self.get("approvals")).last()?;
+        Some(By::of(get(last, "via").as_str().unwrap_or_default()))
+    }
+
+    /// The gates behind the goal that opened without a person, each with the names of its conditions. A gate that
+    /// was passed again after a rejection counts as it was passed last.
+    pub fn opened(&self) -> Vec<(String, String)> {
+        // `done` at a gate does not approve it, and leaves the time of the stop.
+        let passed_last =
+            matches!(self.status(), Status::Done { .. }) && self.get("gate_since").is_null();
+        let end = (self.step_idx() + usize::from(passed_last)).min(self.step_count());
+        let gates = (0..end).filter_map(|i| self.step(i)).filter(Step::is_gate);
+        gates
+            .filter_map(|gate| {
+                let mut approvals = items(self.get("approvals")).iter().rev();
+                let last = approvals.find(|a| same(get(a, "gate"), gate.get("name")))?;
+                let by = By::of(get(last, "via").as_str()?);
+                (by == By::Conditions).then(|| (gate.name(), text(get(last, "source"))))
+            })
+            .collect()
     }
 
     /// What the current request demands of the worker. An errand may do what an earlier step was allowed to.
@@ -429,6 +465,7 @@ impl Queue {
     /// Is it time to run the watchers? An errand that could not start is looked at again as soon as it can.
     pub fn look_due(&self, goal: &Goal, config: &Config, now: Time) -> bool {
         !goal.has_errand()
+            && !goal.asks_conditions()
             && !goal.watchers().is_empty()
             && (now - goal.int("watched_at") >= config.watch_secs
                 || (*goal.get("errand_wait") == true
@@ -509,17 +546,26 @@ impl Queue {
     }
 
     /// Approve a gate. If a work step follows, the goal becomes waiting and the normal selection gives it
-    /// a slot and, unless it has reserved them, its resources. `by` is kept on record.
-    pub(crate) fn approve(&mut self, id: &str, park_holds: bool, now: Time, by: &Origin) {
+    /// a slot and, unless it has reserved them, its resources. `by` is kept on record, with what else `more` says
+    /// about it.
+    pub(crate) fn approve(
+        &mut self,
+        id: &str,
+        park_holds: bool,
+        now: Time,
+        by: &Origin,
+        more: &Value,
+    ) {
         let held = self.held_except(id, park_holds);
         self.update(id, |g| {
             let kept = g.holds(park_holds);
             let gate = g.step_name();
-            g.push(
-                "approvals",
-                json!({"gate": gate, "at": now, "source": by.source, "via": by.via}),
-            );
-            g.del(&["gate_since", "released"]);
+            let mut approval = json!({"gate": gate, "at": now, "source": by.source, "via": by.via});
+            for (key, value) in more.as_object().into_iter().flatten() {
+                approval[key] = value.clone();
+            }
+            g.push("approvals", approval);
+            g.del(&["gate_since", "released", "conditions"]);
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
@@ -566,6 +612,7 @@ impl Queue {
                 "prompted_step",
                 "gate_since",
                 "released",
+                "conditions",
                 "idle_since",
                 "park_reason",
             ]);
@@ -575,7 +622,10 @@ impl Queue {
     /// What `run` has to know at the end of a round, from one look at the queue
     pub fn outlook(&self, config: &Config) -> Outlook {
         let mut names: Vec<String> = self.goals().iter().map(|g| text(g.get("status"))).collect();
-        let human = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
+        let human = |g: &&Goal| {
+            matches!(g.status(), Status::Gate { .. } | Status::Park { .. }) && !g.asks_conditions()
+        };
+        let asking = self.goals().iter().filter(|g| g.asks_conditions()).count();
         let waiting = self.goals().iter().filter(human).count();
         // Whatever the goal does now, somebody has to see the end of the program. It may hold up others.
         let left = |g: &&Goal| g.check_run().is_some() && !g.is_active() && !g.has_errand();
@@ -587,7 +637,8 @@ impl Queue {
             busy: self.active()
                 + self.claimable(config.park_holds).len()
                 + self.open_errands()
-                + checks,
+                + checks
+                + asking,
             waiting_for_a_person: waiting,
             summary: summary.join(" "),
         }
@@ -596,7 +647,7 @@ impl Queue {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlook {
-    /// Goals, errands and checks that get on without a person
+    /// Goals, errands, checks and conditions that get on without a person
     pub busy: usize,
     /// Goals at a gate, and parked ones
     pub waiting_for_a_person: usize,

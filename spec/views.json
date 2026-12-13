@@ -367,5 +367,19 @@
         ]
       }
     }
+  },
+  {
+    "name": "conditions that are due or being asked get on without a person, and no watcher runs until then",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w"]}], "conditions": {"gate": "look", "since": 5, "state": "due"}},
+        {"id": "b", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w"]}], "conditions": {"gate": "look", "since": 5, "state": "asking", "sender": 1, "at": 5}},
+        {"id": "c", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w"]}], "conditions": {"gate": "look", "since": 5, "state": "person", "why": "x"}},
+        {"id": "d", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w"]}]}
+      ]
+    },
+    "watch_order": ["c", "d"],
+    "outlook": {"busy": 2, "waiting_for_a_person": 2, "summary": "gate=4"}
   }
 ]

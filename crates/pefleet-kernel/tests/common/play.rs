@@ -1,7 +1,7 @@
 //! Random sequences of events. This plays the part of the caller: it keeps the things to do, answers them in any
 //! order, with facts that are good or bad, and lets people act in between.
 
-use super::{NOW, Rng, pending_queue};
+use super::{NOW, Rng, gated_queue, pending_queue};
 use pefleet_kernel::event::{Asked, CheckResult, Stop};
 use pefleet_kernel::*;
 use serde_json::{Value, json};
@@ -12,9 +12,13 @@ pub struct Player {
     pub config: Config,
     pub now: i64,
     todo: Vec<(Effect, Stamp)>,
+    /// The answers of conditions that run, still without what they say
+    asking: Vec<Event>,
     /// Answers that were given, to give them once more later
     old: Vec<Event>,
     tokens: u32,
+    /// People and bad luck leave the goals alone for the most part, so that they get to their gates.
+    calm: bool,
 }
 
 /// One event, and what came of it
@@ -27,12 +31,18 @@ pub struct Turn {
 impl Player {
     pub fn new(seed: u64) -> Player {
         let mut rng = Rng(seed);
-        let queue = Queue::from_json(pending_queue(&mut rng)).unwrap();
+        // Some are about gates, because the others seldom get that far.
+        let queue = match seed % 3 {
+            0 => gated_queue(&mut rng),
+            _ => pending_queue(&mut rng),
+        };
+        let queue = Queue::from_json(queue).unwrap();
         let config = Config {
             max_parallel: 1 + rng.below(3),
             park_holds: rng.chance(60),
             watch_secs: 50,
             max_errands: 1 + rng.below(2),
+            approve_if: rng.chance(90),
             ..Config::default()
         };
         let todo = Vec::new();
@@ -42,8 +52,10 @@ impl Player {
             config,
             now: NOW,
             todo,
+            asking: Vec::new(),
             old: Vec::new(),
             tokens: 0,
+            calm: seed.is_multiple_of(3),
         }
     }
 
@@ -72,13 +84,23 @@ impl Player {
         if let Ok(decision) = &result {
             self.queue = decision.queue.clone();
             for effect in &decision.effects {
+                if let Effect::RunConditions { goal, names } = effect {
+                    self.asking.push(self.unanswered(goal, names));
+                    continue;
+                }
                 if let Some(stamp) = goal_of(effect).and_then(|id| self.queue.stamp(id)) {
                     self.todo.push((effect.clone(), stamp));
                 }
             }
         }
         let has_stamp = serde_json::to_value(&event).unwrap().get("seen").is_some();
-        if has_stamp || matches!(event, Event::CheckAnswered { .. } | Event::CheckOver { .. }) {
+        let has_run = matches!(
+            event,
+            Event::CheckAnswered { .. }
+                | Event::CheckOver { .. }
+                | Event::ConditionsAnswered { .. }
+        );
+        if has_stamp || has_run {
             self.old.push(event.clone());
         }
         Turn {
@@ -93,6 +115,7 @@ impl Player {
             let event = match self.rng.below(100) {
                 0..45 => self.answer(),
                 45..80 => self.round(),
+                80..93 if self.calm && self.rng.chance(60) => self.conditions(),
                 80..93 => self.person(),
                 _ if self.old.is_empty() => None,
                 _ => Some(self.rng.pick(&self.old).clone()),
@@ -103,8 +126,69 @@ impl Player {
         }
     }
 
+    /// The answer for the record that the goal has now. All of them agree.
+    fn unanswered(&self, goal: &str, names: &[String]) -> Event {
+        let record = self.queue.goal(goal).unwrap().get("conditions");
+        let good = |name: &String| CheckResult {
+            name: name.clone(),
+            answer: Answer::Fine,
+            message: String::new(),
+            commit: String::new(),
+            head: String::new(),
+        };
+        Event::ConditionsAnswered {
+            goal: goal.into(),
+            gate: record["gate"].as_str().unwrap().into(),
+            since: record["since"].clone(),
+            sender: record["sender"].as_u64().unwrap() as u32,
+            answers: names.iter().map(good).collect(),
+            commit: "c0ffee".into(),
+            head: "c0ffee".into(),
+            uncommitted: Some(0),
+        }
+    }
+
+    /// Answer conditions, not always well
+    fn conditions(&mut self) -> Option<Event> {
+        if self.asking.is_empty() {
+            return None;
+        }
+        let at = self.rng.below(self.asking.len());
+        let mut event = self.asking.swap_remove(at);
+        let moved = self.commit();
+        if let Event::ConditionsAnswered {
+            answers,
+            commit,
+            head,
+            uncommitted,
+            ..
+        } = &mut event
+        {
+            match self.rng.below(10) {
+                0 => {
+                    let at = self.rng.below(answers.len());
+                    answers[at].answer = *self.rng.pick(&[
+                        Answer::Fix,
+                        Answer::Person,
+                        Answer::Later,
+                        Answer::Broken,
+                    ]);
+                }
+                1 => drop(answers.pop()),
+                2 => *uncommitted = *self.rng.pick(&[None, Some(1)]),
+                3 => *head = "moved".into(),
+                4 => answers.reverse(),
+                _ => *commit = moved,
+            }
+        }
+        Some(event)
+    }
+
     /// Answer one of the things to do
     fn answer(&mut self) -> Option<Event> {
+        if self.rng.chance(25) {
+            return self.conditions();
+        }
         if self.todo.is_empty() {
             return None;
         }
@@ -224,7 +308,8 @@ impl Player {
                 goal,
                 removed: self.rng.chance(70),
             },
-            Effect::Notify { .. }
+            Effect::RunConditions { .. }
+            | Effect::Notify { .. }
             | Effect::Log(_)
             | Effect::Reply(_)
             | Effect::RemoveState { .. } => return None,
@@ -282,6 +367,25 @@ impl Player {
                     arrived: None,
                 }
             }
+            Status::Gate { .. } if self.rng.chance(80) && goal.asks_conditions() => {
+                match goal.conditions()? {
+                    Conditions::Asking { .. } if self.rng.chance(90) => return None,
+                    Conditions::Asking { .. } => {
+                        // Another round finds that their process is gone.
+                        let mut event = self.unanswered(&id, &[]);
+                        if let Event::ConditionsAnswered { commit, head, .. } = &mut event {
+                            (*commit, *head) = Default::default();
+                        }
+                        event
+                    }
+                    _ => Event::AskConditions {
+                        goal: id,
+                        seen,
+                        sender: 1 + self.rng.below(3) as u32,
+                        facts,
+                    },
+                }
+            }
             Status::Gate { .. } | Status::Done { .. } => Event::Look {
                 goal: id,
                 seen,
@@ -299,6 +403,9 @@ impl Player {
             via: "cli".into(),
         };
         let token = self.token();
+        if self.rng.chance(8) {
+            return Some(Event::AskPerson { goal: id });
+        }
         Some(match goal.status() {
             Status::Gate { .. } if self.rng.chance(80) => match self.rng.below(5) {
                 0 => {
@@ -332,6 +439,7 @@ impl Player {
                 2 => self.adopt(),
                 _ => Event::Clean { goal: id },
             },
+            _ if self.calm && self.rng.chance(90) => return None,
             _ => match self.rng.below(8) {
                 0 => Event::Finish { goal: id },
                 1 => Event::Reset { goal: id },
@@ -347,7 +455,7 @@ impl Player {
         let goal = json!({
             "id": id, "prompt": "taken over", "cwd": "/repo", "resources": ["db"], "branch": id,
             "steps": [{"name": "impl", "prompt": "p"},
-                      {"name": "review", "type": "gate", "hold": self.rng.chance(50), "watch": ["w/one"]},
+                      {"name": "review", "type": "gate", "hold": self.rng.chance(50), "watch": ["w/one"], "approve_if": ["gate/one"]},
                       {"name": "land", "prompt": "p", "resources": ["port"]}],
         });
         Event::Adopt {
@@ -408,10 +516,14 @@ impl Player {
             *arrived = Some(self.rng.chance(50));
             return;
         }
+        let event_kind = value(event, "type");
+        let event_kind = event_kind.as_str().unwrap();
+        let moved = self.commit();
         let (Event::Observed { facts, .. }
         | Event::Look { facts, .. }
         | Event::WatchAnswered { facts, .. }
         | Event::StartCheck { facts, .. }
+        | Event::AskConditions { facts, .. }
         | Event::CheckAnswered { facts, .. }
         | Event::Accept { facts, .. }) = event
         else {
@@ -419,7 +531,8 @@ impl Player {
         };
         match need {
             Need::Worker => {
-                facts.worker = Some(match self.rng.below(20) {
+                let from = if self.calm { 8 } else { 0 };
+                facts.worker = Some(match from + self.rng.below(20 - from) {
                     0 => Worker::Gone,
                     1 => Worker::Blocked,
                     2 => Worker::Other("unknown".into()),
@@ -441,7 +554,8 @@ impl Player {
                 })
             }
             Need::Screen => {
-                facts.screen = Some(match self.rng.below(10) {
+                let from = if self.calm { 3 } else { 0 };
+                facts.screen = Some(match from + self.rng.below(10 - from) {
                     0 => Screen::Human {
                         human: "which one?".into(),
                         after_done: self.rng.chance(50),
@@ -458,7 +572,10 @@ impl Player {
                 facts.unmet = Some(unmet.into_iter().collect());
             }
             Need::Commands => facts.commands = Some(self.rng.chance(50)),
-            Need::Commit => facts.commit = Some("c0ffee".into()),
+            Need::Commit => {
+                let asks = matches!(event_kind, "ask_conditions");
+                facts.commit = Some(if asks { moved } else { "c0ffee".into() });
+            }
             Need::Head => facts.head = Some("c0ffee".into()),
             Need::Check(_) | Need::Arrival => panic!("{need:?} has no place in {event:?}"),
         }
@@ -477,8 +594,10 @@ fn goal_of(effect: &Effect) -> Option<&str> {
         | Effect::RunCheck { goal, .. }
         | Effect::RunWatcher { goal, .. }
         | Effect::RemoveWorktree { goal, .. } => Some(goal),
-        Effect::Notify { .. } | Effect::Log(_) | Effect::Reply(_) | Effect::RemoveState { .. } => {
-            None
-        }
+        Effect::RunConditions { .. }
+        | Effect::Notify { .. }
+        | Effect::Log(_)
+        | Effect::Reply(_)
+        | Effect::RemoveState { .. } => None,
     }
 }

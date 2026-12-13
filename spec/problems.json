@@ -215,6 +215,36 @@
     ]
   },
   {
+    "name": "the conditions of a gate",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "steps": [
+            {"name": "one", "prompt": "x", "approve_if": ["gate/a"]},
+            {"name": "g-1", "type": "gate", "approve_if": "gate/a"},
+            {"name": "g-2", "type": "gate", "approve_if": []},
+            {"name": "g-3", "type": "gate", "approve_if": ["gate/a", "trunk/land", "gate", "gate/", "gatekeeper/a", "gate/../trunk/land", "/gate/a", 5]},
+            {"name": "g-4", "type": "gate", "approve_if": ["gate/a", "gate/mine/b"]},
+            {"name": "g-5", "type": "gate", "approve_if": null}
+          ]
+        }
+      ]
+    },
+    "problems": [
+      "a: one is not a gate and cannot have approve_if",
+      "a: step g-1: approve_if must be an array of names",
+      "a: step g-2: approve_if names no condition",
+      "a: step g-3 has an invalid condition: \"trunk/land\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"gate\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"gate/\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"gatekeeper/a\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"gate/../trunk/land\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"/gate/a\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: 5 (its name has to begin with gate/)"
+    ]
+  },
+  {
     "name": "several goals on one branch of one repository, where a done one does not count",
     "queue": {
       "goals": [

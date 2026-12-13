@@ -63,6 +63,22 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 `start_check`. If the goal has no running `check_run` with that name, the answer is `stale`. If the record has `cancelled`, or a `token` that is not the one of the goal,
 the record goes away, and the log says so. Nothing else happens.
 
+`conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
+that sender, or is not `asking` any more, the answer is `stale`.
+
+## `conditions.json`
+
+This file is about the programs that can open a gate in the place of a person: `approve_if` of a gate. The goal has a record of them in `conditions` for as long as it is at the gate.
+`gate` and `since` say for which stop it is. With any other values, it does not count.
+
+| `state` | Meaning |
+|---|---|
+| `due` | The next round asks them. Nobody has been told of the stop yet |
+| `asking` | They are being asked about `commit`, by the process `sender` |
+| `person` | The gate is up to a person, and `why` says why. `name` is the condition that did not agree, if it was one |
+
+There is no way back from `person`.
+
 ## `times.json`
 
 This file is about the record of times, the key `times` of a goal. Nearly every event that moves a goal changes it, so the cases in all other files
@@ -99,7 +115,7 @@ and at least one of these:
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |
 | `next_check` | The goal whose check begins next, or `null` |
 | `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. The main README explains the keys |
-| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
+| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done and a gate whose conditions have not answered yet, `waiting_for_a_person` the other goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## `problems.json`
 

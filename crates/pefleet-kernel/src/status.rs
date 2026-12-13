@@ -98,6 +98,38 @@ pub enum Phase {
     Later,
 }
 
+/// Where the conditions of a gate are, for the present stop of a goal. Without a record, the gate is up to a person.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Conditions {
+    /// The next round asks them. No person has heard of the stop yet.
+    Due,
+    /// The programs run, or their pefleet is gone.
+    Asking {
+        /// The branch of the goal and the HEAD of its worktree. This is what the answers stand for.
+        commit: String,
+        head: String,
+        /// The process that runs them, and since when
+        sender: Option<u32>,
+        at: Time,
+    },
+    /// They do not open the gate. If one of them said so, this has its name.
+    Person { name: Option<String>, why: String },
+}
+
+impl Conditions {
+    /// Why the gate is up to a person, for a text
+    pub fn reason(&self) -> Option<String> {
+        match self {
+            Conditions::Person {
+                name: Some(name),
+                why,
+            } => Some(format!("{name}: {why}")),
+            Conditions::Person { name: None, why } => Some(why.clone()),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParkedBy {
     /// A check. The declaration of the worker was in order then.

@@ -257,6 +257,8 @@ fn run(case: &Case, times: bool) -> Result<(), String> {
         "start_check",
         "check_answered",
         "check_over",
+        "conditions_answered",
+        "ask_person",
     ];
     if event.get("seen").is_none() && !unstamped.contains(&kind) {
         // There is none for an unknown goal, which some events can still be about.
@@ -348,7 +350,7 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 21] = [
+const EVENTS: [&str; 24] = [
     "learned",
     "launched",
     "launch_failed",
@@ -361,6 +363,9 @@ const EVENTS: [&str; 21] = [
     "check_over",
     "look",
     "watch_answered",
+    "ask_conditions",
+    "conditions_answered",
+    "ask_person",
     "approve",
     "reject",
     "continue",
@@ -373,8 +378,16 @@ const EVENTS: [&str; 21] = [
 ];
 
 /// What a person can do, and where the check of the goal can be then
-const COMMANDS: [&str; 8] = [
-    "approve", "reject", "continue", "accept", "finish", "reset", "remove", "clean",
+const COMMANDS: [&str; 9] = [
+    "approve",
+    "reject",
+    "continue",
+    "accept",
+    "finish",
+    "reset",
+    "remove",
+    "clean",
+    "ask_person",
 ];
 const CHECKS: [&str; 4] = [
     "a check that is queued",

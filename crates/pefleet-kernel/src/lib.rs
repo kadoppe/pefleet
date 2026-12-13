@@ -20,6 +20,6 @@ pub mod times;
 pub use config::Config;
 pub use decide::decide;
 pub use effect::{Decision, Effect, Kind, Need, Refusal, What};
-pub use event::{Answer, Event, Fact, Facts, Origin, Over, Record, Screen, Transcript, Worker};
+pub use event::{Answer, By, Event, Fact, Facts, Origin, Over, Record, Screen, Transcript, Worker};
 pub use queue::{Check, Duty, Goal, Queue, Stamp, Step};
-pub use status::{CheckRun, Phase, Status, Time};
+pub use status::{CheckRun, Conditions, Phase, Status, Time};

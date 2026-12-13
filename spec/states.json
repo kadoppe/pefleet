@@ -941,6 +941,94 @@
         "kind": "no",
         "text": "the worker of a is on an errand from w/x, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
       }
+    },
+    {
+      "event": {"type": "ask_conditions", "sender": 77, "facts": {"commit": "abc", "head": "abc"}},
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later",
+        "running, check running",
+        "gate+errand, check queued",
+        "gate+errand, check running",
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept",
+        "done, check cancelled"
+      ],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {
+        "type": "conditions_answered",
+        "gate": "look",
+        "since": 5,
+        "sender": 77,
+        "answers": [{"name": "gate/x", "answer": "fine"}],
+        "commit": "abc",
+        "head": "abc",
+        "uncommitted": 0
+      },
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later",
+        "running, check running",
+        "gate+errand, check queued",
+        "gate+errand, check running",
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept",
+        "done, check cancelled"
+      ],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "ask_person"},
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later",
+        "running, check running",
+        "gate+errand, check queued",
+        "gate+errand, check running",
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept",
+        "done, check cancelled"
+      ],
+      "change": {"a": {"set": {"ask_person": true}}},
+      "do": [
+        {"log": "MARK a: a person decides at each of its gates from now on"},
+        {"reply": "a: a person decides at each gate from now on"}
+      ]
     }
   ]
 }
