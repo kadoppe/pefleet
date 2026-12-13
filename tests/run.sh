@@ -3098,7 +3098,7 @@ test_reject_during_a_watch_check_stands() {
 }
 
 test_reject_after_the_round_has_picked_the_goal() {
-  slow_check 'exit 0'
+  slow_check 'exit 0'; export PEFLEET_TICK_SECS=60
   at_watched_gate a "" ', "watch_checks": ["slow"]'; at_watched_gate b; broken_build
   behave a working; behave b working; quiet p tick; finish a; finish b; behave b silent
   during_check tick p reject b "stop"
@@ -3121,12 +3121,42 @@ test_daemon_that_stops_during_an_errand() {
 }
 
 test_errand_that_was_being_sent_when_the_daemon_stopped() {
-  on_errand a; echo 'exit 0' | ci; set_queue '.goals[0].errand.sent_at = null'
-  quiet p tick; eq null "$(field a .errand.sent_at)" "another process may be sending it"
+  on_errand a; echo 'exit 0' | ci; set_queue ".goals[0].errand |= (.sent_at = null | .sender = $$)"
+  quiet p tick; eq null "$(field a .errand.sent_at)" "another process is still sending it"
+  set_queue '.goals[0].errand.at -= 100000'; quiet p tick; ok has_field a .errand.sent_at
+  ( exit 0 ) & local dead=$!; wait "$dead"
+  set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"
   start_run; ok wait_until has_field a .errand.sent_at; kill "$RUN_PID"; wait "$RUN_PID" 2>/dev/null
-  set_queue '.goals[0].errand.sent_at = null'; : > "$STUB/out/pf-a"
-  PEFLEET_MAX_ERRANDS=0 quiet p run
+  set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"; : > "$STUB/out/pf-a"
+  quiet p run
   eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq 2 "$(prompts a)"; eq 1 "$(notices 'errand of a failed')"
+}
+
+# The stand-in kills the processes that are sending the prompt. $1: what to kill, seen from the stand-in
+killed_while_sending() {
+  export PEFLEET_BACKEND=herdr; at_watched_gate a; broken_build
+  printf '#!/usr/bin/env bash\n[ "$1 $2" != "agent prompt" ] || { kill -9 %s; exit 1; }\nexec "%s" "$@"\n' "$1" "$ROOT/tests/fake-herdr" > "$T/herdr"
+  chmod +x "$T/herdr"; PEFLEET_HERDR="$T/herdr" quiet p tick
+}
+
+test_round_that_crashes_while_sending_an_errand() {
+  killed_while_sending '$PPID'
+  has "$(cat "$PEFLEET_HOME/pefleet.log")" "ERROR a: watching the goal crashed"; rm "$PEFLEET_HOME/pefleet.log"
+  eq failed "$(field a '.errands[0].result')"; eq 1 "$(notices 'errand of a failed')"; ok quiet p approve a
+}
+
+test_process_that_is_killed_while_sending_an_errand() {
+  killed_while_sending '$(ps -o ppid= -p $PPID) $PPID'
+  ok has_field a .errand; eq null "$(field a .errand.sent_at)"; ng quiet p approve a
+  quiet p tick
+  eq failed "$(field a '.errands[0].result')" "the next round notices"; eq 1 "$(prompts a)"; ok quiet p approve a
+}
+
+test_daemon_killed_hard_during_an_errand() {
+  at_watched_gate a; broken_build; behave a working
+  start_run; wait_until has_field a .errand.sent_at; kill -9 "$RUN_PID"; wait "$RUN_PID" 2>/dev/null
+  echo 'exit 0' | ci; start_run; finish a; ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
+  eq "done" "$(field a '.errands[0].result')"; eq 2 "$(prompts a)"
 }
 
 test_run_does_not_end_during_an_errand() {
@@ -3185,6 +3215,45 @@ test_person_is_notified_once_until_the_watcher_is_content() {
   done
 }
 
+test_person_is_notified_again_after_an_errand_and_at_another_stop() {
+  at_watched_gate a; echo 'echo "look"; exit 20' | ci; quiet p tick; eq 1 "$(notices 'needs a person')"
+  broken_build; quiet p tick; echo 'echo "look"; exit 20' | ci; quiet p tick; eq 2 "$(notices 'needs a person')"
+  quiet p reject a "again"; quiet p tick; quiet p tick; quiet p tick
+  eq gate "$(status a)"; eq 3 "$(notices 'needs a person')"
+}
+
+test_next_look_is_a_full_interval_after_the_errand() {
+  on_errand a; export PEFLEET_WATCH_SECS=300; set_queue '.goals[0].watched_at = 0'; local n; n=$(looks a)
+  finish a; quiet p tick; quiet p tick; eq null "$(field a .errand)"; eq "$n" "$(looks a)"
+}
+
+test_worker_that_only_looks_busy_is_watched_unless_its_agent_runs() {
+  at_watched_gate a; local n; n=$(looks a); export PEFLEET_IDLE_GRACE_SECS=60
+  age_start a; echo "working 50" > "$STUB/agents/pf-a"; transcript a 5; quiet p tick; eq "$n" "$(looks a)"
+  transcript a 100; quiet p tick; eq $((n + 1)) "$(looks a)"
+  echo "idle 51" > "$STUB/agents/pf-a"; transcript_agent a 100; quiet p tick; eq $((n + 1)) "$(looks a)"
+}
+
+test_worker_that_gets_busy_while_the_watcher_runs() {
+  at_watched_gate a
+  echo "echo 'working 50' > '$STUB/agents/pf-a'; printf 'k\nFix it\n'; exit 10" | ci; quiet p tick
+  eq 1 "$(prompts a)"; eq null "$(field a .errands)"; eq true "$(field a .errand_wait)"
+}
+
+test_clean_while_the_watcher_runs() {
+  setup_repo; at_watched_gate a; quiet p approve a
+  echo "touch '$T/started'; until [ -e '$T/go' ]; do sleep 0.1; done; printf 'k\nFix it\n'; exit 10" | ci
+  during_check tick p clean a
+  ng test -d "$WT/a"; eq null "$(field a .errands)"; eq 1 "$(prompts a)"
+}
+
+test_slow_watchers_leave_the_rest_to_the_next_round() {
+  local g; for g in a b c; do at_watched_gate "$g"; done
+  echo 'sleep 2; exit 30' | ci; rm "$T"/looks.*; export PEFLEET_WATCH_SECS=2
+  set_queue '.goals[].watched_at = 0'; quiet p tick; eq 1 "$(cat "$T"/looks.* | wc -l | tr -d ' ')"
+  quiet p tick; quiet p tick; eq "1 1 1" "$(looks a) $(looks b) $(looks c)" "the one that waited longest comes first"
+}
+
 test_watchers_run_at_the_interval() {
   at_watched_gate a; export PEFLEET_WATCH_SECS=300; local n; n=$(looks a)
   quiet p tick; quiet p tick; eq "$n" "$(looks a)"
@@ -3192,7 +3261,7 @@ test_watchers_run_at_the_interval() {
 }
 
 test_number_of_errands_is_limited() {
-  export PEFLEET_MAX_ERRANDS=1
+  export PEFLEET_MAX_ERRANDS=1 PEFLEET_TICK_SECS=60
   at_watched_gate a; at_watched_gate b; broken_build; behave a working; behave b working
   export PEFLEET_WATCH_SECS=300; set_queue '.goals[].watched_at = 0'
   quiet p tick; ok has_field a .errand; eq null "$(field b .errand)"; eq null "$(field b .errands)"

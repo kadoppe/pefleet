@@ -1577,8 +1577,8 @@ start_errand() {
   token=$(new_token)
   # The watcher may have taken a while, so ask again whether the worker is free.
   if ! worker_free "$id" || ! goal_if "$id" '.errand == null and watchers != [] and (key_seen($k) | not) and errand_blockers($q; $ph; $max) == []' \
-      --arg k "$key" --arg w "$name" --arg x "$text" --arg t "$token" --argjson ph "$(ph)" --argjson max "$PEFLEET_MAX_ERRANDS" --argjson now "$(now)" \
-      'open_errand({watcher: $w, key: $k, text: $x, at: $now}; $t)'; then
+      --arg k "$key" --arg w "$name" --arg x "$text" --arg t "$token" --argjson ph "$(ph)" --argjson max "$PEFLEET_MAX_ERRANDS" --argjson now "$(now)" --argjson pid "$$" \
+      'open_errand({watcher: $w, key: $k, text: $x, at: $now, sender: $pid}; $t)'; then
     goal_if "$id" '.errand == null' '.errand_wait = true' || true
     [ "$waited" = true ] || log "WAIT $id: an errand from $name has to wait"
     return 1
@@ -1624,13 +1624,18 @@ watch_guarded() {
   [ "$(get_field "$1" '.errand != null and .errand.sent_at == null')" != true ] || give_up "$1" "sending the errand crashed"
 }
 
-# An errand that the last daemon was sending when it ended. It is never sent again. If the worker shows
-# it, it has arrived, and the rounds carry on with it.
+# An errand that is still being sent, as far as the queue knows. If the process that sends it is gone, it
+# is never sent again. If the worker shows it, it has arrived, and the rounds carry on with it.
 recover_errand() {
-  local id="$1"
+  local id="$1" sender
   guard "$id" round
-  if term_read "$id" | grep -F -- "\`$(get_field "$id" .token)\`" >/dev/null; then
-    goal_if "$id" '.errand != null' --argjson now "$(now)" '.errand.sent_at = $now' || return 0
+  [ "$(get_field "$id" '.errand != null and .errand.sent_at == null')" = true ] || return 0
+  sender=$(get_field "$id" '.errand.sender // empty')
+  # Long after any delivery has ended, the PID can only belong to another program.
+  if [ -n "$sender" ] && [ "$sender" != "$$" ] && kill -0 "$sender" 2>/dev/null \
+    && [ $(( $(now) - $(get_field "$id" .errand.at) )) -le $((2 * PEFLEET_VERIFY_SECS + 300)) ]; then return 0; fi
+  if term_read "$id" | grep -F -- "\`$(get_field "$id" .token)\`" >/dev/null || find_transcript "$id" >/dev/null; then
+    goal_if "$id" '.errand != null' --argjson now "$(now)" '.errand.sent_at = $now | .started_at = $now' || return 0
     log "INFO $id: carrying on with the errand that was being sent"
   else give_up "$id" "pefleet stopped while it sent the errand (it may or may not have arrived)"; fi
 }
@@ -1671,7 +1676,7 @@ verdict_waits() {
 
 # Apply one verdict. Succeeds if it was applied. Otherwise prints the reason and fails.
 apply_verdict() {
-  local file="$1" name="$2" v why id gate since verdict text to src st idx by
+  local file="$1" name="$2" v why id gate since verdict text to src st idx by at
   # The whole file has to be exactly one JSON object
   v=$(jq -c -s 'if length == 1 and (.[0] | type) == "object" then .[0] else error("not a single object") end' "$file" 2>/dev/null) \
     || { echo "not a single JSON object"; return 1; }
@@ -1698,10 +1703,12 @@ apply_verdict() {
 
   by=$(jq -cn --arg s "$src" --arg f "$name" '{source: $s, via: ("verdict:" + $f)}')
   if [ "$verdict" = "approve" ]; then
-    qset --arg id "$id" --arg gate "$gate" --argjson since "$since" --argjson ph "$(ph)" --argjson now "$(now)" --arg sha "$(head_commit "$id")" --argjson by "$by" \
+    at=$(now)
+    qset --arg id "$id" --arg gate "$gate" --argjson since "$since" --argjson ph "$(ph)" --argjson now "$at" --arg sha "$(head_commit "$id")" --argjson by "$by" \
       "$JQ_DEFS"'if at_gate($id; $gate; $since) and (any(.goals[]; .id == $id and .errand != null) | not) then approve($id; $ph; $now; $by) | mark_reached($id; $sha; $now) else . end' \
       || { echo "cannot write the queue"; return 1; }
-    [ "$(get_field "$id" '(.approvals // []) | last | .via // empty')" = "verdict:$name" ] \
+    # A tool may use one file name for several verdicts, so the name alone does not tell.
+    [ "$(get_field "$id" '(.approvals // []) | last | "\(.via) \(.gate) \(.at)"')" = "verdict:$name $gate $at" ] \
       || { echo "$id changed just before the verdict was applied"; return 1; }
     log "VERDICT $id: approved gate ${gate} (by ${src}, ${name})"
     case "$(get_field "$id" .status)" in
@@ -1759,8 +1766,11 @@ cmd_gates() {
 
 # --- Rounds ---------------------------------------------------------------------
 tick() {
-  local id ids
+  local id ids start
   ( apply_verdicts ) || log "ERROR processing verdicts crashed"
+  for id in $(q -r '.goals[] | select(.errand != null and .errand.sent_at == null) | .id'); do
+    ( recover_errand "$id" ) || log "ERROR $id: recovering the errand crashed"
+  done
   ids=$(q -r '.goals[] | select(.errand.sent_at != null) | .id')
   for id in $ids; do
     ( reap_goal "$id" ) || log "ERROR $id: collecting the result of the errand crashed"
@@ -1777,9 +1787,12 @@ tick() {
   while id=$(claim_next) && [ -n "$id" ]; do
     launch_guarded "$id"
   done
-  # Last, because watchers take time, and so that goals get their resources before errands do.
+  # Last, because watchers take time, and so that goals get their resources before errands do. When they
+  # take long, the rest waits for the next round, so that slow watchers cannot hold up everything else.
+  start=$(now)
   for id in $(q -r --argjson ph "$(ph)" --argjson max "$PEFLEET_MAX_ERRANDS" --argjson now "$(now)" --argjson secs "$PEFLEET_WATCH_SECS" \
-      "$JQ_DEFS"'. as $q | .goals[] | select(look_due($q; $ph; $max; $now; $secs)) | .id'); do
+      "$JQ_DEFS"'. as $q | [.goals[] | select(look_due($q; $ph; $max; $now; $secs))] | sort_by(.watched_at // 0) | .[].id'); do
+    [ $(( $(now) - start )) -le "$PEFLEET_TICK_SECS" ] || break
     watch_guarded "$id"
   done
 }
@@ -1795,9 +1808,6 @@ cmd_run() {
   # If the last daemon died during a launch, nobody knows whether the prompt was sent.
   for id in $(q -r '.goals[] | select(.status == "launching") | .id'); do
     park "$id" "the last launch was interrupted (the prompt may or may not have been sent)"
-  done
-  for id in $(q -r '.goals[] | select(.errand != null and .errand.sent_at == null) | .id'); do
-    ( recover_errand "$id" ) || log "ERROR $id: recovering the errand crashed"
   done
   log "RUN started (up to ${PEFLEET_MAX_PARALLEL} goals, every ${PEFLEET_TICK_SECS}s)"
   local waiting_human=0 busy human summary

@@ -354,15 +354,15 @@ While the worker is on an errand:
 - The errand is complete under the same conditions as a step: a declaration, everything committed, and the right branch. Then the `watch_checks` run, with one chance to fix each. The worker may push and switch branches if an earlier step was allowed to. The timeout is that of the goal.
 - The errand holds the resources of the goal and of the last work step. If they are not free, or `PEFLEET_MAX_ERRANDS` errands are open, the watcher is asked again once there is room. Errands do not count towards `PEFLEET_MAX_PARALLEL`.
 - If the errand stalls, times out, fails its checks or needs a person, it ends. You are notified, and `list` keeps the reason. The goal is not parked.
-- `approve` is refused, because the result may still change. An approving verdict file waits until the errand has ended. It then counts for the result with the fix.
-- `reject`, `done` and `reset` cancel the errand. pefleet cannot interrupt the worker, so it may still be busy with it for a while. The next request tells it to stop.
+- `approve` is refused, because the result may still change. An approving verdict file waits until the errand has ended, and then takes effect, whether the errand succeeded or not.
+- `reject`, `done` and `reset` cancel the errand. pefleet cannot interrupt the worker, so it may still be busy with it for a while. The request for the next step tells it to stop.
 - `rm` is refused, and `clean` keeps the goal.
 
 A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, `list` says so. pefleet does not start a new one just to watch.
 
 ## When a goal waits for a person
 
-You get a notification when a goal reaches a gate, when it is parked, and when a parked goal turns out to meet its completion conditions after all.
+You get a notification when a goal reaches a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
 
 While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `./pefleet.sh stop` or Ctrl-C. The workers and the queue stay as they are, and `run` picks them up again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
 
@@ -705,7 +705,8 @@ For settings that are on or off, `1` means on and `0` means off.
 - Nobody is reminded about a goal that has waited for a person for a long time, and there is no limit to that wait.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
-- All rounds stop while a setup command, a check or a watcher runs. Watchers run one after the other.
+- All rounds stop while a setup command, a check or a watcher runs. Once the watchers of a round have taken longer than `PEFLEET_TICK_SECS`, the goals that are left wait for the next round.
+- A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
 - A command that never ends looks the same as a slow one.
