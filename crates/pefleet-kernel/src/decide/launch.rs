@@ -1,0 +1,199 @@
+//! Starting goals, and what became of the prompts that were sent
+
+use super::{Done, Work, stale};
+use crate::effect::{Effect, Need, Refusal, What};
+use crate::event::Fact;
+use crate::json::{get, int};
+use crate::queue::Stamp;
+use crate::status::Status;
+use serde_json::Value;
+
+impl Work<'_> {
+    /// Pick one goal that can start or resume. Picking and marking are one decision: otherwise two processes
+    /// could grab the same goal.
+    pub fn start(&mut self) {
+        if self.queue.active() >= self.config.max_parallel {
+            return;
+        }
+        let ready = self.queue.claimable(self.config.park_holds);
+        let Some(id) = ready.first().map(|g| g.id().to_string()) else {
+            return;
+        };
+        let now = self.now;
+        self.update(&id, |g| {
+            g.set("status", "launching");
+            g.set("claimed_at", now);
+            g.del(&["reserved"]);
+        });
+        self.effects.push(Effect::Launch { goal: id });
+    }
+
+    pub fn learned(&mut self, id: &str, fact: &Fact) -> Done {
+        self.queue.goal(id).ok_or_else(|| stale(id))?;
+        self.update(id, |g| match fact {
+            Fact::Base { commit, from } => {
+                g.set("base_commit", commit.as_str());
+                if let Some(from) = from {
+                    g.set("base_ref", from.as_str());
+                }
+            }
+            Fact::Target(target) => g.set("target", target.as_str()),
+            Fact::Copied { copied, skipped } => {
+                g.set("copied", copied.clone());
+                if skipped.is_empty() {
+                    g.del(&["copy_skipped"]);
+                } else {
+                    g.set("copy_skipped", skipped.clone());
+                }
+            }
+            Fact::Worktree {
+                worktree,
+                branch,
+                repo,
+                fresh,
+            } => {
+                g.set("worktree", worktree.as_str());
+                g.set("branch", branch.as_str());
+                g.set("repo", repo.as_str());
+                // A new worktree has none of the results of an earlier setup.
+                if *fresh {
+                    g.del(&["setup_run"]);
+                    g.del_in("adopted", "worktree");
+                }
+            }
+            Fact::Setup(record) => g.set("setup_run", record.clone()),
+            Fact::Place { workdir, backend } => {
+                g.set("workdir", workdir.as_str());
+                g.set("backend", backend.as_str());
+            }
+            Fact::Opened { pane, workspace } => {
+                g.set("pane", pane.as_str());
+                g.set("workspace", workspace.clone());
+            }
+        });
+        Ok(())
+    }
+
+    /// Is the goal still being launched by whoever sends this answer?
+    fn launching(&self, id: &str, seen: &Stamp) -> Done {
+        self.unmoved(id, seen)?;
+        match self.goal(id).status() {
+            Status::Launching => Ok(()),
+            _ => Err(stale(id)),
+        }
+    }
+
+    pub fn launched(&mut self, id: &str, seen: &Stamp, token: &str) -> Done {
+        self.launching(id, seen)?;
+        self.start_step(id, token, What::Step, "")
+    }
+
+    pub fn launch_failed(&mut self, id: &str, seen: &Stamp, reason: &str) -> Done {
+        self.launching(id, seen)?;
+        self.give_up(id, reason, false);
+        Ok(())
+    }
+
+    /// Does the goal have the request that this answer is about?
+    fn sending(&self, id: &str, seen: &Stamp, what: What) -> Done {
+        self.unmoved(id, seen)?;
+        let goal = self.goal(id);
+        let fits = match what {
+            What::Step | What::ResumedStep | What::CarryOn => goal.status() == Status::Launching,
+            What::Nudge | What::DeclareAgain | What::Fix => goal.is_busy(),
+            What::Errand => goal.has_errand() && !goal.errand_sent(),
+        };
+        if fits { Ok(()) } else { Err(stale(id)) }
+    }
+
+    pub fn delivered(&mut self, id: &str, seen: &Stamp, what: What, sends: u32) -> Done {
+        self.sending(id, seen, what)?;
+        let now = self.now;
+        self.update(id, |g| {
+            g.set("prompt_sends", sends);
+            match what {
+                What::Step | What::ResumedStep => {
+                    let (position, step) = (g.step_idx(), g.step_name());
+                    g.set("status", "running");
+                    g.set("started_at", now);
+                    g.set("step_started_at", now);
+                    g.set("prompted_step", position);
+                    // So that the next request does not repeat it
+                    for f in g.entries("feedback") {
+                        let waits = f.get("delivered_at").is_none_or(Value::is_null);
+                        if waits && f.get("step").is_some_and(|s| *s == step) {
+                            f.insert("delivered_at".into(), now.into());
+                        }
+                    }
+                }
+                What::CarryOn => {
+                    g.set("status", "running");
+                    g.set("started_at", now);
+                }
+                What::Nudge | What::DeclareAgain => {}
+                What::Fix => g.set("started_at", now),
+                What::Errand => {
+                    g.object("errand").insert("sent_at".into(), now.into());
+                    g.set("started_at", now);
+                }
+            }
+        });
+        if matches!(what, What::Step | What::ResumedStep) {
+            let goal = self.goal(id);
+            let step = match goal.has_steps() {
+                true => format!(" (step {})", goal.step_label()),
+                false => String::new(),
+            };
+            self.log(format!("START {id}: {}{step}", crate::text::agent_name(id)));
+        }
+        if matches!(what, What::ResumedStep | What::CarryOn) {
+            self.log(format!("CONTINUE {id}"));
+        }
+        Ok(())
+    }
+
+    pub fn not_delivered(&mut self, id: &str, seen: &Stamp, what: What, reason: &str) -> Done {
+        self.sending(id, seen, what)?;
+        self.give_up(id, reason, false);
+        Ok(())
+    }
+
+    /// Nobody knows how far the last process got. What may have been sent is never sent again.
+    pub fn recovered(
+        &mut self,
+        id: &str,
+        seen: &Stamp,
+        sender_alive: bool,
+        arrived: Option<bool>,
+    ) -> Done {
+        self.unmoved(id, seen)?;
+        let goal = self.goal(id);
+        if goal.status() == Status::Launching {
+            let why = "the last launch was interrupted (the prompt may or may not have been sent)";
+            self.give_up(id, why, false);
+            return Ok(());
+        }
+        if !goal.has_errand() || goal.errand_sent() {
+            return Ok(());
+        }
+        // Long after any delivery has ended, the PID can only belong to another program.
+        let age = self.now - int(get(goal.get("errand"), "at"));
+        if sender_alive && age <= 2 * self.config.verify_secs + 300 {
+            return Ok(());
+        }
+        let now = self.now;
+        if arrived.ok_or(Refusal::need(Need::Arrival))? {
+            self.update(id, |g| {
+                g.object("errand").insert("sent_at".into(), now.into());
+                g.set("started_at", now);
+            });
+            self.log(format!(
+                "INFO {id}: carrying on with the errand that was being sent"
+            ));
+        } else {
+            let why = "pefleet stopped while it sent the errand (it may or may not have arrived)";
+            self.give_up(id, why, false);
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,303 @@
+//! What people decide, with a command or through a verdict from outside
+
+use super::round::Look;
+use super::{Done, Work};
+use crate::effect::{Kind, Need, Refusal, What};
+use crate::event::{Answer, CheckResult, Facts, Origin, Stop};
+use crate::json::{self, get};
+use crate::queue::{Goal, Stamp};
+use crate::status::Status;
+use crate::text;
+
+const ANYWAY: &str = "(use done to finish it anyway, or continue to resume the work)";
+
+impl Work<'_> {
+    /// Is the goal stopped where a verdict from outside says? Checked so that a verdict does not count for a
+    /// later visit to the same gate.
+    fn at_stop(&self, id: &str, stop: Option<&Stop>) -> Done {
+        let Some(goal) = self.queue.goal(id) else {
+            return Err(Refusal::no(format!("unknown goal: {id}")));
+        };
+        if !matches!(goal.status(), Status::Gate { .. }) {
+            let status = goal.status_text();
+            return Err(Refusal::no(format!(
+                "{id} is not stopped at a gate (status: {status})"
+            )));
+        }
+        let (gate, stop) = (
+            goal.step_name(),
+            stop.ok_or(Refusal::no("gate is missing"))?,
+        );
+        if gate != stop.gate {
+            return Err(Refusal::no(format!(
+                "{id} is stopped at another gate ({gate})"
+            )));
+        }
+        if !json::same(json::alt(goal.get("gate_since"), &0.into()), &stop.since) {
+            let why = format!("outdated verdict (not for the current stop of {id})");
+            return Err(Refusal::no(why));
+        }
+        if goal.get("gate_since").is_null() {
+            // The check above takes a missing time for 0, but a verdict never counts for such a stop.
+            let why = format!("{id} changed just before the verdict was applied");
+            return Err(Refusal::no(why));
+        }
+        Ok(())
+    }
+
+    pub fn approve(&mut self, id: &str, by: &Origin, stop: Option<&Stop>, commit: &str) -> Done {
+        if by.verdict().is_some() {
+            self.at_stop(id, stop)?;
+        }
+        let at_gate = |g: &&Goal| matches!(g.status(), Status::Gate { .. });
+        let Some(goal) = self.queue.goal(id).filter(at_gate) else {
+            return Err(Refusal::no(format!("{id} is not waiting at a gate")));
+        };
+        if goal.has_errand() {
+            let watcher = json::text(get(goal.get("errand"), "watcher"));
+            return Err(Refusal {
+                // A verdict from outside is kept until the errand has ended.
+                kind: if by.verdict().is_some() {
+                    Kind::Wait
+                } else {
+                    Kind::No
+                },
+                text: format!(
+                    "the worker of {id} is on an errand from {watcher}, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
+                ),
+            });
+        }
+        let (label, gate) = (goal.step_label(), goal.step_name());
+        let now = self.now;
+        self.queue.approve(id, self.config.park_holds, now, by);
+        self.update(id, |g| g.mark_reached(commit, now));
+        self.log(match by.verdict() {
+            None => format!("APPROVE {id}: approved {label}"),
+            Some(file) => {
+                let source = &by.source;
+                format!("VERDICT {id}: approved gate {gate} (by {source}, {file})")
+            }
+        });
+        match self.goal(id).status() {
+            Status::Waiting { .. } if by.verdict().is_none() => self.reply_next_round(id),
+            Status::Waiting { .. } => {}
+            _ => self.after_advance(id),
+        }
+        Ok(())
+    }
+
+    pub fn reject(
+        &mut self,
+        id: &str,
+        feedback: &str,
+        to: Option<&str>,
+        by: &Origin,
+        stop: Option<&Stop>,
+    ) -> Done {
+        if by.verdict().is_some() {
+            self.at_stop(id, stop)?;
+        }
+        let stopped = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
+        let Some(goal) = self.queue.goal(id).filter(stopped) else {
+            let status = self.queue.goal(id).map_or("none".into(), Goal::status_text);
+            let why = format!("{id} is neither at a gate nor parked (status: {status})");
+            return Err(Refusal::no(why));
+        };
+        let gate = goal.step_name();
+        let to = to.filter(|to| !to.is_empty());
+        let position = match to {
+            Some(to) => goal
+                .step_pos(to)
+                .filter(|i| *i <= goal.step_idx() && goal.step(*i).is_some_and(|s| s.is_work())),
+            None => goal.agent_idxs_before(goal.step_idx()).pop(),
+        };
+        let Some(position) = position else {
+            return Err(Refusal::no(match (to, by.verdict()) {
+                (to, Some(_)) => {
+                    let to = to.unwrap_or("(not given)");
+                    format!("not a work step at or before the current one: {to}")
+                }
+                (Some(to), None) => format!("{to} is not a work step at or before the current one"),
+                (None, None) => format!(
+                    "{id} has no work step before the current one (use continue to resume the same step)"
+                ),
+            }));
+        };
+        self.queue
+            .reject(id, position, feedback, self.config.park_holds, self.now, by);
+        let step = self.goal(id).step_label();
+        match by.verdict() {
+            None => {
+                self.log(format!("REJECT {id}: sent back to step {step}"));
+                self.reply(format!(
+                    "{id}: the next round resumes it with your feedback (use run or tick if no daemon is running)"
+                ));
+            }
+            Some(file) => {
+                let source = &by.source;
+                self.log(format!(
+                    "VERDICT {id}: rejected at gate {gate}, back to step {step} (by {source}, {file})"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn parked(&self, id: &str) -> Result<&Goal, Refusal> {
+        let parked = |g: &&Goal| matches!(g.status(), Status::Park { .. });
+        let goal = self.queue.goal(id).filter(parked);
+        goal.ok_or_else(|| Refusal::no(format!("{id} is not parked")))
+    }
+
+    /// Resume a parked goal at the step where it stopped, with a new token.
+    pub fn resume(&mut self, id: &str, message: &str, alive: bool, token: &str) -> Done {
+        let goal = self.parked(id)?;
+        if !alive {
+            // The next round starts a new worker. At the first step, that equals a fresh start.
+            if goal.step_idx() == 0 {
+                self.mark(id, "pending")?;
+                self.reply(format!(
+                    "{id}: the worker is gone, so the goal is pending again"
+                ));
+            } else {
+                self.update(id, |g| {
+                    g.set("status", "waiting");
+                    g.del(&["idle_since", "park_reason"]);
+                });
+                let step = self.goal(id).step_label();
+                self.reply(format!(
+                    "{id}: the worker is gone. The next round starts a new one at step {step}"
+                ));
+            }
+            return Ok(());
+        }
+        // If parked goals do not hold their resources, another one may have taken them.
+        let park_holds = self.config.park_holds;
+        if !goal.can_have(&self.queue.held_except(id, park_holds)) {
+            let taken = self.queue.waiting_on(goal, park_holds).join(",");
+            return Err(Refusal::no(format!(
+                "{id} needs resources that another goal holds ({taken}). Try again when they are free"
+            )));
+        }
+        // If the worker was never given this step (parked before that) or there is undelivered feedback, send
+        // the whole request for the step. Otherwise send only the instruction to continue.
+        let prompted = json::same(goal.get("prompted_step"), &goal.step_idx().into());
+        let whole = !prompted || !goal.pending_feedback().is_empty();
+        self.update(id, |g| g.set("status", "launching"));
+        if whole {
+            return self.start_step(id, token, What::ResumedStep, message);
+        }
+        self.use_token(id, token)?;
+        self.update(id, |g| {
+            g.set("nudges", 0);
+            g.del(&["idle_since", "park_reason", "nudged_at", "check_state"]);
+        });
+        let message = if message.is_empty() {
+            text::CARRY_ON
+        } else {
+            message
+        };
+        self.send(id, What::CarryOn, message);
+        Ok(())
+    }
+
+    /// Accept the current step of a parked goal as complete. The goal moves on only if the conditions and the
+    /// checks hold. Nothing is sent to the worker.
+    pub fn accept(
+        &mut self,
+        id: &str,
+        seen: Option<&Stamp>,
+        facts: &Facts,
+        checks: &[CheckResult],
+    ) -> Done {
+        // A goal that was parked when the person asked has changed. One that was not never qualified.
+        if seen.is_some_and(Stamp::is_parked) {
+            self.unmoved_for_person(id, seen)?;
+        }
+        let goal = self.parked(id)?.clone();
+        self.unmoved_for_person(id, seen)?;
+        let look = Look {
+            goal: &goal,
+            facts,
+            config: self.config,
+            now: self.now,
+        };
+        if let Err(why) = look.park_ready()? {
+            let why = format!("{id} does not meet its completion conditions: {why} {ANYWAY}");
+            return Err(Refusal::no(why));
+        }
+        let now = self.now;
+        let duty = goal.duty();
+        for i in 0..self.check_count(id) {
+            let (name, warns) = duty.check(i).unwrap_or_default();
+            let answer = checks.get(i).filter(|c| c.name == name);
+            let answer = answer.ok_or(Refusal::need(Need::Check(i)))?;
+            let message = &answer.message;
+            match answer.answer {
+                Answer::Fine => {}
+                Answer::Fix if warns => {
+                    self.update(id, |g| g.warn(name, message, now));
+                    let first = text::first_line(message);
+                    self.log(format!(
+                        "WARN {id}: going on although the check {name} fails: {first}"
+                    ));
+                }
+                _ => {
+                    return Err(Refusal::no(format!(
+                        "{id} does not pass its checks: {name}: {message} {ANYWAY}"
+                    )));
+                }
+            }
+        }
+        let commit = look.commit()?;
+
+        // If a work step follows, let the normal selection give it resources and a slot (as approve does).
+        let park_holds = self.config.park_holds;
+        let kept = goal.holds(park_holds);
+        let held = self.queue.held_except(id, park_holds);
+        self.queue.advance(id, park_holds, now);
+        self.update(id, |g| {
+            g.mark_reached(commit, now);
+            g.set("accepted_by_human_at", now);
+            g.del(&["done_ready_at", "parked_at"]);
+            if g.status() == Status::Launching {
+                g.wait_turn(&kept, &held);
+            }
+        });
+        self.log(format!(
+            "ACCEPT {id}: a person accepted the completion reached while parked"
+        ));
+        match self.goal(id).status() {
+            Status::Waiting { .. } => self.reply_next_round(id),
+            _ => self.after_advance(id),
+        }
+        Ok(())
+    }
+
+    /// A person sets the state directly. The last resort when the code has nothing to decide by.
+    pub fn mark(&mut self, id: &str, status: &str) -> Done {
+        if self.queue.goal(id).is_none() {
+            return Err(Refusal::no(format!("no such goal: {id}")));
+        }
+        let now = self.now;
+        self.update(id, |g| {
+            g.end_errand("cancelled", None, now);
+            g.set("status", status);
+            g.set("marked_by_human_at", now);
+            g.del(&["idle_since", "park_reason", "done_ready_at"]);
+            if status == "pending" {
+                g.leave_stop();
+                g.del(&[
+                    "step",
+                    "prompted_step",
+                    "reached",
+                    "attempts",
+                    "check_state",
+                    "warnings",
+                ]);
+            }
+        });
+        self.log(format!("MARK {id}: set to {status} by a person"));
+        Ok(())
+    }
+}

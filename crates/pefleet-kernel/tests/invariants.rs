@@ -1,0 +1,261 @@
+//! What always holds, whatever happens in whatever order
+
+mod common;
+
+use common::play::{Player, Turn, value};
+use pefleet_kernel::*;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+struct Witness {
+    tokens: HashSet<Value>,
+    /// The checks that let a request pass, by goal and token. There is an entry once the declaration was accepted.
+    passed: HashMap<(String, Value), HashSet<usize>>,
+    /// How often each event was accepted, and goals became done
+    seen: HashMap<String, usize>,
+}
+
+#[test]
+fn invariants_hold_in_random_sequences() {
+    let mut witness = Witness::default();
+    for seed in 0..120 {
+        let mut player = Player::new(seed);
+        witness.tokens.clear();
+        witness.passed.clear();
+        for i in 0..80 {
+            let turn = player.turn();
+            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                witness.check(&player, &turn)
+            }));
+            if checked.is_err() {
+                let (event, result) = (&turn.event, turn.result.map(|d| d.effects));
+                let before = turn.before.to_json();
+                let after = player.queue.to_json();
+                panic!(
+                    "seed {seed}, event {i}: {event:?}\nbefore: {before}\nafter: {after}\nresult: {result:?}"
+                );
+            }
+        }
+    }
+    // The sequences are worth nothing if they do not get around.
+    for event in [
+        "start",
+        "learned",
+        "launched",
+        "launch_failed",
+        "delivered",
+        "not_delivered",
+        "recovered",
+        "observed",
+        "check_answered",
+        "look",
+        "watch_answered",
+        "approve",
+        "reject",
+        "continue",
+        "accept",
+        "finish",
+        "reset",
+        "add",
+        "adopt",
+        "remove",
+        "clean",
+        "cleaned",
+        "DONE",
+    ] {
+        let count = witness.seen.get(event).copied().unwrap_or(0);
+        assert!(count >= 10, "{event} happened only {count} times");
+    }
+}
+
+impl Witness {
+    fn check(&mut self, player: &Player, turn: &Turn) {
+        let (event, config) = (&turn.event, &player.config);
+        let kind = value(event, "type").as_str().unwrap().to_string();
+        let id = value(event, "goal")
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+
+        // 4. An answer about an earlier state changes nothing.
+        let seen = value(event, "seen");
+        if !seen.is_null() {
+            let now = turn
+                .before
+                .stamp(&id)
+                .map(|s| serde_json::to_value(s).unwrap());
+            let fits = now.is_some_and(|now| {
+                (0..6).all(|i| seen[i] == now[i] || (i == 4 && seen[0] != "done"))
+            });
+            if !fits {
+                let kind = turn.result.as_ref().err().map(|r| r.kind);
+                let not_parked = matches!(event, Event::Accept { .. }) && seen[0] != "park";
+                assert!(
+                    kind == Some(Kind::Stale) || not_parked,
+                    "an old answer counts"
+                );
+            }
+        }
+        let Ok(decision) = &turn.result else {
+            return;
+        };
+        *self.seen.entry(kind).or_default() += 1;
+        let queue = &decision.queue;
+
+        self.note_evidence(event, &id, &turn.before);
+        for goal in queue.goals() {
+            let before = turn.before.goal(goal.id());
+            self.check_done(event, before, goal);
+
+            // 3. One request at a time, and a token is never used again
+            let stopped = matches!(goal.status(), Status::Gate { .. } | Status::Done { .. });
+            assert!(!goal.has_errand() || stopped, "an errand next to a step");
+            let token = goal.get("token");
+            if !token.is_null() && before.is_none_or(|b| b.get("token") != token) {
+                assert!(self.tokens.insert(token.clone()), "a token is used twice");
+            }
+
+            // 5. A person can always go on with a goal.
+            let possible = |event| decide(queue, &event, config, player.now).is_ok();
+            let goal_id = || goal.id().to_string();
+            let by = || Origin {
+                source: "human".into(),
+                via: "cli".into(),
+            };
+            assert!(possible(Event::Finish { goal: goal_id() }));
+            assert!(possible(Event::Reset { goal: goal_id() }));
+            if let Status::Gate { errand, .. } = goal.status() {
+                let text = "again".into();
+                assert!(possible(Event::Reject {
+                    goal: goal_id(),
+                    text,
+                    to: None,
+                    by: by(),
+                    stop: None
+                }));
+                let approve = Event::Approve {
+                    goal: goal_id(),
+                    seen: Some(goal.stamp()),
+                    by: by(),
+                    stop: None,
+                    commit: String::new(),
+                };
+                assert!(possible(approve) == errand.is_none());
+            }
+            if let Status::Park { .. } = goal.status() {
+                let token = "unused".into();
+                assert!(possible(Event::Continue {
+                    goal: goal_id(),
+                    text: String::new(),
+                    alive: false,
+                    token
+                }));
+            }
+
+            // Nothing that the kernel does not know gets lost.
+            if let Some(before) = before {
+                assert_eq!(before.get("later"), goal.get("later"));
+                assert_eq!(before.get("steps"), goal.get("steps"));
+            }
+        }
+        check_resources(queue, config);
+        assert_eq!(queue.to_json()["later"], json!([1, null]));
+        assert_eq!(Queue::from_json(queue.to_json()).unwrap(), *queue);
+    }
+
+    /// Remember declarations that met the conditions, and the checks that passed after them.
+    fn note_evidence(&mut self, event: &Event, id: &str, before: &Queue) {
+        let Some(goal) = before.goal(id) else {
+            return;
+        };
+        let request = (id.to_string(), goal.get("token").clone());
+        match event {
+            Event::Observed { facts, .. } => {
+                let met = facts.unmet.as_ref().is_some_and(Vec::is_empty);
+                if facts.screen == Some(Screen::Done) && met {
+                    self.passed.entry(request).or_default();
+                }
+            }
+            Event::CheckAnswered { index, answer, .. } => {
+                let warns = goal.duty().check(*index).unwrap().1;
+                if *answer == Answer::Fine || (*answer == Answer::Fix && warns) {
+                    let passed = self.passed.get_mut(&request);
+                    passed
+                        .expect("a check without a declaration")
+                        .insert(*index);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// 2. A goal is done only after its conditions and checks, an approval of its last gate, or `finish`.
+    fn check_done(&mut self, event: &Event, before: Option<&Goal>, goal: &Goal) {
+        let done = |g: &Goal| matches!(g.status(), Status::Done { .. });
+        if !done(goal) || before.is_some_and(done) {
+            return;
+        }
+        *self.seen.entry("DONE".into()).or_default() += 1;
+        let before = before.expect("a goal does not begin as done");
+        let last = before.step_idx() + 1 == before.step_count();
+        let checks = before.duty().checks.as_array().unwrap().len();
+        match event {
+            Event::Finish { .. } => {}
+            Event::Approve { .. } => assert!(last && before.is_gate()),
+            Event::Accept {
+                facts,
+                checks: answers,
+                ..
+            } => {
+                assert!(last && facts.screen == Some(Screen::Done));
+                assert!(facts.unmet.as_ref().is_some_and(Vec::is_empty));
+                let duty = before.duty();
+                let good = |(i, c): (usize, &event::CheckResult)| {
+                    c.answer == Answer::Fine
+                        || (c.answer == Answer::Fix && duty.check(i).unwrap().1)
+                };
+                assert!(answers.len() == checks && answers.iter().enumerate().all(good));
+            }
+            Event::Observed { .. } | Event::CheckAnswered { .. } => {
+                let request = (goal.id().to_string(), before.get("token").clone());
+                let passed = self
+                    .passed
+                    .get(&request)
+                    .expect("done without a declaration");
+                assert!(last && passed.len() == checks);
+            }
+            _ => panic!("done without a reason"),
+        }
+    }
+}
+
+fn check_resources(queue: &Queue, config: &Config) {
+    let ph = config.park_holds;
+    let hold_gate = |g: &Goal| matches!(g.status(), Status::Gate { errand: None, .. });
+    let is_waiting = |g: &Goal| matches!(g.status(), Status::Waiting { .. });
+    for (i, a) in queue.goals().iter().enumerate() {
+        let holds = a.holds(ph);
+        for b in &queue.goals()[i + 1..] {
+            // 1. A resource belongs to one goal. Except for a gate with hold: a goal that arrives there from
+            // another gate takes its resources back without asking, as in pefleet.sh.
+            let both = b.holds(ph).iter().any(|r| holds.contains(r));
+            assert!(
+                !both || hold_gate(a) || hold_gate(b),
+                "{} and {}",
+                a.id(),
+                b.id()
+            );
+        }
+        // 6. Goals that wait do not wait for each other.
+        if let Status::Waiting { reserved } = a.status() {
+            assert!(reserved || holds.is_empty());
+            let others = queue
+                .goals()
+                .iter()
+                .filter(|g| g.id() != a.id() && is_waiting(g));
+            let taken: Vec<String> = others.flat_map(|g| g.holds(ph)).collect();
+            assert!(!reserved || a.needs().iter().all(|r| !taken.contains(r)));
+        }
+    }
+}

@@ -1,0 +1,429 @@
+//! What is wrong with a queue. This looks at the JSON and not at [`crate::Queue`], because it has to report
+//! values of a wrong type too.
+
+use crate::json::{alt, get, items, order, same, text, truthy};
+use crate::rules::dependency;
+use serde_json::{Value, json};
+
+/// Adds the problems of one goal. Gets the goal and its ID.
+type PerGoal<'a> = dyn Fn(&Value, &str, &mut Vec<String>) -> Result<(), String> + 'a;
+
+/// The problems of a queue, one per line. Fails where jq fails: on values that are too far from what is
+/// expected to say anything about them.
+pub fn problems(queue: &Value) -> Result<Vec<String>, String> {
+    let goals = each(field(queue, "goals")?)?;
+    let ids = goals
+        .iter()
+        .map(|g| field(g, "id"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut out = duplicates(&ids, "duplicate ID");
+    for (goal, id) in goals.iter().zip(&ids) {
+        if !is_id(string(id)?, 29) {
+            out.push(format!("malformed ID: {}", text(id)));
+        }
+        // What follows reads the goal as an object
+        goal.as_object().ok_or("a goal is not an object")?;
+    }
+
+    let all = |check: &PerGoal<'_>| {
+        let mut found = Vec::new();
+        for goal in &goals {
+            check(goal, &text(get(goal, "id")), &mut found)?;
+        }
+        Ok::<_, String>(found)
+    };
+    let has = |goal: &Value, key: &str| goal.get(key).is_some();
+
+    // A goal with a repository has a branch that git accepted.
+    out.extend(all(&|goal, id, out| {
+        let branch = get(goal, "branch");
+        let good = branch.is_null() || branch.as_str().is_some_and(is_branch);
+        if get(goal, "repo").is_null() && !good {
+            out.push(format!("{id}: malformed branch: {}", text(branch)));
+        }
+        Ok(())
+    })?);
+    out.extend(all(&|goal, id, out| {
+        if has(goal, "agent_args") && !get(goal, "agent_args").is_string() {
+            out.push(format!("{id}: agent_args must be a string"));
+        }
+        Ok(())
+    })?);
+    out.extend(all(&|goal, id, out| {
+        for path in list(goal, "copy")? {
+            let p = string(path)?;
+            if p.is_empty() || p.starts_with('/') || has_parent(p) || is_in_git(p) {
+                out.push(format!(
+                    "{id}: copy accepts only relative paths inside the repository: {p}"
+                ));
+            }
+        }
+        Ok(())
+    })?);
+    out.extend(all(&|goal, id, out| {
+        let backend = get(goal, "backend");
+        if has(goal, "backend") && backend != "herdr" && backend != "rex" {
+            out.push(format!("{id}: invalid backend: {}", text(backend)));
+        }
+        Ok(())
+    })?);
+    out.extend(all(&|goal, id, out| {
+        if has(goal, "setup") && !get(goal, "setup").is_string() {
+            out.push(format!("{id}: setup must be a string (a shell command)"));
+        }
+        Ok(())
+    })?);
+    out.extend(all(&|goal, id, out| {
+        for dep in list(goal, "after")? {
+            if !is_dependency(string(dep)?) {
+                out.push(format!("{id}: malformed entry in after: {}", text(dep)));
+            }
+        }
+        Ok(())
+    })?);
+    out.extend(all(&|goal, id, out| {
+        for dep in list(goal, "after")? {
+            let (target, _) = dependency(string(dep)?);
+            if !ids.iter().any(|i| *i == target) {
+                out.push(format!("{id}: unknown goal in after: {}", text(dep)));
+            }
+        }
+        Ok(())
+    })?);
+    out.extend(all(&|goal, id, out| {
+        for dep in list(goal, "after")? {
+            let (target, Some(step)) = dependency(string(dep)?) else {
+                continue;
+            };
+            let Some(target) = goals.iter().find(|g| get(g, "id") == target) else {
+                continue;
+            };
+            let steps = alt(get(target, "steps"), &json!([])).clone();
+            let position = each(&steps)?
+                .iter()
+                .map(|s| Ok(same(field(s, "name")?, &step.into())))
+                .collect::<Result<Vec<_>, String>>()?
+                .iter()
+                .position(|found| *found);
+            match position {
+                None => out.push(format!("{id}: unknown step in after: {}", text(dep))),
+                Some(0) => out.push(format!(
+                    "{id}: after cannot name the first step (it counts as reached before the goal starts): {}",
+                    text(dep)
+                )),
+                Some(_) => {}
+            }
+        }
+        Ok(())
+    })?);
+    out.extend(all(&step_problems)?);
+    out.extend(cycle(&goals)?);
+    Ok(out)
+}
+
+fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), String> {
+    let steps = get(goal, "steps");
+    if steps.is_null() {
+        return Ok(());
+    }
+    let steps = match steps {
+        Value::Array(steps) if !steps.is_empty() => steps,
+        _ => {
+            out.push(format!(
+                "{id}: steps must be an array with at least one element"
+            ));
+            return Ok(());
+        }
+    };
+    let none = json!([]);
+    let name = |step: &Value| text(get(step, "name"));
+    let work = |step: &Value| {
+        let kind = get(step, "type");
+        !truthy(kind) || kind == "agent"
+    };
+    let names = steps
+        .iter()
+        .map(|s| field(s, "name"))
+        .collect::<Result<Vec<_>, _>>()?;
+    out.extend(duplicates(&names, &format!("{id}: duplicate step name")));
+    for step in steps {
+        let name = get(step, "name");
+        if !is_id(string(alt(name, &"".into()))?, 24) {
+            out.push(format!("{id}: malformed step name: {}", text(name)));
+        }
+    }
+    for step in steps {
+        if !work(step) && get(step, "type") != "gate" {
+            let kind = text(get(step, "type"));
+            out.push(format!(
+                "{id}: step {} has an invalid type: {kind}",
+                name(step)
+            ));
+        }
+    }
+    for step in steps {
+        let flag = |key| matches!(get(step, key), Value::Null | Value::Bool(_));
+        if !flag("push") || !flag("any_branch") {
+            let name = name(step);
+            out.push(format!(
+                "{id}: step {name}: push and any_branch must be true or false"
+            ));
+        }
+    }
+    for step in steps.iter().filter(|s| !get(s, "checks").is_null()) {
+        let name = name(step);
+        if !work(step) {
+            out.push(format!("{id}: {name} is a gate and cannot have checks"));
+        } else if !get(step, "checks").is_array() {
+            out.push(format!("{id}: step {name}: checks must be an array"));
+        } else {
+            for bad in bad_checks(get(step, "checks"))? {
+                out.push(format!("{id}: step {name} has an invalid check: {bad}"));
+            }
+        }
+    }
+    for step in steps {
+        let (watch, checks) = (get(step, "watch"), get(step, "watch_checks"));
+        if watch.is_null() && checks.is_null() {
+            continue;
+        }
+        let name = name(step);
+        let (watch, given) = (alt(watch, &none), !checks.is_null());
+        let checks = alt(checks, &none);
+        if get(step, "type") != "gate" {
+            out.push(format!(
+                "{id}: {name} is not a gate and cannot have watch or watch_checks"
+            ));
+        } else if !watch.is_array() || !checks.is_array() {
+            out.push(format!(
+                "{id}: step {name}: watch and watch_checks must be arrays"
+            ));
+        } else if items(watch).is_empty() {
+            if given {
+                out.push(format!("{id}: step {name} has watch_checks but no watch"));
+            }
+        } else {
+            for watcher in items(watch).iter().filter(|w| !is_extension(w)) {
+                out.push(format!(
+                    "{id}: step {name} has an invalid watcher: {watcher}"
+                ));
+            }
+            for bad in bad_checks(checks)? {
+                out.push(format!("{id}: step {name} has an invalid check: {bad}"));
+            }
+        }
+    }
+    if !work(&steps[0]) {
+        out.push(format!("{id}: the first step must be a work step"));
+    }
+    let given = |step: &Value, key| {
+        let value = get(step, key);
+        truthy(value) && value != ""
+    };
+    for step in steps {
+        if work(step) && !given(step, "prompt") && !given(step, "prompt_file") {
+            out.push(format!("{id}: step {} has no prompt", name(step)));
+        }
+    }
+    for step in steps {
+        if given(step, "prompt") && given(step, "prompt_file") {
+            out.push(format!(
+                "{id}: step {} has both prompt and prompt_file",
+                name(step)
+            ));
+        }
+    }
+    for step in steps {
+        let file = get(step, "prompt_file");
+        if !file.is_null() && file.as_str().is_none_or(has_parent) {
+            let (name, file) = (name(step), text(file));
+            out.push(format!("{id}: step {name}: malformed prompt_file: {file}"));
+        }
+    }
+    Ok(())
+}
+
+/// Whichever step a dependency names, the other goal has to have started. A cycle between steps therefore
+/// always shows up as a cycle between goals.
+fn cycle(goals: &[&Value]) -> Result<Option<String>, String> {
+    let mut left = Vec::new();
+    for goal in goals {
+        let after = list(goal, "after")?;
+        let after = after
+            .iter()
+            .map(|dep| Ok(dependency(string(dep)?).0))
+            .collect::<Result<Vec<_>, String>>()?;
+        left.push((string(get(goal, "id"))?, after));
+    }
+    let mut ok: Vec<&str> = Vec::new();
+    loop {
+        let ready = |after: &[&str]| after.iter().all(|a| ok.contains(a));
+        let (free, rest): (Vec<_>, Vec<_>) = left.into_iter().partition(|(_, after)| ready(after));
+        if free.is_empty() {
+            let ids: Vec<&str> = rest.iter().map(|(id, _)| *id).collect();
+            return Ok((!ids.is_empty()).then(|| {
+                let ids = ids.join(", ");
+                format!("dependencies form a cycle or cannot be resolved: {ids}")
+            }));
+        }
+        let free: Vec<&str> = free.into_iter().map(|(id, _)| id).collect();
+        // Of several goals with one ID, all count as resolved with the first.
+        left = rest
+            .into_iter()
+            .filter(|(id, _)| !free.contains(id))
+            .collect();
+        ok.extend(free);
+    }
+}
+
+/// Unfinished goals that would work on the same branch. Only `add` and `check` report this. It does not stop
+/// the rounds, because git refuses the second worktree and the goal is then parked.
+pub fn branch_clashes(queue: &Value, prefix: &str) -> Vec<String> {
+    let goals = items(get(queue, "goals")).iter();
+    let mut used: Vec<(Value, &Value)> = goals
+        .filter(|g| get(g, "status") != "done")
+        .map(|g| {
+            let repo = alt(get(g, "repo"), get(g, "cwd")).clone();
+            let id = text(get(g, "id"));
+            let branch = alt(get(g, "branch"), &format!("{prefix}{id}").into()).clone();
+            (json!([repo, branch]), g)
+        })
+        .collect();
+    used.sort_by(|a, b| order(&a.0, &b.0));
+    used.chunk_by(|a, b| same(&a.0, &b.0))
+        .filter(|group| group.len() > 1)
+        .map(|group| {
+            let ids: Vec<String> = group.iter().map(|(_, g)| text(get(g, "id"))).collect();
+            let branch = text(&group[0].0[1]);
+            format!("several goals use the branch {branch}: {}", ids.join(", "))
+        })
+        .collect()
+}
+
+// --- Reading values the way jq does ---
+
+/// `.key`, which fails for anything but an object or null
+fn field<'a>(value: &'a Value, key: &str) -> Result<&'a Value, String> {
+    match value {
+        Value::Object(_) | Value::Null => Ok(get(value, key)),
+        _ => Err(format!("cannot read {key} of {value}")),
+    }
+}
+
+/// `.[]`, which also gives the values of an object
+fn each(value: &Value) -> Result<Vec<&Value>, String> {
+    match value {
+        Value::Array(list) => Ok(list.iter().collect()),
+        Value::Object(map) => Ok(map.values().collect()),
+        _ => Err(format!("not a list: {value}")),
+    }
+}
+
+/// `(.key // [])[]`
+fn list<'a>(goal: &'a Value, key: &str) -> Result<Vec<&'a Value>, String> {
+    let value = get(goal, key);
+    if truthy(value) {
+        each(value)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+fn string(value: &Value) -> Result<&str, String> {
+    value
+        .as_str()
+        .ok_or_else(|| format!("not a string: {value}"))
+}
+
+/// One line for each value that occurs more than once
+fn duplicates(values: &[&Value], what: &str) -> Vec<String> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| order(a, b));
+    let groups = sorted.chunk_by(|a, b| same(a, b));
+    groups
+        .filter(|group| group.len() > 1)
+        .map(|group| format!("{what}: {}", text(group[0])))
+        .collect()
+}
+
+fn bad_checks(checks: &Value) -> Result<Vec<String>, String> {
+    let bad = |check: &&Value| {
+        let name = if check.is_string() {
+            check
+        } else {
+            get(check, "run")
+        };
+        let on_fail = get(check, "on_fail");
+        !is_extension(name) || !(!truthy(on_fail) || on_fail == "park" || on_fail == "warn")
+    };
+    Ok(each(checks)?
+        .into_iter()
+        .filter(bad)
+        .map(Value::to_string)
+        .collect())
+}
+
+// --- Patterns. `$` in jq also matches before a newline at the end. ---
+
+fn line(s: &str) -> &str {
+    s.strip_suffix('\n').unwrap_or(s)
+}
+
+/// `^[a-z][a-z0-9-]{0,MAX-1}$`
+fn is_id(s: &str, max: usize) -> bool {
+    let s = line(s);
+    s.starts_with(|c: char| c.is_ascii_lowercase())
+        && s.len() <= max
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+}
+
+/// `^[A-Za-z0-9_][A-Za-z0-9._/-]*$`
+fn is_branch(s: &str) -> bool {
+    let s = line(s);
+    s.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/-".contains(&b))
+}
+
+/// `^[a-z0-9][a-z0-9_.-]*(/[a-z0-9][a-z0-9_.-]*)*$`, for strings only
+fn is_extension(name: &Value) -> bool {
+    let part = |s: &str| {
+        s.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && s.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b))
+    };
+    name.as_str().is_some_and(|s| line(s).split('/').all(part))
+}
+
+/// `^[^@]+(@[^@]+)?$`
+fn is_dependency(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('@').collect();
+    parts.len() <= 2 && parts.iter().all(|p| !p.is_empty())
+}
+
+/// `(^|/)\.\.(/|$)`
+fn has_parent(s: &str) -> bool {
+    line(s).split('/').any(|part| part == "..")
+}
+
+/// `^\.git(/|$)`
+fn is_in_git(s: &str) -> bool {
+    line(s).split('/').next() == Some(".git")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_allow_one_newline_at_the_end() {
+        assert!(is_id("a-1\n", 29) && !is_id("a\n\n", 29) && !is_id("a\nb", 29));
+        assert!(is_id(&"a".repeat(29), 29) && !is_id(&"a".repeat(30), 29));
+        assert!(is_branch("me/x.y_z") && !is_branch("-x") && !is_branch("two words"));
+        assert!(has_parent("a/../b") && has_parent("..\n") && !has_parent("a..b"));
+        assert!(is_in_git(".git/x") && !is_in_git(".gitignore"));
+        assert!(is_extension(&"a/b-c".into()) && !is_extension(&"a//b".into()));
+        assert!(is_dependency("a@b") && !is_dependency("a@") && !is_dependency("a@b@c"));
+    }
+}

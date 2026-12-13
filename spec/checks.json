@@ -1,0 +1,497 @@
+[
+  {
+    "name": "the conditions are met, so the checks begin",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": []},
+      "token": "t2"
+    },
+    "do": [{"run_check": {"goal": "a", "index": 0, "name": "c/a"}}]
+  },
+  {
+    "name": "the next check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "do": [{"run_check": {"goal": "a", "index": 1, "name": "c/b"}}]
+  },
+  {
+    "name": "the last check passes, and earlier delays are forgotten",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_state": {"c/b": {"waits": 3, "sent": true}}
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 1,
+      "name": "c/b",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {"a": {"set": {"status": "done", "done_at": 10000, "check_state": {"c/b": {"sent": true}}}}},
+    "do": [{"log": "DONE a"}]
+  },
+  {
+    "name": "a check sends the worker back",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "nudges": 1,
+          "nudged_at": 5,
+          "idle_since": 5,
+          "command_wait": "Bash"
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "fix",
+      "message": "line 1\nline 2",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {"token": "t2", "nudges": 0, "check_state": {"c/a": {"sent": true}}},
+        "unset": ["nudged_at", "idle_since", "command_wait"]
+      }
+    },
+    "do": [
+      {"log": "CHECK a: c/a asks for a fix: line 1"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "fix",
+          "text": "You declared completion, but a check found something to fix. Fix it, then declare completion again.\n\nline 1\nline 2"
+        }
+      }
+    ]
+  },
+  {
+    "name": "the time starts again once that prompt has arrived",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {"type": "delivered", "goal": "a", "what": "fix", "sends": 1},
+    "change": {"a": {"set": {"prompt_sends": 1, "started_at": 10000}}},
+    "do": []
+  },
+  {
+    "name": "the time goes on after a nudge",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {"type": "delivered", "goal": "a", "what": "nudge", "sends": 1},
+    "change": {"a": {"set": {"prompt_sends": 1}}},
+    "do": []
+  },
+  {
+    "name": "each check sends the worker back only once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_state": {"c/a": {"sent": true}}
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "fix",
+      "message": "line 1\nline 2",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "the check c/a still fails: line 1 line 2 ",
+          "parked_at": 10000,
+          "parked_by": "check"
+        }
+      }
+    },
+    "do": [
+      {"log": "PARK a: the check c/a still fails: line 1 line 2 "},
+      {"notify": {"title": "pefleet: a is parked", "body": "the check c/a still fails: line 1 line 2 "}}
+    ]
+  },
+  {
+    "name": "a check that only warns",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_state": {"c/b": {"sent": true}},
+          "warnings": [{"step": "one", "check": "c/b", "text": "old"}, {"step": "zero", "check": "c/b"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 1,
+      "name": "c/b",
+      "answer": "fix",
+      "message": "line 1\nline 2",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "warnings": [{"step": "zero", "check": "c/b"}, {"step": "one", "check": "c/b", "text": "line 1\nline 2", "at": 10000}]
+        }
+      }
+    },
+    "do": [{"log": "WARN a: going on although the check c/b fails: line 1"}, {"log": "DONE a"}]
+  },
+  {
+    "name": "a check needs a person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "person",
+      "message": "is this right?",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "the check c/a needs a person: is this right? ",
+          "parked_at": 10000,
+          "parked_by": "check"
+        }
+      }
+    },
+    "do": [
+      {"log": "PARK a: the check c/a needs a person: is this right? "},
+      {"notify": {"title": "pefleet: a is parked", "body": "the check c/a needs a person: is this right? "}}
+    ]
+  },
+  {
+    "name": "a check is broken",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "broken",
+      "message": "it is broken (exit code 1): x",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "cannot use the check c/a: it is broken (exit code 1): x ",
+          "parked_at": 10000,
+          "parked_by": "check"
+        }
+      }
+    },
+    "do": [
+      {"log": "PARK a: cannot use the check c/a: it is broken (exit code 1): x "},
+      {
+        "notify": {"title": "pefleet: a is parked", "body": "cannot use the check c/a: it is broken (exit code 1): x "}
+      }
+    ]
+  },
+  {
+    "name": "a check cannot tell yet",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "later",
+      "message": "still running",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {"a": {"set": {"check_state": {"c/a": {"waits": 1}}}}},
+    "do": [{"log": "CHECK a: c/a cannot tell yet: still running"}]
+  },
+  {
+    "name": "that is logged once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_state": {"c/a": {"waits": 1, "sent": true}}
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "later",
+      "message": "still running",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {"a": {"set": {"check_state": {"c/a": {"waits": 2, "sent": true}}}}},
+    "do": []
+  },
+  {
+    "name": "a check puts off its answer for too long",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_state": {"c/a": {"waits": 9}}
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "later",
+      "message": "still running",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "the check c/a could not answer 10 times: still running ",
+          "parked_at": 10000,
+          "parked_by": "check",
+          "check_state": {"c/a": {"waits": 10}}
+        }
+      }
+    },
+    "do": [
+      {"log": "PARK a: the check c/a could not answer 10 times: still running "},
+      {
+        "notify": {"title": "pefleet: a is parked", "body": "the check c/a could not answer 10 times: still running "}
+      }
+    ]
+  },
+  {
+    "name": "the checks of the goal have changed",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/zzz",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "a person has sent the goal back while the check ran",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "seen": ["running", "t0", null, null, null, false]
+    },
+    "refuse": {"kind": "stale"}
+  }
+]

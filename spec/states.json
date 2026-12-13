@@ -1,0 +1,340 @@
+{
+  "now": 10000,
+  "goals": {
+    "pending": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "pending",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ]
+    },
+    "waiting": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "waiting",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "step": 2,
+      "token": "t1"
+    },
+    "launching": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "launching",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "token": "t1"
+    },
+    "running": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "running",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "token": "t1",
+      "started_at": 9990
+    },
+    "gate": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "gate",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "step": 1,
+      "token": "t1",
+      "started_at": 9990,
+      "gate_since": 5,
+      "watched_at": 9990
+    },
+    "gate+errand": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "gate",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "step": 1,
+      "token": "t1",
+      "started_at": 9990,
+      "gate_since": 5,
+      "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9990, "sent_at": 9990},
+      "errands": [{"key": "k"}],
+      "nudges": 0
+    },
+    "park": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "park",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "token": "t1",
+      "parked_by": "check"
+    },
+    "done": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "done",
+      "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+      "step": 1,
+      "token": "t1",
+      "worktree": "/w",
+      "workdir": "/w",
+      "watched_at": 9990
+    },
+    "done+errand": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "done",
+      "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+      "step": 1,
+      "token": "t1",
+      "started_at": 9990,
+      "worktree": "/w",
+      "workdir": "/w",
+      "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9990, "sent_at": 9990},
+      "errands": [{"key": "k"}],
+      "nudges": 0
+    }
+  },
+  "cases": [
+    {
+      "event": {"type": "learned", "fact": {"target": "main"}},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "change": {"a": {"set": {"target": "main"}}}
+    },
+    {
+      "event": {"type": "launched", "token": "t2"},
+      "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "launch_failed", "reason": "x"},
+      "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "delivered", "what": "step", "sends": 1},
+      "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "delivered", "what": "nudge", "sends": 1},
+      "states": ["pending", "waiting", "launching", "gate", "park", "done"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "delivered", "what": "errand", "sends": 1},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "not_delivered", "what": "step", "reason": "x"},
+      "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "not_delivered", "what": "fix", "reason": "x"},
+      "states": ["pending", "waiting", "launching", "gate", "park", "done"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "recovered"},
+      "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"]
+    },
+    {
+      "event": {"type": "observed", "facts": {}, "token": "t2"},
+      "states": ["pending", "waiting", "launching", "gate", "park", "done"]
+    },
+    {
+      "event": {
+        "type": "check_answered",
+        "index": 0,
+        "name": "c/a",
+        "answer": "fine",
+        "message": "",
+        "token": "t2",
+        "commit": "abc"
+      },
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "look", "facts": {"worker": "idle", "record": "none"}},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"]
+    },
+    {
+      "event": {
+        "type": "watch_answered",
+        "index": 0,
+        "name": "w/x",
+        "waited": false,
+        "answer": "fine",
+        "message": "",
+        "facts": {"worker": "idle", "record": "none"},
+        "token": "t2",
+        "sender": 77
+      },
+      "states": ["pending", "waiting", "launching", "running", "gate+errand", "park", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {
+        "type": "watch_answered",
+        "index": 0,
+        "name": "w/x",
+        "waited": false,
+        "answer": "fine",
+        "message": "",
+        "facts": {"worker": "idle", "record": "none"},
+        "token": "t2",
+        "sender": 77
+      },
+      "states": ["gate", "done"]
+    },
+    {
+      "event": {"type": "approve", "by": {"source": "human", "via": "cli"}},
+      "states": ["pending", "waiting", "launching", "running", "park", "done", "done+errand"],
+      "refuse": {"kind": "no", "text": "a is not waiting at a gate"}
+    },
+    {
+      "event": {"type": "reject", "text": "again", "by": {"source": "human", "via": "cli"}},
+      "states": ["pending"],
+      "refuse": {"kind": "no", "text": "a is neither at a gate nor parked (status: pending)"}
+    },
+    {
+      "event": {"type": "reject", "text": "again", "by": {"source": "human", "via": "cli"}},
+      "states": ["waiting"],
+      "refuse": {"kind": "no", "text": "a is neither at a gate nor parked (status: waiting)"}
+    },
+    {
+      "event": {"type": "reject", "text": "again", "by": {"source": "human", "via": "cli"}},
+      "states": ["launching"],
+      "refuse": {"kind": "no", "text": "a is neither at a gate nor parked (status: launching)"}
+    },
+    {
+      "event": {"type": "reject", "text": "again", "by": {"source": "human", "via": "cli"}},
+      "states": ["running"],
+      "refuse": {"kind": "no", "text": "a is neither at a gate nor parked (status: running)"}
+    },
+    {
+      "event": {"type": "reject", "text": "again", "by": {"source": "human", "via": "cli"}},
+      "states": ["done", "done+errand"],
+      "refuse": {"kind": "no", "text": "a is neither at a gate nor parked (status: done)"}
+    },
+    {
+      "event": {"type": "continue", "alive": true, "token": "t2"},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "done", "done+errand"],
+      "refuse": {"kind": "no", "text": "a is not parked"}
+    },
+    {
+      "event": {"type": "accept", "facts": {}},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "done", "done+errand"],
+      "refuse": {"kind": "no", "text": "a is not parked"}
+    },
+    {
+      "event": {"type": "finish"},
+      "states": ["pending", "waiting", "launching", "running", "gate", "park", "done"],
+      "change": {"a": {"set": {"status": "done", "marked_by_human_at": 10000}}},
+      "do": [{"log": "MARK a: set to done by a person"}]
+    },
+    {
+      "event": {"type": "finish"},
+      "states": ["gate+errand", "done+errand"],
+      "change": {
+        "a": {
+          "set": {
+            "status": "done",
+            "marked_by_human_at": 10000,
+            "watched_at": 10000,
+            "errands": [{"key": "k", "result": "cancelled", "ended_at": 10000}]
+          },
+          "unset": ["errand", "nudges"]
+        }
+      },
+      "do": [{"log": "MARK a: set to done by a person"}]
+    },
+    {
+      "event": {"type": "reset"},
+      "states": ["pending", "launching", "running", "park"],
+      "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}}},
+      "do": [{"log": "MARK a: set to pending by a person"}]
+    },
+    {
+      "event": {"type": "reset"},
+      "states": ["waiting"],
+      "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["step"]}},
+      "do": [{"log": "MARK a: set to pending by a person"}]
+    },
+    {
+      "event": {"type": "reset"},
+      "states": ["gate", "done"],
+      "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["step", "watched_at"]}},
+      "do": [{"log": "MARK a: set to pending by a person"}]
+    },
+    {
+      "event": {"type": "reset"},
+      "states": ["gate+errand", "done+errand"],
+      "change": {
+        "a": {
+          "set": {
+            "status": "pending",
+            "marked_by_human_at": 10000,
+            "errands": [{"key": "k", "result": "cancelled", "ended_at": 10000}]
+          },
+          "unset": ["step", "errand", "nudges"]
+        }
+      },
+      "do": [{"log": "MARK a: set to pending by a person"}]
+    },
+    {
+      "event": {"type": "remove"},
+      "states": ["pending", "waiting", "gate"],
+      "removed": ["a"],
+      "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+    },
+    {
+      "event": {"type": "remove"},
+      "states": ["launching", "running"],
+      "refuse": {"kind": "no", "text": "a is running. Stop it first (done or reset)"}
+    },
+    {
+      "event": {"type": "remove"},
+      "states": ["gate+errand", "done+errand"],
+      "refuse": {"kind": "no", "text": "the worker of a is on an errand. Cancel it first (reject, done or reset)"}
+    },
+    {
+      "event": {"type": "clean"},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park"],
+      "refuse": {"kind": "no", "text": "a: kept, because it is not done"}
+    },
+    {
+      "event": {"type": "clean"},
+      "states": ["done+errand"],
+      "refuse": {"kind": "no", "text": "a: kept, because its worker is on an errand (done cancels it)"}
+    },
+    {
+      "event": {"type": "cleaned", "removed": false},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"]
+    }
+  ]
+}

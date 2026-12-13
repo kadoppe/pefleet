@@ -1,0 +1,129 @@
+//! What comes out of a decision
+
+use crate::queue::Queue;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// The new queue, and what to do once it has been written, in this order
+#[derive(Clone, Debug, PartialEq)]
+pub struct Decision {
+    pub queue: Queue,
+    pub effects: Vec<Effect>,
+}
+
+/// In JSON, an effect is an object with its name as the only key.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Effect {
+    /// Prepare the place of the worker and start it, or find it. Answered by any number of `Learned`, and then
+    /// by `Launched` or `LaunchFailed`.
+    Launch { goal: String },
+    /// Build a prompt and send it. Answered by `Delivered` or `NotDelivered`, which repeat `what`.
+    Send {
+        goal: String,
+        what: What,
+        text: String,
+    },
+    /// Answered by `CheckAnswered`
+    RunCheck {
+        goal: String,
+        index: usize,
+        name: String,
+    },
+    /// Answered by `WatchAnswered`, which repeats `waited`
+    RunWatcher {
+        goal: String,
+        index: usize,
+        name: String,
+        waited: bool,
+    },
+    /// Tell a person
+    Notify { title: String, body: String },
+    /// A line for the log, without the time
+    Log(String),
+    /// A line for whoever gave the command
+    Reply(String),
+    /// Remove the worktree of a goal, and then close the place of its worker. Answered by `Cleaned`
+    RemoveWorktree {
+        goal: String,
+        worktree: String,
+        repo: Value,
+        workspace: Value,
+    },
+    /// Remove the directory in which a goal keeps its files
+    RemoveState { goal: String },
+}
+
+/// What is sent to a worker, and so how the text of [`Effect::Send`] becomes a prompt
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum What {
+    /// The request for the current step, then the text as additional instructions (if any), then the ground rules
+    Step,
+    /// The same, because a person resumed the goal
+    ResumedStep,
+    /// The text and the ground rules. A person resumed the goal, and the worker knows the step.
+    CarryOn,
+    /// The text alone. The token stays the same.
+    Nudge,
+    /// The text and the ground rules. The worker declared completion without meeting the conditions.
+    DeclareAgain,
+    /// The text and the ground rules. A check found something to fix.
+    Fix,
+    /// The text as an errand, and the ground rules
+    Errand,
+}
+
+/// Nothing was decided, and the queue stays as it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Refusal {
+    pub kind: Kind,
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// The rules do not allow it. The text says why.
+    No,
+    /// The goal has moved on since the question was asked, or is gone. The answer does not count any more.
+    Stale,
+    /// Not now. Keep the verdict and try again later.
+    Wait,
+    /// Ask again with this fact.
+    Need(Need),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Need {
+    /// [`crate::Facts::worker`]
+    Worker,
+    /// [`crate::Facts::record`]
+    Record,
+    /// [`crate::Facts::screen`]
+    Screen,
+    /// [`crate::Facts::unmet`]
+    Unmet,
+    /// [`crate::Facts::commands`]
+    Commands,
+    /// [`crate::Facts::commit`]
+    Commit,
+    /// The answer of the check at this position
+    Check(usize),
+    /// `arrived` of [`crate::Event::Recovered`]
+    Arrival,
+}
+
+impl Refusal {
+    pub(crate) fn no(text: impl Into<String>) -> Refusal {
+        Refusal {
+            kind: Kind::No,
+            text: text.into(),
+        }
+    }
+    pub(crate) fn need(need: Need) -> Refusal {
+        Refusal {
+            kind: Kind::Need(need),
+            text: format!("{need:?} is missing"),
+        }
+    }
+}

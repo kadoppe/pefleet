@@ -1,0 +1,555 @@
+//! The definitions in `JQ_DEFS` of `pefleet.sh`, under the same names. They depend on the queue alone.
+//! Functions that change something work on a goal, or on the queue if they depend on other goals.
+
+use crate::config::Config;
+use crate::event::Origin;
+use crate::json::{Map, alt, get, items, same, text, truthy, unique};
+use crate::queue::{Duty, Goal, Queue, Step, object_at};
+use crate::status::{Status, Time};
+use serde_json::{Value, json};
+
+/// Split a dependency: `ID` or `ID@STEP`
+pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
+    let mut parts = dep.split('@');
+    (parts.next().unwrap_or_default(), parts.next())
+}
+
+fn strings(value: &Value) -> impl Iterator<Item = String> {
+    items(value).iter().map(text)
+}
+
+// --- A goal by itself ---
+
+impl Goal {
+    pub fn step_label(&self) -> String {
+        if !self.has_steps() {
+            return "-".into();
+        }
+        format!(
+            "{}/{} {}",
+            self.step_idx() + 1,
+            self.step_count(),
+            self.step_name()
+        )
+    }
+
+    pub fn warned(&self) -> String {
+        let checks = items(self.get("warnings")).iter();
+        let checks = unique(checks.map(|w| text(get(w, "check"))).collect());
+        if checks.is_empty() {
+            return String::new();
+        }
+        format!("warnings from {}", checks.join(", "))
+    }
+
+    pub fn is_gate(&self) -> bool {
+        self.cur_step().is_some_and(|s| s.is_gate())
+    }
+
+    /// Positions of the work steps before `i`. These are the steps a rejection can go back to.
+    pub fn agent_idxs_before(&self, i: usize) -> Vec<usize> {
+        let work = |i: &usize| self.step(*i).is_none_or(|s| s.is_work());
+        (0..i).filter(work).collect()
+    }
+
+    /// The gate whose watchers look after the goal now. A done goal has the last gate it passed.
+    /// `clean` takes the workdir away.
+    pub fn watch_gate(&self) -> Option<Step<'_>> {
+        match self.status() {
+            Status::Gate { .. } => self.cur_step(),
+            Status::Done { .. } if !self.get("workdir").is_null() => {
+                self.steps_so_far().filter(Step::is_gate).last()
+            }
+            _ => None,
+        }
+    }
+    pub(crate) fn watch_gate_name(&self) -> Value {
+        self.watch_gate()
+            .map_or(Value::Null, |gate| gate.get("name").clone())
+    }
+
+    pub fn watchers(&self) -> Vec<String> {
+        self.watch_gate()
+            .map_or(Vec::new(), |gate| strings(gate.get("watch")).collect())
+    }
+
+    /// What the current request demands of the worker. An errand may do what an earlier step was allowed to.
+    pub fn duty(&self) -> Duty {
+        let none = json!([]);
+        let gate = self.watch_gate();
+        if self.has_errand() {
+            let gate = |key| gate.as_ref().map_or(&Value::Null, |g| g.get(key));
+            return Duty {
+                name: gate("name").clone(),
+                artifacts: none.clone(),
+                checks: alt(gate("watch_checks"), &none).clone(),
+                timeout_min: self.get("timeout_min").clone(),
+                push: self.steps_so_far().any(|s| s.flag("push")),
+                any_branch: self.may_stray(),
+            };
+        }
+        let step = self.cur_step();
+        let key = |key| step.as_ref().map_or(&Value::Null, |s| s.get(key));
+        Duty {
+            name: gate.as_ref().map_or(key("name"), |g| g.get("name")).clone(),
+            artifacts: alt(get(key("done_when"), "artifacts"), &none).clone(),
+            checks: alt(key("checks"), &none).clone(),
+            timeout_min: alt(key("timeout_min"), self.get("timeout_min")).clone(),
+            push: *key("push") == true,
+            any_branch: *key("any_branch") == true,
+        }
+    }
+
+    pub fn needs(&self) -> Vec<String> {
+        let mut names: Vec<String> = strings(self.get("resources")).collect();
+        if let Some(step) = self.cur_step() {
+            names.extend(strings(step.get("resources")));
+        }
+        unique(names)
+    }
+
+    /// May the worktree be on a branch other than that of the goal by now?
+    pub fn may_stray(&self) -> bool {
+        self.steps_so_far().any(|s| s.flag("any_branch"))
+    }
+
+    pub fn step_pos(&self, name: &str) -> Option<usize> {
+        (0..self.step_count()).find(|i| self.step(*i).is_some_and(|s| s.get("name") == name))
+    }
+
+    /// What an errand needs, and what a gate with hold keeps: the resources of the goal and of the last work step
+    pub fn needs_after_work(&self) -> Vec<String> {
+        let mut names: Vec<String> = strings(self.get("resources")).collect();
+        let last = self.agent_idxs_before(self.step_idx() + 1).pop();
+        if let Some(step) = last.and_then(|i| self.step(i)) {
+            names.extend(strings(step.get("resources")));
+        }
+        unique(names)
+    }
+
+    /// The resources a goal holds right now. A gate releases them by default. A gate with hold expects to
+    /// resume on the same resources after a rejection, so it also keeps those of the preceding work step.
+    pub fn holds(&self, park_holds: bool) -> Vec<String> {
+        if self.has_errand() {
+            return self.needs_after_work();
+        }
+        match self.status() {
+            Status::Launching | Status::Running { .. } | Status::Verifying { .. } => self.needs(),
+            Status::Park { .. } if park_holds => self.needs(),
+            Status::Gate { .. } if self.cur_step().is_some_and(|s| s.flag("hold")) => {
+                self.needs_after_work()
+            }
+            Status::Waiting { reserved: true } => self.needs(),
+            Status::Waiting { reserved: false }
+            | Status::Pending
+            | Status::Park { .. }
+            | Status::Gate { .. }
+            | Status::Done { .. }
+            | Status::Other(_) => Vec::new(),
+        }
+    }
+
+    /// Is everything the current step needs free? `others` is what other goals hold.
+    pub(crate) fn can_have(&self, others: &[String]) -> bool {
+        self.needs().iter().all(|r| !others.contains(r))
+    }
+
+    /// Has the worker had an errand with this key before? Nothing is sent twice for it.
+    pub fn key_seen(&self, key: &str) -> bool {
+        let mut errands = items(self.get("errands")).iter();
+        errands.any(|e| get(e, "key") == key)
+    }
+
+    /// Feedback for the current step that the worker has not been given yet
+    pub fn pending_feedback(&self) -> Vec<&Value> {
+        let step = self.cur_step();
+        let name = step.as_ref().map_or(&Value::Null, |s| s.get("name"));
+        let feedback = items(self.get("feedback")).iter();
+        feedback
+            .filter(|f| same(get(f, "step"), name) && get(f, "delivered_at").is_null())
+            .collect()
+    }
+
+    // --- Changes ---
+
+    /// Forget the warnings of a step or gate. It gets another request.
+    pub(crate) fn drop_warnings(&mut self, step: &Value) {
+        if let Some(Value::Array(warnings)) = self.0.get_mut("warnings") {
+            warnings.retain(|w| !same(get(w, "step"), step));
+        }
+    }
+
+    /// The key is recorded before anything is sent, and stays for good.
+    pub(crate) fn open_errand(&mut self, errand: Map, token: &str) {
+        let gate = self.watch_gate_name();
+        let (key, watcher, at) = (
+            errand.get("key").cloned().unwrap_or_default(),
+            errand.get("watcher").cloned().unwrap_or_default(),
+            errand.get("at").cloned().unwrap_or_default(),
+        );
+        self.set("errand", errand);
+        self.object("errand").insert("sent_at".into(), Value::Null);
+        self.push(
+            "errands",
+            json!({"key": key, "watcher": watcher, "gate": gate, "at": at}),
+        );
+        self.set("token", token);
+        self.set("started_at", at);
+        self.set("nudges", 0);
+        self.drop_warnings(&gate);
+        self.del(&[
+            "idle_since",
+            "nudged_at",
+            "command_wait",
+            "check_state",
+            "errand_wait",
+        ]);
+        self.del_in("watching", &text(&watcher));
+    }
+
+    pub(crate) fn end_errand(&mut self, result: &str, why: Option<&str>, now: Time) {
+        if !self.has_errand() {
+            return;
+        }
+        let key = get(self.get("errand"), "key").clone();
+        for errand in self.entries("errands") {
+            if same(errand.get("key").unwrap_or(&Value::Null), &key) {
+                errand.insert("result".into(), result.into());
+                errand.insert("ended_at".into(), now.into());
+                if let Some(why) = why {
+                    errand.insert("why".into(), why.into());
+                }
+            }
+        }
+        self.set("watched_at", now);
+        self.del(&[
+            "errand",
+            "nudges",
+            "idle_since",
+            "nudged_at",
+            "command_wait",
+            "check_state",
+        ]);
+    }
+
+    /// Put a goal that pefleet has not run so far at the step `at`. The commits at which it reached the steps
+    /// before that are unknown, so all get the current one. Without ended_at, no request mentions the errands.
+    /// `asked` are objects with a watcher and a key.
+    pub(crate) fn adopted(
+        &mut self,
+        at: usize,
+        commit: &str,
+        reason: &str,
+        asked: &[Value],
+        now: Time,
+    ) {
+        self.set("step", at);
+        if at > 0 {
+            let names: Vec<String> = (1..=at)
+                .filter_map(|i| self.step(i))
+                .map(|s| s.name())
+                .collect();
+            let arrival = json!({"at": now, "commit": commit});
+            let reached: Map = names.into_iter().map(|n| (n, arrival.clone())).collect();
+            self.set("reached", reached);
+        }
+        if !asked.is_empty() {
+            // unique_by(.key) sorts, and keeps the first one of each key
+            let mut asked = asked.to_vec();
+            asked.sort_by(|a, b| crate::json::order(get(a, "key"), get(b, "key")));
+            asked.dedup_by(|b, a| same(get(a, "key"), get(b, "key")));
+            for errand in asked.iter_mut().filter_map(Value::as_object_mut) {
+                errand.insert("at".into(), now.into());
+                errand.insert("result".into(), "adopted".into());
+            }
+            self.set("errands", asked);
+        }
+        if self.is_gate() {
+            self.enter_gate(now);
+        } else if !reason.is_empty() {
+            self.set("status", "park");
+            self.set("park_reason", reason);
+            self.set("parked_at", now);
+        } else {
+            self.set("status", "waiting");
+        }
+    }
+
+    fn enter_gate(&mut self, now: Time) {
+        self.set("status", "gate");
+        self.set("gate_since", now);
+    }
+    fn enter_done(&mut self, now: Time) {
+        self.set("status", "done");
+        self.set("done_at", now);
+    }
+
+    /// What the watchers found is about one stop.
+    pub(crate) fn leave_stop(&mut self) {
+        self.del(&["watching", "watched_at", "errand_wait"]);
+    }
+
+    /// Wait for the turn to resume. `kept` is what the goal held until now, `others` what other goals hold.
+    /// If it held something and everything it needs next is free or its own, it reserves that until it
+    /// resumes, so that no other goal takes it in between. Otherwise it releases everything: a goal that
+    /// holds one resource while it waits for another could end in a deadlock.
+    pub(crate) fn wait_turn(&mut self, kept: &[String], others: &[String]) {
+        self.set("status", "waiting");
+        self.set("reserved", !kept.is_empty() && self.can_have(others));
+    }
+
+    /// Record the commit at which the goal arrived at a new step. Goals released by that arrival start from
+    /// this commit. Does nothing without a commit (no worktree).
+    pub(crate) fn mark_reached(&mut self, commit: &str, now: Time) {
+        if !matches!(self.status(), Status::Done { .. }) && !commit.is_empty() {
+            let name = self.step_name();
+            let arrival = json!({"at": now, "commit": commit});
+            self.object("reached").insert(name, arrival);
+        }
+    }
+
+    /// Record a check that fails and does not stop the goal
+    pub(crate) fn warn(&mut self, check: &str, message: &str, now: Time) {
+        let step = self.duty().name;
+        if let Some(Value::Array(warnings)) = self.0.get_mut("warnings") {
+            warnings.retain(|w| !same(get(w, "step"), &step) || get(w, "check") != check);
+        }
+        self.push(
+            "warnings",
+            json!({"step": step, "check": check, "text": message, "at": now}),
+        );
+    }
+
+    /// `.watching[watcher].note = note`
+    pub(crate) fn note(&mut self, watcher: &str, note: &str) {
+        object_at(self.object("watching"), watcher).insert("note".into(), note.into());
+    }
+}
+
+// --- A goal among the others ---
+
+impl Queue {
+    /// Is a dependency met? Decided from the current state of the queue alone; arrivals are not remembered.
+    /// A goal that was rejected back to an earlier step counts as not having arrived until it gets there again.
+    fn dep_met(&self, dep: &str) -> bool {
+        let (id, step) = dependency(dep);
+        let Some(goal) = self.goal(id) else {
+            return false;
+        };
+        match (goal.status(), step) {
+            (Status::Done { .. }, _) => true,
+            (Status::Pending, _) | (_, None) => false,
+            (_, Some(step)) => goal.step_pos(step).is_some_and(|i| goal.step_idx() >= i),
+        }
+    }
+
+    pub fn unmet_after(&self, goal: &Goal) -> Vec<String> {
+        let after = strings(goal.get("after"));
+        after.filter(|dep| !self.dep_met(dep)).collect()
+    }
+
+    pub fn held_except(&self, id: &str, park_holds: bool) -> Vec<String> {
+        let others = self.goals().iter().filter(|g| g.id() != id);
+        unique(others.flat_map(|g| g.holds(park_holds)).collect())
+    }
+
+    pub fn open_errands(&self) -> usize {
+        self.goals().iter().filter(|g| g.has_errand()).count()
+    }
+
+    /// What keeps an errand from starting now
+    pub fn errand_blockers(&self, goal: &Goal, config: &Config) -> Vec<String> {
+        let held = self.held_except(goal.id(), config.park_holds);
+        let full = self.open_errands() >= config.max_errands;
+        let limit = full.then(|| "limit".to_string());
+        let taken = goal
+            .needs_after_work()
+            .into_iter()
+            .filter(|r| held.contains(r));
+        limit
+            .into_iter()
+            .chain(taken.map(|r| format!("res:{r}")))
+            .collect()
+    }
+
+    /// Is it time to run the watchers? An errand that could not start is looked at again as soon as it can.
+    pub fn look_due(&self, goal: &Goal, config: &Config, now: Time) -> bool {
+        !goal.has_errand()
+            && !goal.watchers().is_empty()
+            && (now - goal.int("watched_at") >= config.watch_secs
+                || (*goal.get("errand_wait") == true
+                    && self.errand_blockers(goal, config).is_empty()))
+    }
+
+    /// The goals whose watchers are due, the one that has waited longest first
+    pub fn watch_order(&self, config: &Config, now: Time) -> Vec<&str> {
+        let due = |g: &&Goal| self.look_due(g, config, now);
+        let mut goals: Vec<&Goal> = self.goals().iter().filter(due).collect();
+        goals.sort_by_key(|g| g.int("watched_at"));
+        goals.iter().map(|g| g.id()).collect()
+    }
+
+    pub fn done_ids(&self) -> Vec<&str> {
+        let done = |g: &&Goal| matches!(g.status(), Status::Done { .. });
+        self.goals().iter().filter(done).map(Goal::id).collect()
+    }
+
+    pub fn active(&self) -> usize {
+        let active = |g: &&Goal| {
+            matches!(
+                g.status(),
+                Status::Launching | Status::Running { .. } | Status::Verifying { .. }
+            )
+        };
+        self.goals().iter().filter(active).count()
+    }
+
+    /// Goals that can start or resume. Those already under way (waiting) come before new ones (pending).
+    pub fn claimable(&self, park_holds: bool) -> Vec<&Goal> {
+        let waiting = |g: &&Goal| matches!(g.status(), Status::Waiting { .. });
+        let ready = |g: &&Goal| g.status() == Status::Pending && self.unmet_after(g).is_empty();
+        let goals = self.goals().iter();
+        goals
+            .clone()
+            .filter(waiting)
+            .chain(goals.filter(ready))
+            .filter(|g| g.can_have(&self.held_except(g.id(), park_holds)))
+            .collect()
+    }
+
+    pub fn waiting_on(&self, goal: &Goal, park_holds: bool) -> Vec<String> {
+        let held = self.held_except(goal.id(), park_holds);
+        let after = match goal.status() {
+            Status::Pending => self.unmet_after(goal),
+            _ => Vec::new(),
+        };
+        let taken = goal.needs().into_iter().filter(|r| held.contains(r));
+        let after = after.into_iter().map(|d| format!("after:{d}"));
+        after.chain(taken.map(|r| format!("res:{r}"))).collect()
+    }
+
+    /// Move a goal on after a completed step. The decision and the change happen in one write.
+    ///
+    /// - that was the last step: done
+    /// - the next step is a gate: gate (a person takes over)
+    /// - the next step has its resources: launching (held without a gap)
+    /// - another goal holds one of them: waiting (releases everything meanwhile)
+    pub(crate) fn advance(&mut self, id: &str, park_holds: bool, now: Time) {
+        let held = self.held_except(id, park_holds);
+        self.update(id, |g| {
+            g.del(&["idle_since", "park_reason"]);
+            if g.step_idx() + 1 >= g.step_count() {
+                return g.enter_done(now);
+            }
+            g.set("step", g.step_idx() + 1);
+            if g.is_gate() {
+                g.enter_gate(now);
+            } else if g.can_have(&held) {
+                g.set("status", "launching");
+            } else {
+                g.set("status", "waiting");
+            }
+        });
+    }
+
+    /// Approve a gate. If a work step follows, the goal becomes waiting and the normal selection gives it
+    /// a slot and, unless it has reserved them, its resources. `by` is kept on record.
+    pub(crate) fn approve(&mut self, id: &str, park_holds: bool, now: Time, by: &Origin) {
+        let held = self.held_except(id, park_holds);
+        self.update(id, |g| {
+            let kept = g.holds(park_holds);
+            let gate = g.step_name();
+            g.push(
+                "approvals",
+                json!({"gate": gate, "at": now, "source": by.source, "via": by.via}),
+            );
+            g.del(&["gate_since"]);
+            if g.step_idx() + 1 >= g.step_count() {
+                return g.enter_done(now);
+            }
+            g.leave_stop();
+            g.set("step", g.step_idx() + 1);
+            if g.is_gate() {
+                g.enter_gate(now);
+            } else {
+                g.wait_turn(&kept, &held);
+            }
+        });
+    }
+
+    /// Reject. Saving the feedback and rewinding the step are one write, so feedback cannot get lost.
+    /// This cancels an errand. Without prompted_step, no earlier declaration can pass for one of the step.
+    pub(crate) fn reject(
+        &mut self,
+        id: &str,
+        to: usize,
+        feedback: &str,
+        park_holds: bool,
+        now: Time,
+        by: &Origin,
+    ) {
+        let held = self.held_except(id, park_holds);
+        self.update(id, |g| {
+            let kept = g.holds(park_holds);
+            let target = g.step(to).map_or("null".into(), |s| s.name());
+            let from = g.step_name();
+            g.push(
+                "feedback",
+                json!({"step": target, "from": from, "text": feedback, "at": now,
+                       "source": by.source, "via": by.via}),
+            );
+            let gate = g.watch_gate_name();
+            g.drop_warnings(&gate);
+            g.end_errand("cancelled", None, now);
+            g.leave_stop();
+            g.set("step", to);
+            g.wait_turn(&kept, &held);
+            g.set("nudges", 0);
+            g.del(&["prompted_step", "gate_since", "idle_since", "park_reason"]);
+        });
+    }
+
+    /// What `run` has to know at the end of a round, from one look at the queue
+    pub fn outlook(&self, config: &Config) -> Outlook {
+        let mut names: Vec<String> = self.goals().iter().map(|g| text(g.get("status"))).collect();
+        let human = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
+        let waiting = self.goals().iter().filter(human).count();
+        names.sort();
+        let groups = names.chunk_by(|a, b| a == b);
+        let summary: Vec<String> = groups.map(|g| format!("{}={}", g[0], g.len())).collect();
+        Outlook {
+            busy: self.active() + self.claimable(config.park_holds).len() + self.open_errands(),
+            waiting_for_a_person: waiting,
+            summary: summary.join(" "),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outlook {
+    /// Goals and errands that get on without a person
+    pub busy: usize,
+    /// Goals at a gate, and parked ones
+    pub waiting_for_a_person: usize,
+    /// How many goals have each status: `done=2 gate=1`
+    pub summary: String,
+}
+
+impl Goal {
+    /// Has the worker been given a step or an errand that it has not ended?
+    pub fn is_busy(&self) -> bool {
+        matches!(self.status(), Status::Running { .. }) || self.errand_sent()
+    }
+    pub(crate) fn status_text(&self) -> String {
+        text(self.get("status"))
+    }
+    /// `.key // "-"`, for a person
+    pub(crate) fn or_dash(&self, key: &str) -> String {
+        let value = self.get(key);
+        if truthy(value) {
+            text(value)
+        } else {
+            "-".into()
+        }
+    }
+}

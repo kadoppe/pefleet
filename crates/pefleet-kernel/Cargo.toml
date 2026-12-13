@@ -1,0 +1,11 @@
+[package]
+name = "pefleet-kernel"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "The rules of pefleet: what happens to a queue of goals"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+# People edit queue.json by hand, so the order of its keys stays as it is.
+serde_json = { version = "1", features = ["preserve_order"] }
