@@ -329,7 +329,8 @@ fn queues_with_problems() {
     // that of macOS drops an empty cell and moves the rest of the row to the left, that of Linux keeps its
     // place. The Rust version does it as on macOS on every system, so only there the tables are the same.
     let except = (!cfg!(target_os = "macos")).then_some("list");
-    same_except("herdr", |stage| put(stage, &goals), LOOKING, except);
+    let list = same_except("herdr", |stage| put(stage, &goals), LOOKING, except);
+    assert!(list.contains("\na    -        -     -      -\n"), "{list}");
     let goals = json!([
         {"id": "a", "prompt": "x", "status": "pending", "cwd": "/r", "branch": "same"},
         {"id": "b", "prompt": "x", "status": "pending", "cwd": "/r", "branch": "same", "steps": [
