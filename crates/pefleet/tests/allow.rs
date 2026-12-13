@@ -296,14 +296,14 @@ fn a_person_sees_everything_and_then_only_what_is_new() {
 +PEFLEET_TIMEOUT_MIN=60
 
 .pefleet-project of HEAD at {commit}, \"Change the project\"
-Runs on this machine, with your permissions:
-  new      extensions/github/ci (executable), in place of the one that comes with pefleet
-Instructions for the agents:
-  new      rules/impl.md
-Other files, which the programs may use:
-  new      lib/helper
 Settings:
   PEFLEET_TIMEOUT_MIN  60
+Other files, which the programs may use:
+  new      lib/helper, 2 lines
+Instructions for the agents:
+  new      rules/impl.md, 3 lines
+Runs on this machine, with your permissions:
+  new      extensions/github/ci (executable), 2 lines, instead of pefleet's
 Allow this version ({first})? [y/N] n
 Nothing has changed
 "
@@ -360,6 +360,35 @@ Nothing has changed
     assert_eq!(s.fine(&["list"]).err, "");
 }
 
+/// A long line must not look like several.
+#[test]
+fn nothing_can_imitate_the_summary() {
+    let s = Scene::new();
+    let value = format!("x{}Settings:{}", " ".repeat(800), " ".repeat(800));
+    s.project(&[
+        ("settings.conf", &format!("PEFLEET_REVIEW_AGENT={value}y\n")),
+        ("setup", "#!/bin/bash\n"),
+    ]);
+    let shown = s.run(&["allow"]).out;
+    assert!(
+        shown
+            .lines()
+            .all(|line| line.len() < 80 || line.starts_with("To allow"))
+    );
+    let (_, summary) = shown.split_once("\n.pefleet-project of").unwrap();
+    assert_eq!(summary.matches("\nSettings:").count(), 1);
+    let end = "\nRuns on this machine, with your permissions:\n  new      setup (executable), 1 line\nA line that begins with ~ belongs to the one above it.\nTo allow exactly this:";
+    has(summary, end);
+}
+
+/// Without `.pefleet-project`, a base branch that is missing is nobody's business but that of the goal.
+#[test]
+fn a_missing_base_is_no_news_without_a_project() {
+    let s = Scene::new();
+    let found = s.with(&[("PEFLEET_BASE", "origin/main")], &["tick"]);
+    assert_eq!((found.code, &*found.err), (Some(0), ""));
+}
+
 /// Everything that could keep a person from seeing what they allow
 #[test]
 fn nothing_can_be_hidden() {
@@ -399,7 +428,7 @@ fn nothing_can_be_hidden() {
     has(&out, "+echo $Id: ; evil 3 $\n");
     has(&out, "\n+=== new: nothing\n");
     has(&out, "\"\\u{1b}[2J$Id$\"");
-    has(&out, "\n  new      .gitattributes\n");
+    has(&out, "\n  new      .gitattributes, 2 lines\n");
     has(
         &out,
         "Characters that a terminal does not show are written like",
@@ -617,6 +646,7 @@ fn what_a_person_has_wins() {
 #[test]
 fn settings_have_an_order() {
     let s = Scene::new();
+    run_git(&s.repo(), &["branch", "team"]);
     s.project(&[(
         "settings.conf",
         "PEFLEET_BASE=team\nPEFLEET_TIMEOUT_MIN=7\nPEFLEET_REVIEW_AGENT=team\nPEFLEET_SETUP_TIMEOUT_SECS=8\nPEFLEET_EXTENSION_TIMEOUT_SECS=9\n",
@@ -676,8 +706,22 @@ fn a_version_can_name_the_branch_that_counts() {
     let found = s.fine(&["tick"]);
     has(
         &found.err,
-        "cannot tell whether the project has new files for pefleet: there is no commit trunk",
+        "cannot tell whether the project has new files for pefleet: there is no commit trunk. ",
     );
+    // There is a way out, and a version that leads into this is refused.
+    let found = s.run(&["allow", &first]);
+    has(
+        &found.err,
+        "there is no commit trunk any more, so this is about HEAD",
+    );
+    let found = s.run(&["allow"]);
+    has(
+        &found.err,
+        "settings.conf: there is no trunk in this repository. Fetch it",
+    );
+    s.project(&[("settings.conf", "")]);
+    s.allow();
+    assert_eq!(s.fine(&["tick"]).err, "");
 }
 
 #[test]
@@ -703,6 +747,7 @@ fn the_directory_can_go_away() {
     );
     s.fine(&["allow", "none"]);
     assert_eq!(s.fine(&["tick"]).err, "");
+    has(&s.fine(&["allow"]).out, "There is nothing to allow");
     // To agree that there is nothing does not allow what comes later.
     s.project(&[("rules/all.md", "x")]);
     assert_eq!(s.run(&["tick"]).code, Some(1));
@@ -718,9 +763,12 @@ fn a_copy_that_is_not_what_was_allowed_stops_everything() {
     s.allow();
     let check = s.copy(&version).join("extensions/tests");
     // What a program leaves beside its own files does not matter.
-    write(&s.copy(&version).join("extensions/cache/x"), "x");
+    write(&s.copy(&version).join("extensions/__pycache__/x"), "x");
+    write(&s.copy(&version).join("rules/.DS_Store"), "x");
     s.fine(&["list"]);
-    let damages: [&dyn Fn(); 3] = [
+    let damages: [&dyn Fn(); 5] = [
+        &|| write(&s.copy(&version).join("rules/all.md"), "x"),
+        &|| write(&s.copy(&version).join("setup"), "x"),
         &|| {
             fs::remove_file(&check).unwrap();
             write(&check, "#!/bin/bash\nexit 0\n");
@@ -763,7 +811,11 @@ fn what_was_allowed_for_another_repository_does_not_count() {
     assert_eq!(found.code, Some(1));
     has(&found.err, "belong to another repository: DIR/repo/.git.");
     assert_eq!(run(&["list"]).code, Some(0));
-    has(&run(&["allow"]).out, "There is nothing to allow");
+    // Agreeing that there is nothing here has to help.
+    has(&run(&["allow"]).out, "pefleet allow none\n");
+    assert_eq!(run(&["allow", "none"]).code, Some(0));
+    let found = run(&["tick"]);
+    assert_eq!((found.code, &*found.err), (Some(0), ""));
 }
 
 // --- The daemon -------------------------------------------------------------------
@@ -840,10 +892,21 @@ fn a_daemon_without_a_project_goes_on_without_it() {
     let steps = s.stage.dir.join("g.json").display().to_string();
     s.fine(&["add", "wait", "W", "--steps-file", &steps]);
     let _daemon = s.daemon(&[("PEFLEET_WAIT_HUMAN", "1")]);
-    s.project(&[("rules/all.md", "RULE")]);
+    s.project(&[
+        ("rules/all.md", "RULE"),
+        ("settings.conf", "PEFLEET_TIMEOUT_MIN=7\n"),
+    ]);
     let found = s.fine(&["add", "a", "A"]);
     has(&found.err, "that you have not allowed");
     s.allow();
+    // `run` becomes the next daemon. The old one may be about to end, so what it has does not count.
+    for (command, limit) in [("run", "7"), ("tick", "60")] {
+        let mut start = Start::new(&[]);
+        start.given.dir = s.repo();
+        start.given.arguments = vec![command.into()];
+        let settings = start.load().settings;
+        assert_eq!(settings.values()["PEFLEET_TIMEOUT_MIN"], limit, "{command}");
+    }
     s.wait_until("a is done", || s.goal("a")["status"] == "done");
     has_not(&read(&s.stage.stub.join("out/pf-a")), "RULE");
 }

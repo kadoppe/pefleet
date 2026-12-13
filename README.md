@@ -747,17 +747,18 @@ A repository can bring rules, checks and settings for everybody who works on it 
 
 All of these are optional, and work like those in `$PEFLEET_HOME`. A check can use other files in the directory through `$(dirname "$0")`.
 
-**The directory counts as it is on the base branch** (`PEFLEET_BASE`), not in a checkout. And pefleet uses only a copy of it that you have allowed, because these files are programs that run on your machine, and instructions to agents that may run without permission checks. So a clone, a pull, another branch and the commit of a worker change nothing by themselves.
+**The directory counts as it is committed on the base branch** (`PEFLEET_BASE`). Until you have allowed a version that names one, that is `HEAD` of the main checkout, unless you have set it yourself. And pefleet uses only a copy of it that you have allowed, because these files are programs that run on your machine, and instructions to agents that may run without permission checks. So a clone, a pull, another branch and the commit of a worker change nothing by themselves.
 
 ```bash
 pefleet allow
 ```
 
-This shows all files the first time, and what is new later, with a summary at the end. Then it asks. If you agree, pefleet keeps a copy in `$PEFLEET_HOME/project`.
+This shows all files the first time, and what is new later, with a summary at the end. A line that is too long for the terminal goes on in the next one after a `~`. Then it asks. If you agree, pefleet keeps a copy in `$PEFLEET_HOME/project`.
 
 - **Nothing allowed yet:** `add`, `adopt`, `run`, `tick`, `continue` and `accept` stop and say so. The other commands only mention it.
 - **A new version on the base branch:** pefleet goes on with the one that you have allowed, and mentions the new one. A running daemon sends one notification for it.
 - **A running daemon keeps the version with which it was started.** After `allow`, use `stop` and then `run`. The workers stay.
+- **If git cannot tell,** for example because the base branch is missing, pefleet goes on with what you have allowed and says so.
 - **To work without all this,** set `PEFLEET_PROJECT=0` in your `pefleet.conf`.
 - **Without a terminal,** `allow` only shows the files and prints the command that allows exactly this version, such as `pefleet allow 5fe98feb313d4a91c1bff658c4fb284115b3bf43`. An agent that looks after your queue can ask you and then run it. Nothing can prove that it asked.
 - **To try something that is not merged yet,** put it into your own `.pefleet`.
@@ -791,7 +792,7 @@ A project can set only these:
 - `PEFLEET_BASE`, `PEFLEET_TIMEOUT_MIN`, `PEFLEET_SETUP_TIMEOUT_SECS`, `PEFLEET_EXTENSION_TIMEOUT_SECS`
 - for the [checks and watchers that come with pefleet](#shipped-pipelines-and-checks): `PEFLEET_REVIEW_AGENT`, `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`, `PEFLEET_GITHUB_CI_IGNORE`, `PEFLEET_GITHUB_CLOSE_STALE`
 
-It cannot choose the agent or its arguments, the terminal, or the programs that pefleet calls. A version that sets anything else cannot be allowed.
+It cannot choose the agent or its arguments, the terminal, or the programs that pefleet calls. A version that sets anything else cannot be allowed, and neither can one with a `PEFLEET_BASE` that your repository does not have. If the branch has another name there, set `PEFLEET_BASE` in your `pefleet.conf`.
 
 ### What `allow` does not cover
 
@@ -802,7 +803,7 @@ It cannot choose the agent or its arguments, the terminal, or the programs that 
 ### Moving over
 
 1. Copy what everybody needs from your `.pefleet` to `.pefleet-project`: rules, prompts, pipelines and `extensions/`. Save the setup as an executable file `setup`, and write the shared settings to `settings.conf`. Take out what is only true on your machine. Make sure that `.pefleet/` is in `.gitignore`, and merge this like any other change.
-2. Fetch, then use `pefleet stop` and `pefleet allow`.
+2. Pull, so that your main checkout has the directory. Then use `pefleet stop` and `pefleet allow`.
 3. Delete your own copies of what is shared now. Otherwise they go on winning. `pefleet check` lists them. Then use `pefleet run`.
 
 Goals in the queue go on, as long as the names of the files stay the same. Everybody needs a version of pefleet that knows `.pefleet-project`. An older one ignores it without a word.

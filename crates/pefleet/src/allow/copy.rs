@@ -45,7 +45,10 @@ impl Copy {
         let mut wrong = copy.write()?;
         if wrong.is_empty() {
             match settings.values_of_project(&copy.dir) {
-                Ok(values) => copy.values = values,
+                Ok(values) => {
+                    wrong.extend(no_such_base(settings, repo, &values));
+                    copy.values = values;
+                }
                 Err(lines) => wrong.extend(lines),
             }
             wrong.extend(copy.problems());
@@ -103,8 +106,7 @@ impl Copy {
             .filter_map(|file| file.path.split('/').next());
         let tops: BTreeSet<&str> = tops.collect();
         let single = [project::SETTINGS, project::SETUP];
-        let dirs = files::KINDS.iter().copied().chain(["rules"]);
-        for name in single.into_iter().chain(dirs) {
+        for name in single.into_iter().chain(project::DIRS) {
             // On macOS, `Setup` would be used as `setup`, but be listed under another heading.
             if self.dir.join(name).exists() && !tops.contains(name) {
                 wrong.push(format!("{name}: it has to be written exactly like this"));
@@ -165,10 +167,10 @@ impl Copy {
 
     /// Give it the name under which it is used.
     pub fn take(self, home: &Path, version: &str, expected: &BTreeMap<String, String>) -> Done {
-        project::unchanged(&self.dir, expected)?;
+        exactly(&self.dir, expected)?;
         let place = project::copies(home).join(version);
         // The same version with other files, which somebody has changed since
-        if project::unchanged(&place, expected).is_ok() {
+        if exactly(&place, expected).is_ok() {
             return Ok(());
         }
         let failed = |error| format!("cannot replace {}: {error}", place.display());
@@ -183,10 +185,41 @@ impl Copy {
     }
 }
 
+/// Are these the files, and no others at all?
+fn exactly(dir: &Path, expected: &BTreeMap<String, String>) -> Result<(), String> {
+    project::unchanged(dir, expected)?;
+    let names = project::names_below(dir, ".");
+    let mut names = names.iter().filter_map(|name| name.strip_prefix("./"));
+    match names.find(|name| !expected.contains_key(*name)) {
+        Some(name) => {
+            let path = dir.join(name);
+            Err(format!(
+                "{} has come into the copy. Try again",
+                path.display()
+            ))
+        }
+        None => Ok(()),
+    }
+}
+
 impl Drop for Copy {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
     }
+}
+
+/// With a base that does not exist, nobody would ever hear of the next version.
+fn no_such_base(settings: &Settings, repo: Repo, values: &project::Values) -> Option<String> {
+    let base = values.get(project::BASE)?.to_string_lossy();
+    if settings.is_own(project::BASE) || repo.lead(&base).ok()??.commit.is_some() {
+        return None;
+    }
+    Some(format!(
+        "{}: there is no {base} in this repository. Fetch it, or set {} in {} if it has another name here",
+        project::SETTINGS,
+        project::BASE,
+        settings.home.join("pefleet.conf").display()
+    ))
 }
 
 fn cannot_write<T>(path: &Path, error: &io::Error) -> Result<T, Failure> {

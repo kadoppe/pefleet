@@ -30,6 +30,41 @@ pub fn has_hidden(bytes: &[u8]) -> bool {
     lines.any(|line| visible(line).as_bytes() != line)
 }
 
+/// The columns of the terminal, or 80 if the text goes elsewhere
+pub fn width() -> usize {
+    // SAFETY: winsize is a plain C structure, for which all zeros is a valid value.
+    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
+    // SAFETY: the pointer is valid for the time of the call, and TIOCGWINSZ writes such a structure.
+    let known = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) } == 0;
+    let columns = usize::from(size.ws_col);
+    if known && columns >= 20 { columns } else { 80 }
+}
+
+/// Break long lines before the terminal does, and begin what is left of them with `~`. Otherwise a line with many
+/// blanks in the right places would look like several, also like some that pefleet says.
+pub fn folded(text: &str, width: usize) -> String {
+    let mut folded = String::new();
+    for line in text.split_inclusive('\n') {
+        let mut column = 0;
+        for c in line.chars() {
+            // Rather too many than too few
+            let wide = match c {
+                '\n' => 0,
+                '\t' => 8,
+                c if c.is_ascii() => 1,
+                _ => 2,
+            };
+            if column + wide >= width {
+                folded += "\n~";
+                column = 1;
+            }
+            folded.push(c);
+            column += wide;
+        }
+    }
+    folded
+}
+
 /// How many unchanged lines are shown around a change
 const CONTEXT: usize = 3;
 /// With more pairs of lines than this, comparing them takes too long.
@@ -43,7 +78,7 @@ enum Mark {
 }
 
 /// What becomes of a file. Each line of it begins with a blank, `-` or `+`, so that none can look like something that
-/// pefleet says. Parts that stay the same are left out.
+/// pefleet says. See also [`folded`]. Parts that stay the same are left out.
 pub fn changes(old: &[u8], new: &[u8]) -> String {
     let (old, new) = (lines(old), lines(new));
     let script = script(&old, &new);
@@ -153,6 +188,15 @@ mod tests {
         }
         assert!(has_hidden(b"x\ny\r\n"));
         assert_eq!(visible(b"a\xff\xc3b"), "a\\xff\\xc3b");
+    }
+
+    #[test]
+    fn no_line_can_look_like_several() {
+        let text = format!("+x{}Settings:\n+a\n", " ".repeat(18));
+        let expected = format!("+x{}\n~{}Settings:\n+a\n", " ".repeat(17), " ");
+        assert_eq!(folded(&text, 20), expected);
+        assert_eq!(folded("+éß\t\tx\n", 20), "+éß\t\n~\tx\n");
+        assert!(folded(&"a".repeat(19), 20).eq(&"a".repeat(19)));
     }
 
     #[test]

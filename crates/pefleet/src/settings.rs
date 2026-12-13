@@ -188,7 +188,8 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     if moved {
         environment.push(("PWD".into(), Some(place.cwd.clone().into())));
     }
-    let (project, values) = project_files(&set, &place.cwd);
+    let command = given.arguments.first().and_then(|word| word.to_str());
+    let (project, values) = project_files(&set, &place.cwd, files::go_with_daemon(command));
     let mut settings =
         Settings::with_project(place.cwd.clone(), set, project, values).map_err(Stop::Failure)?;
     let other = place.other(&settings.home);
@@ -216,9 +217,20 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     })
 }
 
+/// The settings of the shipped checks that a project may choose: those that this executable came with, also while a
+/// daemon of another version runs
+fn shipped_names(set: &BTreeMap<String, OsString>, cwd: &Path) -> BTreeSet<String> {
+    let dir = set.get("PEFLEET_DIR").map(|dir| cwd.join(dir));
+    dir.map_or_else(BTreeSet::new, |dir| project::names_of_checks(&dir))
+}
+
 /// The files of the project that this process has to use, and what they set. If they cannot be used, that is no
 /// failure here, because the command that repairs it needs the settings too.
-fn project_files(set: &BTreeMap<String, OsString>, cwd: &Path) -> (InUse, project::Values) {
+fn project_files(
+    set: &BTreeMap<String, OsString>,
+    cwd: &Path,
+    with_daemon: bool,
+) -> (InUse, project::Values) {
     let given = |name: &str| set.get(name).filter(|value| !value.is_empty());
     let mut project = InUse {
         on: given(PROJECT).is_none_or(|value| value == "1"),
@@ -227,11 +239,11 @@ fn project_files(set: &BTreeMap<String, OsString>, cwd: &Path) -> (InUse, projec
     if !project.on {
         return (project, project::Values::new());
     }
-    let path = |name| cwd.join(given(name).map(PathBuf::from).unwrap_or_default());
-    let kept = files::of_daemon(&path("PEFLEET_HOME"));
-    let found = project::in_use(&path("PEFLEET_HOME"), kept.as_deref());
+    let home = cwd.join(given("PEFLEET_HOME").map(PathBuf::from).unwrap_or_default());
+    let kept = with_daemon.then(|| files::of_daemon(&home)).flatten();
+    let found = project::in_use(&home, kept.as_deref());
     let read = found.and_then(|dir| {
-        let names = project::names_of_checks(&kept.unwrap_or_else(|| path("PEFLEET_DIR")));
+        let names = shipped_names(set, cwd);
         let values = dir.as_ref().map(|dir| project::settings(dir, &names));
         let values = values.transpose().map_err(|wrong| wrong.join("\n"))?;
         Ok((dir, values.unwrap_or_default()))
@@ -395,6 +407,7 @@ pub struct Settings {
     pub project: InUse,
     /// The settings that the person has given, also with an empty value
     own: BTreeSet<String>,
+    names_of_checks: BTreeSet<String>,
     pub queue: PathBuf,
     pub log: PathBuf,
     pub verdicts: PathBuf,
@@ -437,6 +450,7 @@ impl Settings {
         of_project: project::Values,
     ) -> Result<Settings, String> {
         let own = set.keys().cloned().collect();
+        let names_of_checks = shipped_names(&set, &cwd);
         for (name, value) in of_project {
             set.entry(name).or_insert(value);
         }
@@ -484,6 +498,7 @@ impl Settings {
             project_name: place::project_in(&cwd),
             project,
             own,
+            names_of_checks,
             cwd,
             log: read.path("PEFLEET_LOG"),
             verdicts: read.path("PEFLEET_VERDICT_DIR"),
@@ -591,7 +606,12 @@ impl Settings {
 
     /// What the files of a project may set, and do
     pub fn values_of_project(&self, dir: &Path) -> Result<project::Values, Vec<String>> {
-        project::settings(dir, &project::names_of_checks(&self.dir))
+        project::settings(dir, &self.names_of_checks)
+    }
+
+    /// The same from the content of the file. What cannot be read sets nothing.
+    pub fn values_in(&self, content: &[u8]) -> project::Values {
+        project::read_settings(content, &self.names_of_checks).unwrap_or_default()
     }
 
     pub fn names_of_project(&self, dir: &Path) -> Vec<String> {
@@ -605,7 +625,7 @@ impl Settings {
         if self.is_own(project::BASE) {
             return self.base.clone();
         }
-        let Some(allowed) = allowed.filter(|allowed| allowed.version.is_some()) else {
+        let Some(allowed) = allowed else {
             return HEAD.into();
         };
         let dir = allowed.copy(&self.home).ok().flatten();

@@ -37,9 +37,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     {
         settings.stop = Some(stop::listen());
     }
-    // A daemon may be older than this executable. What a command does for a goal has to fit what the daemon does
-    // with it, so both use the same files.
-    if words.first().is_none_or(|word| word != "run")
+    if files::go_with_daemon(words.first().map(String::as_str))
         && let Some(kept) = files::of_daemon(&settings.home)
     {
         settings.use_shipped(kept);

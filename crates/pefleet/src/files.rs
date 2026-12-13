@@ -51,6 +51,13 @@ pub fn of_daemon(home: &Path) -> Option<PathBuf> {
     kept.is_dir().then_some(kept)
 }
 
+/// Does this command go by what the daemon that runs has kept? A daemon may be older than this executable. What a
+/// command does for a goal has to fit what the daemon does with it, so both use the same files. But `run` becomes the
+/// next daemon, and the one that still runs may be about to end. `allow` decides for the next one too.
+pub fn go_with_daemon(command: Option<&str>) -> bool {
+    !command.is_some_and(|command| ["run", "allow"].contains(&command))
+}
+
 /// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
 pub fn read_pid(path: &Path) -> Option<i32> {
     let pid = fs::read_to_string(path).ok()?;
@@ -166,19 +173,15 @@ pub fn own_beside_project(settings: &Settings) -> Vec<String> {
         return Vec::new();
     };
     let mut lines = Vec::new();
-    for kind in KINDS.iter().chain(&["rules"]) {
-        let how = if *kind == "rules" {
+    for kind in project::DIRS {
+        let how = if kind == "rules" {
             "in addition to"
         } else {
             "in place of"
         };
-        let mut names = Vec::new();
-        names_below(&project.join(kind), Path::new(kind), &mut names);
-        names.sort();
-        let own = names
-            .iter()
-            .filter(|name| settings.home.join(name).is_file());
-        lines.extend(own.map(|name| format!("yours {how} the project's: {}", name.display())));
+        let names = project::names_below(project, kind).into_iter();
+        let own = names.filter(|name| settings.home.join(name).is_file());
+        lines.extend(own.map(|name| format!("yours {how} the project's: {name}")));
     }
     if project.join(project::SETUP).is_file() && !matches!(settings.setup(), Setup::Project(_)) {
         let setup = project::SETUP;
@@ -190,17 +193,6 @@ pub fn own_beside_project(settings: &Settings) -> Vec<String> {
     let own = names.filter(|name| settings.is_own(name));
     lines.extend(own.map(|name| format!("yours in place of the project's: {name}")));
     lines
-}
-
-fn names_below(dir: &Path, name: &Path, names: &mut Vec<PathBuf>) {
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let (path, name) = (entry.path(), name.join(entry.file_name()));
-        if path.is_dir() {
-            names_below(&path, &name, names);
-        } else {
-            names.push(name);
-        }
-    }
 }
 
 /// The JSON documents in a file. `None` if it cannot be read.

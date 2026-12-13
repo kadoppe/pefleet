@@ -248,7 +248,7 @@ impl Repo<'_> {
         Ok(bytes)
     }
 
-    /// `Ok(None)` outside of a repository, or without git. Compares what git says, so it needs `LC_ALL=C`.
+    /// `Ok(None)` outside of a repository, in a bare one, or without git. Compares what git says, so it needs `LC_ALL=C`.
     pub fn lead(&self, reference: &str) -> Result<Option<Lead>, String> {
         let args = self.exact(&[
             "rev-parse",
@@ -260,8 +260,10 @@ impl Repo<'_> {
         let mut lines = answer.lines();
         let Some(common) = lines.next() else {
             let why = self.git.merged(&args).1;
+            // A bare repository has no files of its own to look at.
+            let mut outside = ["not a git repository", "cannot use bare repository"].iter();
             let outside =
-                why.contains("not a git repository") || !self.git.succeeds(&["--version"]);
+                outside.any(|words| why.contains(words)) || !self.git.succeeds(&["--version"]);
             return if outside { Ok(None) } else { Err(why) };
         };
         let common = self.dir.join(common);

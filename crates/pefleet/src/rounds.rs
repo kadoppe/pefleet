@@ -327,6 +327,16 @@ impl Engine {
             Standing::New(found) => (found, "there are files for pefleet in"),
             Standing::Changed(found) => (found, "there is another version of"),
             Standing::Gone(found) => (found, "there is no longer a"),
+            Standing::Unknown(why) => {
+                // No version has this name. It is no news about the project, so nobody is called.
+                if told.insert(Some("unknown".into())) {
+                    let why = why.lines().next().unwrap_or_default().escape_debug();
+                    self.log(&format!(
+                        "PROJECT cannot tell whether there are new files for pefleet: {why}"
+                    ));
+                }
+                return;
+            }
             _ => return,
         };
         if !told.insert(found.version) {

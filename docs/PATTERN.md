@@ -1315,7 +1315,7 @@ run without permission checks. The same push that shares them could run anything
   nobody would notice.
 - **What is shown is what runs.** The files are shown from the copy and not with `git diff`, because attributes in
   the repository can hide a file from that, or change its lines. Characters that a terminal does not show are written
-  out. Links, and names that lead out of the directory, are refused.
+  out, and long lines are broken before the terminal does it, so that none looks like several. Links, and names that lead out of the directory, are refused.
 - **Settings are data, and only a few are allowed.** A script could set anything, depending on the machine, and
   nobody could show its values. The list has what a project may set, not what it may not. So a new setting that
   names a program is refused until somebody decides otherwise.

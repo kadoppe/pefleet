@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use pefleet_kernel::Time;
 
@@ -17,7 +17,7 @@ use crate::engine::{Engine, Failure, complain, local_time, now, say};
 use crate::files;
 use crate::project::{self, Allowed, File, Found, Look, Standing};
 use crate::settings::Settings;
-use crate::shown::{changes, has_hidden, visible};
+use crate::shown::{changes, folded, has_hidden, visible, width};
 
 mod copy;
 
@@ -50,17 +50,29 @@ pub fn before(settings: &Settings, command: &str) -> Done {
     }
     let works = ["add", "adopt", "run", "tick", "continue", "accept"].contains(&command);
     // A daemon goes on with what it has, and so do the commands beside it.
-    let daemon = files::daemon(&settings.home);
+    let with_daemon = files::go_with_daemon(Some(command));
+    let daemon = files::daemon(&settings.home).filter(|_| with_daemon);
     if let Some(note) = note(settings, &settings.standing()) {
         if note.stops && works && daemon.is_none() {
             return Err(Failure::Told(note.text));
         }
         complain(&format!("pefleet: {}", note.text));
     }
-    if let Some(note) = daemon_note(settings) {
+    if with_daemon && let Some(note) = daemon_note(settings) {
         complain(&format!("pefleet: {note}"));
     }
+    if works && daemon.is_none() {
+        // This process has chosen its files before. Meanwhile, a person can have allowed others, or a daemon has ended.
+        let allowed = Allowed::read(&settings.home)?.and_then(|allowed| allowed.version);
+        if version_of(settings.project.dir.as_deref()) != allowed.as_deref() {
+            return told("the files of the project have just changed. Try again");
+        }
+    }
     Ok(())
+}
+
+fn version_of(dir: Option<&Path>) -> Option<&str> {
+    dir?.file_name()?.to_str()
 }
 
 struct Note {
@@ -108,7 +120,7 @@ fn note(settings: &Settings, standing: &Standing) -> Option<Note> {
         ),
         Standing::Unknown(why) => (
             format!(
-                "cannot tell whether the project has new files for pefleet: {}",
+                "cannot tell whether the project has new files for pefleet: {}. To look more closely: {allow}",
                 visible(why.lines().next().unwrap_or_default().as_bytes())
             ),
             false,
@@ -139,8 +151,7 @@ fn daemon_note(settings: &Settings) -> Option<String> {
     let kept = files::of_daemon(&settings.home)?;
     let allowed = Allowed::read(&settings.home).ok()??.version;
     let used = project::kept(&kept);
-    let used = used.as_ref().and_then(|dir| dir.file_name()?.to_str());
-    (used != allowed.as_deref()).then(|| {
+    (version_of(used.as_deref()) != allowed.as_deref()).then(|| {
         format!(
             "the daemon still works with what you had allowed when it started. To change over: {}, then {}. Workers stay",
             settings.command("stop"),
@@ -159,11 +170,14 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     };
     let settings = &engine.settings;
     // What cannot be read is as good as nothing. Then everything is shown.
-    let allowed = Allowed::read(&settings.home).unwrap_or_else(|why| {
+    let record = Allowed::read(&settings.home).unwrap_or_else(|why| {
         complain(&format!("pefleet: {why}"));
         None
     });
-    let (allowed, repo, found) = find(settings, allowed)?;
+    let recorded = record.as_ref().is_some_and(|it| it.version.is_some());
+    let (allowed, repo, found) = find(settings, record)?;
+    // If the other commands stop because of the record, a new one is needed, also if the project has nothing new.
+    let sound = settings.project.broken.is_none() && !(recorded && allowed.is_none());
     let there = format!(
         "{} at {}",
         visible(found.reference.as_bytes()),
@@ -192,14 +206,18 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         ));
     }
     let old: Vec<File> = old.and_then(Result::ok).unwrap_or_default();
-    if before == found.version && intact {
+    if before == found.version && intact && sound {
         say(&match &allowed {
             Some(allowed) if before.is_some() => format!(
                 "Nothing is new: {} of {there} is what you have allowed on {}",
                 project::DIR,
                 day(allowed.at)
             ),
-            _ => format!("There is nothing to allow: {there} has no {}", project::DIR),
+            _ => format!(
+                "There is nothing to allow: {there} has no {}. {} says which branch counts",
+                project::DIR,
+                project::BASE
+            ),
         });
         return Ok(());
     }
@@ -219,7 +237,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     };
     if wanted.is_none() {
         let text = text(settings, &old, new, copy.as_ref(), &there, &found.commit);
-        if !agreed(settings, &text, version)? {
+        let mut shown = folded(&text, width());
+        if shown != text {
+            shown += "A line that begins with ~ belongs to the one above it.\n";
+        }
+        if !agreed(settings, &shown, version)? {
             return Err(Failure::Exit(1));
         }
     }
@@ -245,12 +267,21 @@ fn find(
     let look = |allowed: Option<&Allowed>| -> Result<Look, Failure> {
         let base = settings.base_of_project(allowed);
         let look = project::look(repo(settings, &settings.git_for_project()), &base);
-        let outside = || Failure::Told("there is no repository here".into());
+        let outside = || Failure::Told("there is no repository with files here".into());
         look?.ok_or_else(outside)
     };
     let first = look(allowed.as_ref())?;
     let ours = allowed.filter(|allowed| allowed.repo == first.repo);
-    let look = if ours.is_some() { first } else { look(None)? };
+    let look = if ours.is_none() {
+        look(None)?
+    } else if !first.has_commit && !settings.is_own(project::BASE) {
+        // Without this, nobody could get away from a version that names a branch which is gone.
+        let why = first.found.err().unwrap_or_default();
+        complain(&format!("pefleet: {why} any more, so this is about HEAD"));
+        look(None)?
+    } else {
+        first
+    };
     Ok((ours, look.repo, look.found?))
 }
 
@@ -329,20 +360,20 @@ fn shown(name: &str) -> String {
     visible(name.as_bytes())
 }
 
-const GROUPS: [&str; 4] = [
-    "Runs on this machine, with your permissions:",
-    "Instructions for the agents:",
-    "Other files, which the programs may use:",
-    "Settings:",
-];
+const OF_SETTINGS: &str = "Settings:";
+const OTHER: &str = "Other files, which the programs may use:";
+const INSTRUCTIONS: &str = "Instructions for the agents:";
+const PROGRAMS: &str = "Runs on this machine, with your permissions:";
+/// What matters most is next to the question.
+const GROUPS: [&str; 4] = [OF_SETTINGS, OTHER, INSTRUCTIONS, PROGRAMS];
 
 fn group(path: &str) -> &'static str {
     let top = path.split('/').next().unwrap_or_default();
     match top {
-        project::SETTINGS => GROUPS[3],
-        "extensions" | project::SETUP => GROUPS[0],
-        "rules" | "prompts" | "pipelines" => GROUPS[1],
-        _ => GROUPS[2],
+        project::SETTINGS => OF_SETTINGS,
+        "extensions" | project::SETUP => PROGRAMS,
+        "rules" | "prompts" | "pipelines" => INSTRUCTIONS,
+        _ => OTHER,
     }
 }
 
@@ -391,16 +422,22 @@ fn text(
         let replaces =
             what == "new" && files::KINDS.contains(&kind) && settings.dir.join(path).is_file();
         let replaces = if replaces {
-            ", in place of the one that comes with pefleet"
+            ", instead of pefleet's"
         } else {
             ""
         };
         let lines = groups.entry(group(path)).or_default();
-        lines.push(format!("  {what:<8} {name}{bit}{replaces}\n"));
+        // So that a person notices if the beginning is out of sight
+        let count = match body.lines().count() {
+            0 => String::new(),
+            1 => ", 1 line".into(),
+            count => format!(", {count} lines"),
+        };
+        lines.push(format!("  {what:<8} {name}{bit}{count}{replaces}\n"));
     }
 
     if new.is_empty() {
-        text += &format!("{} is gone from {there}", project::DIR);
+        text += &format!("There is no {} in {there}", project::DIR);
     } else {
         text += &format!("{} of {there}", project::DIR);
     }
@@ -413,18 +450,17 @@ fn text(
     if hidden {
         text += "Characters that a terminal does not show are written like \\u{1b}, \\r or \\xff above.\n";
     }
-    if groups.contains_key(GROUPS[3]) {
+    if groups.contains_key(OF_SETTINGS) {
         let values = copy.map(|copy| copy.values.clone()).unwrap_or_default();
-        let names = project::names_of_checks(&settings.dir);
         let before = old.get(project::SETTINGS);
-        let before = before.and_then(|file| project::read_settings(&file.content, &names).ok());
+        let before = before.map(|file| settings.values_in(&file.content));
         let lines = settings_lines(&before.unwrap_or_default(), &values);
         let lines = if lines.is_empty() {
             vec!["  only comments are different\n".into()]
         } else {
             lines
         };
-        groups.insert(GROUPS[3], lines);
+        groups.insert(OF_SETTINGS, lines);
     }
     for name in GROUPS {
         if let Some(lines) = groups.get(name) {

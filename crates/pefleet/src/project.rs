@@ -197,19 +197,43 @@ pub fn files(dir: &Path, recorded: &BTreeMap<String, String>) -> Result<Vec<File
     recorded.keys().map(read).collect()
 }
 
-/// Files that a program of the project has left beside its own, such as a cache, do not matter.
+/// Is the copy still what was allowed? More files matter if pefleet could use them. What a program of the project or the
+/// system leaves beside them does not, such as `extensions/__pycache__` or `.DS_Store`.
 pub fn unchanged(dir: &Path, recorded: &BTreeMap<String, String>) -> Result<(), String> {
     let files = files(dir, recorded)?;
-    match files
-        .iter()
-        .find(|file| recorded[&file.path] != file.print())
-    {
-        Some(file) => Err(format!(
-            "{} is not what you have allowed any more",
-            dir.join(&file.path).display()
-        )),
+    let wrong = |path: &str, why| Err(format!("{} {why}", dir.join(path).display()));
+    let other = |file: &&File| recorded[&file.path] != file.print();
+    if let Some(file) = files.iter().find(other) {
+        return wrong(&file.path, "is not what you have allowed any more");
+    }
+    let single = [SETTINGS, SETUP].map(String::from).into_iter();
+    let mut names: Vec<String> = single.filter(|name| dir.join(name).exists()).collect();
+    names.extend(DIRS.iter().flat_map(|kind| names_below(dir, kind)));
+    let plain = |part: &str| part.starts_with(|c: char| c.is_ascii_alphanumeric());
+    let more = |name: &&String| !recorded.contains_key(*name) && name.split('/').all(plain);
+    match names.iter().find(more) {
+        Some(name) => wrong(name, "was not there when you allowed the files"),
         None => Ok(()),
     }
+}
+
+/// The directories in which pefleet looks for something
+pub const DIRS: [&str; 4] = ["pipelines", "prompts", "extensions", "rules"];
+
+/// The files in a directory of a copy and below, as paths from the top of the copy, in order
+pub fn names_below(dir: &Path, name: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir.join(name)).into_iter().flatten().flatten() {
+        let name = format!("{name}/{}", entry.file_name().to_string_lossy());
+        // A link is none of ours, wherever it leads.
+        if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            names.extend(names_below(dir, &name));
+        } else {
+            names.push(name);
+        }
+    }
+    names.sort();
+    names
 }
 
 // --- Settings ---------------------------------------------------------------------
@@ -343,6 +367,8 @@ pub struct Found {
 pub struct Look {
     /// The directory that all working trees of the repository share
     pub repo: PathBuf,
+    /// Does the base branch exist?
+    pub has_commit: bool,
     /// Or why git cannot tell
     pub found: Result<Found, String>,
 }
@@ -352,6 +378,7 @@ pub fn look(repo: Repo, base: &str) -> Result<Option<Look>, String> {
     let Some(lead) = repo.lead(base)? else {
         return Ok(None);
     };
+    let has_commit = lead.commit.is_some();
     let found = lead
         .commit
         .ok_or_else(|| format!("there is no commit {base}"))
@@ -366,6 +393,7 @@ pub fn look(repo: Repo, base: &str) -> Result<Option<Look>, String> {
         });
     Ok(Some(Look {
         repo: lead.common,
+        has_commit,
         found,
     }))
 }
@@ -402,8 +430,8 @@ pub fn standing(repo: Repo, base: &str, allowed: Option<&Allowed>) -> Standing {
     }
     let found = match look.found {
         Ok(found) => found,
-        // A repository without any commit has no such files either.
-        Err(_) if allowed.is_none() && base == "HEAD" => return Standing::None,
+        // As without a project. Whatever needs the branch says that it is not there.
+        Err(_) if allowed.is_none() && !look.has_commit => return Standing::None,
         Err(why) => return Standing::Unknown(why),
     };
     match (&found.version, allowed.and_then(|it| it.version.as_ref())) {
