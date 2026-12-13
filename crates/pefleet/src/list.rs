@@ -12,7 +12,8 @@ const HEAD: [&str; 6] = ["ID", "STATUS", "STEP", "QUIET", "WAITING-ON", "NOTE"];
 /// How long a worker has been silent
 struct Quiet {
     text: String,
-    /// So long that a command or the model has to explain it. Rounds set and clear the mark for that, and a mark that is older than the last record is not shown.
+    /// So long that a command or the model has to explain it. Rounds set and clear the mark for
+    /// that, and a mark that is older than the last record is not shown.
     long: bool,
 }
 

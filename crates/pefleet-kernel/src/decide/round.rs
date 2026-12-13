@@ -319,8 +319,8 @@ impl Work<'_> {
         }
     }
 
-    /// Does a command or the model explain the silence of a worker? Keeps `command_wait` up to date, which holds what the
-    /// worker waits for. False if it waits for nothing or for longer than the limit.
+    /// Does a command or the model explain the silence of a worker? Keeps `command_wait` up to date, which
+    /// holds what the worker waits for. False if it waits for nothing or for longer than the limit.
     fn excused(
         &mut self,
         id: &str,

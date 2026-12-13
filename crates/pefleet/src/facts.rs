@@ -142,14 +142,16 @@ fn state(presence: Presence) -> State {
 
 fn record(harness: &dyn Harness, goal: &Goal) -> Record {
     let found = session(harness, goal).and_then(|session| {
-        let last = harness.last_record(&session)?;
         let background = harness.background(&session);
+        let tools = harness.open_calls(&session).join(",");
+        let model = harness.awaits_model(&session);
         Some(Transcript {
-            last,
-            tools: harness.open_calls(&session).join(","),
+            tools,
             background: !background.commands.is_empty(),
             agents: !background.agents.is_empty(),
-            model: harness.awaits_model(&session),
+            model,
+            // After the rest. If the worker goes on in the meantime, the time is new, and nothing looks like a stall.
+            last: harness.last_record(&session)?,
             path: session.to_string_lossy().into_owned(),
         })
     });

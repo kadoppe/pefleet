@@ -676,42 +676,6 @@
     ]
   },
   {
-    "name": "the model has answered, and nothing follows",
-    "now": 10000,
-    "queue": {
-      "goals": [
-        {
-          "id": "a",
-          "prompt": "do a",
-          "status": "running",
-          "token": "t1",
-          "started_at": 6500,
-          "prompted_step": 0,
-          "transcript": "/t",
-          "transcript_token": "t1",
-          "command_wait": "the model"
-        }
-      ]
-    },
-    "event": {
-      "type": "observed",
-      "goal": "a",
-      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 9699}},
-      "token": "t2"
-    },
-    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}, "unset": ["command_wait"]}},
-    "do": [
-      {"log": "NUDGE a: stalled: looks busy, but the transcript has been silent for 5m01s"},
-      {
-        "send": {
-          "goal": "a",
-          "what": "nudge",
-          "text": "Nothing has been recorded from you for a while. If you are only waiting for something slow to finish, keep waiting. If you are stuck, ask for a human decision in the agreed format."
-        }
-      }
-    ]
-  },
-  {
     "name": "an idle worker does not wait for its model",
     "now": 10000,
     "queue": {

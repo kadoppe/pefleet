@@ -757,14 +757,16 @@ not count.
 
 This needs no second source like the process of a command, but the terminal has to show the worker as
 busy. An idle one waits for no answer, for example after a person has interrupted it. If the
-connection fails, Claude Code tries again and then records an error, which ends the waiting.
+connection fails, Claude Code records an error, which ends the waiting, or another request, which
+restarts the silence. If it keeps trying, only the timeout ends that.
 
 The limit is that for commands. In about 50,000 answers in real transcripts, the slowest took 16
-minutes, and the slowest error 19. If the agent hangs without noticing, the limit has to pass twice:
-once before the nudge, and once more before the goal is parked. The timeout may come first.
+minutes. If the agent hangs without noticing, the limit has to pass twice: once before the nudge, and
+once more before the goal is parked. The timeout may come first.
 
 The format of these records is not promised either. Without them, or if anything else follows the
-request, the normal rule applies.
+request, the normal rule applies. There is one exception: some versions write a prompt after the
+request that it belongs to, but with an earlier time.
 
 ### A dialog is not a stall
 

@@ -194,9 +194,18 @@ fn a_request_without_an_answer_waits_for_the_model() {
     let books = json!({"type": "api-request-blob"});
     assert!(!waits(&asked().says(5, "done").has(books)));
 
-    let interrupted = json!({"type": "user", "message": {"role": "user", "content": [
-        {"type": "text", "text": "[Request interrupted by user]"}]}});
-    assert!(!waits(&asked().has(interrupted)));
+    let message = |time: &str, text: &str| {
+        json!({"type": "user", "timestamp": time, "message": {"role": "user", "content": [
+            {"type": "text", "text": text}]}})
+    };
+    let interrupted = message("2026-12-13T00:00:04.500Z", "[Request interrupted by user]");
+    assert!(!waits(&asked().has(interrupted.clone())));
+    // Older versions write the prompt after its request.
+    let prompt = message("2026-12-13T00:00:03.990Z", "go on");
+    assert!(waits(&asked().has(prompt.clone())));
+    assert!(!waits(&asked().has(interrupted).has(prompt)));
+    let without_a_time = json!({"type": "user", "message": {"role": "user", "content": "?"}});
+    assert!(!waits(&asked().has(without_a_time)));
     let over = json!({"type": "system", "subtype": "turn_duration"});
     assert!(!waits(&asked().has(over)));
     assert!(!waits(&asked().keeps_books(10)), "only the end is read");
