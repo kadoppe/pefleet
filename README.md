@@ -395,7 +395,7 @@ Each goal works in a git worktree of its own, created from the repository in its
 
 | | |
 |---|---|
-| Location | `<repository>.worktrees/<goal ID>`, next to the repository. If `cwd` is a subdirectory, the worker starts in the same subdirectory of the worktree |
+| Location | `<repository>.worktrees/<goal ID>`, next to the repository. If `cwd` is a subdirectory, the worker starts in the same subdirectory of the worktree. Once a goal has a worktree, it keeps that one as long as it exists |
 | Branch | `pefleet/<goal ID>`, or the one you set with `--branch` |
 | Reuse | An existing worktree is used as it is. If only the branch is left, the new worktree continues from that branch |
 | Cleanup | Only when you run `clean` |
@@ -422,7 +422,7 @@ pefleet does not resolve merge conflicts. It undoes the merge, removes the new w
 ./pefleet.sh clean tags-schema
 ```
 
-`clean` removes the worktree of a finished goal and closes the worker's place. That also ends watching. It keeps a worktree that has uncommitted changes or untracked files. Files that git ignores are deleted with the worktree. Branches are always kept. `rm` removes a goal from the queue and keeps both its worktree and its branch.
+`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker [was taken over](#taking-over-existing-work). That also ends watching. It keeps a worktree that has uncommitted changes or untracked files. Files that git ignores are deleted with the worktree. Branches are always kept. `rm` removes a goal from the queue and keeps both its worktree and its branch.
 
 ### Copying untracked files
 
@@ -478,6 +478,66 @@ The command gets these variables:
 | `PEFLEET_GOAL_WORKDIR` | The directory the worker will start in |
 | `PEFLEET_GOAL_BRANCH` | The goal's branch |
 | `PEFLEET_GOAL_REPO` | The main checkout of the repository |
+
+## Taking over existing work
+
+`adopt` puts work into the queue that was started without pefleet, or with another orchestrator. The goal begins at a later step, with a branch that exists already, and if you like with its worktree and the agent that works there.
+
+```bash
+# The pull requests are open and wait for a review. Keep the agent and its conversation
+./pefleet.sh adopt search "Build the search API" --pipeline overnight --at await-review \
+  --branch feature/search --worktree ../search --agent searcher --base origin/main
+
+# Only a branch is left. A new worker goes on with the implementation
+./pefleet.sh adopt tags "Add tags to bookmarks" --pipeline quick --at impl --branch feature/tags
+```
+
+`--at` names a gate or a work step:
+
+- At a gate, the goal waits there for you.
+- At a work step, it is `waiting`, and the next round gives that step to the worker.
+- At a work step with `--park REASON`, it is parked there. `list` shows the reason. `continue` gives the whole step to the worker. `accept` works only after that, because the worker has not declared anything to pefleet yet.
+
+All steps before that count as reached, at the commit the branch is at now. From there on, the goal is like any other.
+
+| Option | Meaning |
+|---|---|
+| `--pipeline NAME`, `--steps-file JSON` | The steps. One of the two is required |
+| `--at STEP` | Where the goal is. Required |
+| `--branch NAME` | The branch, which has to exist locally. Required. `adopt` never creates one, and neither does pefleet later if this one is deleted |
+| `--worktree PATH` | The worktree of the work. It is used where it is. Without it, the next work step creates one at the usual place |
+| `--agent NAME\|PANE` | A running agent in that worktree, by its name or its pane ID. Herdr only. pefleet renames it to `pf-<goal ID>`. Without it, the next work step starts a new worker |
+| `--park REASON` | Park the goal at the work step |
+| `--base REF` | The branch the work is meant for, such as `origin/main`. Defaults to `PEFLEET_BASE`. With `HEAD`, that is the branch checked out in the main checkout |
+| `--base-commit SHA` | Where the branch started. Defaults to the commit it shares with the base |
+| `--asked WATCHER=KEY` | An [errand](#watching-goals-that-wait) that the worker has had before. It is not sent again. Repeatable |
+| `--resources`, `--timeout-min`, `--cwd`, `--agent-args`, `--backend` | As for `add` |
+| `--copy`, `--setup` | As for `add`, but only for a worktree that pefleet creates. Setup does not run in one that was taken over |
+
+Before you use it:
+
+- Stop whatever has driven the work so far. pefleet cannot see another orchestrator.
+- Put files that earlier steps would have left outside the repository, such as `design.md` or `prs.json`, into `$PEFLEET_HOME/goals/<goal ID>/`. Do it first: a running daemon can start the step within seconds.
+- If you have updated pefleet, restart the daemon. An old one does not know that a goal can have its worktree elsewhere.
+
+`adopt` checks everything before it changes anything. Among other things, it refuses
+
+- a branch that is checked out anywhere but in `--worktree`, and a worktree on another branch, unless the current or an earlier step has `any_branch`,
+- the main checkout as the worktree,
+- a branch that an unfinished goal uses, and a worktree that any goal uses, even a done one,
+- an agent that is not idle, that works outside the worktree, or that is the worker of another goal,
+- resources that the goal would hold at once, as a parked goal or at a gate with `hold`, while another goal has them.
+
+pefleet never closes the terminal of an agent that it took over, because other things of yours may be in there. `clean` removes the worktree and leaves the agent running.
+
+To go back, remove the goal first, and then give the agent its old name. In the other order, a daemon could find the goal without a worker and start one. `adopt` and `rm` print the command for your case.
+
+```bash
+./pefleet.sh rm search
+herdr agent rename pf-search searcher    # or --clear, if it had no name
+```
+
+`rm` refuses a running goal. Use `done` first then. It also deletes `$PEFLEET_HOME/goals/<goal ID>/`, so save what you need from there. The branch and the worktree stay as they are.
 
 ## Stall detection
 
@@ -563,6 +623,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 |---|---|
 | `init` | Create an empty queue |
 | `add <id> <prompt> [options]` | Add a goal |
+| `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](#taking-over-existing-work) |
 | `list` | Show all goals |
 | `check` | Validate `queue.json` |
 | `next` | Print the goals that could start or resume now, without starting them |
@@ -626,6 +687,8 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 |---|---|
 | `worktree`, `repo`, `workdir` | The worktree, the main checkout, and the directory the worker started in |
 | `base_commit`, `base_ref` | The starting point and where it came from |
+| `target` | The branch the work is meant for |
+| `adopted` | When the goal was taken over, and the worktree and the agent that came with it |
 | `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason |
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
@@ -695,7 +758,7 @@ For settings that are on or off, `1` means on and `0` means off.
 - **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
 - **Real runs of the newer features, on both terminals:** a check that sent the worker back and passed after the fix, a step that pushed to a local remote, a pipeline with a prompt file and rules, and a wait for a background command. On Herdr only: a setup command, a branch name and a model set for one goal, a step that ended on another branch, and a check that only warns. On Rex only: a nudge for an agent that stopped without a declaration, a check that asked for a person, and a check that ran into its time limit. Each was tried once or twice, on macOS.
 - **One real run of `overnight`, on Herdr on macOS:** a small command-line program, from the requirements to two stacked pull requests, then a rejection back to `impl` and the same way again. The remote was local, and a script took the place of the GitHub CLI. The checks `github/pr` and `github/screenshots` have been tried on their own with pull requests on GitHub, without changing them.
-- **Never tried for real:** watchers and errands, `quick`, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **Never tried for real:** `adopt`, watchers and errands, `quick`, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 
@@ -708,6 +771,8 @@ For settings that are on or off, `1` means on and `0` means off.
 - All rounds stop while a setup command, a check or a watcher runs. Once the watchers of a round have taken longer than `PEFLEET_TICK_SECS`, the goals that are left wait for the next round.
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
+- `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
+- If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
 - A command that never ends looks the same as a slow one.
 
