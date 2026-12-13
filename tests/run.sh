@@ -4993,6 +4993,11 @@ test_tidy_keeps_a_worktree_that_others_work_in_under_another_name() {
   echo "idle 50" > "$STUB/agents/pf-d"; quiet p tick; gone a
 }
 
+test_tidy_takes_a_goal_that_has_landed() {
+  at_trunk_gate a; note a; quiet p approve a; quiet p tick; finish a; quiet p tick
+  has "$(log)" "trunk/land: main moved from"; gone a; ok test -f a.txt
+}
+
 test_tidy_does_not_take_commits_of_others_for_the_work() {
   setup_repo; export PEFLEET_WATCH_SECS=0; quiet p add a "A"; behave a working; quiet p tick
   git commit -q --allow-empty -m "by somebody else"; git -C "$WT/a" merge -q --ff-only main

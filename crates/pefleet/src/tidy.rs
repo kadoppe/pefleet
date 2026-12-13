@@ -94,10 +94,9 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
         match goal.text("repo") {
             Some(repo) => by_repo.entry(repo).or_default().push(goal),
             None => {
-                answers.insert(
-                    goal.id(),
-                    Err("the queue does not name its repository".into()),
-                );
+                // Nothing changes that, so nobody waits for another answer.
+                let why = "the queue does not name its repository".into();
+                answers.insert(goal.id(), Ok(Landed::Unknown(why)));
             }
         }
     }
@@ -158,10 +157,7 @@ pub fn judge(
                 };
                 stays(why, Wait::Person)
             }
-            Next::Worktree => match at_work_inside(settings, queue, goal) {
-                Some(other) => stays(format!("{other} works in its worktree"), Wait::Moment),
-                None => with_worktree(settings, goal, found, too_early),
-            },
+            Next::Worktree => with_worktree(settings, queue, goal, found, too_early),
             Next::Entry => without_worktree(settings, queue, goal, found, too_early),
         };
         Some((goal.id().to_string(), verdict))
@@ -190,6 +186,7 @@ fn at_work_inside<'a>(settings: &Settings, queue: &'a Queue, goal: &Goal) -> Opt
 
 fn with_worktree(
     settings: &Settings,
+    queue: &Queue,
     goal: &Goal,
     landed: Result<Landed, String>,
     too_early: bool,
@@ -212,7 +209,11 @@ fn with_worktree(
         return stays(format!("kept: {why}"), Wait::Kept);
     }
     let into = proof.into;
-    match busy(settings, goal) {
+    let inside = || {
+        let other = at_work_inside(settings, queue, goal)?;
+        Some(format!("{other} works in its worktree"))
+    };
+    match busy(settings, goal).or_else(inside) {
         Some(why) => stays(format!("in {into}, {why}"), Wait::Moment),
         None => {
             let seen = goal.stamp();

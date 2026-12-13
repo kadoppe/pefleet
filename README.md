@@ -1070,6 +1070,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - Goals that were squashed, rebased or split into several pull requests are not recognised as merged. They stay until `clean`. So does a goal with `--base pefleet/other` if both were merged to `main`, because its target is the branch of the other one.
 - If the terminal does not answer, a worker looks gone. The worktree of a merged goal is then removed although the worker may be in it, and its place stays open. The log says so.
 - Cleaning up also removes a worktree with a merge or a cherry-pick that was begun and has changed no file.
+- If the repository of a goal is gone or git fails there, `run` goes on, and the log says so. Use `rm` if it does not come back.
 - git does not remove a worktree with initialised submodules, so `clean` and the rounds cannot either. You get a notification for each such goal, and the daemon goes on until it is gone. Use `rm` and remove the worktree yourself, or set `PEFLEET_TIDY=0`.
 - All rounds stop while git deletes a large worktree.
 - A command that never ends looks the same as a slow one.
