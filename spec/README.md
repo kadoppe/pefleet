@@ -94,7 +94,7 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 |---|---|
 | `problems` | The lines that `check` prints, in this order. As long as there are any, no round runs and no goal is added. `null` if the queue is too far from what is expected to look for them |
 | `branch_clashes` | The lines about goals that would work on the same branch. Only `add` and `check` report these |
-| `unreadable` | Why most commands refuse the queue, whether or not `check` finds problems: a key has a value of the wrong type, or something in the array is no goal at all. The text is the whole one, so some begin with "cannot read queue.json". A case without it expects that they accept the queue, if its `problems` are empty |
+| `unreadable` | Why most commands refuse the queue, whether or not `check` finds problems: a key has a value of the wrong type, or something in the array is no goal at all. This is the text of the kernel. The executable puts "cannot read queue.json: " before it if it does not begin with that. A case without it expects that they accept the queue, if its `problems` are empty |
 
 ## Do the cases notice a broken rule?
 
@@ -113,4 +113,4 @@ This takes a few seconds for each mutant. The results are also in `/tmp/mutants.
 because the change is not in the files that `.cargo/mutants.toml` names. For each `MISSED` one, ask whether a user would notice the difference.
 If so, add a case here, and take what it expects from the documentation and not from what the kernel does. If not, leave it.
 
-`.cargo/mutants.toml` also says what is left out and why. There is no need to run everything regularly. `cargo mutants -j 4 -o /tmp` does that, in about a quarter of an hour.
+`.cargo/mutants.toml` also says what is left out and why. There is no need to run everything regularly. `cargo mutants -j 4 -o /tmp` does that, in a bit more than ten minutes.

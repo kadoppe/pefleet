@@ -36,6 +36,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --release --locked
+        id: build
       # The Rust version reads pefleet.conf with bash, and that has to work with the one of macOS
       - name: Put bash 3.2 first in PATH
         if: runner.os == 'macOS'
@@ -55,7 +56,7 @@ jobs:
           PEFLEET_UNDER_TEST: target/release/pefleet
           TEST_BACKEND: herdr
       - name: tests/run.sh against the release build, on rex
-        if: ${{ !cancelled() }}   # also if the one before has failed
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}   # also if the one before has failed
         run: tests/run.sh
         env:
           PEFLEET_UNDER_TEST: target/release/pefleet
