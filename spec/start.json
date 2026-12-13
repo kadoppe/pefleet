@@ -184,6 +184,30 @@
     "do": []
   },
   {
+    "name": "a gate with hold keeps nothing if another goal had the resources when the goal got there",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "released": true,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["port"]},
+            {"name": "look", "type": "gate"},
+            {"name": "try", "type": "gate", "hold": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["port"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
     "name": "a goal that waits with a reservation holds what it needs, also for goals that were there before",
     "now": 10000,
     "queue": {

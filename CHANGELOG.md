@@ -8,6 +8,11 @@ What users notice, newest version first. The version is that of the program. Bef
 
 - `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
 
+### Fixed
+
+- A goal that moves on to a gate with `hold` no longer takes resources that another goal has by now. This could happen after a gate without `hold`, or after `accept` with `PEFLEET_PARK_HOLDS=0`. It now stops at the gate without them, and the log, the notification and `list` say so.
+- A goal with `after: ["a@step"]` no longer starts from a commit from before a rejection, if `a` was sent back and then marked as `done` before it reached the step again. It starts from the end of the branch of `a`.
+
 ## 0.4.0 - 2026-12-13
 
 pefleet is a program in Rust now, and the bash script `pefleet.sh` is gone. Commands, settings, `queue.json` and everything else in `.pefleet` work as before.
