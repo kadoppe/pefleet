@@ -364,18 +364,18 @@ A goal is not watched while its worker is busy or sits at a dialog. If the worke
 
 | Watcher | Sends an errand when | Looks again later while |
 |---|---|---|
-| `github/conflicts` | an open pull request of the goal conflicts with its base. A new commit on either side counts as a new problem | GitHub is still computing whether it can be merged |
-| `github/ci` | a check failed on an open pull request. Cancelled runs do not count. A new commit on the pull request counts as a new problem | any check on an open pull request is still running |
+| `github/conflicts` | an open pull request of the goal conflicts with its base. A new commit on either side makes it a new problem | GitHub is still computing whether it can be merged |
+| `github/ci` | a check failed on an open pull request. Cancelled runs do not count. A new commit on the pull request makes it a new problem | any check on an open pull request is still running |
 
-Both look at the pull requests in `prs.json`, which the check `github/pr` writes to the state directory of the goal. Merged and closed ones are left alone. Without that file there is nothing to watch. The gate of `overnight` has both watchers. For a gate of your own:
+Both look at the pull requests in `prs.json`, which the check `github/pr` writes to the state directory of the goal. Merged and closed ones are left alone. All pull requests with the same trouble go into one errand and one key, so if one of them is merged, closed or recovers, the rest counts as a new problem too. Without that file there is nothing to watch. The gate of `overnight` has both watchers. For a gate of your own:
 
 - An earlier step needs the check `github/pr` and `push`, and also `any_branch` if the work is split into several branches.
-- Put `github/pr` into `watch_checks`. It makes sure that the fix was pushed, and updates `prs.json`. During an errand it accepts a pull request that you have closed, so that the worker does not open another one.
+- Put `github/pr` into `watch_checks`. It makes sure that the fix was pushed, and updates `prs.json`. During an errand it accepts a pull request that you have closed, so that the worker does not open another one. It leaves out pull requests from forks, unless the fork is a git remote of the repository.
 - If there is a `segments.json`, put `split/check` before it. It makes sure that the fix is in all branches. Without a `segments.json` it fails.
 
-For a conflict, the worker merges the base into the lowest open branch and that branch into the ones above it. It never rebases. If a conflict needs a decision about behavior, it pushes nothing and you are notified. For a failed check, it finds the cause. It does not fix what fails on the base branch as well, but says so. The request contains the names and links of the failed checks and nothing else from them, because strangers can write into logs and descriptions.
+For a conflict, the worker merges the base into the lowest open branch and that branch into the ones above it. It never rebases. If the stack is too long for one request, you are notified instead. If a conflict needs a decision about behavior, it pushes nothing and you are notified. For a failed check, it finds the cause. It does not fix what fails on the base branch as well, but says so. The request contains the names and links of the failed checks and nothing else from them, because strangers can write into logs and descriptions.
 
-`PEFLEET_GITHUB_CI_IGNORE` is an extended regular expression for the names of checks that do not matter, for example `^(coverage|review)`. It is empty by default, so all matter. If it is not valid, you are notified that the watcher is broken. **Ignore checks that can stay unfinished**, such as a status that waits for an approval. Until they end, `github/ci` reports no failure at all.
+`PEFLEET_GITHUB_CI_IGNORE` is an extended regular expression for the names of checks that do not matter, for example `^(coverage|review)`. It is empty by default, so all matter. If it is not valid, you are notified that the watcher is broken. **Ignore checks that can stay unfinished**, such as a status that waits for an approval. Until they end, `github/ci` reports no failure at all. If several checks have the same name, workflow and event, only the one that started last counts, as in `gh pr checks`.
 
 Both watchers and the checks above use the [GitHub CLI](https://cli.github.com/). It has to be logged in (`gh auth login`) for the user and in the environment that the daemon runs in, and to be allowed to read pull requests, checks and commit statuses. The login that `gh auth login` creates in the browser is enough. Others report that fine-grained personal access tokens cannot read checks. We have not tried them. For GitHub Enterprise, log in to its host.
 

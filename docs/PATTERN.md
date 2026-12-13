@@ -1030,7 +1030,8 @@ person hears about it. It is never sent twice.
 
 The key decides what counts as the same problem. For a conflict it is made of the commits on both
 sides, for a failed check of the commits it failed on. A worker that could not fix anything is left
-alone, until somebody pushes and the situation is a new one. Such a watcher also has to wait for the
+alone, until the situation is a new one: somebody pushes, or one of several affected pull requests is
+merged or closed. Such a watcher also has to wait for the
 whole answer. If it reported the first failed check while others still run, the key would be used up
 before the rest is known.
 

@@ -2938,6 +2938,24 @@ test_github_pr_check_accepts_what_a_person_closed_during_an_errand() {
   change_pull 1 '.headRefOid = "old"'; run_ext github/pr; answers 10 "pull/1 are at different commits"
 }
 
+test_github_pr_check_after_somebody_else_pushed_and_merged() {
+  goal_with_work; git branch base pefleet/a; pull pefleet/a 1; run_ext github/pr; answers 0
+  # The commit of the other person is not here
+  change_pull 1 '.state = "MERGED" | .headRefOid = "f" * 40'; run_ext github/pr; answers 0; run_ext github/pr; answers 0
+  ( cd "$WT/a" && git commit -q --allow-empty -m mine ); run_ext github/pr; answers 10 "was merged without"
+  # It is here, and contains what the branch has
+  git branch theirs pefleet/a; commit_on theirs other; change_pull 1 ".headRefOid = \"$(git rev-parse theirs)\""; run_ext github/pr; answers 0
+}
+
+test_github_pr_check_leaves_out_the_forks_of_strangers() {
+  goal_with_work; git remote add origin https://github.invalid/Me/repo.git; pull pefleet/a 2; pull pefleet/a 1
+  change_pull 2 '.isCrossRepository = true | .headRepositoryOwner.login = "stranger"'
+  run_ext github/pr; answers 0; eq "https://github.invalid/pull/1" "$(jq -r '.[].url' "$S/prs.json")"
+  # A fork of one's own is a remote
+  change_pull 1 '.isCrossRepository = true | .headRepositoryOwner.login = "me"'; run_ext github/pr; answers 0
+  change_pull 1 '.headRepositoryOwner = null'; run_ext github/pr; answers 10 "no pull request"
+}
+
 test_github_pr_closes_stale_drafts_only_if_asked() {
   goal_with_work; git branch pefleet/a-1 pefleet/a
   pull pefleet/a 1; run_ext github/pr; answers 0
@@ -2999,6 +3017,21 @@ test_github_conflicts_in_a_stack() {
   run_ext github/conflicts; answers 10 "- pefleet/a-2, merge main into it"; ng grep -q "pefleet/a-1" <<<"$OUT"; has "$(key)" "conflict:3@"
   # It is not asked about once prs.json knows
   write_prs; rm "$STUB/gh-calls.log"; run_ext github/conflicts; answers 10; eq 0 "$(gh_calls pull/1)"
+}
+
+test_github_conflicts_after_a_merge_into_the_branch_below() {
+  goal_with_work; two_segments; pull pefleet/a-1 1; pull pefleet/a-2 2 MERGED; change_pull 2 '.baseRefName = "pefleet/a-1"'; write_prs
+  change_pull 1 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "Merge pefleet/a-1 into pefleet/a too"
+  ng grep -q "pefleet/a-2" <<<"$OUT"; has "$OUT" "take its segment out of $S/segments.json"
+  # What the request asks for passes the checks
+  git branch -f pefleet/a-1 pefleet/a-2; commit_on pefleet/a-1 fix; ( cd "$WT/a" && git merge -q pefleet/a-1 ); segments "$(segment one pefleet/a-1 main)"
+  change_pull 1 ".headRefOid = \"$(git rev-parse pefleet/a-1)\""; ERRAND=x; run_ext split/check; answers 0; run_ext github/pr; answers 0
+  eq 1 "$(jq length "$S/prs.json")"
+}
+
+test_github_conflicts_in_too_many_pull_requests() {
+  goal_with_work; local n; for n in $(seq 10 69); do pull pefleet/a "$n"; done; write_prs
+  change_pull 10 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 20 "too many for one request"
 }
 
 test_github_conflicts_and_closed_pull_requests() {
@@ -3088,7 +3121,8 @@ test_github_ci_with_unexpected_answers() {
   goal_with_work; pull pefleet/a 1; write_prs
   local page='{"data":{"resource":{"number":1,"state":"OPEN","commits":{"nodes":[{"commit":{"oid":"h","statusCheckRollup":null}}]}}}}'
   echo "$page" > "$STUB/gh-answer"; run_ext github/ci; answers 0
-  nonsense github/ci '{"data":{"resource":{"number":1,"state":"OPEN"}}}' "$page$(sed 's/"h"/"pushed"/' <<<"$page")" "$(sed 's/null/{"contexts":{"nodes":null}}/' <<<"$page")"
+  local oid='"h"' other='"pushed"' broken='{"contexts":{"nodes":null}}'
+  nonsense github/ci '{"data":{"resource":{"number":1,"state":"OPEN"}}}' "$page${page/$oid/$other}" "${page/null/$broken}"
 }
 
 # Answers of gh that make no sense. $1: the watcher
@@ -3485,11 +3519,14 @@ test_overnight_gate_watches_the_pull_requests() {
   has "$(field a .errand.key)" "conflict:1@"; has "$(last_request a)" "> - pefleet/a, merge main into it"; has "$(last_request a)" "You may push"
   ( cd "$WT/a" && git commit -q --allow-empty -m merged ); finish a; quiet p tick
   has "$(last_request a)" "are at different commits"; ok has_field a .errand
+  # The fix also has to be in the branch of the goal
+  ( cd "$WT/a" && git switch -q -c part && echo 2 > two.txt && git add two.txt && git commit -qm two ); segments "$(segment all part main)"; finish a; quiet p tick
+  has "$(last_request a)" "has to contain the same files as pefleet/a"; ( cd "$WT/a" && git switch -q pefleet/a && git merge -q part ); segments "$(segment all pefleet/a main)"
   local head; head=$(git rev-parse pefleet/a); change_pull 1 ".headRefOid = \"$head\" | .mergeable = \"MERGEABLE\""; finish a; quiet p tick
   eq "done" "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq "$head" "$(jq -r '.[0].headRefOid' "$S/prs.json")"
 
   set_checks 1 "$(check_run lint FAILURE)"; behave a human; quiet p tick; has "$(last_request a)" "> - lint: https://ci.invalid/lint"; quiet p tick
-  eq "failed ci:${head:0:12}" "$(field a '.errands[1] | "\(.result) \(.key)"')"; eq 1 "$(notices 'errand of a failed')"; quiet p tick; eq 4 "$(prompts a)"
+  eq "failed ci:${head:0:12}" "$(field a '.errands[1] | "\(.result) \(.key)"')"; eq 1 "$(notices 'errand of a failed')"; quiet p tick; eq 5 "$(prompts a)"
 }
 
 # --- Completion after parking -------------------------------------------------

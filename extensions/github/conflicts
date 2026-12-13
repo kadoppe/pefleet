@@ -44,26 +44,32 @@ done
 [ -z "$unknown" ] || { echo "GitHub is still computing whether $unknown can be merged"; exit 30; }
 jq -e 'any(.[]; .state == "OPEN" and .mergeable == "CONFLICTING")' <<<"$live" >/dev/null || exit 0
 
+segments="$PEFLEET_GOAL_STATE/segments.json"; [ -s "$segments" ] || segments=""
 # An agent reads this, so nothing that strangers can write may be in it. The list starts at the first open
 # pull request: merging into a closed one below it would only add changes that nobody reviews there.
-jq -r --arg goal "$PEFLEET_GOAL_BRANCH" '
-  map(select(.state == "OPEN" and .mergeable == "CONFLICTING")) as $bad | .[-1].branch as $last
+text=$(jq -r --arg goal "$PEFLEET_GOAL_BRANCH" --arg segments "$segments" '
+  map(select(.state == "OPEN" and .mergeable == "CONFLICTING")) as $bad
   | (map(.state == "OPEN") | index(true)) as $first | (.[$first:] | map(select(.state != "MERGED"))) as $stack
+  | $stack[-1].branch as $last
   | "conflict:" + ($bad | map("\(.number)@\(.headRefOid[:12])+\(.baseRef.target.oid[:12])") | join(",")),
     ($bad[] | "\(.url) conflicts with its base."),
     "",
     ([ "Fetch. If somebody else pushed to one of the branches below, bring your local branch up to date first.",
        "Go through the branches below in this order, and merge into each the base named after it. If the base is in the list too, use your local branch with the merges you just made. Otherwise use the version from the remote. Never rebase, and never force a push.",
-       "Keep the changes of the base, and fit the work of this goal to them. If a conflict needs a decision about how the software should behave, push nothing and ask for a human decision.",
+       "Keep the changes of the base, and fit the work of this goal to them. If a conflict needs a decision about how the software should behave, abort the merge, push nothing, and ask for a human decision.",
        (if $last == $goal then empty else
          "Merge \($last) into \($goal) too. Both must have the same files afterwards. Check it with: git diff \($goal) \($last) --" end),
        "Run the checks that the repository asks for before a commit.",
        "Only then push the branches listed below, and nothing else."
      ] | to_entries[] | "\(.key + 1). \(.value)"),
     "",
-    "Leave merged branches alone. Do not reopen a closed pull request, and do not open another one for it.",
+    "Leave merged branches alone. Do not reopen a closed pull request, and do not open another one for it."
+    + (if $segments != "" then " If a pull request was merged into a branch below it, its branch is no longer part of the stack: take its segment out of \($segments), and base what was built on it, there and on GitHub, on the branch it was merged into." else "" end),
     "",
     "Branches:",
     ($stack[] | "- \(.branch), merge \(.baseRefName) into it (\(.url)\(if .state == "CLOSED" then ", closed" else "" end))")
-' <<<"$live" || exit 1
+' <<<"$live") || exit 1
+# pefleet would cut the end off without a word, and the worker would miss branches.
+[ "${#text}" -le 3800 ] || { echo "Pull requests conflict with their base, but there are too many for one request"; exit 20; }
+printf '%s\n' "$text"
 exit 10

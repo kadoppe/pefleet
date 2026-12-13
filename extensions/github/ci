@@ -84,7 +84,9 @@ jq -r --arg goal "$PEFLEET_GOAL_BRANCH" --arg segments "$segments" --argjson sin
          "Run the checks that the repository asks for before a commit. Then push the branches that have an open pull request, and nothing else.",
          "If there is nothing for you to fix, change nothing, and ask for a human decision with the reason."
        ] | to_entries | map("\(.key + 1). \(.value)\n") | join(""))
-    + "\nLeave merged branches alone. Do not reopen a closed pull request, and do not open another one for it.\n\nFailed checks:\n") as $head
+    + "\nLeave merged branches alone. Do not reopen a closed pull request, and do not open another one for it."
+    + (if $segments != "" then " If a pull request was merged into a branch below it, its branch is no longer part of the stack: take its segment out of \($segments), and base what was built on it, there and on GitHub, on the branch it was merged into." else "" end)
+    + "\n\nFailed checks:\n") as $head
   | [$bad[] | .url as $u | .checks[] | {url: $u, line: "- \(.name[:80])\(if .link != "" then ": " + .link else "" end)\n"}] as $failed
   | reduce $failed[] as $f ({text: $head, url: "", n: 0, full: false};
       (.text + (if .url != $f.url then $f.url + "\n" else "" end) + $f.line) as $next
