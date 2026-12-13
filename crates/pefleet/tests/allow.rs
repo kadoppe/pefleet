@@ -753,6 +753,35 @@ fn the_directory_can_go_away() {
     assert_eq!(s.run(&["tick"]).code, Some(1));
 }
 
+/// Having agreed that there is nothing on one branch must not bring back what another one still has.
+#[test]
+fn the_directory_can_go_away_from_the_branch_that_counts() {
+    let s = Scene::new();
+    s.project(&[("settings.conf", "PEFLEET_BASE=trunk\n")]);
+    run_git(&s.repo(), &["branch", "trunk"]);
+    s.allow();
+    run_git(&s.repo(), &["checkout", "-q", "trunk"]);
+    run_git(&s.repo(), &["rm", "-q", "-r", DIR]);
+    run_git(&s.repo(), &["commit", "-q", "-m", "Remove it"]);
+    run_git(&s.repo(), &["checkout", "-q", "-"]);
+    // Also if the record cannot be read: then it is about what is checked out.
+    let record = s.home().join("project/allowed.json");
+    let sound = read(&record);
+    run_git(&s.repo(), &["checkout", "-q", "trunk"]);
+    write(&record, "{");
+    assert_eq!(s.run(&["tick"]).code, Some(1));
+    s.fine(&["allow", "none"]);
+    assert_eq!(s.fine(&["tick"]).err, "");
+    write(&record, &sound);
+    run_git(&s.repo(), &["checkout", "-q", "-"]);
+    let found = s.fine(&["allow", "none"]);
+    assert_eq!(
+        found.out,
+        "pefleet works without .pefleet-project from now on\n"
+    );
+    assert_eq!(s.fine(&["tick"]).err, "");
+}
+
 #[test]
 fn a_copy_that_is_not_what_was_allowed_stops_everything() {
     let s = Scene::new();
@@ -767,7 +796,7 @@ fn a_copy_that_is_not_what_was_allowed_stops_everything() {
     write(&s.copy(&version).join("rules/.DS_Store"), "x");
     s.fine(&["list"]);
     let damages: [&dyn Fn(); 5] = [
-        &|| write(&s.copy(&version).join("rules/all.md"), "x"),
+        &|| write(&s.copy(&version).join("rules/_x.md"), "x"),
         &|| write(&s.copy(&version).join("setup"), "x"),
         &|| {
             fs::remove_file(&check).unwrap();

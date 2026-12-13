@@ -30,16 +30,6 @@ pub fn has_hidden(bytes: &[u8]) -> bool {
     lines.any(|line| visible(line).as_bytes() != line)
 }
 
-/// The columns of the terminal, or 80 if the text goes elsewhere
-pub fn width() -> usize {
-    // SAFETY: winsize is a plain C structure, for which all zeros is a valid value.
-    let mut size: libc::winsize = unsafe { std::mem::zeroed() };
-    // SAFETY: the pointer is valid for the time of the call, and TIOCGWINSZ writes such a structure.
-    let known = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) } == 0;
-    let columns = usize::from(size.ws_col);
-    if known && columns >= 20 { columns } else { 80 }
-}
-
 /// Break long lines before the terminal does, and begin what is left of them with `~`. Otherwise a line with many
 /// blanks in the right places would look like several, also like some that pefleet says.
 pub fn folded(text: &str, width: usize) -> String {

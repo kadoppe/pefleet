@@ -197,8 +197,8 @@ pub fn files(dir: &Path, recorded: &BTreeMap<String, String>) -> Result<Vec<File
     recorded.keys().map(read).collect()
 }
 
-/// Is the copy still what was allowed? More files matter if pefleet could use them. What a program of the project or the
-/// system leaves beside them does not, such as `extensions/__pycache__` or `.DS_Store`.
+/// Is the copy still what was allowed? More files matter if pefleet could use them, except for what Python and Finder
+/// leave beside them.
 pub fn unchanged(dir: &Path, recorded: &BTreeMap<String, String>) -> Result<(), String> {
     let files = files(dir, recorded)?;
     let wrong = |path: &str, why| Err(format!("{} {why}", dir.join(path).display()));
@@ -209,8 +209,8 @@ pub fn unchanged(dir: &Path, recorded: &BTreeMap<String, String>) -> Result<(), 
     let single = [SETTINGS, SETUP].map(String::from).into_iter();
     let mut names: Vec<String> = single.filter(|name| dir.join(name).exists()).collect();
     names.extend(DIRS.iter().flat_map(|kind| names_below(dir, kind)));
-    let plain = |part: &str| part.starts_with(|c: char| c.is_ascii_alphanumeric());
-    let more = |name: &&String| !recorded.contains_key(*name) && name.split('/').all(plain);
+    let litter = |part: &str| ["__pycache__", ".DS_Store"].contains(&part);
+    let more = |name: &&String| !recorded.contains_key(*name) && !name.split('/').any(litter);
     match names.iter().find(more) {
         Some(name) => wrong(name, "was not there when you allowed the files"),
         None => Ok(()),
