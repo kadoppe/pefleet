@@ -85,6 +85,8 @@ pub struct Refusal {
 pub enum Kind {
     /// The rules do not allow it. The text says why.
     No,
+    /// The new goal would be a problem. The text has the problems, one per line.
+    Problems,
     /// The goal has moved on since the question was asked, or is gone. The answer does not count any more.
     Stale,
     /// Not now. Keep the verdict and try again later.
@@ -118,6 +120,12 @@ impl Refusal {
         Refusal {
             kind: Kind::No,
             text: text.into(),
+        }
+    }
+    pub(crate) fn problems(problems: &[String]) -> Refusal {
+        Refusal {
+            kind: Kind::Problems,
+            text: problems.join("\n"),
         }
     }
     pub(crate) fn need(need: Need) -> Refusal {
