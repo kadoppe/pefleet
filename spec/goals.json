@@ -1,0 +1,652 @@
+[
+  {
+    "name": "a goal is added",
+    "now": 10000,
+    "queue": {"version": 1, "goals": [{"id": "a", "prompt": "do a", "status": "done"}]},
+    "event": {
+      "type": "add",
+      "goal": {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"], "cwd": "/r", "after": ["a"]}
+    },
+    "added": [{"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"], "cwd": "/r", "after": ["a"]}],
+    "do": [{"reply": "Added b"}]
+  },
+  {
+    "name": "a goal with problems is not added, and all problems are named",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},
+    "event": {
+      "type": "add",
+      "goal": {
+        "id": "Bad",
+        "prompt": "do Bad",
+        "status": "pending",
+        "after": ["zzz"],
+        "steps": [{"name": "one", "prompt": "do one"}, {"name": "one", "prompt": "do one"}],
+        "cwd": "/r"
+      }
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "malformed ID: Bad\nBad: unknown goal in after: zzz\nBad: duplicate step name: one\ndependencies form a cycle or cannot be resolved: Bad"
+    }
+  },
+  {
+    "name": "an ID is there already",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending"}},
+    "refuse": {"kind": "no", "text": "duplicate ID: a"}
+  },
+  {
+    "name": "two goals would use one branch",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "park", "repo": "/r", "cwd": "/r/sub"}]},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "cwd": "/r", "branch": "pefleet/a"}},
+    "refuse": {"kind": "no", "text": "several goals use the branch pefleet/a: a, b"}
+  },
+  {
+    "name": "work is taken over at a gate",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"]
+      },
+      "at": 1,
+      "commit": "abc"
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "step": 1,
+        "adopted": {"at": 10000},
+        "status": "gate",
+        "gate_since": 10000,
+        "reached": {"look": {"at": 10000, "commit": "abc"}}
+      }
+    ],
+    "do": [{"log": "ADOPT n: at 2/3 look (gate), branch feature"}]
+  },
+  {
+    "name": "work is taken over at a later step",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "worktree": "/w"
+      },
+      "at": 2,
+      "commit": "abc"
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "step": 2,
+        "adopted": {"at": 10000, "worktree": "/w"},
+        "worktree": "/w",
+        "status": "waiting",
+        "reached": {"look": {"at": 10000, "commit": "abc"}, "two": {"at": 10000, "commit": "abc"}}
+      }
+    ],
+    "do": [{"log": "ADOPT n: at 3/3 two (waiting), branch feature"}]
+  },
+  {
+    "name": "work is taken over and parked, at the first step",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"]
+      },
+      "at": 0,
+      "commit": "abc",
+      "park": "look first"
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "step": 0,
+        "adopted": {"at": 10000},
+        "status": "park",
+        "park_reason": "look first",
+        "parked_at": 10000
+      }
+    ],
+    "do": [{"log": "ADOPT n: at 1/3 one (park), branch feature"}]
+  },
+  {
+    "name": "errands that were tried before. Of two with one key, the first one counts",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"]
+      },
+      "at": 1,
+      "commit": "abc",
+      "asked": [{"watcher": "w/x", "key": "b"}, {"watcher": "w/x", "key": "a"}, {"watcher": "w/y", "key": "b"}]
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "step": 1,
+        "adopted": {"at": 10000},
+        "status": "gate",
+        "gate_since": 10000,
+        "reached": {"look": {"at": 10000, "commit": "abc"}},
+        "errands": [
+          {"watcher": "w/x", "key": "a", "at": 10000, "result": "adopted"},
+          {"watcher": "w/x", "key": "b", "at": 10000, "result": "adopted"}
+        ]
+      }
+    ],
+    "do": [{"log": "ADOPT n: at 2/3 look (gate), branch feature"}]
+  },
+  {
+    "name": "a running agent is taken over with the work",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "worktree": "/w"
+      },
+      "at": 1,
+      "commit": "abc",
+      "agent": {"pane": "p1", "workdir": "/w/sub", "old_name": "helper"}
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "step": 1,
+        "adopted": {"at": 10000, "worktree": "/w", "agent": {"name": "helper", "pane": "p1"}},
+        "worktree": "/w",
+        "workdir": "/w/sub",
+        "agent": "pf-n",
+        "pane": "p1",
+        "status": "gate",
+        "gate_since": 10000,
+        "reached": {"look": {"at": 10000, "commit": "abc"}}
+      }
+    ],
+    "do": [{"log": "ADOPT n: at 2/3 look (gate), branch feature, agent helper is now pf-n"}]
+  },
+  {
+    "name": "the agent had no name",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "worktree": "/w"
+      },
+      "at": 1,
+      "commit": "abc",
+      "agent": {"pane": "p1", "workdir": "/w/sub", "old_name": null}
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "step": 1,
+        "adopted": {"at": 10000, "worktree": "/w", "agent": {"name": null, "pane": "p1"}},
+        "worktree": "/w",
+        "workdir": "/w/sub",
+        "agent": "pf-n",
+        "pane": "p1",
+        "status": "gate",
+        "gate_since": 10000,
+        "reached": {"look": {"at": 10000, "commit": "abc"}}
+      }
+    ],
+    "do": [{"log": "ADOPT n: at 2/3 look (gate), branch feature, agent p1 is now pf-n"}]
+  },
+  {
+    "name": "another goal has the worktree, even a done one",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "worktree": "/w"}]},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "worktree": "/w"
+      },
+      "at": 1,
+      "commit": "abc"
+    },
+    "refuse": {"kind": "no", "text": "the goal a uses this worktree: /w"}
+  },
+  {
+    "name": "another goal will have the worktree",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "worktree": "/w"
+      },
+      "at": 1,
+      "commit": "abc",
+      "uses_place": "a"
+    },
+    "refuse": {"kind": "no", "text": "the goal a will use this worktree: /w"}
+  },
+  {
+    "name": "another goal uses the branch",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"]
+      },
+      "at": 1,
+      "commit": "abc",
+      "uses_branch": "a"
+    },
+    "refuse": {"kind": "no", "text": "the goal a uses the branch feature"}
+  },
+  {
+    "name": "another goal holds what the goal would hold as a parked one",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "resources": ["api", "db"]}]},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"]
+      },
+      "at": 0,
+      "commit": "abc",
+      "park": "x"
+    },
+    "refuse": {"kind": "no", "text": "another goal holds resources that n would hold from now on: api, db"}
+  },
+  {
+    "name": "a goal that waits holds nothing, so it may come in",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "resources": ["api"]}]},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"]
+      },
+      "at": 2,
+      "commit": "abc"
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one", "resources": ["db"]},
+          {"name": "look", "type": "gate"},
+          {"name": "two", "prompt": "do two", "resources": ["port"]}
+        ],
+        "resources": ["api"],
+        "step": 2,
+        "adopted": {"at": 10000},
+        "status": "waiting",
+        "reached": {"look": {"at": 10000, "commit": "abc"}, "two": {"at": 10000, "commit": "abc"}}
+      }
+    ],
+    "do": [{"log": "ADOPT n: at 3/3 two (waiting), branch feature"}]
+  },
+  {
+    "name": "a goal is removed",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "park"}, {"id": "b", "prompt": "do b", "status": "done"}]},
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+  },
+  {
+    "name": "its worktree is kept",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "worktree": "/w"}]},
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}, {"reply": "The worktree and its branch are kept: /w"}]
+  },
+  {
+    "name": "there is no such goal",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {"type": "remove", "goal": "zzz"},
+    "refuse": {"kind": "no", "text": "no such goal: zzz"}
+  },
+  {
+    "name": "removing works next to a damaged goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done"},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": 3}
+      ]
+    },
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+  },
+  {
+    "name": "of two goals with one ID, both go",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}, {"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+  },
+  {
+    "name": "a person can finish a goal whose errand cannot be read",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "errand": "?", "errands": "?"}]},
+    "event": {"type": "finish", "goal": "a"},
+    "change": {"a": {"set": {"marked_by_human_at": 10000, "watched_at": 10000}, "unset": ["errand"]}},
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "reset forgets the progress",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "prompted_step": 0,
+          "reached": {},
+          "attempts": {},
+          "check_state": {},
+          "warnings": [],
+          "watching": {},
+          "watched_at": 1,
+          "errand_wait": true,
+          "gate_since": 1,
+          "feedback": [{"step": "one"}],
+          "token": "t"
+        }
+      ]
+    },
+    "event": {"type": "reset", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {"status": "pending", "marked_by_human_at": 10000},
+        "unset": [
+          "step",
+          "prompted_step",
+          "reached",
+          "attempts",
+          "check_state",
+          "warnings",
+          "watching",
+          "watched_at",
+          "errand_wait"
+        ]
+      }
+    },
+    "do": [{"log": "MARK a: set to pending by a person"}]
+  },
+  {
+    "name": "the worktree of a done goal goes. Without its directory it is not watched any more",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "workdir": "/w/a/sub",
+          "repo": "/r",
+          "workspace": "ws",
+          "pane": "p",
+          "branch": "pefleet/a",
+          "adopted": {"at": 1, "worktree": "/w/a"}
+        }
+      ]
+    },
+    "event": {"type": "clean", "goal": "a"},
+    "change": {"a": {"set": {"cleaning": "/w/a/sub"}, "unset": ["workdir"]}},
+    "do": [{"remove_worktree": {"goal": "a", "worktree": "/w/a", "repo": "/r", "workspace": "ws"}}]
+  },
+  {
+    "name": "the worktree is gone",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "pane": "p",
+          "branch": "pefleet/a",
+          "adopted": {"at": 1, "worktree": "/w/a"},
+          "cleaning": "/w/a/sub"
+        }
+      ]
+    },
+    "event": {"type": "cleaned", "goal": "a", "removed": true},
+    "change": {
+      "a": {"set": {"cleaned_at": 10000, "adopted": {"at": 1}}, "unset": ["worktree", "workspace", "pane", "cleaning"]}
+    },
+    "do": [{"log": "CLEAN a: removed the worktree /w/a (branch pefleet/a is kept)"}]
+  },
+  {
+    "name": "git has kept the worktree, so the goal is watched again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "pane": "p",
+          "branch": "pefleet/a",
+          "adopted": {"at": 1, "worktree": "/w/a"},
+          "cleaning": "/w/a/sub"
+        }
+      ]
+    },
+    "event": {"type": "cleaned", "goal": "a", "removed": false},
+    "change": {"a": {"set": {"workdir": "/w/a/sub"}, "unset": ["cleaning"]}},
+    "do": []
+  },
+  {
+    "name": "there is no worktree",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},
+    "event": {"type": "clean", "goal": "a"},
+    "refuse": {"kind": "no", "text": "a: has no worktree"}
+  }
+]

@@ -1,0 +1,70 @@
+# The rules of pefleet as data
+
+Each case here says what one event does to a queue. The cases belong to no programming language, so that another
+implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
+
+The behaviour is that of `pefleet.sh`, with one exception: the result of a launch is dropped if a person has used `done` or `reset` in
+the meantime.
+
+## A case
+
+Every file except `states.json` is an array of cases:
+
+```json
+{
+  "name": "rejected at a gate with hold: the goal keeps its resources",
+  "config": { "max_parallel": 2 },
+  "now": 10000,
+  "queue": { "goals": ["..."] },
+  "event": { "type": "reject", "goal": "a", "text": "again", "by": { "source": "human", "via": "cli" } },
+  "change": { "a": { "set": { "status": "waiting", "step": 0 }, "unset": ["gate_since"] } },
+  "do": [{ "log": "REJECT a: sent back to step 1/3 one" }]
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `config` | Settings that differ from the defaults of `pefleet.sh`. Can be missing |
+| `now` | The time, in seconds since 1970 |
+| `queue` | `queue.json` before the event |
+| `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
+| `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
+| `do` | What has to be done after the queue was written, in this order |
+| `refuse` | In place of the four keys above: the event is refused, and the queue stays as it is |
+
+Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
+
+This is not JSON Merge Patch, where `null` removes a key. In the queue, `null` and a missing key can mean different things:
+an errand that is being sent has `"sent_at": null`.
+
+Numbers are equal if their values are (`1` and `1.0`). The order of the keys in an object does not count.
+
+## Events
+
+An event is an object with `type`. `src/event.rs` in the crate describes the fields of each one.
+
+Some events answer something that took time, such as a launch or a check. They carry `seen`, which describes the goal at the time when that began:
+
+```json
+["running", "t1", null, null, null, false]
+```
+
+These are `status`, `token`, `step`, `marked_by_human_at`, `workdir`, and whether the goal has an errand. `null` stands for a missing key.
+If one of them differs now, the answer is `stale`. `workdir` counts only if the first value is `done`.
+A case gives `seen` only if it is about an old answer. Otherwise the test fills in the values of the goal in `queue`.
+
+## Refusals
+
+| `kind` | Meaning | Also given |
+|---|---|---|
+| `no` | Not allowed | `text`, which people see |
+| `wait` | Not now. The verdict has to be tried again later | `text` |
+| `stale` | The goal has moved on | `text` in some cases |
+| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `arrival`, or `{"check": 1}` for the second check |
+
+## `states.json`
+
+This file is about what is refused or ignored in which state. `goals` has one goal per state. Each entry of `cases` has an event without `goal`,
+the `states` in which to try it, and what is expected, which is the same for all of them.
+
+The test also checks that each event about a goal has a case for each state, in any of the files.

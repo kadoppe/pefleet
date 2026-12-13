@@ -1,0 +1,342 @@
+[
+  {
+    "name": "the worktree is new, so the record of the setup in an earlier one goes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "setup_run": {"ok": true},
+          "adopted": {"at": 1, "worktree": "/old"}
+        }
+      ]
+    },
+    "event": {
+      "type": "learned",
+      "goal": "a",
+      "fact": {"worktree": {"worktree": "/w/a", "branch": "pefleet/a", "repo": "/r", "fresh": true}}
+    },
+    "change": {
+      "a": {
+        "set": {"worktree": "/w/a", "branch": "pefleet/a", "repo": "/r", "adopted": {"at": 1}},
+        "unset": ["setup_run"]
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "the worktree was there already",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "setup_run": {"ok": true}}]},
+    "event": {
+      "type": "learned",
+      "goal": "a",
+      "fact": {"worktree": {"worktree": "/w/a", "branch": "pefleet/a", "repo": "/r", "fresh": false}}
+    },
+    "change": {"a": {"set": {"worktree": "/w/a", "branch": "pefleet/a", "repo": "/r"}}},
+    "do": []
+  },
+  {
+    "name": "the start of a new branch",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching"}]},
+    "event": {"type": "learned", "goal": "a", "fact": {"base": {"commit": "aaa", "ref": "main"}}},
+    "change": {"a": {"set": {"base_commit": "aaa", "base_ref": "main"}}},
+    "do": []
+  },
+  {
+    "name": "the start of a branch that was there",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "base_ref": "x"}]},
+    "event": {"type": "learned", "goal": "a", "fact": {"base": {"commit": "aaa"}}},
+    "change": {"a": {"set": {"base_commit": "aaa"}}},
+    "do": []
+  },
+  {
+    "name": "no branch is the target",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching"}]},
+    "event": {"type": "learned", "goal": "a", "fact": {"target": ""}},
+    "change": {"a": {"set": {"target": ""}}},
+    "do": []
+  },
+  {
+    "name": "files were copied, and some were not",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching"}]},
+    "event": {
+      "type": "learned",
+      "goal": "a",
+      "fact": {"copied": {"copied": [".env"], "skipped": [{"path": "x", "reason": "not in the original checkout"}]}}
+    },
+    "change": {"a": {"set": {"copied": [".env"], "copy_skipped": [{"path": "x", "reason": "not in the original checkout"}]}}},
+    "do": []
+  },
+  {
+    "name": "no file was skipped this time",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "copy_skipped": [{"path": "x"}]}]},
+    "event": {"type": "learned", "goal": "a", "fact": {"copied": {"copied": [], "skipped": []}}},
+    "change": {"a": {"set": {"copied": []}, "unset": ["copy_skipped"]}},
+    "do": []
+  },
+  {
+    "name": "the setup ran",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching"}]},
+    "event": {"type": "learned", "goal": "a", "fact": {"setup": {"ok": false, "exit": 1}}},
+    "change": {"a": {"set": {"setup_run": {"ok": false, "exit": 1}}}},
+    "do": []
+  },
+  {
+    "name": "where the worker is",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching"}]},
+    "event": {"type": "learned", "goal": "a", "fact": {"place": {"workdir": "/w/a/sub", "backend": "rex"}}},
+    "change": {"a": {"set": {"workdir": "/w/a/sub", "backend": "rex"}}},
+    "do": []
+  },
+  {
+    "name": "the handles of the worker, even if a person has finished the goal meanwhile",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},
+    "event": {"type": "learned", "goal": "a", "fact": {"opened": {"pane": "p1", "workspace": "w1"}}},
+    "change": {"a": {"set": {"pane": "p1", "workspace": "w1"}}},
+    "do": []
+  },
+  {
+    "name": "the goal is gone",
+    "now": 10000,
+    "queue": {"goals": [{"id": "b", "prompt": "do b", "status": "done"}]},
+    "event": {"type": "learned", "goal": "a", "fact": {"target": "main"}},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "the worker is ready for the first step",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching"}]},
+    "event": {"type": "launched", "goal": "a", "token": "t1"},
+    "change": {"a": {"set": {"token": "t1", "agent": "pf-a", "nudges": 0, "attempts": {"main": 1}}}},
+    "do": [{"send": {"goal": "a", "what": "step", "text": ""}}]
+  },
+  {
+    "name": "another attempt at a step drops what the last one left",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}],
+          "token": "t0",
+          "attempts": {"one": 1, "two": 1},
+          "nudges": 1,
+          "nudged_at": 5,
+          "idle_since": 4,
+          "park_reason": "x",
+          "command_wait": "Bash",
+          "check_state": {"c": {"sent": true}},
+          "warnings": [{"step": "one", "check": "c"}, {"step": "two", "check": "c"}]
+        }
+      ]
+    },
+    "event": {"type": "launched", "goal": "a", "token": "t1"},
+    "change": {
+      "a": {
+        "set": {
+          "token": "t1",
+          "agent": "pf-a",
+          "nudges": 0,
+          "attempts": {"one": 1, "two": 2},
+          "warnings": [{"step": "one", "check": "c"}]
+        },
+        "unset": ["idle_since", "park_reason", "nudged_at", "command_wait", "check_state"]
+      }
+    },
+    "do": [{"send": {"goal": "a", "what": "step", "text": ""}}]
+  },
+  {
+    "name": "an agent that was taken over has lost its worktree",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "adopted": {"at": 1}}]},
+    "event": {"type": "launched", "goal": "a", "token": "t1"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "the agent pf-a is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker",
+          "parked_at": 10000
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "PARK a: the agent pf-a is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a is parked",
+          "body": "the agent pf-a is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"
+        }
+      }
+    ]
+  },
+  {
+    "name": "without worktrees that does not matter",
+    "config": {"worktree": false},
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "adopted": {"at": 1}}]},
+    "event": {"type": "launched", "goal": "a", "token": "t1"},
+    "change": {"a": {"set": {"token": "t1", "agent": "pf-a", "nudges": 0, "attempts": {"main": 1}}}},
+    "do": [{"send": {"goal": "a", "what": "step", "text": ""}}]
+  },
+  {
+    "name": "a token is never used again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "launching"},
+        {"id": "b", "prompt": "do b", "status": "done", "token": "t1"}
+      ]
+    },
+    "event": {"type": "launched", "goal": "a", "token": "t1"},
+    "refuse": {"kind": "no", "text": "the token is in use"}
+  },
+  {
+    "name": "the launch set the directory itself since it began",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "workdir": "/w/a"}]},
+    "event": {"type": "launched", "goal": "a", "token": "t1", "seen": ["launching", null, null, null, null, false]},
+    "change": {"a": {"set": {"token": "t1", "agent": "pf-a", "nudges": 0, "attempts": {"main": 1}}}},
+    "do": [{"send": {"goal": "a", "what": "step", "text": ""}}]
+  },
+  {
+    "name": "a person has finished the goal during the launch",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "marked_by_human_at": 9}]},
+    "event": {"type": "launched", "goal": "a", "token": "t1", "seen": ["launching", null, null, null, null, false]},
+    "refuse": {"kind": "stale", "text": "INFO a: changed by a person in the meantime, leaving it as it is"}
+  },
+  {
+    "name": "the launch failed",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "parked_by": "check",
+          "done_ready_at": 3,
+          "idle_since": 2
+        }
+      ]
+    },
+    "event": {"type": "launch_failed", "goal": "a", "reason": "cannot create a workspace: no"},
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "cannot create a workspace: no", "parked_at": 10000},
+        "unset": ["parked_by", "done_ready_at", "idle_since"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: cannot create a workspace: no"},
+      {"notify": {"title": "pefleet: a is parked", "body": "cannot create a workspace: no"}}
+    ]
+  },
+  {
+    "name": "the prompt of a goal without steps has arrived",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "token": "t1"}]},
+    "event": {"type": "delivered", "goal": "a", "what": "step", "sends": 1},
+    "change": {
+      "a": {
+        "set": {"status": "running", "prompt_sends": 1, "started_at": 10000, "step_started_at": 10000, "prompted_step": 0}
+      }
+    },
+    "do": [{"log": "START a: pf-a"}]
+  },
+  {
+    "name": "the feedback for this step went with the prompt",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "token": "t1",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}],
+          "feedback": [{"step": "two", "text": "x"}, {"step": "one", "text": "y"}, {"step": "two", "delivered_at": 5}]
+        }
+      ]
+    },
+    "event": {"type": "delivered", "goal": "a", "what": "step", "sends": 2},
+    "change": {
+      "a": {
+        "set": {
+          "status": "running",
+          "prompt_sends": 2,
+          "started_at": 10000,
+          "step_started_at": 10000,
+          "prompted_step": 1,
+          "feedback": [
+            {"step": "two", "text": "x", "delivered_at": 10000},
+            {"step": "one", "text": "y"},
+            {"step": "two", "delivered_at": 5}
+          ]
+        }
+      }
+    },
+    "do": [{"log": "START a: pf-a (step 2/2 two)"}]
+  },
+  {
+    "name": "nobody knows whether the prompt has arrived",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "token": "t1"}]},
+    "event": {
+      "type": "not_delivered",
+      "goal": "a",
+      "what": "step",
+      "reason": "cannot confirm that the prompt arrived (sent twice)"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "cannot confirm that the prompt arrived (sent twice)", "parked_at": 10000}
+      }
+    },
+    "do": [
+      {"log": "PARK a: cannot confirm that the prompt arrived (sent twice)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "cannot confirm that the prompt arrived (sent twice)"}}
+    ]
+  },
+  {
+    "name": "the last process ended during a launch",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "token": "t1"}]},
+    "event": {"type": "recovered", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "the last launch was interrupted (the prompt may or may not have been sent)",
+          "parked_at": 10000
+        }
+      }
+    },
+    "do": [
+      {"log": "PARK a: the last launch was interrupted (the prompt may or may not have been sent)"},
+      {
+        "notify": {
+          "title": "pefleet: a is parked",
+          "body": "the last launch was interrupted (the prompt may or may not have been sent)"
+        }
+      }
+    ]
+  }
+]

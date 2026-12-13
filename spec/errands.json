@@ -1,0 +1,1443 @@
+[
+  {
+    "name": "the watchers are due: is the worker free?",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {}},
+    "refuse": {"kind": "need", "fact": "worker"}
+  },
+  {
+    "name": "the watchers run one after the other",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "watched_at": 9700
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "change": {"a": {"set": {"watched_at": 10000}}},
+    "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": false}}]
+  },
+  {
+    "name": "they are not due yet",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "watched_at": 9701
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "do": []
+  },
+  {
+    "name": "an errand had to wait, and can start now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "watched_at": 9999,
+          "errand_wait": true
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "change": {"a": {"set": {"watched_at": 10000}, "unset": ["errand_wait"]}},
+    "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": true}}]
+  },
+  {
+    "name": "an errand had to wait, and still has to",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "watched_at": 9999,
+          "errand_wait": true
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "do": []
+  },
+  {
+    "name": "the worker is at a question",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "blocked"}},
+    "do": []
+  },
+  {
+    "name": "the worker is busy",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "working", "record": "none"}},
+    "do": []
+  },
+  {
+    "name": "an agent of the worker still runs",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {
+      "type": "look",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": {"path": "/t", "last": 9990, "agents": true}}
+    },
+    "do": []
+  },
+  {
+    "name": "a done goal is watched through the last gate it passed, until it is cleaned",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]}
+          ],
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "change": {"a": {"set": {"watched_at": 10000}}},
+    "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": false}}]
+  },
+  {
+    "name": "a done goal that has been cleaned",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "do": []
+  },
+  {
+    "name": "nothing is wrong, and what was is forgotten",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "watching": {"w/x": {"note": "n", "told": ["person"]}, "w/y": {"note": "m"}}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fine",
+      "message": "",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {"a": {"set": {"watching": {"w/y": {"note": "m"}}}}},
+    "do": [{"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}]
+  },
+  {
+    "name": "the last watcher",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 1,
+      "name": "w/y",
+      "waited": false,
+      "answer": "later",
+      "message": "",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "do": []
+  },
+  {
+    "name": "the worker gets an errand",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "nudges": 1,
+          "nudged_at": 5,
+          "idle_since": 5,
+          "command_wait": "x",
+          "check_state": {},
+          "watching": {"w/x": {"note": "n"}},
+          "warnings": [{"step": "look", "check": "c"}, {"step": "one", "check": "c"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": " key 1 \n\nfix this\nand that",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {
+      "a": {
+        "set": {
+          "token": "t2",
+          "started_at": 10000,
+          "nudges": 0,
+          "errand": {
+            "watcher": "w/x",
+            "key": "key 1",
+            "text": "\nfix this\nand that",
+            "at": 10000,
+            "sender": 77,
+            "sent_at": null
+          },
+          "errands": [{"key": "key 1", "watcher": "w/x", "gate": "look", "at": 10000}],
+          "watching": {},
+          "warnings": [{"step": "one", "check": "c"}]
+        },
+        "unset": ["nudged_at", "idle_since", "command_wait", "check_state"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: from w/x (key 1): fix this"},
+      {"send": {"goal": "a", "what": "errand", "text": "\nfix this\nand that"}}
+    ]
+  },
+  {
+    "name": "a request without a text",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "key 1\n \n",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watching": {"w/x": {"note": "it is broken: it asked for a fix without a key and a request ", "told": ["broken"]}}
+        }
+      }
+    },
+    "do": [
+      {"log": "WATCH a: w/x: it is broken: it asked for a fix without a key and a request "},
+      {
+        "notify": {
+          "title": "pefleet: a needs a person",
+          "body": "w/x: it is broken: it asked for a fix without a key and a request "
+        }
+      },
+      {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
+    ]
+  },
+  {
+    "name": "a request without a key",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "  \nfix this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watching": {"w/x": {"note": "it is broken: it asked for a fix without a key and a request ", "told": ["broken"]}}
+        }
+      }
+    },
+    "do": [
+      {"log": "WATCH a: w/x: it is broken: it asked for a fix without a key and a request "},
+      {
+        "notify": {
+          "title": "pefleet: a needs a person",
+          "body": "w/x: it is broken: it asked for a fix without a key and a request "
+        }
+      },
+      {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
+    ]
+  },
+  {
+    "name": "an errand with this key did not help",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "errands": [{"key": "key 1", "result": "done"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "key 1\nfix this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {
+      "a": {
+        "set": {
+          "errands": [{"key": "key 1", "result": "done", "told": true}],
+          "watching": {"w/x": {"note": "an errand did not fix this: fix this "}}
+        }
+      }
+    },
+    "do": [
+      {"log": "WATCH a: w/x asks again for key 1"},
+      {"notify": {"title": "pefleet: a needs a person", "body": "w/x: an errand did not fix this: fix this "}},
+      {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
+    ]
+  },
+  {
+    "name": "a person hears about that once, and the reason of a failure stays",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "errands": [{"key": "key 1", "told": true}],
+          "watching": {"w/x": {"note": "its errand failed: x"}}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "key 1\nfix this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "do": [{"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}]
+  },
+  {
+    "name": "the request cannot be built",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "key 1\nfix this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77,
+      "body_error": "cannot read rules"
+    },
+    "change": {
+      "a": {"set": {"watching": {"w/x": {"note": "cannot build the request: cannot read rules ", "told": ["broken"]}}}}
+    },
+    "do": [
+      {"log": "WATCH a: w/x: cannot build the request: cannot read rules "},
+      {
+        "notify": {"title": "pefleet: a needs a person", "body": "w/x: cannot build the request: cannot read rules "}
+      },
+      {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
+    ]
+  },
+  {
+    "name": "too many errands are open",
+    "config": {"max_errands": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t9",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "key 1\nfix this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {"a": {"set": {"errand_wait": true}}},
+    "do": [
+      {"log": "WAIT a: an errand from w/x has to wait"},
+      {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
+    ]
+  },
+  {
+    "name": "another goal holds a resource. The wait is logged once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]}
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": true,
+      "answer": "fix",
+      "message": "key 1\nfix this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {"a": {"set": {"errand_wait": true}}},
+    "do": [{"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": true}}]
+  },
+  {
+    "name": "the worker has become busy meanwhile",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "key 1\nfix this",
+      "facts": {"worker": "blocked"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {"a": {"set": {"errand_wait": true}}},
+    "do": [
+      {"log": "WAIT a: an errand from w/x has to wait"},
+      {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
+    ]
+  },
+  {
+    "name": "a watcher needs a person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "watching": {"w/x": {"note": "n", "told": ["broken"]}}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "person",
+      "message": "look\nhere",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {"a": {"set": {"watching": {"w/x": {"note": "look here ", "told": ["broken", "person"]}}}}},
+    "do": [
+      {"log": "WATCH a: w/x: look here "},
+      {"notify": {"title": "pefleet: a needs a person", "body": "w/x: look here "}},
+      {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
+    ]
+  },
+  {
+    "name": "a person hears about each kind of trouble once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "watching": {"w/x": {"note": "n", "told": ["person"]}}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "person",
+      "message": "now this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {"a": {"set": {"watching": {"w/x": {"note": "now this ", "told": ["person"]}}}}},
+    "do": [{"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}]
+  },
+  {
+    "name": "the gate was approved while the watcher ran",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "step": 2,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "k\nx",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77,
+      "seen": ["gate", "t1", 1, null, "/w", false]
+    },
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "the errand has arrived",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9900, "sent_at": null, "sender": 77},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "delivered", "goal": "a", "what": "errand", "sends": 1},
+    "change": {
+      "a": {
+        "set": {
+          "prompt_sends": 1,
+          "started_at": 10000,
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9900, "sent_at": 10000, "sender": 77}
+        }
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "the errand has not arrived. The goal stays at its gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9900, "sent_at": null, "sender": 77},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "not_delivered",
+      "goal": "a",
+      "what": "errand",
+      "reason": "cannot confirm that the prompt arrived (sent twice)"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "watching": {"w/x": {"note": "its errand failed: cannot confirm that the prompt arrived (sent twice)"}},
+          "errands": [
+            {
+              "key": "k1",
+              "watcher": "w/x",
+              "gate": "look",
+              "at": 9000,
+              "result": "failed",
+              "ended_at": 10000,
+              "why": "cannot confirm that the prompt arrived (sent twice)"
+            }
+          ]
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: cannot confirm that the prompt arrived (sent twice)"},
+      {
+        "notify": {"title": "pefleet: an errand of a failed", "body": "cannot confirm that the prompt arrived (sent twice)"}
+      }
+    ]
+  },
+  {
+    "name": "an errand was being sent: has it arrived?",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9900, "sent_at": null, "sender": 77},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "recovered", "goal": "a"},
+    "refuse": {"kind": "need", "fact": "arrival"}
+  },
+  {
+    "name": "it has arrived",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9900, "sent_at": null, "sender": 77},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "recovered", "goal": "a", "arrived": true},
+    "change": {
+      "a": {
+        "set": {
+          "started_at": 10000,
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9900, "sent_at": 10000, "sender": 77}
+        }
+      }
+    },
+    "do": [{"log": "INFO a: carrying on with the errand that was being sent"}]
+  },
+  {
+    "name": "it has not arrived, and is never sent again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9900, "sent_at": null, "sender": 77},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "recovered", "goal": "a", "arrived": false},
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "watching": {
+            "w/x": {"note": "its errand failed: pefleet stopped while it sent the errand (it may or may not have arrived)"}
+          },
+          "errands": [
+            {
+              "key": "k1",
+              "watcher": "w/x",
+              "gate": "look",
+              "at": 9000,
+              "result": "failed",
+              "ended_at": 10000,
+              "why": "pefleet stopped while it sent the errand (it may or may not have arrived)"
+            }
+          ]
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: pefleet stopped while it sent the errand (it may or may not have arrived)"},
+      {
+        "notify": {
+          "title": "pefleet: an errand of a failed",
+          "body": "pefleet stopped while it sent the errand (it may or may not have arrived)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "another process is sending it right now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9900, "sent_at": null, "sender": 77},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "recovered", "goal": "a", "sender_alive": true},
+    "do": []
+  },
+  {
+    "name": "after that long, the process is another one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9669, "sent_at": null, "sender": 77},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "recovered", "goal": "a", "sender_alive": true},
+    "refuse": {"kind": "need", "fact": "arrival"}
+  },
+  {
+    "name": "the errand is done after its checks",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": []},
+      "token": "t2"
+    },
+    "do": [{"run_check": {"goal": "a", "index": 0, "name": "c/a"}}]
+  },
+  {
+    "name": "the goal stays at its gate, with the new commit",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w",
+          "reached": {"look": {"at": 1, "commit": "old"}}
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abc"}},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000, "result": "done", "ended_at": 10000}]
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [{"log": "ERRAND a: done"}]
+  },
+  {
+    "name": "the errand needs a person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": {"human": "how?"}}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "watching": {"w/x": {"note": "its errand failed: needs a human decision: how?"}},
+          "errands": [
+            {
+              "key": "k1",
+              "watcher": "w/x",
+              "gate": "look",
+              "at": 9000,
+              "result": "failed",
+              "ended_at": 10000,
+              "why": "needs a human decision: how?"
+            }
+          ]
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: needs a human decision: how?"},
+      {"notify": {"title": "pefleet: an errand of a failed", "body": "needs a human decision: how?"}}
+    ]
+  },
+  {
+    "name": "the time limit of an errand is that of the goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w",
+          "timeout_min": 1
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing"}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "watching": {"w/x": {"note": "its errand failed: timed out (1 min, agent status: idle)"}},
+          "errands": [
+            {
+              "key": "k1",
+              "watcher": "w/x",
+              "gate": "look",
+              "at": 9000,
+              "result": "failed",
+              "ended_at": 10000,
+              "why": "timed out (1 min, agent status: idle)"
+            }
+          ]
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: timed out (1 min, agent status: idle)"},
+      {"notify": {"title": "pefleet: an errand of a failed", "body": "timed out (1 min, agent status: idle)"}}
+    ]
+  },
+  {
+    "name": "a check of the errand needs a person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "person",
+      "message": "hm",
+      "token": "t2",
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "watching": {"w/x": {"note": "its errand failed: the check c/a needs a person: hm "}},
+          "errands": [
+            {
+              "key": "k1",
+              "watcher": "w/x",
+              "gate": "look",
+              "at": 9000,
+              "result": "failed",
+              "ended_at": 10000,
+              "why": "the check c/a needs a person: hm "
+            }
+          ]
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: the check c/a needs a person: hm "},
+      {"notify": {"title": "pefleet: an errand of a failed", "body": "the check c/a needs a person: hm "}}
+    ]
+  },
+  {
+    "name": "the errand of a done goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000, "result": "done", "ended_at": 10000}]
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [{"log": "ERRAND a: done"}]
+  }
+]

@@ -1,0 +1,357 @@
+[
+  {
+    "name": "a verdict approves",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000},
+      "commit": "abc"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "review-tool", "via": "verdict:x.json"}],
+          "reached": {"two": {"at": 10000, "commit": "abc"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [{"log": "VERDICT a: approved gate look (by review-tool, x.json)"}]
+  },
+  {
+    "name": "a verdict approves the last gate, and gives the time as another number",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "look", "type": "gate"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000.0}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [{"gate": "look", "at": 10000, "source": "review-tool", "via": "verdict:x.json"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [{"log": "VERDICT a: approved gate look (by review-tool, x.json)"}, {"log": "DONE a"}]
+  },
+  {
+    "name": "a verdict rejects",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "reject",
+      "goal": "a",
+      "text": "again",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [
+            {
+              "step": "one",
+              "from": "look",
+              "text": "again",
+              "at": 10000,
+              "source": "review-tool",
+              "via": "verdict:x.json"
+            }
+          ]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [{"log": "VERDICT a: rejected at gate look, back to step 1/3 one (by review-tool, x.json)"}]
+  },
+  {
+    "name": "a verdict for an unknown goal",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "approve",
+      "goal": "zzz",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000}
+    },
+    "refuse": {"kind": "no", "text": "unknown goal: zzz"}
+  },
+  {
+    "name": "a verdict for a goal that is not at a gate",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running"}]},
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000}
+    },
+    "refuse": {"kind": "no", "text": "a is not stopped at a gate (status: running)"}
+  },
+  {
+    "name": "a verdict for another gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "try", "since": 1000}
+    },
+    "refuse": {"kind": "no", "text": "a is stopped at another gate (look)"}
+  },
+  {
+    "name": "a verdict for an earlier stop",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "reject",
+      "goal": "a",
+      "text": "again",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 999}
+    },
+    "refuse": {"kind": "no", "text": "outdated verdict (not for the current stop of a)"}
+  },
+  {
+    "name": "a verdict that names a step that is none",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "reject",
+      "goal": "a",
+      "text": "again",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000},
+      "to": "zzz"
+    },
+    "refuse": {"kind": "no", "text": "not a work step at or before the current one: zzz"}
+  },
+  {
+    "name": "an approval waits for the errand",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000}
+    },
+    "refuse": {
+      "kind": "wait",
+      "text": "the worker of a is on an errand from w/x, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
+    }
+  },
+  {
+    "name": "an outdated approval does not",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 999}
+    },
+    "refuse": {"kind": "no", "text": "outdated verdict (not for the current stop of a)"}
+  },
+  {
+    "name": "a rejection does not wait for the errand either",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "reject",
+      "goal": "a",
+      "text": "again",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": true,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [
+            {
+              "step": "one",
+              "from": "look",
+              "text": "again",
+              "at": 10000,
+              "source": "review-tool",
+              "via": "verdict:x.json"
+            }
+          ],
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000, "result": "cancelled", "ended_at": 10000}]
+        },
+        "unset": ["gate_since", "errand"]
+      }
+    },
+    "do": [{"log": "VERDICT a: rejected at gate look, back to step 1/3 one (by review-tool, x.json)"}]
+  }
+]

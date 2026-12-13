@@ -1,0 +1,553 @@
+[
+  {
+    "name": "first the kernel asks for the worker",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {}, "token": "t2"},
+    "refuse": {"kind": "need", "fact": "worker"}
+  },
+  {
+    "name": "a worker that is idle: is there a declaration?",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle"}, "token": "t2"},
+    "refuse": {"kind": "need", "fact": "screen"}
+  },
+  {
+    "name": "a worker that is busy: is it, according to its transcript?",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working"}, "token": "t2"},
+    "refuse": {"kind": "need", "fact": "record"}
+  },
+  {
+    "name": "a declaration: does an agent still run in the background?",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done"}, "token": "t2"},
+    "refuse": {"kind": "need", "fact": "record"}
+  },
+  {
+    "name": "a declaration: are the conditions met?",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none"},
+      "token": "t2"
+    },
+    "refuse": {"kind": "need", "fact": "unmet"}
+  },
+  {
+    "name": "the step is complete: at which commit?",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": []},
+      "token": "t2"
+    },
+    "refuse": {"kind": "need", "fact": "commit"}
+  },
+  {
+    "name": "a goal without steps is done",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "idle_since": 5
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "done", "done_at": 10000}, "unset": ["idle_since"]}},
+    "do": [{"log": "DONE a"}]
+  },
+  {
+    "name": "the next step starts at once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "launching", "step": 1, "reached": {"two": {"at": 10000, "commit": "abc"}}}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "without a worktree there is no commit to record",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": ""},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "launching", "step": 1}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "another goal holds what the next step needs",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["port"]}
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "waiting", "step": 1, "reached": {"two": {"at": 10000, "commit": "abc"}}}}},
+    "do": [{"log": "WAIT a: step 2/2 two waits for its resources (res:port)"}]
+  },
+  {
+    "name": "the next step is a gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "note": "read it"},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "warnings": [{"step": "one", "check": "c/b"}, {"step": "one", "check": "c/a"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "step": 1, "gate_since": 10000, "reached": {"look": {"at": 10000, "commit": "abc"}}}
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look"},
+      {
+        "notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  read it  (warnings from c/a, c/b)"}
+      }
+    ]
+  },
+  {
+    "name": "it declared completion too early",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "nudges": 0,
+          "idle_since": 7
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "record": "none",
+        "screen": "done",
+        "unmet": ["missing artifact: /w/x", "uncommitted changes: 2"],
+        "commit": "abc"
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"token": "t2", "nudges": 1, "nudged_at": 10000}, "unset": ["idle_since"]}},
+    "do": [
+      {
+        "log": "NUDGE a: declared completion without meeting the conditions: missing artifact: /w/x uncommitted changes: 2 "
+      },
+      {
+        "send": {
+          "goal": "a",
+          "what": "declare_again",
+          "text": "You declared completion, but these conditions are not met. Fix them, then declare completion again:\nmissing artifact: /w/x\nuncommitted changes: 2"
+        }
+      }
+    ]
+  },
+  {
+    "name": "it declared completion too early once more",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "nudges": 1
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": ["uncommitted changes: 2"], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "declared completion without meeting the conditions: uncommitted changes: 2 ",
+          "parked_at": 10000
+        }
+      }
+    },
+    "do": [
+      {"log": "PARK a: declared completion without meeting the conditions: uncommitted changes: 2 "},
+      {
+        "notify": {
+          "title": "pefleet: a is parked",
+          "body": "declared completion without meeting the conditions: uncommitted changes: 2 "
+        }
+      }
+    ]
+  },
+  {
+    "name": "it needs a person",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": {"human": "which one?", "after_done": true}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "park", "park_reason": "needs a human decision: which one?", "parked_at": 10000}}},
+    "do": [
+      {"log": "PARK a: needs a human decision: which one?"},
+      {"notify": {"title": "pefleet: a is parked", "body": "needs a human decision: which one?"}}
+    ]
+  },
+  {
+    "name": "a declaration counts although a dialog is open now",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "done", "done_at": 10000}}},
+    "do": [{"log": "DONE a"}]
+  },
+  {
+    "name": "an approval is never answered",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "the agent is waiting for an approval or an answer", "parked_at": 10000}
+      }
+    },
+    "do": [
+      {"log": "PARK a: the agent is waiting for an approval or an answer"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the agent is waiting for an approval or an answer"}}
+    ]
+  },
+  {
+    "name": "the worker is gone",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone"}, "token": "t2"},
+    "change": {"a": {"set": {"status": "park", "park_reason": "the worker is gone (pf-a)", "parked_at": 10000}}},
+    "do": [
+      {"log": "PARK a: the worker is gone (pf-a)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the worker is gone (pf-a)"}}
+    ]
+  },
+  {
+    "name": "a declaration does not count while an agent runs in the background",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": {"path": "/t", "last": 9990, "agents": true}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"transcript": "/t", "transcript_token": "t1"}}},
+    "do": []
+  },
+  {
+    "name": "after a long silence that agent is taken for lost",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 7500, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "record": {"path": "/t", "last": 8100, "agents": true},
+        "screen": "done",
+        "unmet": [],
+        "commit": "abc"
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "done", "done_at": 10000}}},
+    "do": [{"log": "DONE a"}]
+  },
+  {
+    "name": "a worker that only looks busy has declared completion",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9500, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "record": {"path": "/t", "last": 9879}, "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "done", "done_at": 10000}}},
+    "do": [{"log": "DONE a"}]
+  },
+  {
+    "name": "a busy worker is left alone, even if a declaration is on the screen",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "record": {"path": "/t", "last": 9990}, "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"transcript": "/t", "transcript_token": "t1"}}},
+    "do": []
+  },
+  {
+    "name": "the default time limit",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 6399, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "record": "none"}, "token": "t2"},
+    "change": {
+      "a": {"set": {"status": "park", "park_reason": "timed out (60 min, agent status: working)", "parked_at": 10000}}
+    },
+    "do": [
+      {"log": "PARK a: timed out (60 min, agent status: working)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "timed out (60 min, agent status: working)"}}
+    ]
+  },
+  {
+    "name": "the time limit is not over yet",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 6400, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "record": "none"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "the time limit of the step comes before that of the goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9699,
+          "prompted_step": 0,
+          "timeout_min": 90,
+          "steps": [{"name": "one", "prompt": "do one", "timeout_min": 5}]
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "nothing"}, "token": "t2"},
+    "change": {"a": {"set": {"status": "park", "park_reason": "timed out (5 min, agent status: idle)", "parked_at": 10000}}},
+    "do": [
+      {"log": "PARK a: timed out (5 min, agent status: idle)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "timed out (5 min, agent status: idle)"}}
+    ]
+  },
+  {
+    "name": "a time limit of 0 is a limit",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9999,
+          "prompted_step": 0,
+          "timeout_min": 0
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "unknown", "screen": "nothing"}, "token": "t2"},
+    "change": {
+      "a": {"set": {"status": "park", "park_reason": "timed out (0 min, agent status: unknown)", "parked_at": 10000}}
+    },
+    "do": [
+      {"log": "PARK a: timed out (0 min, agent status: unknown)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "timed out (0 min, agent status: unknown)"}}
+    ]
+  },
+  {
+    "name": "a time limit of null is none",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9999,
+          "prompted_step": 0,
+          "timeout_min": null
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "unknown", "screen": "nothing", "record": "none"},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "a person has reset the goal meanwhile",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending", "token": "t1"}]},
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2",
+      "seen": ["running", "t1", null, null, null, false]
+    },
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "a person has resumed the goal meanwhile",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2",
+      "seen": ["running", "t0", null, null, null, false]
+    },
+    "refuse": {"kind": "stale"}
+  }
+]

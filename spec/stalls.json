@@ -1,0 +1,657 @@
+[
+  {
+    "name": "idle and silent: one nudge",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 9879}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}}},
+    "do": [
+      {"log": "NUDGE a: stalled: idle without a declaration, and the transcript has been silent for 2m01s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "idle, but not silent for long",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 9880}},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "the second time a person takes over",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "nudges": 1
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 9879}},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "park",
+          "park_reason": "stalled: idle without a declaration, and the transcript has been silent for 2m01s",
+          "parked_at": 10000
+        }
+      }
+    },
+    "do": [
+      {"log": "PARK a: stalled: idle without a declaration, and the transcript has been silent for 2m01s"},
+      {
+        "notify": {
+          "title": "pefleet: a is parked",
+          "body": "stalled: idle without a declaration, and the transcript has been silent for 2m01s"
+        }
+      }
+    ]
+  },
+  {
+    "name": "silence counts from the nudge",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "nudges": 1,
+          "nudged_at": 9940
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 7000}},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "silence counts from the request",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9940,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 7000}},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "a new transcript is remembered, and the time without one forgotten",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "idle_since": 5,
+          "transcript": "/old",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 9990}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"transcript": "/t", "transcript_token": "t1"}, "unset": ["idle_since"]}},
+    "do": []
+  },
+  {
+    "name": "a tool call without a result: does a command run?",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 9800, "tools": "Bash"}},
+      "token": "t2"
+    },
+    "refuse": {"kind": "need", "fact": "commands"}
+  },
+  {
+    "name": "the worker waits for a command",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "screen": "nothing",
+        "record": {"path": "/t", "last": 9800, "tools": "Bash"},
+        "commands": true
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"command_wait": "Bash"}}},
+    "do": [{"log": "INFO a: the transcript has been silent for 3m20s, but the worker is waiting for a command (Bash)"}]
+  },
+  {
+    "name": "that is logged once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "command_wait": "Bash"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "screen": "nothing",
+        "record": {"path": "/t", "last": 9800, "tools": "Bash"},
+        "commands": true
+      },
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "a command in the background",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "screen": "nothing",
+        "record": {"path": "/t", "last": 9800, "background": true},
+        "commands": true
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"command_wait": "in the background"}}},
+    "do": [
+      {
+        "log": "INFO a: the transcript has been silent for 3m20s, but the worker is waiting for a command (in the background)"
+      }
+    ]
+  },
+  {
+    "name": "an agent in the background is no process of its own",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 9800, "agents": true}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"command_wait": "an agent in the background"}}},
+    "do": [
+      {
+        "log": "INFO a: the transcript has been silent for 3m20s, but the worker is waiting for a command (an agent in the background)"
+      }
+    ]
+  },
+  {
+    "name": "no process runs, so a command does not explain the silence",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "command_wait": "Bash"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "idle",
+        "screen": "nothing",
+        "record": {"path": "/t", "last": 9800, "tools": "Bash"},
+        "commands": false
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}, "unset": ["command_wait"]}},
+    "do": [
+      {"log": "NUDGE a: stalled: idle without a declaration, and the transcript has been silent for 3m20s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "commands do not count with command_wait off",
+    "config": {"command_wait": false},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 9800, "tools": "Bash"}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}}},
+    "do": [
+      {"log": "NUDGE a: stalled: idle without a declaration, and the transcript has been silent for 3m20s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "busy and silent for a short time",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "command_wait": "Bash"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "record": {"path": "/t", "last": 9700, "tools": "Bash"}},
+      "token": "t2"
+    },
+    "change": {"a": {"unset": ["command_wait"]}},
+    "do": []
+  },
+  {
+    "name": "busy and silent for too long",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 9699}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}}},
+    "do": [
+      {"log": "NUDGE a: stalled: looks busy, but the transcript has been silent for 5m01s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Nothing has been recorded from you for a while. If you are only waiting for something slow to finish, keep waiting. If you are stuck, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "busy and silent, with that check off",
+    "config": {"stall_secs": 0},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 7000}},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "a command takes too long",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "command_wait": "Bash"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "record": {"path": "/t", "last": 8199, "tools": "Bash"}, "commands": true},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}}},
+    "do": [
+      {"log": "NUDGE a: stalled: waiting for a command (Bash) for 30m01s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Nothing has been recorded from you for a while. If you are only waiting for something slow to finish, keep waiting. If you are stuck, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "a command may take as long as it likes",
+    "config": {"stall_command_secs": 0},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "command_wait": "Bash"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "record": {"path": "/t", "last": 7000, "tools": "Bash"}, "commands": true},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "without a transcript, the time of being idle is remembered",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9900, "prompted_step": 0}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": "none"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"idle_since": 10000}}},
+    "do": []
+  },
+  {
+    "name": "without a transcript, idle for a short time",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "idle_since": 9880
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": "none"},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "without a transcript, idle for too long",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "idle_since": 9879
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": "none"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}, "unset": ["idle_since"]}},
+    "do": [
+      {"log": "NUDGE a: stalled: still idle without a declaration (no transcript)"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "without a transcript, busy again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "idle_since": 9879
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "working", "record": "none"}, "token": "t2"},
+    "change": {"a": {"unset": ["idle_since"]}},
+    "do": []
+  }
+]
