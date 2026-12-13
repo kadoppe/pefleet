@@ -58,7 +58,7 @@ const LAYERS: &[&[&str]] = &[
 
 /// The files in `drivers/` that know one tool each. A directory with the same name belongs to the file.
 const DRIVERS: &[&str] = &[
-    "claude", "desktop", "github", "herdr", "reports", "rex", "tmux", "worktree",
+    "claude", "desktop", "github", "herdr", "orca", "reports", "rex", "tmux", "worktree",
 ];
 
 /// The other files in `drivers/`. Everybody may use these. But only `settings.rs` builds a terminal from what
@@ -74,7 +74,7 @@ const HELPERS: &[&str] = &[
 
 /// The names that only a driver may contain, in any case. `rex` counts only as a word
 /// of its own, also in `RexWindow`, because others contain these letters: `OsStrExt`.
-const NAMES: &[&str] = &["claude", "herdr", "osascript", "rex", "tmux"];
+const NAMES: &[&str] = &["claude", "herdr", "orca", "osascript", "rex", "tmux"];
 
 /// What the kernel must not use of `std`. `path` is not here, because comparing paths is fine. But `Path::exists`
 /// and the like look at the disk, and only a review can see that.
@@ -85,8 +85,8 @@ const PRINTING: &[&str] = &["dbg!", "eprint!", "eprintln!", "print!", "println!"
 
 /// How many lines outside of the drivers have one of the [`NAMES`]. All other files have none.
 const NAMED: &[(&str, usize)] = &[
-    ("crates/pefleet/src/drivers/mod.rs", 4), // one `pub mod` for each driver
-    ("crates/pefleet/src/drivers/terminals.rs", 3), // one line for each terminal
+    ("crates/pefleet/src/drivers/mod.rs", 5), // one `pub mod` for each driver
+    ("crates/pefleet/src/drivers/terminals.rs", 4), // one line for each terminal
     ("crates/pefleet/src/settings.rs", 11),
 ];
 

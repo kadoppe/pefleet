@@ -97,11 +97,11 @@ fn a_failed_check_sends_the_reason_and_passes_after_the_fix() {
 #[test]
 fn a_terminal_that_does_not_exist_stops_only_its_own_goal() {
     play_on_one_terminal(|s| {
-        let why = "a: there is no terminal called nosuch (use one of: herdr rex tmux)";
+        let why = "a: there is no terminal called nosuch (use one of: herdr rex tmux orca)";
         assert_eq!(s.refused("add a A --backend nosuch").trim_end(), why);
         assert!(
             s.refused("adopt x")
-                .contains(" [--backend herdr|rex|tmux] ")
+                .contains(" [--backend herdr|rex|tmux|orca] ")
         );
         s.run("add a A");
         s.run("add b B");

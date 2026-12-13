@@ -17,6 +17,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pefleet::daemon;
 use pefleet::drivers::delivery::Pace;
 use pefleet::drivers::herdr::Herdr;
+use pefleet::drivers::orca::Orca;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::reports::Reports;
 use pefleet::drivers::rex::Rex;
@@ -189,6 +190,36 @@ impl Stage {
         }
     }
 
+    pub fn orca(&self) -> Orca {
+        let Tmux {
+            reports,
+            ps,
+            limits,
+            read_lines,
+            ready_secs,
+            verify,
+            settle,
+            second,
+            osascript,
+            notify_send,
+            ..
+        } = self.tmux();
+        Orca {
+            program: self.fake("orca"),
+            cwd: self.dir.to_path_buf(),
+            reports,
+            ps,
+            limits,
+            read_lines,
+            ready_secs,
+            verify,
+            settle,
+            second,
+            osascript,
+            notify_send,
+        }
+    }
+
     /// What the stand-in for the agent does with its next prompt. See tests/fake-herdr.
     pub fn behave(&self, name: &str, behavior: &str) {
         write(&self.stub.join("behavior").join(name), behavior);
@@ -221,6 +252,7 @@ impl Stage {
             ("PEFLEET_REX", fake("fake-rex")),
             ("PEFLEET_TMUX", fake("fake-tmux")),
             ("PEFLEET_TMUX_ENTER_DELAY", "0".into()),
+            ("PEFLEET_ORCA", fake("fake-orca")),
             ("PEFLEET_CLAUDE", fake("fake-claude")),
             ("PEFLEET_PS", fake("fake-ps")),
             ("PEFLEET_NOTIFY", fake("fake-notify")),
@@ -276,7 +308,7 @@ impl Stage {
         let mut command = Command::new(program.into());
         for (name, _) in std::env::vars_os() {
             let of = |prefix| name.to_string_lossy().starts_with(prefix);
-            if ["PEFLEET_", "HERDR_", "REX_"].into_iter().any(of) {
+            if ["PEFLEET_", "HERDR_", "REX_", "ORCA_"].into_iter().any(of) {
                 command.env_remove(name);
             }
         }

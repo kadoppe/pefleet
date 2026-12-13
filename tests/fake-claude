@@ -1,17 +1,24 @@
 #!/bin/bash
 # A stand-in for Claude Code as a person starts it, and for what pefleet asks it: its version, and the list of its
-# sessions. Those are the panes of fake-tmux. Workers are played by fake-herdr. Tests that look for it in PATH give
-# it the name `claude`.
+# sessions. Those are the panes of fake-tmux and the terminals of fake-orca. Workers are played by fake-herdr. Tests
+# that look for it in PATH give it the name `claude`.
 #
 # State, under $STUB:
 #   claude-version        what --version prints
 #   claude-sessions.json  what "agents --json" prints instead of the panes (written by the test)
 #   claude-old            if this file exists, "agents --json" fails as in a version without it
-#   unlisted              if this file exists, no session of fake-tmux is in the list
+#   unlisted              if this file exists, no session of a worker is in the list
 #   claude-calls.log      every question, with the configuration directory
 #   claude-started        one line each: the PID, the directory, the first line of the standard input, and the arguments
 set -u
 STUB="${STUB:?STUB is not set}"
+
+session() { # session <state> <id> <pid, as a part of JSON, or nothing>
+  local state="$1"
+  # "done" is a word of Herdr: the turn is over, and nobody has looked yet. Claude Code says idle.
+  case "$state" in working) state=busy ;; blocked) state=waiting ;; "done") state=idle ;; esac
+  printf ', {%s"sessionId": "session-%s", "status": "%s"}' "$3" "$2" "$state"
+}
 
 case "$*" in
   --version | "agents --json") echo "$* ${CLAUDE_CONFIG_DIR:-}" >> "$STUB/claude-calls.log" ;;
@@ -30,11 +37,17 @@ case "$*" in
       pane="${pane##*/}"
       [ -f "$STUB/agents/${name%%_*}" ] || continue
       read -r state _ < "$STUB/agents/${name%%_*}"
-      # "done" is a word of Herdr: the turn is over, and nobody has looked yet. Claude Code says idle.
-      case "$state" in working) state=busy ;; blocked) state=waiting ;; "done") state=idle ;; esac
       # Where a test sets the process of a pane, two agents can have the same one.
       pid=""; [ -f "$STUB/procinfo/$pane" ] || pid="\"pid\": 900${pane#%}, "
-      printf ', {%s"sessionId": "session-%s", "status": "%s"}' "$pid" "$pane" "$state"
+      session "$state" "$pane" "$pid"
+    done
+    for terminal in "$STUB"/orca/*; do
+      [ -d "$terminal" ] && [ ! -f "$STUB/unlisted" ] || continue
+      { read -r name < "$terminal/agent" && read -r pid < "$terminal/pid"; } 2>/dev/null || continue
+      [ -f "$STUB/agents/$name" ] || continue
+      read -r state _ < "$STUB/agents/$name"
+      id="$pid"; [ ! -f "$STUB/procinfo/${terminal##*/}" ] || read -r pid < "$STUB/procinfo/${terminal##*/}"
+      session "$state" "$id" "\"pid\": $pid, "
     done
     echo "]"; exit 0 ;;
 esac

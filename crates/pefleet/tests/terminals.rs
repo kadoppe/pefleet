@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use common::{Stage, info, pace, read, root, script, warn, write};
 use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch};
 use pefleet::drivers::herdr::Herdr;
+use pefleet::drivers::orca::Orca;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::reports;
 use pefleet::drivers::rex::Rex;
@@ -33,6 +34,7 @@ enum Kind {
     Herdr,
     Rex,
     Tmux,
+    Orca,
 }
 
 fn terminal(kind: Kind, stage: &Stage) -> Box<dyn Terminal> {
@@ -40,6 +42,7 @@ fn terminal(kind: Kind, stage: &Stage) -> Box<dyn Terminal> {
         Kind::Herdr => Box::new(stage.herdr()),
         Kind::Rex => Box::new(stage.rex()),
         Kind::Tmux => Box::new(stage.tmux()),
+        Kind::Orca => Box::new(stage.orca()),
     }
 }
 
@@ -90,7 +93,7 @@ fn worker_gets_a_prompt(kind: Kind) {
     let end = match kind {
         Kind::Herdr | Kind::Rex => "⏺ PEFLEET_DONE: a 0a1b",
         // The last message, as the agent has reported it
-        Kind::Tmux => {
+        Kind::Tmux | Kind::Orca => {
             "⏺ PEFLEET_DONE: a 0a1b\n<pasted_content id=\"1\">\nDo it. Declare with `a` and `0a1b`\n</pasted_content id=\"1\">\nPEFLEET_DONE: a 0a1b"
         }
     };
@@ -131,7 +134,7 @@ fn agent_that_does_not_start(kind: Kind) {
     // Herdr's shell may not be ready yet. Elsewhere the agent is the command of its place.
     let (text, attempts) = match kind {
         Kind::Herdr => ("cannot start the agent: pane_not_available", 3),
-        Kind::Rex | Kind::Tmux => ("cannot start the agent: ", 1),
+        Kind::Rex | Kind::Tmux | Kind::Orca => ("cannot start the agent: ", 1),
     };
     assert_eq!(why, text);
     assert_eq!(stage.count("calls.log", "agent start"), attempts);
@@ -158,6 +161,12 @@ fn no_place_for_the_worker(kind: Kind) {
             let mut tmux = stage.tmux();
             tmux.program = broken;
             (Box::new(tmux), "cannot create a tmux session: no server")
+        }
+        Kind::Orca => {
+            let mut orca = stage.orca();
+            orca.program = broken;
+            let text = "cannot create a terminal in Orca: Orca does not answer. The agent may be running all the same, so look before you use continue";
+            (Box::new(orca), text)
         }
     };
     assert_eq!(start(&*t, &stage, &NOWHERE), (Err(text.into()), vec![]));
@@ -190,7 +199,7 @@ fn prompt_that_does_not_arrive(kind: Kind) {
             2,
         ),
         // It was typed, and what the agent made of it is unknown.
-        Kind::Tmux => (
+        Kind::Tmux | Kind::Orca => (
             Delivery::NotRepeated,
             "cannot confirm that the prompt arrived (not sent again, because it may have been typed)",
             1,
@@ -229,6 +238,7 @@ fn troubled(kind: Kind, stage: &Stage, calls: &str, trouble: &str) -> Box<dyn Te
         Kind::Herdr => "fake-herdr",
         Kind::Rex => "fake-rex",
         Kind::Tmux => "fake-tmux",
+        Kind::Orca => "fake-orca",
     };
     let real = root().join("tests").join(name);
     let text = format!(
@@ -257,6 +267,11 @@ fn troubled(kind: Kind, stage: &Stage, calls: &str, trouble: &str) -> Box<dyn Te
             limits,
             ..stage.tmux()
         }),
+        Kind::Orca => Box::new(Orca {
+            program,
+            limits,
+            ..stage.orca()
+        }),
     }
 }
 
@@ -272,7 +287,9 @@ fn terminal_that_does_not_answer(kind: Kind) {
         assert_eq!(t.read(&at(&place)), None, "{trouble}");
     }
     let t = troubled(kind, &stage, "*", HANGS);
-    assert_eq!(t.process_group(&at(&place)), None);
+    // The list of processes knows that without Orca.
+    let group = (kind == Kind::Orca).then_some(9001);
+    assert_eq!(t.process_group(&at(&place)), group);
     assert!(!t.close(place.workspace.as_ref().unwrap()));
     assert_eq!(stage.count("calls.log", "agent start"), 1);
     assert_eq!(status(&*terminal(kind, &stage), &place), Some(Status::Idle));
@@ -293,6 +310,10 @@ fn place_that_is_not_opened_in_time(kind: Kind) {
             "*new-session*",
             "cannot create a tmux session: tmux did not answer within 3s. The agent may be running all the same, so look before you use continue",
         ),
+        Kind::Orca => (
+            "'terminal create'*",
+            "cannot create a terminal in Orca: Orca did not answer within 3s. The agent may be running all the same, so look before you use continue",
+        ),
     };
     let t = troubled(kind, &stage, calls, HANGS);
     assert_eq!(start(&*t, &stage, &NOWHERE), (Err(why.into()), vec![]));
@@ -312,6 +333,10 @@ fn agent_that_is_not_started_in_time(kind: Kind) {
         Kind::Tmux => (
             "list-panes*",
             "cannot start the agent: tmux does not answer",
+        ),
+        Kind::Orca => (
+            "'terminal list'*",
+            "cannot start the agent: Orca does not answer",
         ),
     };
     let t = troubled(kind, &stage, calls, HANGS);
@@ -336,6 +361,11 @@ fn request_that_is_not_typed_in_time(kind: Kind) {
             ("*paste-buffer*", SendAnswer::NoSign),
             ("*send-keys*", SendAnswer::NoSign),
         ],
+        Kind::Orca => &[
+            ("'terminal list'*", SendAnswer::NotTyped),
+            ("'terminal read'*", SendAnswer::NotTyped),
+            ("'terminal send'*", SendAnswer::NoSign),
+        ],
     };
     for (calls, answer) in cases {
         let t = troubled(kind, &stage, calls, HANGS);
@@ -344,17 +374,18 @@ fn request_that_is_not_typed_in_time(kind: Kind) {
     assert_eq!(stage.count("calls.log", "agent prompt"), 0);
 }
 
-mod tmux {
-    use super::Kind::Tmux;
-
-    macro_rules! for_tmux { ($($test:ident)*) => { $(#[test] fn $test() { super::$test(Tmux) })* }; }
-    // Not the one between two attempts, because there is only one.
-    for_tmux! {
-        worker_gets_a_prompt gone_worker dialog_at_the_start agent_that_does_not_start no_place_for_the_worker
-        nothing_is_typed_into_a_dialog prompt_that_does_not_arrive
-        terminal_that_does_not_answer place_that_is_not_opened_in_time agent_that_is_not_started_in_time
-        request_that_is_not_typed_in_time
-    }
+macro_rules! for_terminals_with_reports {
+    ($($test:ident)*) => {
+        mod tmux { $(#[test] fn $test() { super::$test(super::Kind::Tmux) })* }
+        mod orca { $(#[test] fn $test() { super::$test(super::Kind::Orca) })* }
+    };
+}
+// Not the one between two attempts, because there is only one.
+for_terminals_with_reports! {
+    worker_gets_a_prompt gone_worker dialog_at_the_start agent_that_does_not_start no_place_for_the_worker
+    nothing_is_typed_into_a_dialog prompt_that_does_not_arrive
+    terminal_that_does_not_answer place_that_is_not_opened_in_time agent_that_is_not_started_in_time
+    request_that_is_not_typed_in_time
 }
 
 macro_rules! for_both_terminals {
@@ -1132,6 +1163,528 @@ fn tmux_worker_gets_nothing_that_belongs_to_the_session_of_pefleet() {
         foreign(&inside),
         "CLAUDECODE CLAUDE_PID CLAUDE_CODE_SESSION_ID"
     );
+}
+
+// --- Orca -------------------------------------------------------------------
+
+/// A worker in Orca that has started
+fn in_orca(stage: &Stage) -> (Orca, Place) {
+    let orca = stage.orca();
+    let place = start(&orca, stage, &NOWHERE).0.unwrap();
+    (orca, place)
+}
+
+/// The directory in which a worker in Orca reports
+fn reports_in_orca(stage: &Stage, place: &Place) -> PathBuf {
+    let launch = place.workspace.as_ref().unwrap().split(':').nth(1);
+    stage.home().join("workers/a").join(launch.unwrap())
+}
+
+fn typed_in_orca(stage: &Stage) -> usize {
+    stage.count("orca-calls.log", "terminal send")
+}
+
+/// Open a worker for Claude Code with these arguments.
+fn open_in_orca(orca: &Orca, dir: &Path, args: &[&str]) -> Result<Place, String> {
+    let spec = LaunchSpec {
+        kind: "claude".into(),
+        args: args.iter().map(|arg| arg.to_string()).collect(),
+    };
+    orca.open(&Opening {
+        label: "pefleet:a",
+        dir,
+        old: at(&NOWHERE),
+        launch: &spec,
+    })
+}
+
+/// The line that Orca would type into a shell
+fn line_in_orca(stage: &Stage, place: &Place) -> String {
+    let terminal = stage.stub.join("orca").join(place.pane.as_ref().unwrap());
+    read(&terminal.join("line")).trim_end().into()
+}
+
+/// The user can have any of these as login shell. A long line reaches the shell from a file, with `.` or, in fish,
+/// with `eval`, and a short one as if typed.
+#[test]
+fn orca_line_means_the_same_in_every_shell() {
+    let stage = Stage::new();
+    let dir = stage.dir.join("a $HOME `b` & \"c\" *");
+    fs::create_dir(&dir).unwrap();
+    let mut orca = stage.orca();
+    orca.reports.config_dir = Some("/my own ~".into());
+    let args = ["--model", "a b", "!x $(y) ; #z & \"q\"", "-é"];
+    let place = open_in_orca(&orca, &dir, &args).unwrap();
+    let line = line_in_orca(&stage, &place);
+    assert!(line.starts_with("/usr/bin/env -u CLAUDECODE "), "{line}");
+    assert!(line.ends_with("; exit"), "{line}");
+    assert!(!line.contains("exec"), "{line}");
+
+    // The same line with an agent that tells what it got
+    let said = stage.dir.join("said");
+    let tells = format!(
+        "#!/bin/bash\nprintf '%s|' \"$CLAUDE_CONFIG_DIR\" \"${{TMUX-none}}\" \"${{@:3}}\" > '{}'",
+        said.display()
+    );
+    script(&stage.dir.join("tells"), &tells);
+    let agent = stage.agents().join("claude").display().to_string();
+    let line = line.replace(&agent, &stage.dir.join("tells").display().to_string());
+    let file = stage.dir.join("line");
+    write(&file, &format!("{line}\n"));
+    let by_file = format!(". '{}'\necho left\n", file.display());
+    let in_fish = format!("eval (string collect < '{}')\necho left\n", file.display());
+    let typed = format!("{line}\necho left\n");
+    let mut shells = 0;
+    for (shell, text) in [
+        ("sh", &typed),
+        ("sh", &by_file),
+        ("bash", &typed),
+        ("bash", &by_file),
+        ("zsh", &typed),
+        ("zsh", &by_file),
+        ("fish", &typed),
+        ("fish", &in_fish),
+    ] {
+        let input = stage.dir.join("input");
+        write(&input, text);
+        let mut command = std::process::Command::new(shell);
+        command.stdin(fs::File::open(&input).unwrap());
+        command.env("TMUX", "x").env("HOME", &*stage.dir);
+        // Not every machine has all of them.
+        let Ok(output) = command.output() else {
+            continue;
+        };
+        shells += 1;
+        let expected = "/my own ~|none|--model|a b|!x $(y) ; #z & \"q\"|-é|";
+        assert_eq!(read(&said), expected, "{shell}: {text}");
+        assert_eq!(output.stdout, b"", "{shell} has to end: {text}");
+        fs::remove_file(&said).unwrap();
+    }
+    assert!(shells >= 4, "only {shells} were tried");
+}
+
+#[test]
+fn orca_does_not_type_what_shells_read_differently() {
+    let stage = Stage::new();
+    let orca = stage.orca();
+    for arg in ["it's", r"a\b", "a\nb"] {
+        let why = open_in_orca(&orca, &stage.dir, &[arg]).unwrap_err();
+        let start =
+            format!("workers in Orca cannot have the argument {arg}: it has a single quote");
+        assert!(why.starts_with(&start), "{why}");
+    }
+    let dir = stage.dir.join("it's");
+    fs::create_dir_all(dir.join("sub")).unwrap();
+    write(&dir.join(".git"), "");
+    let why = open_in_orca(&orca, &dir.join("sub"), &[]).unwrap_err();
+    assert!(why.contains("cannot type this into a shell: "), "{why}");
+    assert_eq!(stage.count("orca-calls.log", "terminal create"), 0);
+    let left = fs::read_dir(stage.home().join("workers/a")).unwrap();
+    assert_eq!(left.count(), 0);
+}
+
+#[test]
+fn orca_runs_only_claude_code_without_settings_of_its_own() {
+    let orca = Stage::new().orca();
+    let refuses = |kind: &str, args: &[&str]| {
+        let args = args.iter().map(|arg| arg.to_string()).collect();
+        orca.refuses(&LaunchSpec {
+            kind: kind.into(),
+            args,
+        })
+    };
+    assert_eq!(refuses("/opt/claude", &["--model", "opus"]), None);
+    assert!(
+        refuses("codex", &[])
+            .unwrap()
+            .starts_with("workers in Orca need Claude Code")
+    );
+    assert!(refuses("claude", &["--settings", "x"]).is_some());
+}
+
+/// Orca knows a worktree only by its top, and by the path that git has for it.
+#[test]
+fn orca_worker_below_the_top_of_a_worktree_starts_there() {
+    let stage = Stage::new();
+    let top = stage.dir.join("top");
+    fs::create_dir_all(top.join("my sub")).unwrap();
+    write(&top.join(".git"), "gitdir: /main/.git/worktrees/top");
+    let link = stage.dir.join("link");
+    std::os::unix::fs::symlink(&top, &link).unwrap();
+    let place = open_in_orca(&stage.orca(), &link.join("my sub"), &[]).unwrap();
+    let line = line_in_orca(&stage, &place);
+    let start = format!("cd '{}/my sub' && /usr/bin/env ", top.display());
+    assert!(line.starts_with(&start), "{line}");
+    let calls = stage.calls("orca-calls.log");
+    let call = "terminal create --worktree=path:DIR/top --title=pf-a ";
+    assert!(calls[0].starts_with(call), "{}", calls[0]);
+}
+
+#[test]
+fn orca_that_does_not_know_the_worktree_yet_is_asked_again() {
+    let stage = Stage::new();
+    write(&stage.stub.join("orca-unknown"), "2");
+    in_orca(&stage);
+    assert_eq!(stage.count("orca-calls.log", "terminal create"), 3);
+
+    let stage = Stage::new();
+    write(&stage.stub.join("orca-unknown"), "99");
+    let why = start(&stage.orca(), &stage, &NOWHERE).0.unwrap_err();
+    let dir = stage.dir.display();
+    let expected = format!(
+        "cannot create a terminal in Orca: Orca does not know {dir}. To repair it, add the repository to Orca with `orca repo add --path '{dir}'`, and let Orca show its worktrees with `orca repo set --repo 'path:{dir}' --external-worktree-visibility show`"
+    );
+    assert_eq!(why, expected);
+    let left = fs::read_dir(stage.home().join("workers/a")).unwrap();
+    assert_eq!(left.count(), 0);
+}
+
+/// What `doctor` says about it
+#[test]
+fn orca_says_whether_it_runs_and_knows_the_repository() {
+    let stage = Stage::new();
+    let mut orca = stage.orca();
+    let look = |orca: &Orca| {
+        orca.look(&Probe {
+            scratch: &stage.dir,
+            limit: Duration::from_secs(10),
+            stop: None,
+        })
+    };
+    let why = |orca: &Orca| match look(orca) {
+        Look::Obstacle(Obstacle { why, .. }) => why,
+        look => panic!("{look:?}"),
+    };
+    let dir = stage.dir.display();
+    assert_eq!(look(&orca), Look::Fine("Orca 1.4.0".into()));
+    write(&stage.stub.join("orca-unknown"), "1");
+    assert_eq!(why(&orca), format!("Orca does not know {dir}"));
+    write(&stage.stub.join("orca-down"), "");
+    assert_eq!(why(&orca), "Orca is not running");
+    let calls = stage.calls("orca-calls.log");
+    let asks = |call: &String| call.starts_with("status ") || call.starts_with("worktree show ");
+    assert!(calls.iter().all(asks), "it changes nothing: {calls:?}");
+    orca.program = script(
+        &stage.dir.join("broken"),
+        "#!/bin/bash\necho broken; exit 1",
+    );
+    assert_eq!(why(&orca), "Orca does not answer");
+    orca.program = Program::new("/no/orca");
+    assert_eq!(why(&orca), "there is no program /no/orca");
+    fs::remove_file(stage.stub.join("orca-down")).unwrap();
+    let t = troubled(Kind::Orca, &stage, "'worktree show'*", "exit 1");
+    let look = t.look(&Probe {
+        scratch: &stage.dir,
+        limit: Duration::from_secs(10),
+        stop: None,
+    });
+    assert!(matches!(look, Look::Unclear(_)), "{look:?}");
+}
+
+/// Orca would type into the agent without asking whenever it does not recognize it.
+#[test]
+fn orca_is_not_asked_to_type_at_a_dialog() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    stage.agent(NAME, "blocked 5");
+    assert_eq!(orca.send(&at(&place), "text"), SendAnswer::AtDialog);
+    write(&stage.stub.join("unlisted"), "");
+    stage.agent(NAME, "idle 5");
+    assert_eq!(orca.send(&at(&place), "text"), SendAnswer::AtDialog);
+    assert_eq!(typed_in_orca(&stage), 0);
+}
+
+#[test]
+fn orca_request_does_not_go_with_a_draft() {
+    let stage = Stage::new();
+    let (mut orca, place) = in_orca(&stage);
+    let draft = stage.stub.join("draft").join(place.pane.as_ref().unwrap());
+    write(&draft, "half a draft");
+    let (delivery, _) = give(&orca, &place);
+    let why = "cannot type the prompt into the terminal of the worker (nothing was sent)";
+    assert_eq!(
+        (delivery, delivery.failure()),
+        (Delivery::NotSent, Some(why))
+    );
+    assert_eq!(typed_in_orca(&stage), 0);
+    // The person sends it meanwhile.
+    orca.reports.pause = Duration::from_secs(2);
+    let gone = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        fs::remove_file(draft).unwrap();
+    });
+    assert_eq!(give(&orca, &place), (SENT_ONCE, vec![]));
+    gone.join().unwrap();
+}
+
+/// In the first case a shell would run the request, and in the second one too.
+#[test]
+fn orca_types_nothing_if_the_shell_would_get_it() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    let handle = place.pane.clone().unwrap();
+    // A person has suspended the agent.
+    let behind = stage.stub.join("behind").join(&handle);
+    write(&behind, "");
+    assert_eq!(status(&orca, &place), Some(Status::Blocked));
+    assert_eq!(orca.process_group(&at(&place)), None);
+    assert_eq!(orca.send(&at(&place), PROMPT), SendAnswer::AtDialog);
+    fs::remove_file(&behind).unwrap();
+    assert_eq!(status(&orca, &place), Some(Status::Idle));
+    // The agent has ended, and its shell has not.
+    write(&stage.stub.join("shell").join(&handle), "");
+    stage.end_agent(NAME);
+    assert_eq!(status(&orca, &place), Some(Status::Blocked));
+    assert_eq!(orca.send(&at(&place), PROMPT), SendAnswer::AtDialog);
+    assert_eq!(typed_in_orca(&stage), 0);
+}
+
+#[test]
+fn orca_that_is_not_running_does_not_say_that_the_worker_is_gone() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    let down = stage.stub.join("orca-down");
+    write(&down, "");
+    assert_eq!(orca.state(&at(&place)), Presence::NoAnswer);
+    assert_eq!(orca.read(&at(&place)), None);
+    assert_eq!(orca.send(&at(&place), PROMPT), SendAnswer::NotTyped);
+    assert_eq!(give(&orca, &place).0, Delivery::NoAnswer);
+    assert!(!orca.close(place.workspace.as_ref().unwrap()));
+    assert!(reports_in_orca(&stage, &place).exists());
+    fs::remove_file(down).unwrap();
+    assert_eq!(status(&orca, &place), Some(Status::Idle));
+}
+
+/// Orca was started again, and its terminals have other handles.
+#[test]
+fn orca_worker_is_found_after_orca_was_started_again() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    let terminals = stage.stub.join("orca");
+    fs::rename(terminals.join("term_1"), terminals.join("term_77")).unwrap();
+    assert_eq!(status(&orca, &place), Some(Status::Idle));
+    assert_eq!(give(&orca, &place), (SENT_ONCE, vec![]));
+    let sent = stage.count("orca-calls.log", "terminal send --terminal=term_77 ");
+    assert_eq!(sent, 1);
+    assert!(orca.read(&at(&place)).unwrap().contains("PEFLEET_DONE"));
+    assert!(orca.close(place.workspace.as_ref().unwrap()));
+    assert!(!reports_in_orca(&stage, &place).exists());
+}
+
+/// Orca has lost the terminal, and the agent goes on in the worktree.
+#[test]
+fn orca_starts_no_second_agent() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    fs::create_dir(stage.stub.join("lost")).unwrap();
+    let lost = stage.stub.join("lost/term_1");
+    fs::rename(stage.stub.join("orca/term_1"), &lost).unwrap();
+    assert_eq!(orca.state(&at(&place)), Presence::NoAnswer);
+    // Also if nobody knows its place, because the answer of Orca was lost
+    let why = "an agent for this goal still runs (PID 9001), and a second one would work in the same place. End it first";
+    for old in [&place, &NOWHERE] {
+        assert_eq!(start(&orca, &stage, old), (Err(why.into()), vec![]));
+    }
+    assert_eq!(stage.count("orca-calls.log", "terminal create"), 1);
+    assert!(reports_in_orca(&stage, &place).exists());
+
+    stage.end_agent(NAME);
+    assert_eq!(orca.state(&at(&place)), Presence::Gone);
+    start(&orca, &stage, &place).0.unwrap();
+    assert!(!reports_in_orca(&stage, &place).exists());
+}
+
+#[test]
+fn orca_without_the_list_of_processes_does_not_say_that_the_worker_is_gone() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    write(&stage.stub.join("no-ps"), "");
+    assert_eq!(orca.state(&at(&place)), Presence::NoAnswer);
+    stage.end_agent(NAME);
+    assert_eq!(orca.state(&at(&place)), Presence::NoAnswer);
+    let why = "cannot list the processes, so nobody knows which agents run";
+    assert_eq!(start(&orca, &stage, &place).0, Err(why.into()));
+}
+
+#[test]
+fn orca_says_that_a_worker_is_gone_only_if_it_knows_all_terminals() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    stage.end_agent(NAME);
+    let dead = r#".terminals += [{handle: "term_1", connected: false} + $more]"#;
+    let dead = |more: &str| dead.replace("$more", more);
+    for (filter, expected) in [
+        (".", Presence::Gone),
+        ("del(.hostScope)", Presence::Gone),
+        (&dead("{}"), Presence::Gone),
+        (&dead(r#"{verdict: "exited"}"#), Presence::Gone),
+        (&dead(r#"{verdict: "unverifiable"}"#), Presence::NoAnswer),
+        (".truncated = true", Presence::NoAnswer),
+        (r#".hostScope.hostIds = ["elsewhere"]"#, Presence::NoAnswer),
+        ("del(.terminals)", Presence::NoAnswer),
+    ] {
+        write(&stage.stub.join("orca-list"), filter);
+        assert_eq!(orca.state(&at(&place)), expected, "{filter}");
+    }
+}
+
+#[test]
+fn orca_tells_what_became_of_a_request() {
+    let refuses = |code: &str, data: &str| {
+        format!(
+            r#"echo '{{"ok": false, "error": {{"code": "{code}", "message": "", "data": {data}}}}}'; exit 1"#
+        )
+    };
+    for (trouble, expected) in [
+        (
+            refuses("agent_prompt_blocked", r#"{"effectsApplied": false}"#),
+            SendAnswer::AtDialog,
+        ),
+        (
+            refuses("terminal_not_writable", "null"),
+            SendAnswer::CannotType,
+        ),
+        (
+            refuses("runtime_unavailable", r#"{"requestSent": false}"#),
+            SendAnswer::CannotType,
+        ),
+        (refuses("runtime_timeout", "null"), SendAnswer::NoSign),
+        ("echo what; exit 1".into(), SendAnswer::NoSign),
+    ] {
+        let stage = Stage::new();
+        let (_, place) = in_orca(&stage);
+        let t = troubled(Kind::Orca, &stage, "'terminal send'*", &trouble);
+        assert_eq!(t.send(&at(&place), PROMPT), expected, "{trouble}");
+    }
+    // The answer was lost, but the agent has the request.
+    let stage = Stage::new();
+    let (_, place) = in_orca(&stage);
+    let fake = root().join("tests/fake-orca");
+    let trouble = format!("'{}' \"$@\" > /dev/null; exit 1", fake.display());
+    let t = troubled(Kind::Orca, &stage, "'terminal send'*", &trouble);
+    assert_eq!(
+        t.send(&at(&place), PROMPT),
+        SendAnswer::Arrived { alone: true }
+    );
+}
+
+#[test]
+fn orca_prompt_that_somebody_stops_at_once_did_not_arrive() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    stage.behave(NAME, "working");
+    let stops = format!(
+        "echo '{{\"hook_event_name\": \"Interrupt\"}}' | '{}' worker-event \"$1/events.jsonl\"",
+        common::executable().display()
+    );
+    write(&stage.stub.join("after-send"), &stops);
+    assert_eq!(give(&orca, &place).0, Delivery::NotRepeated);
+    assert_eq!(typed_in_orca(&stage), 1);
+}
+
+/// A request can begin with `--`, and one in a paste can have escape sequences in it.
+#[test]
+fn orca_gets_the_text_as_it_is_but_without_escape_sequences() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    let text = "--one\x1b[201~\r\n\ttwo `a` and `0a1b`";
+    let sent = deliver(&orca, &at(&place), text, &pace(), &mut || true, &mut |_| {});
+    assert_eq!(sent, SENT_ONCE);
+    let screen = read(&stage.stub.join("out").join(NAME));
+    assert!(screen.contains("❯ --one[201~\n\ttwo `a`"), "{screen}");
+}
+
+#[test]
+fn orca_screen_has_its_wrapped_lines_joined() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    let rows = r#"{"tail": ["one lo", "ng line", "two"], "tailRows": [{"wrapped": false}, {"wrapped": true}, {"wrapped": false}]}"#;
+    write(&stage.stub.join("screen/term_1"), rows);
+    assert_eq!(orca.read(&at(&place)).unwrap(), "one long line\ntwo");
+}
+
+#[test]
+fn orca_worker_that_has_ended_leaves_its_last_words() {
+    let stage = Stage::new();
+    stage.behave(NAME, "start-fail");
+    write(&stage.stub.join("last-words"), "unknown option --modell");
+    let why = start(&stage.orca(), &stage, &NOWHERE).0.unwrap_err();
+    assert_eq!(why, "cannot start the agent: unknown option --modell ");
+
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    assert_eq!(give(&orca, &place).0, SENT_ONCE);
+    stage.end_agent(NAME);
+    let said = orca.read(&at(&place)).unwrap();
+    assert!(said.ends_with("\nPEFLEET_DONE: a 0a1b"), "{said}");
+}
+
+/// The caller removes the worktree next.
+#[test]
+fn orca_place_is_not_closed_before_the_agent_has_ended() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    fs::create_dir(stage.stub.join("lost")).unwrap();
+    let files = ["agent", "pid", "launch"];
+    for file in files {
+        let (from, to) = (
+            stage.stub.join("orca/term_1"),
+            stage.stub.join("lost/term_1"),
+        );
+        write(&to.join(file), &read(&from.join(file)));
+    }
+    assert!(!orca.close(place.workspace.as_ref().unwrap()));
+    assert!(reports_in_orca(&stage, &place).exists());
+}
+
+#[test]
+fn orca_worker_is_found_among_all_processes() {
+    let stage = Stage::new();
+    let (mut orca, place) = in_orca(&stage);
+    let settings = reports_in_orca(&stage, &place).join("settings.json");
+    let args = format!(
+        "/my apps/claude --settings {} --model x",
+        settings.display()
+    );
+    let mut group = |table: &str| {
+        let text = format!(
+            "#!/bin/bash\ncat <<'END'\n{}\nEND",
+            table.replace("AGENT", &args)
+        );
+        orca.ps = script(&stage.dir.join("ps"), &text);
+        orca.process_group(&at(&place))
+    };
+    assert_eq!(
+        group("  1  1  0 Ss init\n 50 50 70 Ss -zsh\n 70 70 70 S+ AGENT"),
+        Some(70)
+    );
+    // It can have started itself again as a helper, also in the background.
+    assert_eq!(
+        group("8 8 -1 S AGENT\n70 70 70 S+ AGENT\n71 70 70 S+ AGENT"),
+        Some(70)
+    );
+    assert_eq!(group("70 70 50 T AGENT"), None, "suspended");
+    assert_eq!(group("70 70 70 Z+ AGENT"), None, "ended");
+    assert_eq!(group("70 70 70 S+ /my apps/claude --settings /other"), None);
+}
+
+#[test]
+fn orca_tells_how_to_get_to_a_worker() {
+    let stage = Stage::new();
+    let (orca, place) = in_orca(&stage);
+    let command = orca.how_to_look(&place).unwrap();
+    assert!(
+        command.ends_with("/fake-orca terminal switch --terminal term_1"),
+        "{command}"
+    );
+    for workspace in ["", "a:b", "a::c", ":b:c", "a:../b:c"] {
+        let place = Place {
+            pane: None,
+            workspace: Some(workspace.into()),
+        };
+        assert_eq!(orca.state(&at(&place)), Presence::Gone, "{workspace}");
+        assert!(!orca.close(workspace));
+    }
 }
 
 /// Not the one of this process, which may have another tab, or none.

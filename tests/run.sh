@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Automated tests for pefleet. herdr, rex and tmux are replaced by stubs (tests/fake-*), so neither they nor an agent is needed.
+# Automated tests for pefleet. herdr, rex, tmux and orca are replaced by stubs (tests/fake-*), so neither they nor an agent is needed.
 #
 # Usage: tests/run.sh [--group GROUP | --all-on TERMINAL] [--slowest N] [part of a test name]...
 #   Runs the tests whose names contain any of the parts, or all tests, each where its name says:
@@ -7,8 +7,8 @@
 #                       Once, on the stand-in that GENERAL_ON names. That does not make them tests of this terminal
 #     terminal_test_*   the subject is what pefleet asks of the terminal, or what that answers. On every terminal
 #     herdr_test_*, rex_test_*, tmux_test_*   only this terminal can do it, or the test needs it. Only there
-#   --group GROUP        only what belongs to general, herdr, rex or tmux
-#   --all-on TERMINAL    every test there is, on herdr, rex or tmux, for a release. Only a test that needs another
+#   --group GROUP        only what belongs to general, herdr, rex, tmux or orca
+#   --all-on TERMINAL    every test there is, on one of these terminals, for a release. Only a test that needs another
 #                        terminal still uses that. TEST_BACKEND=TERMINAL in the environment means the same
 #   --slowest N          list the N slowest ones at the end
 #   PEFLEET_UNDER_TEST   path of the executable to test (default: target/release/pefleet of this repository)
@@ -20,8 +20,8 @@
 #   - be a single file that can be copied, linked and replaced by a rename
 #   - find pipelines/, prompts/ and extensions/ with the content of this repository
 #   - stay the process that was started, also for run. A wrapper has to use exec
-#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_TMUX, PEFLEET_CLAUDE, PEFLEET_PS and PEFLEET_NOTIFY
-#     instead of the real ones, and the agent of a worker by its name in PATH
+#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_TMUX, PEFLEET_ORCA, PEFLEET_CLAUDE, PEFLEET_PS and
+#     PEFLEET_NOTIFY instead of the real ones, and the agent of a worker by its name in PATH
 #   - read queue.json again for every decision, and replace it with a rename
 #   - share the queue with other versions of pefleet. The lock is the directory queue.json.lock with the PID of
 #     its owner in the file pid, and is stale only if that process is dead. The file comes a moment after the
@@ -43,7 +43,7 @@ PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/target/release/pefleet}"   # an empty path i
 [ -f "$PEFLEET" ] && [ -x "$PEFLEET" ] || { echo "PEFLEET_UNDER_TEST is not an executable file: $PEFLEET" >&2; exit 2; }
 PEFLEET="$(cd "$(dirname "$PEFLEET")" && pwd)/$(basename "$PEFLEET")"
 unset PEFLEET_UNDER_TEST
-TERMINALS="herdr rex tmux"
+TERMINALS="herdr rex tmux orca"
 GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
@@ -55,11 +55,12 @@ setup() {
   own_directory
   # The terminal in which this suite runs must not count either. pefleet would give its tab another name
   # shellcheck disable=SC2086
-  unset ${!HERDR_@} ${!REX_@}
+  unset ${!HERDR_@} ${!REX_@} ${!ORCA_@}
   export PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex" PEFLEET_CLAUDE="$ROOT/tests/fake-claude"
   export PEFLEET_BACKEND="$TERMINAL" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   export PEFLEET_TMUX="$ROOT/tests/fake-tmux" PEFLEET_TMUX_ENTER_DELAY=0 PEFLEET_TMUX_READY_SECS=3
-  # Under tmux, pefleet also asks Claude Code itself. That must never be the real one
+  export PEFLEET_ORCA="$ROOT/tests/fake-orca" PEFLEET_ORCA_READY_SECS=3
+  # Under tmux and in Orca, pefleet also asks Claude Code itself. That must never be the real one
   mkdir "$T/agents"; ln -s "$ROOT/tests/fake-claude" "$T/agents/claude"; export PATH="$T/agents:$PATH"
   unset CLAUDECODE CLAUDE_CONFIG_DIR
   # Every backend reports through the stub, so that no test raises a real desktop notification
@@ -93,16 +94,17 @@ behave() { echo "$2" > "$STUB/behavior/pf-$1"; }
 calls() { cat "$STUB/calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 rex_calls() { cat "$STUB/rex-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 tmux_calls() { cat "$STUB/tmux-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
+orca_calls() { cat "$STUB/orca-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 # Places opened and closed for workers, whatever the backend
-opened() { echo $(( $(calls '^workspace create') + $(rex_calls '^new ') + $(tmux_calls '^new-session ') )); }
-closed() { echo $(( $(calls '^workspace close') + $(rex_calls '^kill ') + $(tmux_calls '^kill-pane ') )); }
+opened() { echo $(( $(calls '^workspace create') + $(rex_calls '^new ') + $(tmux_calls '^new-session ') + $(orca_calls '^terminal create ') )); }
+closed() { echo $(( $(calls '^workspace close') + $(rex_calls '^kill ') + $(tmux_calls '^kill-pane ') + $(orca_calls '^terminal close ') )); }
 
 # Write step definitions (a JSON array) to a file and print its path
 steps_file() { printf '%s\n' "$1" > "$T/steps.json"; echo "$T/steps.json"; }
 # Make a stub worker end a turn with this line. Usage: worker_says <id> <line>
 worker_says() {
   local line="$2" file; echo "⏺ $line" >> "$STUB/out/pf-$1"
-  for file in "$PEFLEET_HOME/workers/$1"/*/events.jsonl; do   # There are some only under tmux
+  for file in "$PEFLEET_HOME/workers/$1"/*/events.jsonl; do   # There are some only under tmux and in Orca
     [ ! -e "$file" ] || echo "{\"hook_event_name\": \"Stop\", \"last_assistant_message\": \"$line\"}" | "$PEFLEET" worker-event "$file"
   done
 }
@@ -404,8 +406,8 @@ terminal_test_undelivered_prompt_parks_after_two_sends() {
   behave a nodeliver
   quiet p tick
   eq park "$(status a)"
-  # Under tmux it may have been typed, so once is all
-  if [ "$PEFLEET_BACKEND" = tmux ]; then eq 1 "$(calls '^agent prompt pf-a')"; return; fi
+  # Under tmux and in Orca it may have been typed, so once is all
+  if [[ "$PEFLEET_BACKEND" = tmux || "$PEFLEET_BACKEND" = orca ]]; then eq 1 "$(calls '^agent prompt pf-a')"; return; fi
   eq 2 "$(calls '^agent prompt pf-a')" "a prompt is sent twice at most"
 }
 
@@ -428,7 +430,7 @@ terminal_test_next_step_that_meets_a_dialog_is_no_crash() {
 
 terminal_test_next_step_that_never_arrives_is_no_crash() {
   at_the_next_step; finish a; behave a nodeliver; quiet p tick
-  if [ "$PEFLEET_BACKEND" = tmux ]; then
+  if [[ "$PEFLEET_BACKEND" = tmux || "$PEFLEET_BACKEND" = orca ]]; then
     parked_without_crash "cannot confirm that the prompt arrived (not sent again"; eq 2 "$(prompts a)"; return
   fi
   parked_without_crash "cannot confirm that the prompt arrived (sent twice)"; eq 3 "$(prompts a)"
@@ -459,10 +461,10 @@ terminal_test_next_step_without_a_new_worker_is_no_crash() {
 
 terminal_test_next_step_without_a_place_for_its_worker_is_no_crash() {
   local tool; worker_exits_after_its_step < /dev/null
-  for tool in herdr rex tmux; do
-    printf '#!/usr/bin/env bash\ncase "$1 $*" in workspace*|new*|*new-session*) exit 1 ;; esac\nexec "%s" "$@"\n' "$ROOT/tests/fake-$tool" > "$T/$tool"; chmod +x "$T/$tool"
+  for tool in herdr rex tmux orca; do
+    printf '#!/usr/bin/env bash\ncase "$1 $*" in workspace*|new*|*new-session*|*"terminal create"*) exit 1 ;; esac\nexec "%s" "$@"\n' "$ROOT/tests/fake-$tool" > "$T/$tool"; chmod +x "$T/$tool"
   done
-  PEFLEET_HERDR="$T/herdr" PEFLEET_REX="$T/rex" PEFLEET_TMUX="$T/tmux" quiet p tick
+  PEFLEET_HERDR="$T/herdr" PEFLEET_REX="$T/rex" PEFLEET_TMUX="$T/tmux" PEFLEET_ORCA="$T/orca" quiet p tick
   parked_without_crash "cannot create a "; eq 1 "$(opened)"; eq 1 "$(prompts a)"
 }
 
@@ -1821,7 +1823,7 @@ terminal_test_a_terminal_that_does_not_answer_prevents_nothing() {
   for how in "exit 1" "touch '$T/asked'; exec sleep 20"; do
     printf '#!/usr/bin/env bash\n%s\n' "$how" > "$T/terminal"; chmod +x "$T/terminal"
     set_queue '.goals[0].status = "running"'; began=$SECONDS
-    PEFLEET_HERDR="$T/terminal" PEFLEET_REX="$T/terminal" PEFLEET_TMUX="$T/terminal" frees "done" a
+    PEFLEET_HERDR="$T/terminal" PEFLEET_REX="$T/terminal" PEFLEET_TMUX="$T/terminal" PEFLEET_ORCA="$T/terminal" frees "done" a
     eq "done" "$(status a)"; eq 0 "$(busy_warnings)"; eq "" "$(grep -v 'MARK a' <<< "$OUT")" "nothing else is said"
     [ $((SECONDS - began)) -lt 10 ] || fail "the command waits for the terminal"
   done
@@ -4328,8 +4330,8 @@ test_suite_runs_each_test_where_its_name_says() {
   ran() { grep '^ok ' <<<"$OUT" | sed 's/^ok *//' | sort | paste -s -d , -; }
   local lost=terminal_test_lost_worker_parks lock=test_stale_lock_is_recovered only=tmux_test_takes_only_claude_code
   # shellcheck disable=SC2086
-  suite "$PEFLEET" $all; answers 0 "7 passed, 0 failed (general herdr rex tmux)"
-  eq "herdr_test_lists_a_worktree_under_its_repository on herdr,rex_test_backend_is_fixed_at_launch on rex,$lost on herdr,$lost on rex,$lost on tmux,$lock,$only on tmux" "$(ran)"
+  suite "$PEFLEET" $all; answers 0 "8 passed, 0 failed (general herdr rex tmux orca)"
+  eq "herdr_test_lists_a_worktree_under_its_repository on herdr,rex_test_backend_is_fixed_at_launch on rex,$lost on herdr,$lost on orca,$lost on rex,$lost on tmux,$lock,$only on tmux" "$(ran)"
   # shellcheck disable=SC2086
   suite "$PEFLEET" --group tmux $all; answers 0 "2 passed"; eq "$lost on tmux,$only on tmux" "$(ran)"
   suite "$PEFLEET" --group general stale_lock_is lost_worker_par; answers 0 "1 passed"; eq "$lock" "$(ran)"
@@ -4482,7 +4484,7 @@ if [ "${1:-}" = --one ]; then
   case "$2" in test_*) title="$2" ;; *) title="$2 on $3" ;; esac
   one_test "$2" "$title"; exit 0
 fi
-usage() { echo "usage: tests/run.sh [--group general|herdr|rex|tmux | --all-on herdr|rex|tmux] [--slowest N] [part of a test name]..." >&2; exit 2; }
+usage() { echo "usage: tests/run.sh [--group general|herdr|rex|tmux|orca | --all-on herdr|rex|tmux|orca] [--slowest N] [part of a test name]..." >&2; exit 2; }
 one_of() { case " $2 " in *" $1 "*) [ -n "$1" ] ;; *) false ;; esac; }
 # The older way to say --all-on. It must not come to mean a group: who still uses it would miss the general tests
 if [ -n "${TEST_BACKEND:-}" ]; then set -- --all-on "$TEST_BACKEND" "$@"; fi

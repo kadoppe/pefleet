@@ -47,6 +47,7 @@ fn defaults_that_a_stage_replaces() {
         ("PEFLEET_NOTIFY", ""),
         ("PEFLEET_AGENT_ARGS", ""),
         ("PEFLEET_REX_ENTER_DELAY", "1"),
+        ("PEFLEET_ORCA", "orca"),
         ("PEFLEET_TMUX", "tmux"),
         ("PEFLEET_TMUX_ENTER_DELAY", "0.3"),
         ("PEFLEET_TRANSCRIPT_ROOT", "/somebody/.claude/projects"),
@@ -152,7 +153,7 @@ fn numbers_are_checked() {
         let why = format!("invalid {name}: {value} (a number is needed)");
         assert_eq!(Start::new(&[(name, value)]).stop(), Stop::Failure(why));
     }
-    let why = "invalid PEFLEET_BACKEND: zellij (use one of: herdr rex tmux)".to_string();
+    let why = "invalid PEFLEET_BACKEND: zellij (use one of: herdr rex tmux orca)".to_string();
     let start = Start::new(&[("PEFLEET_BACKEND", "zellij")]);
     assert_eq!(start.stop(), Stop::Failure(why));
     for server in ["default", "a:b"] {

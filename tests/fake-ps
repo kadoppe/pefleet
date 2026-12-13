@@ -1,5 +1,22 @@
 #!/bin/bash
 # A stand-in for ps. Prints the table in $STUB/ps (pid ppid pgid stat) as it is, or fails without one.
 # pefleet has to get its processes from here. A test cannot stage those of the system.
+#
+# When it is asked for the arguments, it prints pid, pgid, tpgid, stat and args of the agents in the terminals of
+# fake-orca, and fails if there is a file $STUB/no-ps. State, under $STUB:
+#   behind/<handle>    the agent does not have the terminal: somebody has suspended it
+#   lost/<handle>      fake-orca has lost this terminal, and the agent goes on. Its directory is here
 set -u
-cat "${STUB:?STUB is not set}/ps" 2>/dev/null
+STUB="${STUB:?STUB is not set}"
+case "$*" in *args=*) ;; *) cat "$STUB/ps" 2>/dev/null; exit ;; esac
+[ ! -f "$STUB/no-ps" ] || exit 1
+echo "    1     1    0 Ss   /sbin/launchd"
+for terminal in "$STUB"/orca/* "$STUB"/lost/*; do
+  { read -r name < "$terminal/agent" && read -r pid < "$terminal/pid" && read -r launch < "$terminal/launch"; } 2>/dev/null || continue
+  handle="${terminal##*/}"; front="$pid"
+  [ -f "$STUB/agents/$name" ] || continue
+  # A test can set the process group of an agent
+  ! [ -f "$STUB/procinfo/$handle" ] || { read -r pid < "$STUB/procinfo/$handle"; front="$pid"; }
+  [ ! -f "$STUB/behind/$handle" ] || front=$((pid - 1))
+  echo "$pid $pid $front S+ /somewhere/claude --settings $launch/settings.json --model opus"
+done

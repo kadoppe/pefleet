@@ -1,0 +1,727 @@
+//! Workers in Orca, each in a terminal of its own under its worktree.
+//!
+//! Orca types a command line into a new login shell, and its answers say nothing about an agent that this could rely
+//! on. So what the agent does comes from the agent itself, see [`super::reports`], and whether it runs comes from the
+//! list of processes: the path of its hooks is in its arguments, and no other process has that one.
+//!
+//! The shell is why both matter. What is typed while the agent is not in front is a command. And when Orca starts
+//! again, its terminals have other names, while the agents have gone on all the time.
+//!
+//! pefleet never starts Orca, adds nothing to it, and changes none of its settings.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::Duration;
+
+use serde_json::Value;
+
+use super::processes::{self, Found};
+use super::program::{End, Program, text};
+use super::reports::{self, Launch, Listed, Reports};
+use super::terminals::{Kind, Needs};
+use super::{
+    LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer, StartError,
+    Status, Terminal, Worker, beginning, desktop, last_lines, not_found, too_late,
+    too_late_to_tell,
+};
+
+const SILENT: &str = "Orca does not answer";
+const NO_PROCESSES: &str = "cannot list the processes, so nobody knows which agents run";
+
+/// The variables that a worker must not get, if Orca has them from the terminal or the session in which it was started.
+/// `env` takes no patterns, so all of them are here by name.
+const NOT_FOR_WORKERS: [&str; 18] = [
+    "CLAUDECODE",
+    "CLAUDE_CODE_BRIDGE_SESSION_ID",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_EXECPATH",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_PID",
+    "HERDR_BIN_PATH",
+    "HERDR_ENV",
+    "HERDR_PANE_ID",
+    "HERDR_SOCKET_PATH",
+    "HERDR_TAB_ID",
+    "HERDR_WORKSPACE_ID",
+    "REX_BLOCK",
+    "TMUX",
+    "TMUX_PANE",
+];
+
+/// What the program of Orca must not get from pefleet. The first ones say which of its terminals calls, and Orca closes
+/// what one of its own workers has opened together with that worker. The others send the call to another machine.
+/// Which Orca on this machine is meant (`ORCA_USER_DATA_PATH`, `ORCA_CLI_COMMAND`) stays.
+const NOT_FOR_ORCA: [&str; 10] = [
+    "ORCA_AGENT_SESSION_ID",
+    "ORCA_PANE_KEY",
+    "ORCA_TAB_ID",
+    "ORCA_TERMINAL_HANDLE",
+    "ORCA_WORKSPACE_ID",
+    "ORCA_WORKTREE_ID",
+    "ORCA_CLI_CWD",
+    "ORCA_ENVIRONMENT",
+    "ORCA_PAIRING_CODE",
+    "ORCA_REMOTE_PAIRING",
+];
+
+/// More than anybody has. Without it, Orca lists 200.
+const ALL: &str = "--limit=100000";
+
+pub const KIND: Kind = Kind {
+    name: "orca",
+    settings: &[("PEFLEET_ORCA", "orca"), ("PEFLEET_ORCA_READY_SECS", "60")],
+    marks: &["ORCA_"],
+    build,
+};
+
+fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
+    let values = needs.values;
+    let variable = |name: &str| needs.environment.get(OsStr::new(name)).cloned();
+    let mut program = needs.program("PEFLEET_ORCA");
+    program.env = NOT_FOR_ORCA.map(|name| (name.into(), None)).into();
+    Ok(Box::new(Orca {
+        program,
+        reports: Reports {
+            workers: needs.workers.into(),
+            pefleet: needs.executable.into(),
+            search_path: variable("PATH").unwrap_or_default(),
+            config_dir: variable("CLAUDE_CONFIG_DIR"),
+            env: reports::foreign_variables(needs.environment.keys().cloned()),
+            limit: Duration::from_secs(10),
+            pause: Duration::from_millis(500),
+        },
+        ps: needs.program("PEFLEET_PS"),
+        cwd: needs.cwd.into(),
+        limits: needs.limits(),
+        read_lines: values.count("PEFLEET_READ_LINES")?,
+        ready_secs: values.count("PEFLEET_ORCA_READY_SECS")?,
+        verify: Duration::from_secs(values.count("PEFLEET_VERIFY_SECS")?),
+        settle: Duration::from_millis(500),
+        second: Duration::from_secs(1),
+        osascript: Program::new("osascript"),
+        notify_send: Program::new("notify-send"),
+    }))
+}
+
+pub struct Orca {
+    pub program: Program,
+    pub reports: Reports,
+    pub ps: Program,
+    /// The main checkout, for a look before the first goal
+    pub cwd: PathBuf,
+    pub limits: Limits,
+    pub read_lines: usize,
+    /// How many rounds to wait for a started agent to accept input
+    pub ready_secs: u32,
+    /// How long to wait for the agent to report a prompt
+    pub verify: Duration,
+    /// After that report: how long somebody has to stop the agent, which would take the prompt back
+    pub settle: Duration,
+    /// How long a round of `ready_secs` is. Only tests want another value than a second.
+    pub second: Duration,
+    /// Orca shows notifications only about its own agents.
+    pub osascript: Program,
+    pub notify_send: Program,
+}
+
+/// What the queue stores as the workspace: `<handle>:<launch>:<ID of the PTY>`. The handle is the name of a terminal as
+/// long as Orca runs. The PTY lives on when Orca ends, and has its ID in it, with a path and more colons.
+struct Address<'a> {
+    handle: &'a str,
+    launch: &'a str,
+    pty: &'a str,
+}
+
+impl<'a> Address<'a> {
+    fn parse(workspace: &'a str) -> Option<Self> {
+        let mut parts = workspace.splitn(3, ':');
+        let (handle, launch, pty) = (parts.next()?, parts.next()?, parts.next()?);
+        // The launch becomes a part of a path.
+        let fine = !handle.is_empty() && !launch.is_empty() && !launch.contains(['/', '.']);
+        fine.then_some(Address {
+            handle,
+            launch,
+            pty,
+        })
+    }
+
+    fn of(place: &'a Place) -> Option<Self> {
+        Address::parse(place.workspace.as_deref()?)
+    }
+}
+
+/// What Orca has said
+enum Answer {
+    Done(Value),
+    Refused {
+        code: String,
+        message: String,
+        /// Orca has done nothing, and says so.
+        untouched: bool,
+    },
+    /// Nothing that can be read
+    Silent(End),
+}
+
+/// A worker whose terminal is there
+struct Spot {
+    handle: String,
+    launch: Launch,
+    /// The agent, if it gets what is typed
+    agent: Option<Found>,
+}
+
+/// The name of the goal, which is that of its directory too
+fn goal<'a>(worker: &Worker<'a>) -> &'a str {
+    worker.name.strip_prefix("pf-").unwrap_or(worker.name)
+}
+
+/// Why this text cannot be in the command line. fish reads a backslash between single quotes in another way than the
+/// other shells do, and that leaves no way to write a quote that all of them understand. Control characters are keys.
+fn unwritable(text: &str) -> Option<&'static str> {
+    let bad = text.contains(['\'', '\\']) || text.contains(char::is_control);
+    bad.then_some("a single quote, a backslash or a control character, which not every shell would read in the same way")
+}
+
+/// Text as one word, for every shell
+fn quoted(text: &str) -> Result<String, String> {
+    match unwritable(text) {
+        Some(why) => Err(format!("cannot type this into a shell: {text} has {why}")),
+        None => Ok(format!("'{text}'")),
+    }
+}
+
+/// The same for a path
+fn path(path: &Path) -> Result<String, String> {
+    let text = path.to_str();
+    quoted(text.ok_or_else(|| format!("the path is not UTF-8: {}", path.display()))?)
+}
+
+/// The top of the checkout that this is in. Orca only knows those, and by the path that git has for them. Outside of a
+/// repository it is the directory itself, because Orca can have plain directories too.
+fn top(dir: &Path) -> PathBuf {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.into());
+    let top = dir.ancestors().find(|dir| dir.join(".git").exists());
+    top.map_or_else(|| dir.clone(), PathBuf::from)
+}
+
+/// The main checkout of a worktree, for a person. `.git` is a file there: `gitdir: <main checkout>/.git/worktrees/x`
+fn main_checkout(top: &Path) -> PathBuf {
+    let file = fs::read_to_string(top.join(".git")).unwrap_or_default();
+    let dir = file.trim().strip_prefix("gitdir: ");
+    let main = dir.and_then(|dir| Some(dir.rsplit_once("/.git/worktrees/")?.0));
+    main.map_or_else(|| top.into(), PathBuf::from)
+}
+
+/// What a person has to do so that Orca takes workers in this checkout. Only the second line shows worktrees that Orca
+/// has not made, and workers run without it too.
+fn add(top: &Path) -> String {
+    let repo = main_checkout(top);
+    let repo = repo.to_string_lossy().replace('\'', r"'\''");
+    format!(
+        "add the repository to Orca with `orca repo add --path '{repo}'`, and let Orca show its worktrees with `orca repo set --repo 'path:{repo}' --external-worktree-visibility show`"
+    )
+}
+
+impl Orca {
+    fn ask(&self, args: &[&str], probe: &Probe) -> Answer {
+        let said = self.program.outputs(args, probe);
+        let End::Exited(_) = said.end else {
+            return Answer::Silent(said.end);
+        };
+        let out = text(&said.out);
+        let mut documents = serde_json::Deserializer::from_str(&out)
+            .into_iter::<Value>()
+            .map_while(Result::ok);
+        let Some(answer) = documents.find(|document| document["ok"].is_boolean()) else {
+            return Answer::Silent(said.end);
+        };
+        if answer["ok"] == true {
+            return Answer::Done(answer["result"].clone());
+        }
+        let error = &answer["error"];
+        let data = &error["data"];
+        Answer::Refused {
+            code: error["code"].as_str().unwrap_or_default().into(),
+            message: error["message"].as_str().unwrap_or_default().into(),
+            untouched: data["effectsApplied"] == false || data["requestSent"] == false,
+        }
+    }
+
+    /// The present handle of a terminal. `None` only if Orca says that it has ended.
+    fn find(&self, address: &Address) -> Result<Option<String>, NoAnswer> {
+        let args = ["terminal", "list", ALL, "--json"];
+        let Answer::Done(answer) = self.ask(&args, &self.limits.question()) else {
+            return Err(NoAnswer);
+        };
+        let terminals = answer["terminals"].as_array().ok_or(NoAnswer)?;
+        let by_handle = |terminal: &&Value| terminal["handle"] == address.handle;
+        // Orca was started again, and has given out new handles.
+        let by_pty =
+            |terminal: &&Value| !address.pty.is_empty() && terminal["ptyId"] == address.pty;
+        let found = terminals.iter().find(by_handle);
+        let Some(found) = found.or_else(|| terminals.iter().find(by_pty)) else {
+            // A list with a part missing does not say that this one has ended.
+            let hosts = answer["hostScope"]["hostIds"].as_array();
+            let whole = answer["truncated"] != true
+                && hosts.is_none_or(|hosts| hosts.iter().any(|host| host == "local"));
+            return if whole { Ok(None) } else { Err(NoAnswer) };
+        };
+        if found["connected"] == false {
+            // After a start of Orca, there are terminals that it has not looked at yet.
+            let known = matches!(found["verdict"].as_str(), None | Some("exited"));
+            return if known { Ok(None) } else { Err(NoAnswer) };
+        }
+        let handle = found["handle"].as_str().ok_or(NoAnswer)?;
+        Ok(Some(handle.into()))
+    }
+
+    /// The process of an agent, from the path of its hooks. `PEFLEET_HOME` may have been moved, so only the end of the
+    /// path counts.
+    fn agent(&self, launch: &Launch) -> Result<Option<Found>, NoAnswer> {
+        let goal = launch.dir.parent().and_then(Path::file_name);
+        let goal = goal.unwrap_or_default().to_string_lossy();
+        let settings = format!("/workers/{goal}/{}/settings.json", launch.name());
+        processes::find(
+            &self.ps,
+            |args| args.contains(&settings),
+            &self.limits.question(),
+        )
+    }
+
+    fn launch(&self, goal: &str, address: &Address) -> Launch {
+        Launch {
+            dir: self.reports.workers.join(goal).join(address.launch),
+        }
+    }
+
+    /// The same without the name of the goal
+    fn launch_of_any(&self, address: &Address) -> Option<Launch> {
+        let goals = fs::read_dir(&self.reports.workers).ok()?;
+        let dirs = goals.flatten().map(|goal| goal.path().join(address.launch));
+        let dir = dirs.into_iter().find(|dir| dir.is_dir())?;
+        Some(Launch { dir })
+    }
+
+    /// Where a worker is. It is gone only if its terminal and its process are. If only the terminal is missing, Orca has
+    /// lost it and the agent works on, so a new one would be the second.
+    fn spot(&self, worker: &Worker) -> Result<Option<Spot>, NoAnswer> {
+        let Some(address) = Address::of(worker.place) else {
+            return Ok(None);
+        };
+        let launch = self.launch(goal(worker), &address);
+        // The terminal first: if both end in between, that looks like an agent that is not in front.
+        let Some(handle) = self.find(&address)? else {
+            return match self.has_ended(&launch)? {
+                true => Ok(None),
+                false => Err(NoAnswer),
+            };
+        };
+        let agent = self.agent(&launch)?.filter(|agent| agent.in_front);
+        Ok(Some(Spot {
+            handle,
+            launch,
+            agent,
+        }))
+    }
+
+    /// Is there no process of this agent? It may need a moment to end after its terminal.
+    fn has_ended(&self, launch: &Launch) -> Result<bool, NoAnswer> {
+        for attempt in 1.. {
+            if self.agent(launch)?.is_none() {
+                return Ok(true);
+            }
+            if attempt == 4 {
+                break;
+            }
+            sleep(self.reports.pause);
+        }
+        Ok(false)
+    }
+
+    /// What the agent at this place does. If it is not in front, nobody asks: whatever the answer was, nothing must be
+    /// typed there.
+    fn look(&self, spot: &Spot) -> reports::Look {
+        match spot.agent {
+            Some(agent) => self.reports.look(&spot.launch, &agent.pid.to_string()),
+            None => reports::Look {
+                events: spot.launch.events(),
+                listed: Listed::Missing,
+            },
+        }
+    }
+
+    fn look_at(&self, worker: &Worker) -> Result<Option<(Spot, reports::Look)>, NoAnswer> {
+        self.reports.look_again(|| {
+            let spot = self.spot(worker)?;
+            Ok(spot.map(|spot| {
+                let look = self.look(&spot);
+                (spot, look)
+            }))
+        })
+    }
+
+    /// The screen of a terminal, with wrapped lines joined, and what is in the input line of the agent
+    fn screen(&self, handle: &str) -> Result<(String, String), NoAnswer> {
+        let (terminal, lines) = (format!("--terminal={handle}"), self.read_lines);
+        let lines = format!("--limit={lines}");
+        let args = ["terminal", "read", &terminal, "--screen", &lines, "--json"];
+        let Answer::Done(answer) = self.ask(&args, &self.limits.question()) else {
+            return Err(NoAnswer);
+        };
+        let answer = &answer["terminal"];
+        let tail = answer["tail"].as_array().ok_or(NoAnswer)?;
+        let mut screen = String::new();
+        for (at, line) in tail.iter().enumerate() {
+            // It says of a row whether it goes on from the one before.
+            if at > 0 && answer["tailRows"][at]["wrapped"] != true {
+                screen.push('\n');
+            }
+            screen += line.as_str().unwrap_or_default();
+        }
+        let draft = answer["draft"].as_str().unwrap_or_default();
+        Ok((screen, draft.trim().into()))
+    }
+
+    /// The last lines of a terminal that has ended. They are all that is left of it.
+    fn last_lines_of(&self, handle: &str) -> String {
+        let args = [
+            "terminal",
+            "show",
+            &format!("--terminal={handle}"),
+            "--json",
+        ];
+        match self.ask(&args, &self.limits.question()) {
+            Answer::Done(answer) => {
+                let preview = answer["terminal"]["preview"].as_str();
+                last_lines(preview.unwrap_or_default())
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// What Orca types into the shell. fish must read it as the others do, so there are only words in single quotes,
+    /// `&&` and `;`.
+    ///
+    /// The agent is not started with `exec`: Orca sees an agent only if it is a child of the shell. Then the shell has
+    /// to end with the agent, or it would take the next request for commands.
+    fn line(
+        &self,
+        dir: &Path,
+        agent: &Path,
+        launch: &Launch,
+        args: &[String],
+    ) -> Result<String, String> {
+        let mut line = String::new();
+        // Orca opens a terminal at the top of a worktree. If this fails, no agent starts in the wrong place.
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.into());
+        if dir != top(&dir) {
+            line += &format!("cd {} && ", path(&dir)?);
+        }
+        line += "/usr/bin/env";
+        for name in NOT_FOR_WORKERS {
+            line += &format!(" -u {name}");
+        }
+        // The same list of sessions as the one that is asked later
+        match &self.reports.config_dir {
+            Some(dir) => {
+                let setting = format!("CLAUDE_CONFIG_DIR={}", dir.to_string_lossy());
+                line += &format!(" {}", quoted(&setting)?);
+            }
+            None => line += " -u CLAUDE_CONFIG_DIR",
+        }
+        line += &format!(" {} --settings {}", path(agent)?, path(&launch.settings())?);
+        for arg in args {
+            line += &format!(" {}", quoted(arg)?);
+        }
+        Ok(line + "; exit")
+    }
+
+    /// Open a terminal and type the line. The failure says whether the agent may run all the same.
+    fn create(&self, name: &str, dir: &Path, line: &str) -> Result<Place, (bool, String)> {
+        let top = top(dir);
+        let worktree = format!("--worktree=path:{}", top.display());
+        let (title, command) = (format!("--title={name}"), format!("--command={line}"));
+        // Never with `--focus`
+        let args = ["terminal", "create", &worktree, &title, &command, "--json"];
+        let mut attempt = 1;
+        let answer = loop {
+            match self.ask(&args, &self.limits.change()) {
+                // Orca looks for new worktrees once a second.
+                Answer::Refused { code, .. } if code == "selector_not_found" => {
+                    if attempt == 4 {
+                        let top = top.display();
+                        let todo = add(&self::top(dir));
+                        return Err((
+                            false,
+                            format!("Orca does not know {top}. To repair it, {todo}"),
+                        ));
+                    }
+                }
+                Answer::Refused {
+                    message, untouched, ..
+                } => return Err((!untouched, beginning(&message))),
+                Answer::Silent(End::TimedOut) => {
+                    return Err((true, too_late_to_tell("Orca", self.limits.change)));
+                }
+                Answer::Silent(_) => {
+                    let why =
+                        "The agent may be running all the same, so look before you use continue";
+                    return Err((true, format!("{SILENT}. {why}")));
+                }
+                Answer::Done(answer) => break answer,
+            }
+            attempt += 1;
+            sleep(self.second);
+        };
+        let terminal = &answer["terminal"];
+        let Some(handle) = terminal["handle"].as_str() else {
+            let answer = beginning(&answer.to_string());
+            return Err((true, format!("it does not say which one it is: {answer}")));
+        };
+        Ok(Place {
+            pane: Some(handle.into()),
+            workspace: Some(terminal["ptyId"].as_str().unwrap_or_default().into()),
+        })
+    }
+}
+
+impl Terminal for Orca {
+    /// Orca answers this question without being started by it.
+    fn look(&self, probe: &Probe) -> Look {
+        let name = self.program.path.to_string_lossy();
+        if self.program.find().is_none() {
+            let install = "install Orca, and its command line from its settings";
+            return Look::obstacle(not_found(&name), install);
+        }
+        let status = match self.ask(&["status", "--json"], probe) {
+            Answer::Done(status) => status,
+            Answer::Refused { message, .. } => {
+                let why = format!("Orca does not answer: {}", beginning(&message));
+                return Look::obstacle(why, "see whether `orca status` works in this terminal");
+            }
+            Answer::Silent(end) => {
+                let why = match end {
+                    End::TimedOut => too_late("Orca", probe.limit),
+                    _ => SILENT.into(),
+                };
+                return Look::obstacle(why, "see whether `orca status` works in this terminal");
+            }
+        };
+        let runtime = &status["runtime"];
+        if runtime["reachable"] != true {
+            return Look::obstacle("Orca is not running", "start Orca, and leave it running");
+        }
+        let fine = match runtime["appVersion"].as_str() {
+            Some(version) => format!("Orca {version}"),
+            None => "Orca".into(),
+        };
+        // Goals with another directory have another repository, and nobody has asked about those.
+        let top = top(&self.cwd);
+        let worktree = format!("--worktree=path:{}", top.display());
+        match self.ask(&["worktree", "show", &worktree, "--json"], probe) {
+            Answer::Done(_) => Look::Fine(fine),
+            Answer::Refused { code, .. } if code == "selector_not_found" => {
+                Look::obstacle(format!("Orca does not know {}", top.display()), add(&top))
+            }
+            _ => Look::Unclear(format!(
+                "{fine} does not say whether it knows {}. No worker can start there without",
+                top.display()
+            )),
+        }
+    }
+
+    fn refuses(&self, launch: &LaunchSpec) -> Option<String> {
+        let why = reports::unsuitable(launch).or_else(|| {
+            let mut args = launch.args.iter();
+            args.find_map(|arg| {
+                Some(format!(
+                    "cannot have the argument {arg}: it has {}",
+                    unwritable(arg)?
+                ))
+            })
+        });
+        why.map(|why| format!("workers in Orca {why}"))
+    }
+
+    fn open(&self, opening: &Opening) -> Result<Place, String> {
+        if let Some(why) = self.refuses(opening.launch) {
+            return Err(why);
+        }
+        // An agent can be there without anybody knowing its terminal: the answer to the last attempt was lost, or the
+        // goal was removed and added again.
+        let goal = goal(&opening.old);
+        if let Ok(dir) = self.reports.workers.join(goal).canonicalize() {
+            let dir = format!("{}/", dir.display());
+            let has_hooks = |args: &str| args.contains(&dir) && args.contains("/settings.json");
+            let found = processes::find(&self.ps, has_hooks, &self.limits.question());
+            if let Some(found) = found.map_err(|NoAnswer| NO_PROCESSES)? {
+                let pid = found.pid;
+                return Err(format!(
+                    "an agent for this goal still runs (PID {pid}), and a second one would work in the same place. End it first"
+                ));
+            }
+        }
+        let (agent, launch) = self.reports.prepare(goal, &opening.launch.kind)?;
+        let line = self.line(opening.dir, &agent, &launch, &opening.launch.args);
+        let created = line
+            .map_err(|why| (false, why))
+            .and_then(|line| self.create(opening.old.name, opening.dir, &line));
+        let Place { pane, workspace } = created.map_err(|(may_run, why)| {
+            if !may_run {
+                launch.remove();
+            }
+            format!("cannot create a terminal in Orca: {why}")
+        })?;
+        // Nobody needs the reports of the old one any more.
+        if let Some(address) = Address::of(opening.old.place) {
+            self.launch(goal, &address).remove();
+        }
+        let (handle, pty) = (pane.unwrap_or_default(), workspace.unwrap_or_default());
+        Ok(Place {
+            workspace: Some(format!("{handle}:{}:{pty}", launch.name())),
+            pane: Some(handle),
+        })
+    }
+
+    /// The shell starts the agent. Wait until both the hooks and the list say that it accepts input.
+    fn start(&self, worker: &Worker, _launch: &LaunchSpec) -> Result<(), StartError> {
+        self.reports
+            .wait_until_ready(self.ready_secs, self.second, || {
+                let spot = self
+                    .spot(worker)
+                    .map_err(|NoAnswer| format!("cannot start the agent: {SILENT}"))?;
+                let Some(spot) = spot else {
+                    let handle = worker.place.pane().unwrap_or_default();
+                    let words = self.last_lines_of(handle);
+                    return Err(format!("cannot start the agent: {words}"));
+                };
+                Ok(self.look(&spot))
+            })
+    }
+
+    /// The number of events serves as the marker.
+    fn state(&self, worker: &Worker) -> Presence {
+        match self.look_at(worker) {
+            Err(NoAnswer) => Presence::NoAnswer,
+            Ok(None) => Presence::Gone,
+            Ok(Some((_, look))) => Presence::Alive {
+                status: look.status(),
+                marker: look.events.len().to_string(),
+            },
+        }
+    }
+
+    fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
+        // Orca makes escape sequences harmless. But then they are still in the text.
+        let plain = |c: &char| !c.is_control() || *c == '\n' || *c == '\t';
+        let text: String = text.chars().filter(plain).collect();
+        // Text that a person has begun to write would go with the request. They may be about to send it.
+        let mut attempt = 1;
+        let (spot, look) = loop {
+            // Orca has an eye on dialogs as well, but not in every case. And it types into a shell without asking, and
+            // wakes an agent that it has put to sleep.
+            let (spot, look) = match self.look_at(worker) {
+                Ok(Some(found)) => found,
+                Ok(None) => return SendAnswer::CannotType,
+                Err(NoAnswer) => return SendAnswer::NotTyped,
+            };
+            if look.status() == Status::Blocked {
+                return SendAnswer::AtDialog;
+            }
+            match self.screen(&spot.handle) {
+                Err(NoAnswer) => return SendAnswer::NotTyped,
+                Ok((_, draft)) if draft.is_empty() => break (spot, look),
+                Ok(_) if attempt == 3 => return SendAnswer::CannotType,
+                Ok(_) => attempt += 1,
+            }
+            sleep(self.reports.pause);
+        };
+        let (terminal, text_arg) = (
+            format!("--terminal={}", spot.handle),
+            format!("--text={text}"),
+        );
+        let args = ["terminal", "send", &terminal, &text_arg, "--enter"];
+        let args = [&args[..], &["--wait-submit=5", "--json"]].concat();
+        match self.ask(&args, &self.limits.change()) {
+            Answer::Refused { code, .. } if code == "agent_prompt_blocked" => {
+                return SendAnswer::AtDialog;
+            }
+            Answer::Refused {
+                code, untouched, ..
+            } => {
+                let no_terminal = ["terminal_not_writable", "terminal_handle_stale"];
+                if untouched || no_terminal.contains(&&*code) {
+                    return SendAnswer::CannotType;
+                }
+            }
+            // Whatever Orca says about it, only the agent knows what it got.
+            Answer::Done(_) | Answer::Silent(_) => {}
+        }
+        spot.launch
+            .wait_for(look.events.len(), &text, self.verify, self.settle)
+    }
+
+    /// The screen alone can break a long line, or lose one in a long answer. It is gone with the terminal, but what the
+    /// agent has reported is not.
+    fn read(&self, worker: &Worker) -> Option<String> {
+        let Some(address) = Address::of(worker.place) else {
+            return Some(String::new());
+        };
+        let screen = match self.find(&address).ok()? {
+            Some(handle) => self.screen(&handle).ok()?.0,
+            None => String::new(),
+        };
+        Some(self.launch(goal(worker), &address).with_messages(screen))
+    }
+
+    fn process_group(&self, worker: &Worker) -> Option<u32> {
+        let address = Address::of(worker.place)?;
+        let agent = self.agent(&self.launch(goal(worker), &address)).ok()??;
+        agent.in_front.then_some(agent.group)
+    }
+
+    fn close(&self, workspace: &str) -> bool {
+        let Some(address) = Address::parse(workspace) else {
+            return false;
+        };
+        let Ok(Some(handle)) = self.find(&address) else {
+            return false;
+        };
+        // Only this one, and not its tab: a person may have split it.
+        let args = [
+            "terminal",
+            "close",
+            &format!("--terminal={handle}"),
+            "--json",
+        ];
+        let Answer::Done(_) = self.ask(&args, &self.limits.change()) else {
+            return false;
+        };
+        let Some(launch) = self.launch_of_any(&address) else {
+            return true;
+        };
+        // The worktree is removed next, so the agent must not be in it any more.
+        let closed = self.has_ended(&launch) == Ok(true);
+        if closed {
+            launch.remove();
+        }
+        closed
+    }
+
+    fn notify(&self, title: &str, body: &str) {
+        let probe = &self.limits.question();
+        desktop::show(&self.osascript, &self.notify_send, probe, title, body);
+    }
+
+    fn how_to_look(&self, place: &Place) -> Option<String> {
+        let handle = Address::of(place)?.handle;
+        let program = self.program.path.to_string_lossy();
+        Some(format!("{program} terminal switch --terminal {handle}"))
+    }
+}

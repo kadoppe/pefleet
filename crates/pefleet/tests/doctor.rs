@@ -282,7 +282,7 @@ fn a_queue_with_problems() {
         ]),
     );
     let text = says(&stage, 1, &[]);
-    let why = "- a: there is no terminal called zellij (use one of: herdr rex tmux)\n";
+    let why = "- a: there is no terminal called zellij (use one of: herdr rex tmux orca)\n";
     assert!(some(&text).starts_with(why), "{text}");
     assert!(
         text.ends_with("\n1 thing would stop a goal.\n"),
