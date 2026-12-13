@@ -1,7 +1,7 @@
 # The rules of pefleet as data
 
-Each case here says what one event does to a queue or, in `views.json`, what a queue means to the caller. The cases belong to no programming language, so that another
-implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
+Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller.
+The cases belong to no programming language, so that another implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
 The behaviour is that of `pefleet.sh`, with these exceptions:
 
@@ -12,7 +12,7 @@ The behaviour is that of `pefleet.sh`, with these exceptions:
 
 ## A case
 
-Every file except `states.json` and `views.json` is an array of cases:
+Every file except `states.json`, `views.json` and `problems.json` is an array of cases:
 
 ```json
 {
@@ -86,6 +86,16 @@ and at least one of these:
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |
 | `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
+## `problems.json`
+
+This file is about what is wrong with a queue. Each case has `name`, `queue` and `problems`. The goals have only the keys that the case is about.
+
+| Key | Meaning |
+|---|---|
+| `problems` | The lines that `check` prints, in this order. As long as there are any, no round runs and no goal is added. `null` if the queue is too far from what is expected to look for them |
+| `branch_clashes` | The lines about goals that would work on the same branch. Only `add` and `check` report these |
+| `unreadable` | Why most commands refuse the queue, whether or not `check` finds problems: a key has a value of the wrong type. A case without it expects that they accept the queue, if its `problems` are empty |
+
 ## Do the cases notice a broken rule?
 
 [cargo-mutants](https://mutants.rs) breaks the rules in many small ways and runs the tests each time. A change that no test notices is reported as `MISSED`.
@@ -103,4 +113,4 @@ This takes a few seconds for each mutant. The results are also in `/tmp/mutants.
 because the change is not in the files that `.cargo/mutants.toml` names. For each `MISSED` one, ask whether a user would notice the difference.
 If so, add a case here, and take what it expects from the documentation and not from what the kernel does. If not, leave it.
 
-`.cargo/mutants.toml` also says what is left out and why. There is no need to run everything regularly. `cargo mutants -j 4 -o /tmp` does that, in about ten minutes.
+`.cargo/mutants.toml` also says what is left out and why. There is no need to run everything regularly. `cargo mutants -j 4 -o /tmp` does that, in about a quarter of an hour.

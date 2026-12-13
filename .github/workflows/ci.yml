@@ -22,7 +22,7 @@ jobs:
   rust:
     name: Rust (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +35,30 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo build --release --locked
+      # The Rust version reads pefleet.conf with bash, and that has to work with the one of macOS
+      - name: Put bash 3.2 first in PATH
+        if: runner.os == 'macOS'
+        run: |
+          mkdir "$RUNNER_TEMP/bash-3.2"
+          ln -s /bin/bash "$RUNNER_TEMP/bash-3.2/bash"
+          echo "$RUNNER_TEMP/bash-3.2" >> "$GITHUB_PATH"
+      - name: Check that bash is 3.2
+        if: runner.os == 'macOS'
+        run: |
+          version=$(env bash -c 'echo "$BASH_VERSION"')
+          echo "$version"
+          [[ "$version" == 3.2.* ]]
+      - name: tests/run.sh against the release build, on herdr
+        run: tests/run.sh
+        env:
+          PEFLEET_UNDER_TEST: target/release/pefleet
+          TEST_BACKEND: herdr
+      - name: tests/run.sh against the release build, on rex
+        run: tests/run.sh
+        env:
+          PEFLEET_UNDER_TEST: target/release/pefleet
+          TEST_BACKEND: rex
 
   bash:
     name: pefleet.sh on ${{ matrix.backend }} (${{ matrix.os }})

@@ -1,11 +1,13 @@
 # For `cargo mutants`, which breaks the code in small ways and reports what no test notices.
 # spec/README.md says how to run it.
 
-# Only the rules about what happens to a goal. Not covered, although they contain rules too: problems.rs (what
-# a queue may contain) and queue.rs (among other things, when an answer is stale).
+# The rules about what happens to a goal and what a queue may contain, and how a goal is read. Not covered: what
+# these are built on, such as json.rs and text.rs.
 examine_globs = [
     "crates/pefleet-kernel/src/rules.rs",
     "crates/pefleet-kernel/src/decide/**/*.rs",
+    "crates/pefleet-kernel/src/problems.rs",
+    "crates/pefleet-kernel/src/queue.rs",
 ]
 
 # tests/bash.rs is left out: it goes away together with pefleet.sh, and the others have to do without it.
