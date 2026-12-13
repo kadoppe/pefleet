@@ -4299,7 +4299,7 @@ command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 if [ "${1:-}" = --one ]; then
   # "time" writes one line, and everything the test prints is in $out
   TIMEFORMAT="%R $2"
-  { time out=$( ( setup; "$2"; no_crash ) 2>&1 ); rc=$?; } 2>> "$TMPDIR/times"
+  { time out=$( ( setup; "$2"; no_crash ) 2>&1 ); rc=$?; } 2>> "${TMPDIR:-/tmp}/times"
   if [ "$rc" -eq 0 ]; then printf 'ok    %s\n' "$2"
   elif [ "$rc" -eq "$SKIPPED" ]; then printf 'skip  %s: %s\n' "$2" "$(tail -1 <<<"$out")"
   else printf 'FAIL  %s\n%s\n' "$2" "$(sed 's/^/      /' <<<"$out")"; fi
@@ -4320,9 +4320,10 @@ for part in "$@"; do
   parts+=(-e "$part")
 done
 grep -F "${parts[@]}" "$TMPDIR/names" > "$TMPDIR/selected"
-# On macOS, /usr/bin/git only looks up the real one and starts it. That doubles the cost of every call
+# On macOS, /usr/bin/git only looks up the real one and starts it. That doubles the cost of every call.
+# A link to the real one would not do: git finds its other files from the path by which it was started
 if [ "$(command -v git)" = /usr/bin/git ] && real=$(xcrun -f git 2>/dev/null) && [ -x "$real" ]; then
-  mkdir "$TMPDIR/bin" && ln -s "$real" "$TMPDIR/bin/git" && export PATH="$TMPDIR/bin:$PATH"
+  PATH="$(dirname "$real"):$PATH"
 fi
 cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null); case "$cores" in ""|0*|*[!0-9]*) cores=8 ;; esac
 jobs="${TEST_JOBS:-$cores}"
