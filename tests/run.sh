@@ -4023,7 +4023,7 @@ existing_work() {
     {"name": "split", "prompt": "SPLIT", "any_branch": true}, {"name": "final", "type": "gate", "watch": ["ci"]}]' > /dev/null
 }
 # The existing work becomes the goal x. $1: the step, $2...: more arguments
-adopt() { local at="$1"; shift; p adopt x "GOAL X" --steps-file "$T/steps.json" --branch feature/x --at "$at" "$@"; }
+adopt() { local at="$1"; shift; p adopt x "GOAL X" --steps-file "$T/steps.json" --branch "${ADOPT_BRANCH:-feature/x}" --at "$at" "$@"; }
 # An agent that somebody else has started. $1: its name, or its pane w90:p1 if it has none, $2: where, $3: its status
 foreign_agent() { echo "${3:-idle} 7" > "$STUB/agents/$1"; echo "$2" > "$STUB/cwd/$1"; : > "$STUB/out/$1"; echo w90:p1 > "$STUB/pane/$1"; }
 agent_exits() { local d; for d in agents cwd out pane; do rm -f "${STUB:?}/$d/${1:?}"; done; }
@@ -4050,6 +4050,7 @@ test_adopt_refuses_bad_arguments() {
   refused "needs a reason" adopt impl --park ""
   refused "unknown option: --after" adopt impl --after a
   refused "without a value: --base" adopt impl --base
+  refused "option given twice: --base" adopt impl --worktree "$OLD" --base main --base feature/x
   refused "--agent needs --worktree" adopt impl --agent searcher
   refused "no gate has the watcher cj" adopt final --asked cj=k
   refused "needs WATCHER=KEY" adopt final --asked ci
@@ -4064,13 +4065,13 @@ test_adopt_refuses_bad_arguments() {
 test_adopt_refuses_a_branch_or_worktree_it_cannot_use() {
   existing_work
   git update-ref refs/remotes/origin/only-there main
-  refused "no local branch only-there" adopt impl --branch only-there
-  refused "no local branch FEATURE/x" adopt impl --branch FEATURE/x --worktree "$OLD"
+  ADOPT_BRANCH=only-there refused "no local branch only-there" adopt impl
+  ADOPT_BRANCH=FEATURE/x refused "no local branch FEATURE/x" adopt impl --worktree "$OLD"
   refused "Use --worktree" adopt impl
   refused "not a worktree of" adopt impl --worktree "$T"
   git init -q "$T/other"; refused "not a worktree of" adopt impl --worktree "$T/other"
   refused "main checkout cannot" adopt impl --worktree "$T/repo"
-  refused "main checkout is on the branch main" adopt impl --branch main
+  ADOPT_BRANCH=main refused "main checkout is on the branch main" adopt impl
   refused "not a git repository" adopt impl --worktree "$OLD" --cwd "$T"
   git -C "$OLD" switch -q -c part-1
   refused "on another branch" adopt impl --worktree "$OLD"
@@ -4112,7 +4113,8 @@ test_adopt_refuses_what_another_goal_uses() {
   refused "duplicate ID" adopt impl --worktree "$OLD"; quiet p rm x
   quiet p add b "B" --resources db; behave b working; quiet p tick
   refused "holds resources that x would hold from now on: db" adopt impl --worktree "$OLD" --resources db --park "stuck"
-  ok quiet adopt impl --worktree "$OLD" --resources db; quiet p tick; eq waiting "$(status x)"
+  ok quiet adopt impl --worktree "$OLD" --resources db --resources api; quiet p tick; eq waiting "$(status x)"
+  eq '["db","api"]' "$(jq -c '.goals[] | select(.id == "x") | .resources' "$PEFLEET_HOME/queue.json")"
 }
 
 test_adopt_refuses_an_agent_it_cannot_take() {
@@ -4281,7 +4283,7 @@ test_adopted_branch_is_never_created_again() {
 
 test_adopted_branch_may_have_a_name_that_add_refuses() {
   existing_work; git branch 'x+y' feature/x
-  quiet adopt review --branch 'x+y'; eq gate "$(status x)"; ok quiet p check; ok quiet p tick
+  ADOPT_BRANCH='x+y' quiet adopt review; eq gate "$(status x)"; ok quiet p check; ok quiet p tick
 }
 
 test_adopted_parked_goal_continues() {

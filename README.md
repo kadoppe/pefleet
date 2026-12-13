@@ -814,8 +814,8 @@ Options of `add`:
 
 | Option | Meaning |
 |---|---|
-| `--after a,b@STEP` | Dependencies, separated by commas |
-| `--resources r,s` | Resources, separated by commas |
+| `--after a,b@STEP` | Dependencies, separated by commas. Repeatable |
+| `--resources r,s` | Resources, separated by commas. Repeatable |
 | `--steps-file JSON` | File with the steps |
 | `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
@@ -827,6 +827,8 @@ Options of `add`:
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex` | Terminal for this goal |
+
+The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
 
 ### queue.json
 

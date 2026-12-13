@@ -22,7 +22,7 @@ use crate::{adopt, facts, files, list, rounds, stop, store, times};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 
 pub type Done = Result<(), Failure>;
@@ -102,10 +102,37 @@ fn first(words: &[&str], why: &str) -> Result<String, Failure> {
     }
 }
 
-/// The value after an option
-pub fn value_of<'a>(option: &str, words: &mut VecDeque<&'a str>) -> Result<&'a str, Failure> {
-    let why = || format!("unknown option, or one without a value: {option}");
-    words.pop_front().ok_or_else(|| Failure::Told(why()))
+/// The options that add up when they are given more than once
+const REPEATABLE: [&str; 5] = ["--after", "--resources", "--artifact", "--copy", "--asked"];
+
+/// The options of a command. Each has a value.
+pub struct Options<'a> {
+    words: VecDeque<&'a str>,
+    given: Vec<&'a str>,
+}
+
+impl<'a> Options<'a> {
+    pub fn of(words: &[&'a str]) -> Self {
+        let words = words.iter().copied().collect();
+        let given = Vec::new();
+        Self { words, given }
+    }
+
+    pub fn pop(&mut self) -> Option<&'a str> {
+        self.words.pop_front()
+    }
+
+    /// The value after an option. A second one must not silently replace the first.
+    pub fn value_of(&mut self, option: &'a str) -> Result<&'a str, Failure> {
+        let Some(value) = self.pop() else {
+            return told(format!("unknown option, or one without a value: {option}"));
+        };
+        if self.given.contains(&option) && !REPEATABLE.contains(&option) {
+            return told(format!("option given twice: {option}"));
+        }
+        self.given.push(option);
+        Ok(value)
+    }
 }
 
 fn init(engine: &Engine) -> Done {
@@ -202,39 +229,45 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
         _ => return told(ADD_USAGE),
     };
     let own_cwd = settings.cwd.to_string_lossy();
-    let (mut after, mut resources, mut timeout) = ("", "", "null");
+    let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = (&*own_cwd, "", "");
     let (mut branch, mut agent_args) = ("", "");
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
-    let mut options: VecDeque<&str> = options.iter().copied().collect();
-    while let Some(option) = options.pop_front() {
+    let mut options = Options::of(options);
+    while let Some(option) = options.pop() {
         let simple = match option {
-            "--after" => &mut after,
-            "--resources" => &mut resources,
             "--timeout-min" => &mut timeout,
             "--cwd" => &mut cwd,
             "--base" => &mut base,
             "--backend" => &mut backend,
             "--branch" => &mut branch,
             "--agent-args" => &mut agent_args,
+            "--after" => {
+                after.extend(separated(options.value_of(option)?));
+                continue;
+            }
+            "--resources" => {
+                resources.extend(separated(options.value_of(option)?));
+                continue;
+            }
             "--artifact" => {
-                artifacts.push(value_of(option, &mut options)?);
+                artifacts.push(options.value_of(option)?);
                 continue;
             }
             "--copy" => {
-                copy.push(value_of(option, &mut options)?);
+                copy.push(options.value_of(option)?);
                 continue;
             }
             "--setup" => {
-                setup = Some(value_of(option, &mut options)?);
+                setup = Some(options.value_of(option)?);
                 continue;
             }
             "--pipeline" | "--steps-file" => {
+                let name = options.value_of(option)?;
                 if !steps.is_null() {
                     return told("use either --pipeline or --steps-file");
                 }
-                let name = value_of(option, &mut options)?;
                 steps = if option == "--pipeline" {
                     read_pipeline(settings, name)?
                 } else {
@@ -244,7 +277,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
             }
             _ => return told(format!("unknown option: {option}")),
         };
-        *simple = value_of(option, &mut options)?;
+        *simple = options.value_of(option)?;
     }
     let Ok(timeout) = serde_json::from_str::<Value>(timeout) else {
         return told(CANNOT_PARSE);
@@ -257,8 +290,8 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     set("id", json!(id));
     set("prompt", json!(prompt));
     set("cwd", json!(cwd));
-    set("after", json!(separated(after)));
-    set("resources", json!(separated(resources)));
+    set("after", json!(after));
+    set("resources", json!(resources));
     set("status", json!("pending"));
     if !timeout.is_null() {
         set("timeout_min", timeout);
@@ -445,10 +478,10 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
         _ => return told(REJECT_USAGE),
     };
     let mut to = None;
-    let mut options: VecDeque<&str> = options.iter().copied().collect();
-    while let Some(option) = options.pop_front() {
+    let mut options = Options::of(options);
+    while let Some(option) = options.pop() {
         match option {
-            "--to" => to = Some(value_of(option, &mut options)?),
+            "--to" => to = Some(options.value_of(option)?),
             _ => return told(format!("unknown option: {option}")),
         }
     }
