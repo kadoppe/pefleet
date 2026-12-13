@@ -34,6 +34,8 @@ jobs:
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - uses: ./.github/actions/bash-3.2
+        if: runner.os == 'macOS'
       - run: cargo test --workspace --locked --no-fail-fast
 
   # One job for each terminal, so that they run at the same time. Each builds for itself: that takes less time

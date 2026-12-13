@@ -19,7 +19,10 @@ cargo test -p pefleet-kernel
 cargo test -p pefleet --test terminals
 cargo test -p pefleet lock
 
-# The whole program from outside, on the Herdr stand-in
+# The whole program from outside, as far as these tests are in Rust
+cargo test -p pefleet --test outside
+
+# The others, on the Herdr stand-in
 cargo build --release
 tests/run.sh
 
@@ -37,7 +40,7 @@ tests/run.sh --slowest 10
 TEST_JOBS=1 tests/run.sh
 ```
 
-`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`.
+`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
 
 At the end, `tests/run.sh` names the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
 
@@ -58,7 +61,7 @@ cargo test --workspace --locked
 shellcheck path/to/script    # every script that you changed. tests/run.sh needs -S warning
 ```
 
-GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, `tests/run.sh` runs with bash 3.2 there.
+GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there.
 
 ## What a change needs
 
@@ -66,7 +69,7 @@ GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for 
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
   - A driver or another part of the program: `crates/pefleet/tests/`, or next to the code if it is private.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
-  - What a person sees from outside: `tests/run.sh`.
+  - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
 - **The README**, if something in it is no longer true or is missing. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).
 
@@ -96,6 +99,43 @@ Each change that users notice brings a file of its own, `changelog.d/<name>.md`,
 The headings are "What you have to do", "Added", "Changed" and "Fixed". Use those that you need. Under "What you have to do" belongs what a person has to change or look at after the update. Each point begins with `- `, and lines that go on with it are indented. `packaging/collect.sh --check` says whether the form is right, and `cargo test` runs it too, so CI notices a mistake.
 
 If your branch still has lines under "Unreleased" in `CHANGELOG.md`, move them into such a file when you merge `main`. Take only the lines of your own branch, since the others have their files already. If `main` has changed a line that is in your file now, change it there. Also look at `git diff main -- CHANGELOG.md` after the merge: it has to be empty. Git can put your lines into the section of a version that is out, without a conflict.
+
+## Writing a test from outside
+
+Test at the cheapest place that can notice the fault. A rule needs no process, and most parts can be tested alone. A test from outside is for what only the whole program shows: commands, rounds, the daemon, git and extensions together. It looks like this:
+
+```rust
+#[test]
+fn a_goal_is_done_once_it_is_declared_and_its_file_is_there() {
+    play(|s| {
+        s.run("add a A --artifact out/result.txt");
+        s.behave("a", "make:out/result.txt");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+```
+
+`s` is a queue of its own in a temporary directory, with stand-ins for the terminal and the workers. `crates/pefleet/tests/outside/scene.rs` has everything that it can do, and `tests/fake-herdr` what a worker can do. Put the test into the file about its subject. If a helper is missing, add it when the first test needs it.
+
+**On every terminal, or on one?** `play` runs the test on every terminal. That is right if the test is about one of these:
+
+- what pefleet asks of the terminal: starting an agent, sending it a text, opening, naming or closing its place
+- what the terminal answers: the state of the agent, what is on its screen, which processes run
+- what happens if one of these fails or gets no answer
+
+If the terminal is only there so that the goal gets on, use `play_on_one_terminal`. That is so for most tests about the order of goals, gates, checks, watchers, git, files, extensions, and what commands print. Looking at the request that a worker got does not make a test one about the terminal. If in doubt, use `play`.
+
+Some things to know:
+
+- `run` fails the test if the command fails, and `refused` if pefleet does not refuse it.
+- Keep what `daemon` returns in a variable. The daemon ends when that goes away.
+- Wait for another process with `wait_until`, and not for a fixed time.
+- Write a program that the test needs with `extension`, or with `script` from `common`. On Linux, one that is still open for writing cannot be started.
+
+**Moving a test from `tests/run.sh`:** do it when you have to change that test anyway. Delete the old one in the same commit, after you have seen the new one fail without the behavior. If a test of a part notices the same fault, only delete the old one.
 
 ## Commits
 

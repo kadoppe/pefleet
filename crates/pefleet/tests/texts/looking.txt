@@ -11,18 +11,19 @@ $ pefleet list
 ID  STATUS     STEP     QUIET  WAITING-ON        NOTE
 a   done       -        -      -                 -
 b   launching  -        -      -                 -
-c   pending    -        -      after:b,res:ＤＢ  -
+c   pending    -        -      after:b,res:ＤＢ  urgent
 d   pending    -        -      slot              -
 e   waiting    2/2 two  -      (ready)           -
 f   pending    -        -      res:y             -
 g   waiting    -        -      slot              has feedback to address
-h   park       -        -      -                 why\nnot
+h   park       -        -      -                 urgent; why\nnot
 i   park       -        -      -                 meets its completion conditions (check, then accept or done). Parked because: why
 j   park       -        -      -                 -
 k   pending    -        -      res:r             -
 l   pending    -        -      slot              -
 m   pending    -        -      res:r,turn:l      -
 n   pending    -        -      turn:l            -
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 e
 g
@@ -43,14 +44,15 @@ errand   gate    2/2 review  ?      -           waiting for review for 3h12m; wo
 sending  gate    2/2 review  ?      -           waiting for review for 3h12m; working on an errand from github/ci: fix
 queued   gate    2/2 review  -      -           waiting for review for 3h12m; an errand waits for limit,res:r
 cleaned  done    2/2 review  -      -           -
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
-{"goal":"plain","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/plain","worktree":null,"commit":null,"errand":false}
-{"goal":"held","gate":"review","since":SINCE,"note":"look at\tthe \\ and\nthe rest","hold":true,"branch":"pefleet/held","worktree":"/w","commit":"abc","errand":false}
-{"goal":"there","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/there","worktree":null,"commit":null,"errand":false}
-{"goal":"errand","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/errand","worktree":null,"commit":null,"errand":true}
-{"goal":"sending","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/sending","worktree":null,"commit":null,"errand":true}
-{"goal":"queued","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/queued","worktree":null,"commit":null,"errand":false}
+{"goal":"plain","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/plain","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false}
+{"goal":"held","gate":"review","since":SINCE,"note":"look at\tthe \\ and\nthe rest","hold":true,"branch":"pefleet/held","worktree":"/w","commit":"abc","errand":false,"conditions":null,"ask_person":false}
+{"goal":"there","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/there","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false}
+{"goal":"errand","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/errand","worktree":null,"commit":null,"errand":true,"conditions":null,"ask_person":false}
+{"goal":"sending","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/sending","worktree":null,"commit":null,"errand":true,"conditions":null,"ask_person":false}
+{"goal":"queued","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/queued","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false}
 $ pefleet check
 OK: DIR/home
 
@@ -61,7 +63,9 @@ a     running  -     2h30m  -           -
 b     running  -     2h30m  -           waiting for a command (Bash)
 c     running  -     1h30m  -           -
 d     running  -     1h30m  -           waiting for a command (in the background)
+e     running  -     2h30m  -           waiting for the model
 none  running  -     ?      -           -
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
 $ pefleet check

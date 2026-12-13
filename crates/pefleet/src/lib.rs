@@ -1,9 +1,13 @@
 //! Everything around the kernel. The kernel decides, the drivers act, and [`chain`] is between them.
 
 mod adopt;
+mod allow;
+mod author;
 pub mod chain;
 pub mod checks;
 pub mod commands;
+mod conditions;
+pub mod daemon;
 pub mod doctor;
 pub mod drivers;
 pub mod engine;
@@ -16,13 +20,18 @@ mod list;
 mod orchestrate;
 mod own;
 mod place;
+pub mod preview;
+mod project;
 mod queue_check;
 pub mod request;
 pub mod rounds;
+mod scratch;
 pub mod settings;
 mod setup;
+mod shown;
 pub mod stop;
 pub mod store;
 mod times;
+mod tokens;
 mod verdicts;
 mod wait;

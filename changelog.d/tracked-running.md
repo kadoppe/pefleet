@@ -5,4 +5,4 @@
 ### Changed
 
 - The daemon waits while another git command changes the main checkout, such as a pull or a `git commit -a` whose editor is open. After a minute, it tells you.
-- `pefleet stop` works without `PEFLEET_HOME` if your `.pefleet` is part of the repository, unless git tracks `daemon.pid` in it or the directory itself as a link or a submodule.
+- `pefleet stop` works without `PEFLEET_HOME` if your `.pefleet` is part of the repository, unless git tracks `daemon.pid` or `daemon.lock` in it or the directory itself as a link or a submodule.

@@ -110,7 +110,7 @@ fn all_is_fine() {
     let (_, rest) = rest.split_once("; ").unwrap();
     assert_eq!(
         rest,
-        "starting point; target branch (main)\nState: DIR/home\nNo daemon is running. To start it: PEFLEET_HOME=DIR/home pefleet run\n\nNothing found that would stop a goal.\n"
+        "starting point; target branch (main)\nState: DIR/home\nNo daemon is running. To start it: PEFLEET_HOME=DIR/home pefleet start\n\nNothing found that would stop a goal.\n"
     );
 }
 
@@ -673,11 +673,9 @@ fn tools_are_named_only_if_something_here_needs_them() {
 #[test]
 fn the_shipped_extensions_say_what_they_need() {
     let mut seen = 0;
-    for kind in fs::read_dir(root().join("extensions")).unwrap().flatten() {
-        // Other files can be there too, such as the .DS_Store of Finder.
-        if !kind.path().is_dir() {
-            continue;
-        }
+    let kinds = fs::read_dir(root().join("extensions")).unwrap().flatten();
+    // Beside them is a list of settings, and perhaps the .DS_Store of Finder.
+    for kind in kinds.filter(|kind| kind.path().is_dir()) {
         for file in fs::read_dir(kind.path()).unwrap().flatten() {
             let about = file.metadata().unwrap();
             if !about.is_file() || about.permissions().mode() & 0o111 == 0 {

@@ -369,8 +369,19 @@ pub trait Harness: Send + Sync {
     /// The names of the tools that were called and have no result yet, sorted.
     fn open_calls(&self, session: &Path) -> Vec<String>;
 
+    /// Is the last thing in the record a request of the agent itself to its model, without an answer? No if that
+    /// is unclear. What a subagent waits for does not count.
+    fn awaits_model(&self, session: &Path) -> bool;
+
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
+
+    /// The tokens that were used for each of these requests, in the same order, with those of subagents. All
+    /// requests of a goal have to be there, because each one ends where the next one in its session begins. An
+    /// agent that does not record this cannot tell.
+    fn usage(&self, requests: &[Request]) -> Vec<Found> {
+        vec![Found::Unknown; requests.len()]
+    }
 
     /// The sessions that run now, wherever on this machine.
     fn running(&self) -> Result<Vec<Running>, String>;
@@ -400,6 +411,36 @@ pub struct Conversation<'a> {
     pub resume: Option<&'a str>,
     /// Arguments from the person
     pub words: &'a [&'a str],
+}
+
+/// A request that a worker was given
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    /// Where the worker was started
+    pub dir: &'a Path,
+    pub token: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    Used(Usage),
+    /// There are records, and this request is not in them.
+    NotThere,
+    /// Nobody can tell.
+    Unknown,
+}
+
+/// Tokens by the name of the model
+pub type Usage = std::collections::BTreeMap<String, Tokens>;
+
+/// The kinds are never added up, because their prices differ a lot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tokens {
+    /// Without what was written to the cache or came from it
+    pub input: u64,
+    pub cache_write: u64,
+    pub cache_read: u64,
+    pub output: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

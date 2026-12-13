@@ -62,7 +62,6 @@ jobs:
       matrix:
         platform: &platforms
           - { target: aarch64-apple-darwin, os: macos-latest }
-          - { target: x86_64-apple-darwin, os: macos-26-intel }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
           - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
     env:
@@ -142,6 +141,10 @@ jobs:
         run: PEFLEET_UNDER_TEST="$RUNNER_TEMP/$ARCHIVE/pefleet" tests/run.sh
         env:
           TEST_BACKEND: ${{ matrix.backend }}
+      # These choose the terminals themselves, so one job is enough
+      - name: Run the tests from outside in Rust against it
+        if: matrix.backend == 'herdr'
+        run: PEFLEET_UNDER_TEST="$RUNNER_TEMP/$ARCHIVE/pefleet" cargo test -p pefleet --test outside --locked --no-fail-fast
 
   release:
     name: Draft release
