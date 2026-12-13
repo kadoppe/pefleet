@@ -159,6 +159,31 @@
     "do": []
   },
   {
+    "name": "the terminal does not answer, so nobody knows whether the worker is free",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1}
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "no_answer"}},
+    "do": []
+  },
+  {
     "name": "the worker is busy",
     "now": 10000,
     "queue": {

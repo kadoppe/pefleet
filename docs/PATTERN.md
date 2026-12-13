@@ -8,13 +8,13 @@ side, the person loses track of which ones have finished, which ones are stuck, 
 next. The decisions below hand that tracking over to code.
 
 The setup in mind is several interactive coding agents (here, Claude Code), each running in a
-terminal that programs can control (here, [Herdr](https://herdr.dev) or
-[Rex](https://www.superlogical.com/rex)). The text says "the terminal" where a point holds for both,
-and names one of them where it does not.
+terminal that programs can control (here, [Herdr](https://herdr.dev),
+[Rex](https://www.superlogical.com/rex) or [tmux](https://github.com/tmux/tmux)). The text says "the
+terminal" where a point holds for all of them, and names one where it does not.
 
 Unless the text says otherwise, observations from running the minimal implementation were made on
-Herdr with Claude Code. They explain why a decision was made, and do not claim that Rex behaves the
-same way. The last section lists what is not implemented.
+Herdr with Claude Code. They explain why a decision was made, and do not claim that the others behave
+the same way. The last section lists what is not implemented.
 
 ## Overview and terms
 
@@ -272,6 +272,14 @@ A check can need programs that are not there. It names them in a comment, and th
 for obstacles before the first goal reads it. Nobody else knows: a table in the orchestrator would be
 wrong as soon as somebody copies and changes a check, and a check that is asked could do its work
 instead of answering.
+
+Somebody who writes a check wants to see it run before a goal depends on it. The command for that runs
+the program as it is, in the working tree as it is. A copy of the repository would lack installed
+packages, and people would trust a sandbox that is none. Only the author knows whether a program
+changes something, so the check says it in a comment, and is then not run without a further word. What
+the orchestrator would do with the answer is asked of the same rules that a round uses, about a goal
+that exists only in memory. The state of a real goal is copied for this. Such a run never says that the
+goal is parked, because the check that lands work takes that for a person who has looked.
 
 ## A separate working directory for each goal
 
@@ -577,11 +585,17 @@ instruction twice, and the agent does the work twice. If two attempts cannot be 
 is probably not one that more attempts would solve, and the goal is parked.
 
 The drivers for Herdr and Rex only use whether the command succeeded. If it failed, that counts as
-"not typed", and the prompt is sent again at once. A terminal may know more, and then its answer
+"not typed", and the prompt is sent again at once. If it was cut off at its time limit, nobody knows. A terminal may know more, and then its answer
 decides. If nothing was typed, the prompt is sent again at once. If it was typed, or if the terminal
 does not know, the orchestrator waits for a change as above, but never sends again: a goal that
 waits for a person is better than the same work done twice. If the terminal refused because the
 agent sits at a dialog, the goal is parked at once.
+
+A terminal may also be able to confirm the arrival by itself. The driver for tmux can: a hook in the
+agent reports each request with its text, so no change of status has to be interpreted. If the report
+does not come in time, the goal is parked without another look at the status. A dialog that opened
+between the paste and Enter would look like a change. The report also shows whether a draft in the
+input line was sent along with the request, which nobody can see beforehand.
 
 If the agent is already blocked by an approval or a question, nothing is sent. Text typed into a
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
@@ -590,7 +604,7 @@ agent stopped at the question whether to trust the folder, and the goal was park
 
 ## Keeping the terminal replaceable
 
-Workers can run in Herdr or in Rex. This is cheap to support because the orchestrator needs very
+Workers can run in Herdr, in Rex or in tmux. This is cheap to support because the orchestrator needs very
 little from a terminal:
 
 - open a place for a worker in a directory without stealing the focus
@@ -613,9 +627,27 @@ wrong terminal. It also means that goals on different backends can run side by s
 
 A live agent that reports nothing counts as blocked. It may be showing a screen that the terminal
 does not recognize. Typing into an unknown screen is worse than stopping, so the goal is parked and
-a person looks. This case comes up under Rex. If no agent is alive either, the worker is gone.
+a person looks. This case comes up under Rex and in tmux. If no agent is alive either, the worker is gone.
 
-The differences between the two stay inside the backend functions.
+A terminal that does not answer is a third case, next to a worker that is there and one that is gone. Its
+server may be down, or the call may hang. Every call has a time limit, because one that hangs would hold
+up all goals. If no answer counted as gone, the goal would be parked and resumed with a new agent, while
+the old one still writes in the same worktree. So only a terminal that says that there is no such worker
+makes it gone. Without an answer nothing is concluded: the goal stays as it is and only its timeout
+counts. No agent is started, and a person who resumes the goal is refused. A request whose sending was
+cut off may have arrived, so it is not sent again.
+
+The state does not have to come from the terminal. tmux knows which process runs in a pane, and
+nothing about what it does. Reading the screen would be a guess that breaks with the next version of
+the agent, and a wrong guess types into a dialog. So the agent is asked, in two ways. Its hooks say
+exactly when a request arrived, when a turn ended and what the last message was, but not when a
+person has answered a dialog, and nothing after a crash. Its list of sessions knows about dialogs,
+but calls an agent busy while a command runs in the background after the turn. The state needs both.
+If one is missing, nobody knows the state, and the worker counts as blocked. An agent that is too old
+to have all the hooks is refused before it starts, because nothing would show later that one is
+missing.
+
+The differences between the terminals stay inside the backend functions.
 
 - **Sending.** Herdr has one command that submits a prompt. Under Rex, the text and Enter are sent
   separately, with a moment in between. The agent needs time to take in a long paste, and an Enter
@@ -626,9 +658,15 @@ The differences between the two stay inside the backend functions.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
+  In tmux neither would do. A new server gives out the same pane IDs again, and a person can rename a
+  session. So the pane gets a mark of pefleet's own when it is opened, and only the mark counts.
+- **Sharing.** Two queues on one machine can have goals with the same ID. Each queue has a tmux server
+  of its own, with a name derived from its directory. One server with longer session names would also
+  keep them apart, but the configuration of the first queue would count for all, and ending the server
+  of one would end the workers of the others.
 
-The same test suite runs against stubs of both terminals. A test describes what the worker does, not
-how the terminal reports it, so the rules in this document are checked on both. Only where the
+The same test suite runs against stubs of all three terminals. A test describes what the worker does, not
+how the terminal reports it, so the rules in this document are checked on each. Only where the
 backends differ on purpose, as with retries at startup, do the expectations differ.
 
 ## Detecting stalls
@@ -728,7 +766,8 @@ group, and a process list that cannot be read. Calling a person is better than w
 With this distinction, the limit for a worker that runs no command no longer has to allow for slow
 commands. The default went from 15 minutes down to 5. It is not lower because an agent that writes a
 long reply without calling a tool adds no record until the reply is finished. A lower limit notices
-stalls sooner, but nudges more workers that are just writing. The nudge says that a worker that is
+stalls sooner, but nudges more workers that are just writing, unless the transcript shows that they
+wait for the model (see below). The nudge says that a worker that is
 only waiting should keep waiting, so a mistaken one does not interrupt the work. But if no record
 appears for the same time again, the goal is parked.
 
@@ -752,6 +791,31 @@ the worker. The second source does not exist for them, so the record alone decid
 agent runs, a declaration does not count, even if the terminal shows the worker as idle. In 238 such
 agents in real transcripts, every one had an end record. 13 of them were silent for more than two
 minutes while they ran.
+
+### Waiting for the model
+
+While the model thinks for long or consults another model on the server, the transcript is silent too.
+Claude Code writes the answer only when its first tool call or all of it is complete. Workers were
+nudged because of that after 5 minutes, and one goal was parked, although all was well.
+
+But Claude Code records each request to the model at once. If that is the last thing in the
+transcript, the worker is waiting for the model. Bookkeeping, attachments and messages in the queue do
+not count, because they come while the model works. The order of the lines decides and not their
+timestamps, because the answer gets the times at which its parts came. The requests of subagents do
+not count.
+
+This needs no second source like the process of a command, but the terminal has to show the worker as
+busy. An idle one waits for no answer, for example after a person has interrupted it. If the
+connection fails, Claude Code records an error, which ends the waiting, or another request, which
+restarts the silence. If it keeps trying, only the timeout ends that.
+
+The limit is that for commands. In about 50,000 answers in real transcripts, the slowest took 16
+minutes. If the agent hangs without noticing, the limit has to pass twice: once before the nudge, and
+once more before the goal is parked. The timeout may come first.
+
+The format of these records is not promised either. Without them, or if anything else follows the
+request, the normal rule applies. There is one exception: some versions write a prompt after the
+request that it belongs to, but with an earlier time.
 
 ### A dialog is not a stall
 
@@ -916,10 +980,10 @@ that needs little passes one that needs more again and again. A running goal has
 completes a step and takes what the next one needs in the same write, before anybody who waits gets a
 look. Approved goals, which only had to be landed, lost as much time to this as to a lack of slots.
 
-So all goals that could go on stand in one line: first those that only have to land, then those under way,
-then new ones, and within each group in the order of the queue. Nobody takes a resource that somebody
-further ahead needs, whether a goal starts, moves on or is approved. Landings come first because they are
-short and a person has already looked. Goals under way come before new ones because finishing them
+So all goals that could go on stand in one line: first those that a person has marked as urgent, then those that
+only have to land, then those under way, then new ones, and within each group in the order of the queue. Nobody
+takes a resource that somebody further ahead needs, whether a goal starts, moves on or is approved. Landings come
+early because they are short and a person has already looked. Goals under way come before new ones because finishing them
 shortens the time that a working tree and a worker are kept around.
 
 Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
@@ -940,6 +1004,19 @@ of that, so it does not wait for a slot. The pipeline marks such a step, because
 cannot tell a short last step from a long one. Two conditions keep the mark harmless. It has to be the last
 step, or the surplus would stay. And it has to have resources of its own, or all approved goals could
 land at once. The step still counts once it runs, so no other goal starts until the surplus is gone.
+
+A person can put a goal first. This is a mark and no number, because numbers have to be compared and kept up to
+date, and what people need to say is "this one now". An urgent goal comes before a landing: a person has named this
+goal, and the pipeline only names a kind of step. It does not wait for a slot either, but only one at a time, or the
+limit would mean nothing after a few marks. The others are first in line for the next slot. Until they get it,
+everybody keeps clear of what they need, landings too, so a second mark can hold up more than it helps. Any number
+may be marked, because otherwise a second mark would have to be refused, or would silently move the first.
+
+The mark changes the order and nothing else. Nobody is interrupted, no reservation is broken, and `after` stays in
+force. The goals in `after` do not become urgent by themselves. The command names them, and the person decides. There
+is no option for the mark when a goal is added, so that an agent that adds goals does not set it in passing.
+No rule sets it either. That only a person uses the command is an agreement, as with approving a gate: the
+orchestrator cannot tell a worker with a shell from a person.
 
 ### What happened between steps
 
@@ -1188,6 +1265,24 @@ Sometimes the old behavior is what you want: a script that waits for the daemon 
 where no daemon should stay around. A setting brings it back, so that the daemon ends when no goal
 can move on automatically.
 
+### A daemon that nobody watches
+
+The daemon has little to show, so it should not need a window that somebody could close. It runs in a
+session of its own, and no hangup of a terminal reaches it. But then nobody sees it end either. Three
+things follow.
+
+**Others have to be able to tell whether it runs.** A file with its process ID is no proof. A daemon
+that is killed leaves the file behind, and the system gives the number to another program. Whoever
+then stops "the daemon" ends that one. So the daemon holds a lock of the system for as long as it
+lives. The system releases the lock however the process ends, and says which process holds it. The file
+with the ID stays for older versions, and for file systems without locks.
+
+**Everything it says has to go to the log,** also a crash, and what it says before it is ready. The
+command that starts it waits until it is ready, and passes on the reason if it fails.
+
+**The place where people look at the goals has to say that nothing moves them.** The list does so if a
+daemon would have something to do. It says this apart from the table, because programs read that.
+
 ### Looking after goals while they wait
 
 A goal at a gate used to be left alone completely. That is fine for an hour. Over days, the main
@@ -1260,6 +1355,27 @@ those that were taken over. A number that is known to be too small is more usefu
 wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
+
+### What the work costs
+
+Code that controls agents uses no tokens, but the agents do. To see which step is the expensive one, the minimal
+implementation counts them in the transcripts. Real ones show what is easy to get wrong:
+
+- One answer has a record for each of its blocks, and each repeats the numbers of the whole answer. Count an answer
+  once, by its ID.
+- One answer can stand for several calls, also to other models. The numbers at the top leave some of them out.
+- Subagents write to files of their own.
+- After a compaction, old requests appear again behind newer ones. So a request begins at the earliest time of its
+  token, and an answer belongs to the last request that began before it in the same session. The order of the lines
+  says nothing.
+- Some of what the agent uses is not recorded at all. The sum is a lower bound, and has to be called one.
+
+The queue keeps which token was for which step, because a worker can be replaced, and one session can have several
+steps. The numbers are read when a person asks, and stored once when the goal is done, since the agent deletes old
+transcripts. Nothing reads them in every round.
+
+Kinds of tokens and models stay apart, because their prices differ a lot. A format that nobody has promised can change,
+so whatever is not understood makes the answer "unknown". A number that leaves something out would look right.
 
 ### Telling an agent that something happened
 
@@ -1344,6 +1460,35 @@ next request.
 Commands can still work on the same queue with a different version of the code than the daemon. Stop
 the daemon before a change to the format of the queue.
 
+## Files that a project brings
+
+A team wants the same rules and checks on every machine, so they belong into the repository. But a check is a
+program that runs with the permissions of the person, and a rule is an instruction to an agent that may
+run without permission checks. The same push that shares them could run anything on every machine.
+
+- **The base branch counts, and not a checkout.** What is in a checkout depends on the branch that
+  happens to be there, and a worker can edit it. What is in a worktree is the work itself: a worker would
+  change its own checks with a commit.
+- **pefleet uses a copy that the person has allowed.** The base branch moves without them, because
+  pefleet fetches it. So the files are copied at the moment of the permission, and the version is the ID
+  of the git tree, which changes with every byte. A tool that has only the new file has to stop at every
+  change. With the copy, a new version stops nobody: the work goes on with the old one until
+  somebody has looked.
+- **Before the first permission, work stops.** Going on without the checks of the team would be worse, because
+  nobody would notice.
+- **What is shown is what runs.** The files are shown from the copy and not with `git diff`, because attributes in
+  the repository can hide a file from that, or change its lines. Characters that a terminal does not show are written
+  out, and long lines are broken before the terminal does it, so that none looks like several. Links, and names that lead out of the directory, are refused.
+- **Settings are data, and only a few are allowed.** A script could set anything, depending on the machine, and
+  nobody could show its values. The list has what a project may set, not what it may not. So a new setting that
+  names a program is refused until somebody decides otherwise.
+- **The person wins over the project.** A tool on somebody's own machine cannot enforce anything, and people would
+  switch off a project that gets in their way. Rules are the exception: they add up, because a person usually
+  wants to add one and not to copy all.
+
+This is no protection against a worker that wants to get around it. Without a sandbox, it could change the copy, or
+give the permission itself.
+
 ## What the minimal implementation does not do
 
 pefleet implements what is needed to carry goals through their steps and hand them to a person at
@@ -1360,7 +1505,7 @@ gates. It does not do the following.
   background while other goals are checked, setups of several goals do not run at the same time, and
   their results are not reused between goals.
 - **Judging the progress of a command.** A command that never ends is not told apart from a slow
-  one. There is only the long limit on waiting for a command. An agent that is stuck while its child
+  one. There is only the long limit on waiting for a command or the model. An agent that is stuck while its child
   command is alive also goes unnoticed until that limit or the timeout.
 - **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
   another notification or end the daemon. The daemon waits until someone acts on the goal or stops

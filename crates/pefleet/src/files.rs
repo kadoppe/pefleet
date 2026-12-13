@@ -1,17 +1,18 @@
 //! The files that goals refer to by name, and where pefleet keeps those of a goal.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
 use pefleet_kernel::json::{get, items, text};
 use pefleet_kernel::{Goal, Status};
 use serde_json::Value;
 
-use crate::settings::Settings;
+use crate::project;
+use crate::settings::{Settings, Setup};
 use crate::store;
 
-const KINDS: [&str; 3] = ["pipelines", "prompts", "extensions"];
+pub const KINDS: [&str; 3] = ["pipelines", "prompts", "extensions"];
 
 /// Where the files are that come with pefleet: next to the executable, after links. A build has none of
 /// them there. For that, it is the nearest directory above that has all three, so that some other
@@ -37,8 +38,16 @@ pub fn kept(home: &Path, pid: i32) -> PathBuf {
 
 const KEPT: &str = "shipped";
 
-/// Copy the shipped files for this process, because an upgrade may remove them while it runs. The copy
-/// appears as a whole or not at all.
+/// Does this command go by what the daemon that runs has kept? A daemon may be older than this executable. What a
+/// command does for a goal has to fit what the daemon does with it, so both use the same files. But `run` becomes the
+/// next daemon, as what `start` starts does, and the one that still runs may be about to end. `allow` decides for the next one too.
+/// And `extension` does nothing for a goal. It needs files that say what they change, and those of an older version do not.
+pub fn go_with_daemon(command: Option<&str>) -> bool {
+    !command.is_some_and(|command| ["run", "start", "allow", "extension"].contains(&command))
+}
+
+/// Copy the shipped files for this process, because an upgrade may remove them while it runs, and those of the
+/// project, because the person may allow another version. The copy appears as a whole or not at all.
 pub fn keep(settings: &Settings) -> Result<PathBuf, String> {
     forget(&settings.home);
     let copy = kept(&settings.home, std::process::id().cast_signed());
@@ -51,6 +60,16 @@ pub fn keep(settings: &Settings) -> Result<PathBuf, String> {
         if from.is_dir() {
             copy_dir(&from, &unfinished.join(kind))?;
         }
+    }
+    if let Some((dir, version)) = settings
+        .project
+        .dir
+        .as_ref()
+        .and_then(|dir| Some((dir, dir.file_name()?)))
+    {
+        let copies = project::copies(&unfinished);
+        fs::create_dir(&copies).map_err(|error| failed(&copies, error))?;
+        copy_dir(dir, &copies.join(version))?;
     }
     fs::rename(&unfinished, &copy).map_err(|error| failed(&copy, error))?;
     Ok(copy)
@@ -96,9 +115,9 @@ pub fn pid_file(home: &Path) -> PathBuf {
     home.join("daemon.pid")
 }
 
-/// The PID of the daemon, if one is running
-pub fn daemon(home: &Path) -> Option<i32> {
-    read_pid(&pid_file(home)).filter(|pid| store::is_alive(*pid))
+/// The file that the daemon keeps locked. [`crate::daemon`] says what both are for.
+pub fn lock_file(home: &Path) -> PathBuf {
+    home.join("daemon.lock")
 }
 
 /// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
@@ -107,13 +126,78 @@ pub fn read_pid(path: &Path) -> Option<i32> {
     pid.trim().parse().ok().filter(|pid| *pid > 0)
 }
 
-/// Find a file by its name: first the user's own, then the one that comes with pefleet. An absolute path
-/// stands for itself.
+/// Where files are looked for: first the user's own, then those of the project, then those that come with pefleet.
+/// Fails if the copy of the project has gone. Without it, another file would silently take the place of one in there.
+fn places(settings: &Settings) -> Result<Vec<&Path>, String> {
+    let project = settings.project.dir.as_deref();
+    if let Some(dir) = project.filter(|dir| !dir.is_dir()) {
+        return Err(format!(
+            "the files of the project are gone: {}",
+            dir.display()
+        ));
+    }
+    let own = [Some(&*settings.home), project, Some(&*settings.dir)];
+    Ok(own.into_iter().flatten().collect())
+}
+
+/// Find a file by its name. An absolute path stands for itself.
 pub fn find(settings: &Settings, kind: &str, name: &str) -> Option<PathBuf> {
     // `join` puts an absolute path in the place of everything before it.
-    let own = settings.home.join(kind).join(name);
-    let ours = settings.dir.join(kind).join(name);
-    [own, ours].into_iter().find(|path| path.is_file())
+    let paths = places(settings).ok()?;
+    let mut paths = paths.iter().map(|place| place.join(kind).join(name));
+    paths.find(|path| path.is_file())
+}
+
+/// The files with rules for a step, those of the project and those of the user. All of them count.
+pub fn rules(settings: &Settings, step: &str) -> Result<[Vec<PathBuf>; 2], String> {
+    places(settings)?;
+    let of = |place: Option<&Path>| {
+        let paths = ["all", step].map(|name| Some(place?.join("rules").join(format!("{name}.md"))));
+        paths
+            .into_iter()
+            .flatten()
+            .filter(|path| path.is_file())
+            .collect()
+    };
+    Ok([
+        of(settings.project.dir.as_deref()),
+        of(Some(&settings.home)),
+    ])
+}
+
+/// What the user has in the place of something of the project, or in addition to it, one line each
+pub fn own_beside_project(settings: &Settings) -> Vec<String> {
+    let Some(project) = &settings.project.dir else {
+        return Vec::new();
+    };
+    let mut lines = Vec::new();
+    for kind in project::DIRS {
+        let how = if kind == "rules" {
+            "in addition to"
+        } else {
+            "in place of"
+        };
+        let names = project::names_below(project, kind).into_iter();
+        let own = names.filter(|name| settings.home.join(name).is_file());
+        lines.extend(own.map(|name| format!("yours {how} the project's: {name}")));
+    }
+    if project.join(project::SETUP).is_file() && !matches!(settings.setup(), Setup::Project(_)) {
+        let setup = project::SETUP;
+        lines.push(format!(
+            "yours in place of the project's: {setup} (PEFLEET_WORKTREE_SETUP)"
+        ));
+    }
+    let names = settings.names_of_project(project).into_iter();
+    let own = names.filter(|name| settings.is_own(name));
+    lines.extend(own.map(|name| format!("yours in place of the project's: {name}")));
+    lines
+}
+
+/// The JSON documents in a file. `None` if it cannot be read.
+pub fn documents(file: &Path) -> Option<Vec<Value>> {
+    let bytes = fs::read(file).ok()?;
+    let documents = serde_json::Deserializer::from_slice(store::without_mark(&bytes)).into_iter();
+    documents.collect::<Result<_, _>>().ok()
 }
 
 /// The files that a step names, each with the directory it belongs in
@@ -132,25 +216,30 @@ pub fn references(step: &Value) -> Vec<(&'static str, String)> {
     });
     let extensions = watchers
         .chain(checks)
+        .chain(items(get(step, "approve_if")))
         .map(|name| ("extensions", text(name)));
     prompts.into_iter().chain(extensions).collect()
 }
 
-/// The programs that an extension says it needs, in a comment near its beginning: `# pefleet-needs: jq gh`. It is
-/// never run to find out, because one that does not know the question would do its work instead.
+/// The programs that an extension says it needs: `# pefleet-needs: jq gh`
 pub fn needs(extension: &Path) -> Vec<String> {
-    const SIGN: &str = "# pefleet-needs:";
+    let lines = declared(extension, "needs").unwrap_or_default();
+    let words = lines.iter().flat_map(|line| line.split_whitespace());
+    words.map(String::from).collect()
+}
+
+/// What an extension says about itself in comments near its beginning, such as `# pefleet-changes: ...`. It is
+/// never run to find out, because one that does not know the question would do its work instead.
+pub fn declared(extension: &Path, what: &str) -> io::Result<Vec<String>> {
     let mut start = Vec::new();
-    let read = File::open(extension).and_then(|file| file.take(4096).read_to_end(&mut start));
-    if read.is_err() {
-        return Vec::new();
-    }
+    File::open(extension)?.take(4096).read_to_end(&mut start)?;
     let start = String::from_utf8_lossy(&start);
-    let needs = start.lines().filter_map(|line| line.strip_prefix(SIGN));
-    needs
-        .flat_map(str::split_whitespace)
-        .map(String::from)
-        .collect()
+    let sign = format!("pefleet-{what}:");
+    let comments = start
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('#'));
+    let lines = comments.filter_map(|line| line.trim_start().strip_prefix(&sign));
+    Ok(lines.map(|line| line.trim().into()).collect())
 }
 
 /// The user's own pipelines: their names and steps. One that cannot be read is left out, `add` says why.
@@ -180,10 +269,11 @@ pub fn is_pipeline_name(name: &str) -> bool {
     !name.is_empty() && name.bytes().all(good)
 }
 
-/// The names of all pipelines, the user's own and those that come with pefleet
+/// The names of all pipelines, wherever they come from
 pub fn pipelines(settings: &Settings) -> Vec<String> {
-    let places = [&settings.home, &settings.dir].map(|place| place.join("pipelines"));
-    let files = places.iter().filter_map(|place| fs::read_dir(place).ok());
+    let places = places(settings).unwrap_or_default();
+    let places = places.iter().map(|place| place.join("pipelines"));
+    let files = places.filter_map(|place| fs::read_dir(place).ok());
     let mut names: Vec<String> = files
         .flatten()
         .flatten()
@@ -225,16 +315,75 @@ fn state_path(settings: &Settings, id: &str) -> Option<PathBuf> {
     }
 }
 
-/// The directory where the worker and the checks of a goal keep files that do not belong in the repository
+/// The directory where the worker and the checks of a goal keep files that do not belong in the repository. It may
+/// not exist yet.
+pub fn goal_state_path(settings: &Settings, id: &str) -> Result<PathBuf, String> {
+    state_path(settings, id).ok_or_else(|| format!("malformed ID: {id}"))
+}
+
+/// The same, and it exists.
 pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
-    let dir = state_path(settings, id).ok_or_else(|| format!("malformed ID: {id}"))?;
-    fs::create_dir_all(&dir)
-        .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+    let dir = goal_state_path(settings, id)?;
+    create_dir(&dir)?;
     Ok(dir)
+}
+
+pub fn create_dir(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))
+}
+
+/// Copy what a goal keeps there into a directory that exists. Nothing in the copy leads back to the original: what
+/// a link stands for is copied too. The worker may be writing meanwhile, so a file that goes away is left out.
+pub fn copy_goal_state(settings: &Settings, id: &str, to: &Path) -> Result<(), String> {
+    let from = goal_state_path(settings, id)?;
+    copy_content(&from, to, &mut Vec::new(), &|| settings.stopped())
+}
+
+/// `above` has the directories that this is in, because a link can lead back to one of them.
+fn copy_content(
+    from: &Path,
+    to: &Path,
+    above: &mut Vec<PathBuf>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let failed = |path: &Path, error: io::Error| match error.kind() {
+        ErrorKind::NotFound => Ok(()),
+        _ => Err(format!("cannot copy {}: {error}", path.display())),
+    };
+    let (real, entries) = match from
+        .canonicalize()
+        .and_then(|real| Ok((real, fs::read_dir(from)?)))
+    {
+        Ok(found) => found,
+        Err(error) => return failed(from, error),
+    };
+    if above.contains(&real) {
+        return Ok(());
+    }
+    above.push(real);
+    for entry in entries {
+        if stopped() {
+            break;
+        }
+        let entry = entry.map_err(|error| format!("cannot read {}: {error}", from.display()))?;
+        let (path, copy) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            create_dir(&copy)?;
+            copy_content(&path, &copy, above, stopped)?;
+        } else if path.is_file() {
+            fs::copy(&path, &copy)
+                .map(drop)
+                .or_else(|error| failed(&path, error))?;
+        }
+    }
+    above.pop();
+    Ok(())
 }
 
 pub fn remove_goal_state(settings: &Settings, id: &str) {
     if let Some(dir) = state_path(settings, id) {
         let _ = fs::remove_dir_all(dir);
+        // What its workers have reported. One that still runs goes on without it.
+        let _ = fs::remove_dir_all(settings.workers().join(id));
     }
 }

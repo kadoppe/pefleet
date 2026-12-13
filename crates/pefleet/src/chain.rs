@@ -94,7 +94,8 @@ pub fn contain<T>(work: impl FnOnce() -> Chain<T>) -> Chain<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| Err(Halt::Crash(said(&*panic))))
 }
 
-fn said(panic: &(dyn Any + Send)) -> String {
+/// The text of a panic
+pub fn said(panic: &(dyn Any + Send)) -> String {
     let text = panic.downcast_ref::<String>().map(String::as_str);
     let text = text.or(panic.downcast_ref::<&str>().copied());
     text.unwrap_or("panic").into()
@@ -296,8 +297,8 @@ impl Engine {
         }
     }
 
-    /// Run a check or a watcher here and now. One that was cut off has no answer.
-    fn wait_for(&self, job: &Job) -> Chain<(Answer, String)> {
+    /// Run a check, a watcher or a condition here and now. One that was cut off has no answer.
+    pub(crate) fn wait_for(&self, job: &Job) -> Chain<(Answer, String)> {
         static NEVER: AtomicBool = AtomicBool::new(false);
         let answer = job.run(self.settings.stop.unwrap_or(&NEVER));
         if self.settings.stopped() {
@@ -335,6 +336,9 @@ impl Engine {
                 // `begin_check` takes it out, because it has the lock file.
                 Effect::RunCheck { name, .. } => {
                     return Err(Halt::Crash(format!("the check {name} has no lock file")));
+                }
+                Effect::RunConditions { goal, names } => {
+                    self.run_conditions(queue, &goal, &names)?
                 }
                 Effect::RunWatcher {
                     goal,
@@ -439,7 +443,11 @@ impl Engine {
                 sends,
             }),
             Delivery::Overtaken => Err(overtaken(id)),
-            Delivery::Blocked | Delivery::Unconfirmed | Delivery::NotRepeated => {
+            Delivery::Blocked
+            | Delivery::Unconfirmed
+            | Delivery::NotRepeated
+            | Delivery::NotSent
+            | Delivery::NoAnswer => {
                 let why = delivery.failure().unwrap_or_default();
                 self.answer(queue, id, &|_| failed(why))
             }

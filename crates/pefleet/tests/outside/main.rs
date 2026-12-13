@@ -1,0 +1,13 @@
+//! pefleet as a person sees it: its commands, its files and its processes, with stand-ins for the terminals and the
+//! workers. `scene.rs` has what a test can do. "Writing a test from outside" in CONTRIBUTING.md says what belongs
+//! here, and which tests run on every terminal.
+
+#[path = "../common/mod.rs"]
+mod common;
+mod scene;
+
+mod daemon;
+mod extensions;
+mod goals;
+mod landing;
+mod worktrees;

@@ -38,6 +38,9 @@ pub enum Effect {
         name: String,
         waited: bool,
     },
+    /// Run the conditions of the gate at which a goal is, in this order, until one does not agree. Answered by
+    /// `ConditionsAnswered`
+    RunConditions { goal: String, names: Vec<String> },
     /// Tell a person
     Notify { title: String, body: String },
     /// A line for the log, without the time

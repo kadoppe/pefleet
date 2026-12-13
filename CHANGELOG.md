@@ -1,25 +1,8 @@
 # Changelog
 
-What users notice, newest version first. The version is that of the program. Before 1.0, any version can need a change on your side. If so, its section begins with that.
+What users notice, newest version first. The version is that of the program. Before 1.0, any version can need a change on your side. If so, its section begins with that. What the next version brings is in `changelog.d/`, one file per change.
 
 ## Unreleased
-
-### What you have to do
-
-- **Goals start in another order,** also with your own pipelines. No goal takes a resource any more that a goal ahead of it needs, see "Who goes first" in the README. A goal under way can therefore become `waiting` between two steps to let another one pass.
-- **Scripts that read `pefleet next` or `(ready)` in `pefleet list`** get fewer goals. `next` leaves out goals that have to let another one pass. `(ready)` now means that the next round starts the goal. Where only a slot is missing, `list` shows `slot`, and where a goal ahead needs the resource, `turn:ID`.
-- **To let approved goals land without waiting for a slot,** restart the daemon. Goals that are in the queue already have a copy of their steps: stop the daemon, add `"past_limit": true` to their step `land` in `queue.json`, run `pefleet check`, and start it again. Copies of the shipped pipelines and pipelines of your own need the key too. Without it, they go on working as before, apart from the order.
-- **The directory of your queue must not become part of the repository while the daemon runs either.** If a pull or the landing of a goal does that, the daemon starts nothing more with the files in it, sends one notification and ends. The goals wait. `pefleet check` says what you can do. After that, look into the directory, and start the daemon again.
-
-### Added
-
-- The last step of a pipeline can have `past_limit`. It then begins although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. `land` in `full-trunk` and `quick-trunk` has it, so an approved goal lands as soon as `suite` and `land` are free.
-- pefleet keeps a history of all goals, also of removed ones, in `.pefleet/history.jsonl`. No command shows it yet. It begins with this version, so restart the daemon after the update. What an older daemon does is missing there.
-
-### Changed
-
-- The daemon waits while another git command changes the main checkout, such as a pull or a `git commit -a` whose editor is open. After a minute, it tells you.
-- `pefleet stop` works without `PEFLEET_HOME` if your `.pefleet` is part of the repository, unless git tracks `daemon.pid` in it or the directory itself as a link or a submodule.
 
 ## 0.6.0 - 2026-12-13
 

@@ -4,6 +4,17 @@ pub const STALL_IDLE: &str = "Your work seems to have stopped. Carry on, and dec
 pub const STALL_WORKING: &str = "Nothing has been recorded from you for a while. If you are only waiting for something slow to finish, keep waiting. If you are stuck, ask for a human decision in the agreed format.";
 pub const CARRY_ON: &str = "Carry on from where you stopped.";
 
+/// What `command_wait` says if the worker waits for its model. No tool has a name with a blank.
+pub const MODEL: &str = "the model";
+
+/// What a silent worker waits for, in words. `wait` is its `command_wait`.
+pub fn waiting_for(wait: &str) -> String {
+    match wait {
+        MODEL => format!("waiting for {MODEL}"),
+        command => format!("waiting for a command ({command})"),
+    }
+}
+
 /// The name of the worker of a goal in its terminal
 pub fn agent_name(id: &str) -> String {
     format!("pf-{id}")

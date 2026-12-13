@@ -29,7 +29,8 @@ while [ "$i" -lt "${#all[@]}" ]; do
   esac
   i=$((i + 1))
 done
-name=""; [ -z "$block" ] || name=$(cat "$STUB/blocks/$block" 2>/dev/null) || fail "no such block: $block"
+name=""; [ -z "$block" ] || name=$(cat "$STUB/blocks/$block" 2>/dev/null) \
+  || { echo "Error: block target \"$block\" not found: session scope: no open block has ID \"$block\"" >&2; exit 3; }
 
 case "${words[*]:0:1}" in
   version) echo "Rex 1.0.1" ;;
