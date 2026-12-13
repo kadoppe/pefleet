@@ -8,6 +8,7 @@ pub mod claude;
 pub mod delivery;
 pub mod git;
 pub mod herdr;
+pub mod look;
 pub mod processes;
 pub mod program;
 pub mod rex;
