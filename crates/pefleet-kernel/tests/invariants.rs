@@ -50,24 +50,13 @@ fn invariants_hold_in_random_sequences() {
     let mut witness = Witness::default();
     for seed in 0..300 {
         let mut player = Player::new(seed);
-        witness.tokens.clear();
-        witness.passed.clear();
-        witness.spent.clear();
-        witness.last = player.now;
+        witness.begin(&player);
         for i in 0..80 {
             let turn = player.turn();
-            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                witness.check(&player, &turn)
-            }));
-            if checked.is_err() {
-                let (event, result) = (&turn.event, turn.result.map(|d| d.effects));
-                let before = turn.before.to_json();
-                let after = player.queue.to_json();
-                panic!(
-                    "seed {seed}, event {i}: {event:?}\nbefore: {before}\nafter: {after}\nresult: {result:?}"
-                );
-            }
+            witness.look(&player, turn, &format!("seed {seed}, event {i}"));
         }
+        player.end_well();
+        everything_gets_done(&mut player, &mut witness, &format!("seed {seed}"));
     }
     // The sequences are worth nothing if they do not get around.
     for event in [
@@ -75,6 +64,7 @@ fn invariants_hold_in_random_sequences() {
         "learned",
         "launched",
         "launch_failed",
+        "launch_put_off",
         "delivered",
         "not_delivered",
         "recovered",
@@ -100,6 +90,7 @@ fn invariants_hold_in_random_sequences() {
         "remove",
         "clean",
         "cleaned",
+        "counted",
         "DONE",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
@@ -111,7 +102,188 @@ fn invariants_hold_in_random_sequences() {
     }
 }
 
+/// The goals above rarely get as far as a landing that others have to wait for.
+#[test]
+fn invariants_hold_while_goals_land() {
+    let mut witness = Witness::default();
+    for seed in 0..60 {
+        let mut player = Player::landing(seed);
+        witness.begin(&player);
+        for i in 0..100 {
+            let turn = match player.rng.below(10) {
+                0 => Some(player.turn()),
+                1..3 => player.turn_of_a_person(),
+                _ => player.turn_alone(),
+            };
+            if let Some(turn) = turn {
+                witness.look(&player, turn, &format!("landing {seed}, event {i}"));
+            }
+        }
+        player.end_well();
+        everything_gets_done(&mut player, &mut witness, &format!("landing {seed}"));
+    }
+    for event in ["BEYOND THE LIMIT", "LETS ANOTHER PASS", "STUCK"] {
+        let count = witness.seen.get(event).copied().unwrap_or(0);
+        assert!(count >= 10, "{event} happened only {count} times");
+    }
+}
+
+/// Rule 10: if nothing goes wrong any more and people approve, accept and continue, every goal gets done. Whenever
+/// nothing is left to do without a person, nobody is in line any more. So goals that block each other cannot hide.
+fn everything_gets_done(player: &mut Player, witness: &mut Witness, who: &str) {
+    let is_done = |g: &Goal| matches!(g.status(), Status::Done { .. });
+    for i in 0..2000 {
+        // Mostly nobody is there, so that what can go on without a person comes to its end.
+        let person = player.rng.chance(10).then(|| player.turn_of_a_person());
+        let turn = person.flatten().or_else(|| player.turn_alone());
+        let turn = turn.or_else(|| {
+            let queue = &player.queue;
+            let left = || format!("{who}, event {i} of the end: {}", queue.to_json());
+            let left_in_line = line(queue, "", player.config.park_holds);
+            assert!(left_in_line.is_empty(), "nobody goes on. {}", left());
+            let stuck = queue.goals().iter().filter(|g| is_stuck(g)).count();
+            assert_eq!(queue.outlook(&player.config).busy, stuck, "{}", left());
+            player.turn_of_a_person()
+        });
+        let Some(turn) = turn else {
+            let queue = &player.queue;
+            let all = queue.goals().iter().all(is_done);
+            assert!(all, "{who}: not done: {}", queue.to_json());
+            return;
+        };
+        witness.look(player, turn, &format!("{who}, event {i} of the end"));
+    }
+    panic!("{who}: no end: {}", player.queue.to_json());
+}
+
+/// Where a goal stands among those that wait, as docs/PATTERN.md says it: landings first, then goals that are under
+/// way, then new ones, and then the order of the queue. Written once more, and not taken from the kernel. `at` is
+/// the goal with its step, `queue` has its status.
+fn place(queue: &Queue, at: &Goal) -> (u8, usize) {
+    let goals = queue.goals().iter();
+    let index = goals.clone().position(|g| g.id() == at.id()).unwrap();
+    let step = at.get("step").as_u64().unwrap_or(0) as usize;
+    let lands = at.get("steps")[step]["past_limit"] == true;
+    let new = queue.goals()[index].get("status") == "pending";
+    let class = match (lands, new) {
+        (true, _) => 1,
+        (false, false) => 2,
+        (false, true) => 3,
+    };
+    (class, index)
+}
+
+/// Does the program of its check run on until a person ends it?
+fn is_stuck(goal: &Goal) -> bool {
+    goal.running_check().is_some_and(|check| check.stuck)
+}
+
+/// The goals that wait and need no person to go on. A person has just acted on `moving`, or it goes on by itself.
+fn line<'a>(queue: &'a Queue, moving: &str, park_holds: bool) -> Vec<&'a Goal> {
+    let goals = queue.goals().iter();
+    let person = goals.clone().filter(|g| {
+        let stopped = *g.get("status") == "gate" || *g.get("status") == "park";
+        // Conditions answer without a person.
+        let asks = ["due", "asking"].contains(&state(&g.json().clone().into()).as_str());
+        g.id() != moving && (is_stuck(g) || stopped && g.get("errand").is_null() && !asks)
+    });
+    let blocked: Vec<String> = person
+        .flat_map(|g| match is_stuck(g) {
+            true => g.holds(park_holds),
+            false => g.holds_by_status(park_holds),
+        })
+        .collect();
+    let waits = |g: &&Goal| {
+        let new = *g.get("status") == "pending" && queue.unmet_after(g).is_empty();
+        new || *g.get("status") == "waiting"
+    };
+    let goals = goals.filter(waits).filter(|g| g.running_check().is_none());
+    goals
+        .filter(|g| !g.needs().iter().any(|name| blocked.contains(name)))
+        .collect()
+}
+
 impl Witness {
+    fn begin(&mut self, player: &Player) {
+        self.tokens.clear();
+        self.passed.clear();
+        self.spent.clear();
+        self.last = player.now;
+    }
+
+    /// Check a turn, and say what it was if something is wrong.
+    fn look(&mut self, player: &Player, turn: Turn, when: &str) {
+        let checked =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.check(player, &turn)));
+        if checked.is_err() {
+            let (event, result) = (&turn.event, turn.result.map(|d| d.effects));
+            let before = turn.before.to_json();
+            let after = player.queue.to_json();
+            panic!("{when}: {event:?}\nbefore: {before}\nafter: {after}\nresult: {result:?}");
+        }
+    }
+
+    /// 8. Nobody takes what a goal ahead in line needs, apart from what a person continues, gates and errands.
+    /// 9. Only landings start beyond the limit.
+    fn check_line(&mut self, event: &Event, before: &Queue, after: &Queue, config: &Config) {
+        let ph = config.park_holds;
+        let bound = matches!(
+            event,
+            Event::Start {}
+                | Event::Observed { .. }
+                | Event::CheckAnswered { .. }
+                | Event::Approve { .. }
+                | Event::Reject { .. }
+                | Event::Accept { .. }
+                | Event::ConditionsAnswered { .. }
+        );
+        for goal in after.goals() {
+            let Some(old) = before.goal(goal.id()).filter(|_| bound) else {
+                continue;
+            };
+            let had = old.holds(ph);
+            let ahead = line(before, goal.id(), ph).into_iter().filter(|other| {
+                other.id() != goal.id() && place(before, other) < place(before, goal)
+            });
+            let claimed: Vec<String> = ahead.flat_map(Goal::needs).collect();
+            let begins = goal.status() == Status::Launching && old.status() != goal.status();
+            let reserves = goal.status() == Status::Waiting { reserved: true };
+            if begins || reserves {
+                let mut took = goal.holds(ph).into_iter().filter(|r| !had.contains(r));
+                let passed = took.find(|r| claimed.contains(r));
+                assert!(passed.is_none(), "{} takes {passed:?}", goal.id());
+            }
+            let running = matches!(old.status(), Status::Running { .. });
+            if running && matches!(goal.status(), Status::Waiting { .. }) {
+                let held = before.held_except(goal.id(), ph);
+                if goal.needs().iter().all(|name| !held.contains(name)) {
+                    *self.seen.entry("LETS ANOTHER PASS".into()).or_default() += 1;
+                }
+            }
+            if begins && matches!(event, Event::Start {}) {
+                let active =
+                    |g: &&Goal| *g.get("status") == "launching" || *g.get("status") == "running";
+                let full = before.goals().iter().filter(active).count() >= config.max_parallel;
+                let (class, _) = place(before, goal);
+                assert!(!full || class == 1, "{} goes beyond the limit", goal.id());
+                if full {
+                    *self.seen.entry("BEYOND THE LIMIT".into()).or_default() += 1;
+                }
+            }
+        }
+        if matches!(
+            event,
+            Event::CheckOver {
+                why: Over::Stuck(_),
+                ..
+            }
+        ) {
+            *self.seen.entry("STUCK".into()).or_default() += 1;
+        }
+        // The first in line starts, or waits for something that ends without a person.
+        assert!(line(after, "", ph).is_empty() || after.outlook(config).busy > 0);
+    }
+
     fn check(&mut self, player: &Player, turn: &Turn) {
         let (event, config) = (&turn.event, &player.config);
         let kind = value(event, "type").as_str().unwrap().to_string();
@@ -165,6 +337,7 @@ impl Witness {
             self.check_done(event, before, goal);
 
             self.check_times(goal, player.now);
+            check_usage(before, goal);
 
             // 3. One request at a time, and a token is never used again
             let stopped = matches!(goal.status(), Status::Gate { .. } | Status::Done { .. });
@@ -255,6 +428,7 @@ impl Witness {
             }
         }
         check_resources(queue, config);
+        self.check_line(event, &turn.before, queue, config);
         assert_eq!(queue.to_json()["later"], json!([1, null]));
         assert_eq!(Queue::from_json(queue.to_json()).unwrap(), *queue);
     }
@@ -313,8 +487,8 @@ impl Witness {
         assert_eq!(times.now.is_some(), counts_as(goal).is_some());
     }
 
-    /// 8. A goal leaves a gate only through a person, a verdict, or the agreement of every condition for exactly the
-    ///    commit with which it arrived. This reads the keys itself and does not ask the kernel what they mean.
+    /// 11. A goal leaves a gate only through a person, a verdict, or the agreement of every condition for exactly the
+    ///     commit with which it arrived. This reads the keys itself and does not ask the kernel what they mean.
     fn check_gates(&mut self, event: &Event, config: &Config, before: &Queue, decision: &Decision) {
         let all = |goal: &Goal| Value::from(goal.json().clone());
         // The step and the time of the stop
@@ -492,6 +666,28 @@ fn state(goal: &Value) -> String {
 
 fn approvals(goal: &Value) -> &[Value] {
     goal["approvals"].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// 8. Each request is in the record of usage once, and what has been stored stays.
+fn check_usage(before: Option<&Goal>, goal: &Goal) {
+    let usage = goal.usage(&Default::default());
+    assert_eq!(usage.complete, goal.get("adopted").is_null());
+    let mut expected = before.map(Goal::asked).unwrap_or_default();
+    let token = goal.text("token");
+    if token != before.and_then(|b| b.text("token")) {
+        expected.push(usage::Asked {
+            token: token.expect("a token goes away").into(),
+            dir: goal.asked().last().map_or(String::new(), |a| a.dir.clone()),
+            counted: false,
+        });
+    }
+    let tokens = |asked: &[usage::Asked]| -> Vec<String> {
+        asked.iter().map(|asked| asked.token.clone()).collect()
+    };
+    let asked = goal.asked();
+    assert_eq!(tokens(&asked), tokens(&expected));
+    let lost = |(old, new): (&usage::Asked, &usage::Asked)| old.counted && !new.counted;
+    assert!(!expected.iter().zip(&asked).any(lost));
 }
 
 fn check_resources(queue: &Queue, config: &Config) {

@@ -76,8 +76,23 @@ struct View {
     #[serde(default, deserialize_with = "given")]
     next_check: Option<Value>,
     outlook: Option<Value>,
+    claimable: Option<Vec<String>>,
+    #[serde(default)]
+    waits_for: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     times: BTreeMap<String, Value>,
+    #[serde(default)]
+    usage: BTreeMap<String, UsageView>,
+}
+
+/// What is known about the requests of a goal, and what follows for its steps
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UsageView {
+    answers: usage::Answers,
+    complete: bool,
+    /// Pairs of a step and what it has used
+    steps: Value,
 }
 
 fn given<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
@@ -122,7 +137,7 @@ fn rule_data() {
         for case in cases {
             count += 1;
             covered.extend(states_of(&case));
-            if let Err(why) = run(&case, name == "times.json") {
+            if let Err(why) = run(&case, &name) {
                 wrong.push(format!("{name}: {}\n{why}", case.name));
             }
         }
@@ -180,9 +195,25 @@ fn wrong_views(case: &View) -> Vec<String> {
         });
         answers.push(("outlook".into(), outlook.clone(), answer));
     }
+    if let Some(claimable) = &case.claimable {
+        let found = queue.claimable(case.config.park_holds);
+        let found: Vec<&str> = found.into_iter().map(Goal::id).collect();
+        answers.push(("claimable".into(), json!(claimable), json!(found)));
+    }
+    for (id, reasons) in &case.waits_for {
+        let next_round = queue.next_round(&case.config);
+        let answer = json!(queue.waits_for(goal(id), &next_round, &case.config));
+        answers.push((format!("waits_for of {id}"), json!(reasons), answer));
+    }
     for (id, times) in &case.times {
         let answer = json!(goal(id).times(case.now));
         answers.push((format!("times of {id}"), times.clone(), answer));
+    }
+    for (id, usage) in &case.usage {
+        let found = goal(id).usage(&usage.answers);
+        let expected = json!([usage.complete, usage.steps]);
+        let answer = json!([found.complete, found.steps]);
+        answers.push((format!("usage of {id}"), expected, answer));
     }
     assert!(!answers.is_empty(), "{}: nothing is asked", case.name);
     answers.retain(|(_, expected, actual)| !same(actual, expected));
@@ -237,8 +268,8 @@ fn expand(states: States) -> Vec<Case> {
     cases
 }
 
-/// `times` says whether the case is about the record of times. The other cases leave it out.
-fn run(case: &Case, times: bool) -> Result<(), String> {
+/// The cases in `times.json` and `usage.json` are about the record with that name. All others leave it out.
+fn run(case: &Case, file: &str) -> Result<(), String> {
     let queue = Queue::from_json(case.queue.clone())?;
     let mut event = case.event.clone();
     // An event without a stamp is about the present. null stands for a missing one.
@@ -254,6 +285,7 @@ fn run(case: &Case, times: bool) -> Result<(), String> {
         "adopt",
         "clean",
         "cleaned",
+        "counted",
         "start_check",
         "check_answered",
         "check_over",
@@ -307,9 +339,10 @@ fn run(case: &Case, times: bool) -> Result<(), String> {
     }
     goals.extend(expected.added.iter().cloned());
     let mut actual = decision.queue.to_json();
-    if !times {
+    let records = ["times", "usage"];
+    for record in records.iter().filter(|r| file != format!("{r}.json")) {
         for goal in actual["goals"].as_array_mut().unwrap() {
-            goal.as_object_mut().unwrap().shift_remove("times");
+            goal.as_object_mut().unwrap().shift_remove(*record);
         }
     }
     if !same(&actual, &after) {
@@ -350,10 +383,11 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 24] = [
+const EVENTS: [&str; 26] = [
     "learned",
     "launched",
     "launch_failed",
+    "launch_put_off",
     "delivered",
     "not_delivered",
     "recovered",
@@ -375,6 +409,7 @@ const EVENTS: [&str; 24] = [
     "remove",
     "clean",
     "cleaned",
+    "counted",
 ];
 
 /// What a person can do, and where the check of the goal can be then

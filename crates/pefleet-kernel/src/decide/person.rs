@@ -283,14 +283,15 @@ impl Work<'_> {
         // If a work step follows, let the normal selection give it resources and a slot (as approve does).
         let park_holds = self.config.park_holds;
         let kept = goal.holds(park_holds);
-        let held = self.queue.held_except(id, park_holds);
+        let next = goal.step_idx() + 1;
+        let taken = self.queue.taken_at(&goal, next, park_holds);
         self.queue.advance(id, park_holds, now);
         self.update(id, |g| {
             g.mark_reached(commit, now);
             g.set("accepted_by_human_at", now);
             g.del(&["done_ready_at", "parked_at"]);
             if g.status() == Status::Launching {
-                g.wait_turn(&kept, &held);
+                g.wait_turn(&kept, &taken);
             }
         });
         self.log(format!(

@@ -66,6 +66,7 @@ impl Engine {
         let queue = self.store.read()?;
         let goal = goal_in(&queue, id)?;
         let seen = goal.stamp();
+        self.need_own_home()?;
         // Before anybody can learn that they are asked. Should this fail, another round can take them for lost, and
         // then a person decides.
         let name = lock_name(goal, process::id());
@@ -117,8 +118,11 @@ impl Engine {
         };
         let mut found = Found::default();
         for name in names {
-            let job = extension::prepare(&self.settings, goal, name, None);
-            let (answer, message) = match self.wait_for(&job) {
+            let answer = self.need_own_home().and_then(|()| {
+                let job = extension::prepare(&self.settings, goal, name, None);
+                self.wait_for(&job)
+            });
+            let (answer, message) = match answer {
                 Err(Halt::Stopped) => {
                     self.conditions_answered(queue.clone(), stop, &Found::default())?;
                     return Err(Halt::Stopped);

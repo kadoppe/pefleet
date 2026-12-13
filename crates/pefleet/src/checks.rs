@@ -8,15 +8,13 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::Arc;
 
+use crate::flock::{Flock, flock};
 use crate::store::is_alive;
-
-/// Lock an open file as `flock` does, or unlock it.
-pub type Flock = fn(&File, libc::c_int) -> io::Result<()>;
 
 /// The lock files of all checks, and of those who ask conditions
 pub struct Locks {
@@ -115,14 +113,6 @@ fn owner_and_group(numbers: &str) -> (Option<i32>, Option<i32>) {
 fn somebody_lives(numbers: &str) -> bool {
     let (owner, group) = owner_and_group(numbers);
     owner.is_some_and(is_alive) || group.is_some_and(|group| is_alive(-group))
-}
-
-fn flock(file: &File, operation: libc::c_int) -> io::Result<()> {
-    // SAFETY: flock touches no memory, and the file is open.
-    match unsafe { libc::flock(file.as_raw_fd(), operation) } {
-        0 => Ok(()),
-        _ => Err(io::Error::last_os_error()),
-    }
 }
 
 /// The lock of a run, for its owner. When this is dropped, the lock is free and the file is gone.

@@ -20,7 +20,8 @@ struct Quiet {
 pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     let head = HEAD.map(String::from);
     let goals = queue.goals().iter();
-    let rows = goals.map(|goal| row(settings, queue, goal, now));
+    let next_round = queue.next_round(&settings.kernel);
+    let rows = goals.map(|goal| row(settings, queue, goal, &next_round, now));
     let rows = std::iter::once(head).chain(rows);
     let rows: Vec<Vec<String>> = rows
         .map(|row| row.iter().map(|cell| escape(cell)).collect())
@@ -28,11 +29,19 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     align(&rows)
 }
 
-fn row(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> [String; 6] {
+fn row(
+    settings: &Settings,
+    queue: &Queue,
+    goal: &Goal,
+    next_round: &[String],
+    now: Time,
+) -> [String; 6] {
     let quiet = quiet(settings, goal, now);
     let status = goal.get("status");
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
-        let on = queue.waiting_on(goal, settings.kernel.park_holds).join(",");
+        let on = queue
+            .waits_for(goal, next_round, &settings.kernel)
+            .join(",");
         if on.is_empty() { "(ready)".into() } else { on }
     } else {
         "-".into()
