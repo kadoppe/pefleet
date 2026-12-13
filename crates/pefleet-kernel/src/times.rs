@@ -247,7 +247,8 @@ pub struct Move {
     /// - `launch`: the goal got its slot. `start`: the worker has its request. `wait`: for a slot or a resource.
     ///   `arrive`: at a gate.
     /// - `park`, `done`: whoever did it. So an approval of the last gate is `done`.
-    /// - `approve`, `reject`, `continue`, `accept`: a person did this, or a verdict from outside. `state` says what it led to.
+    /// - `approve`, `reject`, `continue`, `accept`: a person did this, or a verdict from outside, or the conditions of
+    ///   a gate. `state` says what it led to.
     /// - `errand`: an errand begins. `return`: it is over, and the goal is where it was.
     /// - `reset`: the goal has to start anew. `remove`: it is gone from the queue.
     /// - `fix`: a check has asked for a fix. The goal stays where it is.
@@ -386,6 +387,7 @@ fn name_of(was: Option<&Goal>, goal: &Goal, to: Option<&Place>, event: &Event) -
     };
     let (id, by_person) = match event {
         Event::Approve { goal, .. } => (goal.as_str(), "approve"),
+        Event::ConditionsAnswered { goal, .. } => (goal.as_str(), "approve"),
         Event::Reject { goal, .. } => (goal.as_str(), "reject"),
         Event::Continue { goal, .. } => (goal.as_str(), "continue"),
         Event::Accept { goal, .. } => (goal.as_str(), "accept"),

@@ -105,15 +105,11 @@ pub fn object(
             value
         })
         .collect();
-    let order: Vec<&str> = queue
-        .order(config.park_holds)
-        .into_iter()
-        .map(Goal::id)
-        .collect();
+    let order: Vec<&str> = queue.order(&config).into_iter().map(Goal::id).collect();
     let acts = || work.iter().flat_map(|work| &work.acts);
     json!({
         "as_of": now,
-        "queue": {"name": settings.project(), "home": settings.home.to_string_lossy(), "problem": problem},
+        "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "problem": problem},
         "daemon": daemon,
         "slots": {"limit": config.max_parallel, "taken": problem.is_none().then(|| queue.active())},
         "resources": resources(queue, &config),
@@ -257,6 +253,7 @@ fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value
         return None;
     }
     let (why, since) = match goal.status() {
+        Status::Gate { .. } if goal.asks_conditions() => return None,
         Status::Gate { since, .. } => ("gate", since),
         Status::Park { ready_at, .. } => {
             let since = goal.get("parked_at").as_i64();

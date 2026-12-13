@@ -33,7 +33,7 @@ pub struct Checkout<'a> {
     pub worktree: &'a Path,
 }
 
-/// Open a place and start the agent in it. Call this only if the worker is gone.
+/// Open a place and start the agent in it. Call this only if the terminal says that the worker is gone.
 pub fn launch(
     terminal: &dyn Terminal,
     opening: &Opening,
@@ -76,6 +76,8 @@ pub enum Delivery {
     NotRepeated,
     /// Nothing was typed, and another attempt would not have helped.
     NotSent,
+    /// The terminal did not answer before either attempt, so nothing was typed.
+    NoAnswer,
     /// The caller did not want another attempt.
     Overtaken,
 }
@@ -94,6 +96,7 @@ impl Delivery {
             Delivery::NotSent => {
                 Some("cannot type the prompt into the terminal of the worker (nothing was sent)")
             }
+            Delivery::NoAnswer => Some("the terminal does not answer (prompt not sent)"),
             Delivery::Arrived { .. } | Delivery::Overtaken => None,
         }
     }
@@ -113,6 +116,7 @@ pub fn deliver(
     go_on: &mut dyn FnMut() -> bool,
     tell: Tell,
 ) -> Delivery {
+    let mut silent = 0;
     for attempt in 1..=2 {
         if !go_on() {
             return Delivery::Overtaken;
@@ -127,6 +131,11 @@ pub fn deliver(
             }
             Sent::Blocked => return Delivery::Blocked,
             Sent::Impossible => return Delivery::NotSent,
+            Sent::Silent => {
+                silent += 1;
+                let text = format!("the terminal does not answer (attempt {attempt})");
+                tell(Fact::Log(Level::Warn, text));
+            }
             Sent::NoSign { again } => {
                 tell(Fact::Log(
                     Level::Warn,
@@ -138,7 +147,10 @@ pub fn deliver(
             }
         }
     }
-    Delivery::Unconfirmed
+    match silent {
+        2 => Delivery::NoAnswer,
+        _ => Delivery::Unconfirmed,
+    }
 }
 
 enum Sent {
@@ -152,12 +164,16 @@ enum Sent {
     },
     Blocked,
     Impossible,
+    /// The terminal did not answer before anything was typed.
+    Silent,
 }
 
 /// Send a prompt and confirm from a change of the status that it arrived, unless the terminal knows better.
 fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) -> Sent {
     let before = match terminal.state(worker) {
+        // Nothing is typed, so another attempt is safe.
         Presence::Gone => return Sent::NoSign { again: true },
+        Presence::NoAnswer => return Sent::Silent,
         Presence::Alive {
             status: Status::Blocked,
             ..
@@ -174,11 +190,16 @@ fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) 
         SendAnswer::CannotType => return Sent::Impossible,
     };
     for _ in 0..pace.verify_secs {
-        if let Presence::Alive { status, marker } = terminal.state(worker) {
+        match terminal.state(worker) {
             // A short turn can finish before we see "working". A new marker means the prompt arrived.
-            if matches!(status, Status::Working | Status::Blocked) || marker != before {
+            Presence::Alive { status, marker }
+                if matches!(status, Status::Working | Status::Blocked) || marker != before =>
+            {
                 return Sent::Arrived { alone: true };
             }
+            Presence::Alive { .. } | Presence::Gone => {}
+            // Each look could take as long as this one. What became of the text stays unknown.
+            Presence::NoAnswer => return Sent::NoSign { again: false },
         }
         sleep(pace.second);
     }

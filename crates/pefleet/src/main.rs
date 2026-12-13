@@ -3,6 +3,7 @@ use std::io::Read;
 use std::process::ExitCode;
 
 use pefleet::commands;
+use pefleet::daemon;
 use pefleet::drivers::reports;
 use pefleet::engine::{Failure, complain, say};
 use pefleet::settings::{self, Given, Stop};
@@ -39,10 +40,10 @@ fn main() -> ExitCode {
             .any(|help| word == *help)
     };
     if given.arguments.first().is_none_or(for_help) {
-        say(commands::USAGE.trim_end());
+        say(commands::usage().trim_end());
         return ExitCode::SUCCESS;
     }
-    let loaded = match settings::load(&given) {
+    let loaded = match settings::load(&given, daemon::kept) {
         Ok(loaded) => loaded,
         Err(Stop::Failure(why)) => return fail(Failure::Told(why)),
         Err(Stop::Exit(code)) => return exit(code),
@@ -81,7 +82,7 @@ fn fail(failure: Failure) -> ExitCode {
         Failure::Told(why) => (format!("pefleet: {why}"), 1),
         Failure::Lines(lines) => (lines, 1),
         Failure::Exit(code) => return exit(code),
-        Failure::Usage => (commands::USAGE.trim_end().into(), 2),
+        Failure::Usage => (commands::usage().trim_end().into(), 2),
     };
     complain(&text);
     exit(code)

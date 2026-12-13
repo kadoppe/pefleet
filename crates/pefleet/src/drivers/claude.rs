@@ -9,6 +9,7 @@
 
 mod activity;
 mod conversation;
+mod usage;
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -20,8 +21,8 @@ use serde_json::Value;
 
 use super::program::{End, Program};
 use super::{
-    Act, Background, Conversation, Harness, LaunchSpec, Look, Mark, Probe, Running, last_words,
-    not_found, version_in,
+    Act, Background, Conversation, Found, Harness, LaunchSpec, Look, Mark, Probe, Request, Running,
+    last_words, not_found, version_in,
 };
 
 pub struct ClaudeCode {
@@ -172,6 +173,33 @@ impl Harness for ClaudeCode {
         }
     }
 
+    /// A request is recorded at once, but the answer only when its first call or all of it is complete, with the
+    /// times at which its parts came. So the order of the lines counts and not the times. Versions before
+    /// 2.1.300 do not record requests. Nobody promises this format, so whatever could end the waiting does: an
+    /// answer, also one that only reports an error, a message such as the one about an interruption, and a note
+    /// of the system. Messages in the queue and attachments come while the model works. Some versions write a
+    /// prompt after the request that it belongs to. It is older than that, unlike an interruption.
+    fn awaits_model(&self, session: &Path) -> bool {
+        let lines = last_lines(session, self.tail).unwrap_or_default();
+        let records = lines.iter().rev().filter_map(|line| record(line));
+        let own = |record: &Value| record["isSidechain"] != true && record["agentId"].is_null();
+        // All times have the same form, so their order is that of the texts.
+        let time = |record: &Value| text_of(&record["timestamp"]);
+        let mut messages: Vec<Option<String>> = Vec::new();
+        for record in records.filter(own) {
+            match record["type"].as_str() {
+                Some("api-request") => {
+                    let asked = time(&record);
+                    return messages.iter().all(|at| at.is_some() && *at < asked);
+                }
+                Some("user") => messages.push(time(&record)),
+                Some("assistant" | "system") => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// The call that starts something in the background returns at once, with an id. A notification
     /// with this id, or a call that stops it, marks the end. The start can be far back, so this reads
     /// the whole file.
@@ -211,6 +239,13 @@ impl Harness for ClaudeCode {
             open.agents.extend(text_of(&result["resumedAgentId"]));
         }
         open
+    }
+
+    fn usage(&self, requests: &[Request]) -> Vec<Found> {
+        match &self.projects {
+            Some(projects) => usage::usage(projects, requests),
+            None => vec![Found::Unknown; requests.len()],
+        }
     }
 
     fn running(&self) -> Result<Vec<Running>, String> {

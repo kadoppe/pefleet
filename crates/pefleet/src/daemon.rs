@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use crate::drivers::program::apart;
 use crate::engine;
-use crate::files::{lock_file, pid_file, read_pid};
+use crate::files::{self, lock_file, pid_file, read_pid};
 use crate::settings::Given;
 use crate::store::is_alive;
 
@@ -99,6 +99,12 @@ pub fn running(home: &Path) -> Option<i32> {
         Owner::Elsewhere => read_pid(&pid_file(home)),
         Owner::Nobody => without_lock(home, read_pid(&lock_file(home))),
     }
+}
+
+/// What the daemon that runs has kept for itself. `None` without a daemon, and while it starts.
+pub fn kept(home: &Path) -> Option<PathBuf> {
+    let kept = files::kept(home, running(home)?);
+    kept.is_dir().then_some(kept)
 }
 
 const AGAIN: &str =

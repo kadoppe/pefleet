@@ -1,11 +1,14 @@
 //! Notifications of the desktop, for terminals that have none of their own.
 
-use std::io::ErrorKind;
-
+use super::Probe;
 use super::program::Program;
 
 /// Show a notification with `osascript`, and with `notify-send` where that does not exist.
-pub fn show(osascript: &Program, notify_send: &Program, title: &str, body: &str) {
+pub fn show(osascript: &Program, notify_send: &Program, probe: &Probe, title: &str, body: &str) {
+    if osascript.find().is_none() {
+        notify_send.finish(&[title, body], probe);
+        return;
+    }
     let script = [
         "-e",
         "on run a",
@@ -16,8 +19,5 @@ pub fn show(osascript: &Program, notify_send: &Program, title: &str, body: &str)
         title,
         body,
     ];
-    let shown = osascript.status(&script);
-    if shown.is_err_and(|error| error.kind() == ErrorKind::NotFound) {
-        notify_send.succeeds(&[title, body]);
-    }
+    osascript.finish(&script, probe);
 }

@@ -29,6 +29,8 @@ struct Expected {
     change: BTreeMap<String, Change>,
     added: Vec<Value>,
     removed: Vec<String>,
+    /// Keys beside `goals` that have another value after the event
+    top: Map<String, Value>,
     #[serde(rename = "do")]
     effects: Vec<Value>,
     refuse: Option<Value>,
@@ -78,6 +80,7 @@ struct View {
     #[serde(default, deserialize_with = "given")]
     next_check: Option<Value>,
     outlook: Option<Value>,
+    openings: Option<Vec<Value>>,
     claimable: Option<Vec<String>>,
     #[serde(default)]
     waits_for: BTreeMap<String, Vec<String>>,
@@ -91,6 +94,18 @@ struct View {
     bottleneck: Option<Value>,
     #[serde(default)]
     times: BTreeMap<String, Value>,
+    #[serde(default)]
+    usage: BTreeMap<String, UsageView>,
+}
+
+/// What is known about the requests of a goal, and what follows for its steps
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UsageView {
+    answers: usage::Answers,
+    complete: bool,
+    /// Pairs of a step and what it has used
+    steps: Value,
 }
 
 fn given<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
@@ -135,7 +150,7 @@ fn rule_data() {
         for case in cases {
             count += 1;
             covered.extend(states_of(&case));
-            if let Err(why) = run(&case, name == "times.json") {
+            if let Err(why) = run(&case, &name) {
                 wrong.push(format!("{name}: {}\n{why}", case.name));
             }
         }
@@ -193,8 +208,16 @@ fn wrong_views(case: &View) -> Vec<String> {
         });
         answers.push(("outlook".into(), outlook.clone(), answer));
     }
+    if let Some(openings) = &case.openings {
+        let found = queue.openings().expect(&case.name);
+        let found = found.iter().map(|opening| {
+            let gate = opening.record["gate"].clone();
+            json!([opening.goal, gate, opening.at(), opening.status])
+        });
+        answers.push(("openings".into(), json!(openings), found.collect()));
+    }
     if let Some(claimable) = &case.claimable {
-        let found = queue.claimable(case.config.park_holds);
+        let found = queue.claimable(&case.config);
         let found: Vec<&str> = found.into_iter().map(Goal::id).collect();
         answers.push(("claimable".into(), json!(claimable), json!(found)));
     }
@@ -217,7 +240,7 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push((format!("holds_up of {id}"), json!(others), answer));
     }
     if let Some(order) = &case.order {
-        let order_found = queue.order(case.config.park_holds).into_iter();
+        let order_found = queue.order(&case.config).into_iter();
         let answer: Vec<&str> = order_found.map(Goal::id).collect();
         answers.push(("order".into(), json!(order), json!(answer)));
     }
@@ -228,6 +251,12 @@ fn wrong_views(case: &View) -> Vec<String> {
     for (id, times) in &case.times {
         let answer = json!(goal(id).times(case.now));
         answers.push((format!("times of {id}"), times.clone(), answer));
+    }
+    for (id, usage) in &case.usage {
+        let found = goal(id).usage(&usage.answers);
+        let expected = json!([usage.complete, usage.steps]);
+        let answer = json!([found.complete, found.steps]);
+        answers.push((format!("usage of {id}"), expected, answer));
     }
     assert!(!answers.is_empty(), "{}: nothing is asked", case.name);
     answers.retain(|(_, expected, actual)| !same(actual, expected));
@@ -282,8 +311,8 @@ fn expand(states: States) -> Vec<Case> {
     cases
 }
 
-/// `times` says whether the case is about the record of times. The other cases leave it out.
-fn run(case: &Case, times: bool) -> Result<(), String> {
+/// The cases in `times.json` and `usage.json` are about the record with that name. All others leave it out.
+fn run(case: &Case, file: &str) -> Result<(), String> {
     let queue = Queue::from_json(case.queue.clone())?;
     let mut event = case.event.clone();
     // An event without a stamp is about the present. null stands for a missing one.
@@ -295,13 +324,17 @@ fn run(case: &Case, times: bool) -> Result<(), String> {
         "continue",
         "finish",
         "reset",
+        "urgent",
         "add",
         "adopt",
         "clean",
         "cleaned",
+        "counted",
         "start_check",
         "check_answered",
         "check_over",
+        "conditions_answered",
+        "ask_person",
     ];
     if event.get("seen").is_none() && !unstamped.contains(&kind) {
         // There is none for an unknown goal, which some events can still be about.
@@ -349,10 +382,12 @@ fn run(case: &Case, times: bool) -> Result<(), String> {
         goal.extend(change.set.clone());
     }
     goals.extend(expected.added.iter().cloned());
+    after.as_object_mut().unwrap().extend(expected.top.clone());
     let mut actual = decision.queue.to_json();
-    if !times {
+    let records = ["times", "usage"];
+    for record in records.iter().filter(|r| file != format!("{r}.json")) {
         for goal in actual["goals"].as_array_mut().unwrap() {
-            goal.as_object_mut().unwrap().shift_remove("times");
+            goal.as_object_mut().unwrap().shift_remove(*record);
         }
     }
     if !same(&actual, &after) {
@@ -399,7 +434,7 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 22] = [
+const EVENTS: [&str; 27] = [
     "learned",
     "launched",
     "launch_failed",
@@ -413,20 +448,34 @@ const EVENTS: [&str; 22] = [
     "check_over",
     "look",
     "watch_answered",
+    "ask_conditions",
+    "conditions_answered",
+    "ask_person",
     "approve",
     "reject",
     "continue",
     "accept",
     "finish",
     "reset",
+    "urgent",
     "remove",
     "clean",
     "cleaned",
+    "counted",
 ];
 
 /// What a person can do, and where the check of the goal can be then
-const COMMANDS: [&str; 8] = [
-    "approve", "reject", "continue", "accept", "finish", "reset", "remove", "clean",
+const COMMANDS: [&str; 10] = [
+    "approve",
+    "reject",
+    "continue",
+    "accept",
+    "finish",
+    "reset",
+    "urgent",
+    "remove",
+    "clean",
+    "ask_person",
 ];
 const CHECKS: [&str; 4] = [
     "a check that is queued",

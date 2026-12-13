@@ -42,6 +42,14 @@ fn mistakes_in_the_arguments_are_explained() {
         ),
         (&["reject", "a", "-"], "the feedback is empty"),
         (
+            &["opened", "--since", "yesterday"],
+            "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]",
+        ),
+        (
+            &["opened", "--since", "1d", "--since", "2d"],
+            "option given twice: --since",
+        ),
+        (
             &["add", "b", "x", "--base", "main", "--base", "next"],
             "option given twice: --base",
         ),
@@ -107,6 +115,7 @@ fn a_queue_that_cannot_be_read_stops_every_command() {
             &["next"],
             &["gates"],
             &["times"],
+            &["opened"],
             &["wait"],
             &["add", "a", "x"],
             &["approve", "a"],
@@ -192,4 +201,37 @@ fn a_byte_order_mark_is_ignored() {
     let stage = Stage::new();
     write(&stage.queue(), "\u{feff}{\"goals\": []}");
     assert_eq!(ask(&stage, &["check"]), (Some(0), "OK: DIR/home\n".into()));
+}
+
+/// Whoever reads that nothing has opened does not look any further.
+#[test]
+fn opened_does_not_pass_over_what_it_cannot_read() {
+    let stage = Stage::new();
+    let goal = |approvals: Value| json!([{"id": "a", "prompt": "x", "status": "done", "approvals": approvals}]);
+    for (queue, why) in [
+        (
+            json!({"goals": [], "opened": {"a": []}}),
+            "opened: not an array",
+        ),
+        (
+            json!({"goals": [], "opened": [null]}),
+            "opened: not an object",
+        ),
+        (
+            json!({"goals": [], "opened": [{"at": "noon"}]}),
+            "opened: at: not a number",
+        ),
+        (
+            json!({"goals": goal(json!("?"))}),
+            "a: approvals: not an array",
+        ),
+        (
+            json!({"goals": goal(json!([{"via": "conditions", "at": "noon"}]))}),
+            "a: approvals: at: not a number",
+        ),
+    ] {
+        write(&stage.queue(), &queue.to_string());
+        let said = format!("pefleet: cannot read queue.json: {why}\n");
+        assert_eq!(ask(&stage, &["opened"]), (Some(1), said));
+    }
 }

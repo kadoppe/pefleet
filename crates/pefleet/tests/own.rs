@@ -270,6 +270,27 @@ fn a_watcher_that_has_brought_files_sends_no_errand() {
 }
 
 #[test]
+fn a_condition_that_has_brought_files_opens_no_gate() {
+    let steps = json!([
+        {"name": "one", "prompt": "ONE"},
+        {"name": "look", "type": "gate", "approve_if": ["gate/first", "gate/second"]},
+        {"name": "two", "prompt": "TWO"}
+    ]);
+    let scene = Scene::new(&steps);
+    scene.stage.behave("pf-a", "commit:work.txt");
+    let ran = scene.stage.dir.join("ran");
+    scene.extension("gate/first", &scene.pull());
+    scene.extension("gate/second", &format!("touch '{}'", ran.display()));
+    let ended = scene.run(&["run"]);
+    scene.assert_refused(&ended);
+    let goal = scene.goal();
+    assert_eq!(goal["status"], "gate", "{}", scene.log());
+    assert_eq!(goal["conditions"]["state"], "person", "{}", scene.log());
+    assert!(read(&ran).is_empty(), "the second condition has run");
+    assert_eq!(scene.prompts(), 1);
+}
+
+#[test]
 fn accept_says_why_it_has_not_accepted() {
     let scene = Scene::new(&json!([{"name": "one", "prompt": "ONE", "checks": ["first"]}]));
     scene.extension("first", "echo look; exit 20");

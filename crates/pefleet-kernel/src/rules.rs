@@ -2,8 +2,8 @@
 //! Functions that change something work on a goal, or on the queue if they depend on other goals.
 
 use crate::config::Config;
-use crate::event::Origin;
-use crate::json::{Map, alt, get, items, same, text, truthy, unique};
+use crate::event::{By, Origin};
+use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, object_at};
 use crate::status::{Phase, Status, Time};
 use crate::waits::{Wait, sorted};
@@ -15,8 +15,35 @@ pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
     (parts.next().unwrap_or_default(), parts.next())
 }
 
+/// The resources without a free place. Each time that a name occurs in `taken`, it takes one.
+pub(crate) fn full(taken: impl Iterator<Item = String>, config: &Config) -> Vec<String> {
+    let mut taken: Vec<String> = taken.collect();
+    taken.sort();
+    let names = taken.chunk_by(|a, b| a == b);
+    let full = names.filter(|same| same.len() >= config.places(&same[0]));
+    full.map(|same| same[0].clone()).collect()
+}
+
 fn strings(value: &Value) -> impl Iterator<Item = String> {
     items(value).iter().map(text)
+}
+
+/// A gate that has opened without a person
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opening<'a> {
+    pub goal: String,
+    /// The status that the goal has now, or `None` if it has been removed
+    pub status: Option<String>,
+    /// The repository of the goal, or null
+    pub repo: &'a Value,
+    /// The entry in `approvals`
+    pub record: &'a Value,
+}
+
+impl Opening<'_> {
+    pub fn at(&self) -> Time {
+        int(get(self.record, "at"))
+    }
 }
 
 // --- A goal by itself ---
@@ -72,6 +99,49 @@ impl Goal {
     pub fn watchers(&self) -> Vec<String> {
         self.watch_gate()
             .map_or(Vec::new(), |gate| strings(gate.get("watch")).collect())
+    }
+
+    /// The conditions of the gate at which the goal is
+    pub fn approve_if(&self) -> Vec<String> {
+        let gate = self.cur_step().filter(Step::is_gate);
+        gate.map_or(Vec::new(), |gate| strings(gate.get("approve_if")).collect())
+    }
+
+    /// The commit with which the goal has arrived at the current step, or nothing
+    pub(crate) fn reached_commit(&self) -> &str {
+        let arrival = get(self.get("reached"), &self.step_name());
+        get(arrival, "commit").as_str().unwrap_or_default()
+    }
+
+    /// Who approved the last gate. `None` before the first approval
+    pub fn approved_by(&self) -> Option<By<'_>> {
+        let last = items(self.get("approvals")).last()?;
+        Some(By::of(get(last, "via").as_str().unwrap_or_default()))
+    }
+
+    /// The gates behind the goal that opened without a person, each with the names of its conditions. A gate that
+    /// was passed again after a rejection counts as it was passed last.
+    pub fn opened(&self) -> Vec<(String, String)> {
+        // `done` at a gate does not approve it, and leaves the time of the stop.
+        let passed_last =
+            matches!(self.status(), Status::Done { .. }) && self.get("gate_since").is_null();
+        let end = (self.step_idx() + usize::from(passed_last)).min(self.step_count());
+        let gates = (0..end).filter_map(|i| self.step(i)).filter(Step::is_gate);
+        gates
+            .filter_map(|gate| {
+                let mut approvals = items(self.get("approvals")).iter().rev();
+                let last = approvals.find(|a| same(get(a, "gate"), gate.get("name")))?;
+                let by = By::of(get(last, "via").as_str()?);
+                (by == By::Conditions).then(|| (gate.name(), text(get(last, "source"))))
+            })
+            .collect()
+    }
+
+    /// Every approval that conditions have given, the oldest first. Unlike [`Goal::opened`], this is a history: it
+    /// also has those of gates that the goal has to pass again.
+    pub(crate) fn openings(&self) -> impl Iterator<Item = &Value> {
+        let approvals = items(self.get("approvals")).iter();
+        approvals.filter(|a| By::of(get(a, "via").as_str().unwrap_or_default()) == By::Conditions)
     }
 
     /// What the current request demands of the worker. An errand may do what an earlier step was allowed to.
@@ -308,18 +378,20 @@ impl Goal {
         }
     }
 
-    /// Stop at a gate. `others` is what other goals hold. If a gate with hold would keep any of that, the goal has
-    /// lost its resources before, and stops there with empty hands. `released` says so, and is absent otherwise.
-    fn enter_gate(&mut self, now: Time, others: &[String]) {
+    /// Stop at a gate. `taken` is what the goal cannot have because others hold it. If a gate with hold would keep
+    /// any of that, the goal has lost its resources before, and stops there with empty hands. `released` says so,
+    /// and is absent otherwise.
+    fn enter_gate(&mut self, now: Time, taken: &[String]) {
         self.set("status", "gate");
         self.set("gate_since", now);
-        if self.holds(false).iter().any(|r| others.contains(r)) {
+        if self.holds(false).iter().any(|r| taken.contains(r)) {
             self.set("released", true);
         }
     }
     fn enter_done(&mut self, now: Time) {
         self.set("status", "done");
         self.set("done_at", now);
+        self.del(&["urgent_at"]);
     }
 
     /// What the watchers found is about one stop.
@@ -401,9 +473,46 @@ impl Queue {
         after.filter(|dep| !self.dep_met(dep)).collect()
     }
 
-    pub fn held_except(&self, id: &str, park_holds: bool) -> Vec<String> {
-        let others = self.goals().iter().filter(|g| g.id() != id);
-        unique(others.flat_map(|g| g.holds(park_holds)).collect())
+    /// What the other goals hold. A name occurs once for each place that is taken.
+    pub(crate) fn places_taken(&self, id: &str, config: &Config) -> impl Iterator<Item = String> {
+        let others = self.goals().iter().filter(move |g| g.id() != id);
+        others.flat_map(|g| g.holds(config.park_holds))
+    }
+
+    /// The resources of which other goals hold all places
+    pub(crate) fn held_except(&self, id: &str, config: &Config) -> Vec<String> {
+        full(self.places_taken(id, config), config)
+    }
+
+    /// What the goal cannot have because others hold it
+    pub(crate) fn held_from(&self, goal: &Goal, config: &Config) -> Vec<String> {
+        let kept = goal.holds(config.park_holds);
+        self.without_kept(
+            self.held_except(goal.id(), config),
+            goal.id(),
+            &kept,
+            config,
+        )
+    }
+
+    /// Take out of `taken` what the goal can keep. `kept` is what it holds.
+    ///
+    /// After a person has lowered a number, or changed whether parked goals hold something, more goals can hold a
+    /// resource than it has places. Then only those at work count against one that holds it too. They get on by
+    /// themselves, so it waits for them. If it also waited for those that are not at work, two that have reserved
+    /// the resource, or two parked ones, would wait for each other.
+    pub(crate) fn without_kept(
+        &self,
+        mut taken: Vec<String>,
+        id: &str,
+        kept: &[String],
+        config: &Config,
+    ) -> Vec<String> {
+        let others = self.goals().iter();
+        let others = others.filter(|g| g.id() != id && g.is_at_work());
+        let used = full(others.flat_map(|g| g.holds(config.park_holds)), config);
+        taken.retain(|r| !kept.contains(r) || used.contains(r));
+        taken
     }
 
     pub fn open_errands(&self) -> usize {
@@ -412,7 +521,7 @@ impl Queue {
 
     /// What keeps an errand from starting now
     pub fn errand_blockers(&self, goal: &Goal, config: &Config) -> Vec<String> {
-        let held = self.held_except(goal.id(), config.park_holds);
+        let held = self.held_from(goal, config);
         let full = self.open_errands() >= config.max_errands;
         let limit = full.then(|| "limit".to_string());
         let check = goal.running_check().map(|_| "check".to_string());
@@ -430,6 +539,7 @@ impl Queue {
     /// Is it time to run the watchers? An errand that could not start is looked at again as soon as it can.
     pub fn look_due(&self, goal: &Goal, config: &Config, now: Time) -> bool {
         !goal.has_errand()
+            && !goal.asks_conditions()
             && !goal.watchers().is_empty()
             && (now - goal.int("watched_at") >= config.watch_secs
                 || (*goal.get("errand_wait") == true
@@ -458,23 +568,24 @@ impl Queue {
     }
 
     /// What keeps a goal from going on, apart from the limit
-    pub fn waiting_on(&self, goal: &Goal, park_holds: bool) -> Vec<Wait> {
-        let held = self.held_except(goal.id(), park_holds);
+    pub fn waiting_on(&self, goal: &Goal, config: &Config) -> Vec<Wait> {
+        let held = self.held_from(goal, config);
         let after = match goal.status() {
             Status::Pending => self.unmet_after(goal),
             _ => Vec::new(),
         };
         let in_turn = matches!(goal.status(), Status::Pending | Status::Waiting { .. });
-        let kept = goal.holds(park_holds);
+        let kept = goal.holds(config.park_holds);
         let taken = goal.needs().into_iter().filter_map(|r| {
             if held.contains(&r) {
-                let holds = |g: &&Goal| g.id() != goal.id() && g.holds(park_holds).contains(&r);
+                let holds =
+                    |g: &&Goal| g.id() != goal.id() && g.holds(config.park_holds).contains(&r);
                 let held_by = self.goals().iter().filter(holds);
                 let held_by = held_by.map(|g| g.id().into()).collect();
                 return Some(Wait::Resource { name: r, held_by });
             }
             let turn = in_turn && !kept.contains(&r);
-            let ahead = turn.then(|| self.turn_before(goal, &r, park_holds))??;
+            let ahead = turn.then(|| self.turn_before(goal, &r, config))??;
             let ahead = ahead.id().into();
             Some(Wait::Turn { name: r, ahead })
         });
@@ -484,25 +595,26 @@ impl Queue {
     }
 
     /// What a goal cannot have at another step. What it holds now, it can keep.
-    pub(crate) fn taken_at(&self, goal: &Goal, step: usize, park_holds: bool) -> Vec<String> {
-        let kept = goal.holds(park_holds);
+    pub(crate) fn taken_at(&self, goal: &Goal, step: usize, config: &Config) -> Vec<String> {
+        let kept = goal.holds(config.park_holds);
         // Its place in line and its needs depend on the step.
         let mut goal = goal.clone();
         goal.set("step", step);
-        self.taken_for(&goal, &kept, park_holds)
+        self.taken_for(&goal, &kept, config)
     }
 
     /// Move a goal on after a completed step. The decision and the change happen in one write.
     ///
     /// - that was the last step: done
-    /// - the next step is a gate: gate (a person takes over). With hold, it keeps the resources unless another
-    ///   goal has them by now
+    /// - the next step is a gate: gate (a person takes over). With hold, it keeps the resources unless others
+    ///   have them by now
     /// - the next step has its resources: launching (held without a gap)
-    /// - another goal holds one of them, or needs it and is ahead in line: waiting (releases everything meanwhile)
-    pub(crate) fn advance(&mut self, id: &str, park_holds: bool, now: Time) {
+    /// - others hold all places of one of them, or need them and are ahead in line: waiting (releases everything
+    ///   meanwhile)
+    pub(crate) fn advance(&mut self, id: &str, config: &Config, now: Time) {
         let Some(goal) = self.goal(id) else { return };
-        let held = self.held_except(id, park_holds);
-        let taken = self.taken_at(goal, goal.step_idx() + 1, park_holds);
+        let held = self.held_from(goal, config);
+        let taken = self.taken_at(goal, goal.step_idx() + 1, config);
         self.update(id, |g| {
             g.del(&["idle_since", "park_reason"]);
             if g.step_idx() + 1 >= g.step_count() {
@@ -519,20 +631,53 @@ impl Queue {
         });
     }
 
+    /// Every gate that has opened without a person, the newest last, also those of goals that have been removed. Fails
+    /// if some of them cannot be read, because nobody would miss them.
+    pub fn openings(&self) -> Result<Vec<Opening<'_>>, String> {
+        self.check_openings()?;
+        let removed = self.opened_before().iter().map(|record| Opening {
+            goal: text(get(record, "goal")),
+            status: None,
+            repo: get(record, "repo"),
+            record,
+        });
+        let there = self.goals.iter().flat_map(|goal| {
+            goal.openings().map(|record| Opening {
+                goal: goal.id().into(),
+                status: Some(goal.status_text()),
+                repo: goal.get("repo"),
+                record,
+            })
+        });
+        let mut all: Vec<Opening> = removed.chain(there).collect();
+        // Two gates in a row can open in the same second. They stay in their order.
+        all.sort_by_key(Opening::at);
+        Ok(all)
+    }
+
     /// Approve a gate. If a work step follows, the goal becomes waiting and the normal selection gives it
-    /// a slot and, unless it has reserved them, its resources. `by` is kept on record.
-    pub(crate) fn approve(&mut self, id: &str, park_holds: bool, now: Time, by: &Origin) {
+    /// a slot and, unless it has reserved them, its resources. `by` is kept on record, with what else `more` says
+    /// about it.
+    pub(crate) fn approve(
+        &mut self,
+        id: &str,
+        config: &Config,
+        now: Time,
+        by: &Origin,
+        more: &Value,
+    ) {
         let Some(goal) = self.goal(id) else { return };
-        let held = self.held_except(id, park_holds);
-        let taken = self.taken_at(goal, goal.step_idx() + 1, park_holds);
+        let held = self.held_from(goal, config);
+        let taken = self.taken_at(goal, goal.step_idx() + 1, config);
         self.update(id, |g| {
-            let kept = g.holds(park_holds);
+            let kept = g.holds(config.park_holds);
             let gate = g.step_name();
-            g.push(
-                "approvals",
-                json!({"gate": gate, "at": now, "source": by.source, "via": by.via}),
-            );
-            g.del(&["gate_since", "released"]);
+            let mut approval = json!({"gate": gate, "at": now, "source": by.source, "via": by.via});
+            for (key, value) in more.as_object().into_iter().flatten() {
+                approval[key] = value.clone();
+            }
+            g.push("approvals", approval);
+            g.del(&["gate_since", "released", "conditions"]);
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
@@ -553,14 +698,14 @@ impl Queue {
         id: &str,
         to: usize,
         feedback: &str,
-        park_holds: bool,
+        config: &Config,
         now: Time,
         by: &Origin,
     ) {
         let Some(goal) = self.goal(id) else { return };
-        let taken = self.taken_at(goal, to, park_holds);
+        let taken = self.taken_at(goal, to, config);
         self.update(id, |g| {
-            let kept = g.holds(park_holds);
+            let kept = g.holds(config.park_holds);
             let target = g.step(to).map_or("null".into(), |s| s.name());
             let from = g.step_name();
             g.push(
@@ -580,6 +725,7 @@ impl Queue {
                 "prompted_step",
                 "gate_since",
                 "released",
+                "conditions",
                 "idle_since",
                 "park_reason",
             ]);
@@ -589,7 +735,10 @@ impl Queue {
     /// What `run` has to know at the end of a round, from one look at the queue
     pub fn outlook(&self, config: &Config) -> Outlook {
         let mut names: Vec<String> = self.goals().iter().map(|g| text(g.get("status"))).collect();
-        let human = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
+        let human = |g: &&Goal| {
+            matches!(g.status(), Status::Gate { .. } | Status::Park { .. }) && !g.asks_conditions()
+        };
+        let asking = self.goals().iter().filter(|g| g.asks_conditions()).count();
         let waiting = self.goals().iter().filter(human).count();
         // Whatever the goal does now, somebody has to see the end of the program. It may hold up others.
         let left = |g: &&Goal| g.check_run().is_some() && !g.is_active() && !g.has_errand();
@@ -599,9 +748,10 @@ impl Queue {
         let summary: Vec<String> = groups.map(|g| format!("{}={}", g[0], g.len())).collect();
         Outlook {
             busy: self.active()
-                + self.claimable(config.park_holds).len()
+                + self.claimable(config).len()
                 + self.open_errands()
-                + checks,
+                + checks
+                + asking,
             waiting_for_a_person: waiting,
             summary: summary.join(" "),
         }
@@ -610,7 +760,7 @@ impl Queue {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlook {
-    /// Goals, errands and checks that get on without a person
+    /// Goals, errands, checks and conditions that get on without a person
     pub busy: usize,
     /// Goals at a gate, and parked ones
     pub waiting_for_a_person: usize,
@@ -624,8 +774,13 @@ impl Goal {
         matches!(self.status(), Status::Running { .. }) || self.errand_sent()
     }
     /// Does it take one of the slots for goals?
-    fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         matches!(self.status(), Status::Launching | Status::Running { .. })
+    }
+    /// Is something going on that ends without a person, and not only a wait?
+    fn is_at_work(&self) -> bool {
+        let check = self.running_check().is_some_and(|check| !check.stuck);
+        self.is_active() || self.has_errand() || check
     }
     pub(crate) fn status_text(&self) -> String {
         text(self.get("status"))

@@ -8,6 +8,7 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use common::{Start, git_env, read, repository, run_git, script, write};
+use pefleet::daemon;
 use pefleet::settings::{Loaded, Stop, load};
 
 const STEPS: &str = r#"[{"name": "one", "prompt": "x"}]"#;
@@ -600,7 +601,7 @@ fn another_spelling_of_the_directory_is_the_same_one() {
         run_git(&repo, &["add", &format!("{name}/extensions/x")]);
         start.given.dir = repo.clone();
         let one = repo.join(".pefleet/extensions").exists();
-        assert_eq!(load(&start.given).is_err(), one, "{name}");
+        assert_eq!(load(&start.given, daemon::kept).is_err(), one, "{name}");
     }
 }
 

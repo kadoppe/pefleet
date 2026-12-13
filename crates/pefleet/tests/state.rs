@@ -302,6 +302,22 @@ fn a_check_that_does_not_end_needs_a_person() {
 }
 
 #[test]
+fn a_gate_needs_a_person_only_if_its_conditions_leave_it_to_one() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let need = |conditions: Value| {
+        let more = json!({"gate_since": DAY, "conditions": conditions});
+        let goals = json!([goal("a", "gate", 2, None, more)]);
+        let found = object(&settings, &goals, &Past::default(), &Ask::default());
+        find(&found, "a")["needs_person"].clone()
+    };
+    let asking = need(json!({"gate": "review", "since": DAY, "state": "due"}));
+    assert_eq!(asking, Value::Null);
+    let left = json!({"gate": "review", "since": DAY, "state": "person", "name": "gate/x", "why": "too large"});
+    assert_eq!(need(left)["text"], "read the diff; gate/x: too large");
+}
+
+#[test]
 fn transcripts_are_not_read_if_they_must_not() {
     let stage = Stage::new();
     fs::create_dir(stage.home()).unwrap();

@@ -3,7 +3,7 @@
 //! `pefleet.conf` is a shell script that runs after the environment is known, so a plain `NAME=value`
 //! there wins. bash runs it and prints what has become of the variables.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
@@ -19,32 +19,23 @@ use std::time::Duration;
 use pefleet_kernel::Config;
 
 use crate::drivers::claude::ClaudeCode;
+use crate::drivers::git::{ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
-use crate::drivers::herdr::Herdr;
+use crate::drivers::include::Include;
 use crate::drivers::program::Program;
-use crate::drivers::reports::Reports;
-use crate::drivers::rex::Rex;
-use crate::drivers::tmux::{self, Tmux};
+use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{PlainDirectory, Worktrees};
-use crate::drivers::{Terminal, Tool, Workspace};
+use crate::drivers::{Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
+use crate::project::{self, Allowed, InUse, Standing};
+use crate::values::Values;
 
-const BACKENDS: [&str; 3] = ["herdr", "rex", "tmux"];
-
-/// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 41] = [
-    ("PEFLEET_BACKEND", "herdr"),
-    ("PEFLEET_HERDR", "herdr"),
-    ("PEFLEET_REX", "rex"),
+/// README.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other settings in
+/// [`Settings::from_values`].
+const DEFAULTS: [(&str, &str); 35] = [
+    ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
-    ("PEFLEET_REX_READY_SECS", "60"),
-    ("PEFLEET_REX_ENTER_DELAY", "1"),
-    ("PEFLEET_TMUX", "tmux"),
-    ("PEFLEET_TMUX_SERVER", ""),
-    ("PEFLEET_TMUX_CONF", ""),
-    ("PEFLEET_TMUX_READY_SECS", "60"),
-    ("PEFLEET_TMUX_ENTER_DELAY", "0.3"),
     ("PEFLEET_NOTIFY", ""),
     ("PEFLEET_AGENT_KIND", "claude"),
     ("PEFLEET_AGENT_ARGS", ""),
@@ -62,20 +53,27 @@ const DEFAULTS: [(&str, &str); 41] = [
     ("PEFLEET_TRANSCRIPT_TAIL", "200"),
     ("PEFLEET_VERIFY_SECS", "15"),
     ("PEFLEET_READ_LINES", "400"),
+    ("PEFLEET_PLACES", ""),
     ("PEFLEET_PARK_HOLDS", "1"),
     ("PEFLEET_WORKTREE", "1"),
     ("PEFLEET_WORKTREE_ROOT", ""),
     ("PEFLEET_WORKTREE_COPY", ""),
-    ("PEFLEET_WORKTREE_SETUP", ""),
+    (SETUP, ""),
     ("PEFLEET_SETUP_TIMEOUT_SECS", "600"),
     ("PEFLEET_MERGE_AFTER", "1"),
-    ("PEFLEET_BASE", "HEAD"),
+    (project::BASE, HEAD),
     ("PEFLEET_BRANCH_PREFIX", "pefleet/"),
     ("PEFLEET_REQUIRE_COMMIT", "1"),
     ("PEFLEET_EXTENSION_TIMEOUT_SECS", "60"),
     ("PEFLEET_WATCH_SECS", "300"),
     ("PEFLEET_MAX_ERRANDS", "2"),
+    ("PEFLEET_APPROVE_IF", "1"),
+    (PROJECT, "1"),
 ];
+
+const HEAD: &str = "HEAD";
+const PROJECT: &str = "PEFLEET_PROJECT";
+const SETUP: &str = "PEFLEET_WORKTREE_SETUP";
 
 /// Runs `pefleet.conf` and prints the settings (`set`), what other programs get (`env`), and `end`. It
 /// works with bash 3.2. What the file itself prints goes to the standard error. The two directories are
@@ -87,7 +85,7 @@ exec 3>&1 1>&2
 PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
 . "$PEFLEET_HOME/pefleet.conf" 3>&-
 {
-  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR HERDR_ENV; do
+  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR; do
     [ -z "${!_pefleet_+x}" ] || printf 'set %s=%s\0' "$_pefleet_" "${!_pefleet_}"
   done
   compgen -e | while IFS= read -r _pefleet_; do printf 'env %s=%s\0' "$_pefleet_" "${!_pefleet_-}"; done
@@ -167,9 +165,13 @@ pub enum Stop {
     Exit(i32),
 }
 
+/// Where the daemon of a home has the files that it has kept, if one runs: [`crate::daemon::kept`]. The caller gives it,
+/// because what finds the daemon is further out.
+pub type Kept = fn(&Path) -> Option<PathBuf>;
+
 /// The settings are those for the directory in [`Settings::cwd`]. It is up to the caller to go there, because the
 /// directory belongs to the whole process.
-pub fn load(given: &Given) -> Result<Loaded, Stop> {
+pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
     let place = place::find(given).map_err(Stop::Failure)?;
     // Before anything in there is used
     let refused = place.refuse_tracked().err();
@@ -210,7 +212,16 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     if moved {
         environment.push(("PWD".into(), Some(place.cwd.clone().into())));
     }
-    let mut settings = Settings::from_values(place.cwd.clone(), set).map_err(Stop::Failure)?;
+    // `stop` goes on without them if the directory is part of the repository. Nothing in there may be used then.
+    let (project, values) = if refused.is_some() {
+        Default::default()
+    } else {
+        let command = given.arguments.first().and_then(|word| word.to_str());
+        let kept = files::go_with_daemon(command).then_some(kept);
+        project_files(&set, &place.cwd, kept)
+    };
+    let mut settings =
+        Settings::with_project(place.cwd.clone(), set, project, values).map_err(Stop::Failure)?;
     settings.executable = lasting(&given.executable, &given.dir);
     let other = place.other(&settings.home);
     let brought = other.as_ref().map(|it| place.tracked(it));
@@ -226,7 +237,7 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     {
         return Err(Stop::Failure(place.refusal(&settings.home, &other)));
     }
-    settings.project = place.project();
+    settings.project_name = place.project();
     settings.here.clone_from(&place.here);
     settings.linked.clone_from(&place.linked);
     settings.given_home.clone_from(&place.given);
@@ -246,6 +257,50 @@ fn can_stop(given: &Given, place: &Place) -> bool {
     let files = [files::pid_file(&place.home), files::lock_file(&place.home)];
     let is_own = |file: &PathBuf| matches!(place.tracked(file), Ok(None));
     stop && files.iter().all(is_own)
+}
+
+/// The settings of the shipped checks that a project may choose: those that this executable came with, also while a
+/// daemon of another version runs
+fn shipped_names(set: &BTreeMap<String, OsString>, cwd: &Path) -> BTreeSet<String> {
+    let dir = set.get("PEFLEET_DIR").map(|dir| cwd.join(dir));
+    dir.map_or_else(BTreeSet::new, |dir| project::names_of_checks(&dir))
+}
+
+/// The files of the project that this process has to use, and what they set. If they cannot be used, that is no
+/// failure here, because the command that repairs it needs the settings too.
+fn project_files(
+    set: &BTreeMap<String, OsString>,
+    cwd: &Path,
+    kept: Option<Kept>,
+) -> (InUse, project::Values) {
+    let given = |name: &str| set.get(name).filter(|value| !value.is_empty());
+    let mut project = InUse {
+        on: given(PROJECT).is_none_or(|value| value == "1"),
+        ..InUse::default()
+    };
+    if !project.on {
+        return (project, project::Values::new());
+    }
+    let home = cwd.join(given("PEFLEET_HOME").map(PathBuf::from).unwrap_or_default());
+    let kept = kept.and_then(|kept| kept(&home));
+    let found = project::in_use(&home, kept.as_deref());
+    let read = found.and_then(|(dir, repo)| {
+        let names = shipped_names(set, cwd);
+        let values = dir.as_ref().map(|dir| project::settings(dir, &names));
+        let values = values.transpose().map_err(|wrong| wrong.join("\n"))?;
+        Ok((dir, repo, values.unwrap_or_default()))
+    });
+    match read {
+        Ok((dir, repo, values)) => {
+            project.dir = dir;
+            project.repo = repo;
+            (project, values)
+        }
+        Err(why) => {
+            project.broken = Some(why);
+            (project, project::Values::new())
+        }
+    }
 }
 
 struct Printed {
@@ -363,6 +418,15 @@ fn is_variable(name: &OsStr) -> bool {
     !bytes.is_empty() && !bytes[0].is_ascii_digit() && bytes.iter().all(word)
 }
 
+/// What prepares a new worktree, if the goal says nothing about it
+pub enum Setup {
+    None,
+    /// A shell command
+    Person(String),
+    /// A program
+    Project(PathBuf),
+}
+
 pub type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
 
 #[derive(Debug)]
@@ -389,7 +453,12 @@ pub struct Settings {
     /// Why this process must not use the directory of the queue any more, once that is so. See [`crate::own`].
     pub refusal: OnceLock<String>,
     /// What a person calls the project of this queue
-    project: String,
+    project_name: String,
+    /// What it brings for everybody who works on it
+    pub project: InUse,
+    /// The settings that the person has given, also with an empty value
+    own: BTreeSet<String>,
+    names_of_checks: BTreeSet<String>,
     pub queue: PathBuf,
     pub log: PathBuf,
     pub verdicts: PathBuf,
@@ -399,8 +468,6 @@ pub struct Settings {
     /// Where goals start from that say nothing else
     pub base: String,
     pub require_commit: bool,
-    /// The command for a new worktree. Empty if there is none
-    pub setup: String,
     /// Zero means no limit, here and for extensions.
     pub setup_limit: Duration,
     pub extension_limit: Duration,
@@ -413,18 +480,28 @@ pub struct Settings {
     merge_after: bool,
     transcripts: Option<PathBuf>,
     transcript_tail: usize,
-    read_lines: u32,
-    inside_herdr: bool,
-    rex_ready_secs: u32,
-    rex_enter_delay: Duration,
-    tmux_ready_secs: u32,
-    tmux_enter_delay: Duration,
     values: BTreeMap<String, OsString>,
 }
 
 impl Settings {
     /// `set` has the variables of the shell. An empty one counts as unset.
     pub fn from_values(cwd: PathBuf, set: BTreeMap<String, OsString>) -> Result<Settings, String> {
+        Settings::with_project(cwd, set, InUse::default(), project::Values::new())
+    }
+
+    /// The values of the project come between those of the person and the defaults. An empty one of the person still
+    /// wins, and leads to the default.
+    fn with_project(
+        cwd: PathBuf,
+        mut set: BTreeMap<String, OsString>,
+        project: InUse,
+        of_project: project::Values,
+    ) -> Result<Settings, String> {
+        let own = set.keys().cloned().collect();
+        let names_of_checks = shipped_names(&set, &cwd);
+        for (name, value) in of_project {
+            set.entry(name).or_insert(value);
+        }
         let given = |name: &str| set.get(name).filter(|value| !value.is_empty()).cloned();
         let home = PathBuf::from(given("PEFLEET_HOME").unwrap_or_else(|| ".pefleet".into()));
         let claude = given("CLAUDE_CONFIG_DIR").map(PathBuf::from);
@@ -443,7 +520,8 @@ impl Settings {
                 values.insert(name.into(), value);
             }
         };
-        for (name, value) in DEFAULTS {
+        let of_terminals = KINDS.iter().flat_map(|kind| kind.settings);
+        for (name, value) in DEFAULTS.iter().chain(of_terminals) {
             default(name, value.into());
         }
         default("PEFLEET_QUEUE", home.join("queue.json").into());
@@ -453,36 +531,34 @@ impl Settings {
 
         let read = Values(&values);
         let backend = read.text("PEFLEET_BACKEND");
-        if !BACKENDS.contains(&backend.as_str()) {
-            let all = BACKENDS.join(" ");
+        if terminals::find(&backend).is_none() {
+            let all = terminals::names(" ");
             return Err(format!(
                 "invalid PEFLEET_BACKEND: {backend} (use one of: {all})"
             ));
         }
-        let server = read.text("PEFLEET_TMUX_SERVER");
-        if !server.is_empty() && !tmux::is_server(&server) {
-            return Err(format!(
-                "invalid PEFLEET_TMUX_SERVER: {server} (letters, digits, - and _, and not \"default\")"
-            ));
-        }
-        Ok(Settings {
+        let settings = Settings {
             executable: "pefleet".into(),
             dir: read.path("PEFLEET_DIR"),
             // Absolute, because messages name it, and the person may be in another directory.
             queue: cwd.join(read.path("PEFLEET_QUEUE")),
+            log: cwd.join(read.path("PEFLEET_LOG")),
             here: cwd.clone(),
             linked: None,
             given_home: None,
             given: None,
             place: None,
             refusal: OnceLock::new(),
-            project: place::project_in(&cwd),
+            project_name: place::project_in(&cwd),
+            project,
+            own,
+            names_of_checks,
             cwd,
-            log: read.path("PEFLEET_LOG"),
             verdicts: read.path("PEFLEET_VERDICT_DIR"),
             backend,
             kernel: Config {
                 max_parallel: read.count("PEFLEET_MAX_PARALLEL")?,
+                places: read.places("PEFLEET_PLACES")?,
                 park_holds: read.on("PEFLEET_PARK_HOLDS"),
                 timeout_min: read.number("PEFLEET_TIMEOUT_MIN")?,
                 idle_grace_secs: read.number("PEFLEET_IDLE_GRACE_SECS")?,
@@ -494,10 +570,10 @@ impl Settings {
                 watch_secs: read.number("PEFLEET_WATCH_SECS")?,
                 max_errands: read.count("PEFLEET_MAX_ERRANDS")?,
                 verify_secs: read.number("PEFLEET_VERIFY_SECS")?,
+                approve_if: read.on("PEFLEET_APPROVE_IF"),
             },
-            base: read.text("PEFLEET_BASE"),
+            base: read.text(project::BASE),
             require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),
-            setup: read.text("PEFLEET_WORKTREE_SETUP"),
             setup_limit: Duration::from_secs(read.count("PEFLEET_SETUP_TIMEOUT_SECS")?),
             extension_limit: Duration::from_secs(read.count("PEFLEET_EXTENSION_TIMEOUT_SECS")?),
             tick: read.seconds("PEFLEET_TICK_SECS")?,
@@ -509,15 +585,14 @@ impl Settings {
                 .on("PEFLEET_TRANSCRIPT")
                 .then(|| read.path("PEFLEET_TRANSCRIPT_ROOT")),
             transcript_tail: read.count("PEFLEET_TRANSCRIPT_TAIL")?,
-            read_lines: read.count("PEFLEET_READ_LINES")?,
-            inside_herdr: given("HERDR_ENV").is_some_and(|value| value == "1"),
-            rex_ready_secs: read.count("PEFLEET_REX_READY_SECS")?,
-            rex_enter_delay: read.seconds("PEFLEET_REX_ENTER_DELAY")?,
-            tmux_ready_secs: read.count("PEFLEET_TMUX_READY_SECS")?,
-            tmux_enter_delay: read.seconds("PEFLEET_TMUX_ENTER_DELAY")?,
             home,
             values,
-        })
+        };
+        // A wrong setting of a terminal is refused at once, also if nobody uses that terminal yet.
+        for kind in KINDS {
+            settings.build(kind)?;
+        }
+        Ok(settings)
     }
 
     /// A command that a person can copy from a message. Without `PEFLEET_HOME`, it finds the same queue from
@@ -530,15 +605,15 @@ impl Settings {
     }
 
     /// What a person calls the project of this queue
-    pub fn project(&self) -> &str {
-        &self.project
+    pub fn project_name(&self) -> &str {
+        &self.project_name
     }
 
     /// The name of the session in which a person talks to an agent about this queue
     pub fn session_name(&self) -> String {
         let name = Values(&self.values).text("PEFLEET_ORCHESTRATE_NAME");
         if name.is_empty() {
-            return format!("pefleet: {}", self.project);
+            return format!("pefleet: {}", self.project_name);
         }
         name
     }
@@ -568,8 +643,100 @@ impl Settings {
         Ok(in_main)
     }
 
-    /// Take the files that come with pefleet from another directory.
+    /// Has the person given this setting?
+    pub fn is_own(&self, name: &str) -> bool {
+        self.own.contains(name)
+    }
+
+    pub fn setup(&self) -> Setup {
+        if self.is_own(SETUP) {
+            let command = Values(&self.values).text(SETUP);
+            return if command.is_empty() {
+                Setup::None
+            } else {
+                Setup::Person(command)
+            };
+        }
+        let program = self
+            .project
+            .dir
+            .as_ref()
+            .map(|dir| dir.join(project::SETUP));
+        let program = program.filter(|program| program.is_file());
+        program.map_or(Setup::None, Setup::Project)
+    }
+
+    /// What the files of a project may set, and do
+    pub fn values_of_project(&self, dir: &Path) -> Result<project::Values, Vec<String>> {
+        project::settings(dir, &self.names_of_checks)
+    }
+
+    /// The same from the content of the file. What cannot be read sets nothing.
+    pub fn values_in(&self, content: &[u8]) -> project::Values {
+        project::read_settings(content, &self.names_of_checks).unwrap_or_default()
+    }
+
+    pub fn names_of_project(&self, dir: &Path) -> Vec<String> {
+        let values = self.values_of_project(dir).unwrap_or_default();
+        values.into_keys().collect()
+    }
+
+    /// The branch on which the files of the project count. An allowed version may name another one than that in which
+    /// it was found, and a daemon may still go by an earlier version.
+    pub fn base_of_project(&self, allowed: Option<&Allowed>) -> String {
+        if self.is_own(project::BASE) {
+            return self.base.clone();
+        }
+        let Some(allowed) = allowed else {
+            return HEAD.into();
+        };
+        let dir = allowed.copy(&self.home).ok().flatten();
+        let Some(Ok(mut values)) = dir.map(|dir| self.values_of_project(&dir)) else {
+            return allowed.reference.clone();
+        };
+        let base = values.remove(project::BASE);
+        base.map_or(HEAD.into(), |base| base.to_string_lossy().into_owned())
+    }
+
+    /// How the files of the project that the person has allowed compare with those in the repository
+    pub fn standing(&self) -> Standing {
+        if !self.project.on {
+            return Standing::None;
+        }
+        let allowed = match Allowed::read(&self.home) {
+            Ok(allowed) => allowed,
+            Err(why) => return Standing::Unknown(why),
+        };
+        let base = self.base_of_project(allowed.as_ref());
+        let mut git = self.git_for_project();
+        // Commands ask this every time, so it must not wait for a server if the clone is a partial one.
+        git.env.push(("GIT_NO_LAZY_FETCH".into(), Some("1".into())));
+        let repo = Repo {
+            git: &git,
+            dir: &self.cwd,
+        };
+        match project::standing(repo, &base, allowed.as_ref()) {
+            // Without worktrees, nobody needs to know that there are patterns for them.
+            Standing::New(found) if found.dir.is_none() && !self.kernel.worktree => Standing::None,
+            standing => standing,
+        }
+    }
+
+    /// The repository of the project is the one in which pefleet works, whatever a hook says about another one.
+    pub fn git_for_project(&self) -> Program {
+        let mut git = self.git();
+        let gone = ABOUT_ANOTHER.iter().map(|name| (name.into(), None));
+        git.env.extend(gone);
+        git.env.push(("LC_ALL".into(), Some("C".into())));
+        git
+    }
+
+    /// Take the files that come with pefleet from what a daemon keeps, and with them those of the project.
     pub fn use_shipped(&mut self, dir: PathBuf) {
+        if self.project.on {
+            self.project.dir = project::kept(&dir);
+            self.project.repo = project::kept_repo(&dir);
+        }
         self.values.insert("PEFLEET_DIR".into(), dir.clone().into());
         self.dir = dir;
     }
@@ -609,68 +776,33 @@ impl Settings {
 
     /// Every terminal that pefleet knows, for what does not depend on where the workers run
     pub fn all_terminals(&self) -> Vec<Box<dyn Terminal>> {
-        let known = BACKENDS.iter();
-        known.filter_map(|backend| self.terminal(backend)).collect()
+        let known = KINDS.iter();
+        known.filter_map(|kind| self.terminal(kind.name)).collect()
     }
 
     pub fn real_terminal(&self, backend: &str) -> Option<Box<dyn Terminal>> {
-        match backend {
-            "herdr" => Some(Box::new(Herdr {
-                program: self.program("PEFLEET_HERDR"),
-                read_lines: self.read_lines,
-                scratch: self.home.clone(),
-                handover_limit: Duration::from_secs(10),
-                stop: self.stop,
-                inside: self.inside_herdr,
-            })),
-            "rex" => Some(Box::new(Rex {
-                program: self.program("PEFLEET_REX"),
-                ps: self.ps(),
-                read_lines: self.read_lines as usize,
-                ready_secs: self.rex_ready_secs,
-                enter_delay: self.rex_enter_delay,
-                second: Duration::from_secs(1),
-                osascript: Program::new("osascript"),
-                notify_send: Program::new("notify-send"),
-            })),
-            "tmux" => Some(Box::new(self.tmux())),
-            _ => None,
-        }
+        let built = self.build(terminals::find(backend)?);
+        // "There is no such terminal" would be the wrong answer, because then a worker counts as gone.
+        Some(built.expect("the settings were checked when they were loaded"))
     }
 
-    fn tmux(&self) -> Tmux {
-        let read = Values(&self.values);
-        let env = tmux::foreign_variables(std::env::vars_os().map(|(name, _)| name));
-        let mut program = self.program("PEFLEET_TMUX");
-        program.env.clone_from(&env);
-        Tmux {
-            program,
-            server: Some(read.text("PEFLEET_TMUX_SERVER"))
-                .filter(|name| !name.is_empty())
-                .unwrap_or_else(|| tmux::server_for(&self.home)),
-            conf: match read.path("PEFLEET_TMUX_CONF") {
-                none if none.as_os_str().is_empty() => "/dev/null".into(),
-                conf => self.cwd.join(conf),
-            },
-            reports: Reports {
-                workers: self.workers(),
-                pefleet: self.executable.clone(),
-                search_path: std::env::var_os("PATH").unwrap_or_default(),
-                config_dir: std::env::var_os("CLAUDE_CONFIG_DIR"),
-                env,
-                limit: Duration::from_secs(10),
-                pause: Duration::from_millis(500),
-            },
-            ps: self.ps(),
-            read_lines: self.read_lines as usize,
-            ready_secs: self.tmux_ready_secs,
-            enter_delay: self.tmux_enter_delay,
-            verify: Duration::from_secs(u64::try_from(self.kernel.verify_secs).unwrap_or(0)),
-            settle: Duration::from_millis(500),
-            second: Duration::from_secs(1),
-            osascript: Program::new("osascript"),
-            notify_send: Program::new("notify-send"),
-        }
+    /// This reads the environment each time, because what `pefleet.conf` exports comes into it after the settings are
+    /// loaded.
+    fn build(&self, kind: &Kind) -> Result<Box<dyn Terminal>, String> {
+        (kind.build)(&Needs {
+            values: Values(&self.values),
+            environment: &std::env::vars_os().collect(),
+            home: &self.home,
+            cwd: &self.cwd,
+            workers: &self.workers(),
+            executable: &self.executable,
+            stop: self.stop,
+        })
+    }
+
+    /// How long a terminal may take, and the user's own command for notifications
+    pub fn limits(&self) -> Limits {
+        Limits::new(self.home.clone())
     }
 
     pub fn harness(&self) -> ClaudeCode {
@@ -686,6 +818,16 @@ impl Settings {
         }
     }
 
+    /// Which ignored files the project wants in each worktree, as far as the person has allowed it
+    fn include(&self) -> Option<Include> {
+        let patterns = self.project.dir.as_ref()?.join(project::INCLUDE);
+        Some(Include {
+            repo: self.project.repo.clone()?,
+            never: self.home.clone(),
+            patterns: Some(patterns).filter(|patterns| patterns.is_file())?,
+        })
+    }
+
     pub fn worktrees(&self) -> Worktrees {
         let read = Values(&self.values);
         let root = read.path("PEFLEET_WORKTREE_ROOT");
@@ -693,6 +835,7 @@ impl Settings {
             git: self.git(),
             root: (!root.as_os_str().is_empty()).then_some(root),
             copy: read.text("PEFLEET_WORKTREE_COPY"),
+            include: self.include(),
             merge_after: self.merge_after,
             base: self.base.clone(),
             fetch_log: self.home.join("fetch.log"),
@@ -709,8 +852,14 @@ impl Settings {
         }
     }
 
-    /// A program that an extension needs. The extensions take the one for GitHub from a setting.
-    pub fn tool(&self, name: &str) -> Box<dyn Tool> {
+    /// What a word in the line `# pefleet-needs:` of an extension stands for: a program or, as `pefleet>=0.6`, a version
+    /// of pefleet. The extensions take the program for GitHub from a setting.
+    pub fn tool(&self, word: &str) -> Box<dyn Tool> {
+        let name = match Need::read(word) {
+            Need::Program(name) => name,
+            Need::Since(version) => return Box::new(version),
+            Need::Unclear(need) => return Box::new(need),
+        };
         if name != "gh" {
             return Box::new(Program::new(name));
         }
@@ -729,35 +878,41 @@ impl Settings {
     }
 }
 
-struct Values<'a>(&'a BTreeMap<String, OsString>);
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl Values<'_> {
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.get(name).map(PathBuf::from).unwrap_or_default()
-    }
-    fn text(&self, name: &str) -> String {
-        let value = self.0.get(name).map(|value| value.to_string_lossy());
-        value.unwrap_or_default().into_owned()
-    }
-    fn on(&self, name: &str) -> bool {
-        self.text(name) == "1"
-    }
-    fn not_a_number(&self, name: &str) -> String {
-        format!("invalid {name}: {} (a number is needed)", self.text(name))
-    }
-    fn number(&self, name: &str) -> Result<i64, String> {
-        let number = self.text(name).trim().parse();
-        number.map_err(|_| self.not_a_number(name))
-    }
-    /// A negative number counts as 0.
-    fn count<T: TryFrom<i64>>(&self, name: &str) -> Result<T, String> {
-        let number = self.number(name)?.max(0);
-        T::try_from(number).map_err(|_| self.not_a_number(name))
-    }
-    /// May have a fraction, as for `sleep`
-    fn seconds(&self, name: &str) -> Result<Duration, String> {
-        let seconds = self.text(name).trim().parse().ok();
-        let seconds = seconds.and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
-        seconds.ok_or_else(|| self.not_a_number(name))
+    /// A new setting is not for projects, until somebody decides that and changes this list.
+    #[test]
+    fn a_project_can_set_only_these() {
+        let dir = std::env::temp_dir().join(format!("pefleet-settings.{}", process::id()));
+        fs::create_dir(&dir).unwrap();
+        let checks = [
+            "PEFLEET_GH",
+            "PEFLEET_REVIEW_AGENT",
+            "PEFLEET_GITHUB_CI_IGNORE",
+        ];
+        let of_terminals = KINDS.iter().flat_map(|kind| kind.settings);
+        let names = DEFAULTS.iter().chain(of_terminals);
+        let names = names.map(|(name, _)| *name).chain(checks);
+        let shipped =
+            project::names_of_checks(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        let allowed: Vec<&str> = names
+            .filter(|name| {
+                fs::write(dir.join(project::SETTINGS), format!("{name}=1\n")).unwrap();
+                project::settings(&dir, &shipped).is_ok()
+            })
+            .collect();
+        fs::remove_dir_all(&dir).unwrap();
+        let expected = [
+            "PEFLEET_TIMEOUT_MIN",
+            "PEFLEET_SETUP_TIMEOUT_SECS",
+            "PEFLEET_BASE",
+            "PEFLEET_EXTENSION_TIMEOUT_SECS",
+            "PEFLEET_REVIEW_AGENT",
+            "PEFLEET_GITHUB_CI_IGNORE",
+        ];
+        assert_eq!(allowed, expected);
+        assert_eq!(shipped.len(), 5);
     }
 }

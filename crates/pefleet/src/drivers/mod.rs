@@ -2,7 +2,7 @@
 //!
 //! The drivers report facts and do what they are told. They know neither the queue nor what a goal
 //! is in the middle of, and they read no environment variables: programs and settings come in as
-//! values. What follows from a fact is decided elsewhere.
+//! values, for a terminal through [`terminals::Needs`]. What follows from a fact is decided elsewhere.
 
 pub mod claude;
 pub mod delivery;
@@ -10,10 +10,12 @@ pub mod desktop;
 pub mod git;
 pub mod github;
 pub mod herdr;
+pub mod include;
 pub mod processes;
 pub mod program;
 pub mod reports;
 pub mod rex;
+pub mod terminals;
 pub mod tmux;
 pub mod worktree;
 
@@ -97,8 +99,11 @@ impl fmt::Display for Status {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Presence {
-    /// There is no worker, or the terminal did not answer.
+    /// There is no worker, and the terminal says so.
     Gone,
+    /// The terminal did not say whether there is one. Whoever takes that for [`Presence::Gone`] can start a second
+    /// agent in the same worktree.
+    NoAnswer,
     /// The marker changes whenever the status is reported again.
     Alive { status: Status, marker: String },
 }
@@ -121,6 +126,59 @@ pub struct Probe<'a> {
     pub limit: Duration,
     /// Set when pefleet is told to end, to end the call as well. It does not get the signals of pefleet.
     pub stop: Option<&'static AtomicBool>,
+}
+
+/// The terminal did not answer, or not in a way that says anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NoAnswer;
+
+/// How long a terminal may take for a call. Rounds look at one goal after the other, so one call that hangs would
+/// hold up all of them.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// A directory for short-lived files
+    pub scratch: PathBuf,
+    /// For a question, and for everything that nobody waits for
+    pub question: Duration,
+    /// For what changes something that pefleet goes by. Only a safety net, because a start can be slow.
+    pub change: Duration,
+}
+
+impl Limits {
+    pub fn new(scratch: PathBuf) -> Self {
+        Limits {
+            scratch,
+            question: Duration::from_secs(5),
+            change: Duration::from_secs(120),
+        }
+    }
+
+    // Being told to end cuts neither of them off: nobody would know what has become of the call.
+
+    fn question(&self) -> Probe<'_> {
+        Probe {
+            scratch: &self.scratch,
+            limit: self.question,
+            stop: None,
+        }
+    }
+
+    fn change(&self) -> Probe<'_> {
+        Probe {
+            limit: self.change,
+            ..self.question()
+        }
+    }
+}
+
+fn too_late(name: &str, limit: Duration) -> String {
+    format!("{name} did not answer within {}s", limit.as_secs())
+}
+
+/// The same for a call that also starts the agent. Its place is not known then, so the next launch would not find it.
+fn too_late_to_tell(name: &str, limit: Duration) -> String {
+    let late = too_late(name, limit);
+    format!("{late}. The agent may be running all the same, so look before you use continue")
 }
 
 /// What keeps a tool from doing its work, and what a person can do about it.
@@ -149,17 +207,121 @@ impl Look {
 
 /// A program that an extension needs.
 pub trait Tool {
+    /// What is missing, to follow the words "it needs". Asked before each run of an extension, so it only looks for the
+    /// tool and starts nothing.
+    fn missing(&self) -> Option<String>;
+
     fn look(&self, probe: &Probe) -> Look;
 }
 
 /// One that nothing is known about, except that it has to be there.
 impl Tool for Program {
+    fn missing(&self) -> Option<String> {
+        if self.find().is_some() {
+            return None;
+        }
+        let name = self.path.to_string_lossy();
+        Some(match name.contains('/') {
+            true => format!("{name}, but there is no such program"),
+            false => format!("{name}, which is not in the PATH of pefleet"),
+        })
+    }
+
     fn look(&self, _probe: &Probe) -> Look {
         let name = self.path.to_string_lossy();
         match self.find() {
             Some(_) => Look::Fine(name.into()),
             None => Look::obstacle(not_found(&name), format!("install {name}")),
         }
+    }
+}
+
+/// What an extension says it needs, read from one word
+pub enum Need<'a> {
+    /// A program, by its name or with its whole path
+    Program(&'a str),
+    /// At least this version of pefleet: `pefleet>=0.6`
+    Since(SinceVersion),
+    /// Neither of them, such as `jq,` or `bin/tool`. That path would be another one in each worktree.
+    Unclear(UnclearNeed),
+}
+
+impl<'a> Need<'a> {
+    pub fn read(word: &'a str) -> Self {
+        let version = word.strip_prefix("pefleet>=");
+        if let Some(wanted) = version.filter(|version| numbers(version).is_some()) {
+            return Need::Since(SinceVersion(wanted.into()));
+        }
+        let is_name = match word.contains('/') {
+            true => word.starts_with('/'),
+            false => !word.contains([',', ';', '<', '>', '=']),
+        };
+        match is_name {
+            true => Need::Program(word),
+            false => Need::Unclear(UnclearNeed(word.into())),
+        }
+    }
+}
+
+pub struct SinceVersion(String);
+
+impl SinceVersion {
+    const OURS: &str = env!("CARGO_PKG_VERSION");
+
+    fn holds(&self) -> bool {
+        // What follows a `-` is about a version that is not finished.
+        let ours = Self::OURS.split(['-', '+']).next().unwrap_or_default();
+        numbers(ours) >= numbers(&self.0)
+    }
+}
+
+/// The numbers of a version, without zeros at the end: 0.6 is the same as 0.6.0.
+fn numbers(version: &str) -> Option<Vec<u64>> {
+    let numbers = version.split('.').map(|number| number.parse().ok());
+    let mut numbers: Vec<u64> = numbers.collect::<Option<_>>()?;
+    while numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    Some(numbers)
+}
+
+impl Tool for SinceVersion {
+    fn missing(&self) -> Option<String> {
+        let (wanted, ours) = (&self.0, Self::OURS);
+        // Whoever has just updated pefleet would not believe the number.
+        (!self.holds()).then(|| {
+            format!("pefleet {wanted} or later, and this is {ours} (a daemon keeps its version until it is restarted)")
+        })
+    }
+
+    fn look(&self, _probe: &Probe) -> Look {
+        let (wanted, ours) = (&self.0, Self::OURS);
+        match self.holds() {
+            true => Look::Fine(format!("pefleet {ours}")),
+            false => Look::obstacle(
+                format!("pefleet {wanted} or later is needed, and this is {ours}"),
+                "update pefleet, and restart the daemon",
+            ),
+        }
+    }
+}
+
+pub struct UnclearNeed(String);
+
+impl Tool for UnclearNeed {
+    fn missing(&self) -> Option<String> {
+        let word = &self.0;
+        Some(format!(
+            "\"{word}\", which is no name of a program and no version. Write it like this: # pefleet-needs: jq gh pefleet>=0.6"
+        ))
+    }
+
+    fn look(&self, _probe: &Probe) -> Look {
+        let word = &self.0;
+        Look::obstacle(
+            format!("\"{word}\" is no name of a program and no version"),
+            "write the line like this: # pefleet-needs: jq gh pefleet>=0.6",
+        )
     }
 }
 
@@ -190,10 +352,11 @@ pub enum SendAnswer {
 impl SendAnswer {
     /// The answer of a terminal whose command only succeeds or fails. A failure counts as "not typed",
     /// although such a terminal does not promise that.
-    fn from_success(succeeded: bool) -> Self {
-        match succeeded {
-            true => SendAnswer::Accepted,
-            false => SendAnswer::NotTyped,
+    fn from_end(end: End) -> Self {
+        match end {
+            End::Exited(0) => SendAnswer::Accepted,
+            End::TimedOut => SendAnswer::Unknown,
+            _ => SendAnswer::NotTyped,
         }
     }
 }
@@ -261,8 +424,9 @@ pub trait Terminal: Send + Sync {
     /// Type a text and press Enter. Only [`SendAnswer::Arrived`] says that the agent received it.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
-    /// The recent output with wrapped lines joined. Empty if it cannot be read.
-    fn read(&self, worker: &Worker) -> String;
+    /// The recent output with wrapped lines joined. Empty if there is none, and `None` if the terminal did not
+    /// answer.
+    fn read(&self, worker: &Worker) -> Option<String>;
 
     /// The process group of the agent itself.
     fn process_group(&self, worker: &Worker) -> Option<u32>;
@@ -294,10 +458,16 @@ pub trait Terminal: Send + Sync {
 
 /// A target is the name or the pane of an agent.
 pub trait Handover {
+    /// What people call the terminal
+    fn title(&self) -> &'static str;
+
     fn find(&self, target: &str) -> Result<FoundAgent, String>;
 
     /// Without a name, take the present one away.
     fn rename(&self, target: &str, name: Option<&str>) -> Result<(), String>;
+
+    /// The command with which a person does the same as `rename`, to undo what pefleet has done.
+    fn undo(&self, target: &str, name: Option<&str>) -> String;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -309,11 +479,18 @@ pub struct FoundAgent {
 }
 
 /// Show a notification with the user's own command, or else with the terminal of the setting, which
-/// need not be the one a goal runs in. Nobody learns whether it worked.
-pub fn notify(custom: Option<&Program>, terminal: &dyn Terminal, title: &str, body: &str) {
+/// need not be the one a goal runs in. Nobody learns whether it worked. The command may take as long as a question
+/// to a terminal.
+pub fn notify(
+    custom: Option<&Program>,
+    terminal: &dyn Terminal,
+    limits: &Limits,
+    title: &str,
+    body: &str,
+) {
     match custom {
         Some(program) => {
-            program.succeeds(&[title, body]);
+            program.finish(&[title, body], &limits.question());
         }
         None => terminal.notify(title, body),
     }
@@ -374,8 +551,19 @@ pub trait Harness: Send + Sync {
     /// they come only with `texts`.
     fn activity(&self, session: &Path, from: Mark, texts: bool) -> (Vec<Act>, Mark);
 
+    /// Is the last thing in the record a request of the agent itself to its model, without an answer? No if that
+    /// is unclear. What a subagent waits for does not count.
+    fn awaits_model(&self, session: &Path) -> bool;
+
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
+
+    /// The tokens that were used for each of these requests, in the same order, with those of subagents. All
+    /// requests of a goal have to be there, because each one ends where the next one in its session begins. An
+    /// agent that does not record this cannot tell.
+    fn usage(&self, requests: &[Request]) -> Vec<Found> {
+        vec![Found::Unknown; requests.len()]
+    }
 
     /// The sessions that run now, wherever on this machine.
     fn running(&self) -> Result<Vec<Running>, String>;
@@ -429,6 +617,36 @@ pub struct Conversation<'a> {
     pub resume: Option<&'a str>,
     /// Arguments from the person
     pub words: &'a [&'a str],
+}
+
+/// A request that a worker was given
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    /// Where the worker was started
+    pub dir: &'a Path,
+    pub token: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    Used(Usage),
+    /// There are records, and this request is not in them.
+    NotThere,
+    /// Nobody can tell.
+    Unknown,
+}
+
+/// Tokens by the name of the model
+pub type Usage = std::collections::BTreeMap<String, Tokens>;
+
+/// The kinds are never added up, because their prices differ a lot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tokens {
+    /// Without what was written to the cache or came from it
+    pub input: u64,
+    pub cache_write: u64,
+    pub cache_read: u64,
+    pub output: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -586,3 +804,18 @@ fn last_lines(output: &str) -> String {
 }
 
 const AT_A_DIALOG: &str = "the agent stopped at a dialog right after it started";
+
+#[cfg(test)]
+mod tests {
+    use super::numbers;
+
+    #[test]
+    fn versions_are_compared_as_numbers() {
+        assert_eq!(numbers("0.6"), numbers("0.6.0"));
+        assert!(numbers("0.10") > numbers("0.9.9"));
+        assert!(numbers("1") > numbers("0.10"));
+        for text in ["", "0.", "v1", "0.6-rc", "soon"] {
+            assert_eq!(numbers(text), None, "{text}");
+        }
+    }
+}

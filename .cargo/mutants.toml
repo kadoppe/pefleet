@@ -10,6 +10,7 @@ examine_globs = [
     "crates/pefleet-kernel/src/problems.rs",
     "crates/pefleet-kernel/src/queue.rs",
     "crates/pefleet-kernel/src/times.rs",
+    "crates/pefleet-kernel/src/usage.rs",
     "crates/pefleet-kernel/src/waits.rs",
 ]
 

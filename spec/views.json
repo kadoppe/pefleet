@@ -236,6 +236,126 @@
     }
   },
   {
+    "name": "a resource with two places: what they hold and what goals ahead need both count, and a reservation only once",
+    "config": {"max_parallel": 9, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["suite"], "reserved": true},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["suite"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "claimable": ["a", "b"],
+    "waits_for": {"a": [], "b": [], "c": ["turn:b"]}
+  },
+  {
+    "name": "with both places taken, the others wait for the resource and not for their turn",
+    "config": {"max_parallel": 9, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["suite"]},
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["suite"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"]},
+        {"id": "d", "prompt": "do d", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "claimable": [],
+    "waits_for": {"c": ["res:suite"], "d": ["res:suite"]}
+  },
+  {
+    "name": "the number was lowered: a goal with a reservation goes on next to a parked one, but not next to one at work",
+    "config": {"max_parallel": 9, "places": {"suite": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "resources": ["suite", "db"]},
+        {"id": "b", "prompt": "do b", "status": "waiting", "resources": ["suite"], "reserved": true},
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["port"]},
+        {"id": "d", "prompt": "do d", "status": "waiting", "resources": ["port"], "reserved": true}
+      ]
+    },
+    "claimable": ["b"],
+    "waits_for": {"b": [], "d": ["res:port"]}
+  },
+  {
+    "name": "an errand that waited for a resource is due as soon as a place is free. At a gate with hold, the goal has one",
+    "config": {"places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]}
+          ],
+          "workdir": "/w/a",
+          "watched_at": 9999,
+          "errand_wait": true
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "suite", "prompt": "test it", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]}
+          ],
+          "workdir": "/w/b",
+          "watched_at": 9999,
+          "errand_wait": true
+        },
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["suite"]},
+        {"id": "e", "prompt": "do e", "status": "park", "resources": ["db"]},
+        {
+          "id": "d",
+          "prompt": "do d",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "suite", "prompt": "test it", "resources": ["db"]},
+            {"name": "look", "type": "gate", "hold": true, "watch": ["w/x"]}
+          ],
+          "workdir": "/w/d",
+          "watched_at": 9999,
+          "errand_wait": true
+        }
+      ]
+    },
+    "watch_order": ["a", "d"]
+  },
+  {
+    "name": "urgent goals are ahead of everybody, and one of them needs no free slot",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running"},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"], "urgent_at": 5},
+        {"id": "d", "prompt": "do d", "status": "pending", "urgent_at": 4},
+        {"id": "e", "prompt": "do e", "status": "pending", "after": ["a"], "urgent_at": 3}
+      ]
+    },
+    "claimable": ["c", "d"],
+    "waits_for": {"b": ["turn:c"], "c": [], "d": ["slot"], "e": ["after:a"]}
+  },
+  {
     "name": "a landing needs no free slot, and takes one",
     "config": {"max_parallel": 1},
     "now": 10000,
@@ -497,6 +617,141 @@
           {"step": "look", "visits": 1, "working": 0, "starting": 0, "waiting": 0, "parked": 0, "gate": 100, "errand": 0}
         ]
       }
+    }
+  },
+  {
+    "name": "a goal keeps its place in line while what it needs is at a gate that asks its conditions, and not once a person has to decide there",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "resources": ["db"], "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "hold": true}], "conditions": {"gate": "look", "since": 5, "state": "due"}},
+        {"id": "b", "prompt": "x", "status": "pending", "resources": ["db", "suite"]},
+        {"id": "c", "prompt": "x", "status": "pending", "resources": ["suite"]},
+        {"id": "d", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "resources": ["port"], "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "hold": true}], "conditions": {"gate": "look", "since": 5, "state": "person", "why": "x"}},
+        {"id": "e", "prompt": "x", "status": "pending", "resources": ["port", "net"]},
+        {"id": "f", "prompt": "x", "status": "pending", "resources": ["net"]}
+      ]
+    },
+    "claimable": ["f"],
+    "waits_for": {"b": ["res:db"], "c": ["turn:b"], "e": ["res:port"], "f": []}
+  },
+  {
+    "name": "conditions that are due or being asked get on without a person, and no watcher runs until then",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w"]}], "conditions": {"gate": "look", "since": 5, "state": "due"}},
+        {"id": "b", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w"]}], "conditions": {"gate": "look", "since": 5, "state": "asking", "sender": 1, "at": 5}},
+        {"id": "c", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w"]}], "conditions": {"gate": "look", "since": 5, "state": "person", "why": "x"}},
+        {"id": "d", "prompt": "x", "status": "gate", "step": 1, "gate_since": 5, "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["w"]}]}
+      ]
+    },
+    "watch_order": ["c", "d"],
+    "outlook": {"busy": 2, "waiting_for_a_person": 2, "summary": "gate=4"}
+  },
+  {
+    "name": "openings: each one counts, also before a reset, of a removed goal, and of one that has its ID now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "approvals": [
+            {"gate": "one", "at": 20, "source": "gate/x", "via": "conditions"},
+            {"gate": "two", "at": 20, "source": "gate/x", "via": "conditions"},
+            {"gate": "three", "at": 50, "source": "human", "via": "cli"}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "park", "approvals": [{"gate": "one", "at": 30, "source": "gate/x", "via": "conditions"}]},
+        {"id": "c", "prompt": "do c", "status": "done", "approvals": null}
+      ],
+      "opened": [
+        {"goal": "a", "gate": "one", "at": 40, "source": "gate/x", "via": "conditions"},
+        {"goal": "z", "gate": "one", "at": 10, "source": "gate/x", "via": "conditions"}
+      ]
+    },
+    "openings": [
+      ["z", "one", 10, null],
+      ["a", "one", 20, "pending"],
+      ["a", "two", 20, "pending"],
+      ["b", "one", 30, "park"],
+      ["a", "one", 40, null]
+    ]
+  },
+  {
+    "name": "openings: none",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},
+    "openings": []
+  },
+  {
+    "name": "usage: the requests of a step are added up by model, and one that is unknown makes its step unknown",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "x"}],
+          "step": 2,
+          "token": "t4",
+          "usage": {
+            "requests": [
+              {
+                "token": "t1",
+                "step": "one",
+                "dir": "/w",
+                "arrived": true,
+                "used": {"model-a": {"input": 1, "cache_write": 2, "cache_read": 3, "output": 4}}
+              },
+              {"token": "t2", "step": "two", "dir": "/w", "arrived": true, "used": null},
+              {"token": "t3", "step": "one", "dir": "/w", "arrived": true},
+              {"token": "t4", "step": "two", "dir": "/w", "arrived": true}
+            ]
+          }
+        },
+        {"id": "new", "prompt": "x", "status": "pending"},
+        {"id": "old", "prompt": "x", "status": "running", "token": "t5"},
+        {
+          "id": "moved",
+          "prompt": "x",
+          "status": "running",
+          "token": "t7",
+          "usage": {"requests": [{"token": "t6", "step": "main", "dir": "/w"}]}
+        },
+        {"id": "damaged", "prompt": "x", "status": "running", "token": "t8", "usage": {"requests": [{"token": "t8"}]}}
+      ]
+    },
+    "usage": {
+      "a": {
+        "answers": {
+          "t3": {
+            "used": {
+              "model-a": {"input": 10, "cache_write": 20, "cache_read": 30, "output": 40},
+              "model-b": {"input": 5, "cache_write": 0, "cache_read": 0, "output": 6}
+            }
+          },
+          "t4": {"used": {}}
+        },
+        "complete": true,
+        "steps": [
+          [
+            "one",
+            {
+              "model-a": {"input": 11, "cache_write": 22, "cache_read": 33, "output": 44},
+              "model-b": {"input": 5, "cache_write": 0, "cache_read": 0, "output": 6}
+            }
+          ],
+          ["two", null]
+        ]
+      },
+      "new": {"answers": {}, "complete": true, "steps": []},
+      "old": {"answers": {}, "complete": false, "steps": []},
+      "moved": {"answers": {}, "complete": false, "steps": [["main", null]]},
+      "damaged": {"answers": {}, "complete": false, "steps": []}
     }
   },
   {
@@ -1076,6 +1331,55 @@
       "a": [{"kind": "check", "resource": null, "goals": [], "step": null}],
       "b": [{"kind": "resource", "resource": "db", "goals": ["a"], "step": null}]
     },
+    "bottleneck": {"kind": "resource", "name": "db", "goals": ["b", "c", "d"], "since": 9100}
+  },
+  {
+    "name": "a gate that asks its conditions needs no person, so what it holds is the bottleneck",
+    "config": {"max_parallel": 5},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 2, "gate_since": 5, "resources": ["db"], "conditions": {"gate": "review", "since": 5, "state": "due"},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate", "hold": true}
+          ]
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9100, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9100, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9100, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "waits": {
+      "b": [{"kind": "resource", "resource": "db", "goals": ["a"], "step": null}]
+    },
+    "order": ["b", "c", "d"],
     "bottleneck": {"kind": "resource", "name": "db", "goals": ["b", "c", "d"], "since": 9100}
   }
 ]

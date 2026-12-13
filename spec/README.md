@@ -29,11 +29,12 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 
 | Key | Meaning |
 |---|---|
-| `config` | Settings that differ from the defaults. Can be missing |
+| `config` | Settings that differ from the defaults. Can be missing. `places` says for a resource how many goals can hold it at the same time: `{"suite": 2}`. Without that, it is one |
 | `now` | The time, in seconds since 1970 |
 | `queue` | `queue.json` before the event |
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
+| `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
 | `refuse` | In place of the keys above, from `change` on: the event is refused, and the queue stays as it is |
@@ -64,6 +65,24 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 `start_check`. If the goal has no running `check_run` with that name, the answer is `stale`. If the record has `cancelled`, or a `token` that is not the one of the goal,
 the record goes away, and the log says so. Nothing else happens.
 
+`urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
+
+`conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
+that sender, or is not `asking` any more, the answer is `stale`.
+
+## `conditions.json`
+
+This file is about the programs that can open a gate in the place of a person: `approve_if` of a gate. The goal has a record of them in `conditions` for as long as it is at the gate.
+`gate` and `since` say for which stop it is. With any other values, it does not count.
+
+| `state` | Meaning |
+|---|---|
+| `due` | The next round asks them. Nobody has been told of the stop yet |
+| `asking` | They are being asked about `commit`, by the process `sender` |
+| `person` | The gate is up to a person, and `why` says why. `name` is the condition that did not agree, if it was one |
+
+There is no way back from `person`.
+
 ## `times.json`
 
 This file is about the record of times, the key `times` of a goal. Nearly every event that moves a goal changes it, so the cases in all other files
@@ -74,6 +93,14 @@ In the record, `steps` has the sums up to `at`, and `step` and `state` say what 
 
 Most cases also have `moves`, one entry for each goal that has come to another step or state, or whose check has asked for a fix. `Move` in `src/times.rs` of the crate describes the keys
 and the events. `was` is the step and the state before, and `since` when that began. `state` is `null`, and `was` too, if the goal is not under way.
+
+## `usage.json`
+
+This file is about the record of requests, the key `usage` of a goal. Each new `token` adds an entry, so the cases in all other files leave this key out too.
+
+In an entry, `step` is the step that the request was for, or the gate if it was an errand. `arrived` is `true` once that is known. `used` has the tokens by model. It is `null` if they are unknown, and missing until `counted` has stored them. `partial` is `true` if requests are missing. `blurred` is `true` if one is missing right after this entry: what the agent says about it can then include the work of that one, so it is unknown.
+
+In the event `counted`, `answers` has what the caller knows about each request: `{"used": {...}}`, `"not_there"` if the agent has records without this request, or `"unknown"`.
 
 ## Refusals
 
@@ -109,7 +136,9 @@ and at least one of these:
 | `bottleneck` | What most goals in line wait for in the end, as `pefleet state` prints it, or `null` |
 | `next_check` | The goal whose check begins next, or `null` |
 | `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. The main README explains the keys |
-| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
+| `usage` | For each goal named: with these `answers` about its requests, is its record `complete`, and what have its `steps` used? `null` stands for unknown |
+| `openings` | The gates that have opened without a person, the newest last: the goal, the gate, the time, and the status that the goal has now, or `null` if it has been removed |
+| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done and a gate whose conditions have not answered yet, `waiting_for_a_person` the other goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## `problems.json`
 
