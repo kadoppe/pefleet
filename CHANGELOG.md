@@ -29,6 +29,7 @@ What users notice, newest version first. The version is that of the program. Bef
 - `stop` waits until the daemon has ended, for up to 10 seconds. You can use `start` right after it.
 - The daemon ends before its next round if `.pefleet` has been removed, moved or replaced. Before, it went on where nobody could find it, next to a new one.
 - `wait` names `pefleet start` when no daemon runs.
+- The request of the step `land` tells the worker that approved work needs no further review, and that what it notices after the tests goes into its notes. Other goals had to wait for such reviews, and for another run of all tests after them.
 
 ### Fixed
 
