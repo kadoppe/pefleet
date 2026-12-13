@@ -333,6 +333,9 @@ pub struct Transcript {
     /// Does an agent run in the background?
     #[serde(default)]
     pub agents: bool,
+    /// Has the worker asked its model for something, without an answer so far?
+    #[serde(default)]
+    pub model: bool,
 }
 
 /// What the worker has written in the agreed format, with the token of its current request. The last line counts.

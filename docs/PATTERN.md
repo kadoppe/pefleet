@@ -717,7 +717,8 @@ group, and a process list that cannot be read. Calling a person is better than w
 With this distinction, the limit for a worker that runs no command no longer has to allow for slow
 commands. The default went from 15 minutes down to 5. It is not lower because an agent that writes a
 long reply without calling a tool adds no record until the reply is finished. A lower limit notices
-stalls sooner, but nudges more workers that are just writing. The nudge says that a worker that is
+stalls sooner, but nudges more workers that are just writing, unless the transcript shows that they
+wait for the model (see below). The nudge says that a worker that is
 only waiting should keep waiting, so a mistaken one does not interrupt the work. But if no record
 appears for the same time again, the goal is parked.
 
@@ -741,6 +742,29 @@ the worker. The second source does not exist for them, so the record alone decid
 agent runs, a declaration does not count, even if the terminal shows the worker as idle. In 238 such
 agents in real transcripts, every one had an end record. 13 of them were silent for more than two
 minutes while they ran.
+
+### Waiting for the model
+
+While the model thinks for long or consults another model on the server, the transcript is silent too.
+Claude Code writes the answer only when its first tool call or all of it is complete. Workers were
+nudged because of that after 5 minutes, and one goal was parked, although all was well.
+
+But Claude Code records each request to the model at once. If that is the last thing in the
+transcript, the worker is waiting for the model. Bookkeeping, attachments and messages in the queue do
+not count, because they come while the model works. The order of the lines decides and not their
+timestamps, because the answer gets the times at which its parts came. The requests of subagents do
+not count.
+
+This needs no second source like the process of a command, but the terminal has to show the worker as
+busy. An idle one waits for no answer, for example after a person has interrupted it. If the
+connection fails, Claude Code tries again and then records an error, which ends the waiting.
+
+The limit is that for commands. In about 50,000 answers in real transcripts, the slowest took 16
+minutes, and the slowest error 19. If the agent hangs without noticing, the limit has to pass twice:
+once before the nudge, and once more before the goal is parked. The timeout may come first.
+
+The format of these records is not promised either. Without them, or if anything else follows the
+request, the normal rule applies.
 
 ### A dialog is not a stall
 
@@ -1318,7 +1342,7 @@ gates. It does not do the following.
   background while other goals are checked, setups of several goals do not run at the same time, and
   their results are not reused between goals.
 - **Judging the progress of a command.** A command that never ends is not told apart from a slow
-  one. There is only the long limit on waiting for a command. An agent that is stuck while its child
+  one. There is only the long limit on waiting for a command or the model. An agent that is stuck while its child
   command is alive also goes unnoticed until that limit or the timeout.
 - **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
   another notification or end the daemon. The daemon waits until someone acts on the goal or stops

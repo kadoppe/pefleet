@@ -348,6 +348,10 @@ pub trait Harness: Send + Sync {
     /// The names of the tools that were called and have no result yet, sorted.
     fn open_calls(&self, session: &Path) -> Vec<String>;
 
+    /// Is the last thing in the record a request of the agent itself to its model, without an answer? No if that
+    /// is unclear. What a subagent waits for does not count.
+    fn awaits_model(&self, session: &Path) -> bool;
+
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
 

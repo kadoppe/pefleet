@@ -149,6 +149,7 @@ fn record(harness: &dyn Harness, goal: &Goal) -> Record {
             tools: harness.open_calls(&session).join(","),
             background: !background.commands.is_empty(),
             agents: !background.agents.is_empty(),
+            model: harness.awaits_model(&session),
             path: session.to_string_lossy().into_owned(),
         })
     });

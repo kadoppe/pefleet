@@ -425,6 +425,19 @@ impl Session {
         self
     }
 
+    /// A request to the model
+    pub fn asks(mut self, at: i64) -> Self {
+        self.0
+            .push(serde_json::json!({"type": "api-request", "timestamp": time(at)}));
+        self
+    }
+
+    /// A record of any kind
+    pub fn has(mut self, record: serde_json::Value) -> Self {
+        self.0.push(record);
+        self
+    }
+
     /// Records without a time, as they come last in real sessions
     pub fn keeps_books(mut self, count: usize) -> Self {
         let record = serde_json::json!({"type": "mode", "sessionId": "fixture"});

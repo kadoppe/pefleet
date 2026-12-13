@@ -164,6 +164,71 @@ fn calls_without_a_result_are_open() {
 }
 
 #[test]
+fn a_request_without_an_answer_waits_for_the_model() {
+    let t = Temp::new();
+    let claude = claude(&t);
+    let file = t.join("s.jsonl");
+    let waits = |session: &Session| {
+        write(&file, &session.text());
+        claude.awaits_model(&file)
+    };
+    let before = || {
+        Session::new(1, "0a1b")
+            .calls(2, "t1", "Read", json!({}))
+            .answers(3, "t1", json!({}))
+    };
+    assert!(!waits(&before()), "a version that records no requests");
+    let asked = || before().asks(4);
+    assert!(waits(&asked()));
+
+    // What comes while the model works, also a nudge
+    let meanwhile = asked()
+        .has(json!({"type": "data-flow-records"}))
+        .has(json!({"type": "attachment", "timestamp": "2026-12-13T00:00:05.000Z"}))
+        .has(json!({"type": "pr-link", "timestamp": "2026-12-13T00:00:05.000Z"}))
+        .notifies(400, "b1");
+    assert!(waits(&meanwhile));
+    // The answer is written late, with the time at which it came.
+    assert!(!waits(&meanwhile.says(5, "done")));
+    // Bookkeeping after an answer has similar names.
+    let books = json!({"type": "api-request-blob"});
+    assert!(!waits(&asked().says(5, "done").has(books)));
+
+    let interrupted = json!({"type": "user", "message": {"role": "user", "content": [
+        {"type": "text", "text": "[Request interrupted by user]"}]}});
+    assert!(!waits(&asked().has(interrupted)));
+    let over = json!({"type": "system", "subtype": "turn_duration"});
+    assert!(!waits(&asked().has(over)));
+    assert!(!waits(&asked().keeps_books(10)), "only the end is read");
+    assert!(!claude.awaits_model(&t.join("gone.jsonl")));
+}
+
+#[test]
+fn a_request_of_a_subagent_is_not_one_of_the_worker() {
+    let t = Temp::new();
+    let claude = claude(&t);
+    let file = t.join("s.jsonl");
+    let session = || Session::new(1, "0a1b").says(2, "done");
+    write(&file, &session().text());
+    let subagent = Session::new(3, "0a1b").asks(4).text();
+    write(&t.join("s/subagents/agent-1.jsonl"), &subagent);
+    assert!(!claude.awaits_model(&file));
+
+    for mark in [json!({"isSidechain": true}), json!({"agentId": "g1"})] {
+        let of_subagent = |kind: &str| {
+            let mut record = mark.clone();
+            record["type"] = json!(kind);
+            record
+        };
+        write(&file, &session().has(of_subagent("api-request")).text());
+        assert!(!claude.awaits_model(&file), "{mark}");
+        let asked = session().asks(5).has(of_subagent("assistant"));
+        write(&file, &asked.text());
+        assert!(claude.awaits_model(&file), "{mark}");
+    }
+}
+
+#[test]
 fn last_lines_of_a_long_session() {
     let t = Temp::new();
     let claude = claude(&t);

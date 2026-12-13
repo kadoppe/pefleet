@@ -164,6 +164,24 @@ impl Harness for ClaudeCode {
         open.into_iter().map(String::from).collect()
     }
 
+    /// A request is recorded at once, but the answer only when its first call or all of it is complete, with the
+    /// times at which its parts came. So the order of the lines counts and not the times. Versions before
+    /// 2.1.300 do not record requests. Nobody promises this format, so whatever could end the waiting does: an
+    /// answer, also one that only reports an error, a message such as the one about an interruption, and a note
+    /// of the system. Messages in the queue and attachments come while the model works.
+    fn awaits_model(&self, session: &Path) -> bool {
+        let lines = last_lines(session, self.tail).unwrap_or_default();
+        let records = lines.iter().rev().filter_map(|line| record(line));
+        records
+            .filter(|record| record["isSidechain"] != true && record["agentId"].is_null())
+            .find_map(|record| match record["type"].as_str()? {
+                "api-request" => Some(true),
+                "assistant" | "user" | "system" => Some(false),
+                _ => None,
+            })
+            .unwrap_or(false)
+    }
+
     /// The call that starts something in the background returns at once, with an id. A notification
     /// with this id, or a call that stops it, marks the end. The start can be far back, so this reads
     /// the whole file.

@@ -2901,6 +2901,23 @@ test_blocked_agent_is_parked_even_if_command_is_running() {
   has "$(field a .park_reason)" "an approval or an answer"
 }
 
+test_worker_that_waits_for_the_model_is_not_nudged() {
+  export PEFLEET_STALL_SECS=600
+  quiet p add a "A"; behave a working
+  quiet p tick; age_start a
+  transcript_tool a 700 resolved
+  local file; file="$(transcript_dir a)/session-a.jsonl"
+  jq -cn '{type: "api-request", timestamp: (now - 700 | floor | todate)}' >> "$file"
+  quiet p tick; quiet p tick
+  eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')" "no nudge while waiting for the model"
+  has "$(p list | grep '^a ')" "waiting for the model"
+  eq 1 "$(grep -c 'the worker is waiting for the model' "$PEFLEET_HOME/pefleet.log")" "logged only once"
+  jq -cn '{type: "assistant", timestamp: (now - 690 | floor | todate), message: {role: "assistant", content: [{type: "text", text: "ok"}]}}' >> "$file"
+  quiet p tick
+  eq 2 "$(calls '^agent prompt pf-a')" "a stall once the model has answered"
+  eq "null" "$(field a .command_wait)"
+}
+
 # Write a made-up transcript of a worker that started a command in the background and ended its turn.
 # Usage: transcript_background <id> <seconds> [notified|stopped]   With the third argument, the command has ended
 transcript_background() {

@@ -57,6 +57,7 @@ a     running  -     2h30m  -           -
 b     running  -     2h30m  -           waiting for a command (Bash)
 c     running  -     1h30m  -           -
 d     running  -     1h30m  -           waiting for a command (in the background)
+e     running  -     2h30m  -           waiting for the model
 none  running  -     ?      -           -
 $ pefleet next
 $ pefleet gates

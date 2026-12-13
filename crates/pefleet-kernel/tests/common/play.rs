@@ -437,6 +437,7 @@ impl Player {
                         tools: ["", "", "Bash"][self.rng.below(3)].into(),
                         background: self.rng.chance(15),
                         agents: self.rng.chance(15),
+                        model: self.rng.chance(15),
                     }),
                 })
             }
