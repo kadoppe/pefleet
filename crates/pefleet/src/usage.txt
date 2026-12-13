@@ -9,7 +9,7 @@ Usage: pefleet <command> [arguments]
                              --pipeline NAME     steps from pipelines/NAME.json
                              --artifact PATH     a file that must exist at the end (repeatable)
                              --timeout-min N     --cwd DIR      --base REF
-                             --copy PATH         --setup CMD    --backend herdr|rex
+                             --copy PATH         --setup CMD    --backend herdr|rex|tmux
                              --branch NAME       --agent-args ARGS
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
@@ -27,14 +27,18 @@ Usage: pefleet <command> [arguments]
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.
                            Changes nothing. Ends with 1 if something would stop a goal
-  next                     print the goals that could start or resume now, without starting them
+  next                     print the goals that could start or resume now, whether or not a slot is free
   tick                     run a single round
-  run                      run rounds until every goal is done. Goals at a gate, parked or watched keep it waiting
+  start                    start the daemon in the background. It runs rounds until every goal is done. Goals at a
+                           gate, parked or watched keep it waiting
+  run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   gates                    print the goals waiting at a gate as JSON (for review tools)
-  times [id] [--json]      show how long goals spent working and waiting, per step with an ID
+  times [id] [--tokens] [--json]
+                           show how long goals spent working and waiting, per step with an ID, or the tokens
+                           that they used
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call
   reject <id> <feedback> [--to STEP]
@@ -43,6 +47,8 @@ Usage: pefleet <command> [arguments]
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)
+  allow [VERSION]          show what the project brings for pefleet in .pefleet-project, or what is new in it, and use
+                           it if you agree. With the full version that was shown, it does not ask
   orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
                            The words are arguments for the agent
   help                     show this text

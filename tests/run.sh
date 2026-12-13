@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Automated tests for pefleet. herdr and rex are replaced by stubs (tests/fake-*), so neither they nor an agent is needed.
+# Automated tests for pefleet. herdr, rex and tmux are replaced by stubs (tests/fake-*), so neither they nor an agent is needed.
 #
 # Usage: tests/run.sh [--slowest N] [part of a test name]...
 #   Runs the tests whose names contain any of the parts, or all tests. --slowest lists the N slowest ones at the end
 #   PEFLEET_UNDER_TEST   path of the executable to test (default: target/release/pefleet of this repository)
-#   TEST_BACKEND         herdr (default) or rex
+#   TEST_BACKEND         herdr (default), rex or tmux
 #   TEST_JOBS            how many tests run at the same time (default: the number of cores)
 #   TEST_SLOW_SECS       name the tests that took longer at the end, which is no failure (default: 15)
 # Requires bash, jq and git
@@ -13,7 +13,8 @@
 #   - be a single file that can be copied, linked and replaced by a rename
 #   - find pipelines/, prompts/ and extensions/ with the content of this repository
 #   - stay the process that was started, also for run. A wrapper has to use exec
-#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_CLAUDE, PEFLEET_PS and PEFLEET_NOTIFY instead of the real ones
+#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_TMUX, PEFLEET_CLAUDE, PEFLEET_PS and PEFLEET_NOTIFY
+#     instead of the real ones, and the agent of a worker by its name in PATH
 #   - read queue.json again for every decision, and replace it with a rename
 #   - share the queue with other versions of pefleet. The lock is the directory queue.json.lock with the PID of
 #     its owner in the file pid, and is stale only if that process is dead. The file comes a moment after the
@@ -48,6 +49,10 @@ setup() {
   export GIT_CEILING_DIRECTORIES="${T%/*}"
   export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex" PEFLEET_CLAUDE="$ROOT/tests/fake-claude"
   export PEFLEET_BACKEND="${TEST_BACKEND:-herdr}" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
+  export PEFLEET_TMUX="$ROOT/tests/fake-tmux" PEFLEET_TMUX_ENTER_DELAY=0 PEFLEET_TMUX_READY_SECS=3
+  # Under tmux, pefleet also asks Claude Code itself. That must never be the real one
+  mkdir "$T/agents"; ln -s "$ROOT/tests/fake-claude" "$T/agents/claude"; export PATH="$T/agents:$PATH"
+  unset CLAUDECODE CLAUDE_CONFIG_DIR
   # Every backend reports through the stub, so that no test raises a real desktop notification
   export PEFLEET_NOTIFY="$ROOT/tests/fake-notify"
   export PEFLEET_VERIFY_SECS=1 PEFLEET_IDLE_GRACE_SECS=0 PEFLEET_TICK_SECS=1
@@ -89,14 +94,29 @@ step() { field "$1" '"\((.step // 0) + 1)/\(.steps | length) \(.steps[.step // 0
 behave() { echo "$2" > "$STUB/behavior/pf-$1"; }
 calls() { cat "$STUB/calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 rex_calls() { cat "$STUB/rex-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
+tmux_calls() { cat "$STUB/tmux-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 # Places opened and closed for workers, whatever the backend
-opened() { echo $(( $(calls '^workspace create') + $(rex_calls '^new ') )); }
-closed() { echo $(( $(calls '^workspace close') + $(rex_calls '^kill ') )); }
+opened() { echo $(( $(calls '^workspace create') + $(rex_calls '^new ') + $(tmux_calls '^new-session ') )); }
+closed() { echo $(( $(calls '^workspace close') + $(rex_calls '^kill ') + $(tmux_calls '^kill-pane ') )); }
 
 # Write step definitions (a JSON array) to a file and print its path
 steps_file() { printf '%s\n' "$1" > "$T/steps.json"; echo "$T/steps.json"; }
+# Make a stub worker end a turn with this line. Usage: worker_says <id> <line>
+worker_says() {
+  local line="$2" file; echo "⏺ $line" >> "$STUB/out/pf-$1"
+  for file in "$PEFLEET_HOME/workers/$1"/*/events.jsonl; do   # There are some only under tmux
+    [ ! -e "$file" ] || echo "{\"hook_event_name\": \"Stop\", \"last_assistant_message\": \"$line\"}" | "$PEFLEET" worker-event "$file"
+  done
+}
 # Make a stub worker that was left busy declare completion with its current token
-finish() { echo "⏺ PEFLEET_DONE: $1 $(cat "$STUB/token.pf-$1")" >> "$STUB/out/pf-$1"; echo "idle 99" > "$STUB/agents/pf-$1"; }
+finish() { worker_says "$1" "PEFLEET_DONE: $1 $(cat "$STUB/token.pf-$1")"; echo "idle 99" > "$STUB/agents/pf-$1"; }
+# Take away every trace of what was sent to the worker of a goal.
+forget_requests() {
+  local file; : > "$STUB/out/pf-$1"
+  for file in "$PEFLEET_HOME/workers/$1"/*/events.jsonl; do
+    [ ! -e "$file" ] || { grep -v UserPromptSubmit "$file" > "$T/events"; cat "$T/events" > "$file"; }
+  done
+}
 tokens() { grep -o "\`$1\` and \`[0-9a-f]*\`" "$STUB/out/pf-$1" | sort -u | wc -l | tr -d ' '; }
 
 # Write a made-up transcript for the worker of a goal. Its last record with a timestamp is <seconds> old.
@@ -291,7 +311,8 @@ test_next_respects_after_and_resources() {
   quiet p add b "B" --resources db
   quiet p add c "C" --after a,b
   quiet p add d "D"
-  eq "a b d" "$(p next | tr '\n' ' ' | sed 's/ $//')" "resources exclude nothing while no goal has started"
+  eq "a d" "$(p next | tr '\n' ' ' | sed 's/ $//')" "b needs what a, which is ahead in line, needs too"
+  has "$(p list)" "turn:a"
   quiet p tick
   eq running "$(status a)"; eq pending "$(status b)" "b waits for the same resource"; eq running "$(status d)"
   has "$(p list)" "res:db" "the reason for waiting is shown"
@@ -391,6 +412,8 @@ test_undelivered_prompt_parks_after_two_sends() {
   behave a nodeliver
   quiet p tick
   eq park "$(status a)"
+  # Under tmux it may have been typed, so once is all
+  if [ "$PEFLEET_BACKEND" = tmux ]; then eq 1 "$(calls '^agent prompt pf-a')"; return; fi
   eq 2 "$(calls '^agent prompt pf-a')" "a prompt is sent twice at most"
 }
 
@@ -413,6 +436,9 @@ test_next_step_that_meets_a_dialog_is_no_crash() {
 
 test_next_step_that_never_arrives_is_no_crash() {
   at_the_next_step; finish a; behave a nodeliver; quiet p tick
+  if [ "$PEFLEET_BACKEND" = tmux ]; then
+    parked_without_crash "cannot confirm that the prompt arrived (not sent again"; eq 2 "$(prompts a)"; return
+  fi
   parked_without_crash "cannot confirm that the prompt arrived (sent twice)"; eq 3 "$(prompts a)"
 }
 
@@ -441,10 +467,10 @@ test_next_step_without_a_new_worker_is_no_crash() {
 
 test_next_step_without_a_place_for_its_worker_is_no_crash() {
   local tool; worker_exits_after_its_step < /dev/null
-  for tool in herdr rex; do
-    printf '#!/usr/bin/env bash\ncase "$1" in workspace|new) exit 1 ;; esac\nexec "%s" "$@"\n' "$ROOT/tests/fake-$tool" > "$T/$tool"; chmod +x "$T/$tool"
+  for tool in herdr rex tmux; do
+    printf '#!/usr/bin/env bash\ncase "$1 $*" in workspace*|new*|*new-session*) exit 1 ;; esac\nexec "%s" "$@"\n' "$ROOT/tests/fake-$tool" > "$T/$tool"; chmod +x "$T/$tool"
   done
-  PEFLEET_HERDR="$T/herdr" PEFLEET_REX="$T/rex" quiet p tick
+  PEFLEET_HERDR="$T/herdr" PEFLEET_REX="$T/rex" PEFLEET_TMUX="$T/tmux" quiet p tick
   parked_without_crash "cannot create a "; eq 1 "$(opened)"; eq 1 "$(prompts a)"
 }
 
@@ -492,8 +518,8 @@ test_agent_start_failure_retries_then_parks() {
   behave a start-fail
   quiet p tick
   eq park "$(status a)"
-  # Herdr's shell may not be ready yet. Under Rex the agent is the block's own command, so an exit is final
-  if [ "$PEFLEET_BACKEND" = rex ]; then eq 1 "$(calls '^agent start pf-a')"; else eq 3 "$(calls '^agent start pf-a')"; fi
+  # Herdr's shell may not be ready yet. Elsewhere the agent is the command of its place, so an exit is final
+  if [ "$PEFLEET_BACKEND" = herdr ]; then eq 3 "$(calls '^agent start pf-a')"; else eq 1 "$(calls '^agent start pf-a')"; fi
 }
 
 test_lost_worker_parks() {
@@ -1290,13 +1316,11 @@ test_step_waits_for_resource_held_by_another_goal() {
   quiet p add c "C" --resources shared
   behave c working
   quiet p tick
-  eq running "$(status c)" "a waiting goal has released the goal's resources as well"
+  eq pending "$(status c)" "a new goal does not take what a goal ahead in line needs"; has "$(p list)" "turn:a"
   finish b; quiet p tick
-  eq "done" "$(status b)"; eq waiting "$(status a)" "db is free, but c holds shared, so a keeps waiting"
-  finish c; quiet p tick
-  eq "done" "$(status c)"; eq running "$(status a)" "resume once all resources are free"
+  eq "done" "$(status b)"; eq running "$(status a)" "resume once all resources are free"
   eq 2 "$(tokens a)" "resuming issues a new token as well"
-  quiet p tick; eq "done" "$(status a)"
+  quiet p tick; eq "done" "$(status a)"; eq running "$(status c)"
 }
 
 test_waiting_goal_resumes_before_pending_goal() {
@@ -1806,7 +1830,7 @@ test_a_terminal_that_does_not_answer_prevents_nothing() {
   for how in "exit 1" "touch '$T/asked'; exec sleep 20"; do
     printf '#!/usr/bin/env bash\n%s\n' "$how" > "$T/terminal"; chmod +x "$T/terminal"
     set_queue '.goals[0].status = "running"'; began=$SECONDS
-    PEFLEET_HERDR="$T/terminal" PEFLEET_REX="$T/terminal" frees "done" a
+    PEFLEET_HERDR="$T/terminal" PEFLEET_REX="$T/terminal" PEFLEET_TMUX="$T/terminal" frees "done" a
     eq "done" "$(status a)"; eq 0 "$(busy_warnings)"; eq "" "$(grep -v 'MARK a' <<< "$OUT")" "nothing else is said"
     [ $((SECONDS - began)) -lt 10 ] || fail "the command waits for the terminal"
   done
@@ -2002,10 +2026,13 @@ test_run_exits_when_nothing_can_progress() {
 
 test_run_survives_an_update() {
   # Replace the executable under a running daemon, which must not notice
-  cp "$PEFLEET" "$T/installed"; PEFLEET="$T/installed"
+  local real="$PEFLEET"; cp "$PEFLEET" "$T/installed"; PEFLEET="$T/installed"
   quiet p add a "A"; quiet p add b "B" --after a
   start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"
-  printf '#!/bin/sh\nexit 99\n' > "$T/new"; chmod +x "$T/new"; mv "$T/new" "$T/installed"
+  # Only the hooks of a worker in tmux call the new one. Every version answers them
+  # shellcheck disable=SC2016  # expanded by the script
+  printf '#!/bin/sh\n[ "$1" != worker-event ] || exec "%s" "$@"\nexit 99\n' "$real" > "$T/new"
+  chmod +x "$T/new"; mv "$T/new" "$T/installed"
   ng is_status b "done"; ng quiet p list
   wait "$RUN_PID"; eq 0 "$?" "exit code of the daemon"
   eq "done" "$(status b)"
@@ -2974,7 +3001,7 @@ test_done_goal_keeps_its_resources_until_its_check_has_ended() {
 test_worker_that_asks_for_a_person_during_a_check_stops_the_goal() {
   slow_check 'exit 0'; quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
   # shellcheck disable=SC2329  # during_check calls it
-  ask() { echo "⏺ PEFLEET_NEED_HUMAN: $(field a .token) the numbers are wrong" >> "$STUB/out/pf-a"; }
+  ask() { worker_says a "PEFLEET_NEED_HUMAN: $(field a .token) the numbers are wrong"; }
   during_check tick ask
   eq park "$(status a)"; has "$(field a .park_reason)" "the numbers are wrong"; eq null "$(field a .step)"
 }
@@ -3703,7 +3730,7 @@ test_errand_that_was_being_sent_when_the_daemon_stopped() {
   ( exit 0 ) & local dead=$!; wait "$dead"
   set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"
   start_run; ok wait_until has_field a .errand.sent_at; kill "$RUN_PID"; wait "$RUN_PID" 2>/dev/null
-  set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"; : > "$STUB/out/pf-a"
+  set_queue ".goals[0].errand |= (.sent_at = null | .sender = $dead)"; forget_requests a
   quiet p run
   eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq 2 "$(prompts a)"; eq 1 "$(notices 'errand of a failed')"
 }
@@ -4062,6 +4089,22 @@ test_approved_goals_land_one_after_the_other() {
   record b; finish b; quiet p tick; eq "done" "$(status b)"; eq "$(tip pefleet/b)" "$(tip main)"; ok test -f a.txt; ok test -f b.txt
 }
 
+test_landing_goes_beyond_the_limit() {
+  at_trunk_gate a; export PEFLEET_MAX_PARALLEL=1
+  quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working; quiet p approve a
+  has "$(p list | grep '^a ')" "(ready)"; has "$(p list | grep '^more ')" " slot "
+  quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; eq running "$(status busy)"; eq pending "$(status more)" "only a landing goes beyond the limit"
+  finish busy; quiet p tick; eq "done" "$(status busy)"; eq pending "$(status more)" "the landing has the only slot now"
+  finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status more)"
+}
+
+test_goal_under_way_lets_a_landing_pass() {
+  at_trunk_gate a; quiet p add b "B" --pipeline quick-trunk; behave b "commit:b.txt"; quiet p tick; quiet p approve a
+  # In one round, b would be the first to take suite, because the landing starts only at the end
+  quiet p tick; eq "waiting 2/4 suite" "$(status b) $(step b)"; has "$(plog)" "WAIT b: step 2/4 suite waits for its resources (turn:a)"; eq running "$(status a)"
+  has "$(p list | grep '^b ')" "res:suite"; finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status b)"
+}
+
 test_trunk_that_moves_again_and_again_ends_with_a_person() {
   at_trunk_gate a; quiet p approve a; quiet p tick; git commit -q --allow-empty -m one; finish a; quiet p tick
   has "$(last_request a)" "does not contain the latest commits"; ( cd "$WT/a" && git merge -q --no-edit main ); git commit -q --allow-empty -m two
@@ -4216,6 +4259,8 @@ test_adopt_refuses_an_agent_it_cannot_take() {
   refused "cannot find the agent nobody: agent_not_found" adopt impl --worktree "$OLD" --agent nobody
   refused "only Herdr" adopt impl --worktree "$OLD" --agent searcher --backend rex
   PEFLEET_BACKEND=rex refused "only Herdr" adopt impl --worktree "$OLD" --agent searcher
+  refused "only Herdr" adopt impl --worktree "$OLD" --agent searcher --backend tmux
+  PEFLEET_AGENT_KIND=codex refused "workers in tmux need Claude Code" adopt impl --worktree "$OLD" --backend tmux
   for st in working blocked unknown; do
     foreign_agent searcher "$OLD" "$st"; refused "not free (status: $st)" adopt impl --worktree "$OLD" --agent searcher
   done
@@ -4625,9 +4670,43 @@ test_backend_is_fixed_at_launch() {
 }
 
 test_unknown_backend_is_rejected() {
-  ng quiet p add a "A" --backend tmux
+  ng quiet p add a "A" --backend zellij
   eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
-  PEFLEET_BACKEND=tmux ng quiet p list
+  PEFLEET_BACKEND=zellij ng quiet p list
+}
+
+test_tmux_takes_only_claude_code() {
+  local out; export PEFLEET_BACKEND=herdr PEFLEET_AGENT_KIND=codex
+  out=$(p add a "A" --backend tmux 2>&1); has "$out" "a: workers in tmux need Claude Code (PEFLEET_AGENT_KIND=claude), not codex"
+  eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")" "nothing is written"
+  ok quiet p add a "A" --backend herdr
+  export PEFLEET_AGENT_KIND=claude
+  out=$(p add b "B" --backend tmux --agent-args "--settings mine.json" 2>&1); has "$out" "cannot have --settings"
+  # Somebody wrote it into the queue by hand, or the setting has changed since
+  set_queue '.goals = [{id: "c", prompt: "C", status: "pending", backend: "tmux", agent_args: "--settings=x", cwd: "'"$T"'"}]'
+  quiet p tick; eq park "$(status c)"; has "$(field c .park_reason)" "cannot have --settings"; eq 0 "$(opened)"
+}
+
+# What the worker says itself counts, and its directory goes away with the goal
+test_tmux_worker_reports_by_itself() {
+  export PEFLEET_BACKEND=tmux; local place
+  ln -s "$PEFLEET" "$T/link"; PEFLEET="$T/link"
+  quiet p add a "A"; quiet p tick
+  place=$(field a .workspace); [[ "$place" =~ ^pefleet-[0-9a-f]{8}:pf-a:[0-9]+-[0-9]+$ ]] || fail "unexpected place: $place"
+  has "$(plog)" "INFO a: to look at the worker: $PEFLEET_TMUX -L ${place%%:*} -f /dev/null attach -t '=pf-a'"
+  echo "nothing" > "$STUB/out/pf-a"   # The screen has lost the declaration
+  quiet p tick; eq "done" "$(status a)"
+  ok test -s "$PEFLEET_HOME/workers/a/${place##*:}/events.jsonl"
+  # An upgrade replaces the link, and may remove what is behind it
+  eq "$T/link" "$(jq -r '.hooks.Stop[0].hooks[0].command' "$PEFLEET_HOME/workers/a/${place##*:}/settings.json")"
+  quiet p rm a; ng test -e "$PEFLEET_HOME/workers/a"
+}
+
+test_tmux_agent_that_reports_nothing_parks_without_a_prompt() {
+  export PEFLEET_BACKEND=tmux; touch "$STUB/no-hooks"
+  quiet p add a "A"; quiet p tick
+  eq park "$(status a)"; has "$(field a .park_reason)" "no hook has reported"
+  ng quiet p continue a; eq park "$(status a)"; eq 0 "$(tmux_calls '^paste-buffer')"
 }
 
 test_rex_agent_that_reports_nothing_parks_without_a_prompt() {

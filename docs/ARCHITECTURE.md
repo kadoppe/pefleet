@@ -55,14 +55,18 @@ This is what keeps it free of input and output:
 |---|---|
 | `engine.rs` | The one place where a decision gets into the queue |
 | `chain.rs` | From one decision to the next: look up facts, write, carry out the effects, come back |
-| `rounds.rs` | A round over all goals, and the daemon |
+| `rounds.rs` | A round over all goals, and what the daemon does |
+| `daemon.rs` | Which process is the daemon: starting, finding and stopping it |
 | `launch.rs`, `setup.rs` | The worker of a goal, and the command that prepares its worktree |
 | `facts.rs` | Looking up what the kernel asks for, without judging it |
+| `own.rs` | Asking again whether the files in the state are the person's own, before they are used |
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
+| `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, so it has to know the terminals and agents by name |
+| `project.rs` | What a project brings in `.pefleet-project`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid and the files it names exist |
 | `stop.rs` | Being told to end |
 
@@ -92,7 +96,7 @@ Three things hold for all of them:
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
 
 **Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
-has Herdr and Rex behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
+has Herdr, Rex and tmux behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
 agent are read.
 
 ## What does not follow the rule today

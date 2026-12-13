@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::common::{Stage, executable, read, repository, root, run_git, script, write};
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
-const TERMINALS: [&str; 2] = ["herdr", "rex"];
+const TERMINALS: [&str; 3] = ["herdr", "rex", "tmux"];
 
 const TICK_SECS: &str = "PEFLEET_TICK_SECS";
 
@@ -86,6 +86,7 @@ impl Scene {
             ("PEFLEET_TIMEOUT_MIN", "60"),
             ("PEFLEET_PARK_HOLDS", "1"),
             ("PEFLEET_REX_READY_SECS", "3"),
+            ("PEFLEET_TMUX_READY_SECS", "3"),
             // The daemon ends when no goal can go on by itself. To stay then is the real default.
             ("PEFLEET_WAIT_HUMAN", "0"),
         ] {
@@ -165,6 +166,8 @@ impl Scene {
             .env_remove("PEFLEET_AGENT_ARGS")
             .env_remove("HERDR_ENV")
             .env_remove("LC_ALL")
+            .env_remove("CLAUDECODE")
+            .env_remove("CLAUDE_CONFIG_DIR")
             .envs(std::env::var_os("LC_ALL").map(|locale| ("LC_ALL", locale)))
             .env(TICK_SECS, "1");
         let dir = self.dir();
@@ -242,8 +245,33 @@ impl Scene {
         let token = read(&self.stage.stub.join(format!("token.pf-{id}")));
         assert!(!token.is_empty(), "the worker of {id} has no request");
         let screen = OpenOptions::new().append(true).open(self.screen_file(id));
-        write!(screen.unwrap(), "⏺ PEFLEET_DONE: {id} {token}").unwrap();
+        let line = format!("PEFLEET_DONE: {id} {token}");
+        writeln!(screen.unwrap(), "⏺ {line}").unwrap();
+        self.report(
+            id,
+            &json!({"hook_event_name": "Stop", "last_assistant_message": line}),
+        );
         self.stage.agent(&format!("pf-{id}"), "idle 99");
+    }
+
+    /// Under tmux, what counts is what the hooks of the worker report. Elsewhere there are none.
+    #[track_caller]
+    fn report(&self, id: &str, event: &Value) {
+        let Ok(launches) = fs::read_dir(self.home().join("workers").join(id)) else {
+            return;
+        };
+        for launch in launches {
+            let events = launch.unwrap().path().join("events.jsonl");
+            if events.exists() {
+                let input = self.stage.stub.join("event");
+                write(&input, &event.to_string());
+                let mut command = self.command(under_test());
+                command.arg("worker-event").arg(&events);
+                command.stdin(File::open(&input).unwrap());
+                let (code, said) = self.said(command);
+                assert_eq!(code, Some(0), "worker-event: {said}");
+            }
+        }
     }
 
     fn screen_file(&self, id: &str) -> PathBuf {
@@ -274,6 +302,7 @@ impl Scene {
     pub fn closed(&self) -> usize {
         self.stage.count("calls.log", "workspace close")
             + self.stage.count("rex-calls.log", "kill ")
+            + self.stage.count("tmux-calls.log", "kill-pane ")
     }
 
     // --- What came of it ---

@@ -141,14 +141,18 @@ impl Requests<'_> {
         Ok(body.trim_end_matches('\n').into())
     }
 
-    /// The rules that apply to a step: those for all steps, and its own
+    /// The rules that apply to a step: those for all steps, and its own. First come those of the project.
     fn rules(&self, goal: &Goal, step: &Value) -> Result<String, String> {
         let mut rules = String::new();
-        for name in ["all".into(), raw(step)] {
-            let path = self.settings.home.join("rules").join(format!("{name}.md"));
-            if path.is_file() {
-                rules += &format!("\n{}", self.fill_in(goal, &path)?);
-            }
+        let [project, own] = files::rules(self.settings, &raw(step))?;
+        for path in &project {
+            rules += &format!("\n{}", self.fill_in(goal, path)?);
+        }
+        if !project.is_empty() && !own.is_empty() {
+            rules += "\nIf these contradict the rules above, these count.";
+        }
+        for path in &own {
+            rules += &format!("\n{}", self.fill_in(goal, path)?);
         }
         if !rules.is_empty() {
             rules = format!("\n--- Rules ---{rules}\n");

@@ -9,7 +9,7 @@ use std::process::{self, Child};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Stage, executable, read, repository, script, write};
+use common::{Session, Stage, executable, read, repository, script, write};
 use pefleet::chain::Halt;
 use pefleet::checks::Locks;
 use pefleet::commands;
@@ -168,6 +168,46 @@ fn a_goal_is_parked_with_what_the_terminal_knows() {
             (&json!("park"), &json!(why))
         );
     }
+}
+
+// --- Tokens -----------------------------------------------------------------------
+
+#[test]
+fn tokens_of_a_done_goal_outlast_the_records_of_its_agent() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    let mut session = Session(Vec::new());
+    for (i, model) in ["model-a", "model-b"].into_iter().enumerate() {
+        engine.tick();
+        let goal = goal(&stage, "a");
+        let request = &goal["usage"]["requests"][i];
+        assert_eq!(request["token"], goal["token"], "{}", log(&stage));
+        let dir = request["dir"].as_str().unwrap();
+        let dir = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let at = 100 * i as i64;
+        let asked = Session::new(at, goal["token"].as_str().unwrap());
+        session.0.extend(asked.0);
+        session = session.uses(at + 10, &format!("m{i}"), model, [1, 2, 3, 4 + i as u64]);
+        let file = stage.dir.join(format!("projects/{dir}/s.jsonl"));
+        write(&file, &session.text());
+    }
+    // This round sees that the goal is done.
+    engine.tick();
+    std::fs::rename(stage.dir.join("projects"), stage.dir.join("gone")).unwrap();
+    let a = goal(&stage, "a");
+    assert_eq!(a["status"], "done", "{}", log(&stage));
+    let requests = a["usage"]["requests"].as_array().unwrap();
+    let used: Vec<_> = requests.iter().map(|r| (&r["step"], &r["used"])).collect();
+    let numbers = |output| json!({"input": 1, "cache_write": 2, "cache_read": 3, "output": output});
+    let expected = [
+        (&json!("one"), &json!({"model-a": numbers(4)})),
+        (&json!("two"), &json!({"model-b": numbers(5)})),
+    ];
+    assert_eq!(used, expected);
+    let before = read(&stage.queue());
+    engine.tick();
+    assert_eq!(read(&stage.queue()), before, "once is enough");
 }
 
 // --- Crashes ----------------------------------------------------------------------

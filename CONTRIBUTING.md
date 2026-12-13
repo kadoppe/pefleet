@@ -26,8 +26,9 @@ cargo test -p pefleet --test outside
 cargo build --release
 tests/run.sh
 
-# The same suite on the Rex stand-in
+# The same suite on the stand-ins for Rex and tmux
 TEST_BACKEND=rex tests/run.sh
+TEST_BACKEND=tmux tests/run.sh
 
 # Only tests with "park" or "adopt" in their name
 tests/run.sh park adopt
@@ -51,7 +52,7 @@ ln -s /bin/bash "$dir/bash"
 PATH="$dir:$PATH" tests/run.sh
 ```
 
-While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/run.sh` on both stand-ins:
+While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/run.sh` on all three stand-ins:
 
 ```bash
 cargo fmt --check
