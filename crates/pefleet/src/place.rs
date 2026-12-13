@@ -36,6 +36,8 @@ pub struct Place {
     checkout: Option<PathBuf>,
     /// The directory that all working trees of the repository share, with links resolved
     common: Option<PathBuf>,
+    /// For questions about the repository, also later
+    git: Program,
     /// `PEFLEET_HOME` as it was given, but absolute
     pub given: Option<PathBuf>,
     /// Was the place found through the repository? Then another queue may have been the one in use before.
@@ -53,6 +55,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
         main: false,
         checkout: None,
         common: None,
+        git: git(given),
         given: None,
         found: false,
     };
@@ -62,7 +65,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
         place.given = Some(place.home.clone());
         return Ok(place);
     }
-    let git = git(given);
+    let git = place.git.clone();
     let Some(repository) = repository(&git, given, &place.here)? else {
         return Ok(place);
     };
@@ -103,6 +106,18 @@ pub struct Tracked {
     /// The directory as git calls it. `None` if more than that would have to be taken out of git: it is the top of
     /// the working tree, or a link or submodule above it is tracked.
     part: Option<PathBuf>,
+}
+
+/// Whose the directory of the queue is now
+#[derive(Debug)]
+pub enum Standing {
+    Own,
+    /// It is part of the repository. The text says why, and what a person can do.
+    Tracked(String),
+    /// git is changing the working tree, and nobody can tell before this file is gone.
+    Busy(PathBuf),
+    /// git cannot tell. The text says why.
+    Unknown(String),
 }
 
 struct Repository {
@@ -231,10 +246,14 @@ impl Place {
     /// Fails if the repository brings the directory of the queue with it, or anything in there. `pefleet.conf` and
     /// the extensions are programs, and a clone or a pull must not choose what runs here. Nobody is asked about a
     /// directory that a person has named with `PEFLEET_HOME`.
-    pub fn refuse_tracked(&self, given: &Given) -> Result<(), String> {
-        let Some(tracked) = self.tracked(given, &self.home)? else {
-            return Ok(());
-        };
+    pub fn refuse_tracked(&self) -> Result<(), String> {
+        match self.tracked(&self.home)? {
+            Some(tracked) => Err(self.why_not(&tracked)),
+            None => Ok(()),
+        }
+    }
+
+    fn why_not(&self, tracked: &Tracked) -> String {
         // The repository has chosen this name, and it could contain something that changes what a terminal shows.
         let file = tracked.file.to_string_lossy();
         let home = self.home.display();
@@ -250,42 +269,47 @@ impl Place {
                 quoted(part)
             );
         }
-        Err(format!(
+        format!(
             "{why}If it came with the repository, keep your queue elsewhere: git config pefleet.home DIR\n\
              Files for the whole team belong into {}, where each person looks at them and allows them.\n\
              To use it anyway, read what is in it first: {}",
             project::DIR,
             self.anyway(&self.home)
-        ))
+        )
+    }
+
+    /// The same question for a process that has been running for a while. Files can have come meanwhile.
+    pub fn standing(&self) -> Standing {
+        match self.tracked(&self.home) {
+            Err(why) => return Standing::Unknown(why),
+            Ok(Some(tracked)) => return Standing::Tracked(self.why_not(&tracked)),
+            Ok(None) => {}
+        }
+        // While git changes a working tree, the new files are there already, but only this file beside the index
+        // tells. It goes away when the new index appears. So look for it after the question and not before.
+        let git = &self.git;
+        let trees = self.trees(&self.home).into_iter();
+        let mut locks = trees.filter_map(|(tree, _)| Repo { git, dir: &tree }.index_lock());
+        match locks.find(|lock| lock.exists()) {
+            Some(lock) => Standing::Busy(lock),
+            None => Standing::Own,
+        }
     }
 
     fn anyway(&self, home: &Path) -> String {
         format!("PEFLEET_HOME={} pefleet ...", quoted(home))
     }
 
-    /// What makes a directory, if the place was found through the repository, a part of that. Fails if git cannot
-    /// tell.
-    pub fn tracked(&self, given: &Given, path: &Path) -> Result<Option<Tracked>, String> {
-        if !self.found {
-            return Ok(None);
-        }
-        let git = &git(given);
-        // With links resolved as well: the own link of a person can lead to a tracked directory.
-        let resolved = path.canonicalize().ok();
-        let own = resolved.as_ref().and_then(|path| self.tree_of(git, path));
-        let mut trees: Vec<PathBuf> = self.checkout.iter().cloned().chain(own).collect();
-        trees.dedup();
-        for tree in trees {
-            let paths = [Some(path), resolved.as_deref()].into_iter().flatten();
-            let ways: Vec<_> = paths.filter_map(|path| way(&tree, path)).collect();
-            if ways.is_empty() {
-                continue;
-            }
+    /// What makes a file or directory, if the place was found through the repository, a part of that. Fails if git
+    /// cannot tell.
+    pub fn tracked(&self, path: &Path) -> Result<Option<Tracked>, String> {
+        let git = &self.git;
+        for (tree, ways) in self.trees(path) {
             let files = Repo { git, dir: &tree }.tracked().map_err(|why| {
                 format!(
                     "git cannot tell whether {} is part of the repository:\n{why}\nTo use it without asking git: {}",
                     path.display(),
-                    self.anyway(path)
+                    self.anyway(&self.home)
                 )
             })?;
             if let Some((file, part)) = ways.iter().find_map(|way| first_on(way, &tree, &files)) {
@@ -294,6 +318,28 @@ impl Place {
             }
         }
         Ok(None)
+    }
+
+    /// The working trees of the repository that a path may be a part of, and the ways that lead there
+    fn trees(&self, path: &Path) -> Vec<(PathBuf, Vec<Way>)> {
+        if !self.found {
+            return Vec::new();
+        }
+        // With links resolved as well: the own link of a person can lead to a tracked directory.
+        let resolved = path.canonicalize().ok();
+        let dir = resolved.as_deref().and_then(|path| match path.is_dir() {
+            true => Some(path),
+            false => path.parent(),
+        });
+        let own = dir.and_then(|dir| self.tree_of(&self.git, dir));
+        let mut trees: Vec<PathBuf> = self.checkout.iter().cloned().chain(own).collect();
+        trees.dedup();
+        let with_ways = trees.into_iter().map(|tree| {
+            let paths = [Some(path), resolved.as_deref()].into_iter().flatten();
+            let ways: Vec<_> = paths.filter_map(|path| way(&tree, path)).collect();
+            (tree, ways)
+        });
+        with_ways.filter(|(_, ways)| !ways.is_empty()).collect()
     }
 
     /// The working tree that a directory is in, if it belongs to this repository: a worktree, or a submodule, also

@@ -9,20 +9,23 @@ use std::thread;
 use std::time::Duration;
 
 use pefleet_kernel::json::{Map, alt, get, text, truthy};
-use pefleet_kernel::problems::{branch_clashes, problems};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
 use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt};
+use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, allow, facts, files, list, orchestrate, stop, times, wait};
+use crate::{
+    adopt, allow, daemon, doctor, facts, files, launch, list, orchestrate, queue_check, rounds,
+    stop, times, tokens, wait,
+};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--steps-file JSON | --pipeline NAME]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 
 pub type Done = Result<(), Failure>;
@@ -30,7 +33,7 @@ pub type Done = Result<(), Failure>;
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept"];
+    let waits = ["tick", "run", "accept", "doctor"];
     if words
         .first()
         .is_some_and(|word| waits.contains(&word.as_str()))
@@ -38,7 +41,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         settings.stop = Some(stop::listen());
     }
     if files::go_with_daemon(words.first().map(String::as_str))
-        && let Some(kept) = files::of_daemon(&settings.home)
+        && let Some(kept) = daemon::kept(&settings.home)
     {
         settings.use_shipped(kept);
     }
@@ -48,32 +51,44 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
-    match *command {
-        "init" => init(&engine),
-        "add" => add(&engine, rest),
-        "list" | "ls" => show_list(&engine),
-        "check" => check(&engine),
-        "next" => next(&engine),
-        "gates" => gates(&engine),
-        "times" => show_times(&engine, rest),
-        "wait" => wait_for_news(&engine, rest),
-        "approve" => approve(&engine, rest),
-        "reject" => reject(&engine, rest),
-        "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
-        "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
-        "rm" => remove(&engine, rest),
-        "stop" => stop_daemon(&engine),
-        "tick" => tick(&engine),
+    let done = run_command(&mut engine, command, rest);
+    // Whatever came of it ends for this reason, and the person has to hear it.
+    match engine.settings.refusal.get() {
+        Some(why) => told(why),
+        None => done,
+    }
+}
+
+fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
+    match command {
+        "init" => init(engine),
+        "add" => add(engine, rest),
+        "list" | "ls" => show_list(engine),
+        "check" => check(engine),
+        "doctor" => doctor::run(engine),
+        "next" => next(engine),
+        "gates" => gates(engine),
+        "times" => show_times(engine, rest),
+        "wait" => wait_for_news(engine, rest),
+        "approve" => approve(engine, rest),
+        "reject" => reject(engine, rest),
+        "done" => mark(engine, rest, |goal| Event::Finish { goal }),
+        "reset" => mark(engine, rest, |goal| Event::Reset { goal }),
+        "rm" => remove(engine, rest),
+        "start" => start_daemon(engine),
+        "stop" => stop_daemon(engine),
+        "tick" => tick(engine),
         "run" => {
-            need_sound_queue(&engine)?;
+            need_sound_queue(engine)?;
+            rounds::note_panics(engine.settings.log.clone());
             engine.run()
         }
-        "continue" => resume(&engine, rest),
-        "accept" => accept(&engine, rest),
-        "adopt" => adopt::run(&engine, rest),
-        "allow" => allow::run(&mut engine, rest),
-        "clean" => clean(&engine, rest),
-        "orchestrate" => orchestrate::run(&engine, rest),
+        "continue" => resume(engine, rest),
+        "accept" => accept(engine, rest),
+        "adopt" => adopt::run(engine, rest),
+        "allow" => allow::run(engine, rest),
+        "clean" => clean(engine, rest),
+        "orchestrate" => orchestrate::run(engine, rest),
         _ => Err(Failure::Usage),
     }
 }
@@ -146,6 +161,10 @@ fn init(engine: &Engine) -> Done {
     file.write_all(empty.as_bytes())
         .map_err(|error| cannot(path, error))?;
     say(&format!("Created {}", path.display()));
+    say(&format!(
+        "To see whether anything is missing for the first goal: {}",
+        engine.settings.command("doctor")
+    ));
     Ok(())
 }
 
@@ -322,7 +341,9 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
     let goal = new_goal(&engine.settings, words)?;
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
-        let missing = files::missing(&engine.settings, queue.goals().last());
+        let goal = queue.goals().last();
+        let mut missing = files::missing(&engine.settings, goal);
+        missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
         if missing.is_empty() {
             return Ok(());
         }
@@ -342,22 +363,19 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
+    // Programs read the table, so this does not go with it.
+    if daemon::running(&engine.settings.home).is_none() && engine.needs_daemon(&queue) {
+        let start = engine.settings.command("start");
+        complain(&format!(
+            "No daemon is running, so nothing goes on here. Start it with: {start}"
+        ));
+    }
     Ok(())
 }
 
 fn check(engine: &Engine) -> Done {
     need_queue(engine)?;
-    let json = engine.store.json()?;
-    let cannot = |why| Failure::Told(format!("cannot read queue.json: {why}"));
-    let found = problems(&json).map_err(cannot)?;
-    if !found.is_empty() {
-        return Err(Failure::Lines(found.join("\n")));
-    }
-    let mut found = branch_clashes(&json, &engine.settings.kernel.branch_prefix);
-    let queue = Queue::from_json(json).map_err(cannot)?;
-    // Values of a wrong type stop most commands, whichever goal has them.
-    queue.check_types()?;
-    found.extend(files::missing(&engine.settings, queue.goals()));
+    let (_, found) = queue_check::inspect(engine)?;
     if !found.is_empty() {
         return told(found.join("\n"));
     }
@@ -406,16 +424,18 @@ fn gates(engine: &Engine) -> Done {
     Ok(())
 }
 
-/// Print how long goals have spent where: a row for each goal, or for each step of one goal. With --json, one
-/// object per line, for outside programs.
+/// Print how long goals have spent where: a row for each goal, or for each step of one goal. With --tokens, what
+/// they have used next to the time of their work. With --json, one object per line, for outside programs.
 fn show_times(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let ids: Vec<&str> = words.iter().copied().filter(|w| *w != "--json").collect();
-    let json = ids.len() < words.len();
+    let (json, with_tokens) = (words.contains(&"--json"), words.contains(&"--tokens"));
+    let options = ["--json", "--tokens"];
+    let ids = words.iter().copied().filter(|word| !options.contains(word));
+    let ids: Vec<&str> = ids.collect();
     let id = match ids[..] {
         [] => None,
         [id] if !id.is_empty() && !id.starts_with('-') => Some(id),
-        _ => return told("usage: times [id] [--json]"),
+        _ => return told("usage: times [id] [--tokens] [--json]"),
     };
     let queue = engine.store.read()?;
     let one = match id.map(|id| queue.goal(id).ok_or(id)).transpose() {
@@ -423,17 +443,22 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
         Err(id) => return told(format!("no such goal: {id}")),
     };
     let goals = one.map_or(queue.goals(), std::slice::from_ref);
+    let usage = with_tokens.then(|| tokens::of_goals(&engine.settings.harness(), goals));
+    // Looking takes a moment, and the numbers of both kinds should be from the same one.
     let now = now();
     if json {
-        for goal in goals {
-            say(&times::json(goal, now).to_string());
+        for (i, goal) in goals.iter().enumerate() {
+            let usage = usage.as_ref().map(|usage| &usage[i]);
+            say(&times::json(goal, usage, now).to_string());
         }
         return Ok(());
     }
-    let table = one.map_or_else(
-        || times::of_goals(goals, now),
-        |goal| times::of_steps(goal, now),
-    );
+    let table = match (one, usage) {
+        (None, None) => times::of_goals(goals, now),
+        (None, Some(usage)) => times::tokens_of_goals(goals, &usage, now),
+        (Some(goal), None) => times::of_steps(goal, now),
+        (Some(goal), Some(usage)) => times::tokens_of_steps(goal, &usage[0], now),
+    };
     say(table.trim_end_matches('\n'));
     Ok(())
 }
@@ -708,13 +733,14 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
 /// For whoever changes goals without a person: a queue with problems has to be repaired first.
 fn need_sound_queue(engine: &Engine) -> Done {
     need_queue(engine)?;
-    let found = problems(&engine.store.json()?);
-    let found = found.map_err(|why| format!("cannot read queue.json: {why}"))?;
-    if found.is_empty() {
-        return Ok(());
+    match queue_check::sound(engine) {
+        Ok(_) => Ok(()),
+        Err(Failure::Lines(lines)) => {
+            complain(&lines);
+            told("queue.json has problems")
+        }
+        Err(failure) => Err(failure),
     }
-    complain(&found.join("\n"));
-    told("queue.json has problems")
 }
 
 fn tick(engine: &Engine) -> Done {
@@ -746,18 +772,41 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     ))
 }
 
+fn start_daemon(engine: &Engine) -> Done {
+    need_sound_queue(engine)?;
+    let settings = &engine.settings;
+    let given = settings.given.as_ref();
+    let given = given.ok_or("cannot tell how this process was started".to_string())?;
+    say(
+        &match daemon::start(given, &settings.home, &settings.log)? {
+            Started::Runs(pid) => format!(
+                "Started the daemon (PID {pid}). It writes to {}\nStop it with: {}",
+                settings.cwd.join(&settings.log).display(),
+                settings.command("stop")
+            ),
+            Started::HasEnded => {
+                "The daemon has ended again, because nothing is left to do without a person".into()
+            }
+        },
+    );
+    Ok(())
+}
+
+/// How long `stop` waits for the end
+const STOP_LIMIT: Duration = Duration::from_secs(10);
+
 fn stop_daemon(engine: &Engine) -> Done {
-    let Some(pid) = files::daemon(&engine.settings.home) else {
-        say("No daemon is running");
-        return Ok(());
-    };
-    // SAFETY: kill touches no memory.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-        let error = std::io::Error::last_os_error();
-        return told(format!("cannot stop the daemon (PID {pid}): {error}"));
-    }
-    say(&format!(
-        "Stopped the daemon (PID {pid}). Workers and the queue are left as they are"
-    ));
+    say(&match daemon::stop(&engine.settings.home, STOP_LIMIT)? {
+        Stopped::NoneRuns => "No daemon is running".into(),
+        Stopped::Ended(pid) => {
+            format!("Stopped the daemon (PID {pid}). Workers and the queue are left as they are")
+        }
+        Stopped::CutOff(pid) => format!(
+            "The daemon (PID {pid}) has ended in the middle of something. The next one deals with what it left, but a goal can end up parked"
+        ),
+        Stopped::StillEnding(pid) => format!(
+            "Told the daemon (PID {pid}) to stop. It is still finishing something, such as a prompt that it is sending. If it never ends, another stop ends it at once"
+        ),
+    });
     Ok(())
 }

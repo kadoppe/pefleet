@@ -1,6 +1,7 @@
 //! The files that goals refer to by name, and where pefleet keeps those of a goal.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use pefleet_kernel::json::{get, items, text};
@@ -37,31 +38,11 @@ pub fn kept(home: &Path, pid: i32) -> PathBuf {
 
 const KEPT: &str = "shipped";
 
-/// The file with the PID of the daemon, as long as one runs
-pub const PID_FILE: &str = "daemon.pid";
-
-/// The PID of the daemon, if one is running
-pub fn daemon(home: &Path) -> Option<i32> {
-    read_pid(&home.join(PID_FILE)).filter(|pid| store::is_alive(*pid))
-}
-
-/// What the daemon that runs has kept. `None` without a daemon, and while it starts.
-pub fn of_daemon(home: &Path) -> Option<PathBuf> {
-    let kept = kept(home, daemon(home)?);
-    kept.is_dir().then_some(kept)
-}
-
 /// Does this command go by what the daemon that runs has kept? A daemon may be older than this executable. What a
 /// command does for a goal has to fit what the daemon does with it, so both use the same files. But `run` becomes the
-/// next daemon, and the one that still runs may be about to end. `allow` decides for the next one too.
+/// next daemon, as what `start` starts does, and the one that still runs may be about to end. `allow` decides for the next one too.
 pub fn go_with_daemon(command: Option<&str>) -> bool {
-    !command.is_some_and(|command| ["run", "allow"].contains(&command))
-}
-
-/// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
-pub fn read_pid(path: &Path) -> Option<i32> {
-    let pid = fs::read_to_string(path).ok()?;
-    pid.trim().parse().ok().filter(|pid| *pid > 0)
+    !command.is_some_and(|command| ["run", "start", "allow"].contains(&command))
 }
 
 /// Copy the shipped files for this process, because an upgrade may remove them while it runs, and those of the
@@ -126,6 +107,22 @@ fn forget(home: &Path) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
+}
+
+/// The file with the PID of the daemon, as long as it runs
+pub fn pid_file(home: &Path) -> PathBuf {
+    home.join("daemon.pid")
+}
+
+/// The file that the daemon keeps locked. [`crate::daemon`] says what both are for.
+pub fn lock_file(home: &Path) -> PathBuf {
+    home.join("daemon.lock")
+}
+
+/// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
+pub fn read_pid(path: &Path) -> Option<i32> {
+    let pid = fs::read_to_string(path).ok()?;
+    pid.trim().parse().ok().filter(|pid| *pid > 0)
 }
 
 /// Where files are looked for: first the user's own, then those of the project, then those that come with pefleet.
@@ -202,6 +199,65 @@ pub fn documents(file: &Path) -> Option<Vec<Value>> {
     documents.collect::<Result<_, _>>().ok()
 }
 
+/// The files that a step names, each with the directory it belongs in
+pub fn references(step: &Value) -> Vec<(&'static str, String)> {
+    let prompt = Some(get(step, "prompt_file")).filter(|file| !file.is_null());
+    let prompts = prompt.map(|file| ("prompts", text(file)));
+    let watchers = items(get(step, "watch")).iter();
+    let checks = [get(step, "checks"), get(step, "watch_checks")];
+    let checks = checks.into_iter().flat_map(items);
+    let checks = checks.map(|check| {
+        if check.is_string() {
+            check
+        } else {
+            get(check, "run")
+        }
+    });
+    let extensions = watchers
+        .chain(checks)
+        .map(|name| ("extensions", text(name)));
+    prompts.into_iter().chain(extensions).collect()
+}
+
+/// The programs that an extension says it needs, in a comment near its beginning: `# pefleet-needs: jq gh`. It is
+/// never run to find out, because one that does not know the question would do its work instead.
+pub fn needs(extension: &Path) -> Vec<String> {
+    const SIGN: &str = "# pefleet-needs:";
+    let mut start = Vec::new();
+    let read = File::open(extension).and_then(|file| file.take(4096).read_to_end(&mut start));
+    if read.is_err() {
+        return Vec::new();
+    }
+    let start = String::from_utf8_lossy(&start);
+    let needs = start.lines().filter_map(|line| line.strip_prefix(SIGN));
+    needs
+        .flat_map(str::split_whitespace)
+        .map(String::from)
+        .collect()
+}
+
+/// The user's own pipelines: their names and steps. One that cannot be read is left out, `add` says why.
+pub fn own_pipelines(settings: &Settings) -> Vec<(String, Value)> {
+    let files = fs::read_dir(settings.home.join("pipelines"));
+    let mut files: Vec<PathBuf> = files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|file| file.path())
+        .collect();
+    files.sort();
+    let files = files
+        .iter()
+        .filter(|file| file.extension().is_some_and(|it| it == "json"));
+    files
+        .filter_map(|file| {
+            let name = file.file_stem()?.to_string_lossy().into_owned();
+            let steps = serde_json::from_slice(store::without_mark(&fs::read(file).ok()?)).ok()?;
+            Some((name, steps))
+        })
+        .collect()
+}
+
 pub fn is_pipeline_name(name: &str) -> bool {
     let good = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     !name.is_empty() && name.bytes().all(good)
@@ -224,26 +280,6 @@ pub fn pipelines(settings: &Settings) -> Vec<String> {
     names
 }
 
-/// The files that a step names, with the directory in which each is looked for
-pub fn named(step: &Value) -> Vec<(&'static str, String)> {
-    let prompt = Some(get(step, "prompt_file")).filter(|file| !file.is_null());
-    let prompts = prompt.map(|file| ("prompts", text(file)));
-    let watchers = items(get(step, "watch")).iter();
-    let checks = [get(step, "checks"), get(step, "watch_checks")];
-    let checks = checks.into_iter().flat_map(items);
-    let checks = checks.map(|check| {
-        if check.is_string() {
-            check
-        } else {
-            get(check, "run")
-        }
-    });
-    let extensions = watchers
-        .chain(checks)
-        .map(|name| ("extensions", text(name)));
-    prompts.into_iter().chain(extensions).collect()
-}
-
 /// The files that goals refer to and that do not exist, one line each. This is checked when a goal is
 /// added, because otherwise it would come up hours later.
 pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal>) -> Vec<String> {
@@ -252,12 +288,10 @@ pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal
         if matches!(goal.status(), Status::Done { .. }) {
             continue;
         }
-        for step in items(goal.get("steps")) {
-            for (kind, name) in named(step) {
-                if find(settings, kind, &name).is_none() {
-                    let id = goal.id();
-                    missing.push(format!("{id}: no such file in {kind}: {name}"));
-                }
+        for (kind, name) in items(goal.get("steps")).iter().flat_map(references) {
+            if find(settings, kind, &name).is_none() {
+                let id = goal.id();
+                missing.push(format!("{id}: no such file in {kind}: {name}"));
             }
         }
     }
@@ -286,5 +320,7 @@ pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
 pub fn remove_goal_state(settings: &Settings, id: &str) {
     if let Some(dir) = state_path(settings, id) {
         let _ = fs::remove_dir_all(dir);
+        // What its workers have reported. One that still runs goes on without it.
+        let _ = fs::remove_dir_all(settings.workers().join(id));
     }
 }

@@ -158,7 +158,7 @@ impl Copy {
             let mut parts = Path::new(name).components();
             parts.any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
         };
-        let names = items(steps).iter().flat_map(files::named);
+        let names = items(steps).iter().flat_map(files::references);
         let names = names.filter(|(_, name)| outside(name));
         names
             .map(|(_, name)| format!("{path}: a file outside of the directory: {}", shown(&name)))

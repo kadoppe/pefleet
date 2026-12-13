@@ -7,11 +7,14 @@ use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::{env, fs, process};
+
+use super::Probe;
 
 /// A program to call, and how its environment differs from that of this process. A variable without
 /// a value is taken away.
@@ -137,6 +140,45 @@ impl Program {
         self.start(args, run).unwrap_or(false)
     }
 
+    /// Both outputs in the order in which they were written, and how the program ended. It is stopped if it takes
+    /// longer than the limit.
+    pub fn limited(&self, args: &[&str], probe: &Probe) -> (End, String) {
+        static CALLS: AtomicU32 = AtomicU32::new(0);
+        let call = CALLS.fetch_add(1, Ordering::Relaxed);
+        let name = format!("call.{}.{call}.out", process::id());
+        let out = probe.scratch.join(name);
+        // What another process with the same number has left behind
+        let _ = fs::remove_file(&out);
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let end = Run {
+            limit: probe.limit,
+            stop: probe.stop,
+            ..Run::new(self, &args, &out)
+        }
+        .run();
+        let answer = fs::read(&out).unwrap_or_default();
+        let _ = fs::remove_file(&out);
+        (end, text(&answer))
+    }
+
+    /// The file that would be started. `None` if there is none.
+    pub fn find(&self) -> Option<PathBuf> {
+        let runs = |path: &PathBuf| {
+            let about = fs::metadata(path);
+            about.is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0)
+        };
+        let path = Path::new(&self.path);
+        if self.path.is_empty() {
+            return None;
+        }
+        if path.components().count() > 1 || path.is_absolute() {
+            return Some(path.into()).filter(runs);
+        }
+        let own = self.env.iter().rev().find(|(name, _)| name == "PATH");
+        let all = own.map_or_else(|| env::var_os("PATH"), |(_, value)| value.clone())?;
+        env::split_paths(&all).map(|dir| dir.join(path)).find(runs)
+    }
+
     /// Become this program, with the terminal as it is: it gets every key, every change of the window and the job
     /// control of the shell, as after a direct call. This returns only if that fails, and says why.
     pub fn replace<S: AsRef<OsStr>>(&self, args: &[S]) -> String {
@@ -156,7 +198,9 @@ impl Program {
 /// that belongs to the terminal, and the answer of a program that they have ended looks like any other: no
 /// output can mean that the worker is gone, or that nothing is uncommitted. In a session of its own the program
 /// cannot ask anything on the terminal either. In a mere process group it would stop there and wait for ever.
-fn apart(command: &mut Command) -> &mut Command {
+///
+/// The daemon in the background gets a session of its own for the first reason.
+pub(crate) fn apart(command: &mut Command) -> &mut Command {
     let leave = || {
         // SAFETY: setsid takes no argument and touches no memory of ours.
         match unsafe { libc::setsid() } {

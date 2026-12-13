@@ -12,7 +12,7 @@ use crate::effect::{Decision, Effect, Kind, Refusal, What};
 use crate::event::Event;
 use crate::queue::{Goal, Queue, Stamp};
 use crate::status::Time;
-use crate::{problems, text, times};
+use crate::{problems, text, times, usage};
 
 /// Decide what follows from an event. Nothing has happened yet when this returns: the caller writes the queue,
 /// and then does what the effects say.
@@ -37,6 +37,7 @@ pub fn decide(
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
         Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,
+        Event::LaunchPutOff { goal, seen } => work.launch_put_off(goal, seen)?,
         Event::Delivered {
             goal,
             seen,
@@ -179,9 +180,11 @@ pub fn decide(
         }
         Event::Clean { goal } => work.clean(goal)?,
         Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
+        Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
     let sent_back = matches!(event, Event::Reject { .. });
     times::record(queue, &mut work.queue, sent_back, now);
+    usage::record(queue, &mut work.queue);
     Ok(Decision {
         queue: work.queue,
         effects: work.effects,
@@ -211,11 +214,13 @@ impl Work<'_> {
             Event::Learned { goal, .. }
             | Event::Launched { goal, .. }
             | Event::LaunchFailed { goal, .. }
+            | Event::LaunchPutOff { goal, .. }
             | Event::Delivered { goal, .. }
             | Event::NotDelivered { goal, .. }
             | Event::Recovered { goal, .. }
             | Event::CheckOver { goal, .. }
-            | Event::Cleaned { goal, .. } => {
+            | Event::Cleaned { goal, .. }
+            | Event::Counted { goal, .. } => {
                 let mut same = self.queue.goals().iter().filter(|g| g.id() == goal);
                 let Some(goal) = same.next() else {
                     return Ok(());

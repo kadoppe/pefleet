@@ -17,7 +17,8 @@ use common::{
 use serde_json::{Value, json};
 
 const DIR: &str = ".pefleet-project";
-const WORK: [&[&str]; 6] = [
+const WORK: [&[&str]; 7] = [
+    &["start"],
     &["add", "b", "B"],
     &["adopt", "b", "B", "--branch", "x", "--at", "one"],
     &["run"],
@@ -227,6 +228,12 @@ fn nothing_of_a_clone_runs_before_it_is_allowed() {
     }
     assert_eq!(s.run(&["allow"]).code, Some(1));
     s.fine(&["stop"]);
+    let found = s.run(&["doctor"]);
+    assert_eq!((found.code, &*found.err), (Some(1), ""));
+    has(
+        &found.out,
+        "Stops every goal:\n- this project has settings, rules or",
+    );
     // To go on as if there was nothing
     let off = [("PEFLEET_PROJECT", "0")];
     let found = s.with(&off, &["tick"]);
@@ -878,7 +885,7 @@ fn a_daemon_keeps_its_version(backend: &'static str) {
     s.wait_until("it says so", || told() == 1 && notices() > 0);
     let once = notices();
     let found = s.allow();
-    let restart = "the daemon still works with what you had allowed when it started. To change over: pefleet stop, then pefleet run. Workers stay";
+    let restart = "the daemon still works with what you had allowed when it started. To change over: pefleet stop, then pefleet start. Workers stay";
     has(&found.out, restart);
     has(&s.fine(&["list"]).err, restart);
     s.fine(&["add", "a", "A"]);

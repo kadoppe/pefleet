@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use pefleet_kernel::Time;
 
+use crate::daemon;
+use crate::drivers::Obstacle;
 use crate::drivers::git::Repo;
 use crate::drivers::program::Program;
 use crate::engine::{Engine, Failure, complain, local_time, now, say};
@@ -37,21 +39,17 @@ const NOTHING: &str = "none";
 /// Before a command: stop it if it would start or judge work without what the project asks for, and otherwise say what
 /// there is to know.
 pub fn before(settings: &Settings, command: &str) -> Done {
-    // These have to work in every state, because they repair it.
-    if !settings.project.on || ["init", "stop", "allow"].contains(&command) {
+    // These have to work in every state, because they repair it or name what is wrong.
+    if !settings.project.on || ["init", "stop", "allow", "doctor"].contains(&command) {
         return Ok(());
     }
-    if let Some(why) = &settings.project.broken {
-        return told(format!(
-            "cannot use the files of the project:\n{why}\nTo get them again: {}\n{}",
-            settings.command("allow"),
-            without(settings)
-        ));
+    if let Some(why) = broken(settings) {
+        return told(why);
     }
-    let works = ["add", "adopt", "run", "tick", "continue", "accept"].contains(&command);
+    let works = ["add", "adopt", "start", "run", "tick", "continue", "accept"].contains(&command);
     // A daemon goes on with what it has, and so do the commands beside it.
     let with_daemon = files::go_with_daemon(Some(command));
-    let daemon = files::daemon(&settings.home).filter(|_| with_daemon);
+    let daemon = daemon::running(&settings.home).filter(|_| with_daemon);
     if let Some(note) = note(settings, &settings.standing()) {
         if note.stops && works && daemon.is_none() {
             return Err(Failure::Told(note.text));
@@ -73,6 +71,25 @@ pub fn before(settings: &Settings, command: &str) -> Done {
 
 fn version_of(dir: Option<&Path>) -> Option<&str> {
     dir?.file_name()?.to_str()
+}
+
+fn broken(settings: &Settings) -> Option<String> {
+    let why = settings.project.broken.as_ref()?;
+    Some(format!(
+        "cannot use the files of the project:\n{why}\nTo get them again: {}\n{}",
+        settings.command("allow"),
+        without(settings)
+    ))
+}
+
+/// Why [`before`] would let no goal start now. For `doctor`
+pub fn stops(settings: &Settings) -> Option<Obstacle> {
+    let why = broken(settings).or_else(|| {
+        let note = note(settings, &settings.standing())?;
+        (note.stops && daemon::running(&settings.home).is_none()).then_some(note.text)
+    })?;
+    let repair = settings.command("allow");
+    Some(Obstacle { why, repair })
 }
 
 struct Note {
@@ -148,14 +165,14 @@ fn day(at: Time) -> String {
 
 /// For a person who has allowed another version, or the first one, since the daemon was started
 fn daemon_note(settings: &Settings) -> Option<String> {
-    let kept = files::of_daemon(&settings.home)?;
+    let kept = daemon::kept(&settings.home)?;
     let allowed = Allowed::read(&settings.home).ok()??.version;
     let used = project::kept(&kept);
     (version_of(used.as_deref()) != allowed.as_deref()).then(|| {
         format!(
             "the daemon still works with what you had allowed when it started. To change over: {}, then {}. Workers stay",
             settings.command("stop"),
-            settings.command("run")
+            settings.command("start")
         )
     })
 }

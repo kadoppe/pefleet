@@ -9,7 +9,8 @@ use common::{Stage, pace, root, script, warn, write};
 use pefleet::drivers::delivery::{Delivery, deliver};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Fact, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Status, Terminal, Worker,
+    Fact, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
+    Terminal, Worker,
 };
 
 /// The answers that are left, whether the agent starts to work after a `send`, and the calls so far
@@ -33,6 +34,9 @@ impl Terminal for Scripted {
         calls.push("look");
         let marker = "1".into();
         Presence::Alive { status, marker }
+    }
+    fn look(&self, _: &Probe) -> Look {
+        unreachable!()
     }
     fn open(&self, _: &Opening) -> Result<Place, String> {
         unreachable!()
@@ -146,6 +150,29 @@ fn terminal_that_only_says_yes_gets_one_more_attempt_after_the_wait() {
     assert_eq!(give(accepted, true), (ARRIVED, calls, 0));
     let calls = "ask look send look look ask look send look look".into();
     assert_eq!(give(accepted, false), (Delivery::Unconfirmed, calls, 2));
+}
+
+#[test]
+fn answer_of_the_agent_itself_needs_no_watch() {
+    let alone = &[SendAnswer::Arrived { alone: true }];
+    assert_eq!(give(alone, false), (ARRIVED, "ask look send".into(), 0));
+}
+
+#[test]
+fn terminal_that_has_watched_by_itself_is_believed() {
+    // The agent may work or sit at a dialog for another reason.
+    for works in [false, true] {
+        let found = give(&[SendAnswer::NoSign], works);
+        assert_eq!(found, (Delivery::NotRepeated, "ask look send".into(), 1));
+    }
+}
+
+#[test]
+fn terminal_that_cannot_type_is_not_asked_again() {
+    for works in [false, true] {
+        let found = give(&[SendAnswer::CannotType], works);
+        assert_eq!(found, (Delivery::NotSent, "ask look send".into(), 0));
+    }
 }
 
 /// A stand-in whose calls fail if they begin with one of these words. It notes them in the file `failed`.
