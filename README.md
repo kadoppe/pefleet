@@ -1,9 +1,10 @@
 # pefleet
 
-pefleet runs several coding agents in parallel from a queue of goals. You write down the work, what depends on what, and which goals must never run together. pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
+pefleet runs several coding agents in parallel from a queue of goals. You write down the work, and pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
 
 Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose.
 
+- **Work can build on other work.** A goal can wait for another one, or only until that one reaches a certain step, and start from its branch before you have merged it. Goals that name the same resource do not run at the same time.
 - **Agents do not grade themselves.** A goal is done when the agent has declared it, the files you named exist, and everything is committed.
 - **You decide where to look.** A goal can have steps, with gates between them where it waits for your approval.
 - **Trouble comes to you.** When a goal times out, stalls or needs an answer, pefleet parks it and sends a notification.
@@ -295,6 +296,8 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 | `waiting`, `parked`, `gate`, `errand` | As the columns above |
 
 `working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
+
+`.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. No command shows it yet. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
 
 ### Tokens
 
@@ -691,7 +694,7 @@ While the worker is on an errand:
 - `reject`, `done` and `reset` cancel the errand. pefleet cannot interrupt the worker, so it may still be busy with it for a while. The request for the next step tells it to stop.
 - `rm` is refused, and `clean` keeps the goal.
 
-A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, `list` says so. pefleet does not start a new one just to watch.
+A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, or its terminal does not answer, `list` says so. pefleet does not start a new one just to watch.
 
 #### Shipped watchers
 
@@ -751,6 +754,8 @@ Look at the worker in its terminal, then choose:
 The last three can free resources that a busy worker is still using. They warn you then, see [How long resources are held](#how-long-resources-are-held).
 
 If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
+
+If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
 
 A parked worker may still finish. pefleet sends it nothing, but keeps watching. When the conditions are met, `list` says so:
 
@@ -1079,7 +1084,7 @@ None of them opens a new place in front of what you are looking at.
 
 Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, and its goal is parked. Claude Code is the only agent checked.
 
-To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
+To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. It is cut off after 5 seconds, so let it do in the background what can take longer. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
 
 ### Workers in tmux
 
@@ -1383,6 +1388,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
 - What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
 - In tmux, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
+- In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
@@ -1410,6 +1416,7 @@ docs/ARCHITECTURE.md         the layers of the program, and where something new 
 CONTRIBUTING.md              how to build and test, and what a change needs
 CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
 CHANGELOG.md                 what is new in each version
+changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 packaging/                   what a release needs, with the Homebrew formula

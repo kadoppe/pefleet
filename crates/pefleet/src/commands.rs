@@ -683,7 +683,7 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
     thread::spawn(move || tell.send(terminal.state(&handle.worker())));
     match answer.recv_timeout(WARNING_LIMIT) {
         Ok(Presence::Alive { status, .. }) => Some(status),
-        Ok(Presence::Gone) | Err(_) => None,
+        Ok(Presence::Gone | Presence::NoAnswer) | Err(_) => None,
     }
 }
 
@@ -712,7 +712,17 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
     let goal = queue.goal(&id).filter(parked);
-    let alive = goal.is_some_and(|goal| facts::is_there(&engine.settings, goal));
+    let alive = match goal.map(|goal| facts::presence(&engine.settings, goal)) {
+        Some(Presence::Alive { .. }) => true,
+        Some(Presence::Gone) | None => false,
+        // If it is there, the goal must not get a second one.
+        Some(Presence::NoAnswer) => {
+            return told(format!(
+                "{id}: {}, so nobody knows whether its worker is still there. The goal stays parked. Try again when the terminal answers",
+                facts::NO_ANSWER
+            ));
+        }
+    };
     let asked = engine.ask(Some(&id), &|known| Event::Continue {
         goal: id.clone(),
         text: text.into(),
@@ -829,7 +839,11 @@ fn tick(engine: &Engine) -> Done {
 /// does not close it. A goal with a workspace has another worker by now, one that pefleet started.
 fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     let agent = get(goal.get("adopted"), "agent");
-    if agent.is_null() || !goal.get("workspace").is_null() || !facts::is_there(settings, goal) {
+    if agent.is_null() || !goal.get("workspace").is_null() {
+        return None;
+    }
+    // Without an answer it may be there, and then the person has to know this.
+    if facts::presence(settings, goal) == Presence::Gone {
         return None;
     }
     let name = agent_name(goal.id());

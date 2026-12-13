@@ -15,6 +15,7 @@ pub mod extension;
 pub mod facts;
 pub mod files;
 pub mod flock;
+pub mod history;
 mod launch;
 mod list;
 mod orchestrate;

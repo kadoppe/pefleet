@@ -823,7 +823,8 @@ impl Player {
                     0 => Worker::Gone,
                     1 => Worker::Blocked,
                     2 => Worker::Other("unknown".into()),
-                    3..8 => Worker::Working,
+                    3 => Worker::NoAnswer,
+                    4..8 => Worker::Working,
                     8..12 => Worker::Done,
                     _ => Worker::Idle,
                 })

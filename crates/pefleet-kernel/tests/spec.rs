@@ -31,6 +31,7 @@ struct Expected {
     #[serde(rename = "do")]
     effects: Vec<Value>,
     refuse: Option<Value>,
+    moves: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -353,6 +354,12 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
     let wanted = Value::from(expected.effects.clone());
     if !same(&effects, &wanted) {
         return Err(format!("expected: {wanted}\nactual:   {effects}"));
+    }
+    if let Some(wanted) = &expected.moves {
+        let moves = json!(times::moves(&queue, &decision.queue, &event, case.now));
+        if !same(&moves, wanted) {
+            return Err(format!("expected moves: {wanted}\nactual:         {moves}"));
+        }
     }
     Ok(())
 }

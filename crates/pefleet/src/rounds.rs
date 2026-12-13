@@ -15,9 +15,10 @@ use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 
 use crate::chain::{Chain, contain, said};
 use crate::checks::Locks;
+use crate::drivers::Presence;
 use crate::engine::{Engine, Failure, now, write_entry};
 use crate::project::{self, Standing};
-use crate::{daemon, facts, files, store, verdicts};
+use crate::{daemon, facts, files, history, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
@@ -285,6 +286,18 @@ impl Engine {
         let post = daemon::take(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
         post.announce()?;
+        let pid = process::id();
+        let limit = self.settings.kernel.max_parallel;
+        self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
+        let ended = self.rounds(&post);
+        // Writing would create a home again that is gone.
+        if !post.is_lost() {
+            self.remember(&[history::stop(now(), pid)]);
+        }
+        ended
+    }
+
+    fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
         // Nobody knows whether the last process has sent the prompt.
         self.each(is_launching, "recovering the launch", |id| {
             self.recover(id, is_launching)
@@ -405,7 +418,10 @@ impl Engine {
     fn watches_done(&self, queue: &Queue) -> bool {
         let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
         let mut watched = queue.goals().iter().filter(done);
-        watched.any(|goal| !goal.watchers().is_empty() && facts::is_there(&self.settings, goal))
+        // Without an answer the worker may be there.
+        watched.any(|goal| {
+            !goal.watchers().is_empty() && facts::presence(&self.settings, goal) != Presence::Gone
+        })
     }
 
     /// Wait for the next round, but not after a signal.

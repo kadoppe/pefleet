@@ -50,14 +50,13 @@ fn terminal(settings: &Settings, goal: &Goal) -> Option<Box<dyn Terminal>> {
     settings.terminal(backend(settings, goal))
 }
 
-fn presence(settings: &Settings, goal: &Goal) -> Presence {
+/// For everybody who does not know what to do without an answer
+pub const NO_ANSWER: &str = "the terminal does not answer";
+
+/// What the terminal says about the worker. There is none in a terminal that does not exist.
+pub fn presence(settings: &Settings, goal: &Goal) -> Presence {
     let terminal = terminal(settings, goal);
     terminal.map_or(Presence::Gone, |t| t.state(&Handle::of(goal).worker()))
-}
-
-/// Is there a worker? Not if its terminal does not answer.
-pub fn is_there(settings: &Settings, goal: &Goal) -> bool {
-    presence(settings, goal) != Presence::Gone
 }
 
 /// The record of the session that got the current request
@@ -127,7 +126,15 @@ pub fn supply(
     match need {
         Need::Worker => facts.worker = Some(state(presence(settings, goal))),
         Need::Record => facts.record = Some(record(&settings.harness(), goal)),
-        Need::Screen => facts.screen = Some(screen(settings, goal)),
+        Need::Screen => {
+            let screen = screen(settings, goal);
+            if screen.is_none() {
+                // It has answered the question before this one, but an empty screen would say that the worker is
+                // not done.
+                facts.worker = Some(State::NoAnswer);
+            }
+            facts.screen = Some(screen.unwrap_or(Screen::Nothing));
+        }
         Need::Unmet => facts.unmet = Some(unmet(settings, goal)?),
         Need::Commands => facts.commands = Some(commands(settings, goal).unwrap_or(false)),
         Need::Commit => facts.commit = Some(branch_tip(settings, goal)),
@@ -140,6 +147,7 @@ pub fn supply(
 fn state(presence: Presence) -> State {
     match presence {
         Presence::Gone => State::Gone,
+        Presence::NoAnswer => State::NoAnswer,
         Presence::Alive { status, .. } => match status {
             Status::Idle => State::Idle,
             Status::Done => State::Done,
@@ -168,24 +176,28 @@ fn record(harness: &dyn Harness, goal: &Goal) -> Record {
     found.map_or(Record::None, Record::Found)
 }
 
-fn read_screen(settings: &Settings, goal: &Goal) -> String {
-    let terminal = terminal(settings, goal);
-    terminal.map_or(String::new(), |t| t.read(&Handle::of(goal).worker()))
+/// `None` if the terminal does not answer
+fn read_screen(settings: &Settings, goal: &Goal) -> Option<String> {
+    let Some(terminal) = terminal(settings, goal) else {
+        return Some(String::new());
+    };
+    terminal.read(&Handle::of(goal).worker())
 }
 
-/// The last line that the worker has written in the agreed format, with the token of its current request
-fn screen(settings: &Settings, goal: &Goal) -> Screen {
+/// The last line that the worker has written in the agreed format, with the token of its current request. `None` if
+/// the terminal does not answer.
+fn screen(settings: &Settings, goal: &Goal) -> Option<Screen> {
     let Some(token) = goal.text("token") else {
-        return Screen::Nothing;
+        return Some(Screen::Nothing);
     };
-    let screen = read_screen(settings, goal);
+    let screen = read_screen(settings, goal)?;
     let human_mark = format!("{HUMAN_MARK}: {token}");
     let last = |mark: &str| {
         let lines = screen.split('\n').enumerate();
         lines.filter(|(_, line)| line.contains(mark)).last()
     };
     let done = last(&format!("{DONE_MARK}: {} {token}", goal.id()));
-    match (done, last(&human_mark)) {
+    Some(match (done, last(&human_mark)) {
         (None, None) => Screen::Nothing,
         (Some(_), None) => Screen::Done,
         // If both are there, the later one is what the worker finally meant.
@@ -197,7 +209,7 @@ fn screen(settings: &Settings, goal: &Goal) -> Screen {
                 after_done: done.is_some(),
             }
         }
-    }
+    })
 }
 
 /// The completion conditions that are not met
@@ -248,6 +260,6 @@ pub fn arrived(settings: &Settings, goal: &Goal) -> bool {
     let Some(token) = goal.text("token") else {
         return false;
     };
-    read_screen(settings, goal).contains(&format!("`{token}`"))
-        || session(&settings.harness(), goal).is_some()
+    let screen = read_screen(settings, goal).unwrap_or_default();
+    screen.contains(&format!("`{token}`")) || session(&settings.harness(), goal).is_some()
 }

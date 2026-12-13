@@ -585,7 +585,7 @@ instruction twice, and the agent does the work twice. If two attempts cannot be 
 is probably not one that more attempts would solve, and the goal is parked.
 
 The drivers for Herdr and Rex only use whether the command succeeded. If it failed, that counts as
-"not typed", and the prompt is sent again at once. A terminal may know more, and then its answer
+"not typed", and the prompt is sent again at once. If it was cut off at its time limit, nobody knows. A terminal may know more, and then its answer
 decides. If nothing was typed, the prompt is sent again at once. If it was typed, or if the terminal
 does not know, the orchestrator waits for a change as above, but never sends again: a goal that
 waits for a person is better than the same work done twice. If the terminal refused because the
@@ -628,6 +628,14 @@ wrong terminal. It also means that goals on different backends can run side by s
 A live agent that reports nothing counts as blocked. It may be showing a screen that the terminal
 does not recognize. Typing into an unknown screen is worse than stopping, so the goal is parked and
 a person looks. This case comes up under Rex and in tmux. If no agent is alive either, the worker is gone.
+
+A terminal that does not answer is a third case, next to a worker that is there and one that is gone. Its
+server may be down, or the call may hang. Every call has a time limit, because one that hangs would hold
+up all goals. If no answer counted as gone, the goal would be parked and resumed with a new agent, while
+the old one still writes in the same worktree. So only a terminal that says that there is no such worker
+makes it gone. Without an answer nothing is concluded: the goal stays as it is and only its timeout
+counts. No agent is started, and a person who resumes the goal is refused. A request whose sending was
+cut off may have arrived, so it is not sent again.
 
 The state does not have to come from the terminal. tmux knows which process runs in a pane, and
 nothing about what it does. Reading the screen would be a guess that breaks with the next version of

@@ -3788,6 +3788,15 @@ test_run_stays_for_a_watched_done_goal_while_its_worker_lives() {
   ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
 }
 
+# Moving the file away ends the silence: the worker is gone then, and only then the daemon ends
+test_run_stays_for_a_watched_done_goal_whose_terminal_does_not_answer() {
+  export PEFLEET_BACKEND=herdr
+  at_watched_gate a; quiet p approve a; export PEFLEET_WAIT_HUMAN=1
+  touch "$STUB/down"; rm "$STUB/agents/pf-a"; start_run; sleep 2.5; ok kill -0 "$RUN_PID"
+  has "$(p list)" "not watched, because its terminal does not answer"
+  mv "$STUB/down" "$T/down"; ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
+}
+
 test_goal_is_not_watched_without_a_free_worker() {
   at_watched_gate a; local n st; n=$(looks a)
   for st in working blocked; do echo "$st 50" > "$STUB/agents/pf-a"; quiet p tick; eq "$n" "$(looks a)" "$st"; done
