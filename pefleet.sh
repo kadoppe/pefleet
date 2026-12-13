@@ -398,12 +398,18 @@ term_close() { "$(backend_of "$1")_close" "$2"; }
 # Herdr finds an agent by name.
 herdr_cli() { "$PEFLEET_HERDR" "$@"; }
 herdr_open() {
-  local id="$1" out pane ws
+  local id="$1" out pane ws wt
   out=$(herdr_cli workspace create --cwd "$2" --label "pefleet:$id" --no-focus 2>&1)
   pane=$(jq -r '.result.root_pane.pane_id // empty' <<<"$out" 2>/dev/null)
   ws=$(jq -r '.result.workspace.workspace_id // empty' <<<"$out" 2>/dev/null)
   [ -n "$pane" ] || { printf '%s' "cannot create a workspace: $(head -c 200 <<<"$out")"; return 1; }
   set_field "$id" pane "\"$pane\""; set_field "$id" workspace "\"$ws\""
+  # Herdr finds the workspace that is already open in this worktree and lists it under the one of the
+  # repository. Opening the worktree without creating the workspace first would start at its top, even
+  # if the goal works in a subdirectory. Only the display depends on this, so a failure does no harm.
+  wt=$(get_field "$id" '.worktree // empty'); [ -n "$wt" ] || return 0
+  herdr_cli worktree open --cwd "$(get_field "$id" .repo)" --path "$wt" --label "pefleet:$id" --no-focus >/dev/null 2>&1 \
+    || log "INFO $id: Herdr could not list the workspace under its repository"
 }
 herdr_start() {
   local id="$1" out code args

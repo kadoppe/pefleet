@@ -39,6 +39,9 @@ case "${1:-} ${2:-}" in
     while [ $# -gt 0 ]; do case "$1" in --cwd) cwd="$2"; shift 2 ;; --label) shift 2 ;; *) shift ;; esac; done
     echo "$cwd" > "$STUB/panes/w$n:p1"
     echo "{\"result\":{\"workspace\":{\"workspace_id\":\"w$n\"},\"root_pane\":{\"pane_id\":\"w$n:p1\"}}}" ;;
+  "worktree open")
+    [ ! -f "$STUB/no-worktree-open" ] || err worktree_not_supported
+    echo '{"result":{"already_open":true}}' ;;
   "workspace close")
     echo '{"result":{"type":"ok"}}' ;;
   "agent get")

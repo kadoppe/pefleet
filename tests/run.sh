@@ -391,6 +391,17 @@ test_continue_without_worker_resets_to_pending() {
 }
 
 # --- Separate working directories (git worktree) ------------------------------
+test_herdr_lists_a_worktree_under_its_repository() {
+  [ "$PEFLEET_BACKEND" = herdr ] || return 0
+  setup_repo
+  quiet p add a "A"; quiet p tick
+  eq running "$(status a)"
+  eq 1 "$(calls "^worktree open --cwd $T/repo --path $WT/a --label pefleet:a --no-focus")"
+  touch "$STUB/no-worktree-open"
+  quiet p add b "B"; quiet p tick
+  eq running "$(status b)" "the goal runs even if Herdr cannot do it"
+}
+
 test_worktree_is_created_per_goal() {
   setup_repo
   quiet p add a "A"; quiet p add b "B"

@@ -457,7 +457,7 @@ The timeout applies to each step, and starts again with each new request and wit
 
 | | Herdr | Rex |
 |---|---|---|
-| The worker's place | A workspace labeled `pefleet:<id>` | A session labeled `pefleet:<id>`, with the worker as its only block |
+| The worker's place | A workspace labeled `pefleet:<id>`, listed under the one of its repository | A session labeled `pefleet:<id>`, with the worker as its only block |
 | `PEFLEET_AGENT_KIND` | Passed to `herdr agent start --kind` | The command to run |
 | Which agents can work | Those Herdr supports | Those that report their state to Rex |
 | Notifications | Herdr's own | The desktop: `osascript` on macOS, `notify-send` elsewhere |
