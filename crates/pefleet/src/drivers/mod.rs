@@ -6,12 +6,15 @@
 
 pub mod claude;
 pub mod delivery;
+pub mod desktop;
 pub mod git;
 pub mod github;
 pub mod herdr;
 pub mod processes;
 pub mod program;
+pub mod reports;
 pub mod rex;
+pub mod tmux;
 pub mod worktree;
 
 use std::fmt;
@@ -34,14 +37,14 @@ impl Place {
     }
 }
 
-/// Herdr finds a worker by its name, Rex by its place.
+/// Herdr finds a worker by its name, Rex by its place, and tmux by both.
 #[derive(Clone, Copy, Debug)]
 pub struct Worker<'a> {
     pub name: &'a str,
     pub place: &'a Place,
 }
 
-/// How to start the agent. Herdr wants its kind, Rex runs the kind as a command.
+/// How to start the agent. Herdr wants its kind, Rex and tmux run the kind as a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
     pub kind: String,
@@ -93,8 +96,11 @@ impl fmt::Display for Status {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Presence {
-    /// There is no worker, or the terminal did not answer.
+    /// There is no worker, and the terminal says so.
     Gone,
+    /// The terminal did not say whether there is one. Whoever takes that for [`Presence::Gone`] can start a second
+    /// agent in the same worktree.
+    NoAnswer,
     /// The marker changes whenever the status is reported again.
     Alive { status: Status, marker: String },
 }
@@ -117,6 +123,59 @@ pub struct Probe<'a> {
     pub limit: Duration,
     /// Set when pefleet is told to end, to end the call as well. It does not get the signals of pefleet.
     pub stop: Option<&'static AtomicBool>,
+}
+
+/// The terminal did not answer, or not in a way that says anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NoAnswer;
+
+/// How long a terminal may take for a call. Rounds look at one goal after the other, so one call that hangs would
+/// hold up all of them.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// A directory for short-lived files
+    pub scratch: PathBuf,
+    /// For a question, and for everything that nobody waits for
+    pub question: Duration,
+    /// For what changes something that pefleet goes by. Only a safety net, because a start can be slow.
+    pub change: Duration,
+}
+
+impl Limits {
+    pub fn new(scratch: PathBuf) -> Self {
+        Limits {
+            scratch,
+            question: Duration::from_secs(5),
+            change: Duration::from_secs(120),
+        }
+    }
+
+    // Being told to end cuts neither of them off: nobody would know what has become of the call.
+
+    fn question(&self) -> Probe<'_> {
+        Probe {
+            scratch: &self.scratch,
+            limit: self.question,
+            stop: None,
+        }
+    }
+
+    fn change(&self) -> Probe<'_> {
+        Probe {
+            limit: self.change,
+            ..self.question()
+        }
+    }
+}
+
+fn too_late(name: &str, limit: Duration) -> String {
+    format!("{name} did not answer within {}s", limit.as_secs())
+}
+
+/// The same for a call that also starts the agent. Its place is not known then, so the next launch would not find it.
+fn too_late_to_tell(name: &str, limit: Duration) -> String {
+    let late = too_late(name, limit);
+    format!("{late}. The agent may be running all the same, so look before you use continue")
 }
 
 /// What keeps a tool from doing its work, and what a person can do about it.
@@ -173,15 +232,24 @@ pub enum SendAnswer {
     Unknown,
     /// The command succeeded, and the terminal says no more than that.
     Accepted,
+    /// The agent itself has reported that it got the text. `alone` is false if there was other text with it,
+    /// such as a draft of a person.
+    Arrived { alone: bool },
+    /// The terminal has waited for such a report by itself, and there was none. The text may have been typed, so
+    /// it must not be sent again. Its status is no sign either: a dialog may have opened before the Enter.
+    NoSign,
+    /// Nothing was typed, and another attempt would fail in the same way.
+    CannotType,
 }
 
 impl SendAnswer {
     /// The answer of a terminal whose command only succeeds or fails. A failure counts as "not typed",
     /// although such a terminal does not promise that.
-    fn from_success(succeeded: bool) -> Self {
-        match succeeded {
-            true => SendAnswer::Accepted,
-            false => SendAnswer::NotTyped,
+    fn from_end(end: End) -> Self {
+        match end {
+            End::Exited(0) => SendAnswer::Accepted,
+            End::TimedOut => SendAnswer::Unknown,
+            _ => SendAnswer::NotTyped,
         }
     }
 }
@@ -228,6 +296,11 @@ pub trait Terminal: Send + Sync {
     /// Is it there, and does it answer from here? Opens nothing and starts nothing.
     fn look(&self, probe: &Probe) -> Look;
 
+    /// Why this agent cannot run here, if that is known without trying.
+    fn refuses(&self, _launch: &LaunchSpec) -> Option<String> {
+        None
+    }
+
     /// Open a place without taking the focus.
     fn open(&self, opening: &Opening) -> Result<Place, String>;
 
@@ -241,11 +314,12 @@ pub trait Terminal: Send + Sync {
 
     fn state(&self, worker: &Worker) -> Presence;
 
-    /// Type a text and press Enter. None of the answers says whether the agent received it.
+    /// Type a text and press Enter. Only [`SendAnswer::Arrived`] says that the agent received it.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
-    /// The recent output with wrapped lines joined. Empty if it cannot be read.
-    fn read(&self, worker: &Worker) -> String;
+    /// The recent output with wrapped lines joined. Empty if there is none, and `None` if the terminal did not
+    /// answer.
+    fn read(&self, worker: &Worker) -> Option<String>;
 
     /// The process group of the agent itself.
     fn process_group(&self, worker: &Worker) -> Option<u32>;
@@ -254,6 +328,11 @@ pub trait Terminal: Send + Sync {
     fn close(&self, workspace: &str) -> bool;
 
     fn notify(&self, title: &str, body: &str);
+
+    /// The command with which a person gets to see a worker, if the terminal does not show it by itself.
+    fn how_to_look(&self, _place: &Place) -> Option<String> {
+        None
+    }
 
     /// Name the tab that a process with these variables runs in. `None` if it does not run in this terminal.
     fn name_tab(
@@ -287,11 +366,18 @@ pub struct FoundAgent {
 }
 
 /// Show a notification with the user's own command, or else with the terminal of the setting, which
-/// need not be the one a goal runs in. Nobody learns whether it worked.
-pub fn notify(custom: Option<&Program>, terminal: &dyn Terminal, title: &str, body: &str) {
+/// need not be the one a goal runs in. Nobody learns whether it worked. The command may take as long as a question
+/// to a terminal.
+pub fn notify(
+    custom: Option<&Program>,
+    terminal: &dyn Terminal,
+    limits: &Limits,
+    title: &str,
+    body: &str,
+) {
     match custom {
         Some(program) => {
-            program.succeeds(&[title, body]);
+            program.finish(&[title, body], &limits.question());
         }
         None => terminal.notify(title, body),
     }
@@ -348,8 +434,19 @@ pub trait Harness: Send + Sync {
     /// The names of the tools that were called and have no result yet, sorted.
     fn open_calls(&self, session: &Path) -> Vec<String>;
 
+    /// Is the last thing in the record a request of the agent itself to its model, without an answer? No if that
+    /// is unclear. What a subagent waits for does not count.
+    fn awaits_model(&self, session: &Path) -> bool;
+
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
+
+    /// The tokens that were used for each of these requests, in the same order, with those of subagents. All
+    /// requests of a goal have to be there, because each one ends where the next one in its session begins. An
+    /// agent that does not record this cannot tell.
+    fn usage(&self, requests: &[Request]) -> Vec<Found> {
+        vec![Found::Unknown; requests.len()]
+    }
 
     /// The sessions that run now, wherever on this machine.
     fn running(&self) -> Result<Vec<Running>, String>;
@@ -379,6 +476,36 @@ pub struct Conversation<'a> {
     pub resume: Option<&'a str>,
     /// Arguments from the person
     pub words: &'a [&'a str],
+}
+
+/// A request that a worker was given
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    /// Where the worker was started
+    pub dir: &'a Path,
+    pub token: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    Used(Usage),
+    /// There are records, and this request is not in them.
+    NotThere,
+    /// Nobody can tell.
+    Unknown,
+}
+
+/// Tokens by the name of the model
+pub type Usage = std::collections::BTreeMap<String, Tokens>;
+
+/// The kinds are never added up, because their prices differ a lot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tokens {
+    /// Without what was written to the cache or came from it
+    pub input: u64,
+    pub cache_write: u64,
+    pub cache_read: u64,
+    pub output: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -522,6 +649,17 @@ fn found(value: &serde_json::Value, pointer: &str) -> Option<String> {
 fn beginning(answer: &str) -> String {
     let bytes = &answer.as_bytes()[..answer.len().min(200)];
     String::from_utf8_lossy(bytes).trim_end_matches('\n').into()
+}
+
+/// The last lines of a worker that has ended, for a message.
+fn last_lines(output: &str) -> String {
+    let lines: Vec<&str> = output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let last = &lines[lines.len().saturating_sub(3)..];
+    let text: String = last.iter().map(|line| format!("{line} ")).collect();
+    text.chars().take(200).collect()
 }
 
 const AT_A_DIALOG: &str = "the agent stopped at a dialog right after it started";

@@ -12,11 +12,8 @@ impl Work<'_> {
     /// Pick one goal that can start or resume. Picking and marking are one decision: otherwise two processes
     /// could grab the same goal.
     pub fn start(&mut self) {
-        if self.queue.active() >= self.config.max_parallel {
-            return;
-        }
-        let ready = self.queue.claimable(self.config.park_holds);
-        let Some(id) = ready.first().map(|g| g.id().to_string()) else {
+        let next = self.queue.next_start(self.config);
+        let Some(id) = next.map(|g| g.id().to_string()) else {
             return;
         };
         let now = self.now;
@@ -94,6 +91,19 @@ impl Work<'_> {
         Ok(())
     }
 
+    /// The goal is under way, so it waits for its turn and does not become pending again. It keeps its resources.
+    pub fn launch_put_off(&mut self, id: &str, seen: &Stamp) -> Done {
+        self.launching(id, seen)?;
+        let park_holds = self.config.park_holds;
+        let others = self.queue.held_except(id, park_holds);
+        self.update(id, |g| {
+            let kept = g.holds(park_holds);
+            g.wait_turn(&kept, &others);
+        });
+        self.log(format!("INFO {id}: the launch was put off"));
+        Ok(())
+    }
+
     /// Does the goal have the request that this answer is about?
     fn sending(&self, id: &str, seen: &Stamp, what: What) -> Done {
         self.unmoved(id, seen)?;
@@ -111,6 +121,7 @@ impl Work<'_> {
         let now = self.now;
         self.update(id, |g| {
             g.set("prompt_sends", sends);
+            g.request_arrived();
             match what {
                 What::Step | What::ResumedStep => {
                     let (position, step) = (g.step_idx(), g.step_name());
@@ -186,6 +197,7 @@ impl Work<'_> {
             self.update(id, |g| {
                 g.object("errand").insert("sent_at".into(), now.into());
                 g.set("started_at", now);
+                g.request_arrived();
             });
             self.log(format!(
                 "INFO {id}: carrying on with the errand that was being sent"

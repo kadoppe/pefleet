@@ -381,6 +381,160 @@
     ]
   },
   {
+    "name": "accepted: a goal ahead in line needs what the next step needs",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "two", "prompt": "do two", "resources": ["db", "suite"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 1,
+          "accepted_by_human_at": 10000,
+          "reached": {"two": {"at": 10000, "commit": "abc"}}
+        },
+        "unset": ["park_reason", "parked_at"]
+      }
+    },
+    "do": [
+      {"log": "ACCEPT a: a person accepted the completion reached while parked"},
+      {"reply": "a: the next round starts step 2/2 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "accepted: a goal ahead waits for what the parked one gives up now, and needs what it takes next",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["suite"]},
+            {"name": "two", "prompt": "do two", "resources": ["land"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "step": 1,
+          "accepted_by_human_at": 10000,
+          "reached": {"two": {"at": 10000, "commit": "abc"}}
+        },
+        "unset": ["park_reason", "parked_at"]
+      }
+    },
+    "do": [
+      {"log": "ACCEPT a: a person accepted the completion reached while parked"},
+      {"reply": "a: the next round starts step 2/2 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "accepted: a goal ahead in line needs what the goal has already",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["suite"]},
+            {"name": "two", "prompt": "do two", "resources": ["suite"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": true,
+          "step": 1,
+          "accepted_by_human_at": 10000,
+          "reached": {"two": {"at": 10000, "commit": "abc"}}
+        },
+        "unset": ["park_reason", "parked_at"]
+      }
+    },
+    "do": [
+      {"log": "ACCEPT a: a person accepted the completion reached while parked"},
+      {"reply": "a: the next round starts step 2/2 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
     "name": "accepted: the next step is a gate",
     "now": 10000,
     "queue": {
@@ -521,6 +675,28 @@
     "refuse": {
       "kind": "no",
       "text": "a does not meet its completion conditions: the worker is gone (pf-a) (use done to finish it anyway, or continue to resume the work)"
+    }
+  },
+  {
+    "name": "not accepted: the terminal does not answer",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {"type": "accept", "goal": "a", "facts": {"worker": "no_answer"}},
+    "refuse": {
+      "kind": "no",
+      "text": "a does not meet its completion conditions: the terminal does not answer (use done to finish it anyway, or continue to resume the work)"
     }
   },
   {
@@ -965,6 +1141,45 @@
     "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone"}, "token": "t2"},
     "change": {"a": {"unset": ["done_ready_at"]}},
     "do": [{"log": "INFO a: completion conditions no longer met"}]
+  },
+  {
+    "name": "the terminal does not answer: what was announced stays",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "done_ready_at": 9500
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "the terminal does not answer: nothing is announced",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "t2"},
+    "do": []
   },
   {
     "name": "a goal parked by a check has declared completion already",

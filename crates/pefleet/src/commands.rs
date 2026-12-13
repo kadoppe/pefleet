@@ -14,68 +14,86 @@ use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
 use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt};
+use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, doctor, facts, files, list, orchestrate, queue_check, rounds, stop, store, times, wait,
+    adopt, allow, author, daemon, doctor, facts, files, launch, list, orchestrate, queue_check,
+    rounds, stop, times, tokens, wait,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--steps-file JSON | --pipeline NAME]";
+const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
+const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 
 pub type Done = Result<(), Failure>;
 
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept", "doctor"];
+    let waits = ["tick", "run", "accept", "doctor", "extension"];
     if words
         .first()
         .is_some_and(|word| waits.contains(&word.as_str()))
     {
         settings.stop = Some(stop::listen());
     }
-    // A daemon may be older than this executable. What a command does for a goal has to fit what the daemon does
-    // with it, so both use the same files.
-    if words.first().is_none_or(|word| word != "run") {
-        let pid = rounds::daemon(&settings.home);
-        let kept = pid.map(|pid| files::kept(&settings.home, pid));
-        if let Some(kept) = kept.filter(|kept| kept.is_dir()) {
-            settings.use_shipped(kept);
-        }
+    if files::go_with_daemon(words.first().map(String::as_str))
+        && let Some(kept) = daemon::kept(&settings.home)
+    {
+        settings.use_shipped(kept);
+    }
+    if let Some(command) = words.first() {
+        allow::before(&settings, command)?;
     }
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
-    match *command {
-        "init" => init(&engine),
-        "add" => add(&engine, rest),
-        "list" | "ls" => show_list(&engine),
-        "check" => check(&engine),
-        "doctor" => doctor::run(&engine),
-        "next" => next(&engine),
-        "gates" => gates(&engine),
-        "times" => show_times(&engine, rest),
-        "wait" => wait_for_news(&engine, rest),
-        "approve" => approve(&engine, rest),
-        "reject" => reject(&engine, rest),
-        "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
-        "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
-        "rm" => remove(&engine, rest),
-        "stop" => stop_daemon(&engine),
-        "tick" => tick(&engine),
+    let done = run_command(&mut engine, command, rest);
+    // Whatever came of it ends for this reason, and the person has to hear it.
+    match engine.settings.refusal.get() {
+        Some(why) => told(why),
+        None => done,
+    }
+}
+
+fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
+    match command {
+        "init" => init(engine),
+        "add" => add(engine, rest),
+        "list" | "ls" => show_list(engine),
+        "check" => check(engine),
+        "doctor" => doctor::run(engine),
+        "next" => next(engine),
+        "gates" => gates(engine),
+        "times" => show_times(engine, rest),
+        "wait" => wait_for_news(engine, rest),
+        "approve" => approve(engine, rest),
+        "reject" => reject(engine, rest),
+        "ask-person" => ask_person(engine, rest),
+        "done" => mark(engine, rest, |goal| Event::Finish { goal }),
+        "reset" => mark(engine, rest, |goal| Event::Reset { goal }),
+        "urgent" => urgent(engine, rest),
+        "rm" => remove(engine, rest),
+        "start" => start_daemon(engine),
+        "stop" => stop_daemon(engine),
+        "tick" => tick(engine),
         "run" => {
-            need_sound_queue(&engine)?;
+            need_sound_queue(engine)?;
+            rounds::note_panics(engine.settings.log.clone());
             engine.run()
         }
-        "continue" => resume(&engine, rest),
-        "accept" => accept(&engine, rest),
-        "adopt" => adopt::run(&engine, rest),
-        "clean" => clean(&engine, rest),
-        "orchestrate" => orchestrate::run(&engine, rest),
+        "continue" => resume(engine, rest),
+        "accept" => accept(engine, rest),
+        "adopt" => adopt::run(engine, rest),
+        "allow" => allow::run(engine, rest),
+        "clean" => clean(engine, rest),
+        "orchestrate" => orchestrate::run(engine, rest),
+        "extension" => author::run(engine, rest),
         _ => Err(Failure::Usage),
     }
 }
@@ -104,7 +122,7 @@ fn first(words: &[&str], why: &str) -> Result<String, Failure> {
 /// The options that add up when they are given more than once
 const REPEATABLE: [&str; 5] = ["--after", "--resources", "--artifact", "--copy", "--asked"];
 
-/// The options of a command. Each has a value.
+/// The options of a command. Each has a value, except for those that are read with [`Options::flag`].
 pub struct Options<'a> {
     words: VecDeque<&'a str>,
     given: Vec<&'a str>,
@@ -119,6 +137,15 @@ impl<'a> Options<'a> {
 
     pub fn pop(&mut self) -> Option<&'a str> {
         self.words.pop_front()
+    }
+
+    /// An option without a value. Giving it twice is refused as for any other.
+    pub fn flag(&mut self, option: &'a str) -> Result<bool, Failure> {
+        if self.given.contains(&option) {
+            return told(format!("option given twice: {option}"));
+        }
+        self.given.push(option);
+        Ok(true)
     }
 
     /// The value after an option. A second one must not silently replace the first.
@@ -198,16 +225,9 @@ fn finish(engine: &Engine, result: Chain<Queue>) -> Result<Option<Queue>, Failur
 
 pub const CANNOT_PARSE: &str = "cannot parse the arguments";
 
-/// The documents in a file. `None` if it cannot be read.
-fn documents(file: &Path) -> Option<Vec<Value>> {
-    let bytes = fs::read(file).ok()?;
-    let documents = serde_json::Deserializer::from_slice(store::without_mark(&bytes)).into_iter();
-    documents.collect::<Result<_, _>>().ok()
-}
-
 /// The steps in a file. `shown` is what the user calls it.
 pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure> {
-    let Some(mut documents) = documents(file) else {
+    let Some(mut documents) = files::documents(file) else {
         return told(format!("cannot read the {what}: {shown}"));
     };
     match (documents.pop(), documents.is_empty()) {
@@ -243,6 +263,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     let (mut branch, mut agent_args) = ("", "");
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
+    let mut ask_person = false;
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
         let simple = match option {
@@ -266,6 +287,10 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
             }
             "--copy" => {
                 copy.push(options.value_of(option)?);
+                continue;
+            }
+            "--ask-person" => {
+                ask_person = options.flag(option)?;
                 continue;
             }
             "--setup" => {
@@ -327,6 +352,9 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     if !artifacts.is_empty() {
         set("done_when", json!({"artifacts": artifacts}));
     }
+    if ask_person {
+        set("ask_person", json!(true));
+    }
     Ok(goal)
 }
 
@@ -335,7 +363,9 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
     let goal = new_goal(&engine.settings, words)?;
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
-        let missing = files::missing(&engine.settings, queue.goals().last());
+        let goal = queue.goals().last();
+        let mut missing = files::missing(&engine.settings, goal);
+        missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
         if missing.is_empty() {
             return Ok(());
         }
@@ -355,6 +385,13 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
+    // Programs read the table, so this does not go with it.
+    if daemon::running(&engine.settings.home).is_none() && engine.needs_daemon(&queue) {
+        let start = engine.settings.command("start");
+        complain(&format!(
+            "No daemon is running, so nothing goes on here. Start it with: {start}"
+        ));
+    }
     Ok(())
 }
 
@@ -366,6 +403,9 @@ fn check(engine: &Engine) -> Done {
     }
     // With the place, because it does not depend on the directory that the person is in
     say(&format!("OK: {}", engine.settings.home.display()));
+    for line in files::own_beside_project(&engine.settings) {
+        say(&line);
+    }
     Ok(())
 }
 
@@ -400,22 +440,27 @@ fn gates(engine: &Engine) -> Done {
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),
             "errand": goal.has_errand(),
+            // Also why the gate is up to a person. A record of another stop says nothing about this one.
+            "conditions": goal.conditions().map_or(&Value::Null, |_| goal.get("conditions")),
+            "ask_person": goal.asks_person(),
         });
         say(&line.to_string());
     }
     Ok(())
 }
 
-/// Print how long goals have spent where: a row for each goal, or for each step of one goal. With --json, one
-/// object per line, for outside programs.
+/// Print how long goals have spent where: a row for each goal, or for each step of one goal. With --tokens, what
+/// they have used next to the time of their work. With --json, one object per line, for outside programs.
 fn show_times(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let ids: Vec<&str> = words.iter().copied().filter(|w| *w != "--json").collect();
-    let json = ids.len() < words.len();
+    let (json, with_tokens) = (words.contains(&"--json"), words.contains(&"--tokens"));
+    let options = ["--json", "--tokens"];
+    let ids = words.iter().copied().filter(|word| !options.contains(word));
+    let ids: Vec<&str> = ids.collect();
     let id = match ids[..] {
         [] => None,
         [id] if !id.is_empty() && !id.starts_with('-') => Some(id),
-        _ => return told("usage: times [id] [--json]"),
+        _ => return told("usage: times [id] [--tokens] [--json]"),
     };
     let queue = engine.store.read()?;
     let one = match id.map(|id| queue.goal(id).ok_or(id)).transpose() {
@@ -423,17 +468,22 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
         Err(id) => return told(format!("no such goal: {id}")),
     };
     let goals = one.map_or(queue.goals(), std::slice::from_ref);
+    let usage = with_tokens.then(|| tokens::of_goals(&engine.settings.harness(), goals));
+    // Looking takes a moment, and the numbers of both kinds should be from the same one.
     let now = now();
     if json {
-        for goal in goals {
-            say(&times::json(goal, now).to_string());
+        for (i, goal) in goals.iter().enumerate() {
+            let usage = usage.as_ref().map(|usage| &usage[i]);
+            say(&times::json(goal, usage, now).to_string());
         }
         return Ok(());
     }
-    let table = one.map_or_else(
-        || times::of_goals(goals, now),
-        |goal| times::of_steps(goal, now),
-    );
+    let table = match (one, usage) {
+        (None, None) => times::of_goals(goals, now),
+        (None, Some(usage)) => times::tokens_of_goals(goals, &usage, now),
+        (Some(goal), None) => times::of_steps(goal, now),
+        (Some(goal), Some(usage)) => times::tokens_of_steps(goal, &usage[0], now),
+    };
     say(table.trim_end_matches('\n'));
     Ok(())
 }
@@ -535,6 +585,54 @@ fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Don
     change_and_warn(engine, &id, &event(id.clone()))
 }
 
+/// Put a goal first, or no longer. Nothing but this command leads to the event: it is up to a person.
+fn urgent(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let (id, on) = match words {
+        [id] => (id, true),
+        [id, "--off"] | ["--off", id] => (id, false),
+        _ => return told(URGENT_USAGE),
+    };
+    if id.is_empty() || id.starts_with('-') {
+        return told(URGENT_USAGE);
+    }
+    let goal = id.to_string();
+    change(engine, &Event::Urgent { goal, on })
+}
+
+/// From now on, no gate of these goals opens by itself.
+fn ask_person(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let ids: Vec<String> = match words {
+        ["--all"] => {
+            let queue = engine.store.read()?;
+            queue.goals().iter().map(|goal| goal.id().into()).collect()
+        }
+        [] => return told(ASK_PERSON_USAGE),
+        ids if ids.iter().any(|id| id.is_empty() || id.starts_with('-')) => {
+            return told(ASK_PERSON_USAGE);
+        }
+        ids => ids.iter().map(|id| id.to_string()).collect(),
+    };
+    // Whoever wants to stop all of it needs the rest to be stopped, even if one goal is gone.
+    let mut failed = false;
+    for goal in ids {
+        match change(engine, &Event::AskPerson { goal }) {
+            Ok(()) => {}
+            Err(Failure::Told(why) | Failure::Lines(why)) => {
+                complain(&why);
+                failed = true;
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    if failed {
+        Err(Failure::Exit(1))
+    } else {
+        Ok(())
+    }
+}
+
 /// How long to wait for the terminal before a warning is left out
 const WARNING_LIMIT: Duration = Duration::from_secs(2);
 
@@ -585,7 +683,7 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
     thread::spawn(move || tell.send(terminal.state(&handle.worker())));
     match answer.recv_timeout(WARNING_LIMIT) {
         Ok(Presence::Alive { status, .. }) => Some(status),
-        Ok(Presence::Gone) | Err(_) => None,
+        Ok(Presence::Gone | Presence::NoAnswer) | Err(_) => None,
     }
 }
 
@@ -614,7 +712,17 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
     let goal = queue.goal(&id).filter(parked);
-    let alive = goal.is_some_and(|goal| facts::is_there(&engine.settings, goal));
+    let alive = match goal.map(|goal| facts::presence(&engine.settings, goal)) {
+        Some(Presence::Alive { .. }) => true,
+        Some(Presence::Gone) | None => false,
+        // If it is there, the goal must not get a second one.
+        Some(Presence::NoAnswer) => {
+            return told(format!(
+                "{id}: {}, so nobody knows whether its worker is still there. The goal stays parked. Try again when the terminal answers",
+                facts::NO_ANSWER
+            ));
+        }
+    };
     let asked = engine.ask(Some(&id), &|known| Event::Continue {
         goal: id.clone(),
         text: text.into(),
@@ -731,7 +839,11 @@ fn tick(engine: &Engine) -> Done {
 /// does not close it. A goal with a workspace has another worker by now, one that pefleet started.
 fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     let agent = get(goal.get("adopted"), "agent");
-    if agent.is_null() || !goal.get("workspace").is_null() || !facts::is_there(settings, goal) {
+    if agent.is_null() || !goal.get("workspace").is_null() {
+        return None;
+    }
+    // Without an answer it may be there, and then the person has to know this.
+    if facts::presence(settings, goal) == Presence::Gone {
         return None;
     }
     let name = agent_name(goal.id());
@@ -747,18 +859,41 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     ))
 }
 
+fn start_daemon(engine: &Engine) -> Done {
+    need_sound_queue(engine)?;
+    let settings = &engine.settings;
+    let given = settings.given.as_ref();
+    let given = given.ok_or("cannot tell how this process was started".to_string())?;
+    say(
+        &match daemon::start(given, &settings.home, &settings.log)? {
+            Started::Runs(pid) => format!(
+                "Started the daemon (PID {pid}). It writes to {}\nStop it with: {}",
+                settings.cwd.join(&settings.log).display(),
+                settings.command("stop")
+            ),
+            Started::HasEnded => {
+                "The daemon has ended again, because nothing is left to do without a person".into()
+            }
+        },
+    );
+    Ok(())
+}
+
+/// How long `stop` waits for the end
+const STOP_LIMIT: Duration = Duration::from_secs(10);
+
 fn stop_daemon(engine: &Engine) -> Done {
-    let Some(pid) = rounds::daemon(&engine.settings.home) else {
-        say("No daemon is running");
-        return Ok(());
-    };
-    // SAFETY: kill touches no memory.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-        let error = std::io::Error::last_os_error();
-        return told(format!("cannot stop the daemon (PID {pid}): {error}"));
-    }
-    say(&format!(
-        "Stopped the daemon (PID {pid}). Workers and the queue are left as they are"
-    ));
+    say(&match daemon::stop(&engine.settings.home, STOP_LIMIT)? {
+        Stopped::NoneRuns => "No daemon is running".into(),
+        Stopped::Ended(pid) => {
+            format!("Stopped the daemon (PID {pid}). Workers and the queue are left as they are")
+        }
+        Stopped::CutOff(pid) => format!(
+            "The daemon (PID {pid}) has ended in the middle of something. The next one deals with what it left, but a goal can end up parked"
+        ),
+        Stopped::StillEnding(pid) => format!(
+            "Told the daemon (PID {pid}) to stop. It is still finishing something, such as a prompt that it is sending. If it never ends, another stop ends it at once"
+        ),
+    });
     Ok(())
 }

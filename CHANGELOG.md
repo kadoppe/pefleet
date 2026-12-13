@@ -1,6 +1,6 @@
 # Changelog
 
-What users notice, newest version first. The version is that of the program. Before 1.0, any version can need a change on your side. If so, its section begins with that.
+What users notice, newest version first. The version is that of the program. Before 1.0, any version can need a change on your side. If so, its section begins with that. What the next version brings is in `changelog.d/`, one file per change.
 
 ## Unreleased
 

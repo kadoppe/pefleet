@@ -174,6 +174,202 @@
     "do": [{"log": "WAIT a: step 2/2 two waits for its resources (res:port)"}]
   },
   {
+    "name": "nobody holds it, but a landing needs it: the goal lets that one pass",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "waiting", "step": 1, "reached": {"suite": {"at": 10000, "commit": "abc"}}}}},
+    "do": [{"log": "WAIT a: step 2/2 suite waits for its resources (turn:b)"}]
+  },
+  {
+    "name": "it lets a goal pass that waits and is earlier in the queue only if that one needs the same",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two", "resources": ["db"]}]
+        },
+        {"id": "b", "prompt": "do b", "status": "waiting", "resources": ["db"]}
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "launching", "step": 1, "reached": {"two": {"at": 10000, "commit": "abc"}}}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a new goal does not come before one that is under way",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two", "resources": ["db"]}]
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "launching", "step": 1, "reached": {"two": {"at": 10000, "commit": "abc"}}}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "what the goal holds already, it keeps, although a landing needs it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["suite"]},
+            {"name": "two", "prompt": "do two", "resources": ["suite"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "launching", "step": 1, "reached": {"two": {"at": 10000, "commit": "abc"}}}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a landing passes nobody but other landings before it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "waiting", "resources": ["suite"]}
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "launching", "step": 1, "reached": {"land": {"at": 10000, "commit": "abc"}}}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a landing that waits for a parked goal does not hold it up",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "c", "prompt": "do c", "status": "park", "resources": ["land"]}
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "launching", "step": 1, "reached": {"suite": {"at": 10000, "commit": "abc"}}}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
     "name": "the next step is a gate",
     "now": 10000,
     "queue": {
@@ -357,6 +553,30 @@
     "do": [
       {"log": "PARK a: the worker is gone (pf-a)"},
       {"notify": {"title": "pefleet: a is parked", "body": "the worker is gone (pf-a)"}}
+    ]
+  },
+  {
+    "name": "the terminal does not answer: nothing follows, and nothing else is asked",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 6500, "prompted_step": 0, "idle_since": 9000}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "the terminal has not answered when the time is over",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 6399, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "t2"},
+    "change": {
+      "a": {"set": {"status": "park", "park_reason": "timed out (60 min, agent status: no answer)", "parked_at": 10000}}
+    },
+    "do": [
+      {"log": "PARK a: timed out (60 min, agent status: no answer)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "timed out (60 min, agent status: no answer)"}}
     ]
   },
   {

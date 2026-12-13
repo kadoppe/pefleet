@@ -1,9 +1,10 @@
 //! The table of `pefleet list`.
 
 use pefleet_kernel::json::{get, text, truthy};
-use pefleet_kernel::text::fmt_secs;
+use pefleet_kernel::text::{fmt_secs, waiting_for};
 use pefleet_kernel::{Goal, Queue, Status, Time};
 
+use crate::drivers::Presence;
 use crate::facts;
 use crate::settings::Settings;
 
@@ -12,15 +13,16 @@ const HEAD: [&str; 6] = ["ID", "STATUS", "STEP", "QUIET", "WAITING-ON", "NOTE"];
 /// How long a worker has been silent
 struct Quiet {
     text: String,
-    /// So long that a command has to explain it. Rounds set and clear the mark for waiting on a command, and
-    /// a mark that is older than the last record is not shown.
+    /// So long that a command or the model has to explain it. Rounds set and clear the mark for
+    /// that, and a mark that is older than the last record is not shown.
     long: bool,
 }
 
 pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     let head = HEAD.map(String::from);
     let goals = queue.goals().iter();
-    let rows = goals.map(|goal| row(settings, queue, goal, now));
+    let next_round = queue.next_round(&settings.kernel);
+    let rows = goals.map(|goal| row(settings, queue, goal, &next_round, now));
     let rows = std::iter::once(head).chain(rows);
     let rows: Vec<Vec<String>> = rows
         .map(|row| row.iter().map(|cell| escape(cell)).collect())
@@ -28,16 +30,28 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     align(&rows)
 }
 
-fn row(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> [String; 6] {
+fn row(
+    settings: &Settings,
+    queue: &Queue,
+    goal: &Goal,
+    next_round: &[String],
+    now: Time,
+) -> [String; 6] {
     let quiet = quiet(settings, goal, now);
     let status = goal.get("status");
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
-        let on = queue.waiting_on(goal, settings.kernel.park_holds).join(",");
+        let on = queue
+            .waits_for(goal, next_round, &settings.kernel)
+            .join(",");
         if on.is_empty() { "(ready)".into() } else { on }
     } else {
         "-".into()
     };
-    let note = note(settings, queue, goal, quiet.long, now);
+    let opened = goal.opened().into_iter();
+    let opened = opened.map(|(gate, by)| format!("{gate} opened without a person ({by})"));
+    let notes = note(settings, queue, goal, quiet.long, now).into_iter();
+    let urgent = goal.is_urgent().then(|| "urgent".to_string()).into_iter();
+    let notes: Vec<String> = urgent.chain(notes).chain(opened).collect();
     [
         goal.id().into(),
         if status.is_null() {
@@ -48,7 +62,11 @@ fn row(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> [String; 6
         goal.step_label(),
         quiet.text,
         waiting,
-        note.unwrap_or_else(|| "-".into()),
+        if notes.is_empty() {
+            "-".into()
+        } else {
+            notes.join("; ")
+        },
     ]
 }
 
@@ -100,6 +118,7 @@ fn note(
         return Some(text(reason));
     }
     match status {
+        Status::Gate { .. } if goal.asks_conditions() => Some("asking its conditions".into()),
         Status::Gate { since, .. } => {
             let step = goal.cur_step();
             let mut note = "waiting for review".to_string();
@@ -125,6 +144,10 @@ fn note(
             if !warned.is_empty() {
                 note += &format!(" ({warned})");
             }
+            let reason = goal.conditions().and_then(|conditions| conditions.reason());
+            if let Some(reason) = reason.filter(|reason| *reason != warned) {
+                note += &format!(" ({reason})");
+            }
             for watch in watch_notes(settings, queue, goal) {
                 note += &format!("; {watch}");
             }
@@ -134,8 +157,7 @@ fn note(
             Some("has feedback to address".into())
         }
         Status::Running { .. } if long_quiet && !goal.get("command_wait").is_null() => {
-            let command = text(goal.get("command_wait"));
-            Some(format!("waiting for a command ({command})"))
+            Some(waiting_for(&text(goal.get("command_wait"))))
         }
         Status::Done { .. } => {
             let mut notes = vec![goal.warned()];
@@ -169,8 +191,14 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
     }
     let watching = goal.get("watching").as_object().into_iter().flatten();
     notes.extend(watching.map(|(name, about)| format!("{name}: {}", text(get(about, "note")))));
-    if !goal.has_errand() && !facts::is_there(settings, goal) {
-        notes.push("not watched, because its worker is gone".into());
+    if !goal.has_errand() {
+        match facts::presence(settings, goal) {
+            Presence::Alive { .. } => {}
+            Presence::Gone => notes.push("not watched, because its worker is gone".into()),
+            Presence::NoAnswer => {
+                notes.push("not watched, because its terminal does not answer".into());
+            }
+        }
     }
     notes
 }

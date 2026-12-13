@@ -1,0 +1,10 @@
+# The settings of the checks in this directory that a project may choose in .pefleet-project/settings.conf, one name
+# per line. pefleet reads this file. It is not a check.
+#
+# A setting belongs here if its value can only change what a check looks for. One that names a program, a place on the
+# machine or an account does not: PEFLEET_GH would let a repository choose what runs.
+PEFLEET_REVIEW_AGENT
+PEFLEET_SCREENSHOT_PATHS
+PEFLEET_SCREENSHOT_IGNORE
+PEFLEET_GITHUB_CI_IGNORE
+PEFLEET_GITHUB_CLOSE_STALE
