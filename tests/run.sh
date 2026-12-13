@@ -3991,7 +3991,7 @@ tip() { git -C "$T/repo" rev-parse "$1"; }
 tested() { tip pefleet/a > "$S/tested"; }
 trunk() { OUT=$(cd "$WT/a" && PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_WORKTREE="$WT/a" PEFLEET_GOAL_BRANCH=pefleet/a \
     PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TARGET="$TARGET" PEFLEET_GOAL_STATUS="$GOAL_STATUS" PEFLEET_STEP_COMMIT="$APPROVED" \
-    "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
+    PEFLEET_STEP_APPROVED_BY="${APPROVED_BY:-person}" "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
 landed() { eq "$(tip pefleet/a)" "$(tip main)" "main is not at the work ($OUT)"; }
 # The check has to stop without changing the branch, the index or a file. $1: the exit code, $2: what it says
 stays() {
@@ -4086,6 +4086,53 @@ conflict() {
 
 test_land_takes_resolved_conflicts_and_names_them() {
   work_to_land; conflict; trunk; answers 0 "Conflicts were resolved in both.txt"; landed
+}
+
+# The worker resolves a conflict in both.txt ("1 2 3", then "goal" from the goal and "trunk" from main) as $1 says
+resolved_as() {
+  work_to_land; in_a 'echo goal >> both.txt; git commit -qam "change both"'; APPROVED=$(tip pefleet/a); echo trunk >> both.txt; git commit -qam trunk
+  in_a "git merge -q --no-edit main >/dev/null; $1; git add both.txt; git commit -qm resolved"; tested; APPROVED_BY=conditions
+}
+test_land_without_a_person_takes_a_conflict_with_the_lines_of_both_sides() {
+  resolved_as 'printf "1\n2\n3\ngoal\ntrunk\n" > both.txt'; trunk; answers 0 "Conflicts were resolved in both.txt"; landed
+}
+test_land_without_a_person_asks_about_new_lines() {
+  resolved_as 'printf "1\n2\n3\ntrunk and goal\n" > both.txt'
+  stays 20 "more than the lines of both sides: both.txt. See $S/landing.diff"; has "$(cat "$S/landing.diff")" "+trunk and goal"
+  # Whoever has looked at the gate trusts the worker with that
+  for APPROVED_BY in person verdict; do GOAL_STATUS=running; git branch -qf before main; trunk; answers 0; landed; git reset -q --hard before; done
+  APPROVED_BY=conditions; GOAL_STATUS=park; trunk; answers 0; landed
+}
+test_land_without_a_person_asks_about_what_the_trunk_would_lose() {
+  resolved_as 'printf "1\n2\n3\ngoal\n" > both.txt'; stays 20 "both sides: both.txt."
+}
+test_land_without_a_person_asks_about_a_line_that_comes_twice() {
+  resolved_as 'printf "1\n2\n3\ngoal\ntrunk\ngoal\n" > both.txt'; stays 20 "both sides: both.txt."
+}
+test_land_without_a_person_asks_about_marks_that_were_left() {
+  resolved_as :; has "$(git show pefleet/a:both.txt)" "<<<<<<<"; stays 20 "both sides: both.txt."
+}
+test_land_without_a_person_asks_about_a_mode_and_a_link() {
+  resolved_as 'printf "1\n2\n3\ngoal\ntrunk\n" > both.txt; chmod +x both.txt'; stays 20 "both sides: both.txt."
+  in_a 'ln -sf new.txt both.txt; git add both.txt; git commit -qm link'; tested; stays 20 "both sides: both.txt."
+}
+test_land_without_a_person_asks_about_a_binary_file_and_a_strange_name() {
+  work_to_land; APPROVED_BY=conditions; printf 'a\0b\n' > "bin"; printf 'x\n' > $'t\tb'; git add .; git commit -qm one; in_a 'git merge -q --no-edit main'
+  in_a "echo goal >> bin; echo goal >> \$'t\\tb'; git commit -qam goal"; APPROVED=$(tip pefleet/a); echo trunk >> bin; echo trunk >> $'t\tb'; git commit -qam trunk
+  in_a "git merge -q --no-edit main >/dev/null; printf 'a\\0b\\ngoal\\ntrunk\\n' > bin; printf 'x\\ngoal\\ntrunk\\n' > \$'t\\tb'; git add .; git commit -qm resolved"; tested
+  stays 20 'both sides: bin, "t\tb".'
+}
+test_land_without_a_person_reads_lines_that_look_like_a_diff() {
+  work_to_land; APPROVED_BY=conditions; in_a 'printf "%s\n" "++ goal" "@@ goal" "-- goal" >> both.txt; git commit -qam goal'; APPROVED=$(tip pefleet/a)
+  printf '%s\n' "++ trunk" next >> both.txt; git commit -qam trunk
+  in_a 'git merge -q --no-edit main >/dev/null; grep -vE "^(<<<<<<<|=======|>>>>>>>)" both.txt > "$T/both"; cat "$T/both" > both.txt; git add both.txt; git commit -qm resolved'; tested
+  trunk; answers 0; landed; git reset -q --hard pefleet/a^2
+  in_a 'echo "++ new" >> both.txt; git commit -qam more'; tested; stays 20 "both sides: both.txt."
+}
+# What the repository says about its own history is up to the worker
+test_land_without_a_person_is_not_fooled_by_replaced_commits() {
+  resolved_as 'printf "1\n2\n3\nevil\ntrunk\n" > both.txt'
+  in_a 'git replace "$(git rev-parse HEAD^1)" "$(git commit-tree -p HEAD^1^ -m x HEAD^{tree})"'; stays 20 "both sides: both.txt."
 }
 
 test_land_wants_another_look_at_other_changes() {
