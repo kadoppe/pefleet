@@ -123,7 +123,7 @@ echo "this does not disturb"
 
 #[test]
 fn other_programs_get_only_what_is_exported() {
-    let start = Start::new(&[("GONE", "1"), ("KEPT", "1"), ("not a name", "1")]).conf(
+    let start = Start::new(&[("GONE", "1"), ("KEPT", "1"), ("name", "1"), ("not a name", "1")]).conf(
         "PEFLEET_BASE=main\nexport TOKEN=secret PEFLEET_OPEN=1\nKEPT=2\nunset GONE\nPATH=\"/extra:$PATH\"\n",
     );
     let loaded = start.load();
@@ -146,7 +146,7 @@ fn other_programs_get_only_what_is_exported() {
 
 #[test]
 fn the_file_can_end_pefleet() {
-    for (conf, code) in [("exit 3", 3), ("exit 0", 0), ("echo \"$NOPE\"", 127)] {
+    for (conf, code) in [("exit 3", 3), ("exit 0", 0), ("echo \"$NOPE\"", 1)] {
         let start = Start::new(&[]).conf(conf);
         assert_eq!(start.stop(), Stop::Exit(code), "{conf}");
     }

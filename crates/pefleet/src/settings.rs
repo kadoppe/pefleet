@@ -67,17 +67,18 @@ const DEFAULTS: [(&str, &str); 34] = [
 
 /// Runs `pefleet.conf` and prints the settings (`set`), what other programs get (`env`), and `end`. It
 /// works with bash 3.2. What the file itself prints goes to the standard error. The two directories are
-/// arguments, because as variables of the environment they would count as exported.
+/// arguments, because as variables of the environment they would count as exported. And a common name for the
+/// variable of the loops could be one that the user has.
 const LOADER: &str = r#"set -uo pipefail
 shopt -u patsub_replacement 2>/dev/null
 exec 3>&1 1>&2
 PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
 . "$PEFLEET_HOME/pefleet.conf" 3>&-
 {
-  for name in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR; do
-    [ -z "${!name+x}" ] || printf 'set %s=%s\0' "$name" "${!name}"
+  for _pefleet_ in "${!PEFLEET_@}" HOME CLAUDE_CONFIG_DIR; do
+    [ -z "${!_pefleet_+x}" ] || printf 'set %s=%s\0' "$_pefleet_" "${!_pefleet_}"
   done
-  compgen -e | while IFS= read -r name; do printf 'env %s=%s\0' "$name" "${!name-}"; done
+  compgen -e | while IFS= read -r _pefleet_; do printf 'env %s=%s\0' "$_pefleet_" "${!_pefleet_-}"; done
   printf 'end\0'
 } >&3
 "#;
@@ -186,7 +187,7 @@ struct Printed {
 fn run_conf(given: &Given, conf: &Path, home: &Path, dir: &Path) -> Result<Printed, Stop> {
     let failed =
         |error: io::Error| Stop::Failure(format!("cannot read {}: {error}", conf.display()));
-    let mut out = scratch_file().map_err(failed)?;
+    let mut out = scratch_file(home)?;
     let status = Command::new("bash")
         .args(["-c", LOADER])
         .arg(&given.executable)
@@ -204,17 +205,27 @@ fn run_conf(given: &Given, conf: &Path, home: &Path, dir: &Path) -> Result<Print
     out.read_to_end(&mut bytes).map_err(failed)?;
     parse(&bytes).ok_or_else(|| {
         let signal = || 128 + status.signal().unwrap_or(0);
-        Stop::Exit(status.code().unwrap_or_else(signal))
+        match status.code().unwrap_or_else(signal) {
+            // So ends `bash -c` at a variable that is not set. In a script, the same is a 1.
+            127 => Stop::Exit(1),
+            code => Stop::Exit(code),
+        }
     })
 }
 
 /// A file without a name. With a pipe, a process that `pefleet.conf` leaves in the background could hold
 /// the other end, and pefleet would wait for that process.
-fn scratch_file() -> io::Result<File> {
+fn scratch_file(home: &Path) -> Result<File, Stop> {
+    let temporary = std::env::temp_dir();
+    let file = scratch_file_in(&temporary).or_else(|_| scratch_file_in(home));
+    file.map_err(|error| Stop::Failure(format!("cannot create a temporary file: {error}")))
+}
+
+fn scratch_file_in(dir: &Path) -> io::Result<File> {
     static COUNT: AtomicU32 = AtomicU32::new(0);
     loop {
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("pefleet.{}.{n}.conf", process::id()));
+        let path = dir.join(format!("pefleet.{}.{n}.conf", process::id()));
         let mut options = OpenOptions::new();
         options.read(true).write(true).create_new(true).mode(0o600);
         match options.open(&path) {
@@ -255,7 +266,7 @@ fn parse(bytes: &[u8]) -> Option<Printed> {
 fn differences(before: &Environment, after: &Environment) -> Vec<(OsString, Option<OsString>)> {
     // The shell sets these for itself. And it does not pass on what cannot be the name of a variable.
     let own = |name: &OsStr| {
-        ["_", "SHLVL", "PWD", "OLDPWD"]
+        ["_", "_pefleet_", "SHLVL", "PWD", "OLDPWD"]
             .iter()
             .any(|own| name == *own)
     };

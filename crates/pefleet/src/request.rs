@@ -73,7 +73,12 @@ impl Requests<'_> {
     fn step_body(&self, goal: &Goal) -> Result<String, String> {
         let step = goal.cur_step();
         let of_step = |key| step.as_ref().map_or(&Value::Null, |step| step.get(key));
-        let mut body = raw(goal.get("prompt")) + "\n";
+        let mut body = if goal.has_steps() {
+            part(goal.get("prompt"))
+        } else {
+            raw(goal.get("prompt"))
+        };
+        body.push('\n');
         if goal.has_steps() {
             body += &format!("\n--- This step ({}) ---\n", goal.step_label());
             let file = of_step("prompt_file");
@@ -92,7 +97,7 @@ impl Requests<'_> {
         if !feedback.is_empty() {
             body += "\n--- Feedback ---\nThis step was rejected. Continue from your earlier work and address the following.\n";
             for entry in feedback {
-                let (from, text) = (raw(get(entry, "from")), raw(get(entry, "text")));
+                let (from, text) = (part(get(entry, "from")), part(get(entry, "text")));
                 body += &format!("- (from {from}) {text}\n");
             }
         }
@@ -256,6 +261,15 @@ impl Requests<'_> {
             lines.extend(artifacts.iter().map(|path| format!("  - {path}")));
         }
         Ok(lines.join("\n"))
+    }
+}
+
+/// What `"text" + value` adds in jq: nothing, if a person has left the value out
+fn part(value: &Value) -> String {
+    if value.is_null() {
+        String::new()
+    } else {
+        raw(value)
     }
 }
 

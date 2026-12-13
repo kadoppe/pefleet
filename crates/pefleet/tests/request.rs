@@ -138,6 +138,10 @@ fn every_step_gets_its_own_request() {
             .same(&goal, What::ResumedStep, "And then\nthis\n")
             .unwrap();
     }
+    // What a person has left out is not called "null".
+    let bare = json!({"steps": steps(), "prompt": null, "feedback": [{"step": "design"}]});
+    let request = scene.same(&scene.goal(bare), What::Step, "").unwrap();
+    assert!(!request.contains("null"), "{request}");
     let goal = scene.goal(json!({"steps": steps(), "step": 1}));
     let request = scene.same(&goal, What::Step, "").unwrap();
     assert!(request.contains("a on pefleet/a from abc for main, notes in"));

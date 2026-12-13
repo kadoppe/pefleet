@@ -256,7 +256,7 @@ fn watched_goals() {
 fn running_goals_and_their_silence() {
     let running = |id: &str, more: Value| {
         let mut goal = json!({"id": id, "prompt": "x", "status": "running", "token": format!("{id}0a"),
-            "cwd": "/somewhere", "started_at": now() - 5430});
+            "cwd": "/somewhere", "started_at": now() - 9030});
         goal.as_object_mut()
             .unwrap()
             .extend(more.as_object().unwrap().clone());
@@ -267,11 +267,11 @@ fn running_goals_and_their_silence() {
         running("b", json!({"command_wait": "Bash"})),
         running(
             "c",
-            json!({"command_wait": "Bash", "nudged_at": now() - 150})
+            json!({"command_wait": "Bash", "nudged_at": now() - 5430})
         ),
         running(
             "d",
-            json!({"command_wait": "in the background", "nudged_at": now() - 150})
+            json!({"command_wait": "in the background", "nudged_at": now() - 5430})
         ),
         running("none", json!({"cwd": "/elsewhere"})),
         running(
@@ -281,6 +281,9 @@ fn running_goals_and_their_silence() {
         running("f", json!({"cwd": null, "token": "f0a"}))
     ]);
     let list = look("herdr", &goals, |stage| {
+        // So long that the list shows no seconds: the two versions run one after the other.
+        let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
+        write(&stage.home().join("pefleet.conf"), limits);
         for id in ["a", "b", "c", "d"] {
             let record =
                 json!({"timestamp": "2020-01-01T00:00:00.000Z", "text": format!("`{id}0a`")});
@@ -581,6 +584,7 @@ fn the_help_and_unknown_commands() {
     let words: &[&[&str]] = &[
         &[],
         &["help"],
+        &[""],
         &["-h"],
         &["nonsense"],
         &["ls"],
@@ -718,4 +722,23 @@ fn a_goal_with_an_odd_id_does_not_lead_out_of_its_directory() {
     assert_eq!(rust(&stage, &["rm", ".."]).0, Some(0));
     assert!(stage.home().join("goals/a/design.md").exists());
     assert!(stage.queue().exists());
+}
+
+#[test]
+fn check_reports_what_stops_the_other_commands() {
+    let stage = Stage::new();
+    let goals = json!([
+        {"id": "a", "prompt": "x", "status": "gate"}, {"id": "b", "prompt": "x", "timeout_min": "1h"}
+    ]);
+    put(&stage, &goals);
+    let why = "pefleet: cannot read queue.json: b: timeout_min: not a number\n";
+    assert_eq!(rust(&stage, &["check"]), (Some(1), why.into()));
+    assert_eq!(rust(&stage, &["approve", "a"]), (Some(1), why.into()));
+}
+
+#[test]
+fn a_byte_order_mark_is_ignored() {
+    let stage = Stage::new();
+    write(&stage.queue(), "\u{feff}{\"goals\": []}");
+    assert_eq!(rust(&stage, &["check"]), (Some(0), "OK\n".into()));
 }

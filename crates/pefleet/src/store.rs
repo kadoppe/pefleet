@@ -4,8 +4,9 @@
 //! `pid`. The queue is replaced with a rename, so readers need no lock.
 
 use std::ffi::OsString;
-use std::fs;
+use std::fs::{self, File};
 use std::io::{self, ErrorKind};
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process;
 use std::thread::sleep;
@@ -43,6 +44,11 @@ fn is_dead(owner: &str) -> bool {
     pid.is_some_and(|pid| !is_alive(pid))
 }
 
+/// Some editors begin a file with a byte order mark, and jq does not mind.
+pub fn without_mark(bytes: &[u8]) -> &[u8] {
+    bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
+}
+
 impl Store {
     fn beside(&self, ending: &str) -> PathBuf {
         let mut path = OsString::from(&self.path);
@@ -54,7 +60,8 @@ impl Store {
     pub fn json(&self) -> Result<Value, String> {
         let bytes =
             fs::read(&self.path).map_err(|error| format!("cannot read queue.json: {error}"))?;
-        serde_json::from_slice(&bytes).map_err(|error| format!("cannot read queue.json: {error}"))
+        serde_json::from_slice(without_mark(&bytes))
+            .map_err(|error| format!("cannot read queue.json: {error}"))
     }
 
     pub fn read(&self) -> Result<Queue, String> {
@@ -74,7 +81,7 @@ impl Store {
             match fs::create_dir(&dir) {
                 Ok(()) => match fs::write(dir.join("pid"), format!("{}\n", process::id())) {
                     Ok(()) => return Ok(Locked { store: self, dir }),
-                    // Another process has moved the directory away. See `take_away`.
+                    // pefleet.sh has taken the directory away. See `take_away`.
                     Err(error) if error.kind() == ErrorKind::NotFound => {}
                     Err(error) => {
                         let _ = fs::remove_dir_all(&dir);
@@ -85,7 +92,7 @@ impl Store {
                 Err(error) => return Err(failed(error.to_string())),
             }
             let owner = owner_of(&dir);
-            if is_dead(&owner) && self.take_away(&dir, &owner) {
+            if is_dead(&owner) && self.take_away(&dir) {
                 continue;
             }
             tried += 1;
@@ -97,26 +104,48 @@ impl Store {
         }
     }
 
-    /// Remove a lock whose owner is dead. False if that is not possible, so that it is no use to hurry.
-    fn take_away(&self, lock: &Path, owner: &str) -> bool {
+    /// Remove a lock whose owner is dead. False if that has to wait.
+    ///
+    /// Between a look at the owner and the removal, another process could do the same and get a lock of its
+    /// own, which would then be removed. So of the processes that use this code, only one at a time gets here.
+    /// `pefleet.sh` does not know about that. It can still lose a lock that it got in this very moment, as it
+    /// can among its own kind. Putting such a lock back would be worse: its owner may be done by then, and
+    /// nobody would remove it.
+    fn take_away(&self, lock: &Path) -> bool {
+        let Some(_turn) = self.turn() else {
+            return false;
+        };
+        if !is_dead(&owner_of(lock)) {
+            return true;
+        }
         let stale = self.beside(&format!(".lock.stale.{}", process::id()));
         // Left behind by a process that had our number
         let _ = fs::remove_dir_all(&stale);
-        // Of several processes that notice at once, only one succeeds with the rename.
-        if let Err(error) = fs::rename(lock, &stale) {
-            return error.kind() == ErrorKind::NotFound;
+        // pefleet.sh removes locks too, and only one succeeds with the rename.
+        match fs::rename(lock, &stale) {
+            Ok(()) => {
+                let _ = fs::remove_dir_all(&stale);
+                true
+            }
+            Err(error) => error.kind() == ErrorKind::NotFound,
         }
-        // Or another one was faster, and this is the lock it has got since. Give it back. If a third
-        // process has a lock by now, the owner finds out before it writes.
-        if owner_of(&stale) == owner || fs::rename(&stale, lock).is_err() {
-            let _ = fs::remove_dir_all(&stale);
-        }
-        true
+    }
+
+    /// The right to remove a stale lock, until this is dropped. It is a lock of the system on the directory of
+    /// the queue, so it leaves no file and ends with the process. `None` if another process has it.
+    fn turn(&self) -> Option<File> {
+        let dir = self.path.parent().filter(|dir| *dir != Path::new(""));
+        let dir = File::open(dir.unwrap_or(Path::new("."))).ok()?;
+        // SAFETY: flock touches no memory, and the file is open.
+        let failed = unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0;
+        // Some file systems have no such locks. Then it is as with pefleet.sh.
+        let busy = failed && io::Error::last_os_error().kind() == ErrorKind::WouldBlock;
+        (!busy).then_some(dir)
     }
 }
 
 impl Locked<'_> {
-    /// Another process may have taken the lock away. See [`Store::take_away`].
+    /// `pefleet.sh` may have taken the lock away. See [`Store::take_away`].
     fn is_ours(&self) -> bool {
         owner_of(&self.dir) == process::id().to_string()
     }

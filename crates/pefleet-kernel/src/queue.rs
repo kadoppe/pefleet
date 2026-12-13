@@ -53,8 +53,8 @@ impl Queue {
         self.goal(id).map(Goal::stamp)
     }
 
-    /// Can the rules read every goal?
-    pub(crate) fn check_types(&self) -> Result<(), String> {
+    /// Can the rules read every goal? Otherwise nothing but `Finish`, `Reset` and `Remove` gets a decision.
+    pub fn check_types(&self) -> Result<(), String> {
         self.goals.iter().try_for_each(Goal::check_types)
     }
 

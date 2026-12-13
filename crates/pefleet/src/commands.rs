@@ -28,6 +28,8 @@ pub fn run(settings: Settings, words: &[String]) -> Done {
     let engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().unwrap_or((&"help", &[]));
+    // Like no command at all
+    let command = if command.is_empty() { &"help" } else { command };
     match *command {
         "init" => init(&engine),
         "add" => add(&engine, rest),
@@ -119,7 +121,7 @@ const CANNOT_PARSE: &str = "cannot parse the arguments";
 /// The documents in a file. `None` if it cannot be read.
 fn documents(file: &Path) -> Option<Vec<Value>> {
     let bytes = fs::read(file).ok()?;
-    let documents = serde_json::Deserializer::from_slice(&bytes).into_iter();
+    let documents = serde_json::Deserializer::from_slice(store::without_mark(&bytes)).into_iter();
     documents.collect::<Result<_, _>>().ok()
 }
 
@@ -278,6 +280,8 @@ fn check(engine: &Engine) -> Done {
     }
     let mut found = branch_clashes(&json, &engine.settings.kernel.branch_prefix);
     let queue = Queue::from_json(json).map_err(cannot)?;
+    // Values of a wrong type stop most commands, whichever goal has them.
+    queue.check_types()?;
     found.extend(files::missing(&engine.settings, queue.goals()));
     if !found.is_empty() {
         return told(found.join("\n"));

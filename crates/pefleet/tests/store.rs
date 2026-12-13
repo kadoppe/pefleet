@@ -4,6 +4,8 @@ mod common;
 
 use std::fs;
 use std::process::{Command, Stdio};
+use std::sync::Barrier;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use common::{Stage, Temp, Version, read, write};
@@ -70,6 +72,31 @@ fn only_a_dead_owner_makes_a_lock_stale() {
     write(&dir.join("queue.json.lock/pid"), &format!("{}\n", dead()));
     drop(store.lock_within(0, SOON).unwrap());
     assert_eq!(names(&dir), ["queue.json"]);
+}
+
+/// Many notice at once that the owner is dead. Nobody may lose the lock to another one, and none may stay.
+#[test]
+fn a_stale_lock_is_taken_away_only_once() {
+    let dir = Temp::new();
+    let store = store(&dir);
+    let dead = dead().to_string();
+    for _ in 0..50 {
+        write(&dir.join("queue.json.lock/pid"), &dead);
+        let (start, inside) = (Barrier::new(8), AtomicU32::new(0));
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    let lock = store.lock_within(2000, Duration::from_millis(1)).unwrap();
+                    assert_eq!(inside.fetch_add(1, Ordering::SeqCst), 0);
+                    std::thread::yield_now();
+                    inside.fetch_sub(1, Ordering::SeqCst);
+                    drop(lock);
+                });
+            }
+        });
+        assert_eq!(names(&dir), ["queue.json"]);
+    }
 }
 
 #[test]
