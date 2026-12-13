@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
 
-use crate::drivers;
+use crate::drivers::{self, program::Program};
 use crate::settings::Settings;
 use crate::store::{Locked, Store};
 
@@ -118,8 +118,20 @@ impl Engine {
     }
 
     pub fn notify(&self, title: &str, body: &str) {
+        let own = self.settings.notifier();
+        let in_home = |own: Program| self.is_in_home(own.path.as_ref());
+        // The notification is shown in any case, also if this process has to end.
+        let trusted =
+            !own.is_some_and(in_home) || self.need_own_home().is_ok() || self.has_own_home();
+        self.show(title, body, trusted);
+    }
+
+    /// The same without a question to git. Unless `trusted`, a program in the directory of the queue does not run,
+    /// and the terminal shows the notification.
+    pub fn show(&self, title: &str, body: &str, trusted: bool) {
+        let own = self.settings.notifier();
+        let own = own.filter(|own| trusted || !self.is_in_home(own.path.as_ref()));
         if let Some(terminal) = self.settings.terminal(&self.settings.backend) {
-            let own = self.settings.notifier();
             drivers::notify(own.as_ref(), &*terminal, title, body);
         }
     }
@@ -137,6 +149,36 @@ pub fn complain(text: &str) {
 pub fn now() -> Time {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     since.map_or(0, |since| since.as_secs() as Time)
+}
+
+/// The other way round: what [`local_time`] has made, in seconds. In the hour that comes twice when the clock is set
+/// back, this can be the wrong one of the two.
+pub fn seconds(local: &str) -> Option<Time> {
+    let mut numbers = Vec::new();
+    let mut rest = local;
+    for (digits, end) in [(4, "-"), (2, "-"), (2, " "), (2, ":"), (2, ":"), (2, "")] {
+        let (number, after) = rest.split_at_checked(digits)?;
+        if !number.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        numbers.push(number.parse::<libc::c_int>().ok()?);
+        rest = after.strip_prefix(end)?;
+    }
+    if !rest.is_empty() {
+        return None;
+    }
+    // SAFETY: tm is a plain C structure, for which all zeros is a valid value.
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    tm.tm_year = numbers[0] - 1900;
+    tm.tm_mon = numbers[1] - 1;
+    tm.tm_mday = numbers[2];
+    tm.tm_hour = numbers[3];
+    tm.tm_min = numbers[4];
+    tm.tm_sec = numbers[5];
+    // Whether it is summer time is for the system to find out.
+    tm.tm_isdst = -1;
+    // SAFETY: the pointer is valid for the time of the call. As in `local_time`, nothing changes TZ meanwhile.
+    Some(unsafe { libc::mktime(&mut tm) } as Time)
 }
 
 pub fn local_time(time: Time) -> String {

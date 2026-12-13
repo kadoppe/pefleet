@@ -1,10 +1,7 @@
 //! `adopt`: put work into the queue that was started without pefleet, at a later step, as if pefleet had brought
 //! it there. The branch exists, and so may the worktree and even the agent.
 
-use std::collections::VecDeque;
-use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use pefleet_kernel::event::{AdoptedAgent, Asked};
 use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
@@ -13,7 +10,7 @@ use pefleet_kernel::{Event, Kind, Queue, Status, decide};
 use serde_json::{Value, json};
 
 use crate::commands::{
-    CANNOT_PARSE, Done, failure, need_queue, read_pipeline, read_steps, separated, told, value_of,
+    CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
 };
 use crate::drivers::git::Repo;
 use crate::drivers::program::Program;
@@ -21,10 +18,11 @@ use crate::drivers::{FoundAgent, Handover, Status as AgentStatus};
 use crate::engine::{Engine, Failure, now, say};
 use crate::files;
 use crate::launch;
+use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s] [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux]";
+const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux]";
 
 /// What the person has said
 #[derive(Default)]
@@ -40,7 +38,7 @@ struct Wish<'a> {
     base: &'a str,
     base_commit: &'a str,
     asked: Vec<&'a str>,
-    resources: &'a str,
+    resources: Vec<&'a str>,
     timeout: Option<&'a str>,
     cwd: &'a str,
     agent_args: &'a str,
@@ -59,9 +57,9 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
         prompt,
         ..Wish::default()
     };
-    let mut options: VecDeque<&str> = options.iter().copied().collect();
-    while let Some(option) = options.pop_front() {
-        let value = value_of(option, &mut options)?;
+    let mut options = Options::of(options);
+    while let Some(option) = options.pop() {
+        let value = options.value_of(option)?;
         let given = || match value {
             "" => told(format!("{option} is empty")),
             value => Ok(Some(value)),
@@ -72,7 +70,7 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
             }
             "--pipeline" => wish.steps = read_pipeline(settings, value)?,
             "--steps-file" => {
-                wish.steps = read_steps(&settings.cwd.join(value), "step definitions", value)?;
+                wish.steps = read_steps(&settings.here.join(value), "step definitions", value)?;
             }
             "--branch" => wish.branch = value,
             "--at" => wish.at = value,
@@ -82,7 +80,7 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
             "--base" => wish.base = value,
             "--base-commit" => wish.base_commit = value,
             "--asked" => wish.asked.push(value),
-            "--resources" => wish.resources = value,
+            "--resources" => wish.resources.extend(separated(value)),
             "--timeout-min" => wish.timeout = Some(value),
             "--cwd" => wish.cwd = value,
             "--agent-args" => wish.agent_args = value,
@@ -185,7 +183,7 @@ struct Found {
 fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
     let git = settings.git();
     let repo = |dir: &'_ Path| -> RepoAt { RepoAt(git.clone(), dir.into()) };
-    let cwd = logical(&settings.cwd.join(wish.cwd));
+    let cwd = logical(&settings.goal_dir(wish.cwd)?);
     if !cwd.is_dir() {
         return told("the working directory does not exist");
     }
@@ -210,7 +208,7 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
     let mut outlives = cwd.clone();
     let mut worktree = None;
     if let Some(given) = wish.worktree {
-        let top_of_it = repo(&settings.cwd.join(given)).at().toplevel();
+        let top_of_it = repo(&settings.here.join(given)).at().toplevel();
         let Some(wt) = top_of_it.filter(|wt| is_listed(wt)) else {
             return told(format!("not a worktree of {}: {given}", main.display()));
         };
@@ -346,21 +344,6 @@ impl RepoAt {
     }
 }
 
-/// The path as a shell sees it after `cd`: links stay, and `..` goes back along the path.
-fn logical(path: &Path) -> PathBuf {
-    let mut logical = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                logical.pop();
-            }
-            part => logical.push(part),
-        }
-    }
-    logical
-}
-
 fn below(dir: &Path, prefix: &str) -> PathBuf {
     // Joining nothing would add a slash.
     if prefix.is_empty() {
@@ -374,12 +357,6 @@ fn below(dir: &Path, prefix: &str) -> PathBuf {
 fn future_place(settings: &Settings, main: &Path, id: &str) -> PathBuf {
     let root = settings.worktrees().root_of(main);
     root.canonicalize().unwrap_or(root).join(id)
-}
-
-/// Are these the same directory?
-fn is_same(one: &Path, other: &Path) -> bool {
-    let place = |path: &Path| fs::metadata(path).ok().map(|m| (m.dev(), m.ino()));
-    place(one).is_some() && place(one) == place(other)
 }
 
 fn new_goal(wish: &Wish, found: &Found) -> Result<Map, Failure> {
@@ -396,7 +373,7 @@ fn new_goal(wish: &Wish, found: &Found) -> Result<Map, Failure> {
     set("prompt", json!(wish.prompt));
     set("cwd", json!(found.cwd.to_string_lossy()));
     set("after", json!([]));
-    set("resources", json!(separated(wish.resources)));
+    set("resources", json!(wish.resources));
     set("steps", wish.steps.clone());
     set("branch", json!(wish.branch));
     set("repo", json!(found.main.to_string_lossy()));
@@ -675,7 +652,7 @@ fn tell(
         };
         say(&format!("  worktree  {}{changes}", worktree.display()));
     }
-    let mut back = format!("To go back: pefleet rm {id}");
+    let mut back = format!("To go back: {}", settings.command(&format!("rm {id}")));
     if let Some(agent) = agent {
         let name = agent_name(id);
         let old = agent.old_name.as_deref();

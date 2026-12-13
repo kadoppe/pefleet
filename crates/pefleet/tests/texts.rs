@@ -89,7 +89,10 @@ fn waiting() -> Value {
         {"id": "h", "prompt": "x", "status": "park", "park_reason": "why\nnot", "resources": ["r"]},
         {"id": "i", "prompt": "x", "status": "park", "park_reason": "why", "done_ready_at": 5},
         {"id": "j", "prompt": "x", "status": "park"},
-        {"id": "k", "prompt": "x", "status": "pending", "resources": ["r"]}
+        {"id": "k", "prompt": "x", "status": "pending", "resources": ["r"]},
+        {"id": "l", "prompt": "x", "status": "pending", "resources": ["z"]},
+        {"id": "m", "prompt": "x", "status": "pending", "resources": ["z", "r"]},
+        {"id": "n", "prompt": "x", "status": "pending", "resources": ["z"]}
     ])
 }
 
@@ -619,12 +622,12 @@ fn every_command_goes_by_the_file_with_settings() {
     conf("PEFLEET_BACKEND=zellij\n");
     text += &format!(
         "\n=== another backend\n{}",
-        session(&stage, "herdr", &[&["help"]])
+        session(&stage, "herdr", &[&["next"]])
     );
     conf("echo no >&2\nexit 3\n");
     text += &format!(
         "\n=== a file that ends pefleet\n{}",
-        session(&stage, "herdr", &[&["help"]])
+        session(&stage, "herdr", &[&["next"]])
     );
     expect("settings.txt", &text);
     assert!(!stage.queue().exists());
@@ -863,6 +866,15 @@ fn a_request_with_a_gap_is_not_sent() {
             ),
         ),
         (
+            // Settled as none when the worktree was made, whatever is checked out by now
+            json!({"step": 1, "target": ""}),
+            What::Step,
+            format!(
+                "{}/prompts/all.md uses {{{{target}}}}, but the goal has none",
+                home.display()
+            ),
+        ),
+        (
             errand,
             What::Errand,
             format!(
@@ -952,6 +964,7 @@ fn what_an_extension_learns_about_its_goal() {
     let work = json!({"id": "a", "prompt": "x", "status": "running", "cwd": *stage.dir, "steps": steps,
         "worktree": *stage.dir, "branch": "b", "repo": "/r", "base_commit": "abc", "token": "0a1b",
         "transcript": stage.dir.join("projects/-w/s.jsonl"), "transcript_token": "0a1b",
+        "target": "main", "reached": {"one": {"at": 5, "commit": "def"}},
         "workdir": stage.dir.join("sub"), "attempts": {"one": 3}, "step_started_at": 77});
     let errand = json!({"id": "a", "prompt": "x", "status": "gate", "cwd": *stage.dir, "steps": steps, "step": 1,
         "errand": {"key": "conflict:1 2", "watcher": "w", "at": 88}, "step_started_at": 77});

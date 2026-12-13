@@ -16,18 +16,19 @@ pub struct Decision {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Effect {
     /// Prepare the place of the worker and start it, or find it. Answered by any number of `Learned`, and then
-    /// by `Launched` or `LaunchFailed`.
+    /// by `Launched`, `LaunchFailed` or `LaunchPutOff`.
     Launch { goal: String },
-    /// Build a prompt and send it. Answered by `Delivered` or `NotDelivered`, which repeat `what`.
+    /// Build a prompt and send it. Answered by `Delivered` or `NotDelivered`, which repeat `what`, or by
+    /// `LaunchPutOff`.
     Send {
         goal: String,
         what: What,
         text: String,
     },
-    /// Answered by `CheckAnswered`
+    /// Answered by `CheckAnswered` or `CheckOver`, which repeat `run`
     RunCheck {
         goal: String,
-        index: usize,
+        run: String,
         name: String,
     },
     /// Answered by `WatchAnswered`, which repeats `waited`
@@ -109,6 +110,8 @@ pub enum Need {
     Commands,
     /// [`crate::Facts::commit`]
     Commit,
+    /// [`crate::Facts::head`]
+    Head,
     /// The answer of the check at this position
     Check(usize),
     /// `arrived` of [`crate::Event::Recovered`]

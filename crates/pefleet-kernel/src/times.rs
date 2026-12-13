@@ -61,7 +61,7 @@ impl Place {
         let state = match status {
             Status::Waiting { .. } => State::Waiting,
             Status::Launching => State::Starting,
-            Status::Running { .. } | Status::Verifying { .. } => State::Working,
+            Status::Running { .. } => State::Working,
             Status::Park { .. } => State::Parked,
             Status::Gate { .. } => State::Gate,
             Status::Pending | Status::Done { .. } | Status::Other(_) => return None,

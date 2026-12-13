@@ -48,6 +48,7 @@ impl Engine {
             return Ok((queue, None));
         }
 
+        self.need_own_home_to_launch(id)?;
         let worktree = text(goal.get("worktree"));
         let worktree = Path::new(&worktree);
         let dir = settings.home.join("setup");
@@ -70,7 +71,7 @@ impl Engine {
             keep_children: true,
             stop: settings.stop,
             ..Run::new(
-                &program(goal, worktree, workdir),
+                &program(&settings.home, goal, worktree, workdir),
                 &["-c".into(), command.clone().into()],
                 &log,
             )
@@ -130,7 +131,7 @@ impl Engine {
     }
 }
 
-fn program(goal: &Goal, worktree: &Path, workdir: &Path) -> Program {
+fn program(home: &Path, goal: &Goal, worktree: &Path, workdir: &Path) -> Program {
     let about = [
         ("ID", goal.id().into()),
         ("WORKTREE", worktree.into()),
@@ -138,10 +139,12 @@ fn program(goal: &Goal, worktree: &Path, workdir: &Path) -> Program {
         ("BRANCH", text(goal.get("branch")).into()),
         ("REPO", text(goal.get("repo")).into()),
     ];
-    let env = about.map(|(name, value)| (format!("PEFLEET_GOAL_{name}").into(), Some(value)));
+    let about = about.map(|(name, value)| (format!("PEFLEET_GOAL_{name}").into(), Some(value)));
+    let mut env = about.to_vec();
+    env.push(("PEFLEET_HOME".into(), Some(home.into())));
     Program {
         path: "bash".into(),
-        env: env.to_vec(),
+        env,
     }
 }
 

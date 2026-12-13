@@ -1,0 +1,445 @@
+//! `pefleet wait`: end as soon as there is something that a person or their agent has to know.
+//!
+//! This reads the log and not the queue. Crashes, warnings, refused verdicts and the end of `run` are nowhere
+//! else, and a goal that has left its gate again is not at it any more in the queue. Only the kind,
+//! the goal and a few fixed words after them count. The rest is passed on as it is. docs/PATTERN.md has more on this.
+//!
+//! It changes neither the queue nor the log, and takes no lock. Its own file says how far it has read.
+
+use std::fs::{self, File};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use pefleet_kernel::text::{fmt_secs, one_line};
+use pefleet_kernel::{Goal, Queue, Status, Time};
+use serde_json::{Value, json};
+
+use crate::engine::{Engine, Failure, local_time, now, seconds};
+use crate::files;
+
+const POSITION: &str = "wait.json";
+const PAUSE: Duration = Duration::from_secs(1);
+/// So many rounds without a daemon are more than a restart, but at most this long
+const ROUNDS_GONE: u32 = 3;
+const GONE_AT_MOST: Duration = Duration::from_secs(60);
+
+/// Wait for something new and print it. With a limit, say after that time that there was nothing.
+pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), Failure> {
+    let start = Instant::now();
+    let (home, log) = (&engine.settings.home, &engine.settings.log);
+    let file = home.join(POSITION);
+    let known = Position::load(&file)?;
+    let is_first = known.is_none();
+    // The end of the log comes before the look at the queue. What happens in between is then told twice and not
+    // missed.
+    let mut position = match known {
+        Some(position) => position,
+        None => Position::at_the_end(log)?,
+    };
+    let queue = engine.store.read()?;
+    if is_first {
+        let events = waiting(&queue, now());
+        if !events.is_empty() {
+            print(&events, json)?;
+            return Ok(position.save(&file)?);
+        }
+        // If this process is stopped before anything happens, the next one goes on from here.
+        position.save(&file)?;
+    }
+    let patience = engine.settings.tick.saturating_mul(ROUNDS_GONE);
+    let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
+    loop {
+        let mut events = position.news(log)?;
+        let daemon = files::daemon(home).is_some();
+        if daemon {
+            position.gone_since = None;
+        } else {
+            let now = now();
+            // After the clock was set back, the count begins again.
+            let since = position.gone_since.filter(|since| *since <= now);
+            let since = *position.gone_since.insert(since.unwrap_or(now));
+            if events.is_empty() && !position.told_gone && now - since >= patience {
+                position.told_gone = true;
+                let run = engine.settings.command("run");
+                let text = format!("no daemon is running (start it with: {run})");
+                events.push(Event::new("no_daemon", None, now, text));
+            }
+        }
+        if events.is_empty() && limit.is_some_and(|limit| start.elapsed() >= limit) {
+            let text = nothing_new(&engine.store.read()?, daemon, now());
+            events.push(Event::new("timeout", None, now(), text));
+        }
+        if !events.is_empty() {
+            // In this order: if this process is stopped in between, the next one tells it again.
+            print(&events, json)?;
+            return Ok(position.save(&file)?);
+        }
+        sleep(PAUSE);
+    }
+}
+
+/// How far the log has been read, and what was said that is not in it
+#[derive(Default)]
+struct Position {
+    /// The number of bytes before the last line that was read
+    before: u64,
+    /// That line with its end, or nothing if none was read. If it is not there any more, the log is another one.
+    last: String,
+    /// Since when no daemon was found. Also for calls that are too short to tell a restart from an end
+    gone_since: Option<Time>,
+    /// The end of the daemon has been reported. This counts until the log has the start of another one.
+    told_gone: bool,
+}
+
+impl Position {
+    /// `None` if there is none yet, or if somebody has damaged it
+    fn load(file: &Path) -> Result<Option<Position>, String> {
+        match fs::read(file) {
+            Ok(bytes) => {
+                let found = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
+                let place = found["before"].as_u64().zip(found["last"].as_str());
+                Ok(place.map(|(before, last)| Position {
+                    before,
+                    last: last.into(),
+                    gone_since: found["gone_since"].as_i64(),
+                    told_gone: found["told_gone"] == true,
+                }))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("cannot read {}: {error}", file.display())),
+        }
+    }
+
+    fn at_the_end(log: &Path) -> Result<Position, String> {
+        let mut position = Position::default();
+        position.lines(log)?;
+        Ok(position)
+    }
+
+    /// The last of two that end at the same time wins. Readers never see half of it.
+    fn save(&self, file: &Path) -> Result<(), String> {
+        let new: PathBuf = file.with_extension(format!("json.tmp.{}", std::process::id()));
+        let text = json!({"before": self.before, "last": self.last, "gone_since": self.gone_since,
+            "told_gone": self.told_gone});
+        fs::write(&new, format!("{text}\n"))
+            .and_then(|()| fs::rename(&new, file))
+            .map_err(|error| {
+                let _ = fs::remove_file(&new);
+                format!("cannot write {}: {error}", file.display())
+            })
+    }
+
+    /// The complete lines after this position, which moves to their end. If the log is not the one that was read,
+    /// because it was shortened or replaced, all of it is new.
+    fn lines(&mut self, log: &Path) -> Result<String, String> {
+        let mut bytes = bytes_from(log, self.before)?;
+        let mut from = 0;
+        if !self.last.is_empty() {
+            from = line_ends(&bytes).next().unwrap_or(0);
+            if String::from_utf8_lossy(&bytes[..from]) != self.last {
+                // What is known about the daemon may be out of date too, because its start may be in the old log.
+                *self = Position::default();
+                bytes = bytes_from(log, 0)?;
+                from = 0;
+            }
+        }
+        // Somebody may be writing what comes after the last end.
+        let end = line_ends(&bytes).next_back().unwrap_or(0);
+        if end <= from {
+            return Ok(String::new());
+        }
+        let start = line_ends(&bytes[..end - 1]).next_back().unwrap_or(0);
+        self.before += start as u64;
+        self.last = String::from_utf8_lossy(&bytes[start..end]).into_owned();
+        Ok(String::from_utf8_lossy(&bytes[from..end]).into_owned())
+    }
+
+    fn news(&mut self, log: &Path) -> Result<Vec<Event>, String> {
+        let mut events = Vec::new();
+        for (at, entry) in entries(&self.lines(log)?) {
+            if entry.starts_with("RUN started") {
+                self.gone_since = None;
+                self.told_gone = false;
+            }
+            // The daemon ends right after this, which is no more news.
+            if entry.starts_with("RUN finished") {
+                self.told_gone = true;
+            }
+            events.extend(Event::of(at, &entry));
+        }
+        Ok(events)
+    }
+}
+
+/// A log that is not there yet is empty.
+fn bytes_from(log: &Path, from: u64) -> Result<Vec<u8>, String> {
+    let read = || {
+        let mut file = File::open(log)?;
+        file.seek(SeekFrom::Start(from))?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    read().or_else(|error: std::io::Error| match error.kind() {
+        ErrorKind::NotFound => Ok(Vec::new()),
+        _ => Err(format!("cannot read {}: {error}", log.display())),
+    })
+}
+
+/// Where the lines end that are complete
+fn line_ends(bytes: &[u8]) -> impl DoubleEndedIterator<Item = usize> {
+    let bytes = bytes.iter().enumerate();
+    bytes
+        .filter(|(_, byte)| **byte == b'\n')
+        .map(|(at, _)| at + 1)
+}
+
+/// The entries of the log with their times. A text with line breaks takes several lines, of which only the first
+/// one begins with the time.
+fn entries(lines: &str) -> Vec<(Time, String)> {
+    let mut entries: Vec<(Time, String)> = Vec::new();
+    for line in lines
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty())
+    {
+        let timed = line.split_at_checked(19);
+        let timed = timed.and_then(|(time, rest)| Some((seconds(time)?, rest.strip_prefix(' ')?)));
+        match (timed, entries.last_mut()) {
+            (Some((at, text)), _) => entries.push((at, text.into())),
+            (None, Some((_, entry))) => *entry += &format!(" {line}"),
+            (None, None) => {}
+        }
+    }
+    entries
+}
+
+struct Event {
+    event: &'static str,
+    goal: Option<String>,
+    at: Time,
+    text: String,
+}
+
+impl Event {
+    fn new(event: &'static str, goal: Option<&str>, at: Time, text: impl Into<String>) -> Event {
+        Event {
+            event,
+            goal: goal.map(String::from),
+            at,
+            text: text.into(),
+        }
+    }
+
+    /// An entry of the log, if it matters here: whatever leads to a notification, and what went wrong or came to
+    /// its end. Not what pefleet deals with by itself, such as a nudge.
+    fn of(at: Time, entry: &str) -> Option<Event> {
+        let (kind, rest) = entry.split_once(' ')?;
+        let about_run = |event, rest| Some(Event::new(event, None, at, rest));
+        match kind {
+            "RUN" => return about_run("run_finished", rest.strip_prefix("finished: ")?),
+            "VERDICT" => return about_run("verdict_ignored", rest.strip_prefix("ignored: ")?),
+            _ => {}
+        }
+        // Some errors are about no goal. An ID has no blanks.
+        let (goal, text) = match rest.split_once(": ") {
+            Some((goal, text)) if !goal.contains(' ') => (Some(goal), text),
+            Some(_) => (None, rest),
+            None => (Some(rest), ""),
+        };
+        let adopted = |status| {
+            text.split(", branch ")
+                .next()
+                .unwrap_or("")
+                .ends_with(status)
+        };
+        let event = match kind {
+            "GATE" => "gate",
+            "PARK" => "park",
+            "READY" => "ready",
+            "DONE" => "done",
+            // A person has taken it over in this state.
+            "ADOPT" if adopted(" (gate)") => "gate",
+            "ADOPT" if adopted(" (park)") => "park",
+            "MARK" if text.starts_with("set to done ") => "done",
+            "WATCH" => "watch",
+            "ERRAND" if text.starts_with("failed: ") => "errand_failed",
+            "ERROR" => "error",
+            "WARN" => "warning",
+            _ => return None,
+        };
+        let goal = goal.filter(|goal| !goal.is_empty());
+        Some(Event::new(event, goal, at, text))
+    }
+
+    /// What outside programs get. The README says what the keys mean, and promises that this stays so.
+    fn json(&self) -> Value {
+        json!({"event": self.event, "goal": self.goal, "at": self.at, "text": self.text})
+    }
+
+    fn line(&self) -> String {
+        let mut line = format!("{} {}", local_time(self.at), self.event);
+        if let Some(goal) = &self.goal {
+            line += &format!(" {goal}");
+        }
+        if !self.text.is_empty() {
+            line += &format!(": {}", self.text);
+        }
+        line
+    }
+}
+
+/// Unlike [`crate::engine::say`], this fails if nobody gets it. It is told again then.
+fn print(events: &[Event], json: bool) -> Result<(), String> {
+    let mut text = String::new();
+    for event in events {
+        let line = if json {
+            event.json().to_string()
+        } else {
+            event.line()
+        };
+        text += &line;
+        text.push('\n');
+    }
+    let mut out = std::io::stdout();
+    out.write_all(text.as_bytes())
+        .and_then(|()| out.flush())
+        .map_err(|error| format!("cannot print what is new: {error}"))
+}
+
+/// The goals that wait for a person now, as if they had just begun to
+fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
+    let event = |goal: &Goal| {
+        let (event, since, text) = match goal.status() {
+            Status::Gate { .. } => {
+                let text = format!("waiting for a person at {}", goal.step_label());
+                ("gate", "gate_since", text)
+            }
+            Status::Park { .. } => {
+                let reason = one_line(goal.text("park_reason").unwrap_or_default());
+                ("park", "parked_at", reason.trim_end().into())
+            }
+            _ => return None,
+        };
+        let at = Some(goal.int(since)).filter(|at| *at > 0).unwrap_or(now);
+        Some(Event::new(event, Some(goal.id()), at, text))
+    };
+    queue.goals().iter().filter_map(event).collect()
+}
+
+/// What an agent wants to know after a long silence: is anything still going on, and is it up to a person?
+fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
+    let daemon = if daemon { "the" } else { "no" };
+    let waiting = waiting(queue, now);
+    let waiting = waiting.iter().map(|event| {
+        let goal = event.goal.as_deref().unwrap_or_default();
+        let since = fmt_secs((now - event.at).max(0));
+        format!("{goal} ({} for {since})", event.event)
+    });
+    let waiting: Vec<String> = waiting.collect();
+    let waiting = if waiting.is_empty() {
+        "no goal".into()
+    } else {
+        waiting.join(", ")
+    };
+    format!("nothing new, {daemon} daemon is running, waiting for a person: {waiting}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(log: &str) -> Vec<(&'static str, Option<String>, String)> {
+        let events = entries(log);
+        let events = events
+            .into_iter()
+            .filter_map(|(at, entry)| Event::of(at, &entry));
+        events.map(|e| (e.event, e.goal, e.text)).collect()
+    }
+
+    /// `tests/run.sh` has the entries that real goals lead to. These are the ones that are hard to get there.
+    #[test]
+    fn only_the_start_of_an_entry_says_what_it_is() {
+        for (entry, event, goal, text) in [
+            ("DONE a", "done", Some("a"), ""),
+            (
+                "MARK a: set to done by a person",
+                "done",
+                Some("a"),
+                "set to done by a person",
+            ),
+            (
+                "READY a: completion conditions met",
+                "ready",
+                Some("a"),
+                "completion conditions met",
+            ),
+            ("WATCH a: ci: why: x", "watch", Some("a"), "ci: why: x"),
+            (
+                "ERRAND a: failed: gone",
+                "errand_failed",
+                Some("a"),
+                "failed: gone",
+            ),
+            (
+                "ADOPT a: at 2/3 look (gate), branch x",
+                "gate",
+                Some("a"),
+                "at 2/3 look (gate), branch x",
+            ),
+            (
+                "ADOPT a: at 1/3 one (park), branch x, agent p1 is now pf-a",
+                "park",
+                Some("a"),
+                "at 1/3 one (park), branch x, agent p1 is now pf-a",
+            ),
+            ("WARN a: careful", "warning", Some("a"), "careful"),
+            (
+                "ERROR a: watching the goal crashed: x",
+                "error",
+                Some("a"),
+                "watching the goal crashed: x",
+            ),
+            (
+                "ERROR starting goals crashed: x",
+                "error",
+                None,
+                "starting goals crashed: x",
+            ),
+        ] {
+            let line = format!("2026-12-13 20:27:29 {entry}\n");
+            let expected = (event, goal.map(String::from), text.to_string());
+            assert_eq!(found(&line), [expected], "{entry}");
+        }
+        for entry in [
+            "NUDGE a: PARK b: x",
+            "CHECK a: tests: GATE b: x",
+            "ERRAND a: from ci (k): failed: x",
+            "ERRAND a: done",
+            "ADOPT a: at 3/3 two (waiting), branch x",
+            "MARK a: set to pending by a person",
+            "VERDICT a: approved gate review (by x, y)",
+            "RUN started (up to 2 goals, every 20s)",
+            "",
+        ] {
+            let line = format!("2026-12-13 20:27:29 {entry}\n");
+            assert_eq!(found(&line), [], "{entry}");
+        }
+    }
+
+    #[test]
+    fn a_text_can_have_several_lines() {
+        let log =
+            "half a line\n2026-12-13 20:27:29 PARK a: one\nDONE b\n\n2026-12-13 20:27:30 DONE c\n";
+        let expected = [
+            ("park", Some("a".into()), "one DONE b".into()),
+            ("done", Some("c".into()), String::new()),
+        ];
+        assert_eq!(found(log), expected);
+        let at = seconds("2026-12-13 20:27:29").unwrap();
+        assert_eq!(local_time(at), "2026-12-13 20:27:29");
+        assert_eq!(seconds("2026-12-13 20:27:2x"), None);
+    }
+}

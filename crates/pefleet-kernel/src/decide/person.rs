@@ -5,7 +5,7 @@ use super::{Done, Work};
 use crate::effect::{Kind, Need, Refusal, What};
 use crate::event::{Answer, CheckResult, Facts, Origin, Stop};
 use crate::json::{self, get};
-use crate::queue::{Goal, Stamp};
+use crate::queue::{Check, Goal, Stamp};
 use crate::status::Status;
 use crate::text;
 
@@ -143,15 +143,28 @@ impl Work<'_> {
         Ok(())
     }
 
-    fn parked(&self, id: &str) -> Result<&Goal, Refusal> {
+    pub(super) fn parked(&self, id: &str) -> Result<&Goal, Refusal> {
         let parked = |g: &&Goal| matches!(g.status(), Status::Park { .. });
         let goal = self.queue.goal(id).filter(parked);
         goal.ok_or_else(|| Refusal::no(format!("{id} is not parked")))
     }
 
+    /// If parked goals do not hold their resources, another one may have taken them.
+    pub(super) fn resources_free(&self, goal: &Goal) -> Done {
+        let (id, park_holds) = (goal.id(), self.config.park_holds);
+        if goal.can_have(&self.queue.held_except(id, park_holds)) {
+            return Ok(());
+        }
+        let taken = self.queue.waiting_on(goal, park_holds).join(",");
+        Err(Refusal::no(format!(
+            "{id} needs resources that another goal holds ({taken}). Try again when they are free"
+        )))
+    }
+
     /// Resume a parked goal at the step where it stopped, with a new token.
     pub fn resume(&mut self, id: &str, message: &str, alive: bool, token: &str) -> Done {
         let goal = self.parked(id)?;
+        self.not_checked(goal)?;
         if !alive {
             // The next round starts a new worker. At the first step, that equals a fresh start.
             if goal.step_idx() == 0 {
@@ -171,14 +184,7 @@ impl Work<'_> {
             }
             return Ok(());
         }
-        // If parked goals do not hold their resources, another one may have taken them.
-        let park_holds = self.config.park_holds;
-        if !goal.can_have(&self.queue.held_except(id, park_holds)) {
-            let taken = self.queue.waiting_on(goal, park_holds).join(",");
-            return Err(Refusal::no(format!(
-                "{id} needs resources that another goal holds ({taken}). Try again when they are free"
-            )));
-        }
+        self.resources_free(goal)?;
         // If the worker was never given this step (parked before that) or there is undelivered feedback, send
         // the whole request for the step. Otherwise send only the instruction to continue.
         let prompted = json::same(goal.get("prompted_step"), &goal.step_idx().into());
@@ -216,6 +222,8 @@ impl Work<'_> {
         }
         let goal = self.parked(id)?.clone();
         self.unmoved_for_person(id, seen)?;
+        // Another `accept`, or a check that was cancelled
+        self.not_checked(&goal)?;
         let look = Look {
             goal: &goal,
             facts,
@@ -228,12 +236,20 @@ impl Work<'_> {
         }
         let now = self.now;
         let duty = goal.duty();
-        for i in 0..self.check_count(id) {
-            let (name, warns) = duty.check(i).unwrap_or_default();
+        for i in 0..json::items(&duty.checks).len() {
+            let Check { name, warns } = duty.check(i).ok_or(Refusal::no("not a check"))?;
+            // What the answers stand for, from before the first one
+            let (commit, head) = (look.commit()?, look.head()?);
             let answer = checks.get(i).filter(|c| c.name == name);
             let answer = answer.ok_or(Refusal::need(Need::Check(i)))?;
+            if answer.commit != commit || answer.head != head {
+                return Err(Refusal::no(format!(
+                    "the work of {id} has changed while it was checked, so nothing was done. Use accept again"
+                )));
+            }
             let message = &answer.message;
             match answer.answer {
+                // `check_over` has logged what it said.
                 Answer::Fine => {}
                 Answer::Fix if warns => {
                     self.update(id, |g| g.warn(name, message, now));
@@ -254,14 +270,15 @@ impl Work<'_> {
         // If a work step follows, let the normal selection give it resources and a slot (as approve does).
         let park_holds = self.config.park_holds;
         let kept = goal.holds(park_holds);
-        let held = self.queue.held_except(id, park_holds);
+        let next = goal.step_idx() + 1;
+        let taken = self.queue.taken_at(&goal, next, park_holds);
         self.queue.advance(id, park_holds, now);
         self.update(id, |g| {
             g.mark_reached(commit, now);
             g.set("accepted_by_human_at", now);
             g.del(&["done_ready_at", "parked_at"]);
             if g.status() == Status::Launching {
-                g.wait_turn(&kept, &held);
+                g.wait_turn(&kept, &taken);
             }
         });
         self.log(format!(
@@ -281,6 +298,7 @@ impl Work<'_> {
         }
         let now = self.now;
         self.update(id, |g| {
+            g.cancel_check();
             g.end_errand("cancelled", None, now);
             g.set("status", status);
             g.set("marked_by_human_at", now);

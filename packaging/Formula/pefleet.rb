@@ -40,7 +40,7 @@ class Pefleet < Formula
     assert_equal "pefleet #{version}", shell_output("#{bin}/pefleet --version").strip
     system bin/"pefleet", "init"
     # `check` finds the prompts and checks of the pipeline only if the files are in their place.
-    system bin/"pefleet", "add", "hello", "Say hello", "--pipeline", "quick"
-    assert_equal "OK", shell_output("#{bin}/pefleet check").strip
+    system bin/"pefleet", "add", "hello", "Say hello", "--pipeline", "quick-pr"
+    assert_match(/\AOK: /, shell_output("#{bin}/pefleet check"))
   end
 end

@@ -49,7 +49,8 @@ pending ----> launching ----> running ----> done
 `park` means that the goal does not move on by itself and waits for a person. See "Timeouts and
 park". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
 list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
-the goal goes straight from `running` back to `launching`.
+the goal goes straight from `running` back to `launching`. A launch that is put off before its prompt is
+sent goes back to `waiting`.
 
 ## Why dependencies and resources are declared separately
 
@@ -72,13 +73,14 @@ Using `after` for exclusion makes a person invent an order that does not exist. 
 `archive-flag` were placed after `tags-schema` in this example. Whenever `tags-schema` stopped to
 wait for a person, the unrelated `archive-flag` would be stuck until it was done, even if the
 resource was free in the meantime. With `resources`, whichever goal can run takes the resource once
-it is free.
+it is free. If several can, there is an order (see "Who goes first").
 
 The reverse does not work either. Exclusion only promises that two goals do not run at the same
 time. It says nothing about which one goes first.
 
 Which goals can start should be a function of the queue and nothing else. A goal can start when its
-state is `pending`, every entry in `after` is met, and no other goal holds a resource it declares.
+state is `pending`, every entry in `after` is met, no other goal holds a resource it declares, and no
+goal that is ahead of it needs one.
 The minimal implementation puts this in one function, `claimable`. Because it is a function, the
 same calculation can also show why a goal has not started (the WAITING-ON column of `list`).
 
@@ -90,8 +92,8 @@ expected to take long, releasing fits better (see "Where to put gates"). When pa
 their resources, resuming one has to check that they are free again. If they are not, the command
 refuses and changes nothing.
 
-A person can get around this. Finishing or resetting a goal frees its resources at once, even if the
-worker is still writing, and so does rejecting a parked goal to a step that does not need them. The
+A person can get around this. Finishing or resetting a goal frees its resources at once, or when a
+check that still runs has ended (see "Checks from outside"), even if the worker is still writing, and so does rejecting a parked goal to a step that does not need them. The
 next goal may then start and use the same resource. A busy worker could keep the resources until it
 is idle, but one that is stuck would block them for good, and these commands are the way out for
 exactly that case. So the command does what it was told, then asks the terminal, and warns if the
@@ -235,8 +237,41 @@ A check sends the worker back once. A worker that did not fix the problem after 
 rarely does so the second time. The request carries a new token: the declaration that was just checked
 is still on the screen, and with the old token it would count as the next one.
 
+A check that passes may have done something, and not only looked. The one that lands work does (see
+"Landing"). Nothing guarantees that a check runs only once: the orchestrator can stop between the end of
+the check and the write of its answer, and then asks again. So such a check first looks whether its work
+is already done. What it prints goes to the log, because nothing else would show what it did.
+This also holds if a person has finished the goal in the meantime: the decision stands, but the check
+has done its work.
+
 Checks run inside the round. This keeps the order of events simple, at the price that a slow check
 delays all goals, which is why there is a time limit.
+
+A check is a program that works in the worktree of the goal, and it can outlive the decision that made
+it necessary. A person finishes or resets the goal, or the orchestrator dies. If only the status said
+that a check runs, the next worker could start in a worktree in which the old check is still
+building, and another goal could take a database that the check still uses. The queue therefore has a
+record of the check next to the status. The status changes at once when a person decides. The record
+stays until the program has really ended, and until then the resources stay taken and the goal does not
+begin again.
+
+The queue alone cannot tell whether the program is still alive. The check holds a lock on a file, which
+the system releases when the last process that has it ends, whatever became of the orchestrator. The
+file is there before the record is, so whoever reads the record can ask.
+
+An answer says something about the work that the check saw. A worker that has declared completion can
+still go on. So the orchestrator notes the commits when the first check begins, and an answer counts
+only if they are the same after the last one. Otherwise a goal could pass with a commit that nobody
+has tested. If a check itself changes the work each time, repeating it would never end, so after three
+times a person has to look.
+
+A check that cannot tell yet is asked again alone. Those before it have already answered for the same
+commit.
+
+A check can need programs that are not there. It names them in a comment, and the command that looks
+for obstacles before the first goal reads it. Nobody else knows: a table in the orchestrator would be
+wrong as soon as somebody copies and changes a check, and a check that is asked could do its work
+instead of answering.
 
 ## A separate working directory for each goal
 
@@ -262,6 +297,41 @@ the main checkout.
 
 The location is a setting. If the directory cannot be created, for example because the parent is not
 writable, the goal is parked.
+
+### One queue per repository
+
+With many worktrees, "the current directory" says little. A person looks into the worktree of a goal and
+wants to approve it from there, and a worker in it may ask for the list. If the queue belonged to the
+current directory, each of them would find another one, or an empty one. So there is one queue per
+repository, in the main checkout, and every command finds it from everywhere.
+
+- **A copy in a worktree is never used.** Untracked files are copied into worktrees, and the state can be
+  among them. A copy looks exactly like a queue that somebody made there on purpose, so the orchestrator
+  does not try to tell them apart. It uses the one in the main checkout and says that there is another.
+- **It does not begin an empty queue beside another one that it can see.** To a person that would look
+  as if all goals were gone. It stops and names the command for each of the two wishes.
+- **A goal means the same wherever it is added.** Its starting point and its directory come from the main
+  checkout. If they came from the worktree in which the person happens to be, the goal would start from
+  another commit, and lose its directory when that worktree is cleaned up.
+- **The repository cannot say where its queue is.** The settings next to the queue are a script. A tracked
+  file that names the place would let a clone or a pull choose which script runs. The configuration
+  of git is local, so it can name one. Files that it includes do not count, because they can be tracked.
+- **The repository cannot bring the queue with it.** The directory contains programs: the settings and the
+  checks. If git tracks anything in it, everybody who can change the repository could choose what runs, so
+  the orchestrator stops before it uses any of it. It compares what the file system finds, not names, because
+  two spellings that git tells apart can be the same directory. If git cannot answer, it stops too. A person
+  can still name such a directory in the environment, because then somebody has decided it.
+- **The answer does not last.** A pull can add files while the daemon runs, also where git ignores the
+  directory. So the daemon asks again before it uses a file, and once more when a check or a watcher has
+  ended, because that can take long. Once per round would not be enough for that reason. git writes the files
+  before it lists them, and a lock file shows that it is at work, so the daemon waits for that. A copy of the
+  person's files from the start would not help with the queue itself, which can be replaced too, and an edit
+  of one's own rules would no longer count at once.
+- **After a no, the daemon ends.** It treats that like a signal, so no goal fails, and a launch is put off.
+  It does not wait for a better answer. When git has forgotten the files, they may still be there, and only
+  a person can tell whose they are. Starting the daemon again is that decision.
+- **Where git cannot name the main checkout, it does not guess.** This is so for a bare repository. The
+  place has to be set once.
 
 ### The starting point of the branch
 
@@ -482,9 +552,12 @@ examine.
 
 Cleaning up is a separate command, `clean`, that a person runs. It only handles finished goals,
 leaves the removal to git, and never forces it. If there are uncommitted changes or untracked files
-that are not ignored, git refuses and the worktree stays. Branches are never deleted, so the results
-remain on them. The worker's place in the terminal loses its working directory, so it is closed, but
-only if the worktree was removed.
+that are not ignored, git refuses and the worktree stays. git does not refuse if `HEAD`
+is detached at a commit that no branch or tag contains, so pefleet looks for that itself and keeps such
+a worktree too. Branches are never deleted, so the results remain on them. The worker's place in the
+terminal loses its working directory, so it is closed, but only if the worktree was removed. A worktree
+that does not exist any more, and that git does not list either, counts as removed: pefleet may have
+died before it wrote that down, and the rest still has to be done.
 
 ## Confirming that a prompt arrived
 
@@ -848,9 +921,9 @@ Resources can be declared on a goal and on a step. Those on the goal are held fo
 goal runs, those on a step only during that step. If only the implementation changes the schema,
 other goals can use that resource during the design.
 
-If another goal holds a resource that the next step needs, the goal waits. While waiting, it
-releases everything it held. It resumes when all the resources of the goal and the next step are
-free, and takes them all at once.
+If another goal holds a resource that the next step needs, or needs it and goes first, the goal
+waits. While waiting, it releases everything it held. It resumes when it is its turn and all the
+resources of the goal and the next step are free, and takes them all at once.
 
 It releases everything to avoid a deadlock. If goal A holds X and waits for Y while goal B holds Y
 and waits for X, neither ever moves. When goals wait with empty hands and take everything at once,
@@ -858,8 +931,37 @@ this cannot happen. The price is that even resources declared on the goal are no
 waits. Between two work steps, that only happens when there is an actual conflict over the next one.
 Otherwise the goal keeps what it has and goes on.
 
-Waiting goals resume before pending ones start. Finishing work that is already under way shortens
-the time that a working tree and a worker are kept around.
+### Who goes first
+
+When something becomes free, several goals can be waiting for it. If whoever looks first gets it, a goal
+that needs little passes one that needs more again and again. A running goal has an advantage too: it
+completes a step and takes what the next one needs in the same write, before anybody who waits gets a
+look. Approved goals, which only had to be landed, lost as much time to this as to a lack of slots.
+
+So all goals that could go on stand in one line: first those that only have to land, then those under way,
+then new ones, and within each group in the order of the queue. Nobody takes a resource that somebody
+further ahead needs, whether a goal starts, moves on or is approved. Landings come first because they are
+short and a person has already looked. Goals under way come before new ones because finishing them
+shortens the time that a working tree and a worker are kept around.
+
+Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
+reservation counts. Otherwise the goal ahead would wait for the holder, and the holder for the goal ahead.
+
+The price is that a resource can be idle while the goal ahead waits for a second one. The goal ahead does not
+reserve the first one, because holding one resource while waiting for another leads to deadlocks. Keeping clear
+holds nothing. It is also worth it only if the wait ends by itself. If a goal waits for something that another
+goal holds at a gate or parked, only a person can end that, so it is not in line and nobody keeps clear for it.
+The moment the person does, it is in line again, and the goal that goes on takes nothing new in front of it.
+
+Nobody can take what the first in line needs, and those who hold it get on by themselves, so the first in
+line always gets its turn. One gap remains: goals under way can pass a new goal for as long as somebody
+keeps adding goals that start without the resource that it needs.
+
+The limit on goals at a time protects tokens, the machine and the attention of a person. A landing costs little
+of that, so it does not wait for a slot. The pipeline marks such a step, because the orchestrator
+cannot tell a short last step from a long one. Two conditions keep the mark harmless. It has to be the last
+step, or the surplus would stay. And it has to have resources of its own, or all approved goals could
+land at once. The step still counts once it runs, so no other goal starts until the surplus is gone.
 
 ### What happened between steps
 
@@ -912,7 +1014,7 @@ the goal is queued, and is expressed by not queueing it.
 Resources are handled differently at a gate than in park. A gate is expected to take as long as
 people take, and the worker has finished its work and is waiting. By default, a gate therefore
 releases the goal's resources, and other goals go ahead. After the approval, the goal is treated
-like any goal that waits for resources, and the next step begins once they are free.
+like any goal that waits for resources, and the next step begins once they are free and it is its turn.
 
 At some stops, a rejection is expected to resume the work on the same resources, for example while
 waiting for a review. There the goal should keep them. With `hold` on a gate, it keeps its own
@@ -934,7 +1036,8 @@ released the resources, another goal may have them by then. If it kept them, the
 them in this short time, or `hold` would be worth little. It therefore reserves what its next step
 needs until it resumes. The same goes for a parked goal that kept its resources.
 
-The reservation is all or nothing. If another goal holds part of what the next step needs, the goal
+The reservation is all or nothing. If another goal holds part of what the next step needs, or is ahead in
+line and needs a part that this goal does not hold yet, the goal
 releases everything and waits with empty hands, like any other. Holding one resource while waiting
 for another is what leads to deadlocks.
 
@@ -974,6 +1077,48 @@ undo, so a person does it if it is needed.
 A parked goal can be sent back to an earlier work step with the same command. This is for cases such
 as a goal parked during the implementation, where it turns out that the design was based on a wrong
 assumption. To continue the same step, resume it instead.
+
+### Landing
+
+The gate before a merge is one of the typical ones above. Without pull requests, somebody then has to do
+the merge, and with several approved goals, each one needs the trunk with the one before it, and a new
+run of the tests. This can be a step after the gate. An approval there means that the work may go in.
+
+The work is divided as everywhere else. Merging can need understanding, so the worker does that, in its
+own worktree. Moving the trunk must be right every time, so a program does that: a check at the end of
+the step. It moves the trunk only if that is still the commit that was merged and tested, and git
+itself compares the two. An agent that is told the same would be one forced move away from losing work.
+
+The trunk belongs to a person, and is usually checked out where they work. To move only the branch
+would leave their files behind. They would look like changes that undo the landed work, and the next
+commit could do just that. So the files are updated with the branch. git can do this without touching
+anything it does not have to, and refuses if something is in the way. Stashing the changes of the
+person and bringing them back was rejected: that can end in a conflict, in a checkout that nobody is
+looking at. If it cannot be done safely, the goal is parked, like everything that code cannot decide.
+
+**What an approval covers.** The person approved one commit, and something else lands, because the trunk
+has moved on. Asking again every time would make the approval worthless. Never asking would let code in
+that nobody has seen. What git makes of the approved commit and the trunk without help needs no new
+look. Neither do files in which git found a conflict, since resolving these is what the worker was asked
+to do. Everything else does. The check repeats the merge on its own and compares, so this does not
+depend on what the worker says. For the same reason, the commits of another goal that has not landed
+need a look, even if they came in before the approval: the person who approved one goal may not know
+that it brings another one.
+
+The person answers with `accept`. The check remembers what it has shown, and lets exactly that pass when
+a person runs it. The record alone would not be enough, because the orchestrator could stop after
+writing it and before anybody was asked.
+
+**A trunk that keeps moving.** A person may commit to the trunk while the tests run. The worker looks
+once more before it declares completion, and a check of its own looks after that. It is apart from the
+others because a check sends the worker back only once, and a moving trunk is not a mistake of the
+worker. Each has a limit, and after that a person is asked.
+
+An approved goal does not wait for a slot, and comes before all others (see "Who goes first"). One goal
+lands at a time. The step holds a resource for that, and the one for running all tests too, because it
+may have to. Both are taken at once, so there is no deadlock. A goal that is parked while
+landing keeps them. That holds up the others, but it also means that the result is still up to date when
+the person has made room for it.
 
 ### Receiving verdicts from outside
 
@@ -1137,6 +1282,38 @@ those that were taken over. A number that is known to be too small is more usefu
 wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
+
+### Telling an agent that something happened
+
+The person who looks after the queue can hand this over to an agent. A notification does not reach an
+agent, but the end of a command does. So there is a command that ends when something happens. The agent
+runs it in the background and starts it again afterwards.
+
+It could learn from the queue or from the log. The queue is the source of truth for state, but this is
+about events. Crashes, warnings, refused verdicts and the end of the daemon are not in the queue. And two
+looks at it miss what came and went in between: a goal that was approved and is at its next gate by now
+looks as if it had never moved. The command would need a copy of the queue to compare with, and the log
+for the rest. The log has everything in its order, and how far it has been read is a single number.
+
+The price is that a program reads the log, which is written for people. Only the
+kind, the goal and a few fixed words after them count, and they are written by the same program. What outside programs
+get is another form, with a promise.
+An event whose line was never written, because the orchestrator was killed right after the change, is
+missed. The notification about it is lost in the same way.
+
+The first call has no position in the log. All of the log would be old news, and only what comes after the
+call would hide a goal that has been waiting for a while. So this one time, the command takes the goals
+that wait for a person from the queue.
+
+The position is written after the output. If something fails in between, an event is told twice. The other
+order would lose it. Two of these commands at the same time do not exclude each other: one that was
+forgotten in the background would otherwise keep the next one from running. Each reads on from where it
+began, and while both run, both tell the same. What the forgotten one tells while no other runs reaches
+nobody. That is why a new agent begins with the goals that wait now.
+
+Which events count follows from one rule: those for which a person gets a notification, and those that say
+that something went wrong or came to its end. A nudge is not among them, because the orchestrator deals
+with it by itself.
 
 ### Taking over work in progress
 

@@ -8,13 +8,16 @@ use std::time::{Duration, Instant};
 
 use pefleet_kernel::json::{get, int};
 use pefleet_kernel::rules::Outlook;
-use pefleet_kernel::{Effect, Event, Goal, Queue, Status, What};
+use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 
 use crate::chain::{Chain, contain};
+use crate::checks::Locks;
 use crate::engine::{Engine, Failure, complain, now};
 use crate::{facts, files, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
+/// For how many seconds after its limit the program of a check may go on before a person hears of it
+const OVERTIME_SECS: u64 = 60;
 
 fn is_sending(goal: &Goal) -> bool {
     goal.has_errand() && !goal.errand_sent()
@@ -26,6 +29,10 @@ fn is_running(goal: &Goal) -> bool {
 
 fn is_parked(goal: &Goal) -> bool {
     matches!(goal.status(), Status::Park { .. })
+}
+
+fn has_running_check(goal: &Goal) -> bool {
+    goal.running_check().is_some()
 }
 
 fn is_launching(goal: &Goal) -> bool {
@@ -44,16 +51,21 @@ impl Engine {
             "collecting the result of the errand",
             |id| self.observe(id, Goal::errand_sent),
         );
-        // Approvals that waited for an errand come before anything that could start another one.
-        if errands {
-            verdicts::apply(self);
-        }
         self.each(is_running, "collecting the result", |id| {
             self.observe(id, is_running)
         });
         self.each(is_parked, "watching the parked goal", |id| {
             self.observe(id, is_parked)
         });
+        // In goals of every status: `done` and `reset` do not end a program.
+        self.each(has_running_check, "recovering the check", |id| {
+            self.recover_check(id)
+        });
+        self.run_checks();
+        // Approvals that waited for an errand come before anything that could start another one.
+        if errands {
+            verdicts::apply(self);
+        }
         self.start_goals();
         self.watch_goals();
     }
@@ -116,6 +128,61 @@ impl Engine {
             arrived: known.arrived,
         })?;
         Ok(())
+    }
+
+    /// Does the program of a check still run? If it has lost its pefleet, wait for its end, because it may still
+    /// change the worktree. Then the check begins again, or its record goes away if nobody wants the answer.
+    ///
+    /// This process waits for each check that it starts, so none of its own runs now.
+    pub fn recover_check(&self, id: &str) -> Chain<()> {
+        let queue = self.store.read()?;
+        let Some(check) = queue.goal(id).and_then(Goal::running_check) else {
+            return Ok(());
+        };
+        let (locks, run) = (Locks::new(&self.settings.home), &check.run);
+        let held = locks.is_held(run);
+        let held = held.map_err(|error| {
+            let name = &check.name;
+            format!("cannot tell whether the check {name} still runs: {error}")
+        })?;
+        if !held {
+            // Its answer is written before the lock is free. So if somebody was faster, this one is refused.
+            self.check_over(id, run, Over::Crashed)?;
+            locks.forget(run);
+            return Ok(());
+        }
+        let limit = self.settings.extension_limit;
+        let runs_for = now().saturating_sub(check.started_at);
+        let overdue =
+            u64::try_from(runs_for).is_ok_and(|secs| secs > limit.as_secs() + OVERTIME_SECS);
+        match locks.abandoned(run) {
+            Some(group) if overdue && !limit.is_zero() && !check.stuck => {
+                self.check_over(id, run, Over::Stuck(group))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Run the checks that are due, one after the other.
+    fn run_checks(&self) {
+        while !self.settings.stopped() {
+            let queue = self.look();
+            let Some(id) = queue.as_ref().and_then(Queue::next_check).map(Goal::id) else {
+                return;
+            };
+            let what = format!("{id}: running the check");
+            let crashed = self.end(&what, contain(|| self.run_check(id)));
+            // If it did not even begin, trying again at once would fail again.
+            if crashed && self.is_still_due(id) {
+                return;
+            }
+        }
+    }
+
+    fn is_still_due(&self, id: &str) -> bool {
+        let queue = self.look();
+        let next = queue.as_ref().and_then(Queue::next_check);
+        next.is_none_or(|goal| goal.id() == id)
     }
 
     /// Start and resume goals as long as there is room.
@@ -214,8 +281,12 @@ impl Engine {
         ));
         let mut waiting = false;
         loop {
-            self.tick();
+            // Also if nothing is to be used: commands already refuse the directory, so the person has to hear of it.
+            if self.need_own_home().is_ok() {
+                self.tick();
+            }
             if self.settings.stopped() {
+                self.tell_refusal();
                 return Err(Failure::Exit(INTERRUPTED));
             }
             // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
@@ -235,8 +306,9 @@ impl Engine {
                     }
                     // Say so once, when it begins.
                     Next::Wait if !waiting => {
+                        let stop = self.settings.command("stop");
                         self.log(&format!(
-                            "RUN waiting: only goals that need a person or are being watched are left ({summary}). Stop with: pefleet stop"
+                            "RUN waiting: only goals that need a person or are being watched are left ({summary}). Stop with: {stop}"
                         ));
                         waiting = true;
                     }
@@ -300,10 +372,10 @@ struct Daemon(PathBuf);
 
 impl Daemon {
     fn register(home: &Path) -> Result<Daemon, Failure> {
-        if let Some(pid) = daemon(home) {
+        if let Some(pid) = files::daemon(home) {
             return Err(Failure::Told(format!("already running (PID {pid})")));
         }
-        let path = home.join(PID_FILE);
+        let path = files::pid_file(home);
         fs::write(&path, format!("{}\n", process::id()))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
         Ok(Daemon(path))
@@ -312,23 +384,10 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        if read_pid(&self.0).is_some_and(|pid| pid.unsigned_abs() == process::id()) {
+        if files::read_pid(&self.0).is_some_and(|pid| pid.unsigned_abs() == process::id()) {
             let _ = fs::remove_file(&self.0);
         }
     }
-}
-
-const PID_FILE: &str = "daemon.pid";
-
-/// The PID of the daemon, if one is running
-pub fn daemon(home: &Path) -> Option<i32> {
-    read_pid(&home.join(PID_FILE)).filter(|pid| store::is_alive(*pid))
-}
-
-/// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
-fn read_pid(path: &Path) -> Option<i32> {
-    let pid = fs::read_to_string(path).ok()?;
-    pid.trim().parse().ok().filter(|pid| *pid > 0)
 }
 
 #[cfg(test)]

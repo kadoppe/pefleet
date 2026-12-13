@@ -13,11 +13,11 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use super::processes::Processes;
-use super::program::{Program, text};
-use super::reports::{self, Launch, Listed, Look, Reports};
+use super::program::{End, Program, text};
+use super::reports::{self, Launch, Listed, Reports};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Status, Terminal,
-    Worker, beginning, desktop, last_words,
+    AT_A_DIALOG, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
+    Terminal, Worker, beginning, desktop, last_lines, last_words, not_found,
 };
 
 /// The first version that takes `*` in `update-environment`. An older one would not say so, and the worker would
@@ -183,7 +183,7 @@ impl Tmux {
 
     /// The pane of a worker that is alive, and what the agent in it does. If that is unclear, look again a little
     /// later: one call that failed must not park a goal.
-    fn look(&self, worker: &Worker) -> Option<(Pane, Look)> {
+    fn look_at(&self, worker: &Worker) -> Option<(Pane, reports::Look)> {
         for _ in 0..2 {
             let pane = self.alive(worker)?;
             let look = self.reports.look(&pane.launch, &pane.pid);
@@ -197,8 +197,8 @@ impl Tmux {
         Some((pane, look))
     }
 
-    fn check_version(&self) -> Result<(), String> {
-        let answer = self.program.stdout(&["-V"]);
+    /// `answer` is what `-V` says.
+    fn check_version(answer: &str) -> Result<(), String> {
         // `tmux 3.8a`, `tmux next-3.9`, `tmux master`
         let start = answer.find(|c: char| c.is_ascii_digit());
         let mut numbers = answer[start.unwrap_or(answer.len())..]
@@ -286,6 +286,30 @@ impl Tmux {
 }
 
 impl Terminal for Tmux {
+    /// No server is asked: the first goal starts the one for this queue.
+    fn look(&self, probe: &Probe) -> Look {
+        let install = format!("install tmux {}.{} or newer", OLDEST[0], OLDEST[1]);
+        if self.program.find().is_none() {
+            let name = self.program.path.to_string_lossy();
+            return Look::obstacle(not_found(&name), install);
+        }
+        let repair = "see whether `tmux -V` works in this terminal";
+        match self.program.limited(&["-V"], probe) {
+            (End::Exited(0), answer) => match Tmux::check_version(&answer) {
+                Ok(()) => Look::Fine(answer),
+                Err(why) => Look::obstacle(why, install),
+            },
+            (End::TimedOut, _) => Look::obstacle(
+                format!("tmux did not answer within {}s", probe.limit.as_secs()),
+                repair,
+            ),
+            (_, out) => Look::obstacle(
+                format!("tmux does not answer: {}", last_words(&out)),
+                repair,
+            ),
+        }
+    }
+
     fn refuses(&self, launch: &LaunchSpec) -> Option<String> {
         reports::unsuitable(launch).map(|why| format!("workers in tmux {why}"))
     }
@@ -294,7 +318,7 @@ impl Terminal for Tmux {
         if let Some(why) = self.refuses(opening.launch) {
             return Err(why);
         }
-        self.check_version()?;
+        Tmux::check_version(&self.program.stdout(&["-V"]))?;
         let name = opening.old.name;
         let (agent, launch) = self
             .reports
@@ -344,7 +368,7 @@ impl Terminal for Tmux {
         let mut trouble = "nobody has looked".to_string();
         for _ in 0..self.ready_secs {
             let Some(pane) = self.alive(worker) else {
-                let words = last_words(&self.read(worker));
+                let words = last_lines(&self.read(worker));
                 return Err(StartError::Final(format!(
                     "cannot start the agent: {words}"
                 )));
@@ -367,7 +391,7 @@ impl Terminal for Tmux {
 
     /// The number of events serves as the marker.
     fn state(&self, worker: &Worker) -> Presence {
-        match self.look(worker) {
+        match self.look_at(worker) {
             None => Presence::Gone,
             Some((_, look)) => Presence::Alive {
                 status: look.status(),
@@ -380,7 +404,7 @@ impl Terminal for Tmux {
         // tmux passes escape sequences on. One that ends the paste would turn the rest into key presses.
         let plain = |c: &char| !c.is_control() || *c == '\n' || *c == '\t';
         let text: String = text.chars().filter(plain).collect();
-        let (Some(address), Some((pane, look))) = (Address::of(worker.place), self.look(worker))
+        let (Some(address), Some((pane, look))) = (Address::of(worker.place), self.look_at(worker))
         else {
             return SendAnswer::CannotType;
         };
@@ -402,7 +426,7 @@ impl Terminal for Tmux {
         }
         sleep(self.enter_delay);
         // A dialog may have opened meanwhile, and an Enter would answer it.
-        let now = self.look(worker).map(|(_, look)| look.status());
+        let now = self.look_at(worker).map(|(_, look)| look.status());
         if matches!(now, None | Some(Status::Blocked)) || !self.succeeds(address.server, &enter) {
             return SendAnswer::NoSign;
         }

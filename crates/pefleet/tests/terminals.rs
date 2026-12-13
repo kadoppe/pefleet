@@ -10,10 +10,12 @@ use std::time::{Duration, Instant};
 
 use common::{Stage, info, pace, read, root, script, warn, write};
 use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch};
+use pefleet::drivers::program::Program;
 use pefleet::drivers::reports;
 use pefleet::drivers::tmux::{Tmux, foreign_variables, server_for};
 use pefleet::drivers::{
-    Fact, LaunchSpec, Opening, Place, Presence, SendAnswer, Status, Terminal, Worker,
+    Fact, LaunchSpec, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer, Status,
+    Terminal, Worker,
 };
 
 static STOP: AtomicBool = AtomicBool::new(true);
@@ -508,6 +510,38 @@ fn tmux_does_not_start_what_cannot_work() {
     }
 }
 
+/// What `doctor` says about it. No server is asked, because the first goal starts it.
+#[test]
+fn tmux_says_whether_it_is_there_and_new_enough() {
+    let stage = Stage::new();
+    let mut tmux = stage.tmux();
+    let look = |tmux: &Tmux| {
+        tmux.look(&Probe {
+            scratch: &stage.dir,
+            limit: Duration::from_secs(10),
+            stop: None,
+        })
+    };
+    let obstacle = |why: &str, repair: &str| {
+        let (why, repair) = (why.into(), repair.into());
+        Look::Obstacle(Obstacle { why, repair })
+    };
+    assert_eq!(look(&tmux), Look::Fine("tmux 3.8a".into()));
+    write(&stage.stub.join("tmux-version"), "tmux 3.1c");
+    let install = "install tmux 3.2 or newer";
+    let old = "tmux 3.1c is too old for workers. It has to be 3.2 or newer";
+    assert_eq!(look(&tmux), obstacle(old, install));
+    assert_eq!(stage.count("tmux-calls.log", ""), 0);
+    let broken = "#!/bin/bash\necho broken >&2; exit 1";
+    tmux.program = script(&stage.dir.join("broken"), broken);
+    let repair = "see whether `tmux -V` works in this terminal";
+    let why = "tmux does not answer: broken";
+    assert_eq!(look(&tmux), obstacle(why, repair));
+    tmux.program = Program::new("/no/tmux");
+    let none = "there is no program /no/tmux";
+    assert_eq!(look(&tmux), obstacle(none, install));
+}
+
 #[test]
 fn tmux_does_not_wait_for_an_agent_that_gives_no_answer() {
     let stage = Stage::new();
@@ -821,4 +855,16 @@ fn tmux_worker_gets_nothing_that_belongs_to_the_session_of_pefleet() {
         foreign(&inside),
         "CLAUDECODE CLAUDE_PID CLAUDE_CODE_SESSION_ID"
     );
+}
+
+/// Not the one of this process, which may have another tab, or none.
+#[test]
+fn rex_names_the_tab_of_the_block_that_it_is_given() {
+    let stage = Stage::new();
+    let variable = |name: &str| (name == "REX_BLOCK").then(|| "block:given".into());
+    assert_eq!(stage.rex().name_tab(&variable, "x"), Some(Ok(())));
+    let calls = ["window rename x", "renamed the window of block:given"];
+    assert_eq!(stage.calls("rex-calls.log"), calls);
+    assert_eq!(stage.rex().name_tab(&|_| None, "x"), None);
+    assert_eq!(stage.calls("rex-calls.log"), calls);
 }

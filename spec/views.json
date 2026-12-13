@@ -195,6 +195,199 @@
     "outlook": {"busy": 0, "waiting_for_a_person": 2, "summary": "done=2 gate=1 park=1 pending=1 waiting=1"}
   },
   {
+    "name": "what a goal waits for: others that have its resources or are ahead in line, or only a slot",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["land"]},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db", "suite"]},
+        {
+          "id": "d",
+          "prompt": "do d",
+          "status": "waiting",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two", "resources": ["suite"]}]
+        },
+        {"id": "e", "prompt": "do e", "status": "pending", "after": ["a"], "resources": ["land", "db"]},
+        {
+          "id": "f",
+          "prompt": "do f",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "g", "prompt": "do g", "status": "pending"},
+        {"id": "h", "prompt": "do h", "status": "pending"}
+      ]
+    },
+    "claimable": ["b", "g", "h"],
+    "waits_for": {
+      "b": [],
+      "c": ["turn:b", "turn:f"],
+      "d": ["turn:f"],
+      "e": ["after:a", "res:land", "turn:b"],
+      "f": ["res:land"],
+      "g": ["slot"],
+      "h": ["slot"]
+    }
+  },
+  {
+    "name": "a landing needs no free slot, and takes one",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "claimable": ["c", "b", "a"],
+    "waits_for": {"a": ["slot"], "b": ["slot"], "c": []}
+  },
+  {
+    "name": "a goal that waits with a reservation lacks only a slot, although one ahead needs the same",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running"},
+        {"id": "b", "prompt": "do b", "status": "waiting", "reserved": true, "resources": ["suite"]},
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "claimable": ["b"],
+    "waits_for": {"b": ["slot"], "c": ["res:suite"]},
+    "outlook": {"busy": 2, "waiting_for_a_person": 0, "summary": "running=1 waiting=2"}
+  },
+  {
+    "name": "with a limit of 0, everybody waits for a slot",
+    "config": {"max_parallel": 0},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "claimable": ["b", "a"],
+    "waits_for": {"a": ["slot"], "b": ["slot"]}
+  },
+  {
+    "name": "the first in line goes on, also if it holds up everybody else",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["db", "port"]},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["port"]},
+        {"id": "d", "prompt": "do d", "status": "park", "resources": ["api"]}
+      ]
+    },
+    "claimable": ["a"],
+    "waits_for": {"a": [], "b": ["turn:a"], "c": ["turn:a"]},
+    "outlook": {"busy": 1, "waiting_for_a_person": 1, "summary": "park=1 pending=2 waiting=1"}
+  },
+  {
+    "name": "the program of a check is looked after until it has ended, also if its goal is done",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "run": "r1", "token": "t1", "cancelled": true}
+        }
+      ]
+    },
+    "next_check": null,
+    "outlook": {"busy": 1, "waiting_for_a_person": 0, "summary": "done=1"}
+  },
+  {
+    "name": "the check that has waited longest is next, and those that run, wait for the next round or belong to an older request are not",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 1, "run": "r1", "token": "t1"}
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "later", "index": 0, "name": "c/a", "since": 2, "token": "t1"}
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 3, "token": "t0"}
+        },
+        {
+          "id": "d",
+          "prompt": "do d",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 6, "token": "t1"}
+        },
+        {
+          "id": "e",
+          "prompt": "do e",
+          "status": "running",
+          "token": "t1",
+          "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 5, "token": "t1"}
+        }
+      ]
+    },
+    "next_check": "e",
+    "outlook": {"busy": 5, "waiting_for_a_person": 0, "summary": "running=5"}
+  },
+  {
     "name": "the times of a goal: what the record says, and what has passed since",
     "now": 10000,
     "queue": {

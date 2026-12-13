@@ -1,10 +1,12 @@
 //! The files that goals refer to by name, and where pefleet keeps those of a goal.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use pefleet_kernel::json::{get, items, text};
 use pefleet_kernel::{Goal, Status};
+use serde_json::Value;
 
 use crate::settings::Settings;
 use crate::store;
@@ -89,6 +91,22 @@ fn forget(home: &Path) {
     }
 }
 
+/// The file with the PID of the daemon, as long as it runs
+pub fn pid_file(home: &Path) -> PathBuf {
+    home.join("daemon.pid")
+}
+
+/// The PID of the daemon, if one is running
+pub fn daemon(home: &Path) -> Option<i32> {
+    read_pid(&pid_file(home)).filter(|pid| store::is_alive(*pid))
+}
+
+/// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
+pub fn read_pid(path: &Path) -> Option<i32> {
+    let pid = fs::read_to_string(path).ok()?;
+    pid.trim().parse().ok().filter(|pid| *pid > 0)
+}
+
 /// Find a file by its name: first the user's own, then the one that comes with pefleet. An absolute path
 /// stands for itself.
 pub fn find(settings: &Settings, kind: &str, name: &str) -> Option<PathBuf> {
@@ -96,6 +114,86 @@ pub fn find(settings: &Settings, kind: &str, name: &str) -> Option<PathBuf> {
     let own = settings.home.join(kind).join(name);
     let ours = settings.dir.join(kind).join(name);
     [own, ours].into_iter().find(|path| path.is_file())
+}
+
+/// The files that a step names, each with the directory it belongs in
+pub fn references(step: &Value) -> Vec<(&'static str, String)> {
+    let prompt = Some(get(step, "prompt_file")).filter(|file| !file.is_null());
+    let prompts = prompt.map(|file| ("prompts", text(file)));
+    let watchers = items(get(step, "watch")).iter();
+    let checks = [get(step, "checks"), get(step, "watch_checks")];
+    let checks = checks.into_iter().flat_map(items);
+    let checks = checks.map(|check| {
+        if check.is_string() {
+            check
+        } else {
+            get(check, "run")
+        }
+    });
+    let extensions = watchers
+        .chain(checks)
+        .map(|name| ("extensions", text(name)));
+    prompts.into_iter().chain(extensions).collect()
+}
+
+/// The programs that an extension says it needs, in a comment near its beginning: `# pefleet-needs: jq gh`. It is
+/// never run to find out, because one that does not know the question would do its work instead.
+pub fn needs(extension: &Path) -> Vec<String> {
+    const SIGN: &str = "# pefleet-needs:";
+    let mut start = Vec::new();
+    let read = File::open(extension).and_then(|file| file.take(4096).read_to_end(&mut start));
+    if read.is_err() {
+        return Vec::new();
+    }
+    let start = String::from_utf8_lossy(&start);
+    let needs = start.lines().filter_map(|line| line.strip_prefix(SIGN));
+    needs
+        .flat_map(str::split_whitespace)
+        .map(String::from)
+        .collect()
+}
+
+/// The user's own pipelines: their names and steps. One that cannot be read is left out, `add` says why.
+pub fn own_pipelines(settings: &Settings) -> Vec<(String, Value)> {
+    let files = fs::read_dir(settings.home.join("pipelines"));
+    let mut files: Vec<PathBuf> = files
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|file| file.path())
+        .collect();
+    files.sort();
+    let files = files
+        .iter()
+        .filter(|file| file.extension().is_some_and(|it| it == "json"));
+    files
+        .filter_map(|file| {
+            let name = file.file_stem()?.to_string_lossy().into_owned();
+            let steps = serde_json::from_slice(store::without_mark(&fs::read(file).ok()?)).ok()?;
+            Some((name, steps))
+        })
+        .collect()
+}
+
+pub fn is_pipeline_name(name: &str) -> bool {
+    let good = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+    !name.is_empty() && name.bytes().all(good)
+}
+
+/// The names of all pipelines, the user's own and those that come with pefleet
+pub fn pipelines(settings: &Settings) -> Vec<String> {
+    let places = [&settings.home, &settings.dir].map(|place| place.join("pipelines"));
+    let files = places.iter().filter_map(|place| fs::read_dir(place).ok());
+    let mut names: Vec<String> = files
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| Some(entry.file_name().to_str()?.strip_suffix(".json")?.into()))
+        .filter(|name: &String| is_pipeline_name(name))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// The files that goals refer to and that do not exist, one line each. This is checked when a goal is
@@ -106,27 +204,10 @@ pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal
         if matches!(goal.status(), Status::Done { .. }) {
             continue;
         }
-        for step in items(goal.get("steps")) {
-            let prompt = Some(get(step, "prompt_file")).filter(|file| !file.is_null());
-            let prompts = prompt.map(|file| ("prompts", text(file)));
-            let watchers = items(get(step, "watch")).iter();
-            let checks = [get(step, "checks"), get(step, "watch_checks")];
-            let checks = checks.into_iter().flat_map(items);
-            let checks = checks.map(|check| {
-                if check.is_string() {
-                    check
-                } else {
-                    get(check, "run")
-                }
-            });
-            let extensions = watchers
-                .chain(checks)
-                .map(|name| ("extensions", text(name)));
-            for (kind, name) in prompts.into_iter().chain(extensions) {
-                if find(settings, kind, &name).is_none() {
-                    let id = goal.id();
-                    missing.push(format!("{id}: no such file in {kind}: {name}"));
-                }
+        for (kind, name) in items(goal.get("steps")).iter().flat_map(references) {
+            if find(settings, kind, &name).is_none() {
+                let id = goal.id();
+                missing.push(format!("{id}: no such file in {kind}: {name}"));
             }
         }
     }

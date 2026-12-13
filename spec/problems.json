@@ -161,6 +161,49 @@
     ]
   },
   {
+    "name": "which step may begin beyond the limit",
+    "queue": {
+      "goals": [
+        {
+          "id": "fine",
+          "steps": [
+            {"name": "one", "prompt": "x", "past_limit": false},
+            {"name": "look", "type": "gate", "past_limit": null},
+            {"name": "land", "prompt": "x", "resources": ["land"], "past_limit": true}
+          ]
+        },
+        {"id": "value", "steps": [{"name": "land", "prompt": "x", "resources": ["land"], "past_limit": "yes"}]},
+        {
+          "id": "gate",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate", "resources": ["land"], "past_limit": true}
+          ]
+        },
+        {
+          "id": "not-last",
+          "steps": [
+            {"name": "land", "prompt": "x", "resources": ["land"], "past_limit": true},
+            {"name": "more", "prompt": "x"}
+          ]
+        },
+        {"id": "none", "steps": [{"name": "land", "prompt": "x", "past_limit": true}]},
+        {
+          "id": "empty",
+          "resources": ["land"],
+          "steps": [{"name": "land", "prompt": "x", "resources": [], "past_limit": true}]
+        }
+      ]
+    },
+    "problems": [
+      "value: step land: past_limit must be true or false",
+      "gate: step look: past_limit is only for a work step that is the last step",
+      "not-last: step land: past_limit is only for a work step that is the last step",
+      "none: step land: past_limit needs resources of the step, which keep such steps apart",
+      "empty: step land: past_limit needs resources of the step, which keep such steps apart"
+    ]
+  },
+  {
     "name": "checks and watchers",
     "queue": {
       "goals": [
@@ -261,6 +304,14 @@
     },
     "problems": ["a: step one: checks must be an array"],
     "unreadable": "cannot read queue.json: a: steps: checks: not an array of checks"
+  },
+  {
+    "name": "the record of a check with a position that is none",
+    "queue": {
+      "goals": [{"id": "a", "check_run": {"phase": "queued", "index": -1}}]
+    },
+    "problems": [],
+    "unreadable": "cannot read queue.json: a: check_run: index: not a position"
   },
   {
     "name": "a number of tries that is not a number",

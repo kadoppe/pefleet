@@ -11,6 +11,8 @@ Usage: pefleet <command> [arguments]
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend herdr|rex|tmux
                              --branch NAME       --agent-args ARGS
+                           --after, --resources, --artifact and --copy add up when they are repeated.
+                           Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
                            take over existing work at a later step. Options:
                              --pipeline NAME, --steps-file JSON (one of them is required)
@@ -23,7 +25,9 @@ Usage: pefleet <command> [arguments]
                              --backend --agent-args
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
-  next                     print the goals that could start or resume now, without starting them
+  doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.
+                           Changes nothing. Ends with 1 if something would stop a goal
+  next                     print the goals that could start or resume now, whether or not a slot is free
   tick                     run a single round
   run                      run rounds until every goal is done. Goals at a gate, parked or watched keep it waiting
   stop                     stop the daemon (workers and the queue are left as they are)
@@ -31,14 +35,20 @@ Usage: pefleet <command> [arguments]
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   gates                    print the goals waiting at a gate as JSON (for review tools)
   times [id] [--json]      show how long goals spent working and waiting, per step with an ID
+  wait [--json] [--timeout-min N]
+                           end as soon as something needs attention, and print what is new since the last call
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)
+  orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
+                           The words are arguments for the agent
   help                     show this text
   --version                print the version
 
-State lives in ${PEFLEET_HOME} (default ./.pefleet). Settings come from pefleet.conf there, or from
-PEFLEET_* environment variables.
+State lives in .pefleet at the top of the main checkout, from wherever in the repository you call pefleet.
+For another place: git config pefleet.home PATH, or PEFLEET_HOME in the environment. Outside of a repository
+it is ./.pefleet. `check` says which one is used. Settings come from pefleet.conf there, or from PEFLEET_*
+environment variables.

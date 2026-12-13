@@ -1,7 +1,8 @@
 //! Questions to git about a repository. Nothing here changes one.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::program::Program;
@@ -18,6 +19,8 @@ pub struct Listed {
     pub path: PathBuf,
     /// `None` on a detached HEAD, which includes a branch in the middle of a rebase.
     pub branch: Option<String>,
+    /// The commit that is checked out. A bare repository has none.
+    pub head: Option<String>,
 }
 
 impl Repo<'_> {
@@ -67,7 +70,12 @@ impl Repo<'_> {
                 worktrees.push(Listed {
                     path: path.into(),
                     branch: None,
+                    head: None,
                 });
+            } else if let Some(head) = line.strip_prefix("HEAD ")
+                && let Some(last) = worktrees.last_mut()
+            {
+                last.head = Some(head.into());
             } else if let Some(branch) = line.strip_prefix("branch refs/heads/")
                 && let Some(last) = worktrees.last_mut()
             {
@@ -102,6 +110,14 @@ impl Repo<'_> {
         ])
     }
 
+    /// Could somebody commit here? Otherwise git says what it does not know about them.
+    pub fn identity(&self) -> Result<(), String> {
+        match self.git.merged(&self.args(&["var", "GIT_COMMITTER_IDENT"])) {
+            (true, _) => Ok(()),
+            (false, why) => Err(why),
+        }
+    }
+
     pub fn branch_tip(&self, branch: &str) -> Option<String> {
         self.commit(&format!("refs/heads/{branch}"))
     }
@@ -112,6 +128,14 @@ impl Repo<'_> {
 
     pub fn is_ancestor(&self, ancestor: &str, of: &str) -> bool {
         self.holds(&["merge-base", "--is-ancestor", ancestor, of])
+    }
+
+    /// Does a branch, a remote-tracking branch or a tag contain this commit? False if git does not know.
+    pub fn is_on_a_ref(&self, commit: &str) -> bool {
+        let refs = ["refs/heads", "refs/remotes", "refs/tags"];
+        let mut args = vec!["for-each-ref", "--count=1", "--contains", commit];
+        args.extend(refs);
+        self.ask(&args).is_some()
     }
 
     /// False at the top of a bare repository.
@@ -162,5 +186,34 @@ impl Repo<'_> {
     pub fn status(&self) -> Vec<String> {
         let status = self.git.stdout(&self.args(&["status", "--porcelain"]));
         status.lines().map(String::from).collect()
+    }
+
+    /// The files that git tracks, as paths from the top of the working tree, which this directory has to be. Staged
+    /// ones count, and a link or a submodule is one entry. Fails if git cannot tell, because no files would mean
+    /// something else.
+    pub fn tracked(&self) -> Result<Vec<PathBuf>, String> {
+        let files = self.paths(&["ls-files", "-z"])?;
+        // While a clone is being checked out, and after that has failed, there are files but no index.
+        if files.is_empty() && self.commit("HEAD").is_some() {
+            return self.paths(&["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
+        }
+        Ok(files)
+    }
+
+    /// The file that is there while git changes the index, and with it the files of the working tree
+    pub fn index_lock(&self) -> Option<PathBuf> {
+        let lock = self.ask(&["rev-parse", "--git-path", "index.lock"])?;
+        Some(self.dir.join(lock))
+    }
+
+    fn paths(&self, args: &[&str]) -> Result<Vec<PathBuf>, String> {
+        let args = self.args(args);
+        let (known, files) = self.git.bytes(&args);
+        if !known {
+            return Err(self.git.merged(&args).1);
+        }
+        let files = files.split(|byte| *byte == 0);
+        let files = files.filter(|file| !file.is_empty());
+        Ok(files.map(|file| OsStr::from_bytes(file).into()).collect())
     }
 }

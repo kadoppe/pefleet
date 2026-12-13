@@ -83,15 +83,33 @@ impl Locks {
             },
         }
     }
+
+    /// The process group of a run, if the pefleet that started it is gone. Ask only about a run that is held and
+    /// that this process has not started.
+    pub fn abandoned(&self, run: &str) -> Option<Option<i32>> {
+        let numbers = fs::read_to_string(self.path(run)).ok()?;
+        let (owner, group) = owner_and_group(&numbers);
+        let alive = |pid: i32| pid.unsigned_abs() != process::id() && is_alive(pid);
+        (!owner.is_some_and(alive)).then_some(group)
+    }
+
+    /// Remove the file of a run that is over, and whose owner could not do it.
+    pub fn forget(&self, run: &str) {
+        let _ = fs::remove_file(self.path(run));
+    }
 }
 
-/// Is the owner alive, or anybody in the process group of the check? They are the two lines of a lock file. The
-/// second one is missing until the check has started.
-fn somebody_lives(numbers: &str) -> bool {
+/// The PID of the owner and the process group of the check. They are the two lines of a lock file. The second one
+/// is missing until the check has started.
+fn owner_and_group(numbers: &str) -> (Option<i32>, Option<i32>) {
     let mut numbers = numbers.lines().map(|line| line.parse::<i32>().ok());
     // 0, 1 and negative numbers have a meaning of their own for `kill`.
     let mut next = || numbers.next().flatten().filter(|number| *number > 1);
-    let (owner, group) = (next(), next());
+    (next(), next())
+}
+
+fn somebody_lives(numbers: &str) -> bool {
+    let (owner, group) = owner_and_group(numbers);
     owner.is_some_and(is_alive) || group.is_some_and(|group| is_alive(-group))
 }
 

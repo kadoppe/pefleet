@@ -114,6 +114,229 @@
       "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9990, "sent_at": 9990},
       "errands": [{"key": "k"}],
       "nudges": 0
+    },
+    "running, check queued": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "running",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "token": "t1",
+      "started_at": 9990,
+      "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 9990, "commit": "abc", "head": "abc", "token": "t1"}
+    },
+    "running, check later": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "running",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "token": "t1",
+      "started_at": 9990,
+      "check_run": {"phase": "later", "index": 0, "name": "c/a", "since": 9990, "commit": "abc", "head": "abc", "token": "t1"}
+    },
+    "running, check running": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "running",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "token": "t1",
+      "started_at": 9990,
+      "check_run": {
+        "phase": "running",
+        "index": 0,
+        "name": "c/a",
+        "since": 9990,
+        "commit": "abc",
+        "head": "abc",
+        "token": "t1",
+        "run": "r1",
+        "started_at": 9991,
+        "holds": []
+      }
+    },
+    "gate+errand, check queued": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "gate",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "step": 1,
+      "token": "t1",
+      "started_at": 9990,
+      "gate_since": 5,
+      "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9990, "sent_at": 9990},
+      "errands": [{"key": "k"}],
+      "nudges": 0,
+      "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 9990, "commit": "abc", "head": "abc", "token": "t1"}
+    },
+    "gate+errand, check running": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "gate",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "step": 1,
+      "token": "t1",
+      "started_at": 9990,
+      "gate_since": 5,
+      "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9990, "sent_at": 9990},
+      "errands": [{"key": "k"}],
+      "nudges": 0,
+      "check_run": {
+        "phase": "running",
+        "index": 0,
+        "name": "c/a",
+        "since": 9990,
+        "commit": "abc",
+        "head": "abc",
+        "token": "t1",
+        "run": "r1",
+        "started_at": 9991,
+        "holds": []
+      }
+    },
+    "waiting, check cancelled": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "waiting",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "step": 2,
+      "token": "t1",
+      "check_run": {
+        "phase": "running",
+        "index": 0,
+        "name": "c/a",
+        "since": 9990,
+        "commit": "abc",
+        "head": "abc",
+        "token": "t1",
+        "run": "r1",
+        "started_at": 9991,
+        "holds": [],
+        "cancelled": true
+      }
+    },
+    "gate, check cancelled": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "gate",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "step": 1,
+      "token": "t1",
+      "started_at": 9990,
+      "gate_since": 5,
+      "watched_at": 9990,
+      "check_run": {
+        "phase": "running",
+        "index": 0,
+        "name": "c/a",
+        "since": 9990,
+        "commit": "abc",
+        "head": "abc",
+        "token": "t1",
+        "run": "r1",
+        "started_at": 9991,
+        "holds": [],
+        "cancelled": true
+      }
+    },
+    "park, check cancelled": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "park",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "token": "t1",
+      "parked_by": "check",
+      "check_run": {
+        "phase": "running",
+        "index": 0,
+        "name": "c/a",
+        "since": 9990,
+        "commit": "abc",
+        "head": "abc",
+        "token": "t1",
+        "run": "r1",
+        "started_at": 9991,
+        "holds": [],
+        "cancelled": true
+      }
+    },
+    "park, check of accept": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "park",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "token": "t1",
+      "parked_by": "check",
+      "check_run": {
+        "phase": "running",
+        "index": 0,
+        "name": "c/a",
+        "since": 9990,
+        "commit": "abc",
+        "head": "abc",
+        "token": "t1",
+        "run": "r1",
+        "started_at": 9991,
+        "holds": []
+      }
+    },
+    "done, check cancelled": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "done",
+      "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+      "step": 1,
+      "token": "t1",
+      "worktree": "/w",
+      "workdir": "/w",
+      "watched_at": 9990,
+      "check_run": {
+        "phase": "running",
+        "index": 0,
+        "name": "c/a",
+        "since": 9990,
+        "commit": "abc",
+        "head": "abc",
+        "token": "t1",
+        "run": "r1",
+        "started_at": 9991,
+        "holds": [],
+        "cancelled": true
+      }
     }
   },
   "cases": [
@@ -124,6 +347,11 @@
     },
     {
       "event": {"type": "launched", "token": "t2"},
+      "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "launch_put_off"},
       "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
       "refuse": {"kind": "stale"}
     },
@@ -166,17 +394,154 @@
       "states": ["pending", "waiting", "launching", "gate", "park", "done"]
     },
     {
+      "event": {"type": "start_check", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "running, check later",
+        "running, check running",
+        "gate, check cancelled",
+        "done, check cancelled"
+      ],
+      "refuse": {"kind": "stale"}
+    },
+    {
       "event": {
         "type": "check_answered",
-        "index": 0,
-        "name": "c/a",
+        "run": "r1",
         "answer": "fine",
         "message": "",
         "token": "t2",
-        "commit": "abc"
+        "commit": "abc",
+        "head": "abc"
       },
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later"
+      ],
       "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {
+        "type": "check_answered",
+        "run": "r1",
+        "answer": "fine",
+        "message": "",
+        "token": "t2",
+        "commit": "abc",
+        "head": "abc"
+      },
+      "states": [
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept",
+        "done, check cancelled"
+      ],
+      "change": {"a": {"unset": ["check_run"]}},
+      "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+    },
+    {
+      "event": {
+        "type": "check_answered",
+        "run": "r1",
+        "answer": "fix",
+        "message": "hm",
+        "token": "t2",
+        "commit": "abc",
+        "head": "abc"
+      },
+      "states": [
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept",
+        "done, check cancelled"
+      ],
+      "change": {"a": {"unset": ["check_run"]}},
+      "do": [{"log": "CHECK a: c/a: hm"}, {"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+    },
+    {
+      "event": {"type": "check_over", "run": "r1", "why": "crashed"},
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later"
+      ],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "check_over", "run": "r1", "why": "crashed"},
+      "states": [
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept",
+        "done, check cancelled"
+      ],
+      "change": {"a": {"unset": ["check_run"]}},
+      "do": [
+        {
+          "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+        }
+      ]
+    },
+    {
+      "event": {"type": "check_over", "run": "r1", "why": "stopped"},
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later"
+      ],
+      "refuse": {"kind": "stale"}
+    },
+    {
+      "event": {"type": "check_over", "run": "r1", "why": "stopped"},
+      "states": [
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept",
+        "done, check cancelled"
+      ],
+      "change": {"a": {"unset": ["check_run"]}},
+      "do": [
+        {
+          "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+        }
+      ]
     },
     {
       "event": {"type": "look", "facts": {"worker": "idle", "record": "none"}},
@@ -213,7 +578,18 @@
     },
     {
       "event": {"type": "approve", "by": {"source": "human", "via": "cli"}},
-      "states": ["pending", "waiting", "launching", "running", "park", "done", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "park",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later",
+        "running, check running"
+      ],
       "refuse": {"kind": "no", "text": "a is not waiting at a gate"}
     },
     {
@@ -233,7 +609,7 @@
     },
     {
       "event": {"type": "reject", "text": "again", "by": {"source": "human", "via": "cli"}},
-      "states": ["running"],
+      "states": ["running", "running, check queued", "running, check later", "running, check running"],
       "refuse": {"kind": "no", "text": "a is neither at a gate nor parked (status: running)"}
     },
     {
@@ -243,17 +619,53 @@
     },
     {
       "event": {"type": "continue", "alive": true, "token": "t2"},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "done", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later",
+        "running, check running"
+      ],
       "refuse": {"kind": "no", "text": "a is not parked"}
     },
     {
       "event": {"type": "accept", "facts": {}},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "done", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later",
+        "running, check running"
+      ],
       "refuse": {"kind": "no", "text": "a is not parked"}
     },
     {
       "event": {"type": "finish"},
-      "states": ["pending", "waiting", "launching", "running", "gate", "park", "done"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "park",
+        "done",
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "done, check cancelled"
+      ],
       "change": {"a": {"set": {"status": "done", "marked_by_human_at": 10000}}},
       "do": [{"log": "MARK a: set to done by a person"}]
     },
@@ -275,19 +687,19 @@
     },
     {
       "event": {"type": "reset"},
-      "states": ["pending", "launching", "running", "park"],
+      "states": ["pending", "launching", "running", "park", "park, check cancelled"],
       "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}}},
       "do": [{"log": "MARK a: set to pending by a person"}]
     },
     {
       "event": {"type": "reset"},
-      "states": ["waiting"],
+      "states": ["waiting", "waiting, check cancelled"],
       "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["step"]}},
       "do": [{"log": "MARK a: set to pending by a person"}]
     },
     {
       "event": {"type": "reset"},
-      "states": ["gate", "done"],
+      "states": ["gate", "done", "gate, check cancelled", "done, check cancelled"],
       "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["step", "watched_at"]}},
       "do": [{"log": "MARK a: set to pending by a person"}]
     },
@@ -314,17 +726,30 @@
     },
     {
       "event": {"type": "remove"},
-      "states": ["launching", "running"],
+      "states": ["launching", "running", "running, check queued", "running, check later", "running, check running"],
       "refuse": {"kind": "no", "text": "a is running. Stop it first (done or reset)"}
     },
     {
       "event": {"type": "remove"},
-      "states": ["gate+errand", "done+errand"],
+      "states": ["gate+errand", "done+errand", "gate+errand, check queued", "gate+errand, check running"],
       "refuse": {"kind": "no", "text": "the worker of a is on an errand. Cancel it first (reject, done or reset)"}
     },
     {
       "event": {"type": "clean"},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "running, check queued",
+        "running, check later",
+        "running, check running",
+        "gate+errand, check queued",
+        "gate+errand, check running"
+      ],
       "refuse": {"kind": "no", "text": "a: kept, because it is not done"}
     },
     {
@@ -335,6 +760,192 @@
     {
       "event": {"type": "cleaned", "removed": false},
       "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"]
+    },
+    {
+      "event": {"type": "finish"},
+      "states": ["running, check queued", "running, check later"],
+      "change": {"a": {"set": {"status": "done", "marked_by_human_at": 10000}, "unset": ["check_run"]}},
+      "do": [{"log": "MARK a: set to done by a person"}]
+    },
+    {
+      "event": {"type": "finish"},
+      "states": ["gate+errand, check queued"],
+      "change": {
+        "a": {
+          "set": {
+            "status": "done",
+            "marked_by_human_at": 10000,
+            "watched_at": 10000,
+            "errands": [{"key": "k", "result": "cancelled", "ended_at": 10000}]
+          },
+          "unset": ["errand", "nudges", "check_run"]
+        }
+      },
+      "do": [{"log": "MARK a: set to done by a person"}]
+    },
+    {
+      "event": {"type": "finish"},
+      "states": ["running, check running", "park, check of accept"],
+      "change": {
+        "a": {
+          "set": {
+            "status": "done",
+            "marked_by_human_at": 10000,
+            "check_run": {
+              "phase": "running",
+              "index": 0,
+              "name": "c/a",
+              "since": 9990,
+              "commit": "abc",
+              "head": "abc",
+              "token": "t1",
+              "run": "r1",
+              "started_at": 9991,
+              "holds": [],
+              "cancelled": true
+            }
+          }
+        }
+      },
+      "do": [{"log": "MARK a: set to done by a person"}]
+    },
+    {
+      "event": {"type": "finish"},
+      "states": ["gate+errand, check running"],
+      "change": {
+        "a": {
+          "set": {
+            "status": "done",
+            "marked_by_human_at": 10000,
+            "watched_at": 10000,
+            "errands": [{"key": "k", "result": "cancelled", "ended_at": 10000}],
+            "check_run": {
+              "phase": "running",
+              "index": 0,
+              "name": "c/a",
+              "since": 9990,
+              "commit": "abc",
+              "head": "abc",
+              "token": "t1",
+              "run": "r1",
+              "started_at": 9991,
+              "holds": [],
+              "cancelled": true
+            }
+          },
+          "unset": ["errand", "nudges"]
+        }
+      },
+      "do": [{"log": "MARK a: set to done by a person"}]
+    },
+    {
+      "event": {"type": "reset"},
+      "states": ["running, check queued", "running, check later"],
+      "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["check_run"]}},
+      "do": [{"log": "MARK a: set to pending by a person"}]
+    },
+    {
+      "event": {"type": "reset"},
+      "states": ["gate+errand, check queued"],
+      "change": {
+        "a": {
+          "set": {
+            "status": "pending",
+            "marked_by_human_at": 10000,
+            "errands": [{"key": "k", "result": "cancelled", "ended_at": 10000}]
+          },
+          "unset": ["step", "errand", "nudges", "check_run"]
+        }
+      },
+      "do": [{"log": "MARK a: set to pending by a person"}]
+    },
+    {
+      "event": {"type": "reset"},
+      "states": ["running, check running", "park, check of accept"],
+      "change": {
+        "a": {
+          "set": {
+            "status": "pending",
+            "marked_by_human_at": 10000,
+            "check_run": {
+              "phase": "running",
+              "index": 0,
+              "name": "c/a",
+              "since": 9990,
+              "commit": "abc",
+              "head": "abc",
+              "token": "t1",
+              "run": "r1",
+              "started_at": 9991,
+              "holds": [],
+              "cancelled": true
+            }
+          }
+        }
+      },
+      "do": [{"log": "MARK a: set to pending by a person"}]
+    },
+    {
+      "event": {"type": "reset"},
+      "states": ["gate+errand, check running"],
+      "change": {
+        "a": {
+          "set": {
+            "status": "pending",
+            "marked_by_human_at": 10000,
+            "errands": [{"key": "k", "result": "cancelled", "ended_at": 10000}],
+            "check_run": {
+              "phase": "running",
+              "index": 0,
+              "name": "c/a",
+              "since": 9990,
+              "commit": "abc",
+              "head": "abc",
+              "token": "t1",
+              "run": "r1",
+              "started_at": 9991,
+              "holds": [],
+              "cancelled": true
+            }
+          },
+          "unset": ["step", "errand", "nudges"]
+        }
+      },
+      "do": [{"log": "MARK a: set to pending by a person"}]
+    },
+    {
+      "event": {"type": "continue", "alive": true, "token": "t2"},
+      "states": ["park, check cancelled", "park, check of accept"],
+      "refuse": {"kind": "no", "text": "the check c/a of a still runs. Try again when it has ended"}
+    },
+    {
+      "event": {"type": "accept", "facts": {}},
+      "states": ["park, check cancelled", "park, check of accept"],
+      "refuse": {"kind": "no", "text": "the check c/a of a still runs. Try again when it has ended"}
+    },
+    {
+      "event": {"type": "remove"},
+      "states": [
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept",
+        "done, check cancelled"
+      ],
+      "refuse": {"kind": "no", "text": "the check c/a of a still runs. Try again when it has ended"}
+    },
+    {
+      "event": {"type": "clean"},
+      "states": ["done, check cancelled"],
+      "refuse": {"kind": "no", "text": "a: kept, because its check c/a still runs. Try again when it has ended"}
+    },
+    {
+      "event": {"type": "approve", "by": {"source": "human", "via": "cli"}},
+      "states": ["gate+errand, check queued", "gate+errand, check running"],
+      "refuse": {
+        "kind": "no",
+        "text": "the worker of a is on an errand from w/x, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
+      }
     }
   ]
 }

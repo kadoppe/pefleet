@@ -9,6 +9,7 @@ Three rules that are easy to miss:
 - A refused `accept` changes nothing, not even the warnings of the checks that had already run.
 - If a key of any goal has a value of the wrong type, or two goals have the same ID, most events are refused. `finish`, `reset` and `remove` always work,
   and what a launch or `clean` reports needs only its own goal to be readable.
+  So does `check_over`, and not even that if nobody needs the check any more.
 
 ## A case
 
@@ -58,6 +59,10 @@ If one of them differs now, the answer is `stale`. There are two exceptions: `wo
 was not parked in the first place is `no`.
 A case gives `seen` only if it is about an old answer. Otherwise the test fills in the values of the goal in `queue`. `"seen": null` stands for an event without it.
 
+`check_answered` and `check_over` carry no `seen`, because a check can outlast what happens to its goal. They carry `run`, the name that the caller gave the check in
+`start_check`. If the goal has no running `check_run` with that name, the answer is `stale`. If the record has `cancelled`, or a `token` that is not the one of the goal,
+the record goes away, and the log says so. Nothing else happens.
+
 ## `times.json`
 
 This file is about the record of times, the key `times` of a goal. Nearly every event that moves a goal changes it, so the cases in all other files
@@ -73,14 +78,14 @@ In the record, `steps` has the sums up to `at`, and `step` and `state` say what 
 | `no` | Not allowed | `text`, which people see |
 | `wait` | Not now. The verdict has to be tried again later | `text` |
 | `stale` | The goal has moved on | `text` in some cases |
-| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `arrival`, or `{"check": 1}` for the second check |
+| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `arrival`, or `{"check": 1}` for the second check |
 
 ## `states.json`
 
 This file is about what is refused or ignored in which state. `goals` has one goal per state. Each entry of `cases` has an event without `goal`,
 the `states` in which to try it, and what is expected, which is the same for all of them.
 
-The test also checks that each event about a goal has a case for each state, in any of the files.
+The test also checks that each event about a goal has a case for each state, in any of the files. Each command also needs one for a check that is queued, running, put off (`later`) and cancelled.
 
 ## `views.json`
 
@@ -92,8 +97,11 @@ and at least one of these:
 | `duty` | For each goal named: what its current request demands of the worker. `push` and `any_branch` say what the worker may do. `name` is the step, or the gate during an errand. `timeout_min` is `null` if the default setting applies |
 | `may_stray` | For each goal named: may its worktree be on another branch than that of the goal by now? |
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |
+| `claimable` | The goals that can start or resume as far as resources go, in the order of the line. This does not count slots |
+| `waits_for` | For each goal named that has not started or waits for its turn: what it waits for, as `list` shows it. Empty if the next round starts it |
+| `next_check` | The goal whose check begins next, or `null` |
 | `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. The main README explains the keys |
-| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
+| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## `problems.json`
 

@@ -8,8 +8,7 @@ use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt, contain, goal_in};
 use crate::drivers::delivery::{self, Checkout};
-use crate::drivers::worktree::PlainDirectory;
-use crate::drivers::{self, Harness, Opening, Predecessor, Reached, Workspace, WorkspaceSpec};
+use crate::drivers::{self, Harness, Opening, Predecessor, Reached, WorkspaceSpec};
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
 use crate::settings::Settings;
@@ -25,10 +24,30 @@ impl Engine {
         result
     }
 
+    /// Ask in the middle of a launch, before the prompt is sent. After a no, or if this process is told to end while it
+    /// waits for the answer, the goal waits for the next daemon.
+    pub fn need_own_home_to_launch(&self, id: &str) -> Chain<()> {
+        let answer = self.need_own_home();
+        if answer.is_err() {
+            self.end(&format!("{id}: putting off the launch"), self.put_off(id));
+        }
+        answer
+    }
+
+    fn put_off(&self, id: &str) -> Chain<Queue> {
+        let queue = self.store.read()?;
+        let Some(seen) = launching(&queue, id) else {
+            return Ok(queue);
+        };
+        self.answer(queue, id, &|_| Event::LaunchPutOff {
+            goal: id.into(),
+            seen: seen.clone(),
+        })
+    }
+
     fn park(&self, id: &str) -> Chain<Queue> {
         let queue = self.store.read()?;
-        let launching = |goal: &&Goal| *goal.get("status") == "launching";
-        let Some(seen) = queue.goal(id).filter(launching).map(Goal::stamp) else {
+        let Some(seen) = launching(&queue, id) else {
             return Ok(queue);
         };
         self.failed(queue, id, &seen, "the launch crashed")
@@ -77,10 +96,7 @@ impl Engine {
     ) -> Chain<(Queue, Option<String>)> {
         let settings = &self.settings;
         let spec = spec(settings, &queue, goal_in(&queue, id)?, cwd);
-        let workspace: &dyn Workspace = match settings.kernel.worktree {
-            true => &settings.worktrees(),
-            false => &PlainDirectory,
-        };
+        let workspace = settings.workspace();
         let prepared = self.hear(id, &mut queue, seen, |tell| workspace.prepare(&spec, tell))?;
         let prepared = match prepared {
             Ok(prepared) => prepared,
@@ -110,6 +126,8 @@ impl Engine {
         let workdir = shown(&prepared.dir);
         queue = self.learn(id, seen, Fact::Place { workdir, backend })?;
 
+        // The setup can take long, and the arguments of the agent are in the queue.
+        self.need_own_home_to_launch(id)?;
         let goal = goal_in(&queue, id)?;
         let old = Handle::of(goal);
         let opening = Opening {
@@ -184,6 +202,12 @@ pub fn refusal(settings: &Settings, goal: &Goal) -> Option<String> {
     Some(format!("{}: {why}", goal.id()))
 }
 
+/// The stamp of a goal that is being launched
+fn launching(queue: &Queue, id: &str) -> Option<Stamp> {
+    let goal = queue.goal(id)?;
+    (*goal.get("status") == "launching").then(|| goal.stamp())
+}
+
 fn shown(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -196,7 +220,8 @@ fn branch_of(settings: &Settings, goal: Option<&Goal>, id: &str) -> String {
     )
 }
 
-fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf) -> WorkspaceSpec {
+/// What the place of a goal is made from
+pub(crate) fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf) -> WorkspaceSpec {
     let text_of = |key| goal.text(key).map(String::from);
     let strings = |value: &Value| items(value).iter().map(text).collect::<Vec<String>>();
     let after = strings(goal.get("after"));
@@ -228,7 +253,7 @@ fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf) -> Worksp
         base: text_of("base"),
         base_known: goal.text("base_commit").is_some(),
         after: after.collect(),
-        target: text_of("target"),
+        target: goal.get("target").as_str().map(String::from),
         copy: strings(goal.get("copy")),
     }
 }

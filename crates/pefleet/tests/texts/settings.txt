@@ -1,5 +1,6 @@
 $ pefleet init
 Created DIR/home/mine.json
+To see whether anything is missing for the first goal: PEFLEET_HOME=DIR/home pefleet doctor
 $ pefleet add a x
 Added a
 $ pefleet done a
@@ -31,11 +32,11 @@ a   done    -     -      -           -
 TIME MARK a: set to done by a person
 
 === another backend
-$ pefleet help
+$ pefleet next
 ! pefleet: invalid PEFLEET_BACKEND: zellij (use one of: herdr rex tmux)
 (exit code 1)
 
 === a file that ends pefleet
-$ pefleet help
+$ pefleet next
 ! no
 (exit code 3)
