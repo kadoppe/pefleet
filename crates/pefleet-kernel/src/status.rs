@@ -16,11 +16,6 @@ pub enum Status {
     Running {
         request: Request,
     },
-    /// Not written to the queue yet. Checks run while the goal is `Running`.
-    Verifying {
-        request: Request,
-        check: usize,
-    },
     Gate {
         since: Option<Time>,
         errand: Option<Errand>,
@@ -65,6 +60,42 @@ pub struct Errand {
     /// The process that sends it
     pub sender: Option<u32>,
     pub request: Request,
+}
+
+/// Where the checks of a goal are, between the declaration of its worker and the last answer. This is a record next
+/// to the status, because the program can outlive whatever a person does to the goal. It stays until the program
+/// has really ended, and keeps what the goal held until then.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckRun {
+    pub phase: Phase,
+    /// The position of the check in the duty of the goal, and its name
+    pub index: usize,
+    pub name: String,
+    /// When the first check of this pass was due
+    pub since: Time,
+    /// The branch of the goal and the HEAD of its worktree at that time. This is what the answers stand for.
+    pub commit: String,
+    pub head: String,
+    /// The name of its lock file. Like the next three, only for a program that runs
+    pub run: String,
+    pub started_at: Time,
+    pub holds: Vec<String>,
+    /// Nobody wants the answer any more.
+    pub cancelled: bool,
+    /// How often this check has lost its pefleet
+    pub lost: i64,
+    /// A person knows that it runs on without its pefleet, long after its time.
+    pub stuck: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    /// It can begin.
+    Queued,
+    /// The program runs, or its pefleet is gone and nobody has noticed yet.
+    Running,
+    /// It could not answer yet. The next round asks it again.
+    Later,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

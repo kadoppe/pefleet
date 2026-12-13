@@ -347,7 +347,9 @@ fn a_git_that_does_not_know_is_no_reason_to_guess() {
     );
     queue(&top.join("lost/.pefleet"));
     let why = refused(&mut start, "lost");
-    assert!(why.contains("fatal: not a git repository"), "{why}");
+    // What git says about it depends on its version.
+    let begin = "git cannot tell where the main checkout is:\nfatal: ";
+    assert!(why.starts_with(begin), "{why}");
     assert!(why.contains("PEFLEET_HOME=DIR"), "{why}");
 
     // No git at all

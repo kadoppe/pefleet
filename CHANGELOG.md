@@ -4,9 +4,18 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
-pefleet now finds its state from anywhere in a repository. If you run it at the top of the main checkout, or with `PEFLEET_HOME`, your queue stays where it is. Otherwise look at these:
+### Added
 
-- **A `.pefleet` in a subdirectory or in another worktree is no longer used by itself.** pefleet uses the one in the main checkout, and says so if there is another in the current directory or above it. If there is none in the main checkout, every command then stops and names the ways to go on: `git config pefleet.home sub/.pefleet` for the whole repository, or `PEFLEET_HOME`.
+- `pefleet orchestrate` starts the session of Claude Code in which you talk about the queue, or resumes it. The session and its tab have a name that you can find, such as `pefleet: my-project`, and there is one for each queue.
+
+## 0.5.0 - 2026-12-13
+
+### What you have to do
+
+- **A check must not commit any more**, because its answer stands for the commit at which the checks began. If you have one that does, let the worker make the commit. Otherwise its goal is parked.
+- **The pipelines have new names.** `overnight` is now `full-pr`, and `quick` is now `quick-pr`. The old names no longer work, so change scripts and aliases that use them. Goals that are already in the queue are not affected. Restart the daemon after the update: while an old one runs, `add` still sees the old names.
+- **`quick-pr` ends with a gate.** Its pull request is watched for conflicts and failed checks like those of `full-pr`, and the goal is done only when you approve it. Goals that wait for it with `--after` wait for that too, and the daemon keeps running until then.
+- **A `.pefleet` in a subdirectory or in another worktree is no longer used by itself.** If you run pefleet at the top of the main checkout, or with `PEFLEET_HOME`, your queue stays where it is. Otherwise pefleet uses the one in the main checkout, and says so if there is another in the current directory or above it. If there is none in the main checkout, every command then stops and names the ways to go on: `git config pefleet.home sub/.pefleet` for the whole repository, or `PEFLEET_HOME`.
 - **In a bare repository, and in a linked worktree of one with `--separate-git-dir`,** set `git config pefleet.home` to an absolute path.
 - **A goal that you add without `--cwd` starts at the top of the main checkout,** and from what is checked out there, also if you are in a subdirectory or another worktree. For a subdirectory, use `--cwd .`. With `PEFLEET_WORKTREE=0`, the worker changes the files of the main checkout.
 - **Relative paths in settings and in the `cwd` of old goals** start at the main checkout, which matters if your `.pefleet` is in a subdirectory.
@@ -15,9 +24,26 @@ pefleet now finds its state from anywhere in a repository. If you run it at the 
 ### Added
 
 - One queue for the whole repository, from every subdirectory and worktree. Another place can be set with `git config pefleet.home`. A wrapper script that only finds the place is no longer needed, and one that sets `PEFLEET_HOME` goes on working.
-- `pefleet orchestrate` starts the session of Claude Code in which you talk about the queue, or resumes it. The session and its tab have a name that you can find, such as `pefleet: my-project`, and there is one for each queue.
 - A setup command gets `PEFLEET_HOME`, also if it is not set in the environment.
+- The pipelines `full-trunk` and `quick-trunk`, for work without pull requests. They run all tests before you review, and after your approval they put the work on your local branch. They never push. The README says what happens to your checkout.
+- The checks `suite/ran`, `trunk/merged` and `trunk/land`, which these pipelines use.
+- Checks get `PEFLEET_GOAL_TARGET`, `PEFLEET_GOAL_STATUS` and `PEFLEET_STEP_COMMIT`.
+- If a check passes and prints something, the first line goes to the log.
+- `add` and `adopt` name the pipelines that exist if they do not know the one you asked for.
 - `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
+- `pefleet times` shows how long goals have spent working, waiting for their turn, parked, at gates and on errands. With an ID, it does so for each step. `--json` is for other programs. Restart the daemon after the update: the times of goals that an older one moves are incomplete, and so are those of goals that are under way now.
+- `list` says how long a goal has been waiting at a gate.
+- `pefleet wait` ends as soon as something needs attention, such as a goal at a gate, a parked one or a daemon that is gone, and prints what is new since the last call. With it, an agent that looks after a queue needs no script that follows the log. `--json` is for other programs.
+
+### Changed
+
+- The request that comes with pefleet for the step `impl` asks the worker to run only the affected tests while it works, and everything once at the end. This one and the one for `verify` also ask it not to prove more than somebody needs to know.
+- The answer of a check counts only if the branch and the worktree are still at the commit at which the checks began. Otherwise the checks begin again in the next round, and the third time the goal is parked.
+- After a check that cannot tell yet (exit code 30), the next round asks only this check again, and not the ones before it.
+- `done` and `reset` during a check still take effect at once, but the goal keeps its resources and does not start again until the program of the check has ended. Until then, `rm`, `clean`, `continue` and `accept` refuse the goal.
+- `accept` refuses a goal whose step has checks while another goal holds the resources of that step. This can happen only with `PEFLEET_PARK_HOLDS=0`.
+- A worker that asks for a human decision while its result is checked stops the goal, even if the check passes.
+- If pefleet is killed while a check runs, the next one waits until the check has ended, and then runs it again. Before, both could run at the same time.
 
 ### Fixed
 
@@ -26,6 +52,10 @@ pefleet now finds its state from anywhere in a repository. If you run it at the 
 - `help` works with a broken `pefleet.conf`.
 - A goal that moves on to a gate with `hold` no longer takes resources that another goal has by now. This could happen after a gate without `hold`, or after `accept` with `PEFLEET_PARK_HOLDS=0`. It now stops at the gate without them, and the log, the notification and `list` say so.
 - A goal with `after: ["a@step"]` no longer starts from a commit from before a rejection, if `a` was sent back and then marked as `done` before it reached the step again. It starts from the end of the branch of `a`.
+- A goal that has no branch to aim at when its worktree is created, for example because of a detached HEAD, no longer gets one at a later step from whatever is checked out by then.
+- `--after` and `--resources` add up when they are repeated. Until now the last one silently replaced the others, so `add c "…" --after a --after b` waited only for `b`. Any other option of `add`, `adopt` and `reject` that takes one value is refused if it is given twice.
+- `clean` no longer removes a worktree whose `HEAD` is detached at a commit that no branch, remote-tracking branch or tag contains. That commit was lost before.
+- `clean` finishes its work if pefleet ended in the middle of an earlier one. Before, it refused every time, because the worktree was already gone, and the worker's place was never closed.
 
 ## 0.4.0 - 2026-12-13
 

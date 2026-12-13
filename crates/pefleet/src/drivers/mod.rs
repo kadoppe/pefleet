@@ -105,6 +105,33 @@ pub enum StartError {
     Final(String),
 }
 
+/// What a terminal knows after it was told to type a request. Whether the request may be sent again depends on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SendAnswer {
+    /// The text is in the terminal. It must not be sent again.
+    Typed,
+    /// Nothing was typed, so another attempt is safe. Herdr and Rex also answer this when their command
+    /// failed, which proves less. A terminal that can tell the difference answers `Unknown` then.
+    NotTyped,
+    /// The agent sits at a dialog, and the terminal has typed nothing for that reason.
+    AtDialog,
+    /// The text may have been typed or not. It must not be sent again.
+    Unknown,
+    /// The command succeeded, and the terminal says no more than that.
+    Accepted,
+}
+
+impl SendAnswer {
+    /// The answer of a terminal whose command only succeeds or fails. A failure counts as "not typed",
+    /// although such a terminal does not promise that.
+    fn from_success(succeeded: bool) -> Self {
+        match succeeded {
+            true => SendAnswer::Accepted,
+            false => SendAnswer::NotTyped,
+        }
+    }
+}
+
 /// A terminal in which workers run.
 pub trait Terminal: Send + Sync {
     /// Open a place without taking the focus.
@@ -120,8 +147,8 @@ pub trait Terminal: Send + Sync {
 
     fn state(&self, worker: &Worker) -> Presence;
 
-    /// Type a text and press Enter. Success says nothing about whether the agent received it.
-    fn send(&self, worker: &Worker, text: &str) -> bool;
+    /// Type a text and press Enter. None of the answers says whether the agent received it.
+    fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
     /// The recent output with wrapped lines joined. Empty if it cannot be read.
     fn read(&self, worker: &Worker) -> String;
@@ -286,6 +313,7 @@ pub struct WorkspaceSpec {
     /// The starting commit is settled already.
     pub base_known: bool,
     pub after: Vec<Predecessor>,
+    /// The branch the work is meant for, once that is settled. Empty if there is none.
     pub target: Option<String>,
     /// Untracked files to copy, in addition to those of the setting.
     pub copy: Vec<String>,

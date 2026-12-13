@@ -95,7 +95,7 @@ fn waiting() -> Value {
 
 fn gate(id: &str, gate: Value, more: Value) -> Value {
     let mut goal = json!({
-        "id": id, "prompt": "x", "status": "gate", "step": 1, "gate_since": 1_700_000_000, "workdir": "/w",
+        "id": id, "prompt": "x", "status": "gate", "step": 1, "gate_since": now() - 11_550, "workdir": "/w",
         "pane": format!("block:{id}"), "branch": format!("pefleet/{id}"),
         "steps": [{"name": "work", "prompt": "x", "resources": ["r"]}, {"name": "review", "type": "gate"}]
     });
@@ -184,9 +184,111 @@ fn what_people_see_of_a_queue() {
             let file = stage.dir.join(format!("projects/-somewhere/{id}.jsonl"));
             write(&file, &format!("{record}\n"));
         }
-        text += &format!("=== {title}\n{}\n", session(&stage, "herdr", LOOKING));
+        let mut seen = session(&stage, "herdr", LOOKING);
+        for goal in goals.as_array().unwrap() {
+            if let Some(since) = goal["gate_since"].as_i64() {
+                seen = seen.replace(&format!("\"since\":{since},"), "\"since\":SINCE,");
+            }
+        }
+        text += &format!("=== {title}\n{seen}\n");
     }
     expect("looking.txt", &text);
+}
+
+/// What `times` prints about goals in all kinds of situations. Times that go on have room for some seconds.
+#[test]
+fn what_times_says() {
+    let stage = Stage::new();
+    let (hour, day) = (now() - 3605, now() - 86_400);
+    let steps = json!([{"name": "design", "prompt": "x"}, {"name": "design-review", "type": "gate"},
+        {"name": "impl", "prompt": "x"}, {"name": "later", "prompt": "x"}]);
+    let record = json!({"since": day, "at": hour, "step": "impl", "state": "working", "steps": {
+        "design": {"visits": 2, "starting": 45, "working": 2545, "waiting": 312},
+        "design-review": {"visits": 2, "gate": 11_520, "errand": 400},
+        "impl": {"visits": 1, "starting": 8}}});
+    let finished = json!({"since": 100, "at": 2000, "steps": {"main": {"visits": 1, "starting": 60, "working": 1840}}});
+    let goal = |id: &str, status: &str, more: Value| {
+        let mut goal = json!({"id": id, "prompt": "x", "status": status});
+        let keys = goal.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        goal
+    };
+    put(
+        &stage,
+        &json!([
+            goal(
+                "search",
+                "running",
+                json!({"step": 2, "steps": steps, "times": record})
+            ),
+            goal("finished", "done", json!({"times": finished})),
+            goal("parked", "park", json!({"parked_at": hour})),
+            goal(
+                "errand",
+                "gate",
+                json!({"step": 1, "steps": steps, "errand": {"key": "k", "at": hour, "sent_at": hour}})
+            ),
+            goal(
+                "gate",
+                "gate",
+                json!({"step": 1, "steps": steps, "gate_since": hour})
+            ),
+            goal("turn", "waiting", json!({})),
+            goal("launch", "launching", json!({})),
+            goal("old", "done", json!({"claimed_at": 5})),
+            goal("new", "pending", json!({})),
+            goal("skipped", "done", json!({}))
+        ]),
+    );
+    let before = read(&stage.queue());
+    let commands: &[&[&str]] = &[
+        &["times"],
+        &["times", "search"],
+        &["times", "gate"],
+        &["times", "new"],
+        &["times", "nobody"],
+        &["times", "search", "new"],
+        &["times", "--yaml"],
+        &["times", ""],
+    ];
+    let text = session(&stage, "herdr", commands);
+    let since = pefleet::engine::local_time(hour);
+    expect("times.txt", &text.replace(&since, "TIME"));
+
+    let json = |words: &[&str]| -> Vec<Value> {
+        // Not with `run`, which replaces the times of today.
+        let mut command = stage.command(executable(), "herdr");
+        let found = command.args(words).output().unwrap();
+        assert!(found.status.success());
+        let lines = String::from_utf8(found.stdout).unwrap();
+        let lines = lines.lines();
+        lines.map(|l| serde_json::from_str(l).unwrap()).collect()
+    };
+    assert_eq!(json(&["times", "--json"]).len(), 10);
+    let step = |step: &str, visits: i64, seconds: [i64; 6]| {
+        let [working, starting, waiting, parked, gate, errand] = seconds;
+        json!({"step": step, "visits": visits, "working": working, "starting": starting, "waiting": waiting,
+            "parked": parked, "gate": gate, "errand": errand})
+    };
+    for words in [
+        &["times", "search", "--json"],
+        &["times", "--json", "search"],
+    ] {
+        let found = json(words);
+        let as_of = found[0]["as_of"].as_i64().unwrap();
+        assert!((now() - 60..=now()).contains(&as_of));
+        let expected = json!({"goal": "search", "status": "running", "as_of": as_of, "since": day, "complete": true,
+            "now": {"step": "impl", "state": "working", "since": hour},
+            "steps": [step("design", 2, [2590, 45, 312, 0, 0, 0]),
+                step("design-review", 2, [0, 0, 0, 0, 11_520, 400]),
+                step("impl", 1, [8 + as_of - hour, 8, 0, 0, 0, 0])]});
+        assert_eq!(found, [expected]);
+    }
+    let found = json(&["times", "old", "--json"]);
+    let as_of = &found[0]["as_of"];
+    let expected = json!({"goal": "old", "status": "done", "as_of": as_of, "since": null, "complete": false, "now": null, "steps": []});
+    assert_eq!(found, [expected]);
+    assert_eq!(read(&stage.queue()), before, "looking changes nothing");
 }
 
 #[test]
@@ -393,6 +495,8 @@ fn what_decisions_say_and_write() {
     for goal in queue["goals"].as_array().unwrap() {
         let mut goal = goal.as_object().unwrap().clone();
         goal.shift_remove("steps");
+        // Its sums depend on the second.
+        goal.shift_remove("times");
         text += &plain(&stage, &format!("{}\n", Value::from(goal)));
     }
     expect("deciding.txt", &text);
@@ -759,6 +863,15 @@ fn a_request_with_a_gap_is_not_sent() {
             ),
         ),
         (
+            // Settled as none when the worktree was made, whatever is checked out by now
+            json!({"step": 1, "target": ""}),
+            What::Step,
+            format!(
+                "{}/prompts/all.md uses {{{{target}}}}, but the goal has none",
+                home.display()
+            ),
+        ),
+        (
             errand,
             What::Errand,
             format!(
@@ -848,6 +961,7 @@ fn what_an_extension_learns_about_its_goal() {
     let work = json!({"id": "a", "prompt": "x", "status": "running", "cwd": *stage.dir, "steps": steps,
         "worktree": *stage.dir, "branch": "b", "repo": "/r", "base_commit": "abc", "token": "0a1b",
         "transcript": stage.dir.join("projects/-w/s.jsonl"), "transcript_token": "0a1b",
+        "target": "main", "reached": {"one": {"at": 5, "commit": "def"}},
         "workdir": stage.dir.join("sub"), "attempts": {"one": 3}, "step_started_at": 77});
     let errand = json!({"id": "a", "prompt": "x", "status": "gate", "cwd": *stage.dir, "steps": steps, "step": 1,
         "errand": {"key": "conflict:1 2", "watcher": "w", "at": 88}, "step_started_at": 77});

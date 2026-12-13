@@ -11,6 +11,8 @@ Usage: pefleet <command> [arguments]
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend herdr|rex
                              --branch NAME       --agent-args ARGS
+                           --after, --resources, --artifact and --copy add up when they are repeated.
+                           Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
                            take over existing work at a later step. Options:
                              --pipeline NAME, --steps-file JSON (one of them is required)
@@ -30,6 +32,9 @@ Usage: pefleet <command> [arguments]
   continue <id> [text]     resume a parked goal at the step where it stopped
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   gates                    print the goals waiting at a gate as JSON (for review tools)
+  times [id] [--json]      show how long goals spent working and waiting, per step with an ID
+  wait [--json] [--timeout-min N]
+                           end as soon as something needs attention, and print what is new since the last call
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on

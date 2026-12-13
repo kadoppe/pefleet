@@ -1,0 +1,11 @@
+[
+  { "name": "requirements", "prompt_file": "requirements.md", "done_when": { "artifacts": ["{{state}}/design.md"] } },
+  { "name": "design", "prompt_file": "design.md" },
+  { "name": "impl", "prompt_file": "impl.md", "timeout_min": 180, "checks": ["review/ran"] },
+  { "name": "verify", "prompt_file": "verify.md", "timeout_min": 180 },
+  { "name": "suite", "prompt_file": "suite.md", "timeout_min": 180, "resources": ["suite"],
+    "done_when": { "artifacts": ["{{state}}/suite.md"] }, "checks": ["suite/ran"] },
+  { "name": "await-review", "type": "gate", "note": "review the design and the changes. Approving puts them on the trunk" },
+  { "name": "land", "prompt_file": "land.md", "timeout_min": 180, "resources": ["suite", "land"],
+    "checks": ["trunk/merged", "suite/ran", "trunk/land"] }
+]

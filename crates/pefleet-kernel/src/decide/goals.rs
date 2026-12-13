@@ -140,6 +140,7 @@ impl Work<'_> {
                 "the worker of {id} is on an errand. Cancel it first (reject, done or reset)"
             )));
         }
+        self.not_checked(goal)?;
         let worktree = goal.text("worktree").map(str::to_string);
         self.queue.goals.retain(|g| g.id() != id);
         self.effects.push(Effect::RemoveState { goal: id.into() });
@@ -162,6 +163,12 @@ impl Work<'_> {
         if goal.has_errand() {
             return Err(Refusal::no(format!(
                 "{id}: kept, because its worker is on an errand (done cancels it)"
+            )));
+        }
+        if let Some(check) = goal.running_check() {
+            let check = check.name;
+            return Err(Refusal::no(format!(
+                "{id}: kept, because its check {check} still runs. Try again when it has ended"
             )));
         }
         self.effects.push(Effect::RemoveWorktree {
@@ -191,6 +198,10 @@ impl Work<'_> {
                 g.del(&["cleaning"]);
             });
             return Ok(());
+        }
+        // A second clean at the same time was faster.
+        if goal.text("worktree").is_none() {
+            return Err(stale(id));
         }
         let (worktree, branch) = (text(goal.get("worktree")), text(goal.get("branch")));
         let now = self.now;

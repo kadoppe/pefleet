@@ -72,7 +72,16 @@ struct View {
     #[serde(default)]
     may_stray: BTreeMap<String, bool>,
     watch_order: Option<Vec<String>>,
+    /// `null` stands for none.
+    #[serde(default, deserialize_with = "given")]
+    next_check: Option<Value>,
     outlook: Option<Value>,
+    #[serde(default)]
+    times: BTreeMap<String, Value>,
+}
+
+fn given<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(from).map(Some)
 }
 
 /// `problems.json`: what is wrong with a queue
@@ -112,8 +121,8 @@ fn rule_data() {
         assert!(!cases.is_empty(), "{name} is empty");
         for case in cases {
             count += 1;
-            covered.extend(state_of(&case));
-            if let Err(why) = run(&case) {
+            covered.extend(states_of(&case));
+            if let Err(why) = run(&case, name == "times.json") {
                 wrong.push(format!("{name}: {}\n{why}", case.name));
             }
         }
@@ -158,6 +167,10 @@ fn wrong_views(case: &View) -> Vec<String> {
         let answer = json!(queue.watch_order(&case.config, case.now));
         answers.push(("watch_order".into(), json!(order), answer));
     }
+    if let Some(next) = &case.next_check {
+        let answer = json!(queue.next_check().map(Goal::id));
+        answers.push(("next_check".into(), next.clone(), answer));
+    }
     if let Some(outlook) = &case.outlook {
         let found = queue.outlook(&case.config);
         let answer = json!({
@@ -166,6 +179,10 @@ fn wrong_views(case: &View) -> Vec<String> {
             "summary": found.summary,
         });
         answers.push(("outlook".into(), outlook.clone(), answer));
+    }
+    for (id, times) in &case.times {
+        let answer = json!(goal(id).times(case.now));
+        answers.push((format!("times of {id}"), times.clone(), answer));
     }
     assert!(!answers.is_empty(), "{}: nothing is asked", case.name);
     answers.retain(|(_, expected, actual)| !same(actual, expected));
@@ -220,14 +237,26 @@ fn expand(states: States) -> Vec<Case> {
     cases
 }
 
-fn run(case: &Case) -> Result<(), String> {
+/// `times` says whether the case is about the record of times. The other cases leave it out.
+fn run(case: &Case, times: bool) -> Result<(), String> {
     let queue = Queue::from_json(case.queue.clone())?;
     let mut event = case.event.clone();
     // An event without a stamp is about the present. null stands for a missing one.
     let kind = event["type"].as_str().unwrap_or_default();
     let unstamped = [
-        "start", "learned", "reject", "continue", "finish", "reset", "add", "adopt", "clean",
+        "start",
+        "learned",
+        "reject",
+        "continue",
+        "finish",
+        "reset",
+        "add",
+        "adopt",
+        "clean",
         "cleaned",
+        "start_check",
+        "check_answered",
+        "check_over",
     ];
     if event.get("seen").is_none() && !unstamped.contains(&kind) {
         // There is none for an unknown goal, which some events can still be about.
@@ -275,7 +304,12 @@ fn run(case: &Case) -> Result<(), String> {
         goal.extend(change.set.clone());
     }
     goals.extend(expected.added.iter().cloned());
-    let actual = decision.queue.to_json();
+    let mut actual = decision.queue.to_json();
+    if !times {
+        for goal in actual["goals"].as_array_mut().unwrap() {
+            goal.as_object_mut().unwrap().shift_remove("times");
+        }
+    }
     if !same(&actual, &after) {
         return Err(format!("expected: {after}\nactual:   {actual}"));
     }
@@ -314,7 +348,7 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 19] = [
+const EVENTS: [&str; 21] = [
     "learned",
     "launched",
     "launch_failed",
@@ -322,7 +356,9 @@ const EVENTS: [&str; 19] = [
     "not_delivered",
     "recovered",
     "observed",
+    "start_check",
     "check_answered",
+    "check_over",
     "look",
     "watch_answered",
     "approve",
@@ -336,25 +372,51 @@ const EVENTS: [&str; 19] = [
     "cleaned",
 ];
 
-/// The event of a case, and the state of its goal
-fn state_of(case: &Case) -> Option<(String, String)> {
-    let queue = Queue::from_json(case.queue.clone()).ok()?;
-    let goal = queue.goal(case.event["goal"].as_str()?)?;
-    let status = goal.get("status").as_str()?;
+/// What a person can do, and where the check of the goal can be then
+const COMMANDS: [&str; 8] = [
+    "approve", "reject", "continue", "accept", "finish", "reset", "remove", "clean",
+];
+const CHECKS: [&str; 4] = [
+    "a check that is queued",
+    "a check that is running",
+    "a check that is later",
+    "a check that is cancelled",
+];
+
+/// The event of a case, and the states of its goal: the status, and the one of the check if there is one
+fn states_of(case: &Case) -> Vec<(String, String)> {
+    let queue = Queue::from_json(case.queue.clone()).ok();
+    let goal = queue.as_ref().zip(case.event["goal"].as_str());
+    let Some(goal) = goal.and_then(|(queue, id)| queue.goal(id)) else {
+        return Vec::new();
+    };
+    let status = goal.get("status").as_str().unwrap_or_default();
     let errand = if goal.has_errand() { "+errand" } else { "" };
-    Some((
-        case.event["type"].as_str()?.into(),
-        format!("{status}{errand}"),
-    ))
+    let check = goal.check_run().map(|check| match check {
+        CheckRun {
+            cancelled: true, ..
+        } => CHECKS[3],
+        CheckRun { phase, .. } => match phase {
+            Phase::Queued => CHECKS[0],
+            Phase::Running => CHECKS[1],
+            Phase::Later => CHECKS[2],
+        },
+    });
+    let event = case.event["type"].as_str().unwrap_or_default();
+    let states = std::iter::once(format!("{status}{errand}")).chain(check.map(str::to_string));
+    states.map(|state| (event.into(), state)).collect()
 }
 
 fn check_coverage(covered: &BTreeSet<(String, String)>) {
+    let pairs = |events: &[&'static str], states: &[&'static str]| -> Vec<_> {
+        let pair =
+            |event: &&'static str| states.iter().map(move |s| (*event, *s)).collect::<Vec<_>>();
+        events.iter().flat_map(pair).collect()
+    };
     let mut missing = Vec::new();
-    for event in EVENTS {
-        for state in STATES {
-            if !covered.contains(&(event.into(), state.into())) {
-                missing.push(format!("{event} of {state}"));
-            }
+    for (event, state) in [pairs(&EVENTS, &STATES), pairs(&COMMANDS, &CHECKS)].concat() {
+        if !covered.contains(&(event.into(), state.into())) {
+            missing.push(format!("{event} of {state}"));
         }
     }
     assert!(missing.is_empty(), "no case for: {}", missing.join(", "));

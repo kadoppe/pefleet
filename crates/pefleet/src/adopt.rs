@@ -1,7 +1,6 @@
 //! `adopt`: put work into the queue that was started without pefleet, at a later step, as if pefleet had brought
 //! it there. The branch exists, and so may the worktree and even the agent.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use pefleet_kernel::event::{AdoptedAgent, Asked};
@@ -11,7 +10,7 @@ use pefleet_kernel::{Event, Kind, Queue, Status, decide};
 use serde_json::{Value, json};
 
 use crate::commands::{
-    CANNOT_PARSE, Done, failure, need_queue, read_pipeline, read_steps, separated, told, value_of,
+    CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
 };
 use crate::drivers::git::Repo;
 use crate::drivers::program::Program;
@@ -22,7 +21,7 @@ use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s] [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex]";
+const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex]";
 
 /// What the person has said
 #[derive(Default)]
@@ -38,7 +37,7 @@ struct Wish<'a> {
     base: &'a str,
     base_commit: &'a str,
     asked: Vec<&'a str>,
-    resources: &'a str,
+    resources: Vec<&'a str>,
     timeout: Option<&'a str>,
     cwd: &'a str,
     agent_args: &'a str,
@@ -57,9 +56,9 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
         prompt,
         ..Wish::default()
     };
-    let mut options: VecDeque<&str> = options.iter().copied().collect();
-    while let Some(option) = options.pop_front() {
-        let value = value_of(option, &mut options)?;
+    let mut options = Options::of(options);
+    while let Some(option) = options.pop() {
+        let value = options.value_of(option)?;
         let given = || match value {
             "" => told(format!("{option} is empty")),
             value => Ok(Some(value)),
@@ -80,7 +79,7 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
             "--base" => wish.base = value,
             "--base-commit" => wish.base_commit = value,
             "--asked" => wish.asked.push(value),
-            "--resources" => wish.resources = value,
+            "--resources" => wish.resources.extend(separated(value)),
             "--timeout-min" => wish.timeout = Some(value),
             "--cwd" => wish.cwd = value,
             "--agent-args" => wish.agent_args = value,
@@ -373,7 +372,7 @@ fn new_goal(wish: &Wish, found: &Found) -> Result<Map, Failure> {
     set("prompt", json!(wish.prompt));
     set("cwd", json!(found.cwd.to_string_lossy()));
     set("after", json!([]));
-    set("resources", json!(separated(wish.resources)));
+    set("resources", json!(wish.resources));
     set("steps", wish.steps.clone());
     set("branch", json!(wish.branch));
     set("repo", json!(found.main.to_string_lossy()));

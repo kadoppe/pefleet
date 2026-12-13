@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::processes::Processes;
 use super::program::{Program, text};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Opening, Place, Presence, StartError, Status, Terminal, Worker,
-    beginning, found, json, raw,
+    AT_A_DIALOG, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Status, Terminal,
+    Worker, beginning, found, json, raw,
 };
 
 pub struct Rex {
@@ -131,16 +131,17 @@ impl Terminal for Rex {
 
     /// Enter goes separately. The agent needs a moment to take in a long paste, and an Enter that
     /// arrives before that is lost.
-    fn send(&self, worker: &Worker, text: &str) -> bool {
+    fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
         let Some(block) = worker.place.pane() else {
-            return false;
+            return SendAnswer::NotTyped;
         };
         if !self.program.feed(&["send", "-s", block, "-b", block], text) {
-            return false;
+            return SendAnswer::NotTyped;
         }
         sleep(self.enter_delay);
-        self.program
-            .succeeds(&["send-key", "-s", block, "-b", block, "enter"])
+        // Without the Enter the text stays in the input, and yet this counts as "not typed", so it is sent again.
+        let enter = ["send-key", "-s", block, "-b", block, "enter"];
+        SendAnswer::from_success(self.program.succeeds(&enter))
     }
 
     fn read(&self, worker: &Worker) -> String {

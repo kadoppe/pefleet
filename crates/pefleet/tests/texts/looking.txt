@@ -31,22 +31,22 @@ OK: DIR/home
 === gates
 $ pefleet list
 ID       STATUS  STEP        QUIET  WAITING-ON  NOTE
-plain    gate    2/2 review  -      -           waiting for review
-held     gate    2/2 review  -      -           waiting for review (holding resources): look at\tthe \\ and\nthe rest (warnings from a/b, b)
-there    gate    2/2 review  -      -           waiting for review; github/ci: cannot tell ; other: null
+plain    gate    2/2 review  -      -           waiting for review for 3h12m
+held     gate    2/2 review  -      -           waiting for review for 3h12m (holding resources): look at\tthe \\ and\nthe rest (warnings from a/b, b)
+there    gate    2/2 review  -      -           waiting for review for 3h12m; github/ci: cannot tell ; other: null
 gone     done    2/2 review  -      -           warnings from a; not watched, because its worker is gone
-errand   gate    2/2 review  ?      -           waiting for review; working on an errand from github/ci: long long long long long long long long long long long long long long long long long long long long 
-sending  gate    2/2 review  ?      -           waiting for review; working on an errand from github/ci: fix
-queued   gate    2/2 review  -      -           waiting for review; an errand waits for limit,res:r
+errand   gate    2/2 review  ?      -           waiting for review for 3h12m; working on an errand from github/ci: long long long long long long long long long long long long long long long long long long long long 
+sending  gate    2/2 review  ?      -           waiting for review for 3h12m; working on an errand from github/ci: fix
+queued   gate    2/2 review  -      -           waiting for review for 3h12m; an errand waits for limit,res:r
 cleaned  done    2/2 review  -      -           -
 $ pefleet next
 $ pefleet gates
-{"goal":"plain","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/plain","worktree":null,"commit":null,"errand":false}
-{"goal":"held","gate":"review","since":1700000000,"note":"look at\tthe \\ and\nthe rest","hold":true,"branch":"pefleet/held","worktree":"/w","commit":"abc","errand":false}
-{"goal":"there","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/there","worktree":null,"commit":null,"errand":false}
-{"goal":"errand","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/errand","worktree":null,"commit":null,"errand":true}
-{"goal":"sending","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/sending","worktree":null,"commit":null,"errand":true}
-{"goal":"queued","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/queued","worktree":null,"commit":null,"errand":false}
+{"goal":"plain","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/plain","worktree":null,"commit":null,"errand":false}
+{"goal":"held","gate":"review","since":SINCE,"note":"look at\tthe \\ and\nthe rest","hold":true,"branch":"pefleet/held","worktree":"/w","commit":"abc","errand":false}
+{"goal":"there","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/there","worktree":null,"commit":null,"errand":false}
+{"goal":"errand","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/errand","worktree":null,"commit":null,"errand":true}
+{"goal":"sending","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/sending","worktree":null,"commit":null,"errand":true}
+{"goal":"queued","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/queued","worktree":null,"commit":null,"errand":false}
 $ pefleet check
 OK: DIR/home
 

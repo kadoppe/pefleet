@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::program::{End, Program, Run};
 use super::{
-    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Opening, Place, Presence, StartError, Status,
-    Terminal, Worker, beginning, found, json,
+    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Opening, Place, Presence, SendAnswer,
+    StartError, Status, Terminal, Worker, beginning, found, json,
 };
 
 pub struct Herdr {
@@ -146,9 +146,9 @@ impl Terminal for Herdr {
         }
     }
 
-    fn send(&self, worker: &Worker, text: &str) -> bool {
-        self.program
-            .succeeds(&["agent", "prompt", worker.name, text])
+    fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
+        let args = ["agent", "prompt", worker.name, text];
+        SendAnswer::from_success(self.program.succeeds(&args))
     }
 
     fn read(&self, worker: &Worker) -> String {
