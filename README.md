@@ -812,7 +812,23 @@ pefleet clean tags-schema
 
 ### Copying untracked files
 
-A new worktree contains only the files git tracks. Local settings and installed packages are missing. You can list files or directories to copy. Nothing is copied by default.
+A new worktree contains only the files git tracks. Local settings and installed packages are missing. Nothing else is copied by default.
+
+**For everybody:** a file `.worktreeinclude` at the top of the repository names ignored files for each new worktree. It has the syntax of `.gitignore`. [Claude Code](https://code.claude.com/docs/en/worktrees#copy-gitignored-files-into-worktrees) and other tools read the same file.
+
+```
+.env.local
+config/*.local.json
+vendor/cache/
+```
+
+- **It counts only as it is committed on the base branch, and once you have allowed it** with [`pefleet allow`](#sharing-with-a-team). That also shows which files it names at the moment. Until then nothing is copied because of it. `add`, `start`, `run` and `check` mention that, but no work stops.
+- **Only files that git ignores are copied.** A directory that matches is copied with its contents. Links are copied as links.
+- **In a directory that is ignored as a whole, a pattern matches only if it names the directory.** So `**/.env` does not reach into `node_modules`. `vendor/**/config.json` reaches into an ignored `vendor`, and `**/.claude/skills/*.md` into each ignored `.claude`. But `config/**/*.key` does not reach into an ignored `config/secrets`: write `config/secrets/*.key`.
+- **Never copied because of a pattern:** other repositories and worktrees inside of yours, and the directory of the queue.
+- If you also use [Orca](https://orca.dev/docs/model/orca-yaml), write only plain paths. It skips patterns.
+
+**For yourself,** list more files or directories in a setting, or for one goal:
 
 ```bash
 # For every goal, in pefleet.conf
@@ -822,13 +838,13 @@ PEFLEET_WORKTREE_COPY=".env.local:config/local.json"
 pefleet add tags-api "Implement the API for tags" --copy vendor-cache
 ```
 
-- Write paths relative to the top of the repository. Patterns do not work. A directory is copied with its contents.
+- Write paths relative to the top of the repository. Patterns do not work here. A directory is copied with its contents.
+- They add to what `.worktreeinclude` names. Neither takes anything away from the other.
 - A path is copied only if it exists in the original checkout, git ignores it, and the worktree does not have it yet. A file that git does not ignore could end up in the worker's commits.
 - Absolute paths, paths with `..` and anything in `.git` are never copied. `add --copy` refuses them.
 - A path that cannot be copied does not stop the goal. The log and the goal's `copy_skipped` say why.
-- Files are copied only into a newly created worktree.
 
-The agent can read everything you copy. Keep that in mind for files with secrets.
+Files are copied only into a newly created worktree. The agent can read everything you copy. Keep that in mind for files with secrets.
 
 ### Running a setup command
 
@@ -869,6 +885,26 @@ The command gets these variables:
 | `PEFLEET_GOAL_REPO` | The main checkout of the repository |
 | `PEFLEET_HOME` | [Where the state is](#where-the-state-is) |
 
+**One script for several tools.** Tools have no common file for such commands, but they can call the same script. They differ in how it finds the main checkout:
+
+```bash
+#!/usr/bin/env bash
+# scripts/prepare-worktree.sh: prepares a new worktree, whichever tool has made it
+set -euo pipefail
+
+# From pefleet, Conductor or Orca, or else from git
+main=${PEFLEET_GOAL_REPO:-${CONDUCTOR_ROOT_PATH:-${ORCA_ROOT_PATH:-}}}
+if [ -z "$main" ]; then
+  main=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+fi
+
+pnpm install --frozen-lockfile
+# Too large to copy, and nobody changes it
+ln -sfn "$main/.model-cache" .model-cache
+```
+
+Git has to ignore `.model-cache` without a slash at the end of the pattern, because a link is no directory. Use `.worktreeinclude` for files to copy, so that the script does not have to.
+
 ## Sharing with a team
 
 A repository can bring rules, checks and settings for everybody who works on it with pefleet. Put them into `.pefleet-project` at its top, and commit them:
@@ -883,6 +919,8 @@ A repository can bring rules, checks and settings for everybody who works on it 
 
 All of these are optional, and work like those in `$PEFLEET_HOME`. A check can use other files in the directory through `$(dirname "$0")`, but should not write there: pefleet stops if its copy is not what you have allowed.
 
+A [`.worktreeinclude`](#copying-untracked-files) beside this directory is treated like a part of it: `pefleet allow` shows both, and you allow both at once. Only if a project has that file alone, no work stops before you have allowed it.
+
 **The directory counts as it is committed on the base branch** (`PEFLEET_BASE`). Until you have allowed a version that names one, that is `HEAD` of the main checkout, unless you have set it yourself. And pefleet uses only a copy of it that you have allowed, because these files are programs that run on your machine, and instructions to agents that may run without permission checks. So a clone, a pull, another branch and the commit of a worker change nothing by themselves.
 
 ```bash
@@ -896,7 +934,7 @@ This shows all files the first time, and what is new later, with a summary at th
 - **A running daemon keeps the version with which it was started.** After `allow`, use `stop` and then `start`. The workers stay.
 - **If git cannot tell,** for example because the base branch is missing, pefleet goes on with what you have allowed and says so.
 - **To work without all this,** set `PEFLEET_PROJECT=0` in your `pefleet.conf`.
-- **Without a terminal,** `allow` only shows the files and prints the command that allows exactly this version, such as `pefleet allow 5fe98feb313d4a91c1bff658c4fb284115b3bf43`. An agent that looks after your queue can ask you and then run it. Nothing can prove that it asked.
+- **Without a terminal,** `allow` only shows the files and prints the command that allows exactly this version, such as `pefleet allow 5fe98feb313d4a91c1bff658c4fb284115b3bf43`. With `.worktreeinclude`, a version has two such numbers with a `+` in between. An agent that looks after your queue can ask you and then run it. Nothing can prove that it asked.
 - **To try something that is not merged yet,** put it into your own `.pefleet`.
 
 ### What wins
@@ -907,6 +945,7 @@ Yours comes first, then what the project brings, then what comes with pefleet.
 |---|---|
 | Prompts, pipelines, checks and watchers | The first file with the name counts |
 | Rules | All are sent: those of the project, then yours. If both have some, the request says that yours count where they contradict |
+| Files to copy | All are copied: those that `.worktreeinclude` names, and yours |
 | Setup | `add --setup`, then your `PEFLEET_WORKTREE_SETUP`, also if it is empty, then the file `setup` |
 | Settings | `pefleet.conf` and the environment, then the project, then the default. A setting that you have left empty leads to the default |
 
@@ -935,6 +974,7 @@ It cannot choose the agent or its arguments, the terminal, or the programs that 
 - **What a check or the setup calls in the worktree.** If a check runs `make test`, the worker can change the Makefile. What a worker must not change belongs into `.pefleet-project`.
 - **A worker that wants to get around it.** There is no sandbox. A worker without permission checks can write to `$PEFLEET_HOME`, or run `pefleet allow`. This only keeps its normal work, such as edits, commits and merges, from changing its own checks.
 - **Other files of the repository that programs read by themselves,** such as `.claude/`.
+- **Files that match a pattern later.** `.env*` also copies the `.env.production` of next month. And `.gitignore`, which nobody has to allow, decides with the patterns what is copied.
 
 ### Moving over
 
@@ -1210,7 +1250,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `base_commit`, `base_ref` | The starting point and where it came from |
 | `target` | The branch the work is meant for, settled when the worktree is created. Empty if there is none |
 | `adopted` | When the goal was taken over, and the worktree and the agent that came with it |
-| `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason |
+| `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason. Each has at most 100 paths that a pattern has named |
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |

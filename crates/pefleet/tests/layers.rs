@@ -58,7 +58,7 @@ const DRIVERS: &[&str] = &[
 ];
 
 /// The other files in `drivers/`. Everybody may use these.
-const HELPERS: &[&str] = &["delivery", "git", "mod", "processes", "program"];
+const HELPERS: &[&str] = &["delivery", "git", "include", "mod", "processes", "program"];
 
 /// The names that only a driver may contain, in any case. `rex` counts only as a word
 /// of its own, also in `RexWindow`, because others contain these letters: `OsStrExt`.

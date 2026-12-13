@@ -23,8 +23,9 @@ commands  ──▶  orchestrator  ──▶  kernel
 | Drivers | `crates/pefleet/src/drivers` | One tool each. `mod.rs` has the traits and the types that they share | The queue, what a goal is in the middle of, and environment variables |
 | Commands | `main.rs`, `commands.rs`, and a module for each larger command | What a person types and reads | Nothing is further out, so no module of another layer may use these |
 
-Two files in `drivers/` are no drivers but helpers that the orchestrator may use as well: `program.rs`
-runs any program, and `delivery.rs` starts a worker and gives it a request through any `Terminal`.
+Some files in `drivers/` are no drivers but helpers that others may use as well: `program.rs`
+runs any program, `delivery.rs` starts a worker and gives it a request through any `Terminal`, and
+`include.rs` finds the ignored files that patterns name.
 
 The compiler keeps the kernel apart, because it is a crate of its own that does not depend on
 `crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that
@@ -66,7 +67,7 @@ This is what keeps it free of input and output:
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, so it has to know the terminals and agents by name |
-| `project.rs` | What a project brings in `.pefleet-project`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
+| `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid and the files it names exist |
 | `stop.rs` | Being told to end |
 

@@ -1,12 +1,14 @@
 //! Where a worker works: a git worktree of its own, or the directory as it is.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use super::git::{Listed, Repo};
+use super::include::{self, Include};
 use super::program::{End, Program, Run};
 use super::{
     Fact, Foresight, Inspection, Level, Look, Made, Obstacle, Prepared, Probe, Tell, Workspace,
@@ -19,6 +21,8 @@ pub struct Worktrees {
     pub root: Option<PathBuf>,
     /// Untracked files to copy into every new worktree, separated by colons.
     pub copy: String,
+    /// More of them, by patterns
+    pub include: Option<Include>,
     /// Start a goal that builds on several others from a merge of their results.
     pub merge_after: bool,
     /// Where goals start from if nothing else says so.
@@ -370,66 +374,173 @@ impl Worktrees {
     }
 
     /// A worktree contains only tracked files. Local settings, installed packages and other untracked
-    /// files that the work needs are copied from the original checkout, if the user lists them.
-    fn supply(&self, spec: &WorkspaceSpec, top: &Path, place: &Path, tell: Tell) {
+    /// files that the work needs are copied from the original checkout, if the user lists them or has allowed a
+    /// file that does.
+    fn supply(&self, spec: &WorkspaceSpec, top: &Path, main: &Path, place: &Path, tell: Tell) {
+        let mut wishes: Vec<Wish> = Vec::new();
+        wishes.extend(self.included(top, main, tell).into_iter().map(|path| Wish {
+            path,
+            by_pattern: true,
+        }));
         let setting = self.copy.split([':', '\n']);
         let own = spec.copy.iter().flat_map(|path| path.split('\n'));
-        let mut paths: Vec<&str> = Vec::new();
         for path in setting.chain(own).map(|path| path.trim_end_matches('/')) {
-            if !path.trim().is_empty() && !paths.contains(&path) {
-                paths.push(path);
+            let path = PathBuf::from(path);
+            let empty = path.to_string_lossy().trim().is_empty();
+            if !empty && !wishes.iter().any(|wish| wish.path == path) {
+                wishes.push(Wish {
+                    path,
+                    by_pattern: false,
+                });
             }
         }
-        if paths.is_empty() {
+        if wishes.is_empty() {
             return;
         }
-        let (mut copied, mut skipped) = (Vec::new(), Vec::new());
-        for path in paths {
-            match self.copy_one(path, top, place) {
-                Ok(()) => copied.push(path.to_string()),
-                Err(why) => {
-                    let text = format!("untracked file not copied: {path} ({why})");
-                    tell(Fact::Log(Level::Warn, text));
-                    skipped.push((path.to_string(), why.to_string()));
-                }
+        let (mut copied, mut skipped) = (Told::default(), Told::default());
+        let mut skip = |wish: &Wish, why: &str, tell: Tell| {
+            let path = wish.path.to_string_lossy().into_owned();
+            let text = format!("untracked file not copied: {path} ({why})");
+            if skipped.add(wish, (path, why.to_string())) {
+                tell(Fact::Log(Level::Warn, text));
+            }
+        };
+        let mut fine = Vec::new();
+        for wish in &wishes {
+            match self.check(wish, top, place) {
+                Ok(()) => fine.push(wish),
+                Err(why) => skip(wish, why, tell),
             }
         }
-        let list = copied.join(", ");
-        let paths = copied;
-        tell(Fact::Copied { paths, skipped });
+        // What is in a directory that is copied comes with it.
+        let paths: BTreeSet<&Path> = fine.iter().map(|wish| &*wish.path).collect();
+        let comes_along = |wish: &Wish| wish.path.ancestors().skip(1).any(|it| paths.contains(it));
+        for wish in fine.iter().filter(|wish| !comes_along(wish)) {
+            match copy(&top.join(&wish.path), &place.join(&wish.path)) {
+                Ok(()) => {
+                    copied.add(wish, wish.path.to_string_lossy().into_owned());
+                }
+                Err(why) => skip(wish, why, tell),
+            }
+        }
+        if skipped.more > 0 {
+            let text = format!("untracked files not copied: {} more", skipped.more);
+            tell(Fact::Log(Level::Warn, text));
+        }
+        let mut list = copied.list.join(", ");
+        if copied.more > 0 {
+            list += &format!(" and {} more", copied.more);
+        }
+        tell(Fact::Copied {
+            paths: copied.list,
+            skipped: skipped.list,
+        });
         if !list.is_empty() {
             let text = format!("copied untracked files into the worktree: {list}");
             tell(Fact::Log(Level::Info, text));
         }
     }
 
-    fn copy_one(&self, path: &str, top: &Path, place: &Path) -> Result<(), &'static str> {
-        if path.starts_with('/') || path.split('/').any(|part| part == "..") {
+    /// What the patterns name in this checkout. They are meant for one repository, and a goal can be in another one.
+    fn included(&self, top: &Path, main: &Path, tell: Tell) -> Vec<PathBuf> {
+        let Some(include) = &self.include else {
+            return Vec::new();
+        };
+        if self.repo(&include.of).main_checkout().as_deref() != Some(main) {
+            return Vec::new();
+        }
+        let found = include::to_copy(self.repo(top), &include.patterns, &include.never);
+        found.unwrap_or_else(|why| {
+            let patterns = include.patterns.display();
+            let why = last_words(&why);
+            let text =
+                format!("cannot tell which files match {patterns}, so none is copied ({why})");
+            tell(Fact::Log(Level::Warn, text));
+            Vec::new()
+        })
+    }
+
+    fn check(&self, wish: &Wish, top: &Path, place: &Path) -> Result<(), &'static str> {
+        let path = &wish.path;
+        if path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
             return Err("points outside the repository");
         }
-        if path == ".git" || path.starts_with(".git/") {
+        if path.starts_with(".git") {
             return Err("belongs to git");
         }
-        let (from, to) = (top.join(path), place.join(path));
-        if from.symlink_metadata().is_err() {
+        if top.join(path).symlink_metadata().is_err() {
             return Err("not in the original checkout");
         }
-        // Otherwise the worker could commit the copy.
-        let ignored = ["check-ignore", "-q", "--", path];
-        if !self.git.succeeds(&self.repo(top).args(&ignored)) {
+        // Otherwise the worker could commit the copy. For a pattern, git has just said so.
+        let ignored = || {
+            let mut args = self.repo(top).args(&["check-ignore", "-q", "--"]);
+            args.push(path.into());
+            self.git.succeeds(&args)
+        };
+        if !wish.by_pattern && !ignored() {
             return Err("not ignored by git (it could get committed)");
         }
-        if to.symlink_metadata().is_ok() {
-            return Err("already in the worktree");
-        }
-        let made = to
-            .parent()
-            .is_some_and(|dir| fs::create_dir_all(dir).is_ok());
-        let args = ["-Rp".as_ref(), from.as_os_str(), to.as_os_str()];
-        if !made || !Program::new("cp").succeeds(&args) {
-            return Err("copying failed");
+        if place.join(path).symlink_metadata().is_ok() {
+            return Err(IN_PLACE);
         }
         Ok(())
+    }
+}
+
+const IN_PLACE: &str = "already in the worktree";
+
+fn copy(from: &Path, to: &Path) -> Result<(), &'static str> {
+    // Where the file system ignores case, another wish can have brought it.
+    if to.symlink_metadata().is_ok() {
+        return Err(IN_PLACE);
+    }
+    let made = to
+        .parent()
+        .is_some_and(|dir| fs::create_dir_all(dir).is_ok());
+    let args = ["-Rp".as_ref(), from.as_os_str(), to.as_os_str()];
+    if !made || !Program::new("cp").succeeds(&args) {
+        return Err("copying failed");
+    }
+    Ok(())
+}
+
+/// Something to copy into a new worktree, from the top of the repository
+struct Wish {
+    path: PathBuf,
+    /// Or did the person name it?
+    by_pattern: bool,
+}
+
+/// What is written down. A pattern can match thousands of files, and the queue is written often.
+struct Told<T> {
+    list: Vec<T>,
+    by_pattern: usize,
+    /// How many are not in the list
+    more: usize,
+}
+
+const MOST_BY_PATTERN: usize = 100;
+
+impl<T> Default for Told<T> {
+    fn default() -> Self {
+        Told {
+            list: Vec::new(),
+            by_pattern: 0,
+            more: 0,
+        }
+    }
+}
+
+impl<T> Told<T> {
+    /// Is there room for it?
+    fn add(&mut self, wish: &Wish, what: T) -> bool {
+        self.by_pattern += usize::from(wish.by_pattern);
+        let room = !wish.by_pattern || self.by_pattern <= MOST_BY_PATTERN;
+        match room {
+            true => self.list.push(what),
+            false => self.more += 1,
+        }
+        room
     }
 }
 
@@ -557,7 +668,7 @@ impl Workspace for Worktrees {
         }
         // Copy only into a new worktree. A reused one may hold unfinished work.
         if fresh {
-            self.supply(spec, &top, &place, tell);
+            self.supply(spec, &top, &main, &place, tell);
         }
         Ok(Prepared {
             dir,

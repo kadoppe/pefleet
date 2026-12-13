@@ -10,6 +10,7 @@ pub mod desktop;
 pub mod git;
 pub mod github;
 pub mod herdr;
+pub mod include;
 pub mod processes;
 pub mod program;
 pub mod reports;

@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, IsTerminal, Write};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use pefleet_kernel::Time;
@@ -14,6 +15,7 @@ use pefleet_kernel::Time;
 use crate::daemon;
 use crate::drivers::Obstacle;
 use crate::drivers::git::Repo;
+use crate::drivers::include;
 use crate::drivers::program::Program;
 use crate::engine::{Engine, Failure, complain, local_time, now, say};
 use crate::files;
@@ -50,7 +52,10 @@ pub fn before(settings: &Settings, command: &str) -> Done {
     // A daemon goes on with what it has, and so do the commands beside it.
     let with_daemon = files::go_with_daemon(Some(command));
     let daemon = daemon::running(&settings.home).filter(|_| with_daemon);
-    if let Some(note) = note(settings, &settings.standing()) {
+    let about_worktrees = ["add", "start", "run", "check"].contains(&command);
+    if let Some(note) = note(settings, &settings.standing())
+        && (about_worktrees || !note.minor)
+    {
         if note.stops && works && daemon.is_none() {
             return Err(Failure::Told(note.text));
         }
@@ -96,12 +101,23 @@ struct Note {
     text: String,
     /// Is it a reason not to begin any work?
     stops: bool,
+    /// Does it matter only to somebody who wants more worktrees, or asks whether all is well?
+    minor: bool,
 }
 
 fn note(settings: &Settings, standing: &Standing) -> Option<Note> {
     let allow = settings.command("allow");
+    let minor = matches!(standing, Standing::New(found) if found.dir.is_none());
     let (text, stops) = match standing {
         Standing::None | Standing::Same => return None,
+        Standing::New(_) if minor => (
+            format!(
+                "new worktrees do not get the files that {} names, because you have not allowed it. Look at it with: {allow}\n{}",
+                project::INCLUDE,
+                without(settings)
+            ),
+            false,
+        ),
         Standing::New(_) => (
             format!(
                 "this project has settings, rules or programs for pefleet that you have not allowed. Look at them with: {allow}\n{}",
@@ -117,19 +133,19 @@ fn note(settings: &Settings, standing: &Standing) -> Option<Note> {
             ),
             true,
         ),
-        Standing::Changed(found) => (
+        Standing::Changed(found, names) => (
             format!(
-                "{} has changed on {}. Still using the version{}. See what is new: {allow}",
-                project::DIR,
+                "{} changed on {}. Still using the version{}. See what is new: {allow}",
+                names.with("has", "have"),
                 found.reference,
                 of_day(settings)
             ),
             false,
         ),
-        Standing::Gone(found) => (
+        Standing::Gone(found, names) => (
             format!(
-                "{} is gone from {}. Still using the version{}. To go on without it: {allow}",
-                project::DIR,
+                "{} gone from {}. Still using the version{}. To go on without that: {allow}",
+                names.with("is", "are"),
                 found.reference,
                 of_day(settings)
             ),
@@ -143,7 +159,7 @@ fn note(settings: &Settings, standing: &Standing) -> Option<Note> {
             false,
         ),
     };
-    Some(Note { text, stops })
+    Some(Note { text, stops, minor })
 }
 
 fn without(settings: &Settings) -> String {
@@ -200,6 +216,12 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         visible(found.reference.as_bytes()),
         short(&found.commit)
     );
+    if found.odd_include {
+        complain(&format!(
+            "pefleet: {} of {there} is no regular file, so pefleet does without it",
+            project::INCLUDE
+        ));
+    }
     let before = allowed.as_ref().and_then(|allowed| allowed.version.clone());
     let version = found.version.as_deref().unwrap_or(NOTHING);
     if let Some(wanted) = wanted.filter(|wanted| *wanted != version) {
@@ -227,12 +249,13 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         say(&match &allowed {
             Some(allowed) if before.is_some() => format!(
                 "Nothing is new: {} of {there} is what you have allowed on {}",
-                project::DIR,
+                found.names(),
                 day(allowed.at)
             ),
             _ => format!(
-                "There is nothing to allow: {there} has no {}. {} says which branch counts",
+                "There is nothing to allow: {there} has no {} and no {}. {} says which branch counts",
                 project::DIR,
+                project::INCLUDE,
                 project::BASE
             ),
         });
@@ -240,9 +263,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     }
 
     let copy = match &found.version {
-        Some(version) => Some(Copy::new(settings, version)?),
+        Some(_) => Some(Copy::new(settings, &found)?),
         None => None,
     };
+    let gone = allowed.as_ref().filter(|_| before.is_some());
+    let gone = gone.map_or(found.names(), Allowed::names);
     let new = copy.as_ref().map_or(&[][..], |copy| &copy.files);
     let record = Allowed {
         version: found.version.clone(),
@@ -253,7 +278,11 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
         files: prints(new),
     };
     if wanted.is_none() {
-        let text = text(settings, &old, new, copy.as_ref(), &there, &found.commit);
+        let what = match &found.version {
+            Some(_) => format!("{} of {there}", found.names()),
+            None => format!("There is no {gone} in {there}"),
+        };
+        let text = text(settings, &old, new, copy.as_ref(), &what, &found.commit);
         let mut shown = folded(&text, width());
         if shown != text {
             shown += "A line that begins with ~ belongs to the one above it.\n";
@@ -268,8 +297,8 @@ pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     }
     record.write(&settings.home)?;
     say(&match &found.version {
-        Some(version) => format!("Allowed {} of {there} (version {version})", project::DIR),
-        None => format!("pefleet works without {} from now on", project::DIR),
+        Some(version) => format!("Allowed {} of {there} (version {version})", found.names()),
+        None => format!("pefleet works without {gone} from now on"),
     });
     let dir = record.copy(&settings.home)?;
     afterwards(engine, dir);
@@ -391,13 +420,15 @@ const OF_SETTINGS: &str = "Settings:";
 const OTHER: &str = "Other files, which the programs may use:";
 const INSTRUCTIONS: &str = "Instructions for the agents:";
 const PROGRAMS: &str = "Runs on this machine, with your permissions:";
+const COPIED: &str = "Ignored files that each new worktree gets. The agent can read them:";
 /// What matters most is next to the question.
-const GROUPS: [&str; 4] = [OF_SETTINGS, OTHER, INSTRUCTIONS, PROGRAMS];
+const GROUPS: [&str; 5] = [OF_SETTINGS, OTHER, INSTRUCTIONS, COPIED, PROGRAMS];
 
 fn group(path: &str) -> &'static str {
     let top = path.split('/').next().unwrap_or_default();
     match top {
         project::SETTINGS => OF_SETTINGS,
+        project::INCLUDE => COPIED,
         "extensions" | project::SETUP => PROGRAMS,
         "rules" | "prompts" | "pipelines" => INSTRUCTIONS,
         _ => OTHER,
@@ -410,7 +441,7 @@ fn text(
     old: &[File],
     new: &[File],
     copy: Option<&Copy>,
-    there: &str,
+    what: &str,
     commit: &str,
 ) -> String {
     let by_path = |files: &[File]| -> BTreeMap<String, File> {
@@ -463,11 +494,7 @@ fn text(
         lines.push(format!("  {what:<8} {name}{bit}{count}{replaces}\n"));
     }
 
-    if new.is_empty() {
-        text += &format!("There is no {} in {there}", project::DIR);
-    } else {
-        text += &format!("{} of {there}", project::DIR);
-    }
+    text += what;
     let git = settings.git_for_project();
     if let Some(subject) = repo(settings, &git).subject(commit) {
         let subject: String = subject.chars().take(100).collect();
@@ -489,12 +516,46 @@ fn text(
         };
         groups.insert(OF_SETTINGS, lines);
     }
+    if let Some(lines) = groups.get_mut(COPIED)
+        && let Some(patterns) = copy.and_then(Copy::include)
+    {
+        lines.push(format!("  now: {}\n", named_now(settings, &patterns)));
+    }
     for name in GROUPS {
         if let Some(lines) = groups.get(name) {
             text += &format!("{name}\n{}", lines.concat());
         }
     }
     text
+}
+
+/// What a new worktree would get at this moment. A pattern alone does not tell whether it matches a secret, or nothing.
+fn named_now(settings: &Settings, patterns: &Path) -> String {
+    const MOST: usize = 10;
+    let git = settings.git_for_project();
+    let top = repo(settings, &git).toplevel();
+    let top = top.unwrap_or_else(|| settings.cwd.clone());
+    let repo = Repo {
+        git: &git,
+        dir: &top,
+    };
+    let names = match include::to_copy(repo, patterns, &settings.home) {
+        Ok(names) if names.is_empty() => return "nothing".into(),
+        Ok(names) => names,
+        Err(why) => {
+            let why = why.lines().next().unwrap_or_default();
+            return format!("git cannot tell ({})", shown(why));
+        }
+    };
+    let first = names.iter().take(MOST);
+    let first: Vec<String> = first
+        .map(|name| visible(name.as_os_str().as_bytes()))
+        .collect();
+    let more = match names.len().saturating_sub(MOST) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    first.join(", ") + &more
 }
 
 fn settings_lines(before: &project::Values, after: &project::Values) -> Vec<String> {

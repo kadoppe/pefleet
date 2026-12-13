@@ -12,7 +12,7 @@ use pefleet_kernel::json::items;
 use super::{Done, shown, told};
 use crate::drivers::git::{Entry, Repo};
 use crate::engine::Failure;
-use crate::project::{self, File};
+use crate::project::{self, File, Found};
 use crate::settings::Settings;
 use crate::{files, store};
 
@@ -26,13 +26,24 @@ pub struct Copy {
 
 impl Copy {
     /// Read the files of a version and write them down. Fails with everything that is wrong with them.
-    pub fn new(settings: &Settings, version: &str) -> Result<Copy, Failure> {
+    pub fn new(settings: &Settings, found: &Found) -> Result<Copy, Failure> {
         let git = settings.git_for_project();
         let repo = Repo {
             git: &git,
             dir: &settings.cwd,
         };
-        let files = read(repo, version)?;
+        let mut files = match &found.dir {
+            Some(tree) => read(repo, tree)?,
+            None => Vec::new(),
+        };
+        if let Some(blob) = &found.include {
+            files.push(File {
+                path: project::INCLUDE.into(),
+                // The version does not say whether it is.
+                executable: false,
+                content: repo.blob(blob)?,
+            });
+        }
         let copies = project::copies(&settings.home);
         sweep(&copies);
         let mut copy = Copy {
@@ -57,6 +68,12 @@ impl Copy {
             return Ok(copy);
         }
         refused(&wrong)
+    }
+
+    /// The file with the patterns, if there is one
+    pub fn include(&self) -> Option<PathBuf> {
+        let path = self.dir.join(project::INCLUDE);
+        path.is_file().then_some(path)
     }
 
     /// Returns what this file system cannot hold as it is.
@@ -105,7 +122,7 @@ impl Copy {
             .iter()
             .filter_map(|file| file.path.split('/').next());
         let tops: BTreeSet<&str> = tops.collect();
-        let single = [project::SETTINGS, project::SETUP];
+        let single = [project::SETTINGS, project::SETUP, project::INCLUDE];
         for name in single.into_iter().chain(project::DIRS) {
             // On macOS, `Setup` would be used as `setup`, but be listed under another heading.
             if self.dir.join(name).exists() && !tops.contains(name) {
@@ -252,10 +269,10 @@ fn sweep(copies: &Path) {
     }
 }
 
-/// The files of a version, as they were committed
-fn read(repo: Repo, version: &str) -> Result<Vec<File>, Failure> {
+/// The files of the directory, as they were committed
+fn read(repo: Repo, tree: &str) -> Result<Vec<File>, Failure> {
     let cannot = |why| format!("cannot read {} as a directory:\n{why}", project::DIR);
-    let entries = repo.tree_files(version).map_err(cannot)?;
+    let entries = repo.tree_files(tree).map_err(cannot)?;
     let mut wrong = Vec::new();
     let mut files = Vec::new();
     for Entry { mode, id, path } in entries {
@@ -273,6 +290,14 @@ fn read(repo: Repo, version: &str) -> Result<Vec<File>, Failure> {
                 continue;
             }
         };
+        if name.split('/').next() == Some(project::INCLUDE) {
+            wrong.push(format!(
+                "{0}: it belongs to the top of the repository, not into {1}",
+                project::INCLUDE,
+                project::DIR
+            ));
+            continue;
+        }
         if !plain {
             wrong.push(format!("{}: malformed name", shown(&name)));
             continue;

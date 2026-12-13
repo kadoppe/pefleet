@@ -17,6 +17,7 @@ use common::{
 use serde_json::{Value, json};
 
 const DIR: &str = ".pefleet-project";
+const INCLUDE: &str = ".worktreeinclude";
 const WORK: [&[&str]; 7] = [
     &["start"],
     &["add", "b", "B"],
@@ -106,6 +107,14 @@ impl Scene {
         run_git(&self.repo(), &["add", "-f", DIR]);
         run_git(&self.repo(), &["commit", "-q", "-m", "Change the project"]);
         self.version()
+    }
+
+    /// Commit `.worktreeinclude`, and give back its version.
+    fn include(&self, patterns: &str) -> String {
+        write(&self.repo().join(INCLUDE), patterns);
+        run_git(&self.repo(), &["add", "-f", INCLUDE]);
+        run_git(&self.repo(), &["commit", "-q", "-m", "Name files"]);
+        run_git(&self.repo(), &["rev-parse", &format!("HEAD:{INCLUDE}")])
     }
 
     fn version(&self) -> String {
@@ -852,6 +861,212 @@ fn what_was_allowed_for_another_repository_does_not_count() {
     assert_eq!(run(&["allow", "none"]).code, Some(0));
     let found = run(&["tick"]);
     assert_eq!((found.code, &*found.err), (Some(0), ""));
+}
+
+// --- The file that other tools read too -------------------------------------------
+
+const NOT_ALLOWED: &str = "new worktrees do not get the files that .worktreeinclude names, because you have not allowed it. Look at it with: pefleet allow\n";
+
+/// A repository that ignores `*.local` and has two such files
+fn with_local_files() -> Scene {
+    let s = Scene::new();
+    write(&s.repo().join(".gitignore"), "*.local\n");
+    run_git(&s.repo(), &["add", ".gitignore"]);
+    run_git(&s.repo(), &["commit", "-q", "-m", "Ignore files"]);
+    for name in ["a.local", "b.local"] {
+        write(&s.repo().join(name), name);
+    }
+    s
+}
+
+#[test]
+fn the_file_alone_stops_nothing() {
+    let s = with_local_files();
+    s.include("*.local\n");
+    let note = format!(
+        "pefleet: {NOT_ALLOWED}To work without them: PEFLEET_PROJECT=0 in DIR/repo/.pefleet/pefleet.conf\n"
+    );
+    for words in [&["add", "a", "A"][..], &["check"]] {
+        assert_eq!(s.fine(words).err, note, "{words:?}");
+    }
+    for words in [["tick"], ["list"], ["next"]] {
+        has_not(&s.fine(&words).err, "To work without them");
+    }
+    has_not(&s.run(&["doctor"]).out, "Stops every goal");
+    let goal = s.goal("a");
+    assert_eq!(
+        (&goal["status"], &goal["copied"]),
+        (&json!("running"), &json!(null))
+    );
+    let worktree = PathBuf::from(goal["worktree"].as_str().unwrap());
+    assert!(!worktree.join("a.local").exists());
+    for off in ["PEFLEET_PROJECT", "PEFLEET_WORKTREE"] {
+        assert_eq!(s.with(&[(off, "0")], &["check"]).err, "", "{off}");
+    }
+    // The daemon writes it down and calls nobody.
+    s.fine(&["add", "wait", "W"]);
+    let _daemon = s.daemon(&[("PEFLEET_WAIT_HUMAN", "1")]);
+    let told = || s.log().matches("PROJECT new worktrees do not get").count();
+    s.wait_until("it says so", || told() == 1);
+    s.wait_until("it goes on", || s.goal("wait")["status"] == "done");
+    assert_eq!(told(), 1);
+    has_not(
+        &read(&s.stage.stub.join("calls.log")),
+        "the project has changed",
+    );
+}
+
+/// Not the one in the checkout, and not a later one
+#[test]
+fn only_the_allowed_patterns_count() {
+    let s = with_local_files();
+    write(&s.repo().join("\u{1b}x.local"), "");
+    let first = s.include("a.local\n");
+    let found = s.run(&["allow"]);
+    let commit = run_git(&s.repo(), &["rev-parse", "HEAD"])[..7].to_string();
+    let expected = format!(
+        "=== new: .worktreeinclude\n+a.local\n\n.worktreeinclude of HEAD at {commit}, \"Name files\"\nIgnored files that each new worktree gets. The agent can read them:\n  new      .worktreeinclude, 1 line\n  now: a.local\nTo allow exactly this: pefleet allow COMMIT\n"
+    );
+    assert_eq!(found.out, expected);
+    let found = s.fine(&["allow", &first]);
+    has(
+        &found.out,
+        &format!("Allowed .worktreeinclude of HEAD at {commit} (version COMMIT)"),
+    );
+    has(
+        &s.fine(&["allow"]).out,
+        "Nothing is new: .worktreeinclude of",
+    );
+    assert!(s.copy(&first).join(INCLUDE).is_file());
+
+    let second = s.include("*.local\n");
+    let found = s.fine(&["add", "a", "A"]);
+    has(
+        &found.err,
+        "pefleet: .worktreeinclude has changed on HEAD. Still using the version of 2",
+    );
+    s.fine(&["tick"]);
+    assert_eq!(s.goal("a")["copied"], json!(["a.local"]), "{}", s.log());
+    has(
+        &s.run(&["allow"]).out,
+        "  now: \\u{1b}x.local, a.local, b.local\n",
+    );
+    s.fine(&["allow", &second]);
+    s.fine(&["add", "b", "B"]);
+    s.fine(&["tick"]);
+    let worktree = s.goal("b")["worktree"].as_str().unwrap().to_string();
+    assert_eq!(read(&Path::new(&worktree).join("b.local")), "b.local");
+
+    // Without it again
+    run_git(&s.repo(), &["rm", "-q", INCLUDE]);
+    run_git(&s.repo(), &["commit", "-q", "-m", "Remove it"]);
+    has(
+        &s.fine(&["list"]).err,
+        ".worktreeinclude is gone from HEAD.",
+    );
+    has(
+        &s.run(&["allow"]).out,
+        "There is no .worktreeinclude in HEAD at",
+    );
+    let found = s.fine(&["allow", "none"]);
+    assert_eq!(
+        found.out,
+        "pefleet works without .worktreeinclude from now on\n"
+    );
+    assert_eq!(s.fine(&["check"]).err, "");
+}
+
+#[test]
+fn the_directory_and_the_file_have_one_version() {
+    let s = with_local_files();
+    let patterns = s.include("a.local\n");
+    s.fine(&["allow", &patterns]);
+    // To have allowed the file is not to have allowed programs.
+    let dir = s.project(&[("rules/all.md", "x")]);
+    for words in WORK {
+        let found = s.run(words);
+        assert_eq!(found.code, Some(1), "{words:?}");
+        has(
+            &found.err,
+            "settings, rules or programs for pefleet that you have not allowed",
+        );
+    }
+    has(&s.run(&["allow", &dir]).err, "has another version than");
+    let both = format!("{dir}+{patterns}");
+    has(&s.run(&["allow"]).out, "pefleet allow COMMIT+COMMIT\n");
+    let found = s.fine(&["allow", &both]);
+    has(
+        &found.out,
+        "Allowed .pefleet-project and .worktreeinclude of HEAD",
+    );
+    assert_eq!(s.fine(&["tick"]).err, "");
+    assert_eq!(read(&s.copy(&both).join("rules/all.md")), "x");
+
+    // What has changed, and only that
+    s.include("b.local\n");
+    has(
+        &s.fine(&["tick"]).err,
+        "pefleet: .worktreeinclude has changed on HEAD.",
+    );
+    s.project(&[("rules/all.md", "y")]);
+    let found = s.fine(&["tick"]);
+    has(
+        &found.err,
+        "pefleet: .pefleet-project and .worktreeinclude have changed on HEAD.",
+    );
+    let version = format!(
+        "{}+{}",
+        s.version(),
+        run_git(&s.repo(), &["rev-parse", &format!("HEAD:{INCLUDE}")])
+    );
+    s.fine(&["allow", &version]);
+    run_git(&s.repo(), &["rm", "-q", "-r", DIR]);
+    run_git(&s.repo(), &["commit", "-q", "-m", "Remove it"]);
+    has(
+        &s.fine(&["tick"]).err,
+        "pefleet: .pefleet-project has changed on HEAD.",
+    );
+
+    // Its copy is looked after like the others.
+    write(&s.copy(&version).join("rules/x.md"), "x");
+    assert_eq!(s.run(&["tick"]).code, Some(1));
+}
+
+#[test]
+fn a_file_that_pefleet_cannot_use_is_not_in_the_way() {
+    let s = with_local_files();
+    symlink("README.txt", s.repo().join(INCLUDE)).unwrap();
+    run_git(&s.repo(), &["add", INCLUDE]);
+    let dir = s.project(&[("rules/all.md", "x")]);
+    let found = s.fine(&["allow", &dir]);
+    has(&found.err, "is no regular file, so pefleet does without it");
+    assert_eq!(s.fine(&["tick"]).err, "");
+    // In the wrong place, nothing would come of it.
+    s.project(&[(INCLUDE, "a.local\n")]);
+    has(
+        &s.run(&["allow"]).err,
+        ".worktreeinclude: it belongs to the top of the repository, not into .pefleet-project",
+    );
+}
+
+#[test]
+fn a_daemon_keeps_its_patterns() {
+    let s = with_local_files();
+    let first = s.include("a.local\n");
+    s.fine(&["allow", &first]);
+    let gate = r#"[{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate"}]"#;
+    write(&s.stage.dir.join("g.json"), gate);
+    let steps = s.stage.dir.join("g.json").display().to_string();
+    s.fine(&["add", "wait", "W", "--steps-file", &steps]);
+    let _daemon = s.daemon(&[("PEFLEET_WAIT_HUMAN", "1")]);
+    let second = s.include("b.local\n");
+    has(
+        &s.fine(&["allow", &second]).out,
+        "the daemon still works with what you had allowed",
+    );
+    s.fine(&["add", "a", "A"]);
+    s.wait_until("a is done", || s.goal("a")["status"] == "done");
+    assert_eq!(s.goal("a")["copied"], json!(["a.local"]));
 }
 
 // --- The daemon -------------------------------------------------------------------

@@ -1,6 +1,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
@@ -9,6 +10,7 @@ use common::{
     Temp, commit, commit_text, git, info, read, repository, run_git, script, warn, write,
 };
 use pefleet::drivers::git::{Listed, Repo};
+use pefleet::drivers::include::{self, Include};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::worktree::{PlainDirectory, Worktrees};
 use pefleet::drivers::{
@@ -36,6 +38,7 @@ fn fixture() -> Fixture {
             git: git(),
             root: None,
             copy: String::new(),
+            include: None,
             merge_after: true,
             base: "HEAD".into(),
             fetch_log: t.join("fetch.log"),
@@ -410,6 +413,227 @@ fn untracked_files_are_copied_if_git_ignores_them() {
     let wt = f.root.join("a");
     assert_eq!(read(&wt.join("deps/lib/x")), "x");
     assert_eq!(read(&wt.join("sub/env.local")), "env");
+}
+
+impl Fixture {
+    /// What these patterns name in the repository, separated by blanks
+    fn named(&self, patterns: &str) -> String {
+        let file = self.t.join("patterns");
+        write(&file, patterns);
+        let names = include::to_copy(self.ask(&self.repo), &file, &self.repo.join(".home"));
+        let names = names.unwrap().into_iter();
+        let names: Vec<String> = names.map(|name| name.display().to_string()).collect();
+        names.join(" ")
+    }
+
+    fn include(&mut self, patterns: &str) {
+        let file = self.t.join("patterns");
+        write(&file, patterns);
+        self.worktrees.include = Some(Include {
+            patterns: file,
+            of: self.repo.clone(),
+            never: self.repo.join(".home"),
+        });
+    }
+}
+
+/// Git does the matching. This is about what it is asked, and what is made of its answers.
+#[test]
+fn patterns_name_ignored_files() {
+    let f = fixture();
+    let ignored = ".env*\n*.gen\nlink\n.home/\nnode_modules/\ncache/\nconfig/secrets/\nforced/\n.claude/\nbr*/\n";
+    write(&f.repo.join(".gitignore"), ignored);
+    write(&f.repo.join("forced/tracked"), "");
+    run_git(&f.repo, &["add", "-f", ".gitignore", "forced/tracked"]);
+    run_git(&f.repo, &["commit", "-q", "-m", "x"]);
+    for path in [
+        ".env",
+        ".env.b",
+        "plain",
+        // All in `web` is ignored, but for two reasons.
+        "web/.env",
+        "web/node_modules/x/.env",
+        "mixed/.env",
+        "mixed/plain",
+        "node_modules/x/.env",
+        "cache/keep",
+        "cache/pkg/x",
+        "config/secrets/a.key",
+        "config/secrets/b",
+        "forced/other",
+        "br[a]ck*t/.env",
+        ".home/queue.json",
+        ".claude/mine.json",
+        ".claude/skills/a.md",
+    ] {
+        write(&f.repo.join(path), "x");
+    }
+    symlink("cache", f.repo.join("link")).unwrap();
+    let nested = f.repo.join(".claude/worktrees/linked");
+    run_git(
+        &f.repo,
+        &["worktree", "add", "-q", &nested.to_string_lossy()],
+    );
+    repository(&f.repo.join(".claude/other"));
+
+    for (patterns, expected) in [
+        // Ignored directories that no pattern names stay out, also where git names all that is around them.
+        (".env", ".env mixed/.env web/.env"),
+        ("**/.env", ".env mixed/.env web/.env"),
+        ("node_modules/*/.env", "node_modules/x/.env"),
+        ("# x\r\n.env*\r\n!.env.b\r\n!mixed/.env", ".env web/.env"),
+        ("cache/", "cache"),
+        ("cache/*\n!cache/keep", "cache/pkg"),
+        ("cache/\n!cache/keep", "cache"),
+        ("web", "web/.env web/node_modules"),
+        ("mixed/", "mixed/.env"),
+        ("plain\nREADME.txt\nsub/", ""),
+        ("forced", "forced/other"),
+        ("link", "link"),
+        ("link/", ""),
+        ("config/secrets/*.key", "config/secrets/a.key"),
+        ("config/**/*.key", ""),
+        ("br[[]a]ck[*]t", "br[a]ck*t"),
+        ("**/.claude/skills/*.md", ".claude/skills/a.md"),
+        // Not the other repositories
+        (".claude/", ".claude/mine.json .claude/skills/a.md"),
+        (".claude/worktrees/\n.claude/other", ""),
+        (".home", ""),
+        (".home/*", ""),
+        (
+            "*",
+            ".claude/mine.json .claude/skills/a.md .env .env.b br[a]ck*t cache config/secrets forced/other link mixed/.env node_modules web/.env web/node_modules",
+        ),
+    ] {
+        assert_eq!(f.named(patterns), expected, "{patterns}");
+    }
+}
+
+/// There is a limit to what git is told about, and that must not change the answer.
+#[test]
+fn many_ignored_directories_stay_out() {
+    let f = fixture();
+    commit_text(&f.repo, ".gitignore", "out/\n.env\n");
+    for n in 0..1005 {
+        write(&f.repo.join(format!("p/{n}/out/.env")), "");
+    }
+    write(&f.repo.join("p/7/.env"), "");
+    assert_eq!(f.named("**/.env"), "p/7/.env");
+}
+
+#[test]
+fn what_patterns_name_is_copied_with_what_a_person_lists() {
+    let mut f = fixture();
+    commit_text(&f.repo, ".gitignore", "*.local\ncache/\n.home/\nlink\n");
+    write(&f.repo.join("a b.local"), "blank");
+    write(&f.repo.join("cache/pkg/x"), "x");
+    write(&f.repo.join("cache/y"), "y");
+    write(&f.repo.join("deep/one.local"), "1");
+    symlink("cache", f.repo.join("link")).unwrap();
+    // A part of it is named by a pattern, all of it by the person, and the other way round for `deep`.
+    f.include("*.local\ncache/pkg/\nlink\n");
+    f.worktrees.copy = "cache:a b.local:deep".into();
+    let mut spec = f.spec("a");
+    spec.copy = vec!["deep/one.local".into()];
+    let (prepared, facts) = f.prepare(&spec);
+    prepared.unwrap();
+    let why = "not ignored by git (it could get committed)";
+    let list = ["a b.local", "deep/one.local", "link", "cache"];
+    assert_eq!(
+        facts[3..],
+        [
+            warn(&format!("untracked file not copied: deep ({why})")),
+            Fact::Copied {
+                paths: list.map(String::from).into(),
+                skipped: vec![("deep".into(), why.into())],
+            },
+            info(&format!(
+                "copied untracked files into the worktree: {}",
+                list.join(", ")
+            )),
+        ]
+    );
+    let wt = f.root.join("a");
+    assert_eq!(read(&wt.join("a b.local")), "blank");
+    assert_eq!(read(&wt.join("cache/pkg/x")), "x");
+    assert_eq!(read(&wt.join("cache/y")), "y");
+    assert_eq!(
+        fs::read_link(wt.join("link")).unwrap(),
+        Path::new("cache"),
+        "a link stays one"
+    );
+}
+
+#[test]
+fn patterns_are_for_one_repository() {
+    let mut f = fixture();
+    let other = f.t.join("other");
+    repository(&other);
+    for repo in [&f.repo, &other] {
+        commit_text(repo, ".gitignore", "*.local\n");
+        write(&repo.join("x.local"), "x");
+    }
+    f.include("*.local\n");
+    let mut spec = f.spec("a");
+    spec.cwd = other;
+    let (prepared, facts) = f.prepare(&spec);
+    let dir = prepared.unwrap().dir;
+    assert!(!dir.join("x.local").exists(), "{facts:?}");
+    assert!(!facts.iter().any(|fact| matches!(fact, Fact::Copied { .. })));
+    // From inside another worktree of the same one, it is still the same.
+    let linked = f.t.join("linked");
+    run_git(
+        &f.repo,
+        &["worktree", "add", "-q", &linked.to_string_lossy()],
+    );
+    write(&linked.join("y.local"), "y");
+    spec.cwd = linked;
+    spec.id = "b".into();
+    let (prepared, _) = f.prepare(&spec);
+    assert!(prepared.unwrap().dir.join("y.local").exists());
+}
+
+/// The queue is written often, so it must not get a list of thousands of files.
+#[test]
+fn a_long_list_is_cut() {
+    let mut f = fixture();
+    commit_text(&f.repo, ".gitignore", "*.o\nmine\n");
+    for n in 100..205 {
+        write(&f.repo.join(format!("{n}.o")), "");
+    }
+    write(&f.repo.join("mine"), "");
+    f.include("*.o\n");
+    f.worktrees.copy = "mine".into();
+    let (prepared, facts) = f.prepare(&f.spec("a"));
+    let dir = prepared.unwrap().dir;
+    assert!(dir.join("204.o").exists());
+    let Fact::Copied { paths, .. } = &facts[3] else {
+        panic!("{facts:?}");
+    };
+    assert_eq!(
+        (paths.len(), &*paths[99], &*paths[100]),
+        (101, "199.o", "mine")
+    );
+    let Fact::Log(_, text) = &facts[4] else {
+        panic!("{facts:?}");
+    };
+    assert!(text.ends_with("199.o, mine and 5 more"), "{text}");
+}
+
+#[test]
+fn patterns_that_cannot_be_read_stop_nothing() {
+    let mut f = fixture();
+    commit_text(&f.repo, ".gitignore", "*.local\n");
+    write(&f.repo.join("x.local"), "x");
+    f.include("*\n");
+    fs::remove_file(f.t.join("patterns")).unwrap();
+    f.worktrees.copy = "x.local".into();
+    let (prepared, facts) = f.prepare(&f.spec("a"));
+    assert!(prepared.unwrap().dir.join("x.local").exists());
+    let Fact::Log(Level::Warn, text) = &facts[3] else {
+        panic!("{facts:?}");
+    };
+    assert!(text.starts_with("cannot tell which files match "), "{text}");
 }
 
 #[test]

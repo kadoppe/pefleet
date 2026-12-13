@@ -449,9 +449,10 @@ The minimal implementation can copy listed files from the original checkout into
 question to settle is what not to copy. Untracked files often contain secrets such as credentials. A
 copy sits where the agent can read it, and a mistake can put it into a commit. Hence these limits:
 
-- **Nothing is copied by default.** Each path has to be listed, in the settings or in the goal.
-- **No patterns.** Something like `.env*` pulls in files its author did not have in mind. Only the
-  path as written counts. Listing a directory copies its contents.
+- **Nothing is copied by default.** Each path has to be listed, in the settings or in the goal, or
+  named by a file of the repository that the person has allowed.
+- **No patterns in the settings and in a goal.** Something like `.env*` pulls in files its author did
+  not have in mind. Only the path as written counts. Listing a directory copies its contents.
 - **Nothing outside the repository.** Absolute paths, paths that climb to a parent directory and
   git's own directory are refused.
 - **Only files that git ignores.** Any other file could be committed when the worker commits all its
@@ -463,6 +464,19 @@ copy sits where the agent can read it, and a mistake can put it into a commit. H
 A path that cannot be copied does not stop the goal. What was copied, and what was not and why, is
 recorded in the queue and the log, where a wrong path shows up. The exception is a path outside the
 repository listed in a goal itself: validation already rejects that when the goal is added.
+
+Several tools read `.worktreeinclude`, a file of the repository with patterns. One list for all tools and
+all people is worth having, although patterns name more than one sees. What makes up for that:
+
+- **It needs a permission,** like the [other files that a project brings](#files-that-a-project-brings). Otherwise a
+  pull could put a secret in front of an agent. The person is shown which files the patterns name at that
+  moment. But without the permission, no work stops: the file may be there for other tools, and all
+  that is missing is a copy.
+- **Git does the matching,** so a pattern means the same as in `.gitignore`.
+- **A directory that is ignored as a whole has to be named in the pattern.** Such directories hold installed
+  packages. Looking into them takes long, and an `.env` in there is hardly the one that was meant.
+- **Other repositories are left out,** such as worktrees that another tool keeps in an ignored directory, and
+  so is the state of the orchestrator.
 
 Files are copied only when the worktree is created. A reused one holds the worker's unfinished
 state, and the orchestrator should not quietly bring back a file that the worker deleted.

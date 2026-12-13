@@ -22,6 +22,7 @@ use crate::drivers::claude::ClaudeCode;
 use crate::drivers::git::{ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
 use crate::drivers::herdr::Herdr;
+use crate::drivers::include::Include;
 use crate::drivers::program::Program;
 use crate::drivers::reports::Reports;
 use crate::drivers::rex::Rex;
@@ -728,7 +729,11 @@ impl Settings {
             git: &git,
             dir: &self.cwd,
         };
-        project::standing(repo, &base, allowed.as_ref())
+        match project::standing(repo, &base, allowed.as_ref()) {
+            // Without worktrees, nobody needs to know that there are patterns for them.
+            Standing::New(found) if found.dir.is_none() && !self.kernel.worktree => Standing::None,
+            standing => standing,
+        }
     }
 
     /// The repository of the project is the one in which pefleet works, whatever a hook says about another one.
@@ -861,6 +866,16 @@ impl Settings {
         }
     }
 
+    /// Which ignored files the project wants in each worktree, as far as the person has allowed it
+    fn include(&self) -> Option<Include> {
+        let patterns = self.project.dir.as_ref()?.join(project::INCLUDE);
+        patterns.is_file().then(|| Include {
+            patterns,
+            of: self.cwd.clone(),
+            never: self.home.clone(),
+        })
+    }
+
     pub fn worktrees(&self) -> Worktrees {
         let read = Values(&self.values);
         let root = read.path("PEFLEET_WORKTREE_ROOT");
@@ -868,6 +883,7 @@ impl Settings {
             git: self.git(),
             root: (!root.as_os_str().is_empty()).then_some(root),
             copy: read.text("PEFLEET_WORKTREE_COPY"),
+            include: self.include(),
             merge_after: self.merge_after,
             base: self.base.clone(),
             fetch_log: self.home.join("fetch.log"),
