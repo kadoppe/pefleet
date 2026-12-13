@@ -89,7 +89,7 @@ If you use Rex, say so in the settings file:
 echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf
 ```
 
-Start the daemon. It stays in the foreground and exits when every goal is done.
+Start the daemon. It stays in the foreground, and exits when every goal is done and its work is merged.
 
 ```bash
 pefleet run
@@ -107,12 +107,14 @@ Claude Code may ask whether you trust the new folder. The goal is then parked. A
 pefleet continue hello
 ```
 
-When the goal is done, look at the result and remove the worktree:
+When the goal is done, look at the result and merge it:
 
 ```bash
 git show pefleet/hello
-pefleet clean
+git merge pefleet/hello
 ```
+
+The next round notices the merge. It removes the worktree, the branch and the goal, and the daemon exits. If you do not want to keep the result, use `pefleet clean hello`. See [Cleaning up](#cleaning-up).
 
 For real work, give a goal a [pipeline](#shipped-pipelines-and-checks). `quick-trunk` implements it, runs all tests, waits for your approval and puts the result on your branch. `quick-pr` ends in a pull request instead:
 
@@ -225,7 +227,7 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 | `starting` | The part of `working` before the request had arrived, with the setup |
 | `waiting`, `parked`, `gate`, `errand` | As the columns above |
 
-`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
+`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change. Goals that have left the queue are not listed. Their record is in `goals/<goal ID>/goal.json`.
 
 ## Dependencies and resources
 
@@ -394,7 +396,7 @@ The first half of the name says how the work starts: `full` with a design, `quic
 
 All of them need worktrees and Claude Code. Designs, notes and records go to `{{state}}`, outside the repository, so the agent also needs permission to write there.
 
-- **`-pr`** ends in draft pull requests on GitHub. While a goal waits for your review, and after that until `clean`, its pull requests are [watched](#shipped-watchers) for conflicts and failed checks. These pipelines need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. They leave running all tests to your CI.
+- **`-pr`** ends in draft pull requests on GitHub. While a goal waits for your review, and after that until it is [cleaned up](#cleaning-up), its pull requests are [watched](#shipped-watchers) for conflicts and failed checks. These pipelines need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. They leave running all tests to your CI.
 - **`-trunk`** ends on the branch that the work is meant for, in your local repository. All tests run in the step `suite` before you are asked. See [Landing on the trunk](#landing-on-the-trunk).
 
 The step `suite` runs what your repository asks for before a change goes in. It holds the resource `suite`, so two goals never run all tests at the same time. To add it to a pipeline of your own, for example because you have no CI, copy the step from `quick-trunk`.
@@ -477,7 +479,7 @@ A goal can wait at a gate for days. Meanwhile its pull requests can get conflict
 { "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci"], "watch_checks": ["github/pr"] }
 ```
 
-A watcher is found, run and limited in time like a [check](#checks), and gets the same variables. `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until `clean`, with the last gate the goal passed. Two watchers [come with pefleet](#shipped-watchers), and you can write your own.
+A watcher is found, run and limited in time like a [check](#checks), and gets the same variables. `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](#cleaning-up), with the last gate the goal passed. Two watchers [come with pefleet](#shipped-watchers), and you can write your own.
 
 | Exit code | Meaning | What pefleet does |
 |---|---|---|
@@ -541,7 +543,7 @@ If GitHub cannot be asked, or the answer is not as expected, the watchers look a
 
 You get a notification when a goal reaches a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
 
-While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop` or Ctrl-C. The workers and the queue stay as they are, and `run` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
+While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. It also stays for done goals that you have not merged yet, and names them in the log. The exception are goals that got to a step with `push`: their work may be merged on a server, in a way that pefleet does not see. Stop it with `pefleet stop` or Ctrl-C. The workers and the queue stay as they are, and `run` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
 
 ### Dealing with a parked goal
 
@@ -609,6 +611,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `errand_failed` | An errand has failed |
 | `warning`, `error` | Something went wrong. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there |
 | `verdict_ignored` | A [verdict from another tool](#gate-verdicts-from-other-tools) was refused |
+| `kept` | A goal whose work is merged cannot be cleaned up |
 | `run_finished` | The daemon has ended, because nothing is left to do without a person |
 | `no_daemon` | No daemon is running |
 | `timeout` | Nothing happened within the limit. It always comes alone |
@@ -624,7 +627,7 @@ Each goal works in a git worktree of its own, created from the repository in its
 | Location | `<repository>.worktrees/<goal ID>`, next to the repository. If `cwd` is a subdirectory, the worker starts in the same subdirectory of the worktree. Once a goal has a worktree, it keeps that one as long as it exists |
 | Branch | `pefleet/<goal ID>`, or the one you set with `--branch` |
 | Reuse | An existing worktree is used as it is. If only the branch is left, the new worktree continues from that branch |
-| Cleanup | Only when you run `clean` |
+| Cleanup | When the work is merged, or when you run `clean`. See [Cleaning up](#cleaning-up) |
 
 ### Starting point
 
@@ -640,6 +643,22 @@ pefleet does not resolve merge conflicts. It undoes the merge, removes the new w
 
 ### Cleaning up
 
+When a goal is done and its work is merged, the next round cleans up after it: it removes the worktree, closes the worker's place, deletes the branch and takes the goal out of the queue. The notes of the goal in `$PEFLEET_HOME/goals/<goal ID>/` stay, and `goal.json` there has all that the queue knew about it.
+
+**Files that git ignores are deleted with the worktree**, such as build output, or a local `.env` that was copied into it. Nothing else is lost:
+
+- **Merged** means that the last commit of the branch is in the branch the goal was meant for (`target`), in the local one or in what was last fetched of the remote one. pefleet does not fetch for this. A merge commit and a fast-forward count.
+- **A squash or a rebase does not count**, because the commits are other ones then. That includes most pull requests. Use `pefleet clean ID` for such a goal.
+- **A branch is never deleted** if it is not merged, if pefleet did not create it, or if another goal uses it. Branches on a remote are never touched.
+- **A worktree stays** if it has uncommitted changes or untracked files. You get one notification, and pefleet tries again later. It also stays while the worker is busy or asks something, and while another goal works in it.
+- **A goal without commits stays**, unless its end was your approval. Its result may be only on the screen.
+- **Work that was [taken over](#taking-over-existing-work) stays**, until you use `clean`.
+- **A goal that others name in `after` stays in the queue** until they have left it.
+
+`list` says for each done goal why it is still there. `PEFLEET_TIDY=0` turns all this off in the rounds, and `pefleet tidy` does it once by hand.
+
+To end a goal yourself, whether it is merged or not:
+
 ```bash
 # All finished goals
 pefleet clean
@@ -648,7 +667,9 @@ pefleet clean
 pefleet clean tags-schema
 ```
 
-`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker [was taken over](#taking-over-existing-work). That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, or whose `HEAD` is detached at a commit that no branch or tag contains. Files that git ignores are deleted with the worktree. Branches are always kept. `rm` removes a goal from the queue and keeps both its worktree and its branch.
+`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker [was taken over](#taking-over-existing-work). That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, or files whose changes git was told not to show, or whose `HEAD` is detached at a commit that no branch or tag contains. The next round takes the goal out of the queue, and deletes its branch if that is merged. `rm` removes a goal from the queue and keeps both its worktree and its branch.
+
+The ID of a goal that has left the queue like this cannot be used again while its notes are there. `pefleet rm ID` deletes them. Leave it out of `--after` too, and make sure that the new goal starts from a branch with its work.
 
 ### Copying untracked files
 
@@ -857,7 +878,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `list` | Show all goals |
 | `check` | Validate `queue.json`, and print the directory with the state |
 | `next` | Print the goals that could start or resume now, without starting them |
-| `run` | Run rounds until every goal is done |
+| `run` | Run rounds until every goal is done and merged. See [When a goal waits for a person](#when-a-goal-waits-for-a-person) |
 | `tick` | Run a single round |
 | `stop` | Stop the daemon. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
@@ -869,8 +890,9 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
-| `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted |
-| `clean [id...]` | Remove the worktrees of finished goals |
+| `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted. Also deletes that of a goal that has left the queue |
+| `clean [id...]` | Remove the worktrees of finished goals, merged or not |
+| `tidy` | [Clean up](#cleaning-up) after all goals that are merged or cleaned, as each round does, and print why the others stay. The exit code is `1` if one could not be cleaned up |
 | `help` | Show the usage |
 | `--version` | Print the version |
 
@@ -937,6 +959,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `feedback`, `approvals` | Rejections and approvals, with who decided |
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
+| `cleaned_at`, `kept` | When the worktree was removed, and why the goal could not be [cleaned up](#cleaning-up) |
 
 ### Where the state is
 
@@ -975,7 +998,8 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_TICK_SECS` | `20` | Seconds between rounds |
 | `PEFLEET_WATCH_SECS` | `300` | Seconds between two looks of the watchers at a goal. `0` means every round |
 | `PEFLEET_TIMEOUT_MIN` | `60` | Default timeout in minutes |
-| `PEFLEET_WAIT_HUMAN` | `1` | Keep the daemon running while goals wait for a person |
+| `PEFLEET_WAIT_HUMAN` | `1` | Keep the daemon running while goals wait for a person, also for one who merges them |
+| `PEFLEET_TIDY` | `1` | [Clean up](#cleaning-up) after goals whose work is merged. This deletes worktrees with the files that git ignores, and merged branches |
 | `PEFLEET_PARK_HOLDS` | `1` | Parked goals keep their resources |
 | `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check or watcher in seconds. `0` means no limit |
 | **Terminal and agent** | | |
@@ -1020,7 +1044,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real run of watchers and errands, on Herdr on macOS:** one goal, with a watcher that looked for conflicts with a local branch. The worker resolved a conflict and then did what a `watch_checks` entry asked for. An errand went on after the daemon was killed, another was cancelled by a rejection, and a done goal got one too. `approve`, `rm` and `clean` were refused during an errand.
 - **Real run of `github/conflicts` and `github/ci`, on Herdr on macOS:** one goal with two stacked pull requests. The remote was local, and a script took the place of the GitHub CLI. The worker asked for a decision about one conflict, carried the solution of the next one up the stack, and fixed a check that failed because of somebody else's commit. Each watcher has also been run on its own for public pull requests on GitHub, without changing them.
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
-- **Never tried for real:** `adopt` without an agent, watchers and errands on Rex, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **Never tried for real:** `adopt` without an agent, watchers and errands on Rex, errands with pull requests on GitHub, cleaning up by itself, `quick-pr`, `full-trunk` and `quick-trunk`, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 
@@ -1043,6 +1067,10 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
+- Goals that were squashed, rebased or split into several pull requests are not recognised as merged. They stay until `clean`. So does a goal with `--base pefleet/other` if both were merged to `main`, because its target is the branch of the other one.
+- If the terminal does not answer, a worker looks gone. The worktree of a merged goal is then removed although the worker may be in it, and its place stays open. The log says so.
+- Cleaning up also removes a worktree with a merge or a cherry-pick that was begun and has changed no file.
+- All rounds stop while git deletes a large worktree.
 - A command that never ends looks the same as a slow one.
 
 The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.

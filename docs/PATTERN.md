@@ -522,18 +522,34 @@ the directory that receives verdicts from outside.
 Without worktrees, there is no setup either. The working directory is then the user's own checkout,
 which should already be prepared.
 
-### Why cleaning up is not automatic
+### When cleaning up may be automatic
 
-A worktree stays when its goal is done. Completion looks at the declaration, the artifacts and the
-commits, not at what the changes say. Removing the working tree before a person has looked at them
-would remove the place to look. For a parked goal, the working tree itself is what there is to
-examine.
+Being done is not enough. Completion looks at the declaration, the artifacts and the commits, not at
+what the changes say. Removing the working tree before a person has looked at them would remove the
+place to look. For a parked goal, the working tree itself is what there is to examine.
 
-Cleaning up is a separate command, `clean`, that a person runs. It only handles finished goals,
-leaves the removal to git, and never forces it. If there are uncommitted changes or untracked files
-that are not ignored, git refuses and the worktree stays. git does not refuse if `HEAD`
-is detached at a commit that no branch or tag contains, so pefleet looks for that itself and keeps such
-a worktree too. Branches are never deleted, so the results remain on them. The worker's place in the
+A merge shows that somebody has looked, or has left the decision to a pipeline that lands the work. So
+a goal is over when it is done and its last commit is in the branch that it was meant for. This is the
+only proof. A squash or a rebase makes other commits, and that their patch looks the same is not
+enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. An
+empty branch is in every target. Its result may be only on the screen, so it counts only if an
+approval was the end of the goal. Whatever cannot be proved stays, and `list` says why.
+
+There are two steps. First the worktree goes, and then the branch together with the entry in the queue.
+The entry is last, because nothing else says what is left. Each pass looks at everything anew, so it
+also goes on where another one was cut off. The second step happens under the lock of the queue:
+otherwise somebody could add a goal in between that builds on this one. The branch is deleted in one
+transaction that also checks that the target has not moved. No hooks run in it, because one that hangs
+would hold the lock. The entry waits as long as another goal names it in `after`.
+
+If a worktree cannot be removed, a person hears of it once, and not in every round. For this, the goal
+remembers the reason in `kept`.
+
+The removal of the worktree is left to git and never forced, for `clean` as well. If there are
+uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. Some
+things git does not refuse, so pefleet looks for them itself: a `HEAD` that is detached at a commit
+that no branch or tag contains, untracked files that a setting hides, and files whose changes git was
+told not to show. The worker's place in the
 terminal loses its working directory, so it is closed, but only if the worktree was removed. A worktree
 that does not exist any more, and that git does not list either, counts as removed: pefleet may have
 died before it wrote that down, and the rest still has to be done.
@@ -1264,7 +1280,7 @@ The command touches things that the orchestrator did not make, so it checks ever
 refuses when in doubt. It is easier to allow more later than to repair a branch that two workers
 used.
 
-For the same reason, the goal remembers what it did not create. Cleaning up closes the place of a
+For the same reason, the goal remembers what it did not create. Such work is never cleaned up by itself. Cleaning up closes the place of a
 worker, but not a terminal that a person has opened, where other work may be running. A branch that
 was taken over is not created again after it is gone, because a new one under the name of an open
 pull request would look like the old one. Setup does not run in a worktree that somebody else has
