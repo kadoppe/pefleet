@@ -474,7 +474,10 @@ all people is worth having, although patterns name more than one sees. What make
   that is missing is a copy.
 - **Git does the matching,** so a pattern means the same as in `.gitignore`.
 - **A directory that is ignored as a whole has to be named in the pattern.** Such directories hold installed
-  packages. Looking into them takes long, and an `.env` in there is hardly the one that was meant.
+  packages. Looking into them takes long, and an `.env` in there is hardly the one that was meant. For the
+  same reason, the other patterns do not count in a directory that one of them names.
+- **Git has to ignore the copy as well.** The new worktree can be of a branch with other rules, and patterns
+  apply to every goal without anybody thinking of that.
 - **Other repositories are left out,** such as worktrees that another tool keeps in an ignored directory, and
   so is the state of the orchestrator.
 

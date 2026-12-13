@@ -69,6 +69,9 @@ pub fn keep(settings: &Settings) -> Result<PathBuf, String> {
         let copies = project::copies(&unfinished);
         fs::create_dir(&copies).map_err(|error| failed(&copies, error))?;
         copy_dir(dir, &copies.join(version))?;
+        if let Some(repo) = &settings.project.repo {
+            project::keep_repo(&unfinished, repo).map_err(|error| failed(&copies, error))?;
+        }
     }
     fs::rename(&unfinished, &copy).map_err(|error| failed(&copy, error))?;
     Ok(copy)

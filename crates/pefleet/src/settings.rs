@@ -294,15 +294,16 @@ fn project_files(
     let home = cwd.join(given("PEFLEET_HOME").map(PathBuf::from).unwrap_or_default());
     let kept = kept.and_then(|kept| kept(&home));
     let found = project::in_use(&home, kept.as_deref());
-    let read = found.and_then(|dir| {
+    let read = found.and_then(|(dir, repo)| {
         let names = shipped_names(set, cwd);
         let values = dir.as_ref().map(|dir| project::settings(dir, &names));
         let values = values.transpose().map_err(|wrong| wrong.join("\n"))?;
-        Ok((dir, values.unwrap_or_default()))
+        Ok((dir, repo, values.unwrap_or_default()))
     });
     match read {
-        Ok((dir, values)) => {
+        Ok((dir, repo, values)) => {
             project.dir = dir;
+            project.repo = repo;
             (project, values)
         }
         Err(why) => {
@@ -749,6 +750,7 @@ impl Settings {
     pub fn use_shipped(&mut self, dir: PathBuf) {
         if self.project.on {
             self.project.dir = project::kept(&dir);
+            self.project.repo = project::kept_repo(&dir);
         }
         self.values.insert("PEFLEET_DIR".into(), dir.clone().into());
         self.dir = dir;
@@ -869,10 +871,10 @@ impl Settings {
     /// Which ignored files the project wants in each worktree, as far as the person has allowed it
     fn include(&self) -> Option<Include> {
         let patterns = self.project.dir.as_ref()?.join(project::INCLUDE);
-        patterns.is_file().then(|| Include {
-            patterns,
-            of: self.cwd.clone(),
+        Some(Include {
+            repo: self.project.repo.clone()?,
             never: self.home.clone(),
+            patterns: Some(patterns).filter(|patterns| patterns.is_file())?,
         })
     }
 

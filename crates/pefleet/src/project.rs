@@ -11,6 +11,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -31,6 +32,8 @@ pub const INCLUDE: &str = ".worktreeinclude";
 /// In the directory of the queue, and in what a daemon keeps
 const COPIES: &str = "project";
 const RECORD: &str = "allowed.json";
+/// Beside the copy that a daemon keeps: the repository for which it was allowed
+const REPO: &str = "repo";
 
 pub fn copies(home: &Path) -> PathBuf {
     home.join(COPIES)
@@ -43,6 +46,8 @@ pub struct InUse {
     pub on: bool,
     /// The copy. Its name is the version.
     pub dir: Option<PathBuf>,
+    /// The repository for which it was allowed, as in [`Allowed`]
+    pub repo: Option<PathBuf>,
     /// Why there should be one, but cannot be used
     pub broken: Option<String>,
 }
@@ -179,14 +184,28 @@ impl fmt::Display for Names {
 }
 
 /// The files to use: those of the daemon that runs, or else the allowed ones. `daemon` is what it keeps.
-pub fn in_use(home: &Path, daemon: Option<&Path>) -> Result<Option<PathBuf>, String> {
+/// With the repository for which they were allowed
+pub fn in_use(
+    home: &Path,
+    daemon: Option<&Path>,
+) -> Result<(Option<PathBuf>, Option<PathBuf>), String> {
     if let Some(daemon) = daemon {
-        return Ok(kept(daemon));
+        return Ok((kept(daemon), kept_repo(daemon)));
     }
     match Allowed::read(home)? {
-        Some(allowed) => allowed.copy(home),
-        None => Ok(None),
+        Some(allowed) => Ok((allowed.copy(home)?, Some(allowed.repo))),
+        None => Ok((None, None)),
     }
+}
+
+/// Note the repository in what a daemon keeps. The person may allow the files of another one while it runs.
+pub fn keep_repo(daemon: &Path, repo: &Path) -> io::Result<()> {
+    fs::write(daemon.join(COPIES).join(REPO), repo.as_os_str().as_bytes())
+}
+
+pub fn kept_repo(daemon: &Path) -> Option<PathBuf> {
+    let repo = fs::read(daemon.join(COPIES).join(REPO)).ok()?;
+    Some(OsString::from_vec(repo).into())
 }
 
 /// The copy of the project among the files that a daemon keeps
@@ -523,9 +542,12 @@ pub fn standing(repo: Repo, base: &str, allowed: Option<&Allowed>) -> Standing {
         Ok(None) => return Standing::Unknown("there is no repository here, or no git".into()),
         Err(why) => return Standing::Unknown(why),
     };
-    if let Some(allowed) = allowed.filter(|allowed| !allowed.is_for(&look.repo)) {
+    let elsewhere = allowed.filter(|allowed| !allowed.is_for(&look.repo));
+    if let Some(allowed) = elsewhere.filter(|allowed| allowed.has_dir()) {
         return Standing::Elsewhere(allowed.repo.clone());
     }
+    // Patterns alone stop nobody, and they are not used in another repository.
+    let allowed = allowed.filter(|_| elsewhere.is_none());
     let found = match look.found {
         Ok(found) => found,
         // As without a project. Whatever needs the branch says that it is not there.

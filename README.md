@@ -824,8 +824,8 @@ vendor/cache/
 
 - **It counts only as it is committed on the base branch, and once you have allowed it** with [`pefleet allow`](#sharing-with-a-team). That also shows which files it names at the moment. Until then nothing is copied because of it. `add`, `start`, `run` and `check` mention that, but no work stops.
 - **Only files that git ignores are copied.** A directory that matches is copied with its contents. Links are copied as links.
-- **In a directory that is ignored as a whole, a pattern matches only if it names the directory.** So `**/.env` does not reach into `node_modules`. `vendor/**/config.json` reaches into an ignored `vendor`, and `**/.claude/skills/*.md` into each ignored `.claude`. But `config/**/*.key` does not reach into an ignored `config/secrets`: write `config/secrets/*.key`.
-- **Never copied because of a pattern:** other repositories and worktrees inside of yours, and the directory of the queue.
+- **In a directory that is ignored as a whole, only the patterns that name this directory match.** So `**/.env` does not reach into `node_modules`. `vendor/**/config.json` reaches into an ignored `vendor`, and `**/.claude/skills/*.md` into each ignored `.claude`. But `config/**/*.key` does not reach into an ignored `config/secrets`: write `config/secrets/*.key`.
+- **Never copied because of a pattern:** other repositories and worktrees inside of yours, except for bare ones, and the directory of the queue. And what the new worktree would not ignore, because the branch that it starts from has another `.gitignore`.
 - If you also use [Orca](https://orca.dev/docs/model/orca-yaml), write only plain paths. It skips patterns.
 
 **For yourself,** list more files or directories in a setting, or for one goal:
@@ -899,8 +899,8 @@ if [ -z "$main" ]; then
 fi
 
 pnpm install --frozen-lockfile
-# Too large to copy, and nobody changes it
-ln -sfn "$main/.model-cache" .model-cache
+# Too large to copy, and nobody changes it. Some tools also call this in the main checkout itself
+[ "$main" -ef . ] || ln -sfn "$main/.model-cache" .model-cache
 ```
 
 Git has to ignore `.model-cache` without a slash at the end of the pattern, because a link is no directory. Use `.worktreeinclude` for files to copy, so that the script does not have to.

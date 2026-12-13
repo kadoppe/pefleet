@@ -431,7 +431,7 @@ impl Fixture {
         write(&file, patterns);
         self.worktrees.include = Some(Include {
             patterns: file,
-            of: self.repo.clone(),
+            repo: self.repo.join(".git"),
             never: self.repo.join(".home"),
         });
     }
@@ -475,17 +475,23 @@ fn patterns_name_ignored_files() {
         &["worktree", "add", "-q", &nested.to_string_lossy()],
     );
     repository(&f.repo.join(".claude/other"));
+    // Git does not know this one any more.
+    write(&f.repo.join(".claude/gone/.git"), "gitdir: /nowhere\n");
+    write(&f.repo.join(".claude/gone/deep/.env"), "x");
 
     for (patterns, expected) in [
         // Ignored directories that no pattern names stay out, also where git names all that is around them.
         (".env", ".env mixed/.env web/.env"),
         ("**/.env", ".env mixed/.env web/.env"),
         ("node_modules/*/.env", "node_modules/x/.env"),
+        // Only the pattern that names the directory counts in there.
+        (".env\nnode_modules/y", ".env mixed/.env web/.env"),
+        ("config/secrets/*.key\nb", "config/secrets/a.key"),
         ("# x\r\n.env*\r\n!.env.b\r\n!mixed/.env", ".env web/.env"),
-        ("cache/", "cache"),
-        ("cache/*\n!cache/keep", "cache/pkg"),
-        ("cache/\n!cache/keep", "cache"),
-        ("web", "web/.env web/node_modules"),
+        ("cache/", "cache/"),
+        ("cache/*\n!cache/keep", "cache/pkg/"),
+        ("cache/\n!cache/keep", "cache/"),
+        ("web", "web/.env web/node_modules/"),
         ("mixed/", "mixed/.env"),
         ("plain\nREADME.txt\nsub/", ""),
         ("forced", "forced/other"),
@@ -493,20 +499,66 @@ fn patterns_name_ignored_files() {
         ("link/", ""),
         ("config/secrets/*.key", "config/secrets/a.key"),
         ("config/**/*.key", ""),
-        ("br[[]a]ck[*]t", "br[a]ck*t"),
+        ("br[[]a]ck[*]t", "br[a]ck*t/"),
         ("**/.claude/skills/*.md", ".claude/skills/a.md"),
         // Not the other repositories
-        (".claude/", ".claude/mine.json .claude/skills/a.md"),
+        (".claude/", ".claude/mine.json .claude/skills/"),
         (".claude/worktrees/\n.claude/other", ""),
         (".home", ""),
         (".home/*", ""),
         (
             "*",
-            ".claude/mine.json .claude/skills/a.md .env .env.b br[a]ck*t cache config/secrets forced/other link mixed/.env node_modules web/.env web/node_modules",
+            ".claude/mine.json .claude/skills/ .env .env.b br[a]ck*t/ cache/ config/secrets/ forced/other link mixed/.env node_modules/ web/.env web/node_modules/",
         ),
     ] {
         assert_eq!(f.named(patterns), expected, "{patterns}");
     }
+}
+
+/// The state can be a link, and git lists that as a file.
+#[test]
+fn a_linked_home_is_not_named() {
+    let mut f = fixture();
+    // A person can have set how git reads paths.
+    let literal = ("GIT_LITERAL_PATHSPECS".into(), Some("1".into()));
+    f.git.env.push(literal);
+    commit_text(&f.repo, ".gitignore", ".home\nx\n");
+    write(&f.t.join("state/queue.json"), "");
+    write(&f.repo.join("x"), "");
+    symlink(f.t.join("state"), f.repo.join(".home")).unwrap();
+    assert_eq!(f.named("*"), "x");
+}
+
+/// The rules in the checkout are not those of the branch that the goal starts from.
+#[test]
+fn what_a_new_worktree_does_not_ignore_stays_out() {
+    let mut f = fixture();
+    run_git(&f.repo, &["branch", "old"]);
+    commit_text(&f.repo, ".gitignore", "*.local\n:x/\n");
+    write(&f.repo.join("x.local"), "");
+    write(&f.repo.join(":x/y"), "");
+    f.include("*.local\n:x/\n");
+    let mut spec = f.spec("a");
+    let (prepared, facts) = f.prepare(&spec);
+    let dir = prepared.unwrap().dir;
+    assert!(
+        dir.join("x.local").exists() && dir.join(":x/y").exists(),
+        "{facts:?}"
+    );
+    spec = f.spec("b");
+    spec.base = Some("old".into());
+    let (prepared, facts) = f.prepare(&spec);
+    let dir = prepared.unwrap().dir;
+    assert!(!dir.join("x.local").exists() && !dir.join(":x").exists());
+    let why = "not ignored by git (it could get committed)";
+    assert!(
+        facts.contains(&Fact::Copied {
+            paths: vec![],
+            skipped: [":x", "x.local"]
+                .map(|path| (path.into(), why.into()))
+                .into(),
+        })
+    );
 }
 
 /// There is a limit to what git is told about, and that must not change the answer.
@@ -554,6 +606,14 @@ fn what_patterns_name_is_copied_with_what_a_person_lists() {
         ]
     );
     let wt = f.root.join("a");
+    let changed = |dir: &Path| {
+        dir.join("a b.local")
+            .metadata()
+            .unwrap()
+            .modified()
+            .unwrap()
+    };
+    assert_eq!(changed(&wt), changed(&f.repo));
     assert_eq!(read(&wt.join("a b.local")), "blank");
     assert_eq!(read(&wt.join("cache/pkg/x")), "x");
     assert_eq!(read(&wt.join("cache/y")), "y");

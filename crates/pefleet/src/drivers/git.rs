@@ -81,6 +81,12 @@ impl Repo<'_> {
             .map(PathBuf::from)
     }
 
+    /// The directory that all working trees of the repository share, with links resolved
+    pub fn common(&self) -> Option<PathBuf> {
+        let common = self.ask(&["rev-parse", "--git-common-dir"])?;
+        self.dir.join(common).canonicalize().ok()
+    }
+
     /// The path from the top to the directory, without a slash at the end.
     pub fn prefix(&self) -> String {
         let prefix = self
@@ -279,15 +285,44 @@ impl Repo<'_> {
         self.names(&args)
     }
 
+    /// The same for what is in these directories, with these patterns
+    pub(super) fn matching_in(
+        &self,
+        patterns: &[&[u8]],
+        dirs: &[&Vec<u8>],
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let mut args = self.args(&["ls-files", "-z", "--others", "--ignored", "--directory"]);
+        args.extend(patterns.iter().map(|pattern| {
+            let mut exclude = b"--exclude=".to_vec();
+            exclude.extend(*pattern);
+            OsString::from_vec(exclude)
+        }));
+        args.push("--".into());
+        args.extend(dirs.iter().map(|dir| exact_path(dir)));
+        self.names(&args)
+    }
+
+    /// Those of these paths that git would ignore here. They need not exist. A directory needs a slash at its end.
+    pub(super) fn ignores(&self, paths: &[&Path]) -> Vec<PathBuf> {
+        let mut input = Vec::new();
+        for path in paths {
+            // Otherwise a colon at the beginning would mean something.
+            input.extend(b"./");
+            input.extend(path.as_os_str().as_bytes());
+            input.push(0);
+        }
+        let args = self.args(&["check-ignore", "-z", "--stdin"]);
+        let names = self.git.made_of(&args, &input);
+        let names = names.split(|byte| *byte == 0);
+        let names = names.filter_map(|name| name.strip_prefix(b"./"));
+        names.map(|name| OsStr::from_bytes(name).into()).collect()
+    }
+
     /// All files in these directories that git does not track. Another repository in there is one name with a slash at
     /// its end.
     pub(super) fn untracked_in(&self, dirs: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {
         let mut args = self.args(&["ls-files", "-z", "--others", "--"]);
-        args.extend(dirs.iter().map(|dir| {
-            let mut exact = b":(top,literal)".to_vec();
-            exact.extend(dir);
-            OsString::from_vec(exact)
-        }));
+        args.extend(dirs.iter().map(|dir| exact_path(dir)));
         self.names(&args)
     }
 
@@ -384,6 +419,13 @@ impl Repo<'_> {
         let (_, message) = commit.split_once("\n\n")?;
         message.lines().next().map(String::from)
     }
+}
+
+/// An argument for a path from the top, in which no character means anything else
+fn exact_path(path: &[u8]) -> OsString {
+    let mut exact = b":(top,literal)".to_vec();
+    exact.extend(path);
+    OsString::from_vec(exact)
 }
 
 /// What `git ls-tree -z` prints: `MODE TYPE ID<tab>PATH`, each with a zero at the end

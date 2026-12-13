@@ -811,7 +811,8 @@ fn a_copy_that_is_not_what_was_allowed_stops_everything() {
     write(&s.copy(&version).join("extensions/__pycache__/x"), "x");
     write(&s.copy(&version).join("rules/.DS_Store"), "x");
     s.fine(&["list"]);
-    let damages: [&dyn Fn(); 5] = [
+    let damages: [&dyn Fn(); 6] = [
+        &|| write(&s.copy(&version).join(INCLUDE), "*"),
         &|| write(&s.copy(&version).join("rules/_x.md"), "x"),
         &|| write(&s.copy(&version).join("setup"), "x"),
         &|| {
@@ -1047,6 +1048,69 @@ fn a_file_that_pefleet_cannot_use_is_not_in_the_way() {
         &s.run(&["allow"]).err,
         ".worktreeinclude: it belongs to the top of the repository, not into .pefleet-project",
     );
+}
+
+/// The same home for two repositories, beside a daemon and without one
+#[test]
+fn patterns_do_not_count_in_another_repository() {
+    let s = with_local_files();
+    let first = s.include("*.local\n");
+    s.fine(&["allow", &first]);
+    let home = s.home().display().to_string();
+    let other = s.stage.dir.join("other");
+    repository(&other);
+    write(&other.join(".git/info/exclude"), "*.local\n");
+    write(&other.join("secret.local"), "");
+    let run = |words: &[&str]| {
+        let mut command = s.command(words);
+        command.current_dir(&other).env("PWD", &other);
+        command.env("PEFLEET_HOME", &home);
+        let found = outcome(&s.stage, command, "");
+        assert_eq!(found.code, Some(0), "{}", found.err);
+        found
+    };
+    has_not(&run(&["check"]).err, "pefleet: ");
+    let copied = |id: &str| {
+        let goal = s.goal(id);
+        assert_eq!(goal["status"], "running", "{}", s.log());
+        let worktree = PathBuf::from(goal["worktree"].as_str().unwrap());
+        assert!(worktree.starts_with(s.stage.dir.join("other.worktrees")));
+        worktree.join("secret.local").exists()
+    };
+    run(&["add", "a", "A"]);
+    run(&["tick"]);
+    assert!(!copied("a"));
+    // What a daemon keeps says for which repository it is.
+    let mut settings = Start::new(&[("PEFLEET_HOME", &home)]);
+    settings.given.dir = s.repo();
+    let settings = settings.load().settings;
+    let kept = pefleet::files::keep(&settings).unwrap();
+    assert!(kept.join("project").join(&first).join(INCLUDE).is_file());
+    assert_eq!(
+        settings.worktrees().include.unwrap().repo,
+        s.repo().join(".git")
+    );
+    let mut beside = Start::new(&[("PEFLEET_HOME", &home)]).load().settings;
+    beside.use_shipped(kept);
+    assert_eq!(
+        beside.worktrees().include.unwrap().repo,
+        s.repo().join(".git")
+    );
+}
+
+/// After that, it is another one as far as anybody can tell.
+#[test]
+fn a_repository_with_patterns_can_be_moved() {
+    let s = with_local_files();
+    let first = s.include("*.local\n");
+    s.fine(&["allow", &first]);
+    let moved = s.stage.dir.join("moved");
+    fs::rename(s.repo(), &moved).unwrap();
+    let mut command = s.command(&["add", "a", "A"]);
+    command.current_dir(&moved).env("PWD", &moved);
+    let found = outcome(&s.stage, command, "");
+    assert_eq!(found.code, Some(0), "{}", found.err);
+    has(&found.err, NOT_ALLOWED);
 }
 
 #[test]

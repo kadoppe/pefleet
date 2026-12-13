@@ -3,9 +3,9 @@
 //! it would walk through every `node_modules`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use super::git::Repo;
@@ -14,8 +14,8 @@ use super::git::Repo;
 pub struct Include {
     /// The file with them
     pub patterns: PathBuf,
-    /// A directory in the repository for which they are meant
-    pub of: PathBuf,
+    /// The repository for which they are meant: the directory that all its working trees share
+    pub repo: PathBuf,
     /// Is never copied, whatever matches
     pub never: PathBuf,
 }
@@ -28,71 +28,101 @@ const MOST_EXCLUSIONS: usize = 1000;
 const AT_ONCE: usize = 1000;
 
 /// What to copy for these patterns, as paths from the top of the checkout, which `repo.dir` has to be. A directory
-/// stands for all that is in it. But another repository in there, also a linked worktree, and `never` are left out:
-/// then the other files are named one by one.
+/// has a slash at its end and stands for all that is in it. But other repositories, also linked worktrees, and `never`
+/// are left out: what is around them is named in smaller parts.
 pub fn to_copy(repo: Repo, patterns: &Path, never: &Path) -> Result<Vec<PathBuf>, String> {
     let never = below(repo.dir, never);
-    let is_never = |name: &Name| {
-        let never = never.as_ref();
-        never.is_some_and(|never| path(name).starts_with(never))
-    };
-    let (dirs, files): (Vec<Name>, Vec<Name>) = matching(repo, patterns)?
+    let is_never = |name: &[u8]| never.iter().any(|never| path(name).starts_with(never));
+    let (dirs, mut found): (Vec<Name>, Vec<Name>) = matching(repo, patterns)?
         .into_iter()
         .filter(|name| !is_never(name))
         .partition(|name| is_dir(name));
-    let mut found: Vec<PathBuf> = files.iter().map(|name| path(name).into()).collect();
     for dirs in dirs.chunks(AT_ONCE) {
-        let mut inside: BTreeMap<&Name, Vec<Name>> =
-            dirs.iter().map(|dir| (dir, Vec::new())).collect();
-        for name in repo.untracked_in(dirs)? {
-            if let Some((dir, names)) = inside.range_mut::<Name, _>(..=&name).next_back()
-                && name.starts_with(dir)
-            {
-                names.push(name);
-            }
+        let names: BTreeSet<Name> = repo.untracked_in(dirs)?.into_iter().collect();
+        // Git names another repository like a directory. It does not know one any more whose worktree was given up, but
+        // that has a `.git` all the same.
+        let is_repository = |dir: &[u8]| {
+            let git = repo.dir.join(path(dir)).join(".git");
+            git.symlink_metadata().is_ok()
+        };
+        let around: BTreeSet<&[u8]> = names.iter().flat_map(|name| above(name)).collect();
+        let others: BTreeSet<&[u8]> = around
+            .into_iter()
+            .filter(|dir| is_repository(dir))
+            .collect();
+        let is_out = |name: &Name| {
+            is_dir(name) || is_never(name) || above(name).any(|dir| others.contains(dir))
+        };
+        // Each directory that has something in it that stays out
+        let broken: BTreeSet<&[u8]> = names
+            .iter()
+            .filter(|name| is_out(name))
+            .flat_map(|name| above(name).chain([&**name]))
+            .collect();
+        for dir in dirs.iter().filter(|dir| !broken.contains(&***dir)) {
+            found.push(dir.clone());
         }
-        for (dir, names) in inside {
-            let whole = !names.iter().any(|name| is_dir(name) || is_never(name));
-            if whole {
-                found.push(path(dir).into());
+        for name in names.iter().filter(|name| !is_out(name)) {
+            if !above(name).any(|dir| broken.contains(dir)) {
                 continue;
             }
-            let names = names.iter().filter(|name| !is_dir(name) && !is_never(name));
-            found.extend(names.map(|name| PathBuf::from(path(name))));
+            // The largest part around it that can be copied as a whole
+            let matches = |dir: &&[u8]| dirs.iter().any(|known| dir.starts_with(known));
+            let whole = above(name)
+                .filter(matches)
+                .find(|dir| !broken.contains(dir));
+            found.push(whole.unwrap_or(name).into());
         }
     }
     found.sort();
-    Ok(found)
+    found.dedup();
+    let found = found.into_iter();
+    Ok(found.map(|name| OsString::from_vec(name).into()).collect())
 }
 
 /// The ignored files and directories that match
 fn matching(repo: Repo, patterns: &Path) -> Result<Vec<Name>, String> {
     let text = fs::read(patterns);
     let text = text.map_err(|error| format!("cannot read {}: {error}", patterns.display()))?;
-    let lines: Vec<&[u8]> = text.split(|byte| *byte == b'\n').collect();
+    let text = text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text);
+    let lines: Vec<&[u8]> = text.split(|byte| *byte == b'\n').map(trimmed).collect();
     let ignored = without_echo(repo.ignored()?);
-    let unnamed = |dir: &&Name| is_dir(dir) && !lines.iter().any(|line| leads_into(line, dir));
-    let closed: BTreeSet<Name> = ignored.iter().filter(unnamed).cloned().collect();
-    // The larger ones are usually further up.
-    let mut exclusions: Vec<&Name> = closed.iter().collect();
+    // First without what is in the ignored directories. The larger ones are usually further up.
+    let closed: BTreeSet<&Name> = ignored.iter().filter(|name| is_dir(name)).collect();
+    let mut exclusions: Vec<&Name> = closed.iter().copied().collect();
     exclusions.sort_by_key(|dir| dir.iter().filter(|byte| **byte == b'/').count());
     exclusions.truncate(MOST_EXCLUSIONS);
-    let matches = without_echo(repo.matching(patterns, &exclusions)?);
-
-    let mut found = Vec::new();
-    for name in matches {
-        if above(&name).any(|dir| closed.contains(dir)) {
+    let mut found = BTreeSet::new();
+    for name in without_echo(repo.matching(patterns, &exclusions)?) {
+        if above(&name).any(|dir| ignored.contains(dir)) {
             continue;
         }
-        if ignored.contains(&name) || above(&name).any(|dir| ignored.contains(dir)) {
-            found.push(name);
+        if ignored.contains(&name) {
+            found.insert(name);
         } else if is_dir(&name) {
             // It matches, but only some of what is in it is ignored.
             let inside = ignored.range(name.clone()..);
             found.extend(inside.take_while(|it| it.starts_with(&name)).cloned());
         }
     }
-    Ok(found)
+    // Then in those that a pattern names. Only the patterns that do so count there.
+    let mut named: BTreeMap<Vec<&[u8]>, Vec<&Name>> = BTreeMap::new();
+    for dir in closed.into_iter().filter(|dir| !found.contains(*dir)) {
+        let leads = |line: &&&[u8]| leads_into(line, dir);
+        if lines.iter().any(|line| leads_into(line, dir)) {
+            let takes_back = |line: &&&[u8]| line.starts_with(b"!");
+            let lines = lines.iter().filter(|line| leads(line) || takes_back(line));
+            named.entry(lines.copied().collect()).or_default().push(dir);
+        }
+    }
+    for (lines, dirs) in named {
+        for dirs in dirs.chunks(AT_ONCE) {
+            let names = without_echo(repo.matching_in(&lines, dirs)?);
+            let inside = |name: &Name| above(name).any(|dir| ignored.contains(dir));
+            found.extend(names.into_iter().filter(inside));
+        }
+    }
+    Ok(found.into_iter().collect())
 }
 
 /// Git also names a directory if it names everything in there that it has looked at. That says nothing about the
@@ -116,10 +146,6 @@ fn without_echo(names: Vec<Name>) -> BTreeSet<Name> {
 /// - After `**/` at the beginning, the next name has to be one of those in the path of the directory.
 /// - Otherwise, the pattern has to begin with the path of the directory. `*` stands for any name but the last.
 fn leads_into(pattern: &[u8], dir: &[u8]) -> bool {
-    let pattern = pattern.strip_prefix(b"\xef\xbb\xbf").unwrap_or(pattern);
-    let pattern = pattern.strip_suffix(b"\r").unwrap_or(pattern);
-    let end = pattern.iter().rposition(|byte| *byte != b' ');
-    let pattern = &pattern[..end.map_or(0, |end| end + 1)];
     if pattern.is_empty() || pattern.starts_with(b"#") || pattern.starts_with(b"!") {
         return false;
     }
@@ -131,6 +157,18 @@ fn leads_into(pattern: &[u8], dir: &[u8]) -> bool {
     pattern.len() > dir.len()
         && pattern[last] == dir[last]
         && (0..last).all(|at| pattern[at] == dir[at] || pattern[at] == b"*")
+}
+
+/// A line as git takes it: without blanks at the end, unless a backslash is before one
+fn trimmed(line: &[u8]) -> &[u8] {
+    let mut line = line.strip_suffix(b"\r").unwrap_or(line);
+    while let Some(rest) = line.strip_suffix(b" ") {
+        if rest.ends_with(b"\\") {
+            break;
+        }
+        line = rest;
+    }
+    line
 }
 
 /// The names in a path, whatever slashes it has at its ends
@@ -154,10 +192,23 @@ fn path(name: &[u8]) -> &Path {
     Path::new(OsStr::from_bytes(name.strip_suffix(b"/").unwrap_or(name)))
 }
 
-/// The path from one directory to another one below it
-fn below(top: &Path, place: &Path) -> Option<PathBuf> {
-    let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.into());
-    real(place).strip_prefix(real(top)).map(PathBuf::from).ok()
+/// The path from a directory to a place below it: as it is called, and where it really is if that is a link
+fn below(top: &Path, place: &Path) -> Vec<PathBuf> {
+    let Ok(top) = top.canonicalize() else {
+        return Vec::new();
+    };
+    let called = || {
+        Some(
+            place
+                .parent()?
+                .canonicalize()
+                .ok()?
+                .join(place.file_name()?),
+        )
+    };
+    let places = [called(), place.canonicalize().ok()];
+    let below = |place: PathBuf| place.strip_prefix(&top).map(PathBuf::from).ok();
+    places.into_iter().flatten().filter_map(below).collect()
 }
 
 #[cfg(test)]
@@ -169,8 +220,8 @@ mod tests {
         for (pattern, dir) in [
             ("config/secrets/api.key", "config/secrets/"),
             ("config/secrets/api.key", "config/"),
-            ("/config/secrets/ \r", "config/"),
-            ("\u{feff}cache/*", "cache/"),
+            ("/config/secrets/", "config/"),
+            ("cache/*", "cache/"),
             ("vendor/**/config.json", "vendor/"),
             ("**/.claude/skills/*.md", ".claude/"),
             ("**/.claude/skills/*.md", "web/.claude/"),
@@ -181,7 +232,6 @@ mod tests {
         }
         for (pattern, dir) in [
             ("", "node_modules/"),
-            ("\r", "node_modules/"),
             ("/", "node_modules/"),
             (".env", "node_modules/"),
             ("**", "node_modules/"),
