@@ -7,3 +7,8 @@ members = ["crates/*"]
 version = "0.6.0"
 
 # Never set `panic = "abort"` in a profile. A round catches a panic, so that only one goal suffers from it.
+
+# The kernel plays long random sequences in its tests. Optimized, they take a fraction of the time, and that is more
+# than the kernel takes longer to build. The checks of a debug build, such as those for overflow, stay on.
+[profile.dev.package.pefleet-kernel]
+opt-level = 2
