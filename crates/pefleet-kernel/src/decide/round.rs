@@ -430,7 +430,7 @@ impl Work<'_> {
                     "WARN {id}: going on although the check {name} fails: {first}"
                 ));
             }
-            Answer::Fine => {}
+            Answer::Fine => self.log_passed(id, name, message),
             Answer::Person => {
                 let why = format!("the check {name} needs a person: {}", brief(message));
                 self.give_up(id, &why, true);
@@ -465,6 +465,14 @@ impl Work<'_> {
             });
         }
         self.run_check(id, index + 1, || Ok(check.commit))
+    }
+
+    /// What a check says although it passes. It may have changed something, and the log has to show that.
+    pub(super) fn log_passed(&mut self, id: &str, name: &str, message: &str) {
+        let first = first_line(message);
+        if !first.is_empty() {
+            self.log(format!("CHECK {id}: {name}: {first}"));
+        }
     }
 
     /// A parked goal belongs to a person, and the worker gets nothing. But when the worker meets the conditions

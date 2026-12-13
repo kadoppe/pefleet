@@ -180,13 +180,15 @@ pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure
 }
 
 pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
-    let good = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-    if name.is_empty() || !name.bytes().all(good) {
+    if !files::is_pipeline_name(name) {
         return told(format!("malformed pipeline name: {name}"));
     }
     match files::find(settings, "pipelines", &format!("{name}.json")) {
         Some(file) => read_steps(&file, "pipeline", &file.to_string_lossy()),
-        None => told(format!("no such pipeline: {name}")),
+        None => {
+            let there = files::pipelines(settings).join(", ");
+            told(format!("no such pipeline: {name} (there are: {there})"))
+        }
     }
 }
 
