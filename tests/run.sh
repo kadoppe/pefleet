@@ -2821,6 +2821,22 @@ test_done_goal_keeps_its_resources_until_its_check_has_ended() {
   eq null "$(field a .check_run)"; eq running "$(status b)" "it is free now"
 }
 
+test_worker_that_asks_for_a_person_during_a_check_stops_the_goal() {
+  slow_check 'exit 0'; quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
+  ask() { echo "⏺ PEFLEET_NEED_HUMAN: $(field a .token) the numbers are wrong" >> "$STUB/out/pf-a"; }
+  during_check tick ask
+  eq park "$(status a)"; has "$(field a .park_reason)" "the numbers are wrong"; eq null "$(field a .step)"
+}
+
+test_goal_that_is_damaged_during_a_check_can_be_removed() {
+  slow_check 'exit 0'; quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
+  damage() { jq '.goals[0].timeout_min = true' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
+  during_check tick damage
+  has "$(plog)" "cannot read queue.json: a: timeout_min"
+  ok quiet p "done" a; ok quiet p rm a
+  : > "$PEFLEET_HOME/pefleet.log"   # the crash was expected
+}
+
 # --- What the answer of a check stands for ---
 test_only_the_check_that_could_not_answer_is_asked_again() {
   echo 'echo run >> "$PEFLEET_GOAL_STATE/first"' | ext first

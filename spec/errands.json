@@ -1388,7 +1388,8 @@
       "token": "t2",
       "commit": "abc",
       "run": "r1",
-      "head": "abc"
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
     "change": {
       "a": {
@@ -1448,7 +1449,8 @@
       "token": "t2",
       "commit": "",
       "run": "r1",
-      "head": "abc"
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
     "change": {
       "a": {
@@ -1609,7 +1611,8 @@
       "token": "t2",
       "commit": "abc",
       "run": "r1",
-      "head": "abc"
+      "head": "abc",
+      "facts": {"worker": "idle", "screen": "done"}
     },
     "change": {
       "a": {

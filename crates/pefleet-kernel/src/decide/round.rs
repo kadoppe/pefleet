@@ -77,6 +77,18 @@ impl Look<'_> {
         Ok(self.silence()?.is_some_and(|(t, _)| t.last > then))
     }
 
+    /// What the worker wants a person to decide, as the reason for a park
+    pub fn human_decision(&self) -> Result<Option<String>, Refusal> {
+        let worker = self.worker()?;
+        if *worker == Worker::Gone || (*worker == Worker::Working && !self.settled()?) {
+            return Ok(None);
+        }
+        Ok(match self.screen()? {
+            Screen::Human { human, .. } => Some(human_decision(human)),
+            _ => None,
+        })
+    }
+
     /// Is the silence short enough to be explained by a command or an agent?
     fn within_command_limit(&self, quiet: i64) -> bool {
         self.config.stall_command_secs <= 0 || quiet <= self.config.stall_command_secs
@@ -377,12 +389,8 @@ impl Work<'_> {
             // Only after an older version. Whatever the worker has done, the program has to end first.
             return Ok(());
         }
-        let worker = look.worker()?;
-        if *worker != Worker::Gone
-            && (*worker != Worker::Working || look.settled()?)
-            && let Screen::Human { human, .. } = look.screen()?
-        {
-            self.give_up(id, &human_decision(human), false);
+        if let Some(asked) = look.human_decision()? {
+            self.give_up(id, &asked, false);
         } else if check.phase == Phase::Later {
             self.put_check(id, Phase::Queued, check);
         }

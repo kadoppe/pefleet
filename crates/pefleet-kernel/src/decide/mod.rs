@@ -221,6 +221,13 @@ impl Work<'_> {
                 if same.next().is_some() {
                     return Err(Refusal::no(format!("duplicate ID: {}", goal.id())));
                 }
+                // The end of a check that nobody needs only removes its record. Otherwise nobody could remove a
+                // damaged goal.
+                let unwanted = matches!(event, Event::CheckOver { .. })
+                    && (!goal.is_busy() || goal.running_check().is_some_and(|c| c.cancelled));
+                if unwanted {
+                    return Ok(());
+                }
                 return goal.check_types().map_err(Refusal::no);
             }
             _ => {}

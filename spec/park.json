@@ -985,5 +985,61 @@
     },
     "event": {"type": "observed", "goal": "a", "facts": {}, "token": "t2"},
     "do": []
+  },
+  {
+    "name": "the branch has moved while accept ran the checks",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [
+        {"name": "c/a", "answer": "fine", "commit": "new", "head": "def"},
+        {"name": "c/b", "answer": "fix", "message": "hm", "commit": "abc", "head": "def"}
+      ]
+    },
+    "refuse": {"kind": "no", "text": "the work of a has changed while it was checked, so nothing was done. Use accept again"}
+  },
+  {
+    "name": "the worktree has moved while accept ran the checks",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "def"},
+      "checks": [
+        {"name": "c/a", "answer": "fine", "commit": "abc", "head": "new"},
+        {"name": "c/b", "answer": "fix", "message": "hm", "commit": "abc", "head": "def"}
+      ]
+    },
+    "refuse": {"kind": "no", "text": "the work of a has changed while it was checked, so nothing was done. Use accept again"}
   }
 ]

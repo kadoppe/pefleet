@@ -24,6 +24,14 @@ pub(super) struct Checked<'a> {
     pub facts: &'a Facts,
 }
 
+const GIT_IS_SILENT: &str = "git does not say at which commit the work is";
+
+/// There was a commit, and now git names none. So nobody knows whether the work has changed.
+fn is_silent(record: &CheckRun, commit: &str, head: &str) -> bool {
+    let gone = |before: &str, now: &str| !before.is_empty() && now.is_empty();
+    gone(&record.commit, commit) || gone(&record.head, head)
+}
+
 /// The check that a record is about. `None` if a person has changed the checks of the goal.
 fn named<'a>(checks: &'a crate::Duty, record: &CheckRun) -> Option<Check<'a>> {
     let check = checks.check(record.index);
@@ -120,7 +128,12 @@ impl Work<'_> {
             now: self.now,
         };
         // It may have waited for long.
-        if record.commit != look.commit()? || record.head != look.head()? {
+        let (commit, head) = (look.commit()?, look.head()?);
+        if is_silent(&record, commit, head) {
+            self.put_off(id, record, GIT_IS_SILENT);
+            return Ok(());
+        }
+        if record.commit != commit || record.head != head {
             self.work_changed(id, &record);
             return Ok(());
         }
@@ -173,6 +186,15 @@ impl Work<'_> {
             config: self.config,
             now: self.now,
         };
+        // The rounds wait while the check runs, so this may be the first look at the worker since.
+        if let Some(asked) = look.human_decision()? {
+            self.give_up(id, &asked, false);
+            return Ok(());
+        }
+        if is_silent(&record, checked.commit, checked.head) {
+            self.put_off(id, record, GIT_IS_SILENT);
+            return Ok(());
+        }
         let moved = record.commit != checked.commit || record.head != checked.head;
         if moved || (checked.uncommitted > 0 && look.active_since(record.since)?) {
             self.work_changed(id, &record);
@@ -231,22 +253,7 @@ impl Work<'_> {
                 return Ok(());
             }
             Answer::Later => {
-                let waits = waits + 1;
-                self.update(id, |g| {
-                    object_at(g.object("check_state"), name).insert("waits".into(), waits.into());
-                });
-                if waits <= 1 {
-                    let first = first_line(message);
-                    self.log(format!("CHECK {id}: {name} cannot tell yet: {first}"));
-                }
-                if waits >= CHECK_WAITS_MAX {
-                    let message = brief(message);
-                    let why = format!("the check {name} could not answer {waits} times: {message}");
-                    self.give_up(id, &why, true);
-                    return Ok(());
-                }
-                let again = CheckRun { lost: 0, ..record };
-                self.put_check(id, Phase::Later, &again);
+                self.put_off(id, record, message);
                 return Ok(());
             }
         }
@@ -271,6 +278,28 @@ impl Work<'_> {
             None => self.complete(id, &record.commit),
         }
         Ok(())
+    }
+
+    /// The next round asks this check again, but not for ever.
+    fn put_off(&mut self, id: &str, record: CheckRun, message: &str) {
+        let name = &*record.name;
+        let state = get(self.goal(id).get("check_state"), name);
+        let waits = int(get(state, "waits")) + 1;
+        self.update(id, |g| {
+            object_at(g.object("check_state"), name).insert("waits".into(), waits.into());
+        });
+        if waits <= 1 {
+            let first = first_line(message);
+            self.log(format!("CHECK {id}: {name} cannot tell yet: {first}"));
+        }
+        if waits >= CHECK_WAITS_MAX {
+            let message = brief(message);
+            let why = format!("the check {name} could not answer {waits} times: {message}");
+            self.give_up(id, &why, true);
+            return;
+        }
+        let again = CheckRun { lost: 0, ..record };
+        self.put_check(id, Phase::Later, &again);
     }
 
     /// An answer stands for the commit at which the first check of this pass began. The goal is plain `running`
@@ -309,7 +338,7 @@ impl Work<'_> {
             Over::Stuck(group) => {
                 let group = group.map_or("unknown".into(), |group| group.to_string());
                 let why = format!(
-                    "the check {name} has lost its pefleet and does not end. End it by hand (process group {group})"
+                    "the check {name} has lost its pefleet and does not end. End by hand whatever still uses check-runs/{run}.lock (process group {group})"
                 );
                 self.update(id, |g| {
                     g.object("check_run").insert("stuck".into(), true.into());
@@ -326,14 +355,14 @@ impl Work<'_> {
                 let lost = record.lost + 1;
                 if lost >= CHECK_LOST_MAX {
                     let why = format!(
-                        "the check {name} has lost its pefleet {lost} times. It may be the reason"
+                        "the answer of the check {name} was lost {lost} times, because pefleet ended or could not write it. The check may be the reason"
                     );
                     self.update(id, |g| g.del(&["check_run"]));
                     self.give_up(id, &why, true);
                     return Ok(());
                 }
                 self.log(format!(
-                    "INFO {id}: the check {name} has lost its pefleet, so it begins again"
+                    "INFO {id}: the answer of the check {name} is lost, because pefleet ended or could not write it. It begins again"
                 ));
                 self.put_check(id, Phase::Queued, &CheckRun { lost, ..record });
             }

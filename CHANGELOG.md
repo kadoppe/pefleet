@@ -38,6 +38,8 @@ Also look at these:
 - The answer of a check counts only if the branch and the worktree are still at the commit at which the checks began. Otherwise the checks begin again in the next round, and the third time the goal is parked. So a check must not commit any more.
 - After a check that cannot tell yet (exit code 30), the next round asks only this check again, and not the ones before it.
 - `done` and `reset` during a check still take effect at once, but the goal keeps its resources and does not start again until the program of the check has ended. Until then, `rm`, `clean`, `continue` and `accept` refuse the goal.
+- `accept` refuses a goal whose step has checks while another goal holds the resources of that step. This can happen only with `PEFLEET_PARK_HOLDS=0`.
+- A worker that asks for a human decision while its result is checked stops the goal, even if the check passes.
 - If pefleet is killed while a check runs, the next one waits until the check has ended, and then runs it again. Before, both could run at the same time.
 
 ### Fixed
