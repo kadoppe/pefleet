@@ -685,6 +685,42 @@ fn what_change_says_and_writes() {
     expect("change.txt", &text);
 }
 
+#[test]
+fn what_change_says_about_steps() {
+    let stage = Stage::new();
+    let pipeline = |name: &str, steps: &Value| {
+        let file = stage.home().join(format!("pipelines/{name}.json"));
+        write(&file, &steps.to_string());
+    };
+    let work = |name: &str| json!({"name": name, "prompt": "x"});
+    let lost = |name: &str| json!({"name": name, "prompt_file": format!("{name}.md")});
+    let review = json!({"name": "review", "type": "gate"});
+    pipeline("small", &json!([work("impl"), review, work("land")]));
+    pipeline("lost", &json!([work("impl"), lost("docs")]));
+    pipeline("old", &json!([lost("impl"), review, work("land")]));
+    let steps = json!([lost("impl"), work("suite"), review]);
+    let goals = json!([
+        {"id": "new", "prompt": "x", "status": "pending", "steps": steps},
+        {"id": "busy", "prompt": "x", "status": "running", "token": "t1", "workdir": "/w", "steps": steps},
+        {"id": "waits", "prompt": "x", "status": "waiting", "token": "t2", "workdir": "/w", "step": 1,
+            "prompted_step": 0, "steps": steps},
+    ]);
+    put(&stage, &goals);
+    let commands: &[&[&str]] = &[
+        // What was missing before does not count.
+        &["change", "busy", "--pipeline", "small"],
+        &["change", "busy", "--pipeline", "lost"],
+        &["change", "waits", "--pipeline", "old"],
+        &["change", "new", "--pipeline", "small", "--first"],
+        &["change", "new", "--pipeline", "small"],
+        &["change", "new", "--pipeline", "lost"],
+        &["change", "new", "--pipeline", "nothing"],
+        &["change", "new", "--pipeline", "small", "--pipeline", "lost"],
+    ];
+    let text = session(&stage, "herdr", commands);
+    expect("change-steps.txt", &text);
+}
+
 /// The last line of `change` is about git, so this has a repository.
 #[test]
 fn what_change_says_about_the_branch() {

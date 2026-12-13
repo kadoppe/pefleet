@@ -244,6 +244,12 @@ pub enum Event {
         prompt: Option<String>,
         #[serde(default)]
         place: Option<Spot>,
+        /// A whole pipeline. The rules decide which of its steps the goal gets.
+        #[serde(default)]
+        steps: Option<Value>,
+        /// What a person calls that pipeline
+        #[serde(default)]
+        pipeline: String,
     },
     Adopt {
         /// Without the keys that say where the goal is

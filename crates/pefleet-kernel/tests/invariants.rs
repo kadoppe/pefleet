@@ -30,6 +30,8 @@ struct Witness {
     /// Seconds that goals were seen to spend, by goal and state. The states have the names that the record uses.
     spent: HashMap<(String, &'static str), i64>,
     last: i64,
+    /// The goals whose worker can have got the current step, since they came to it
+    asked: HashSet<String>,
 }
 
 /// The state whose time a goal spends
@@ -89,6 +91,8 @@ fn invariants_hold_in_random_sequences() {
         "another after",
         "another prompt",
         "another place",
+        "other steps for a goal that has not started",
+        "other steps for a goal that stays where it is",
         "a place for a new goal",
         "a goal is passed twice",
         "add",
@@ -121,6 +125,7 @@ fn invariants_hold_while_goals_land() {
                 1..3 => player.turn_of_a_person(),
                 3 if player.rng.chance(40) => player.turn_about_urgency(),
                 3 if player.rng.chance(40) => player.turn_about_a_change(),
+                4 => player.turn_about_waiting_steps(),
                 _ => player.turn_alone(),
             };
             if let Some(turn) = turn {
@@ -136,10 +141,16 @@ fn invariants_hold_while_goals_land() {
         "URGENT WITHOUT A SLOT",
         "LETS ANOTHER PASS",
         "STUCK",
+        "another gate",
+        "another work step",
+        "other resources for the same step",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }
+    // Workers seldom get lost here.
+    let count = witness.seen.get("the current step is kept").copied();
+    assert!(count >= Some(3), "kept only {count:?} times");
 }
 
 /// Rule 10: if nothing goes wrong any more and people approve, accept and continue, every goal gets done. Whenever
@@ -230,6 +241,7 @@ impl Witness {
         self.tokens.clear();
         self.passed.clear();
         self.spent.clear();
+        self.asked.clear();
         self.last = player.now;
     }
 
@@ -258,6 +270,7 @@ impl Witness {
                 | Event::Reject { .. }
                 | Event::Accept { .. }
                 | Event::ConditionsAnswered { .. }
+                | Event::Change { .. }
         );
         for goal in after.goals() {
             let Some(old) = before.goal(goal.id()).filter(|_| bound) else {
@@ -465,11 +478,13 @@ impl Witness {
             // Nothing that the kernel does not know gets lost.
             if let Some(before) = before {
                 assert_eq!(before.get("later"), goal.get("later"));
-                assert_eq!(before.get("steps"), goal.get("steps"));
+                let other_steps = matches!(event, Event::Change { goal: id, steps: Some(_), .. } if id == goal.id());
+                assert!(other_steps || before.get("steps") == goal.get("steps"));
             }
         }
         check_resources(queue, config);
         self.check_change(event, &turn.before, decision);
+        self.note_asked(event, &turn.before, decision);
         self.check_line(event, &turn.before, queue, config);
         assert_eq!(queue.to_json()["later"], json!([1, null]));
         assert_eq!(Queue::from_json(queue.to_json()).unwrap(), *queue);
@@ -538,6 +553,7 @@ impl Witness {
             after: more,
             prompt,
             place,
+            steps,
             ..
         } = event
         else {
@@ -557,13 +573,30 @@ impl Witness {
         }
         for goal in after.goals() {
             let was = before.goal(goal.id()).unwrap();
-            assert_eq!(
-                was.stamp(),
-                goal.stamp(),
+            let mine = goal.id() == id;
+            let moves = mine && steps.is_some() && *was.get("status") == "waiting";
+            assert!(
+                moves || was.stamp() == goal.stamp(),
                 "an answer would not count any more"
             );
-            let mine = goal.id() == id;
-            let same = |key: &str| key == "passed" || mine && ["after", "prompt"].contains(&key);
+            let with_steps = ["steps", "reached"];
+            let moving = [
+                "status",
+                "reserved",
+                "gate_since",
+                "released",
+                "conditions",
+                "warnings",
+                "times",
+            ];
+            let same = |key: &str| {
+                key == "passed"
+                    || mine && ["after", "prompt"].contains(&key)
+                    || mine && steps.is_some() && with_steps.contains(&key)
+                    || moves && moving.contains(&key)
+                    // A parked goal spends its time at another first step then.
+                    || mine && steps.is_some() && was.not_started() && key == "times"
+            };
             let rest = |g: &Goal| {
                 let keys = g.json().iter().filter(|(key, _)| !same(key));
                 keys.map(|(key, value)| (key.clone(), value.clone()))
@@ -584,11 +617,93 @@ impl Witness {
             let other = after.goal(other).expect("an unknown goal");
             assert!(step.is_empty() || other.step_pos(step).is_some_and(|i| i > 0));
         }
+        let arrives = was.status() != goal.status();
         for effect in &decision.effects {
-            assert!(
-                matches!(effect, Effect::Log(_) | Effect::Reply(_)),
-                "{effect:?}"
-            );
+            let fits = match effect {
+                Effect::Log(_) | Effect::Reply(_) => true,
+                Effect::Notify { .. } => arrives,
+                _ => false,
+            };
+            assert!(fits, "{effect:?}");
+        }
+        if steps.is_some() && was.get("steps") != goal.get("steps") {
+            self.check_steps(was, goal);
+        }
+        // Nobody waits for a step that is gone.
+        for other in after.goals() {
+            for dep in strings(other.get("after")) {
+                let there = |queue: &Queue| {
+                    let (id, step) = dep.split_once('@').unwrap_or((&dep, ""));
+                    queue
+                        .goal(id)
+                        .is_some_and(|g| step.is_empty() || g.step_pos(step).is_some())
+                };
+                assert!(!there(before) || there(after), "{dep} is gone");
+            }
+        }
+    }
+
+    /// 13. A goal with other steps keeps what it has begun, and stays where it is. Only if it waits for a step that no
+    ///     worker has been given does it come to another one, with the same position.
+    fn check_steps(&mut self, was: &Goal, goal: &Goal) {
+        let list = |g: &Goal| g.get("steps").as_array().cloned().unwrap_or_default();
+        let (old, new) = (list(was), list(goal));
+        assert!(*was.get("status") != "done");
+        assert!(was.get("step") == goal.get("step") && was.step_idx() < goal.step_count());
+        if was.not_started() {
+            return self.saw("other steps for a goal that has not started");
+        }
+        let at = was.step_idx();
+        assert_eq!(old[..at], new[..at], "a step that was done has changed");
+        let status = |g: &Goal| g.get("status").as_str().unwrap().to_string();
+        if old[at] == new[at] {
+            assert_eq!(status(was), status(goal));
+            if status(was) == "waiting" && self.asked.contains(was.id()) {
+                self.saw("the current step is kept");
+            }
+            return self.saw("other steps for a goal that stays where it is");
+        }
+        assert!(
+            !self.asked.contains(was.id()),
+            "the work for a step is lost"
+        );
+        assert_eq!(status(was), "waiting");
+        let is_gate = new[at]["type"] == "gate";
+        assert_eq!(status(goal), if is_gate { "gate" } else { "waiting" });
+        let commit = |g: &Goal, step: &Value| {
+            let name = step["name"].as_str().unwrap();
+            g.get("reached")[name]["commit"].clone()
+        };
+        assert_eq!(commit(was, &old[at]), commit(goal, &new[at]));
+        self.saw(match is_gate {
+            true => "another gate",
+            false if old[at]["name"] == new[at]["name"] => "other resources for the same step",
+            false => "another work step",
+        });
+    }
+
+    /// Remember whose worker can have done something for the current step. A person sends a goal back to a step that was
+    /// done before, and nobody knows what was done before a goal was taken over.
+    fn note_asked(&mut self, event: &Event, before: &Queue, decision: &Decision) {
+        for goal in decision.queue.goals() {
+            let was = before.goal(goal.id());
+            let came = was.is_none_or(|was| {
+                was.get("step") != goal.get("step") || *goal.get("status") == "pending"
+            });
+            if came {
+                self.asked.remove(goal.id());
+            }
+        }
+        if let Event::Reject { goal, .. } = event {
+            self.asked.insert(goal.clone());
+        }
+        if let Event::Adopt { goal, .. } = event {
+            self.asked.insert(goal["id"].as_str().unwrap().into());
+        }
+        for effect in &decision.effects {
+            if let Effect::Send { goal, .. } = effect {
+                self.asked.insert(goal.clone());
+            }
         }
     }
 
@@ -634,7 +749,9 @@ impl Witness {
         let times = goal.times(now);
         // What a goal did before it was taken over is not known.
         assert!(times.complete == goal.get("adopted").is_null());
-        assert!(times.steps.len() <= goal.step_count());
+        // Steps that a goal has lost keep their time.
+        let only_there = |row: &&times::StepTimes| goal.step_pos(&row.step).is_some();
+        assert!(times.steps.iter().filter(only_there).count() <= goal.step_count());
         let sum = |key: fn(&times::StepTimes) -> i64| times.steps.iter().map(key).sum::<i64>();
         for (state, sum) in [
             ("starting", sum(|s| s.starting)),

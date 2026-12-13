@@ -1917,5 +1917,79 @@
       {"reply": "a is now ahead of b"},
       {"reply": "The next round starts it (use run or tick if no daemon is running)"}
     ]
+  },
+  {
+    "name": "the time that a goal has waited for a step stays when another one takes its place, also if that is gone",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"]}
+          ],
+          "step": 2,
+          "token": "t1",
+          "workdir": "/w",
+          "prompted_step": 1,
+          "claimed_at": 100,
+          "times": {
+            "since": 100,
+            "at": 9000,
+            "step": "suite",
+            "state": "waiting",
+            "steps": {"impl": {"visits": 1, "starting": 100, "working": 8800}}
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "review", "type": "gate"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ],
+          "status": "gate",
+          "gate_since": 10000,
+          "times": {
+            "since": 100,
+            "at": 10000,
+            "step": "review",
+            "state": "gate",
+            "steps": {
+              "impl": {"visits": 1, "starting": 100, "working": 8800},
+              "suite": {"waiting": 1000},
+              "review": {"visits": 1}
+            }
+          }
+        }
+      }
+    },
+    "do": [
+      {"log": "CHANGE a: steps design, impl, review, land (gone: suite; changed: land)"},
+      {"reply": "a: design, impl, review, land (gone: suite; changed: land)"},
+      {"log": "GATE a: waiting for a person at 3/4 review"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/4 review"}},
+      {"reply": "It waits for a person at 3/4 review"}
+    ]
   }
 ]

@@ -1,7 +1,7 @@
 //! What the commands share: how they read their arguments, and how they end.
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pefleet_kernel::event::Spot;
 use pefleet_kernel::{Kind, Queue, Refusal};
@@ -123,11 +123,16 @@ pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure
     }
 }
 
+/// The file of the pipeline that goes by this name here
+pub fn pipeline_file(settings: &Settings, name: &str) -> Option<PathBuf> {
+    files::find(settings, "pipelines", &format!("{name}.json"))
+}
+
 pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
     if !files::is_pipeline_name(name) {
         return told(format!("malformed pipeline name: {name}"));
     }
-    match files::find(settings, "pipelines", &format!("{name}.json")) {
+    match pipeline_file(settings, name) {
         Some(file) => read_steps(&file, "pipeline", &file.to_string_lossy()),
         None => {
             let there = files::pipelines(settings).join(", ");

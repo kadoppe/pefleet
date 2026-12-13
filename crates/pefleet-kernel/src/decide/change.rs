@@ -1,9 +1,11 @@
-//! Changing a goal that is in the queue: what it waits for, its prompt and its place
+//! Changing a goal that is in the queue: what it waits for, its prompt, its steps and its place
+
+use serde_json::Value;
 
 use super::{Done, Work};
 use crate::effect::Refusal;
 use crate::event::Spot;
-use crate::json::{items, text};
+use crate::json::{get, items, text};
 use crate::problems::CYCLE;
 use crate::queue::{Goal, Queue};
 use crate::rules::dependency;
@@ -16,10 +18,17 @@ pub(super) struct Wish<'a> {
     pub not_after: &'a [String],
     pub prompt: Option<&'a str>,
     pub place: Option<&'a Spot>,
+    pub steps: Option<&'a Value>,
+    /// What the person calls these steps
+    pub pipeline: &'a str,
 }
 
 fn no<T>(why: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal::no(why))
+}
+
+fn names(steps: &[Value]) -> Vec<String> {
+    steps.iter().map(|step| text(get(step, "name"))).collect()
 }
 
 fn is_done(goal: &Goal) -> bool {
@@ -42,13 +51,11 @@ impl Work<'_> {
             self.change_prompt(id, prompt);
         }
 
-        let problems = self.check_problems()?;
-        let is_new = |line: &&String| !line.starts_with(CYCLE) && !old_problems.contains(line);
-        let new: Vec<String> = problems.iter().filter(is_new).cloned().collect();
-        if !new.is_empty() {
-            return Err(Refusal::problems(&new));
+        let mut waits_anew = false;
+        if let Some(steps) = wish.steps {
+            waits_anew = self.change_steps(wish, steps, &old_problems)?;
         }
-        self.queue.check_types().map_err(Refusal::no)?;
+        let problems = self.only_old_problems(&old_problems)?;
 
         if let Some(spot) = wish.place {
             self.put_ahead(id, spot, false)?;
@@ -56,17 +63,28 @@ impl Work<'_> {
         if self.queue == before {
             return Ok(());
         }
-        let only_prompt =
-            wish.after.is_empty() && wish.not_after.is_empty() && wish.place.is_none();
+        let other_after = !wish.after.is_empty() || !wish.not_after.is_empty();
         if !problems.is_empty() {
             let problems = problems.join("\n");
             self.reply(format!(
                 "The queue still has problems, so run and tick refuse it:\n{problems}"
             ));
-        } else if !only_prompt {
+        } else if other_after || wish.place.is_some() || waits_anew {
             self.reply_what_now(id, wish.place.is_some());
         }
         Ok(())
+    }
+
+    /// The problems of the queue, all of which were there before the change
+    fn only_old_problems(&self, old: &[String]) -> Result<Vec<String>, Refusal> {
+        let problems = self.check_problems()?;
+        let is_new = |line: &&String| !line.starts_with(CYCLE) && !old.contains(line);
+        let new: Vec<String> = problems.iter().filter(is_new).cloned().collect();
+        if !new.is_empty() {
+            return Err(Refusal::problems(&new));
+        }
+        self.queue.check_types().map_err(Refusal::no)?;
+        Ok(problems)
     }
 
     fn change_dependencies(&mut self, wish: &Wish) -> Done {
@@ -195,6 +213,207 @@ impl Work<'_> {
         self.reply(format!("{id} has another prompt. The old one was:\n{old}"));
     }
 
+    /// Give a goal what it has not begun from another pipeline. Says whether it now waits for a step that it did not
+    /// wait for before.
+    fn change_steps(
+        &mut self,
+        wish: &Wish,
+        pipeline: &Value,
+        old_problems: &[String],
+    ) -> Result<bool, Refusal> {
+        let (id, called) = (wish.id, wish.pipeline);
+        let before = self.queue.clone();
+        let goal = self.goal(id).clone();
+        let old = items(goal.get("steps"));
+        if old.is_empty() && !goal.not_started() {
+            return no(format!(
+                "{id} was added without a pipeline and has started, so it cannot get one"
+            ));
+        }
+        let pipeline = items(pipeline);
+        if pipeline.is_empty() {
+            let why = format!("{id}: steps must be an array with at least one element");
+            return Err(Refusal::problems(&[why]));
+        }
+        let begun = goal.begun();
+        let Some((new, past)) = goal.take_over(pipeline) else {
+            let begun = names(&old[..begun.min(old.len())]).join(", ");
+            return no(format!(
+                "{id} has begun {begun}, and {called} has none of these, so there is no place to go on from"
+            ));
+        };
+        if new == old {
+            self.reply(format!("{id} has nothing left that {called} would change"));
+            return Ok(false);
+        }
+        if let Some(last) = begun.checked_sub(1).and_then(|i| new.get(i)) {
+            if new.len() == begun && goal.step_idx() >= begun {
+                let last = text(get(&pipeline[past - 1], "name"));
+                return no(format!(
+                    "{called} has nothing after {last}, so {id} would be done. Use done if that is right"
+                ));
+            }
+            if new.len() > begun && *get(last, "past_limit") == true {
+                let last = text(get(last, "name"));
+                return no(format!(
+                    "{id} has begun {last}, which has to stay its last step (past_limit)"
+                ));
+            }
+        }
+        let (old_names, new_names) = (names(old), names(&new));
+        let only_in = |some: &[String], others: &[String]| -> Vec<String> {
+            some.iter()
+                .filter(|name| !others.contains(name))
+                .cloned()
+                .collect()
+        };
+        let gone = only_in(&old_names, &new_names);
+        self.nobody_waits_for(id, &gone)?;
+
+        self.update(id, |g| g.set("steps", new.clone()));
+        self.only_old_problems(old_problems)?;
+        self.can_stay_parked(&goal)?;
+
+        let same_name = |step: &&Value| {
+            let mut old = old.iter();
+            old.any(|other| get(other, "name") == get(step, "name") && other != *step)
+        };
+        let changed: Vec<Value> = new.iter().filter(same_name).cloned().collect();
+        let differences = [
+            ("gone", gone.clone()),
+            ("new", only_in(&new_names, &old_names)),
+            ("changed", names(&changed)),
+        ];
+        let differences = differences.iter().filter(|(_, steps)| !steps.is_empty());
+        let differences: Vec<String> = differences
+            .map(|(what, steps)| format!("{what}: {}", steps.join(", ")))
+            .collect();
+        let all = new_names.join(", ");
+        let all = match old.is_empty() || differences.is_empty() {
+            true => all,
+            false => format!("{all} ({})", differences.join("; ")),
+        };
+        self.log(format!("CHANGE {id}: steps {all}"));
+        self.reply(format!("{id}: {all}"));
+        let missed = only_in(&names(&pipeline[..past]), &new_names);
+        if !missed.is_empty() {
+            let missed = missed.join(", ");
+            self.reply(format!(
+                "It is past the place of these, so it does not get them: {missed}"
+            ));
+        }
+
+        let waits_anew = self.take_the_place(&goal);
+        self.update(id, |g| {
+            gone.iter().for_each(|step| g.del_in("reached", step))
+        });
+        self.reply_who_waits(&before);
+        Ok(waits_anew)
+    }
+
+    /// Another goal can wait for a step that would go.
+    fn nobody_waits_for(&self, id: &str, gone: &[String]) -> Done {
+        let mut lines = Vec::new();
+        for goal in self.queue.goals() {
+            for dep in items(goal.get("after")).iter().map(text) {
+                let (other, step) = dependency(&dep);
+                if other != id || !step.is_some_and(|step| gone.iter().any(|name| name == step)) {
+                    continue;
+                }
+                let who = goal.id();
+                let option = match goal.not_started() {
+                    true => format!("--after {id}@STEP"),
+                    false => format!("--not-after {id}"),
+                };
+                lines.push(format!(
+                    "{who} waits for {dep}. Change that first: pefleet change {who} {option}"
+                ));
+            }
+        }
+        match lines.is_empty() {
+            true => Ok(()),
+            false => no(lines.join("\n")),
+        }
+    }
+
+    /// A goal that was parked before it started holds what its first step needs. That can be more now.
+    fn can_stay_parked(&self, was: &Goal) -> Done {
+        let (goal, park_holds) = (self.goal(was.id()), self.config.park_holds);
+        if !matches!(goal.status(), Status::Park { .. }) || !park_holds {
+            return Ok(());
+        }
+        let taken = self
+            .queue
+            .taken_for(goal, &was.holds(park_holds), park_holds);
+        let mut needs = goal.needs();
+        needs.retain(|name| taken.contains(name));
+        match needs.is_empty() {
+            true => Ok(()),
+            false => no(format!(
+                "{} is parked and holds its resources, but another goal has or gets {}. Try again later",
+                goal.id(),
+                needs.join(", ")
+            )),
+        }
+    }
+
+    /// If a goal only waited for a step that is another one now, it arrives there. `was` is the goal before that.
+    fn take_the_place(&mut self, was: &Goal) -> bool {
+        let (id, now, park_holds) = (was.id(), self.now, self.config.park_holds);
+        let goal = self.goal(id);
+        let step = |goal: &Goal| items(goal.get("steps")).get(was.step_idx()).cloned();
+        let same_step = step(was) == step(goal);
+        if !matches!(was.status(), Status::Waiting { .. }) || same_step {
+            return false;
+        }
+        let kept = was.holds(park_holds);
+        let held = self.queue.held_except(id, park_holds);
+        let taken = self.queue.taken_for(goal, &kept, park_holds);
+        let old = was.step_name();
+        if goal.step_name() == old && !goal.is_gate() {
+            self.update(id, |g| g.wait_turn(&kept, &taken));
+            return true;
+        }
+        self.update(id, |g| g.arrive_instead(&old, &kept, &held, &taken, now));
+        if !self.goal(id).is_gate() {
+            return true;
+        }
+        self.arrive_at_gate(id);
+        let goal = self.goal(id);
+        if goal.asks_conditions() {
+            self.reply_if_due(id);
+        } else {
+            let gate = goal.step_label();
+            self.reply(format!("It waits for a person at {gate}"));
+        }
+        false
+    }
+
+    /// Which goals can start because another one has got to a step, or cannot any more
+    fn reply_who_waits(&mut self, before: &Queue) {
+        let free = |queue: &Queue, goal: &Goal| queue.unmet_after(goal).is_empty();
+        let (mut can, mut cannot) = (Vec::new(), Vec::new());
+        for goal in self.queue.goals() {
+            if goal.status() != Status::Pending {
+                continue;
+            }
+            match (free(before, goal), free(&self.queue, goal)) {
+                (false, true) => can.push(goal.id()),
+                (true, false) => cannot.push(goal.id()),
+                _ => {}
+            }
+        }
+        let lines = [
+            ("These can start now", can),
+            ("These wait for it again", cannot),
+        ];
+        let lines = lines.iter().filter(|(_, who)| !who.is_empty());
+        let lines: Vec<String> = lines
+            .map(|(what, who)| format!("{what}: {}", who.join(", ")))
+            .collect();
+        lines.into_iter().for_each(|line| self.reply(line));
+    }
+
     /// Put a goal ahead of others, and say whom it has passed. `is_new` says that it has only just come into the queue.
     pub(super) fn put_ahead(&mut self, id: &str, spot: &Spot, is_new: bool) -> Done {
         if let Spot::AheadOf(other) = spot {
@@ -277,7 +496,10 @@ impl Work<'_> {
 /// Is it too late for what a person wants? Only a place and the repair of `after` still mean something later.
 fn may_change(goal: &Goal, wish: &Wish) -> Done {
     let (id, status) = (goal.id(), goal.status_text());
-    let only_repair = wish.after.is_empty() && wish.prompt.is_none() && wish.place.is_none();
+    let only_repair = wish.after.is_empty()
+        && wish.prompt.is_none()
+        && wish.place.is_none()
+        && wish.steps.is_none();
     if is_done(goal) && !only_repair {
         return no(format!("{id} is done"));
     }

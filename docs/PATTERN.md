@@ -998,6 +998,15 @@ same. The entry of a started goal means nothing any more, but one that names a g
 invalid, so there has to be a way to repair that. For the same reason, a change is refused only for problems that it
 brings in, and not for those that are there already.
 
+Steps end one after the other, when they begin. What a worker has been given stays, because its work is there and the
+record of the goal counts on it. A step that a goal only waits for can go, and that matters most: the goal may be waiting
+hours for the turn at a step that nobody wants any more. It then arrives at what comes next, with the commit it had.
+Nobody asks whether a waiting goal has begun its step, so the record has to say it. Where it cannot, for example after a
+goal was parked there, the step counts as begun. An unneeded step costs time, a dropped one can cost work.
+
+The new steps come from a pipeline and not from a command that drops one, so the next goal gets the same ones. pefleet
+does not know which pipeline a goal came from, and the last begun step that both have says where to go on.
+
 A place does not end with the start, because it also decides who gets a slot or a resource next among goals under way.
 It is relative to other goals and no number, for the reason given for urgent goals: numbers have to be looked up, and
 they shift while the orchestrator adds and removes goals.

@@ -1,20 +1,52 @@
-//! `change`: what a goal in the queue waits for, its prompt and its place
+//! `change`: what a goal in the queue waits for, its prompt, its steps and its place
+
+use std::path::PathBuf;
 
 use pefleet_kernel::json::{items, text};
 use pefleet_kernel::{Event, Goal, Queue};
 
 use crate::drivers::StartsFrom;
-use crate::engine::{Engine, Failure, say};
+use crate::engine::{Engine, Failure, Refused, say};
+use crate::files;
 use crate::launch;
-use crate::options::{Done, Options, failure, finish, need_queue, separated, told};
+use crate::options::{
+    Done, Options, failure, finish, need_queue, pipeline_file, read_pipeline, separated, told,
+};
 use crate::place::logical;
+use crate::settings::Settings;
 
-const USAGE: &str = "usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT]";
+const USAGE: &str = "usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT] [--pipeline NAME]";
 
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let (id, event) = wish(words)?;
-    let settled = engine.settle(&event, &mut |_| Ok(())).map_err(failure)?;
+    let settings = &engine.settings;
+    let Wish {
+        id,
+        event,
+        pipeline,
+    } = wish(settings, words)?;
+    // Under the lock, so this is still the queue before the change.
+    let mut files_exist = |queue: &Queue| {
+        if pipeline.is_none() {
+            return Ok(());
+        }
+        let known = files::missing(settings, engine.store.read()?.goal(&id));
+        let mut missing = files::missing(settings, queue.goal(&id));
+        missing.retain(|line| !known.contains(line));
+        if missing.is_empty() {
+            return Ok(());
+        }
+        Err(Failure::Lines(missing.join("\n")))
+    };
+    let settled = engine.settle(&event, &mut files_exist);
+    let settled = settled.map_err(|refused| match refused {
+        Refused::Failure(failure) => failure,
+        refused => failure(refused),
+    })?;
+    // While a daemon runs, the shipped ones come from its copy. After an update, that is not what a person expects.
+    if let Some((name, file)) = pipeline {
+        say(&format!("{name} is {}", file.display()));
+    }
     let after = |queue: &Queue| queue.goal(&id).map(|goal| goal.get("after").clone());
     let is_other = after(&settled.before) != after(&settled.queue);
     finish(engine, engine.follow(settled))?;
@@ -24,8 +56,15 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     Ok(())
 }
 
+struct Wish {
+    id: String,
+    event: Event,
+    /// The name of a pipeline, and the file that it was read from
+    pipeline: Option<(String, PathBuf)>,
+}
+
 /// The goal, and what is to be different
-fn wish(words: &[&str]) -> Result<(String, Event), Failure> {
+fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
     let Some((id, options)) = words.split_first() else {
         return told(USAGE);
     };
@@ -33,7 +72,7 @@ fn wish(words: &[&str]) -> Result<(String, Event), Failure> {
         return told(USAGE);
     }
     let (mut after, mut not_after) = (Vec::new(), Vec::new());
-    let (mut prompt, mut place) = (None, None);
+    let (mut prompt, mut place, mut steps, mut pipeline) = (None, None, None, None);
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
         match option {
@@ -42,22 +81,38 @@ fn wish(words: &[&str]) -> Result<(String, Event), Failure> {
             "--prompt" => prompt = Some(options.value_of(option)?.to_string()),
             "--first" | "--ahead-of" if place.is_some() => return told(USAGE),
             "--first" | "--ahead-of" => place = Some(options.spot(option)?),
+            "--pipeline" => {
+                let name = options.value_of(option)?;
+                steps = Some(read_pipeline(settings, name)?);
+                pipeline = pipeline_file(settings, name).map(|file| (name.to_string(), file));
+            }
             _ => return told(format!("unknown option: {option}")),
         }
     }
-    let nothing = after.is_empty() && not_after.is_empty() && prompt.is_none() && place.is_none();
+    let nothing = after.is_empty()
+        && not_after.is_empty()
+        && prompt.is_none()
+        && place.is_none()
+        && steps.is_none();
     if nothing || prompt.as_deref() == Some("") {
         return told(USAGE);
     }
     let goal = id.to_string();
+    let name = pipeline.as_ref().map(|(name, _)| name.clone());
     let event = Event::Change {
         goal: goal.clone(),
         after,
         not_after,
         prompt,
         place,
+        steps,
+        pipeline: name.unwrap_or_default(),
     };
-    Ok((goal, event))
+    Ok(Wish {
+        id: goal,
+        event,
+        pipeline,
+    })
 }
 
 fn names(list: &str) -> impl Iterator<Item = String> {

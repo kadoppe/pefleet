@@ -3,7 +3,7 @@
 
 use crate::config::Config;
 use crate::event::{By, Origin};
-use crate::json::{Map, alt, get, items, same, text, truthy, unique};
+use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, object_at};
 use crate::status::{Phase, Status, Time};
 use serde_json::{Value, json};
@@ -64,6 +64,78 @@ impl Goal {
             }
             _ => false,
         }
+    }
+
+    /// How many of its steps the goal has begun. These stay as they are if it gets another pipeline. A step that only
+    /// waits for its turn has not begun. If that is not certain, it counts as begun, because what a worker has done for
+    /// it must not get lost.
+    pub fn begun(&self) -> usize {
+        if self.not_started() {
+            return 0;
+        }
+        let current = self.step_idx();
+        match self.status() {
+            Status::Waiting { .. } if !self.may_have_begun() => current,
+            _ => current + 1,
+        }
+    }
+
+    /// Can a worker have had the current step of a waiting goal before? It was given the step, or a person has sent it
+    /// back there. Or the goal was parked, or taken over, at this step: then nobody knows what was done.
+    fn may_have_begun(&self) -> bool {
+        let prompted = same(self.get("prompted_step"), &self.step_idx().into());
+        if prompted || !self.pending_feedback().is_empty() {
+            return true;
+        }
+        // Within the same second, the arrival may have been first.
+        let arrival = get(get(self.get("reached"), &self.step_name()), "at");
+        let stops = [self.get("parked_at"), get(self.get("adopted"), "at")];
+        let mut stops = stops.into_iter().filter(|at| !at.is_null());
+        stops.any(|at| arrival.is_null() || int(arrival) <= int(at))
+    }
+
+    /// The steps of the goal with another pipeline: those that it has begun, and then what comes in the pipeline after
+    /// the last of them that the pipeline has too. `None` if it has none of them. The second value says how many steps of
+    /// the pipeline the goal is past.
+    pub(crate) fn take_over(&self, pipeline: &[Value]) -> Option<(Vec<Value>, usize)> {
+        let mut begun = items(self.get("steps")).to_vec();
+        begun.truncate(self.begun());
+        if begun.is_empty() {
+            return Some((pipeline.to_vec(), 0));
+        }
+        let place = |step: &Value| {
+            let name = get(step, "name");
+            pipeline
+                .iter()
+                .position(|other| same(get(other, "name"), name))
+        };
+        let past = begun.iter().rev().find_map(place)? + 1;
+        begun.extend(pipeline[past..].iter().cloned());
+        Some((begun, past))
+    }
+
+    /// The current step is another one now, and the goal only waited for the old one. Nobody has worked since it came
+    /// there, so it arrives at the new one with the same commit. `kept` and `held` are from before the change: what the
+    /// goal held, and what others do. `taken` is what it cannot have.
+    pub(crate) fn arrive_instead(
+        &mut self,
+        old: &str,
+        kept: &[String],
+        held: &[String],
+        taken: &[String],
+        now: Time,
+    ) {
+        let commit = get(get(self.get("reached"), old), "commit");
+        let commit = commit.as_str().unwrap_or_default().to_string();
+        self.drop_warnings(&old.into());
+        self.del_in("reached", old);
+        if self.is_gate() {
+            self.del(&["reserved"]);
+            self.enter_gate(now, held);
+        } else {
+            self.wait_turn(kept, taken);
+        }
+        self.mark_reached(&commit, now);
     }
 
     /// How often a person has put another goal ahead of this one since it came into the queue. The count ends when the

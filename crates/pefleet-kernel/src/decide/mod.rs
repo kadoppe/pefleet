@@ -190,12 +190,16 @@ pub fn decide(
             not_after,
             prompt,
             place,
+            steps,
+            pipeline,
         } => work.change(&change::Wish {
             id: goal,
             after,
             not_after,
             prompt: prompt.as_deref(),
             place: place.as_ref(),
+            steps: steps.as_ref(),
+            pipeline,
         })?,
         Event::Adopt {
             goal,

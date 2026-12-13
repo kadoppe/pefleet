@@ -171,6 +171,7 @@ pefleet cannot tell an agent from a person, so this is an agreement and not a lo
 
 - A dependency is there for a reason that is not in the queue. Adding one costs time, and can change what the branch starts from. Taking one away can let a goal start without the work that it needs, so an agent should say what it was for before it uses `--not-after`.
 - `--first` and `--ahead-of` take the turn of somebody else's goal. An agent uses them, also with `add`, only if you have said what comes first.
+- `--pipeline` can drop a check that somebody relies on, such as a run of the tests. An agent uses it only after you have changed the pipeline or said so.
 - It reads the answer of the command, and tells you which goals have been passed or wait longer.
 - Workers do not change the queue, unless their goal says so.
 
@@ -445,6 +446,7 @@ The daemon can go on meanwhile. All options of one call are done together, or no
 | `--after a,b@STEP` | The goal waits for these too. For a goal that is in `after` already, the new entry takes the place of the old one: `--after a@review` waits only until `a` is at `review` | It starts |
 | `--not-after a,b` | It no longer waits for these | Always. Once the goal has started, this only tidies `queue.json` |
 | `--prompt TEXT` | Another prompt. The answer has the old one, because the log does not | It starts |
+| `--pipeline NAME` | The steps that it has not begun, from this [pipeline](#shipped-pipelines-and-checks) | It is done, or has begun its last step |
 | `--first` | Ahead of all others that are not done | It is done |
 | `--ahead-of ID` | Directly ahead of this one, unless it is ahead already | It is done |
 
@@ -455,6 +457,25 @@ The daemon can go on meanwhile. All options of one call are done together, or no
 - **A goal has started** as soon as a round launches it. From then on, its branch is there and its worker has the prompt, so use `reject` or `continue` with a text. One exception: if a goal was parked before it had a directory, for example because the results of two others cannot be merged, it can still be changed. That counts after `continue`.
 - **After `rm` of a goal that others wait for,** rounds do not run and nothing can be added. `--not-after` with the ID that is gone repairs it, for one goal after the other.
 - **pefleet counts how often a goal was passed** by others that you have put ahead of it. `list` shows `passed 2 times` under NOTE from the second time on, until the goal starts. It changes nothing about the order. Goals that go first because of the order above do not count.
+
+#### Other steps
+
+A goal has its own copy of the steps, so an edit of a pipeline changes nothing for goals in the queue. `change --pipeline` gives them the new steps, one goal at a time:
+
+```text
+$ pefleet change search --pipeline quick-trunk
+quick-trunk is /home/me/app/.pefleet/pipelines/quick-trunk.json
+search: impl, await-review, land (gone: suite)
+It waits for a person at 2/3 await-review
+```
+
+- **What the goal has begun stays as it is.** After that comes what the pipeline has after the last of these steps. A goal that has not started gets the whole pipeline.
+- **A step that the goal only waits for has not begun.** If it is gone, the goal arrives at what comes in its place, as here. But it stays if a worker can have done something for it: it was given the step, you have sent the goal back there, or the goal was parked or taken over there.
+- **The checks of a step go with it.** Without `suite`, nobody runs all tests.
+- **Later steps must not need what a step that is gone would have written.** The request of `land` can name a file of `suite`, for example. pefleet cannot see that, so look at the requests of the pipeline.
+- If another goal waits for a step that would go, the change is refused. The answer says what to change first.
+- The first line says which file was read. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
+- A changed request in `prompts/` needs no command. It is read when the step begins.
 
 ### How long resources are held
 
@@ -617,7 +638,7 @@ All of them need worktrees and Claude Code. Designs, notes and records go to `{{
 
 The step `suite` runs what your repository asks for before a change goes in. It holds the resource `suite`, so two goals never run all tests at the same time. To add it to a pipeline of your own, for example because you have no CI, copy the step from `quick-trunk`.
 
-Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough.
+Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough. Goals that are in the queue already keep their steps until you use [`change --pipeline`](#other-steps).
 
 | Check | Sends the worker back when | Settings |
 |---|---|---|
@@ -1213,7 +1234,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `continue <id> [text]` | Resume a parked goal |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](#putting-a-goal-first) |
-| `change <id> [options]` | Change what a goal waits for, its prompt or its place in the queue. See [Changing a goal in the queue](#changing-a-goal-in-the-queue) |
+| `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
 | `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted |
@@ -1230,7 +1251,7 @@ Options of `add`:
 | `--after a,b@STEP` | Dependencies, separated by commas. Repeatable |
 | `--resources r,s` | Resources, separated by commas. Repeatable |
 | `--steps-file JSON` | File with the steps |
-| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
+| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal until you use [`change --pipeline`](#other-steps) |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
 | `--timeout-min N` | Timeout in minutes |
 | `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0` |
@@ -1263,7 +1284,7 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 ### queue.json
 
-To change what a goal waits for, its prompt or its place, use [`change`](#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](examples/queue.sample.json) shows a complete queue.
+To change what a goal waits for, its prompt, its steps or its place, use [`change`](#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](examples/queue.sample.json) shows a complete queue.
 
 | Key | Meaning |
 |---|---|

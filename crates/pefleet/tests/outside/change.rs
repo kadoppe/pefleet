@@ -1,5 +1,9 @@
 //! A person changes goals that are in the queue
 
+use std::fs;
+
+use serde_json::json;
+
 use crate::scene::play_on_one_terminal;
 
 #[test]
@@ -59,5 +63,66 @@ fn the_goal_that_is_put_first_starts_next() {
         let all = ["a", "b", "c", "d"].map(|id| s.status(id));
         assert_eq!(all, ["done", "pending", "running", "pending"]);
         assert!(s.goal("c")["passed"].is_null());
+    });
+}
+
+/// A step leaves the pipeline while one goal does it and another one waits for it.
+#[test]
+fn a_goal_that_waits_for_a_step_without_need_gets_on_once_that_has_left_the_pipeline() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let work = |name: &str| json!({"name": name, "prompt": name});
+        let suite = json!({"name": "suite", "prompt": "suite", "resources": ["suite"]});
+        let review = json!({"name": "review", "type": "gate"});
+        let pipeline = s.home().join("pipelines/mine.json");
+        fs::create_dir_all(pipeline.parent().unwrap()).unwrap();
+        let write = |steps| fs::write(&pipeline, serde_json::Value::to_string(&steps)).unwrap();
+        write(json!([work("impl"), suite, review, work("land")]));
+        s.run("add a A --pipeline mine");
+        s.run("add b B --pipeline mine");
+        s.behave("a", "commit:a.txt");
+        s.behave("b", "commit:b.txt");
+        s.run("tick");
+        s.behave("a", "working");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("a"), "2/4 suite");
+        assert_eq!([s.status("b"), s.step("b")], ["waiting", "2/4 suite"]);
+        let arrival = s.goal("b")["reached"]["suite"]["commit"].clone();
+        assert_eq!(arrival, *s.tip("pefleet/b"));
+        while !s.run("wait --json --timeout-min 0").contains("\"timeout\"") {}
+
+        write(json!([work("impl"), review, work("land")]));
+        let _daemon = s.daemon();
+        let said = s.run("change b --pipeline mine");
+        assert!(
+            said.contains("b: impl, review, land (gone: suite)"),
+            "{said}"
+        );
+        assert!(
+            said.contains("It waits for a person at 2/3 review"),
+            "{said}"
+        );
+        assert_eq!([s.status("b"), s.step("b")], ["gate", "2/3 review"]);
+        assert_eq!(
+            s.goal("b")["reached"],
+            json!({"review": s.goal("b")["reached"]["review"]})
+        );
+        assert_eq!(s.goal("b")["reached"]["review"]["commit"], arrival);
+        let news = s.run("wait --json --timeout-min 0");
+        assert!(
+            news.contains("\"gate\"") && news.contains("\"b\""),
+            "{news}"
+        );
+
+        // The one that does the step finishes it.
+        s.run("change a --pipeline mine");
+        assert_eq!(s.step("a"), "2/4 suite");
+        assert_eq!(s.status("a"), "running");
+
+        s.behave("b", "done");
+        s.run("approve b");
+        s.wait_until("b is done", || s.status("b") == "done");
+        assert_eq!(s.status("a"), "running");
     });
 }
