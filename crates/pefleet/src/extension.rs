@@ -8,70 +8,110 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use pefleet_kernel::json::{alt, get, text, truthy};
 use pefleet_kernel::{Answer, Goal};
 use serde_json::Value;
 
+use crate::checks::Share;
 use crate::drivers::program::{End, Program, Run};
 use crate::settings::Settings;
 use crate::{facts, files};
 
-pub fn run(
-    settings: &Settings,
-    goal: &Goal,
-    name: &str,
-    stop: Option<&AtomicBool>,
-) -> (Answer, String) {
-    let broken = |why: String| (Answer::Broken, why);
-    let Some(path) = files::find(settings, "extensions", name) else {
-        return broken("there is no such extension".into());
-    };
-    let state = match files::goal_state(settings, goal.id()) {
-        Ok(state) => state,
-        Err(why) => return broken(why),
-    };
-    let (out, err) = match logs(settings, goal.id(), name) {
-        Ok(logs) => logs,
-        Err(error) => return broken(format!("cannot write its output: {error}")),
-    };
+/// A run of an extension that has been prepared. It owns all that it needs, so another thread can do it.
+pub struct Job {
+    /// Or why it cannot run
+    work: Result<Work, String>,
+}
+
+struct Work {
+    program: Program,
+    dir: PathBuf,
+    out: PathBuf,
+    err: PathBuf,
+    limit: Duration,
+    lock: Option<Share>,
+}
+
+/// Look up what the extension needs, and empty its logs. `lock` is for a check, which inherits it.
+pub fn prepare(settings: &Settings, goal: &Goal, name: &str, lock: Option<Share>) -> Job {
+    Job {
+        work: work(settings, goal, name, lock),
+    }
+}
+
+fn work(settings: &Settings, goal: &Goal, name: &str, lock: Option<Share>) -> Result<Work, String> {
+    let path = files::find(settings, "extensions", name).ok_or("there is no such extension")?;
+    let state = files::goal_state(settings, goal.id())?;
+    let (out, err) = logs(settings, goal.id(), name)
+        .map_err(|error| format!("cannot write its output: {error}"))?;
     let here = Value::from(".");
     let dir = alt(goal.get("worktree"), goal.get("workdir"));
     let dir = settings
         .cwd
         .join(text(alt(alt(dir, goal.get("cwd")), &here)));
-    let program = Program {
-        path: path.into(),
-        env: environment(settings, goal, state, &dir),
-    };
-    let limit = settings.extension_limit;
-    let end = Run {
-        dir: Some(&dir),
-        err: &err,
-        limit,
-        stop,
-        ..Run::new(&program, &[], &out)
-    }
-    .run();
+    Ok(Work {
+        program: Program {
+            path: path.into(),
+            env: environment(settings, goal, state, &dir),
+        },
+        dir,
+        out,
+        err,
+        limit: settings.extension_limit,
+        lock,
+    })
+}
 
-    let message = message(&read(&out));
-    match end {
-        End::TimedOut => (
-            Answer::Later,
-            format!("it took longer than {}s", limit.as_secs()),
-        ),
-        End::Exited(0) => (Answer::Fine, message),
-        End::Exited(10) if message.is_empty() => {
-            broken("it asked for a fix without saying what".into())
+impl Job {
+    /// Run it and wait for its answer. If `stop` is set, it is cut off, and what this returns is no answer.
+    pub fn run(&self, stop: &AtomicBool) -> (Answer, String) {
+        match &self.work {
+            Ok(work) => work.run(stop),
+            Err(why) => (Answer::Broken, why.clone()),
         }
-        End::Exited(10) => (Answer::Fix, message),
-        End::Exited(20) => (Answer::Person, message),
-        End::Exited(30) => (Answer::Later, message),
-        other => broken(format!(
-            "it is broken (exit code {}): {}",
-            other.code(),
-            last_words(&read(&err))
-        )),
+    }
+}
+
+impl Work {
+    fn run(&self, stop: &AtomicBool) -> (Answer, String) {
+        let started = |group| {
+            if let Some(lock) = &self.lock {
+                lock.note_group(group);
+            }
+        };
+        let end = Run {
+            dir: Some(&self.dir),
+            err: &self.err,
+            limit: self.limit,
+            stop: Some(stop),
+            pass: self.lock.as_ref().map(Share::fd),
+            started: Some(&started),
+            ..Run::new(&self.program, &[], &self.out)
+        }
+        .run();
+
+        let broken = |why: String| (Answer::Broken, why);
+        let message = message(&read(&self.out));
+        match end {
+            End::TimedOut => (
+                Answer::Later,
+                format!("it took longer than {}s", self.limit.as_secs()),
+            ),
+            End::Exited(0) => (Answer::Fine, message),
+            End::Exited(10) if message.is_empty() => {
+                broken("it asked for a fix without saying what".into())
+            }
+            End::Exited(10) => (Answer::Fix, message),
+            End::Exited(20) => (Answer::Person, message),
+            End::Exited(30) => (Answer::Later, message),
+            other => broken(format!(
+                "it is broken (exit code {}): {}",
+                other.code(),
+                last_words(&read(&self.err))
+            )),
+        }
     }
 }
 

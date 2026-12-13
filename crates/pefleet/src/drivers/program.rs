@@ -3,6 +3,7 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -146,6 +147,22 @@ fn apart(command: &mut Command) -> &mut Command {
     unsafe { command.pre_exec(leave) }
 }
 
+/// Let the program inherit an open file. Everything that pefleet opens is closed in other programs. This is
+/// changed in the child, because in this process every program that another thread starts would get the file too.
+fn pass_on(command: &mut Command, file: BorrowedFd) {
+    let file = file.as_raw_fd();
+    let keep = move || {
+        // SAFETY: fcntl touches no memory with these arguments. The file is open in the child if it is here, and
+        // `Run` borrows it until the program has been started.
+        match unsafe { libc::fcntl(file, libc::F_SETFD, 0) } {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    };
+    // SAFETY: fcntl is one of the functions that are safe between fork and exec, as in `apart`.
+    unsafe { command.pre_exec(keep) };
+}
+
 /// What a program printed, without the line breaks at the end.
 pub(super) fn text(bytes: &[u8]) -> String {
     let mut text = String::from_utf8_lossy(bytes).into_owned();
@@ -171,6 +188,10 @@ pub struct Run<'a> {
     pub keep_children: bool,
     /// Set from elsewhere to end the run early.
     pub stop: Option<&'a AtomicBool>,
+    /// An open file that the program and its children inherit
+    pub pass: Option<BorrowedFd<'a>>,
+    /// Gets the number of the process group as soon as there is one.
+    pub started: Option<&'a dyn Fn(u32)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,6 +229,8 @@ impl<'a> Run<'a> {
             grace: Duration::from_secs(5),
             keep_children: false,
             stop: None,
+            pass: None,
+            started: None,
         }
     }
 
@@ -231,6 +254,9 @@ impl<'a> Run<'a> {
             leader: child,
             reaped: false,
         };
+        if let Some(started) = self.started {
+            started(group.leader.id());
+        }
         let (ended_early, stopped_by) = self.watch(&group);
         if ended_early.is_some() || stopped_by.is_some() || !self.keep_children {
             group.signal(libc::SIGKILL);
@@ -260,6 +286,9 @@ impl<'a> Run<'a> {
         self.program.start(self.args, |mut command| {
             if let Some(dir) = self.dir {
                 command.current_dir(dir);
+            }
+            if let Some(file) = self.pass {
+                pass_on(&mut command, file);
             }
             command
                 .stdout(out.try_clone()?)
