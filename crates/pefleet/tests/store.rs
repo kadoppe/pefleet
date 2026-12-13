@@ -3,12 +3,12 @@
 mod common;
 
 use std::fs;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use common::{Temp, read, write};
+use common::{Stage, Temp, executable, read, write};
 use pefleet::store::Store;
 
 const EMPTY: &str = "{\n  \"version\": 1,\n  \"goals\": []\n}\n";
@@ -142,4 +142,28 @@ fn a_directory_that_cannot_be_written_is_no_reason_to_wait() {
     };
     let why = store.lock().err().unwrap();
     assert!(why.contains("No such file or directory"), "{why}");
+}
+
+#[test]
+fn many_processes_add_to_one_queue_at_the_same_time() {
+    for _ in 0..5 {
+        let stage = Stage::new();
+        let run = |words: &[&str]| {
+            let mut command = stage.command(executable(), "herdr");
+            command.args(words).stdout(Stdio::null());
+            command.spawn().unwrap()
+        };
+        assert!(run(&["init"]).wait().unwrap().success());
+        let all: Vec<_> = (0..16)
+            .map(|n| run(&["add", &format!("goal-{n}"), "x"]))
+            .collect();
+        for mut child in all {
+            assert!(child.wait().unwrap().success());
+        }
+        let queue = Store {
+            path: stage.queue(),
+        };
+        assert_eq!(queue.read().unwrap().goals().len(), 16);
+        assert!(!stage.home().join("queue.json.lock").exists());
+    }
 }
