@@ -1376,6 +1376,53 @@
     "do": [{"log": "ERRAND a: done"}]
   },
   {
+    "name": "the new commit is not known: the one from the arrival at the gate stays",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w",
+          "reached": {"look": {"at": 1, "commit": "old"}}
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "c/a",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": ""
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000, "result": "done", "ended_at": 10000}]
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [{"log": "ERRAND a: done"}]
+  },
+  {
     "name": "the errand needs a person",
     "now": 10000,
     "queue": {

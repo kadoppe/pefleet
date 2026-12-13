@@ -345,7 +345,10 @@ impl Work<'_> {
             // The goal stays at its gate, now with the commit that contains the fix.
             self.update(id, |g| {
                 g.end_errand("done", None, now);
-                g.mark_reached(commit, now);
+                // This is no new arrival. Without a commit, the one from the arrival is still right.
+                if !commit.is_empty() {
+                    g.mark_reached(commit, now);
+                }
             });
             return self.log(format!("ERRAND {id}: done"));
         }
