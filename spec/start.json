@@ -255,22 +255,420 @@
     "now": 10000,
     "queue": {
       "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["db"]},
         {
-          "id": "a",
-          "prompt": "do a",
+          "id": "b",
+          "prompt": "do b",
           "status": "waiting",
           "step": 1,
           "reserved": false,
           "resources": ["db"],
           "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two", "resources": ["port"]}]
         },
-        {"id": "b", "prompt": "do b", "status": "running", "resources": ["port"]},
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["port"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"a": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "a goal does not take what one ahead of it in line needs, even if that one cannot start yet",
+    "config": {"max_parallel": 3},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["db"]},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "resources": ["db"],
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two", "resources": ["port"]}]
+        },
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["port"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a goal that waits for a parked one is not in line, so nobody keeps clear for it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["db", "port"]},
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["port"]},
         {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"]}
       ]
     },
     "event": {"type": "start"},
     "change": {"c": {"set": {"status": "launching", "claimed_at": 10000}}},
     "do": [{"launch": {"goal": "c"}}]
+  },
+  {
+    "name": "the same with a gate that keeps its resources",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["db", "port"]},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["port"]},
+            {"name": "look", "type": "gate", "hold": true}
+          ]
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"c": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "c"}}]
+  },
+  {
+    "name": "an errand at that gate ends without a person, so the goal is in line",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["db", "port"]},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["port"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]}
+          ],
+          "errand": {"key": "k", "watcher": "w/x", "at": 1, "sent_at": 2},
+          "errands": [{"key": "k"}]
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a goal that waits for the program of a check is in line",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["db", "port"]},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "done",
+          "token": "t1",
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "run": "r1",
+            "token": "t1",
+            "holds": ["port"],
+            "cancelled": true
+          }
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "it is not if only a person can end that program",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["db", "port"]},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "done",
+          "token": "t1",
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "run": "r1",
+            "token": "t1",
+            "holds": ["port"],
+            "cancelled": true,
+            "stuck": true
+          }
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"c": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "c"}}]
+  },
+  {
+    "name": "a goal whose own check still runs is not in line",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "token": "t1",
+          "resources": ["db"],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "run": "r1",
+            "token": "t1",
+            "holds": [],
+            "cancelled": true
+          }
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a goal that waits for another one to be done is not in line",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b"], "resources": ["db"]},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "gate",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "review", "type": "gate"}]
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"c": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "c"}}]
+  },
+  {
+    "name": "a landing starts although all slots are taken",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running"},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"c": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "c"}}]
+  },
+  {
+    "name": "it still needs its resources, and nobody else goes beyond the limit instead",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["suite"]},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two", "past_limit": false}]
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a landing that runs takes a slot",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running"},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "c", "prompt": "do c", "status": "pending"}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a landing comes before a goal that is earlier in the queue",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a new goal that begins with its landing comes first too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "pending",
+          "steps": [{"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}]
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a goal keeps clear of what a landing needs",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two", "resources": ["suite"]}]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["land"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a goal that has reserved its resources goes on, although a landing needs them too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "step": 1,
+          "reserved": true,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two", "resources": ["suite"]}]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"a": {"set": {"status": "launching", "claimed_at": 10000}, "unset": ["reserved"]}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "with a limit of 0, nothing starts, also no landing",
+    "config": {"max_parallel": 0},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
   },
   {
     "name": "an errand holds the resources of the goal and of its last work step",

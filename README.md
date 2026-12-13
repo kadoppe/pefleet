@@ -156,7 +156,7 @@ A **goal** is a piece of work with a prompt. The **daemon** (`run`) repeats a **
 2. checks the errands and the running goals: finished, waiting for an answer, timed out or stalled,
 3. checks whether parked goals have met their completion conditions since,
 4. runs the checks of goals and errands whose other conditions are met. See [Checks](#checks),
-5. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time,
+5. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time. See [Who goes first](#who-goes-first),
 6. runs the watchers of goals that wait, when it is time. See [Watching goals that wait](#watching-goals-that-wait).
 
 To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace or a Rex session), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal.
@@ -179,7 +179,7 @@ If a worker declares completion too early, pefleet tells it once what is missing
 | `pending` | Not started |
 | `launching` | Being started, or being given a step |
 | `running` | The worker is on it, or its result is being checked |
-| `waiting` | Under way, and will resume when a slot and its resources are free |
+| `waiting` | Under way, and will resume when it is its turn and a slot and its resources are free |
 | `gate` | Stopped at a gate, waiting for a person |
 | `park` | Stopped because pefleet cannot go on by itself, waiting for a person |
 | `done` | Complete |
@@ -194,7 +194,16 @@ search       running  1/4 design  2m05s  -                        -
 search-docs  pending  -           -      after:search@acceptance  -
 ```
 
-Under WAITING-ON, `after:` is a goal or step that has to come first, `res:` a resource that another goal has, and `check` a [check](#checks) of the goal itself that has not ended yet.
+WAITING-ON can show:
+
+| Shown | Meaning |
+|---|---|
+| `after:ID`, `after:ID@STEP` | This goal or step has to come first |
+| `res:NAME` | Another goal has this resource |
+| `turn:ID` | The resource is free, but this goal needs it and is ahead in line. See [Who goes first](#who-goes-first) |
+| `check` | A [check](#checks) of the goal itself has not ended yet |
+| `slot` | Only a slot is missing |
+| `(ready)` | The next round starts it |
 
 For a goal at a gate, NOTE says how long ago it got there: `waiting for review for 3h12m`. This includes [errands](#watching-goals-that-wait).
 
@@ -279,14 +288,32 @@ With `--after search@acceptance`, a goal starts as soon as `search` arrives at i
 
 The work you build on may still change. Use this form only where that is acceptable.
 
+### Who goes first
+
+All goals that could go on stand in one line:
+
+1. goals whose next step has [`past_limit`](#steps-and-gates), such as `land` in the shipped pipelines,
+2. other goals that are under way,
+3. goals that have not started.
+
+Within each group, the order is that of the queue.
+
+**No goal takes a resource that a goal ahead of it needs**, even if that one cannot start yet. So a resource can be idle for a while, but a goal that needs two resources gets its turn. This also holds for a running goal: if its next step needs something that a goal ahead is waiting for, it becomes `waiting` and lets that one pass. What a goal holds already, it keeps.
+
+Some things are outside of this order:
+
+- A goal that waits for something that another goal holds at a gate or parked is not in line. Only you can end that, so nobody keeps clear for it.
+- `continue` and errands take what is free.
+- A new goal can be passed by goals that are under way. If you keep adding goals, one that needs a busy resource can wait for long. `list` shows `turn:` then.
+
 ### How long resources are held
 
 - A goal's `resources` are held while it runs. A step's `resources` are held only during that step.
-- If another goal holds what the next step needs, the goal becomes `waiting` and releases everything, including its own `resources`. This avoids deadlocks.
+- If another goal holds what the next step needs, or needs it too and is ahead in line, the goal becomes `waiting` and releases everything, including its own `resources`. This avoids deadlocks.
 - At a gate, everything is released. A gate with `"hold": true` keeps the goal's resources and those of the work step before it.
 - A goal can reach a gate with `hold` after it released its resources: when the step before is a gate without `hold`, or when you `accept` it with `PEFLEET_PARK_HOLDS=0`. It gets them back if all of them are free. If another goal has one of them, it stops at the gate without any, and the log, the notification and `list` say so. It does not get them later at that gate, except for an [errand](#watching-goals-that-wait). The next work step waits until what it needs is free.
 - A parked goal keeps its resources, unless `PEFLEET_PARK_HOLDS=0`. With that setting, `continue` refuses while another goal has them, and so does `accept` if the step has checks.
-- When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, it releases everything and waits.
+- When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, or is ahead in line and needs a part that this goal does not hold yet, it releases everything and waits.
 - `done` and `reset` free the resources at once, or at the end of a [check](#checks) that still runs, even if the worker is still busy, and so does `reject` with those that the earlier step does not need. pefleet cannot interrupt the worker, so another goal may then start and use the same resources. The command warns you about that right away, also if the worker is blocked, for example at a dialog. Stop the worker, or let it finish before another goal that needs them starts. There is no warning if the terminal does not answer.
 
 ## Steps and gates
@@ -318,6 +345,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `prompt_file` | A file with the request, looked up in `$PEFLEET_HOME/prompts/` and then among those that come with pefleet |
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
+| `past_limit` | `true` lets the step begin although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. Only for the last step, and only if it is a work step with `resources` of its own, so that such steps do not all run at once |
 | `checks` | Programs that decide whether the step is complete. See [Checks](#checks) |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
 | `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
@@ -446,6 +474,8 @@ In `full-trunk` and `quick-trunk`, approving at the gate means: this may go into
 1. The worker merges the current trunk into the branch of the goal, and resolves conflicts. It asks you if a conflict needs a decision about behavior.
 2. If that changed any file, it runs all tests again.
 3. The check `trunk/land` moves the trunk forward to the result. It never forces anything.
+
+An approved goal does not wait for a slot, because `land` has `past_limit`, and it comes before all others when `suite` is free. While it lands, it counts towards `PEFLEET_MAX_PARALLEL`, so no new goal starts in the meantime if the limit is reached.
 
 Goals land one after the other, each tested on top of the one before. **Nothing is pushed.** pefleet does not fetch either, so if somebody else has pushed in the meantime, you find out when you push.
 
@@ -880,7 +910,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](#taking-over-existing-work) |
 | `list` | Show all goals |
 | `check` | Validate `queue.json`, and print the directory with the state |
-| `next` | Print the goals that could start or resume now, without starting them |
+| `next` | Print the goals that could start or resume now, in this order and without starting them. It does not matter whether a slot is free |
 | `run` | Run rounds until every goal is done |
 | `tick` | Run a single round |
 | `stop` | Stop the daemon. Workers and the queue stay |
@@ -997,7 +1027,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_QUEUE` | `$PEFLEET_HOME/queue.json` | The queue |
 | `PEFLEET_LOG` | `$PEFLEET_HOME/pefleet.log` | The log |
 | `PEFLEET_VERDICT_DIR` | `$PEFLEET_HOME/verdicts` | Where other tools put gate verdicts |
-| `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time |
+| `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time. Steps with `past_limit` can begin beyond that. With `0`, no goal starts or resumes |
 | `PEFLEET_MAX_ERRANDS` | `2` | How many errands are open at the same time. With `0`, watchers still run, but no worker gets an errand |
 | `PEFLEET_TICK_SECS` | `20` | Seconds between rounds |
 | `PEFLEET_WATCH_SECS` | `300` | Seconds between two looks of the watchers at a goal. `0` means every round |

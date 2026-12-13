@@ -170,6 +170,20 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
             ));
         }
     }
+    for (i, step) in steps.iter().enumerate() {
+        let wrong = match get(step, "past_limit") {
+            Value::Null | Value::Bool(false) => continue,
+            Value::Bool(true) if !work(step) || i + 1 < steps.len() => {
+                "past_limit is only for a work step that is the last step"
+            }
+            Value::Bool(true) if items(get(step, "resources")).is_empty() => {
+                "past_limit needs resources of the step, which keep such steps apart"
+            }
+            Value::Bool(true) => continue,
+            _ => "past_limit must be true or false",
+        };
+        out.push(format!("{id}: step {}: {wrong}", name(step)));
+    }
     for step in steps.iter().filter(|s| !get(s, "checks").is_null()) {
         let name = name(step);
         if !work(step) {

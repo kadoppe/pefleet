@@ -72,13 +72,14 @@ Using `after` for exclusion makes a person invent an order that does not exist. 
 `archive-flag` were placed after `tags-schema` in this example. Whenever `tags-schema` stopped to
 wait for a person, the unrelated `archive-flag` would be stuck until it was done, even if the
 resource was free in the meantime. With `resources`, whichever goal can run takes the resource once
-it is free.
+it is free. If several can, there is an order (see "Who goes first").
 
 The reverse does not work either. Exclusion only promises that two goals do not run at the same
 time. It says nothing about which one goes first.
 
 Which goals can start should be a function of the queue and nothing else. A goal can start when its
-state is `pending`, every entry in `after` is met, and no other goal holds a resource it declares.
+state is `pending`, every entry in `after` is met, no other goal holds a resource it declares, and no
+goal that is ahead of it needs one.
 The minimal implementation puts this in one function, `claimable`. Because it is a function, the
 same calculation can also show why a goal has not started (the WAITING-ON column of `list`).
 
@@ -883,9 +884,9 @@ Resources can be declared on a goal and on a step. Those on the goal are held fo
 goal runs, those on a step only during that step. If only the implementation changes the schema,
 other goals can use that resource during the design.
 
-If another goal holds a resource that the next step needs, the goal waits. While waiting, it
-releases everything it held. It resumes when all the resources of the goal and the next step are
-free, and takes them all at once.
+If another goal holds a resource that the next step needs, or needs it and goes first, the goal
+waits. While waiting, it releases everything it held. It resumes when it is its turn and all the
+resources of the goal and the next step are free, and takes them all at once.
 
 It releases everything to avoid a deadlock. If goal A holds X and waits for Y while goal B holds Y
 and waits for X, neither ever moves. When goals wait with empty hands and take everything at once,
@@ -893,8 +894,36 @@ this cannot happen. The price is that even resources declared on the goal are no
 waits. Between two work steps, that only happens when there is an actual conflict over the next one.
 Otherwise the goal keeps what it has and goes on.
 
-Waiting goals resume before pending ones start. Finishing work that is already under way shortens
-the time that a working tree and a worker are kept around.
+### Who goes first
+
+When something becomes free, several goals can be waiting for it. If whoever looks first gets it, a goal
+that needs little passes one that needs more again and again. A running goal has an advantage too: it
+completes a step and takes what the next one needs in the same write, before anybody who waits gets a
+look. Approved goals, which only had to be landed, lost as much time to this as to a lack of slots.
+
+So all goals that could go on stand in one line: first those that only have to land, then those under way,
+then new ones, and within each group in the order of the queue. Nobody takes a resource that somebody
+further ahead needs, whether a goal starts, moves on or is approved. Landings come first because they are
+short and a person has already looked. Goals under way come before new ones because finishing them
+shortens the time that a working tree and a worker are kept around.
+
+Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
+reservation counts. Otherwise the goal ahead would wait for the holder, and the holder for the goal ahead.
+
+The price is that a resource can be idle while the goal ahead waits for a second one. The goal ahead does not
+reserve the first one, because holding one resource while waiting for another leads to deadlocks. Keeping clear
+holds nothing. It is also worth it only if the wait ends by itself. If a goal waits for something that another
+goal holds at a gate or parked, only a person can end that, so it is not in line and nobody keeps clear for it.
+
+Nobody can take what the first in line needs, and those who hold it get on by themselves, so the first in
+line always gets its turn. One gap remains: goals under way can pass a new goal for as long as somebody
+keeps adding goals that start without the resource that it needs.
+
+The limit on goals at a time protects tokens, the machine and the attention of a person. A landing costs little
+of that, so it does not wait for a slot. The pipeline marks such a step, because the orchestrator
+cannot tell a short last step from a long one. Two conditions keep the mark harmless. It has to be the last
+step, or the surplus would stay. And it has to have resources of its own, or all approved goals could
+land at once. The step still counts once it runs, so no other goal starts until the surplus is gone.
 
 ### What happened between steps
 
@@ -947,7 +976,7 @@ the goal is queued, and is expressed by not queueing it.
 Resources are handled differently at a gate than in park. A gate is expected to take as long as
 people take, and the worker has finished its work and is waiting. By default, a gate therefore
 releases the goal's resources, and other goals go ahead. After the approval, the goal is treated
-like any goal that waits for resources, and the next step begins once they are free.
+like any goal that waits for resources, and the next step begins once they are free and it is its turn.
 
 At some stops, a rejection is expected to resume the work on the same resources, for example while
 waiting for a review. There the goal should keep them. With `hold` on a gate, it keeps its own
@@ -969,7 +998,8 @@ released the resources, another goal may have them by then. If it kept them, the
 them in this short time, or `hold` would be worth little. It therefore reserves what its next step
 needs until it resumes. The same goes for a parked goal that kept its resources.
 
-The reservation is all or nothing. If another goal holds part of what the next step needs, the goal
+The reservation is all or nothing. If another goal holds part of what the next step needs, or is ahead in
+line and needs a part that this goal does not hold yet, the goal
 releases everything and waits with empty hands, like any other. Holding one resource while waiting
 for another is what leads to deadlocks.
 
@@ -1046,8 +1076,9 @@ once more before it declares completion, and a check of its own looks after that
 others because a check sends the worker back only once, and a moving trunk is not a mistake of the
 worker. Each has a limit, and after that a person is asked.
 
-One goal lands at a time. The step holds a resource for that, and the one for running all tests too,
-because it may have to. Both are taken at once, so there is no deadlock. A goal that is parked while
+An approved goal does not wait for a slot, and comes before all others (see "Who goes first"). One goal
+lands at a time. The step holds a resource for that, and the one for running all tests too, because it
+may have to. Both are taken at once, so there is no deadlock. A goal that is parked while
 landing keeps them. That holds up the others, but it also means that the result is still up to date when
 the person has made room for it.
 

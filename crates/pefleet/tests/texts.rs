@@ -89,7 +89,10 @@ fn waiting() -> Value {
         {"id": "h", "prompt": "x", "status": "park", "park_reason": "why\nnot", "resources": ["r"]},
         {"id": "i", "prompt": "x", "status": "park", "park_reason": "why", "done_ready_at": 5},
         {"id": "j", "prompt": "x", "status": "park"},
-        {"id": "k", "prompt": "x", "status": "pending", "resources": ["r"]}
+        {"id": "k", "prompt": "x", "status": "pending", "resources": ["r"]},
+        {"id": "l", "prompt": "x", "status": "pending", "resources": ["z"]},
+        {"id": "m", "prompt": "x", "status": "pending", "resources": ["z", "r"]},
+        {"id": "n", "prompt": "x", "status": "pending", "resources": ["z"]}
     ])
 }
 

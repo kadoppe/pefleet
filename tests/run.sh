@@ -290,7 +290,8 @@ test_next_respects_after_and_resources() {
   quiet p add b "B" --resources db
   quiet p add c "C" --after a,b
   quiet p add d "D"
-  eq "a b d" "$(p next | tr '\n' ' ' | sed 's/ $//')" "resources exclude nothing while no goal has started"
+  eq "a d" "$(p next | tr '\n' ' ' | sed 's/ $//')" "b needs what a, which is ahead in line, needs too"
+  has "$(p list)" "turn:a"
   quiet p tick
   eq running "$(status a)"; eq pending "$(status b)" "b waits for the same resource"; eq running "$(status d)"
   has "$(p list)" "res:db" "the reason for waiting is shown"
@@ -1331,13 +1332,11 @@ test_step_waits_for_resource_held_by_another_goal() {
   quiet p add c "C" --resources shared
   behave c working
   quiet p tick
-  eq running "$(status c)" "a waiting goal has released the goal's resources as well"
+  eq pending "$(status c)" "a new goal does not take what a goal ahead in line needs"; has "$(p list)" "turn:a"
   finish b; quiet p tick
-  eq "done" "$(status b)"; eq waiting "$(status a)" "db is free, but c holds shared, so a keeps waiting"
-  finish c; quiet p tick
-  eq "done" "$(status c)"; eq running "$(status a)" "resume once all resources are free"
+  eq "done" "$(status b)"; eq running "$(status a)" "resume once all resources are free"
   eq 2 "$(tokens a)" "resuming issues a new token as well"
-  quiet p tick; eq "done" "$(status a)"
+  quiet p tick; eq "done" "$(status a)"; eq running "$(status c)"
 }
 
 test_waiting_goal_resumes_before_pending_goal() {
@@ -4147,6 +4146,22 @@ test_approved_goals_land_one_after_the_other() {
   finish b; quiet p tick; has "$(last_request b)" "does not contain the latest commits of main"
   ( cd "$WT/b" && git merge -q --no-edit main ); finish b; quiet p tick; has "$(last_request b)" "no record that all tests passed"
   record b; finish b; quiet p tick; eq "done" "$(status b)"; eq "$(tip pefleet/b)" "$(tip main)"; ok test -f a.txt; ok test -f b.txt
+}
+
+test_landing_goes_beyond_the_limit() {
+  at_trunk_gate a; export PEFLEET_MAX_PARALLEL=1
+  quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working; quiet p approve a
+  has "$(p list | grep '^a ')" "(ready)"; has "$(p list | grep '^more ')" " slot "
+  quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; eq running "$(status busy)"; eq pending "$(status more)" "only a landing goes beyond the limit"
+  finish busy; quiet p tick; eq "done" "$(status busy)"; eq pending "$(status more)" "the landing has the only slot now"
+  finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status more)"
+}
+
+test_goal_under_way_lets_a_landing_pass() {
+  at_trunk_gate a; quiet p add b "B" --pipeline quick-trunk; behave b "commit:b.txt"; quiet p tick; quiet p approve a
+  # In one round, b would be the first to take suite, because the landing starts only at the end
+  quiet p tick; eq "waiting 2/4 suite" "$(status b) $(step b)"; has "$(plog)" "WAIT b: step 2/4 suite waits for its resources (turn:a)"; eq running "$(status a)"
+  has "$(p list | grep '^b ')" "res:suite"; finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status b)"
 }
 
 test_trunk_that_moves_again_and_again_ends_with_a_person() {

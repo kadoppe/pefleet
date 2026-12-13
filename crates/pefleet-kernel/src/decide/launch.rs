@@ -12,11 +12,8 @@ impl Work<'_> {
     /// Pick one goal that can start or resume. Picking and marking are one decision: otherwise two processes
     /// could grab the same goal.
     pub fn start(&mut self) {
-        if self.queue.active() >= self.config.max_parallel {
-            return;
-        }
-        let ready = self.queue.claimable(self.config.park_holds);
-        let Some(id) = ready.first().map(|g| g.id().to_string()) else {
+        let next = self.queue.next_start(self.config);
+        let Some(id) = next.map(|g| g.id().to_string()) else {
             return;
         };
         let now = self.now;

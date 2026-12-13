@@ -162,9 +162,9 @@ impl Goal {
         }
     }
 
-    /// Is everything the current step needs free? `others` is what other goals hold.
-    pub(crate) fn can_have(&self, others: &[String]) -> bool {
-        self.needs().iter().all(|r| !others.contains(r))
+    /// Is everything the current step needs free? `taken` is what the goal cannot have.
+    pub(crate) fn can_have(&self, taken: &[String]) -> bool {
+        self.needs().iter().all(|r| !taken.contains(r))
     }
 
     /// Has the worker had an errand with this key before? Nothing is sent twice for it.
@@ -326,13 +326,13 @@ impl Goal {
         self.del(&["watching", "watched_at", "errand_wait"]);
     }
 
-    /// Wait for the turn to resume. `kept` is what the goal held until now, `others` what other goals hold.
+    /// Wait for the turn to resume. `kept` is what the goal held until now, `taken` what it cannot have.
     /// If it held something and everything it needs next is free or its own, it reserves that until it
     /// resumes, so that no other goal takes it in between. Otherwise it releases everything: a goal that
     /// holds one resource while it waits for another could end in a deadlock.
-    pub(crate) fn wait_turn(&mut self, kept: &[String], others: &[String]) {
+    pub(crate) fn wait_turn(&mut self, kept: &[String], taken: &[String]) {
         self.set("status", "waiting");
-        self.set("reserved", !kept.is_empty() && self.can_have(others));
+        self.set("reserved", !kept.is_empty() && self.can_have(taken));
     }
 
     /// Record the commit at which the goal arrived at a new step. Goals released by that arrival start from
@@ -456,31 +456,35 @@ impl Queue {
         queued.min_by_key(|(since, _)| *since).map(|(_, g)| g)
     }
 
-    /// Goals that can start or resume. Those already under way (waiting) come before new ones (pending).
-    pub fn claimable(&self, park_holds: bool) -> Vec<&Goal> {
-        let waiting = |g: &&Goal| matches!(g.status(), Status::Waiting { .. });
-        let ready = |g: &&Goal| g.status() == Status::Pending && self.unmet_after(g).is_empty();
-        let goals = self.goals().iter();
-        goals
-            .clone()
-            .filter(waiting)
-            .chain(goals.filter(ready))
-            .filter(|g| g.running_check().is_none())
-            .filter(|g| g.can_have(&self.held_except(g.id(), park_holds)))
-            .collect()
-    }
-
+    /// What keeps a goal from going on, apart from the limit
     pub fn waiting_on(&self, goal: &Goal, park_holds: bool) -> Vec<String> {
         let held = self.held_except(goal.id(), park_holds);
         let after = match goal.status() {
             Status::Pending => self.unmet_after(goal),
             _ => Vec::new(),
         };
-        let taken = goal.needs().into_iter().filter(|r| held.contains(r));
+        let in_turn = matches!(goal.status(), Status::Pending | Status::Waiting { .. });
+        let kept = goal.holds(park_holds);
+        let taken = goal.needs().into_iter().filter_map(|r| {
+            if held.contains(&r) {
+                return Some(format!("res:{r}"));
+            }
+            let turn = in_turn && !kept.contains(&r);
+            let ahead = turn.then(|| self.turn_before(goal, &r, park_holds))??;
+            Some(format!("turn:{}", ahead.id()))
+        });
         let after = after.into_iter().map(|d| format!("after:{d}"));
         let check = goal.running_check().map(|_| "check".to_string());
-        let taken = taken.map(|r| format!("res:{r}"));
-        after.chain(check).chain(taken).collect()
+        unique(after.chain(check).chain(taken).collect())
+    }
+
+    /// What a goal cannot have at another step. What it holds now, it can keep.
+    pub(crate) fn taken_at(&self, goal: &Goal, step: usize, park_holds: bool) -> Vec<String> {
+        let kept = goal.holds(park_holds);
+        // Its place in line and its needs depend on the step.
+        let mut goal = goal.clone();
+        goal.set("step", step);
+        self.taken_for(&goal, &kept, park_holds)
     }
 
     /// Move a goal on after a completed step. The decision and the change happen in one write.
@@ -489,9 +493,11 @@ impl Queue {
     /// - the next step is a gate: gate (a person takes over). With hold, it keeps the resources unless another
     ///   goal has them by now
     /// - the next step has its resources: launching (held without a gap)
-    /// - another goal holds one of them: waiting (releases everything meanwhile)
+    /// - another goal holds one of them, or needs it and is ahead in line: waiting (releases everything meanwhile)
     pub(crate) fn advance(&mut self, id: &str, park_holds: bool, now: Time) {
+        let Some(goal) = self.goal(id) else { return };
         let held = self.held_except(id, park_holds);
+        let taken = self.taken_at(goal, goal.step_idx() + 1, park_holds);
         self.update(id, |g| {
             g.del(&["idle_since", "park_reason"]);
             if g.step_idx() + 1 >= g.step_count() {
@@ -500,7 +506,7 @@ impl Queue {
             g.set("step", g.step_idx() + 1);
             if g.is_gate() {
                 g.enter_gate(now, &held);
-            } else if g.can_have(&held) {
+            } else if g.can_have(&taken) {
                 g.set("status", "launching");
             } else {
                 g.set("status", "waiting");
@@ -511,7 +517,9 @@ impl Queue {
     /// Approve a gate. If a work step follows, the goal becomes waiting and the normal selection gives it
     /// a slot and, unless it has reserved them, its resources. `by` is kept on record.
     pub(crate) fn approve(&mut self, id: &str, park_holds: bool, now: Time, by: &Origin) {
+        let Some(goal) = self.goal(id) else { return };
         let held = self.held_except(id, park_holds);
+        let taken = self.taken_at(goal, goal.step_idx() + 1, park_holds);
         self.update(id, |g| {
             let kept = g.holds(park_holds);
             let gate = g.step_name();
@@ -528,7 +536,7 @@ impl Queue {
             if g.is_gate() {
                 g.enter_gate(now, &held);
             } else {
-                g.wait_turn(&kept, &held);
+                g.wait_turn(&kept, &taken);
             }
         });
     }
@@ -544,7 +552,8 @@ impl Queue {
         now: Time,
         by: &Origin,
     ) {
-        let held = self.held_except(id, park_holds);
+        let Some(goal) = self.goal(id) else { return };
+        let taken = self.taken_at(goal, to, park_holds);
         self.update(id, |g| {
             let kept = g.holds(park_holds);
             let target = g.step(to).map_or("null".into(), |s| s.name());
@@ -560,7 +569,7 @@ impl Queue {
             g.end_errand("cancelled", None, now);
             g.leave_stop();
             g.set("step", to);
-            g.wait_turn(&kept, &held);
+            g.wait_turn(&kept, &taken);
             g.set("nudges", 0);
             g.del(&[
                 "prompted_step",

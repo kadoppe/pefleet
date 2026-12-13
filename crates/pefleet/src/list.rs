@@ -32,7 +32,7 @@ fn row(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> [String; 6
     let quiet = quiet(settings, goal, now);
     let status = goal.get("status");
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
-        let on = queue.waiting_on(goal, settings.kernel.park_holds).join(",");
+        let on = queue.waits_for(goal, &settings.kernel).join(",");
         if on.is_empty() { "(ready)".into() } else { on }
     } else {
         "-".into()

@@ -11,9 +11,13 @@ What users notice, newest version first. The version is that of the program. Bef
   - Take it out of git with the command in the message, put `.pefleet/` into `.gitignore`, and commit both. Your files stay for now, but make a copy first: git overwrites and deletes them when you switch to an older branch that still has them and back. It also deletes the files of others when they pull this commit.
   - Go on as before, from the top of the main checkout: `PEFLEET_HOME=/path/to/.pefleet pefleet ...`. Read what is in the directory first, and again when a pull has changed it.
 - **If a daemon is running during the update** and your `.pefleet` is tracked, `pefleet stop` needs `PEFLEET_HOME` as well.
+- **Goals start in another order,** also with your own pipelines. No goal takes a resource any more that a goal ahead of it needs, see "Who goes first" in the README. A goal under way can therefore become `waiting` between two steps to let another one pass.
+- **Scripts that read `pefleet next` or `(ready)` in `pefleet list`** get fewer goals. `next` leaves out goals that have to let another one pass. `(ready)` now means that the next round starts the goal. Where only a slot is missing, `list` shows `slot`, and where a goal ahead needs the resource, `turn:ID`.
+- **To let approved goals land without waiting for a slot,** restart the daemon. Goals that are in the queue already have a copy of their steps: stop the daemon, add `"past_limit": true` to their step `land` in `queue.json`, run `pefleet check`, and start it again. Copies of the shipped pipelines and pipelines of your own need the key too. Without it, they go on working as before, apart from the order.
 
 ### Added
 
+- The last step of a pipeline can have `past_limit`. It then begins although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. `land` in `full-trunk` and `quick-trunk` has it, so an approved goal lands as soon as `suite` and `land` are free.
 - `pefleet orchestrate` starts the session of Claude Code in which you talk about the queue, or resumes it. The session and its tab have a name that you can find, such as `pefleet: my-project`, and there is one for each queue.
 
 ## 0.5.0 - 2026-12-13
