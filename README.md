@@ -227,6 +227,58 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 
 `working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
 
+### Tokens
+
+Programs control the work, and they use no tokens. With `--tokens`, `times` shows what the agents have used, next to the time of their work:
+
+```text
+$ pefleet times --tokens
+GOAL    WORKING  ERRANDS  INPUT  CACHE-WRITE  CACHE-READ  OUTPUT  NOTE
+search  1h48m    6m40s    430k   398k         6.4M        98.6k   now at impl: working; model-a, model-b
+tags    22m05s   -        ?      ?            ?           ?       now at main: parked; tokens unknown
+export  -        -        -      -            -           -       not started
+
+$ pefleet times search --tokens
+STEP           WORKING  ERRANDS  INPUT  CACHE-WRITE  CACHE-READ  OUTPUT  NOTE
+design         43m10s   -        310k   150k         2.0M        61.5k   model-a, model-b
+design-review  -        6m40s    12     18.0k        310k        4.1k    model-a
+impl           1h05m    -        120k   230k         4.1M        33.0k   now: working; model-a, model-b
+total          1h48m    6m40s    430k   398k         6.4M        98.6k   models added up, see --json
+```
+
+INPUT is new input, CACHE-WRITE is input that was written to the cache, and CACHE-READ is input that came from it. The kinds are never added up, because their prices differ a lot. So do the prices of models. A row adds up the models in NOTE, and `--json` has them apart.
+
+**The numbers are a lower bound.** They come from the transcript of Claude Code and count each answer in it, also those of subagents and of other models that were asked for advice. Not counted are:
+
+- what Claude Code does for itself and does not record, such as titles, summaries while you are away, and parts of the compaction of long sessions
+- agents that the worker, a check or a watcher starts as a program of its own
+- a new session that somebody starts in the place of the worker
+
+What belongs to which step:
+
+- A step has everything from its request until the next request in the same session, also if the goal was parked or somebody talked to the worker at a gate. When the goal comes to the step again, this is added.
+- A request that a watcher asks for belongs to the gate, like the time of the [errand](#watching-goals-that-wait).
+- If the worker was replaced, the sessions of both count.
+
+pefleet does not guess here either:
+
+- `?` means unknown: the transcript is gone, cannot be read or is not understood, `PEFLEET_TRANSCRIPT` is `0`, or the agent is not Claude Code. A sum with an unknown part is unknown too.
+- `tokens incomplete` means that requests are missing, for the same reasons as with the times.
+
+pefleet stores the numbers in the first round after a goal is done. They stay when Claude Code deletes the transcript, which it does after some weeks, and after `clean`. Until then, `times --tokens` reads the transcripts each time. Nothing else does, so `list` and `times` are as fast as before.
+
+With `--json`, each object has `tokens_complete` in addition, and each step has `tokens`, here shortened:
+
+```json
+{"goal":"search","tokens_complete":true,"steps":[{"step":"design","tokens":{"model-a":{"input":40,"cache_write":150000,"cache_read":2000000,"output":31500},"model-b":{"input":310000,"cache_write":0,"cache_read":0,"output":30000}}}]}
+```
+
+| Key | Meaning |
+|---|---|
+| `tokens_complete` | `false` if requests are missing. The numbers are then what is known |
+| `tokens` | The tokens by model. `{}` if there are none, and `null` if they are unknown |
+| `input`, `cache_write`, `cache_read`, `output` | As the columns above |
+
 ## Dependencies and resources
 
 ```bash
@@ -861,7 +913,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `tick` | Run a single round |
 | `stop` | Stop the daemon. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
-| `times [id] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](#where-the-time-goes) |
+| `times [id] [--tokens] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](#where-the-time-goes). With `--tokens`, show what they have used. See [Tokens](#tokens) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](#letting-an-agent-look-after-the-queue) |
 | `approve <id>` | Approve a gate. Refused during an errand |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. `-` reads the feedback from standard input |
@@ -932,6 +984,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
 | `times` | How long the goal has spent where. See [Where the time goes](#where-the-time-goes) |
+| `usage` | The requests that the worker was given, with their steps, and what was used for them once the goal is done. See [Tokens](#tokens) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran |
 | `feedback`, `approvals` | Rejections and approvals, with who decided |
@@ -1002,7 +1055,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_STALL_SECS` | `300` | Seconds of silence before a busy worker counts as stalled. `0` turns this off |
 | `PEFLEET_COMMAND_WAIT` | `1` | Tell a worker that waits for a command apart from a stalled one |
 | `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command counts as a stall. `0` means no limit |
-| `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript |
+| `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript, and read the [tokens](#tokens) from it |
 | `PEFLEET_TRANSCRIPT_ROOT` | `~/.claude/projects` | Where Claude Code keeps its transcripts. With `CLAUDE_CONFIG_DIR` set, `projects` in that directory |
 | `PEFLEET_TRANSCRIPT_TAIL` | `200` | Lines to read from the end of a transcript |
 

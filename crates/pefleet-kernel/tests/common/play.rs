@@ -282,6 +282,10 @@ impl Player {
                     arrived: None,
                 }
             }
+            _ if goal.wants_count() && self.rng.chance(50) => Event::Counted {
+                goal: id,
+                answers: self.count(&goal),
+            },
             Status::Gate { .. } | Status::Done { .. } => Event::Look {
                 goal: id,
                 seen,
@@ -289,6 +293,29 @@ impl Player {
             },
             _ => return None,
         })
+    }
+
+    fn count(&mut self, goal: &Goal) -> usage::Answers {
+        let asked = goal.asked().into_iter();
+        let mut answers: usage::Answers = asked
+            .map(|request| {
+                let tokens = usage::Tokens {
+                    output: 1,
+                    ..Default::default()
+                };
+                let found = match self.rng.below(4) {
+                    0 => usage::Found::NotThere,
+                    1 => usage::Found::Unknown,
+                    _ => usage::Found::Used([("model-a".into(), tokens)].into()),
+                };
+                (request.token, found)
+            })
+            .collect();
+        // As if the goal got a request after somebody has looked
+        if self.rng.chance(10) {
+            answers.pop_last();
+        }
+        answers
     }
 
     fn person(&mut self) -> Option<Event> {

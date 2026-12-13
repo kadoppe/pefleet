@@ -18,7 +18,7 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, rounds, stop, store, times, wait};
+use crate::{adopt, facts, files, list, rounds, stop, store, times, tokens, wait};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -409,16 +409,18 @@ fn gates(engine: &Engine) -> Done {
     Ok(())
 }
 
-/// Print how long goals have spent where: a row for each goal, or for each step of one goal. With --json, one
-/// object per line, for outside programs.
+/// Print how long goals have spent where: a row for each goal, or for each step of one goal. With --tokens, what
+/// they have used next to the time of their work. With --json, one object per line, for outside programs.
 fn show_times(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let ids: Vec<&str> = words.iter().copied().filter(|w| *w != "--json").collect();
-    let json = ids.len() < words.len();
+    let (json, with_tokens) = (words.contains(&"--json"), words.contains(&"--tokens"));
+    let options = ["--json", "--tokens"];
+    let ids = words.iter().copied().filter(|word| !options.contains(word));
+    let ids: Vec<&str> = ids.collect();
     let id = match ids[..] {
         [] => None,
         [id] if !id.is_empty() && !id.starts_with('-') => Some(id),
-        _ => return told("usage: times [id] [--json]"),
+        _ => return told("usage: times [id] [--tokens] [--json]"),
     };
     let queue = engine.store.read()?;
     let one = match id.map(|id| queue.goal(id).ok_or(id)).transpose() {
@@ -426,17 +428,22 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
         Err(id) => return told(format!("no such goal: {id}")),
     };
     let goals = one.map_or(queue.goals(), std::slice::from_ref);
+    let usage = with_tokens.then(|| tokens::of_goals(&engine.settings.harness(), goals));
+    // Looking takes a moment, and the numbers of both kinds should be from the same one.
     let now = now();
     if json {
-        for goal in goals {
-            say(&times::json(goal, now).to_string());
+        for (i, goal) in goals.iter().enumerate() {
+            let usage = usage.as_ref().map(|usage| &usage[i]);
+            say(&times::json(goal, usage, now).to_string());
         }
         return Ok(());
     }
-    let table = one.map_or_else(
-        || times::of_goals(goals, now),
-        |goal| times::of_steps(goal, now),
-    );
+    let table = match (one, usage) {
+        (None, None) => times::of_goals(goals, now),
+        (None, Some(usage)) => times::tokens_of_goals(goals, &usage, now),
+        (Some(goal), None) => times::of_steps(goal, now),
+        (Some(goal), Some(usage)) => times::tokens_of_steps(goal, &usage[0], now),
+    };
     say(table.trim_end_matches('\n'));
     Ok(())
 }

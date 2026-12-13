@@ -4,6 +4,7 @@ use crate::effect::What;
 use crate::json::Map;
 use crate::queue::Stamp;
 use crate::status::{Time, Token};
+use crate::usage::Answers;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -218,6 +219,12 @@ pub enum Event {
     Cleaned {
         goal: String,
         removed: bool,
+    },
+    /// What the requests of a done goal have used. It has no stamp: if there is a new request meanwhile, the
+    /// answers lack it.
+    Counted {
+        goal: String,
+        answers: Answers,
     },
 }
 

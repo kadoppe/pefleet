@@ -757,6 +757,11 @@
       "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"]
     },
     {
+      "event": {"type": "counted", "answers": {}},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "refuse": {"kind": "stale"}
+    },
+    {
       "event": {"type": "finish"},
       "states": ["running, check queued", "running, check later"],
       "change": {"a": {"set": {"status": "done", "marked_by_human_at": 10000}, "unset": ["check_run"]}},

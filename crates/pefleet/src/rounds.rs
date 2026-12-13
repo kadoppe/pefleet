@@ -68,6 +68,10 @@ impl Engine {
         }
         self.start_goals();
         self.watch_goals();
+        // Last, because nobody waits for it. It is due once for each goal, when that is done.
+        self.each(Goal::wants_count, "counting its tokens", |id| {
+            self.count(id)
+        });
     }
 
     /// The queue, or nothing to do if it cannot be read. The next step of the round tries again.

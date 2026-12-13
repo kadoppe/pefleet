@@ -82,6 +82,7 @@ fn invariants_hold_in_random_sequences() {
         "remove",
         "clean",
         "cleaned",
+        "counted",
         "DONE",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
@@ -139,6 +140,7 @@ impl Witness {
             self.check_done(event, before, goal);
 
             self.check_times(goal, player.now);
+            check_usage(before, goal);
 
             // 3. One request at a time, and a token is never used again
             let stopped = matches!(goal.status(), Status::Gate { .. } | Status::Done { .. });
@@ -355,6 +357,28 @@ impl Witness {
             _ => panic!("done without a reason"),
         }
     }
+}
+
+/// 8. Each request is in the record of usage once, and what has been stored stays.
+fn check_usage(before: Option<&Goal>, goal: &Goal) {
+    let usage = goal.usage(&Default::default());
+    assert_eq!(usage.complete, goal.get("adopted").is_null());
+    let mut expected = before.map(Goal::asked).unwrap_or_default();
+    let token = goal.text("token");
+    if token != before.and_then(|b| b.text("token")) {
+        expected.push(usage::Asked {
+            token: token.expect("a token goes away").into(),
+            dir: goal.asked().last().map_or(String::new(), |a| a.dir.clone()),
+            counted: false,
+        });
+    }
+    let tokens = |asked: &[usage::Asked]| -> Vec<String> {
+        asked.iter().map(|asked| asked.token.clone()).collect()
+    };
+    let asked = goal.asked();
+    assert_eq!(tokens(&asked), tokens(&expected));
+    let lost = |(old, new): (&usage::Asked, &usage::Asked)| old.counted && !new.counted;
+    assert!(!expected.iter().zip(&asked).any(lost));
 }
 
 fn check_resources(queue: &Queue, config: &Config) {

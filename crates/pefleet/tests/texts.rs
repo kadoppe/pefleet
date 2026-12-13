@@ -10,10 +10,10 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
+use common::{Session, outcome, worker, write};
 use common::{
     Stage, executable, git, now, plain, put, read, repository, root, run, run_git, script,
 };
-use common::{outcome, worker, write};
 use pefleet::request::Requests;
 use pefleet::settings::Settings;
 use pefleet::{commands, extension};
@@ -291,6 +291,88 @@ fn what_times_says() {
     assert_eq!(read(&stage.queue()), before, "looking changes nothing");
 }
 
+/// The same with tokens: stored, read from a session, and unknown
+#[test]
+fn what_times_says_about_tokens() {
+    let stage = Stage::new();
+    let hour = now() - 3605;
+    let steps = json!([{"name": "design", "prompt": "x"}, {"name": "review", "type": "gate"}, {"name": "impl", "prompt": "x"}]);
+    let times = |state: &str, step: &str, worked: i64| json!({"since": hour, "at": hour, "step": step, "state": state, "steps": {step: {"visits": 1, "working": worked}}});
+    let request = |token: &str, step: &str| json!({"token": token, "step": step, "dir": "/somewhere", "arrived": true});
+    let counted = |token: &str, step: &str, used: Value| {
+        let mut request = request(token, step);
+        request["used"] = used;
+        request
+    };
+    let tokens = |[input, write, read, output]: [u64; 4]| json!({"input": input, "cache_write": write, "cache_read": read, "output": output});
+    let two = json!({"model-a": tokens([40, 150_000, 2_000_000, 31_500]), "model-b": tokens([310_000, 0, 0, 30_000])});
+    let gate = json!({"model-a": tokens([12, 18_000, 310_000, 4100])});
+    let under_way = json!({"requests": [counted("0a", "design", two.clone()), counted("0b", "review", gate), request("0c", "impl")]});
+    let worked =
+        json!({"since": 100, "at": 2000, "steps": {"main": {"visits": 1, "working": 1900}}});
+    let goal = |id: &str, status: &str, more: Value| {
+        let mut goal = json!({"id": id, "prompt": "x", "status": status});
+        let keys = goal.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        goal
+    };
+    let search = json!({"step": 2, "steps": steps, "token": "0c", "times": times("parked", "impl", 600), "usage": under_way});
+    let unknown = json!({"requests": [counted("0d", "main", Value::Null)]});
+    let partial = json!({"partial": true, "requests": [counted("0e", "main", two)]});
+    put(
+        &stage,
+        &json!([
+            goal("search", "park", search),
+            goal(
+                "gone",
+                "done",
+                json!({"token": "0d", "times": worked, "usage": unknown})
+            ),
+            goal(
+                "partial",
+                "done",
+                json!({"token": "0e", "times": worked, "usage": partial})
+            ),
+            goal("old", "done", json!({"token": "0f", "claimed_at": 5})),
+            goal("new", "pending", json!({})),
+        ]),
+    );
+    let answers = Session::new(10, "0c").uses(20, "m1", "model-a", [7, 999, 1000, 1]);
+    let file = stage.dir.join("projects/-somewhere/s.jsonl");
+    write(&file, &answers.text());
+    let before = read(&stage.queue());
+    let commands: &[&[&str]] = &[
+        &["times", "--tokens"],
+        &["times", "search", "--tokens"],
+        &["times", "--tokens", "gone"],
+        &["times", "new", "--tokens"],
+        &["times", "--tokens", "nobody"],
+    ];
+    expect("tokens.txt", &session(&stage, "herdr", commands));
+
+    let mut command = stage.command(executable(), "herdr");
+    let found = command.args(["times", "--json", "--tokens"]);
+    let found = String::from_utf8(found.output().unwrap().stdout).unwrap();
+    let found: Vec<Value> = found
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let of = |goal: usize, step: usize| &found[goal]["steps"][step];
+    let used = json!({"model-a": tokens([7, 999, 1000, 1])});
+    assert_eq!(
+        of(0, 0)["tokens"]["model-b"],
+        tokens([310_000, 0, 0, 30_000])
+    );
+    assert_eq!(
+        (&of(0, 2)["step"], &of(0, 2)["tokens"]),
+        (&json!("impl"), &used)
+    );
+    assert_eq!(of(1, 0)["tokens"], Value::Null);
+    let complete: Vec<&Value> = found.iter().map(|goal| &goal["tokens_complete"]).collect();
+    assert_eq!(complete, [true, true, false, false, true]);
+    assert_eq!(read(&stage.queue()), before, "looking changes nothing");
+}
+
 #[test]
 fn what_check_says_about_the_files_that_a_goal_names() {
     let stage = Stage::new();
@@ -497,6 +579,7 @@ fn what_decisions_say_and_write() {
         goal.shift_remove("steps");
         // Its sums depend on the second.
         goal.shift_remove("times");
+        goal.shift_remove("usage");
         text += &plain(&stage, &format!("{}\n", Value::from(goal)));
     }
     expect("deciding.txt", &text);

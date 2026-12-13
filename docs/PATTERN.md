@@ -1209,6 +1209,27 @@ wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
 
+### What the work costs
+
+Code that controls agents uses no tokens, but the agents do. To see which step is the expensive one, the minimal
+implementation counts them in the transcripts. Real ones show what is easy to get wrong:
+
+- One answer has a record for each of its blocks, and each repeats the numbers of the whole answer. Count an answer
+  once, by its ID.
+- One answer can stand for several calls, also to other models. The numbers at the top leave some of them out.
+- Subagents write to files of their own.
+- After a compaction, old requests appear again behind newer ones. So a request begins at the earliest time of its
+  token, and an answer belongs to the last request that began before it in the same session. The order of the lines
+  says nothing.
+- Some of what the agent uses is not recorded at all. The sum is a lower bound, and has to be called one.
+
+The queue keeps which token was for which step, because a worker can be replaced, and one session can have several
+steps. The numbers are read when a person asks, and stored once when the goal is done, since the agent deletes old
+transcripts. Nothing reads them in every round.
+
+Kinds of tokens and models stay apart, because their prices differ a lot. A format that nobody has promised can change,
+so whatever is not understood makes the answer "unknown". A number that leaves something out would look right.
+
 ### Telling an agent that something happened
 
 The person who looks after the queue can hand this over to an agent. A notification does not reach an

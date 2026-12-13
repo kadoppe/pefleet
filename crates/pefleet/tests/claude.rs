@@ -273,8 +273,9 @@ fn answers_belong_to_the_request_before_them_in_their_session() {
         .uses(30, "m2", "model-a", [10, 0, 0, 0])
         .record(Session::new(40, "bbbb").0.remove(0))
         .uses(41, "m2", "model-a", [10, 0, 0, 0])
-        // As after a compaction: an old request again
+        // As after a compaction: an old request again, with its own time or a new one
         .record(Session::new(10, "aaaa").0.remove(0))
+        .record(Session::new(45, "aaaa").0.remove(0))
         .uses(50, "m3", "model-a", [100, 0, 0, 0])
         .record(json!({"type": "attachment", "timestamp": time(60), "attachment": queued}))
         .uses(60, "m4", "model-a", [200, 0, 0, 0]);
