@@ -271,6 +271,14 @@ for obstacles before the first goal reads it. Nobody else knows: a table in the 
 wrong as soon as somebody copies and changes a check, and a check that is asked could do its work
 instead of answering.
 
+Somebody who writes a check wants to see it run before a goal depends on it. The command for that runs
+the program as it is, in the working tree as it is. A copy of the repository would lack installed
+packages, and people would trust a sandbox that is none. Only the author knows whether a program
+changes something, so the check says it in a comment, and is then not run without a further word. What
+the orchestrator would do with the answer is asked of the same rules that a round uses, about a goal
+that exists only in memory. The state of a real goal is copied for this. Such a run never says that the
+goal is parked, because the check that lands work takes that for a person who has looked.
+
 ## A separate working directory for each goal
 
 Parallel workers in one checkout read each other's half-edited files and overwrite the same ones.

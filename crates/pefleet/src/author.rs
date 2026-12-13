@@ -1,0 +1,743 @@
+//! The command `extension`, for somebody who writes a check or a watcher. `extension run` runs one here and now, for
+//! real, and says what pefleet would do with its answer. Nothing of pefleet changes by that: the extension gets a
+//! state directory and logs of its own, and the answer goes only to [`crate::preview`].
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::SystemTime;
+
+use pefleet_kernel::config::CHECK_WAITS_MAX;
+use pefleet_kernel::json::{get, items, text};
+use pefleet_kernel::{Answer, Goal, Queue, Status};
+use serde_json::{Value, json};
+
+use crate::commands::{Done, Options, need_queue, told};
+use crate::drivers::git::Repo;
+use crate::drivers::program::{End, Program};
+use crate::engine::{Engine, Failure, now, say};
+use crate::extension::{self, Outcome, Places};
+use crate::place::logical;
+use crate::preview::{AfterCheck, AfterWatcher, Answered, Before};
+use crate::scratch::Scratch;
+use crate::settings::Settings;
+use crate::{files, stop};
+
+const USAGE: &str =
+    "usage: extension run NAME|./FILE [--watch] [--goal ID] [--base REF] [--for-real]
+It runs the program for real and without a sandbox";
+/// The ID and the step of a goal that is made up
+const TRY: &str = "try";
+
+pub fn run(engine: &Engine, words: &[&str]) -> Done {
+    match words {
+        ["run", rest @ ..] => try_out(engine, &Wish::read(rest)?),
+        _ => told(USAGE),
+    }
+}
+
+/// What the person has typed
+#[derive(Default)]
+struct Wish<'a> {
+    name: &'a str,
+    watch: bool,
+    for_real: bool,
+    goal: Option<&'a str>,
+    base: Option<&'a str>,
+}
+
+impl<'a> Wish<'a> {
+    fn read(words: &[&'a str]) -> Result<Self, Failure> {
+        let mut wish = Wish::default();
+        let mut options = Options::of(words);
+        while let Some(word) = options.pop() {
+            match word {
+                "--watch" => wish.watch = true,
+                "--for-real" => wish.for_real = true,
+                "--goal" => wish.goal = Some(options.value_of(word)?),
+                "--base" => wish.base = Some(options.value_of(word)?),
+                _ if word.starts_with('-') => return told(format!("unknown option: {word}")),
+                _ if wish.name.is_empty() => wish.name = word,
+                _ => return told(USAGE),
+            }
+        }
+        if wish.name.is_empty() {
+            return told(USAGE);
+        }
+        Ok(wish)
+    }
+}
+
+/// What an extension is tried on
+struct Trial {
+    /// As the extension sees it
+    goal: Goal,
+    watch: bool,
+    /// Does the goal go on if this check fails?
+    warns: bool,
+    /// The keys that the goal has had errands for
+    errands: Value,
+    /// What the person has to know about it, as "a goal made up for this run"
+    about: String,
+    /// What the base is called, if it has a name
+    origin: String,
+    /// Why something else may be at work in the same place
+    company: Option<String>,
+}
+
+fn try_out(engine: &Engine, wish: &Wish) -> Done {
+    let settings = &engine.settings;
+    let name = wish.name;
+    let path = find(settings, name)?;
+    let trial = match wish.goal {
+        Some(id) => of_goal(engine, wish, id)?,
+        None => made_up(settings, wish)?,
+    };
+    let changes = files::declared(&path, "changes")
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    if !changes.is_empty() && !wish.for_real {
+        let changes = changes.join(" ");
+        let changes = match changes.trim() {
+            "" => "changes something",
+            changes => changes,
+        };
+        let unasked = wish
+            .goal
+            .map(|id| format!(", also if nobody has approved {id}"));
+        let unasked = unasked.unwrap_or_default();
+        return told(format!(
+            "{name} {changes}. To let it do that now{unasked}: --for-real"
+        ));
+    }
+
+    let scratch = Scratch::new("extension")?;
+    let places = Places {
+        state: scratch.path().join("state"),
+        out: scratch.path().join("out"),
+        err: scratch.path().join("err"),
+    };
+    files::create_dir(&places.state)?;
+    if let Some(id) = wish.goal {
+        files::copy_goal_state(settings, id, &places.state)?;
+    }
+    let stopped = || match settings.stopped() {
+        true => Err(Failure::Exit(stop::exit_code())),
+        false => Ok(()),
+    };
+    stopped()?;
+    let state = content(&places.state);
+
+    let dir = extension::dir(settings, &trial.goal);
+    let git = settings.git();
+    let repo = Repo {
+        git: &git,
+        dir: &dir,
+    };
+    let before = Sight::of(&repo);
+    let kind = if trial.watch { "watcher" } else { "check" };
+    say(&format!(
+        "Running {} in {}, as a {kind} of {}",
+        shown(settings, &path),
+        dir.display(),
+        trial.about
+    ));
+    for line in compared(&trial, &repo, &before) {
+        say(&format!("  {line}"));
+    }
+
+    static NEVER: AtomicBool = AtomicBool::new(false);
+    let job = extension::prepare_in(settings, &trial.goal, path, places.clone());
+    let outcome = job.outcome(settings.stop.unwrap_or(&NEVER))?;
+    // What was cut off is no answer.
+    stopped()?;
+    let after = Sight::of(&repo);
+
+    let report = Report {
+        settings,
+        name,
+        trial: &trial,
+        outcome: &outcome,
+        places: &places,
+        commits: [&before.head, &after.head],
+    };
+    say(&format!("\n{}", report.ending()));
+    for line in changed(&before, &after, &trial) {
+        say(&line);
+    }
+    let (next, broken) = report.next()?;
+    say(&format!("\nWhat pefleet would do: {next}"));
+    let mut last = String::from("Nothing in pefleet has changed.");
+    if !changes.is_empty() {
+        last += &format!(" What {name} changes itself was for real.");
+    }
+    if !trial.watch && settings.require_commit && !before.status.is_empty() {
+        last += " In a goal, everything would be committed before the check runs.";
+    }
+    say(&last);
+    if content(&places.state) != state {
+        say(&format!(
+            "It has changed files in its state directory. This one was only for this run: {}",
+            places.state.display()
+        ));
+        scratch.keep();
+    }
+    match outcome.answer {
+        _ if broken => Err(Failure::Exit(1)),
+        Answer::Fine => Ok(()),
+        Answer::Fix => Err(Failure::Exit(10)),
+        Answer::Person => Err(Failure::Exit(20)),
+        Answer::Later => Err(Failure::Exit(30)),
+        Answer::Broken => Err(Failure::Exit(1)),
+    }
+}
+
+/// A name means the same as in a step. What begins like a path is a file, from where the person is.
+fn find(settings: &Settings, name: &str) -> Result<PathBuf, Failure> {
+    let is_path = ["/", "./", "../"]
+        .iter()
+        .any(|start| name.starts_with(start));
+    let path = if is_path {
+        let path = logical(&settings.here.join(name));
+        if !path.is_file() {
+            return told(format!("there is no file {}", path.display()));
+        }
+        path
+    } else {
+        let Some(path) = files::find(settings, "extensions", name) else {
+            let own = settings.home.join("extensions");
+            return told(format!(
+                "there is no extension {name} in {}, and none with this name comes with pefleet. For any other file, use a path that begins with ./",
+                own.display()
+            ));
+        };
+        path
+    };
+    if Program::new(&path).find().is_none() {
+        let path = path.display();
+        return told(format!("not executable: {path}. Repair: chmod +x {path}"));
+    }
+    Ok(path)
+}
+
+// --- What it is tried on -------------------------------------------------------------
+
+fn goal_from(value: Value) -> Result<Goal, String> {
+    let queue = Queue::from_json(json!({"goals": [value]}))?;
+    Ok(queue.goals()[0].clone())
+}
+
+/// A goal for the repository and the branch of the current directory. It needs no queue.
+fn made_up(settings: &Settings, wish: &Wish) -> Result<Trial, Failure> {
+    let git = settings.git();
+    let mut goal = json!({
+        "id": TRY, "prompt": "", "step": 0, "step_started_at": now(),
+        "status": if wish.watch { "gate" } else { "running" },
+        "steps": [match wish.watch {
+            true => json!({"name": TRY, "type": "gate", "watch": [wish.name]}),
+            false => json!({"name": TRY, "prompt": "", "checks": [wish.name]}),
+        }],
+    });
+    let here = Repo {
+        git: &git,
+        dir: &settings.here,
+    };
+    let mut origin = String::new();
+    if let Some(top) = here.toplevel() {
+        let repo = Repo {
+            git: &git,
+            dir: &top,
+        };
+        let main = repo.main_checkout().unwrap_or_else(|| top.clone());
+        let branch = repo.current_branch();
+        let start = Start::of(settings, &repo, &main, wish.base)?;
+        origin = start.name;
+        goal["workdir"] = json!(top.to_string_lossy());
+        goal["worktree"] = goal["workdir"].clone();
+        goal["repo"] = json!(main.to_string_lossy());
+        goal["branch"] = json!(branch);
+        goal["base_commit"] = start.commit.into();
+        goal["target"] = json!(start.target);
+    } else if wish.base.is_some() {
+        let here = settings.here.display();
+        return told(format!(
+            "--base needs a git repository, and {here} is in none"
+        ));
+    } else {
+        goal["workdir"] = json!(settings.here.to_string_lossy());
+    }
+    Ok(Trial {
+        goal: goal_from(goal)?,
+        watch: wish.watch,
+        warns: false,
+        errands: json!([]),
+        about: "a goal made up for this run".into(),
+        origin,
+        company: None,
+    })
+}
+
+/// Where the branch in a directory has begun
+struct Start {
+    commit: String,
+    name: String,
+    target: Option<String>,
+}
+
+impl Start {
+    /// Without a wish, this is where the branch has left the one that the work is meant for.
+    fn of(
+        settings: &Settings,
+        repo: &Repo,
+        main: &Path,
+        wish: Option<&str>,
+    ) -> Result<Start, Failure> {
+        let place = repo.dir.display();
+        if repo.commit("HEAD").is_none() {
+            return told(format!(
+                "nothing has been committed in {place}, so there is nothing to compare with"
+            ));
+        }
+        let main = Repo {
+            git: repo.git,
+            dir: main,
+        };
+        let usual = main.target_from(&settings.base);
+        let (other, name, target) = match wish {
+            Some(wish) => {
+                let Some(commit) = repo.commit(wish) else {
+                    return told(format!("there is no commit {wish} in {place}"));
+                };
+                let own = repo.current_branch();
+                let target = repo.target_from(wish).filter(|it| Some(it) != own.as_ref());
+                (commit, wish.to_string(), target.or(usual))
+            }
+            None => {
+                let base = &settings.base;
+                let Some(commit) = main.commit(base) else {
+                    let main = main.dir.display();
+                    return told(format!(
+                        "there is no {base} in {main} to compare with. Name another commit or branch: --base REF"
+                    ));
+                };
+                let name = match &usual {
+                    Some(branch) if base == "HEAD" => branch,
+                    _ => base,
+                };
+                (commit, name.clone(), usual)
+            }
+        };
+        let Some(commit) = repo.merge_base("HEAD", &other) else {
+            return told(format!(
+                "{name} and HEAD have no commit in common. Name another commit or branch: --base REF"
+            ));
+        };
+        Ok(Start {
+            commit,
+            name,
+            target,
+        })
+    }
+}
+
+/// A goal of the queue, as a check or a watcher would see it now
+fn of_goal(engine: &Engine, wish: &Wish, id: &str) -> Result<Trial, Failure> {
+    let settings = &engine.settings;
+    need_queue(engine)?;
+    let queue = engine.store.read()?;
+    queue
+        .check_usable()
+        .map_err(|why| format!("cannot read queue.json: {why}"))?;
+    let Some(goal) = queue.goal(id) else {
+        return told(format!("no such goal: {id}"));
+    };
+    if goal.text("workdir").is_none() {
+        return told(format!(
+            "{id} has no directory to work in. It has not been started yet, or clean has removed its worktree"
+        ));
+    }
+    let dir = extension::dir(settings, goal);
+    if !dir.is_dir() {
+        return told(format!("the directory of {id} is gone: {}", dir.display()));
+    }
+
+    let uses = uses(goal, wish.name);
+    let watch = wish.watch || !uses.watched.is_empty() && uses.checks.is_empty();
+    let last = goal.step_count() - 1;
+    let here = goal.step_idx().min(last);
+    let is_gate = |at: &usize| goal.step(*at).is_some_and(|step| step.is_gate());
+    let step = if watch {
+        // A goal that is done is watched as at its last gate. If that one does not name it, take one that does.
+        let gate = (0..=here).rev().find(is_gate);
+        let named = gate.filter(|at| uses.watched.contains(at));
+        let other = uses.watched.first().copied();
+        named.or(other).or(gate).unwrap_or(here)
+    } else {
+        here
+    };
+    let mut seen = goal.json().clone();
+    // Never `park`. A check may take that for a person who has looked and used `accept`.
+    let status = if watch { "gate" } else { "running" };
+    seen.insert("status".into(), status.into());
+    seen.insert("step".into(), step.into());
+    for key in ["errand", "check_run"] {
+        seen.shift_remove(key);
+    }
+    let mut origin = goal.text("target").unwrap_or_default().to_string();
+    if let Some(base) = wish.base {
+        let git = settings.git();
+        let repo = Repo {
+            git: &git,
+            dir: &dir,
+        };
+        let start = Start::of(settings, &repo, &dir, Some(base))?;
+        seen.insert("base_commit".into(), start.commit.into());
+        origin = start.name;
+    }
+    let company = if let Some(check) = goal.running_check() {
+        let name = check.name;
+        Some(format!(
+            "pefleet is running the check {name} there as well, so the two may disturb each other"
+        ))
+    } else if goal.has_errand() || matches!(goal.status(), Status::Running { .. }) {
+        Some(format!(
+            "the worker of {id} may still be busy, so its work may be half done"
+        ))
+    } else {
+        None
+    };
+    let goal = goal_from(seen.into())?;
+    let step = text(&goal.duty().name);
+    Ok(Trial {
+        watch,
+        warns: uses.checks.first().copied().unwrap_or(false),
+        errands: goal.get("errands").clone(),
+        about: format!("{id}, at {step}"),
+        origin,
+        company,
+        goal,
+    })
+}
+
+/// How the steps of a goal use an extension
+struct Uses {
+    /// For each check with this name, whether the goal goes on if it fails. The one of the current step comes first.
+    checks: Vec<bool>,
+    /// The positions of the gates that name it as a watcher
+    watched: Vec<usize>,
+}
+
+fn uses(goal: &Goal, name: &str) -> Uses {
+    let here = goal.step_idx();
+    let positions = [here]
+        .into_iter()
+        .chain((0..goal.step_count()).filter(|at| *at != here));
+    let mut uses = Uses {
+        checks: Vec::new(),
+        watched: Vec::new(),
+    };
+    for at in positions {
+        let Some(step) = goal.step(at) else { continue };
+        for check in ["checks", "watch_checks"]
+            .iter()
+            .flat_map(|key| items(step.get(key)))
+        {
+            if check == name || get(check, "run") == name {
+                uses.checks.push(get(check, "on_fail") == "warn");
+            }
+        }
+        if items(step.get("watch"))
+            .iter()
+            .any(|watcher| watcher == name)
+        {
+            uses.watched.push(at);
+        }
+    }
+    uses
+}
+
+// --- What it did ---------------------------------------------------------------------
+
+/// What git says about a directory
+struct Sight {
+    head: String,
+    status: Vec<String>,
+}
+
+impl Sight {
+    fn of(repo: &Repo) -> Sight {
+        Sight {
+            head: repo.commit("HEAD").unwrap_or_default(),
+            status: repo.status(),
+        }
+    }
+
+    /// The files that git has never been told about
+    fn unknown(&self) -> Vec<&str> {
+        let lines = self.status.iter();
+        lines.filter_map(|line| line.strip_prefix("?? ")).collect()
+    }
+}
+
+/// The first names, and how many more there are
+fn some(names: &[&str]) -> String {
+    let first = names[..names.len().min(5)].join(", ");
+    match names.len().saturating_sub(5) {
+        0 => first,
+        more => format!("{first} and {more} more"),
+    }
+}
+
+fn count(number: usize, what: &str) -> String {
+    let ending = if number == 1 { "" } else { "s" };
+    format!("{number} {what}{ending}")
+}
+
+fn short(commit: &str) -> &str {
+    commit.get(..7).unwrap_or(commit)
+}
+
+/// What the extension gets to see, one line each
+fn compared(trial: &Trial, repo: &Repo, sight: &Sight) -> Vec<String> {
+    let mut lines = Vec::new();
+    if sight.head.is_empty() {
+        lines.push("git knows no commit here, so there is no base and no branch".into());
+    } else {
+        let branch = match repo.current_branch() {
+            Some(branch) => format!("branch {branch}"),
+            None => format!("no branch, but {}", short(&sight.head)),
+        };
+        let files = count(sight.status.len(), "file");
+        match trial.goal.text("base_commit") {
+            Some(base) => {
+                let name = match &*trial.origin {
+                    "" => String::new(),
+                    origin => format!("{origin} at "),
+                };
+                let commits = repo.commits_since(base);
+                lines.push(format!(
+                    "{branch}, compared with {name}{}: {}, {files} not committed",
+                    short(base),
+                    count(commits, "commit")
+                ));
+                if commits == 0 && sight.status.is_empty() {
+                    lines.push(
+                        "There is no difference at all, and most checks pass then. To compare with something else: --base REF"
+                            .into(),
+                    );
+                }
+            }
+            None => lines.push(format!("{branch}, without a base: {files} not committed")),
+        }
+    }
+    let unknown = sight.unknown();
+    if !unknown.is_empty() {
+        lines.push(format!(
+            "git does not know these yet, so `git diff` does not show them: {}",
+            some(&unknown)
+        ));
+    }
+    lines.extend(trial.company.clone());
+    lines
+}
+
+/// What is different in the working tree afterwards, one line each
+fn changed(before: &Sight, after: &Sight, trial: &Trial) -> Vec<String> {
+    let mut lines = Vec::new();
+    let who = match trial.company {
+        Some(_) => "It, or the worker,",
+        None => "It",
+    };
+    if before.head != after.head {
+        let rule = match trial.watch {
+            true => "",
+            false => " A check must not do that: pefleet would begin again.",
+        };
+        lines.push(format!("{who} made a commit.{rule}"));
+    }
+    let is_new = |line: &&String| !before.status.contains(line);
+    let new = after.status.iter().filter(is_new);
+    let new: Vec<&str> = new.filter_map(|line| line.get(3..)).collect();
+    if !new.is_empty() {
+        let files = some(&new);
+        lines.push(format!(
+            "{who} changed files that git does not ignore: {files}"
+        ));
+    }
+    lines
+}
+
+/// Every file of a directory, so that a change can be noticed
+fn content(dir: &Path) -> BTreeMap<PathBuf, (u64, Option<SystemTime>)> {
+    let mut all = BTreeMap::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let Ok(about) = entry.metadata() else {
+            continue;
+        };
+        if about.is_dir() {
+            all.extend(content(&entry.path()));
+            all.insert(entry.path(), (0, None));
+        } else {
+            all.insert(entry.path(), (about.len(), about.modified().ok()));
+        }
+    }
+    all
+}
+
+/// A path as a person would type it
+fn shown(settings: &Settings, path: &Path) -> String {
+    let path = path.strip_prefix(&settings.here).unwrap_or(path);
+    path.display().to_string()
+}
+
+/// A text of somebody else, set apart
+fn quoted(text: &str) -> String {
+    let lines = text.lines().map(|line| format!("\n  | {line}"));
+    lines.map(|line| line.trim_end().to_string()).collect()
+}
+
+struct Report<'a> {
+    settings: &'a Settings,
+    name: &'a str,
+    trial: &'a Trial,
+    outcome: &'a Outcome,
+    places: &'a Places,
+    commits: [&'a str; 2],
+}
+
+impl Report<'_> {
+    /// How it ended, and what it wrote
+    fn ending(&self) -> String {
+        let outcome = self.outcome;
+        let kind = if self.trial.watch { "watcher" } else { "check" };
+        let meaning = match outcome.answer {
+            Answer::Fine => "all is fine".into(),
+            Answer::Fix => "the worker has something to fix".into(),
+            Answer::Person if self.trial.watch => "a person has to look".into(),
+            Answer::Person => "a person has to decide".into(),
+            Answer::Later => "it cannot tell yet".into(),
+            Answer::Broken if outcome.end == End::Exited(10) => {
+                "the worker has something to fix, but there is no text that says what".into()
+            }
+            Answer::Broken => {
+                format!("the {kind} itself is broken. An answer is 0, 10, 20 or 30")
+            }
+        };
+        let secs = outcome.took.as_secs_f64();
+        let mut lines = vec![match outcome.end {
+            End::TimedOut => format!(
+                "It was stopped after {}s (PEFLEET_EXTENSION_TIMEOUT_SECS). That counts as 30: {meaning}.",
+                self.settings.extension_limit.as_secs()
+            ),
+            end => format!("It ended with {} after {secs:.1}s: {meaning}.", end.code()),
+        }];
+        // Of an answer, only so much counts. For any other end, nobody else gets this.
+        let said = match (outcome.answer, outcome.end) {
+            (Answer::Broken, _) | (_, End::TimedOut) => extension::written(&self.places.out),
+            _ => outcome.message.clone(),
+        };
+        if !said.is_empty() {
+            lines.push(said);
+        }
+        let errors = extension::written(&self.places.err);
+        if !errors.is_empty() {
+            lines.push(format!("\nStandard error:{}", quoted(&errors)));
+            if outcome.answer == Answer::Fine {
+                lines.push("It passed, but it also wrote errors. Is this really fine?".into());
+            }
+        }
+        lines.join("\n")
+    }
+
+    /// What follows, and whether it is because the extension cannot be used
+    fn next(&self) -> Result<(String, bool), String> {
+        let answered = Answered {
+            id: self.trial.goal.id(),
+            name: self.name,
+            answer: self.outcome.answer,
+            message: &self.outcome.message,
+            config: &self.settings.kernel,
+        };
+        if self.trial.watch {
+            return self.after_watcher(&answered);
+        }
+        let ask = |before| answered.by_check(self.trial.warns, before, self.commits);
+        let mut text = in_words(&ask(Before::Nothing)?);
+        let again = match self.outcome.answer {
+            Answer::Fix => Some((Before::Fix, "If the next answer is 10 again".to_string())),
+            Answer::Later => Some((
+                Before::Later,
+                format!("If it cannot tell {CHECK_WAITS_MAX} times in a row"),
+            )),
+            _ => None,
+        };
+        // After a commit, the answer does not matter.
+        if let Some((before, when)) = again.filter(|_| self.commits[0] == self.commits[1]) {
+            let then = match ask(before)? {
+                AfterCheck::Park { .. } => "park the goal".into(),
+                next => in_words(&next),
+            };
+            text += &format!("\n{when}: {then}.");
+        }
+        Ok((text, false))
+    }
+
+    fn after_watcher(&self, answered: &Answered) -> Result<(String, bool), String> {
+        let had = |key: &str| self.trial.goal.key_seen(key);
+        let key = answered.message.lines().next().unwrap_or_default().trim();
+        let repeated = self.outcome.answer == Answer::Fix && had(key);
+        let secs = self.settings.kernel.watch_secs;
+        let text = match answered.by_watcher(&self.trial.errands)? {
+            AfterWatcher::Nothing if repeated => format!(
+                "nothing. The goal has had an errand for the key {key}, and you have been told that it did not help."
+            ),
+            AfterWatcher::Nothing => {
+                format!("nothing, and run it again after {secs}s (PEFLEET_WATCH_SECS).")
+            }
+            AfterWatcher::Errand { key, request } => format!(
+                "send the worker this errand, and the ground rules{}\nIts key is: {key}\nA goal never gets an errand for this key twice.",
+                quoted(&request)
+            ),
+            AfterWatcher::Wait => {
+                "wait with the errand until there is room for it (PEFLEET_MAX_ERRANDS).".into()
+            }
+            AfterWatcher::Tell {
+                title,
+                body,
+                broken,
+            } => {
+                let why = match repeated {
+                    true => format!(
+                        "The goal has had an errand for the key {key}, so it gets no other one.\n"
+                    ),
+                    false => String::new(),
+                };
+                let text = quoted(&format!("{title}\n{body}"));
+                return Ok((
+                    format!("tell you this, once{text}\n{why}")
+                        .trim_end()
+                        .into(),
+                    broken,
+                ));
+            }
+        };
+        Ok((text, false))
+    }
+}
+
+fn in_words(next: &AfterCheck) -> String {
+    match next {
+        AfterCheck::GoOn { warned: false } => "go on.".into(),
+        AfterCheck::GoOn { warned: true } => "go on, with a warning".into(),
+        AfterCheck::Send(text) => {
+            format!("send the worker this, and the ground rules{}", quoted(text))
+        }
+        AfterCheck::AskAgain => "ask this check again in the next round.".into(),
+        AfterCheck::BeginAgain => {
+            "run all checks of the step again, because the work has changed meanwhile.".into()
+        }
+        AfterCheck::Park { reason } => {
+            format!("park the goal, and tell you this{}", quoted(reason))
+        }
+    }
+}

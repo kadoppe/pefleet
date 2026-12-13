@@ -400,6 +400,18 @@ While a check runs:
 
 If your check needs programs that not everybody has, name them in a line of their own among the first lines: `# pefleet-needs: jq gh`. `pefleet doctor` then says if one is missing, and for `gh` also if it is not logged in. Nothing else reads this line. It works for [watchers](#watching-goals-that-wait) as well.
 
+**To try a check or a watcher**, you need no goal, no queue and no agent:
+
+```bash
+pefleet extension run tests                  # one in extensions/, on your branch and its uncommitted changes
+pefleet extension run ./my-check             # any file
+pefleet extension run tests --goal search    # as a goal would see it now
+```
+
+This says how the program ended, what it wrote, and what pefleet would do then. It ends with the answer: `0`, `10`, `20` or `30`, or `1` if the program is broken. Nothing in the queue, the logs and the state directories changes, because the program gets a state directory of its own, with `--goal` a copy. **But the program runs for real, with your permissions and without a sandbox**, so read one that somebody else wrote before you try it.
+
+If your check does more than look, say so in a line among the first ones: `# pefleet-changes: sends a mail`. `extension run` then refuses it without `--for-real`. A check without such a line is simply run. Of those that come with pefleet, `trunk/land` and `github/pr` have one. If you have made your own copy of them, add the line.
+
 Checks get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
 
 | Variable | Meaning |
@@ -913,6 +925,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted |
 | `clean [id...]` | Remove the worktrees of finished goals |
 | `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
+| `extension run NAME\|./FILE [options]` | [Try a check or a watcher](#checks) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit, and `--for-real` lets it change what it says it changes |
 | `help` | Show the usage |
 | `--version` | Print the version |
 

@@ -1,7 +1,7 @@
 //! The files that goals refer to by name, and where pefleet keeps those of a goal.
 
 use std::fs::{self, File};
-use std::io::Read;
+use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
 use pefleet_kernel::json::{get, items, text};
@@ -120,21 +120,25 @@ pub fn references(step: &Value) -> Vec<(&'static str, String)> {
     prompts.into_iter().chain(extensions).collect()
 }
 
-/// The programs that an extension says it needs, in a comment near its beginning: `# pefleet-needs: jq gh`. It is
-/// never run to find out, because one that does not know the question would do its work instead.
+/// The programs that an extension says it needs: `# pefleet-needs: jq gh`
 pub fn needs(extension: &Path) -> Vec<String> {
-    const SIGN: &str = "# pefleet-needs:";
+    let lines = declared(extension, "needs").unwrap_or_default();
+    let words = lines.iter().flat_map(|line| line.split_whitespace());
+    words.map(String::from).collect()
+}
+
+/// What an extension says about itself in comments near its beginning, such as `# pefleet-changes: ...`. It is
+/// never run to find out, because one that does not know the question would do its work instead.
+pub fn declared(extension: &Path, what: &str) -> io::Result<Vec<String>> {
     let mut start = Vec::new();
-    let read = File::open(extension).and_then(|file| file.take(4096).read_to_end(&mut start));
-    if read.is_err() {
-        return Vec::new();
-    }
+    File::open(extension)?.take(4096).read_to_end(&mut start)?;
     let start = String::from_utf8_lossy(&start);
-    let needs = start.lines().filter_map(|line| line.strip_prefix(SIGN));
-    needs
-        .flat_map(str::split_whitespace)
-        .map(String::from)
-        .collect()
+    let sign = format!("pefleet-{what}:");
+    let comments = start
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('#'));
+    let lines = comments.filter_map(|line| line.trim_start().strip_prefix(&sign));
+    Ok(lines.map(|line| line.trim().into()).collect())
 }
 
 /// The user's own pipelines: their names and steps. One that cannot be read is left out, `add` says why.
@@ -209,12 +213,69 @@ fn state_path(settings: &Settings, id: &str) -> Option<PathBuf> {
     }
 }
 
-/// The directory where the worker and the checks of a goal keep files that do not belong in the repository
+/// The directory where the worker and the checks of a goal keep files that do not belong in the repository. It may
+/// not exist yet.
+pub fn goal_state_path(settings: &Settings, id: &str) -> Result<PathBuf, String> {
+    state_path(settings, id).ok_or_else(|| format!("malformed ID: {id}"))
+}
+
+/// The same, and it exists.
 pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
-    let dir = state_path(settings, id).ok_or_else(|| format!("malformed ID: {id}"))?;
-    fs::create_dir_all(&dir)
-        .map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+    let dir = goal_state_path(settings, id)?;
+    create_dir(&dir)?;
     Ok(dir)
+}
+
+pub fn create_dir(dir: &Path) -> Result<(), String> {
+    fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))
+}
+
+/// Copy what a goal keeps there into a directory that exists. Nothing in the copy leads back to the original: what
+/// a link stands for is copied too. The worker may be writing meanwhile, so a file that goes away is left out.
+pub fn copy_goal_state(settings: &Settings, id: &str, to: &Path) -> Result<(), String> {
+    let from = goal_state_path(settings, id)?;
+    copy_content(&from, to, &mut Vec::new(), &|| settings.stopped())
+}
+
+/// `above` has the directories that this is in, because a link can lead back to one of them.
+fn copy_content(
+    from: &Path,
+    to: &Path,
+    above: &mut Vec<PathBuf>,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    let failed = |path: &Path, error: io::Error| match error.kind() {
+        ErrorKind::NotFound => Ok(()),
+        _ => Err(format!("cannot copy {}: {error}", path.display())),
+    };
+    let (real, entries) = match from
+        .canonicalize()
+        .and_then(|real| Ok((real, fs::read_dir(from)?)))
+    {
+        Ok(found) => found,
+        Err(error) => return failed(from, error),
+    };
+    if above.contains(&real) {
+        return Ok(());
+    }
+    above.push(real);
+    for entry in entries {
+        if stopped() {
+            break;
+        }
+        let entry = entry.map_err(|error| format!("cannot read {}: {error}", from.display()))?;
+        let (path, copy) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            create_dir(&copy)?;
+            copy_content(&path, &copy, above, stopped)?;
+        } else if path.is_file() {
+            fs::copy(&path, &copy)
+                .map(drop)
+                .or_else(|error| failed(&path, error))?;
+        }
+    }
+    above.pop();
+    Ok(())
 }
 
 pub fn remove_goal_state(settings: &Settings, id: &str) {

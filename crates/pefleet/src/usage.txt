@@ -45,6 +45,14 @@ Usage: pefleet <command> [arguments]
   clean [id...]            remove the worktrees of finished goals (branches are kept)
   orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
                            The words are arguments for the agent
+  extension run NAME|./FILE [...]
+                           try a check or a watcher, and say what pefleet would do with its answer. Needs no goal,
+                           and changes nothing of pefleet. The program itself runs for real, without a sandbox.
+                           Ends with its answer: 0, 10, 20 or 30, or 1 if it is broken. Options:
+                             --watch             it is a watcher and not a check
+                             --goal ID           try it on this goal, with a copy of its state directory
+                             --base REF          compare with this, not with where the branch has begun
+                             --for-real          let it change what it says it changes
   help                     show this text
   --version                print the version
 

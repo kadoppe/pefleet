@@ -126,6 +126,13 @@ impl Repo<'_> {
         self.ask(&["merge-base", one, other])
     }
 
+    /// How many commits HEAD has that this one does not have
+    pub fn commits_since(&self, commit: &str) -> usize {
+        let range = format!("{commit}..HEAD");
+        let count = self.ask(&["rev-list", "--count", &range]);
+        count.and_then(|count| count.parse().ok()).unwrap_or(0)
+    }
+
     pub fn is_ancestor(&self, ancestor: &str, of: &str) -> bool {
         self.holds(&["merge-base", "--is-ancestor", ancestor, of])
     }

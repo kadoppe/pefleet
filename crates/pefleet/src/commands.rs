@@ -18,7 +18,8 @@ use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, doctor, facts, files, list, orchestrate, queue_check, rounds, stop, store, times, wait,
+    adopt, author, doctor, facts, files, list, orchestrate, queue_check, rounds, stop, store,
+    times, wait,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -31,7 +32,7 @@ pub type Done = Result<(), Failure>;
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept", "doctor"];
+    let waits = ["tick", "run", "accept", "doctor", "extension"];
     if words
         .first()
         .is_some_and(|word| waits.contains(&word.as_str()))
@@ -39,8 +40,10 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         settings.stop = Some(stop::listen());
     }
     // A daemon may be older than this executable. What a command does for a goal has to fit what the daemon does
-    // with it, so both use the same files.
-    if words.first().is_none_or(|word| word != "run") {
+    // with it, so both use the same files. A trial of an extension does nothing for a goal. It needs the files of this
+    // version, because older ones do not say what they change.
+    let apart = ["run", "extension"];
+    if words.first().is_none_or(|word| !apart.contains(&&**word)) {
         let pid = rounds::daemon(&settings.home);
         let kept = pid.map(|pid| files::kept(&settings.home, pid));
         if let Some(kept) = kept.filter(|kept| kept.is_dir()) {
@@ -76,6 +79,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "adopt" => adopt::run(&engine, rest),
         "clean" => clean(&engine, rest),
         "orchestrate" => orchestrate::run(&engine, rest),
+        "extension" => author::run(&engine, rest),
         _ => Err(Failure::Usage),
     }
 }
