@@ -107,6 +107,16 @@ pub fn uncommitted(settings: &Settings, goal: &Goal) -> usize {
     found.map_or(0, |found| found.uncommitted)
 }
 
+/// How many uncommitted changes there are in the worktree of a goal, whether or not the settings want to know. `None` if
+/// git does not say. With [`uncommitted`], silence means 0, which is not good enough to open a gate.
+pub fn changes(settings: &Settings, goal: &Goal) -> Option<usize> {
+    let repo = Repo {
+        git: &settings.git(),
+        dir: Path::new(goal.text("worktree")?),
+    };
+    repo.changes()
+}
+
 /// Fill in one fact. The answers of checks, and whether a prompt has arrived, are not among the facts.
 pub fn supply(
     settings: &Settings,

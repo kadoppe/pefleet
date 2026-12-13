@@ -41,6 +41,8 @@ impl Goal {
             return self.holds(park_holds);
         }
         match self.status() {
+            // Its conditions answer without a person.
+            Status::Gate { .. } if self.asks_conditions() => Vec::new(),
             Status::Gate { errand: None, .. } | Status::Park { .. } => {
                 self.holds_by_status(park_holds)
             }

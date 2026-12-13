@@ -65,6 +65,22 @@ the record goes away, and the log says so. Nothing else happens.
 
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
 
+`conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
+that sender, or is not `asking` any more, the answer is `stale`.
+
+## `conditions.json`
+
+This file is about the programs that can open a gate in the place of a person: `approve_if` of a gate. The goal has a record of them in `conditions` for as long as it is at the gate.
+`gate` and `since` say for which stop it is. With any other values, it does not count.
+
+| `state` | Meaning |
+|---|---|
+| `due` | The next round asks them. Nobody has been told of the stop yet |
+| `asking` | They are being asked about `commit`, by the process `sender` |
+| `person` | The gate is up to a person, and `why` says why. `name` is the condition that did not agree, if it was one |
+
+There is no way back from `person`.
+
 ## `times.json`
 
 This file is about the record of times, the key `times` of a goal. Nearly every event that moves a goal changes it, so the cases in all other files
@@ -72,6 +88,14 @@ leave it out: there, the test removes `times` from the goals before it compares 
 
 In the record, `steps` has the sums up to `at`, and `step` and `state` say what has been counted since then. Both are missing if nothing is being counted.
 `partial` is `true` if a part of the time is not known. `visits` says how often the goal came to the step.
+
+## `usage.json`
+
+This file is about the record of requests, the key `usage` of a goal. Each new `token` adds an entry, so the cases in all other files leave this key out too.
+
+In an entry, `step` is the step that the request was for, or the gate if it was an errand. `arrived` is `true` once that is known. `used` has the tokens by model. It is `null` if they are unknown, and missing until `counted` has stored them. `partial` is `true` if requests are missing. `blurred` is `true` if one is missing right after this entry: what the agent says about it can then include the work of that one, so it is unknown.
+
+In the event `counted`, `answers` has what the caller knows about each request: `{"used": {...}}`, `"not_there"` if the agent has records without this request, or `"unknown"`.
 
 ## Refusals
 
@@ -103,7 +127,8 @@ and at least one of these:
 | `waits_for` | For each goal named that has not started or waits for its turn: what it waits for, as `list` shows it. Empty if the next round starts it |
 | `next_check` | The goal whose check begins next, or `null` |
 | `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. The main README explains the keys |
-| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
+| `usage` | For each goal named: with these `answers` about its requests, is its record `complete`, and what have its `steps` used? `null` stands for unknown |
+| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done and a gate whose conditions have not answered yet, `waiting_for_a_person` the other goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## `problems.json`
 

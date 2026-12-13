@@ -46,11 +46,11 @@ fn row(
     } else {
         "-".into()
     };
-    let mut note = note(settings, queue, goal, quiet.long, now);
-    if goal.is_urgent() {
-        let rest = note.map_or(String::new(), |note| format!("; {note}"));
-        note = Some(format!("urgent{rest}"));
-    }
+    let opened = goal.opened().into_iter();
+    let opened = opened.map(|(gate, by)| format!("{gate} opened without a person ({by})"));
+    let notes = note(settings, queue, goal, quiet.long, now).into_iter();
+    let urgent = goal.is_urgent().then(|| "urgent".to_string()).into_iter();
+    let notes: Vec<String> = urgent.chain(notes).chain(opened).collect();
     [
         goal.id().into(),
         if status.is_null() {
@@ -61,7 +61,11 @@ fn row(
         goal.step_label(),
         quiet.text,
         waiting,
-        note.unwrap_or_else(|| "-".into()),
+        if notes.is_empty() {
+            "-".into()
+        } else {
+            notes.join("; ")
+        },
     ]
 }
 
@@ -113,6 +117,7 @@ fn note(
         return Some(text(reason));
     }
     match status {
+        Status::Gate { .. } if goal.asks_conditions() => Some("asking its conditions".into()),
         Status::Gate { since, .. } => {
             let step = goal.cur_step();
             let mut note = "waiting for review".to_string();
@@ -137,6 +142,10 @@ fn note(
             let warned = goal.warned();
             if !warned.is_empty() {
                 note += &format!(" ({warned})");
+            }
+            let reason = goal.conditions().and_then(|conditions| conditions.reason());
+            if let Some(reason) = reason.filter(|reason| *reason != warned) {
+                note += &format!(" ({reason})");
             }
             for watch in watch_notes(settings, queue, goal) {
                 note += &format!("; {watch}");

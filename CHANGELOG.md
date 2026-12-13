@@ -9,11 +9,36 @@ What users notice, newest version first. The version is that of the program. Bef
 - **Goals start in another order,** also with your own pipelines. No goal takes a resource any more that a goal ahead of it needs, see "Who goes first" in the README. A goal under way can therefore become `waiting` between two steps to let another one pass.
 - **Scripts that read `pefleet next` or `(ready)` in `pefleet list`** get fewer goals. `next` leaves out goals that have to let another one pass. `(ready)` now means that the next round starts the goal. Where only a slot is missing, `list` shows `slot`, and where a goal ahead needs the resource, `turn:ID`.
 - **To let approved goals land without waiting for a slot,** restart the daemon. Goals that are in the queue already have a copy of their steps: stop the daemon, add `"past_limit": true` to their step `land` in `queue.json`, run `pefleet check`, and start it again. Copies of the shipped pipelines and pipelines of your own need the key too. Without it, they go on working as before, apart from the order.
+- **The directory of your queue must not become part of the repository while the daemon runs either.** If a pull or the landing of a goal does that, the daemon starts nothing more with the files in it, sends one notification and ends. The goals wait. `pefleet check` says what you can do. After that, look into the directory, and start the daemon again.
 
 ### Added
 
 - `pefleet urgent ID` puts a goal first. It comes before all others in line, and one such goal at a time also starts although `PEFLEET_MAX_PARALLEL` goals run already. The command says what the goal still waits for. `--off` takes the mark back, and it ends when the goal is done. Restart the daemon after the update, because an older one ignores the mark.
+- A project can bring rules, prompts, pipelines, checks, a setup and some settings for everybody, in `.pefleet-project` on its base branch. pefleet uses them only after you have looked at them with `pefleet allow`, and goes on with that version until you allow another one. If a project adds the directory, `add`, `start` and other commands that start work stop until you have decided. `PEFLEET_PROJECT=0` ignores it. See "Sharing with a team" in the README.
+- `pefleet times --tokens` shows the tokens that goals have used, with those of subagents, and with an ID for each step. New input, input written to the cache, input from the cache and output are apart, and `--json` also keeps the models apart. The numbers are a lower bound: what Claude Code does for itself, such as titles and parts of the compaction, is not in its transcript. Restart the daemon after the update. Goals that are under way now are incomplete.
 - The last step of a pipeline can have `past_limit`. It then begins although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. `land` in `full-trunk` and `quick-trunk` has it, so an approved goal lands as soon as `suite` and `land` are free.
+- Workers can run in tmux 3.2 or later, with Claude Code 2.1.335 or later: `PEFLEET_BACKEND=tmux`, or `add --backend tmux` for one goal. Herdr stays the default. Restart the daemon after the update: an older one parks such goals.
+- `pefleet start` runs the daemon in the background, so it no longer needs a window. It goes on when you close the terminal. `run` still runs it in the foreground.
+- `list` says on the standard error if no daemon runs although there is something to do. The table stays the same.
+- The log says where pefleet crashed, and when the daemon was stopped. Before, the place of a crash was only on the screen, and the end nowhere.
+- A plugin for Claude Code with two skills, for the agent that you talk to: `add-goals` turns a wish into goals, and `operate` looks after a queue. Install it with `claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git`.
+- `pefleet extension run` tries a check or a watcher without a goal, and says what pefleet would do with its answer. With `--goal`, it uses the worktree of a goal and a copy of its state directory. Nothing in pefleet changes, but the program itself runs for real.
+- A check or watcher that changes something can say so: `# pefleet-changes: sends a mail`. `extension run` then refuses it without `--for-real`. `trunk/land` and `github/pr` have this line. If you have your own copy of one of them, add it.
+- The lines `# pefleet-needs:` and `# pefleet-changes:` may be indented, and the blank after `#` may be missing.
+
+### Changed
+
+- The daemon waits while another git command changes the main checkout, such as a pull or a `git commit -a` whose editor is open. After a minute, it tells you.
+- `pefleet stop` works without `PEFLEET_HOME` if your `.pefleet` is part of the repository, unless git tracks `daemon.pid` or `daemon.lock` in it or the directory itself as a link or a submodule.
+- You can close the Herdr pane in which you started the daemon with `pefleet start`. It should also work to start it outside of Herdr, but that has never been tried. If you use a named session of Herdr, set `HERDR_SESSION` there.
+- `stop` waits until the daemon has ended, for up to 10 seconds. You can use `start` right after it.
+- The daemon ends before its next round if `.pefleet` has been removed, moved or replaced. Before, it went on where nobody could find it, next to a new one.
+- `wait` names `pefleet start` when no daemon runs.
+- The first `pefleet wait` says on the standard error that it shows what waits already, and that from now on `wait` ends only when something new happens.
+
+### Fixed
+
+- A daemon that was killed no longer counts as running when another program has got its process number. `stop` would have ended that program. This does not hold yet for a daemon of 0.6.0 or older. If `start` says that such a daemon runs and it does not, remove the file that it names.
 
 ## 0.6.0 - 2026-12-13
 

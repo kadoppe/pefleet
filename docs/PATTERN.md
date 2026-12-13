@@ -8,13 +8,13 @@ side, the person loses track of which ones have finished, which ones are stuck, 
 next. The decisions below hand that tracking over to code.
 
 The setup in mind is several interactive coding agents (here, Claude Code), each running in a
-terminal that programs can control (here, [Herdr](https://herdr.dev) or
-[Rex](https://www.superlogical.com/rex)). The text says "the terminal" where a point holds for both,
-and names one of them where it does not.
+terminal that programs can control (here, [Herdr](https://herdr.dev),
+[Rex](https://www.superlogical.com/rex) or [tmux](https://github.com/tmux/tmux)). The text says "the
+terminal" where a point holds for all of them, and names one where it does not.
 
 Unless the text says otherwise, observations from running the minimal implementation were made on
-Herdr with Claude Code. They explain why a decision was made, and do not claim that Rex behaves the
-same way. The last section lists what is not implemented.
+Herdr with Claude Code. They explain why a decision was made, and do not claim that the others behave
+the same way. The last section lists what is not implemented.
 
 ## Overview and terms
 
@@ -49,7 +49,8 @@ pending ----> launching ----> running ----> done
 `park` means that the goal does not move on by itself and waits for a person. See "Timeouts and
 park". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
 list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
-the goal goes straight from `running` back to `launching`.
+the goal goes straight from `running` back to `launching`. A launch that is put off before its prompt is
+sent goes back to `waiting`.
 
 ## Why dependencies and resources are declared separately
 
@@ -272,6 +273,14 @@ for obstacles before the first goal reads it. Nobody else knows: a table in the 
 wrong as soon as somebody copies and changes a check, and a check that is asked could do its work
 instead of answering.
 
+Somebody who writes a check wants to see it run before a goal depends on it. The command for that runs
+the program as it is, in the working tree as it is. A copy of the repository would lack installed
+packages, and people would trust a sandbox that is none. Only the author knows whether a program
+changes something, so the check says it in a comment, and is then not run without a further word. What
+the orchestrator would do with the answer is asked of the same rules that a round uses, about a goal
+that exists only in memory. The state of a real goal is copied for this. Such a run never says that the
+goal is parked, because the check that lands work takes that for a person who has looked.
+
 ## A separate working directory for each goal
 
 Parallel workers in one checkout read each other's half-edited files and overwrite the same ones.
@@ -320,6 +329,15 @@ repository, in the main checkout, and every command finds it from everywhere.
   the orchestrator stops before it uses any of it. It compares what the file system finds, not names, because
   two spellings that git tells apart can be the same directory. If git cannot answer, it stops too. A person
   can still name such a directory in the environment, because then somebody has decided it.
+- **The answer does not last.** A pull can add files while the daemon runs, also where git ignores the
+  directory. So the daemon asks again before it uses a file, and once more when a check or a watcher has
+  ended, because that can take long. Once per round would not be enough for that reason. git writes the files
+  before it lists them, and a lock file shows that it is at work, so the daemon waits for that. A copy of the
+  person's files from the start would not help with the queue itself, which can be replaced too, and an edit
+  of one's own rules would no longer count at once.
+- **After a no, the daemon ends.** It treats that like a signal, so no goal fails, and a launch is put off.
+  It does not wait for a better answer. When git has forgotten the files, they may still be there, and only
+  a person can tell whose they are. Starting the daemon again is that decision.
 - **Where git cannot name the main checkout, it does not guess.** This is so for a bare repository. The
   place has to be set once.
 
@@ -573,6 +591,12 @@ does not know, the orchestrator waits for a change as above, but never sends aga
 waits for a person is better than the same work done twice. If the terminal refused because the
 agent sits at a dialog, the goal is parked at once.
 
+A terminal may also be able to confirm the arrival by itself. The driver for tmux can: a hook in the
+agent reports each request with its text, so no change of status has to be interpreted. If the report
+does not come in time, the goal is parked without another look at the status. A dialog that opened
+between the paste and Enter would look like a change. The report also shows whether a draft in the
+input line was sent along with the request, which nobody can see beforehand.
+
 If the agent is already blocked by an approval or a question, nothing is sent. Text typed into a
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
 right after starting is not started again. On Herdr, in a directory that was not trusted yet, the
@@ -580,7 +604,7 @@ agent stopped at the question whether to trust the folder, and the goal was park
 
 ## Keeping the terminal replaceable
 
-Workers can run in Herdr or in Rex. This is cheap to support because the orchestrator needs very
+Workers can run in Herdr, in Rex or in tmux. This is cheap to support because the orchestrator needs very
 little from a terminal:
 
 - open a place for a worker in a directory without stealing the focus
@@ -603,9 +627,19 @@ wrong terminal. It also means that goals on different backends can run side by s
 
 A live agent that reports nothing counts as blocked. It may be showing a screen that the terminal
 does not recognize. Typing into an unknown screen is worse than stopping, so the goal is parked and
-a person looks. This case comes up under Rex. If no agent is alive either, the worker is gone.
+a person looks. This case comes up under Rex and in tmux. If no agent is alive either, the worker is gone.
 
-The differences between the two stay inside the backend functions.
+The state does not have to come from the terminal. tmux knows which process runs in a pane, and
+nothing about what it does. Reading the screen would be a guess that breaks with the next version of
+the agent, and a wrong guess types into a dialog. So the agent is asked, in two ways. Its hooks say
+exactly when a request arrived, when a turn ended and what the last message was, but not when a
+person has answered a dialog, and nothing after a crash. Its list of sessions knows about dialogs,
+but calls an agent busy while a command runs in the background after the turn. The state needs both.
+If one is missing, nobody knows the state, and the worker counts as blocked. An agent that is too old
+to have all the hooks is refused before it starts, because nothing would show later that one is
+missing.
+
+The differences between the terminals stay inside the backend functions.
 
 - **Sending.** Herdr has one command that submits a prompt. Under Rex, the text and Enter are sent
   separately, with a moment in between. The agent needs time to take in a long paste, and an Enter
@@ -616,9 +650,15 @@ The differences between the two stay inside the backend functions.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
+  In tmux neither would do. A new server gives out the same pane IDs again, and a person can rename a
+  session. So the pane gets a mark of pefleet's own when it is opened, and only the mark counts.
+- **Sharing.** Two queues on one machine can have goals with the same ID. Each queue has a tmux server
+  of its own, with a name derived from its directory. One server with longer session names would also
+  keep them apart, but the configuration of the first queue would count for all, and ending the server
+  of one would end the workers of the others.
 
-The same test suite runs against stubs of both terminals. A test describes what the worker does, not
-how the terminal reports it, so the rules in this document are checked on both. Only where the
+The same test suite runs against stubs of all three terminals. A test describes what the worker does, not
+how the terminal reports it, so the rules in this document are checked on each. Only where the
 backends differ on purpose, as with retries at startup, do the expectations differ.
 
 ## Detecting stalls
@@ -1191,6 +1231,24 @@ Sometimes the old behavior is what you want: a script that waits for the daemon 
 where no daemon should stay around. A setting brings it back, so that the daemon ends when no goal
 can move on automatically.
 
+### A daemon that nobody watches
+
+The daemon has little to show, so it should not need a window that somebody could close. It runs in a
+session of its own, and no hangup of a terminal reaches it. But then nobody sees it end either. Three
+things follow.
+
+**Others have to be able to tell whether it runs.** A file with its process ID is no proof. A daemon
+that is killed leaves the file behind, and the system gives the number to another program. Whoever
+then stops "the daemon" ends that one. So the daemon holds a lock of the system for as long as it
+lives. The system releases the lock however the process ends, and says which process holds it. The file
+with the ID stays for older versions, and for file systems without locks.
+
+**Everything it says has to go to the log,** also a crash, and what it says before it is ready. The
+command that starts it waits until it is ready, and passes on the reason if it fails.
+
+**The place where people look at the goals has to say that nothing moves them.** The list does so if a
+daemon would have something to do. It says this apart from the table, because programs read that.
+
 ### Looking after goals while they wait
 
 A goal at a gate used to be left alone completely. That is fine for an hour. Over days, the main
@@ -1263,6 +1321,27 @@ those that were taken over. A number that is known to be too small is more usefu
 wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
+
+### What the work costs
+
+Code that controls agents uses no tokens, but the agents do. To see which step is the expensive one, the minimal
+implementation counts them in the transcripts. Real ones show what is easy to get wrong:
+
+- One answer has a record for each of its blocks, and each repeats the numbers of the whole answer. Count an answer
+  once, by its ID.
+- One answer can stand for several calls, also to other models. The numbers at the top leave some of them out.
+- Subagents write to files of their own.
+- After a compaction, old requests appear again behind newer ones. So a request begins at the earliest time of its
+  token, and an answer belongs to the last request that began before it in the same session. The order of the lines
+  says nothing.
+- Some of what the agent uses is not recorded at all. The sum is a lower bound, and has to be called one.
+
+The queue keeps which token was for which step, because a worker can be replaced, and one session can have several
+steps. The numbers are read when a person asks, and stored once when the goal is done, since the agent deletes old
+transcripts. Nothing reads them in every round.
+
+Kinds of tokens and models stay apart, because their prices differ a lot. A format that nobody has promised can change,
+so whatever is not understood makes the answer "unknown". A number that leaves something out would look right.
 
 ### Telling an agent that something happened
 
@@ -1346,6 +1425,35 @@ next request.
 
 Commands can still work on the same queue with a different version of the code than the daemon. Stop
 the daemon before a change to the format of the queue.
+
+## Files that a project brings
+
+A team wants the same rules and checks on every machine, so they belong into the repository. But a check is a
+program that runs with the permissions of the person, and a rule is an instruction to an agent that may
+run without permission checks. The same push that shares them could run anything on every machine.
+
+- **The base branch counts, and not a checkout.** What is in a checkout depends on the branch that
+  happens to be there, and a worker can edit it. What is in a worktree is the work itself: a worker would
+  change its own checks with a commit.
+- **pefleet uses a copy that the person has allowed.** The base branch moves without them, because
+  pefleet fetches it. So the files are copied at the moment of the permission, and the version is the ID
+  of the git tree, which changes with every byte. A tool that has only the new file has to stop at every
+  change. With the copy, a new version stops nobody: the work goes on with the old one until
+  somebody has looked.
+- **Before the first permission, work stops.** Going on without the checks of the team would be worse, because
+  nobody would notice.
+- **What is shown is what runs.** The files are shown from the copy and not with `git diff`, because attributes in
+  the repository can hide a file from that, or change its lines. Characters that a terminal does not show are written
+  out, and long lines are broken before the terminal does it, so that none looks like several. Links, and names that lead out of the directory, are refused.
+- **Settings are data, and only a few are allowed.** A script could set anything, depending on the machine, and
+  nobody could show its values. The list has what a project may set, not what it may not. So a new setting that
+  names a program is refused until somebody decides otherwise.
+- **The person wins over the project.** A tool on somebody's own machine cannot enforce anything, and people would
+  switch off a project that gets in their way. Rules are the exception: they add up, because a person usually
+  wants to add one and not to copy all.
+
+This is no protection against a worker that wants to get around it. Without a sandbox, it could change the copy, or
+give the permission itself.
 
 ## What the minimal implementation does not do
 

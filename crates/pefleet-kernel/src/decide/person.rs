@@ -3,14 +3,18 @@
 use super::round::Look;
 use super::{Done, Work};
 use crate::effect::{Kind, Need, Refusal, What};
-use crate::event::{Answer, CheckResult, Facts, Origin, Stop};
+use crate::event::{Answer, By, CheckResult, Facts, Origin, Stop};
 use crate::json::{self, get};
 use crate::queue::{Check, Goal, Stamp};
 use crate::rules::dependency;
 use crate::status::Status;
 use crate::text;
+use serde_json::Value;
 
 const ANYWAY: &str = "(use done to finish it anyway, or continue to resume the work)";
+
+/// Conditions have an event of their own, which says for which commit they agree.
+const NOT_SO: &str = "conditions cannot approve or reject like a person";
 
 impl Work<'_> {
     /// Is the goal stopped where a verdict from outside says? Checked so that a verdict does not count for a
@@ -47,8 +51,10 @@ impl Work<'_> {
     }
 
     pub fn approve(&mut self, id: &str, by: &Origin, stop: Option<&Stop>, commit: &str) -> Done {
-        if by.verdict().is_some() {
-            self.at_stop(id, stop)?;
+        match by.kind() {
+            By::Person => {}
+            By::Verdict(_) => self.at_stop(id, stop)?,
+            By::Conditions => return Err(Refusal::no(NOT_SO)),
         }
         let at_gate = |g: &&Goal| matches!(g.status(), Status::Gate { .. });
         let Some(goal) = self.queue.goal(id).filter(at_gate) else {
@@ -58,10 +64,9 @@ impl Work<'_> {
             let watcher = json::text(get(goal.get("errand"), "watcher"));
             return Err(Refusal {
                 // A verdict from outside is kept until the errand has ended.
-                kind: if by.verdict().is_some() {
-                    Kind::Wait
-                } else {
-                    Kind::No
+                kind: match by.kind() {
+                    By::Verdict(_) => Kind::Wait,
+                    By::Person | By::Conditions => Kind::No,
                 },
                 text: format!(
                     "the worker of {id} is on an errand from {watcher}, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
@@ -70,19 +75,25 @@ impl Work<'_> {
         }
         let (label, gate) = (goal.step_label(), goal.step_name());
         let now = self.now;
-        self.queue.approve(id, self.config.park_holds, now, by);
+        self.queue
+            .approve(id, self.config.park_holds, now, by, &Value::Null);
         self.update(id, |g| g.mark_reached(commit, now));
-        self.log(match by.verdict() {
-            None => format!("APPROVE {id}: approved {label}"),
-            Some(file) => {
+        self.log(match by.kind() {
+            By::Person | By::Conditions => format!("APPROVE {id}: approved {label}"),
+            By::Verdict(file) => {
                 let source = &by.source;
                 format!("VERDICT {id}: approved gate {gate} (by {source}, {file})")
             }
         });
         match self.goal(id).status() {
-            Status::Waiting { .. } if by.verdict().is_none() => self.reply_next_round(id),
+            Status::Waiting { .. } if by.kind() == By::Person => self.reply_next_round(id),
             Status::Waiting { .. } => {}
-            _ => self.after_advance(id),
+            _ => {
+                self.after_advance(id);
+                if by.kind() == By::Person {
+                    self.reply_if_due(id);
+                }
+            }
         }
         Ok(())
     }
@@ -95,8 +106,10 @@ impl Work<'_> {
         by: &Origin,
         stop: Option<&Stop>,
     ) -> Done {
-        if by.verdict().is_some() {
-            self.at_stop(id, stop)?;
+        match by.kind() {
+            By::Person => {}
+            By::Verdict(_) => self.at_stop(id, stop)?,
+            By::Conditions => return Err(Refusal::no(NOT_SO)),
         }
         let stopped = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
         let Some(goal) = self.queue.goal(id).filter(stopped) else {
@@ -113,13 +126,13 @@ impl Work<'_> {
             None => goal.agent_idxs_before(goal.step_idx()).pop(),
         };
         let Some(position) = position else {
-            return Err(Refusal::no(match (to, by.verdict()) {
-                (to, Some(_)) => {
+            return Err(Refusal::no(match (to, by.kind()) {
+                (to, By::Verdict(_)) => {
                     let to = to.unwrap_or("(not given)");
                     format!("not a work step at or before the current one: {to}")
                 }
-                (Some(to), None) => format!("{to} is not a work step at or before the current one"),
-                (None, None) => format!(
+                (Some(to), _) => format!("{to} is not a work step at or before the current one"),
+                (None, _) => format!(
                     "{id} has no work step before the current one (use continue to resume the same step)"
                 ),
             }));
@@ -127,14 +140,14 @@ impl Work<'_> {
         self.queue
             .reject(id, position, feedback, self.config.park_holds, self.now, by);
         let step = self.goal(id).step_label();
-        match by.verdict() {
-            None => {
+        match by.kind() {
+            By::Person | By::Conditions => {
                 self.log(format!("REJECT {id}: sent back to step {step}"));
                 self.reply(format!(
                     "{id}: the next round resumes it with your feedback (use run or tick if no daemon is running)"
                 ));
             }
-            Some(file) => {
+            By::Verdict(file) => {
                 let source = &by.source;
                 self.log(format!(
                     "VERDICT {id}: rejected at gate {gate}, back to step {step} (by {source}, {file})"
@@ -287,7 +300,10 @@ impl Work<'_> {
         ));
         match self.goal(id).status() {
             Status::Waiting { .. } => self.reply_next_round(id),
-            _ => self.after_advance(id),
+            _ => {
+                self.after_advance(id);
+                self.reply_if_due(id);
+            }
         }
         Ok(())
     }
@@ -333,6 +349,10 @@ impl Work<'_> {
                     false => "It is running, and its next steps come first",
                 }
                 .into();
+            }
+            _ if goal.asks_conditions() => {
+                return "Its gate has conditions that can open it, and it comes first when it goes on"
+                    .into();
             }
             _ => return "It waits for a person, and comes first when it goes on".into(),
         }
@@ -408,7 +428,13 @@ impl Work<'_> {
             g.end_errand("cancelled", None, now);
             g.set("status", status);
             g.set("marked_by_human_at", now);
-            g.del(&["idle_since", "park_reason", "done_ready_at", "released"]);
+            g.del(&[
+                "idle_since",
+                "park_reason",
+                "done_ready_at",
+                "released",
+                "conditions",
+            ]);
             if status == "done" {
                 g.del(&["urgent_at"]);
             }
