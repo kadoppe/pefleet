@@ -1421,6 +1421,8 @@ examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 packaging/                   what a release needs, with the Homebrew formula
 tests/run.sh                 more tests for the whole program, in bash
+tests/extensions.sh          tests for the scripts in extensions/, without pefleet
+tests/lib.sh                 what these two share
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
 tests/fake-tmux              stand-in for tmux

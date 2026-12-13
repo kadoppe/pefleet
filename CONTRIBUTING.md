@@ -22,6 +22,9 @@ cargo test -p pefleet lock
 # The whole program from outside, as far as these tests are in Rust
 cargo test -p pefleet --test outside
 
+# The scripts in extensions/, which need no pefleet
+tests/extensions.sh
+
 # The others: those about a terminal on each stand-in, and the general ones once
 cargo build --release
 tests/run.sh
@@ -44,7 +47,9 @@ TEST_JOBS=1 tests/run.sh
 
 `tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
 
-At the end, `tests/run.sh` names the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
+`tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/lib.sh` or the file itself. No other change can make it fail.
+
+At the end, both name the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
 
 Scripts have to work with bash 3.2, which comes with macOS. They find bash through `PATH`, so on macOS, put that one first:
 
@@ -54,13 +59,13 @@ ln -s /bin/bash "$dir/bash"
 PATH="$dir:$PATH" tests/run.sh
 ```
 
-While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/run.sh` without any arguments:
+While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/extensions.sh` and `tests/run.sh` without any arguments:
 
 ```bash
 cargo fmt --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
-shellcheck path/to/script    # every script that you changed. tests/run.sh needs -S warning
+shellcheck path/to/script    # every script that you changed. tests/run.sh and tests/extensions.sh need -x -S warning
 ```
 
 GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
@@ -71,6 +76,7 @@ GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for 
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
   - A driver or another part of the program: `crates/pefleet/tests/`, or next to the code if it is private.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
+  - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
 - **The README**, if something in it is no longer true or is missing. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).
