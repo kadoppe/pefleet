@@ -281,8 +281,12 @@ impl Engine {
         ));
         let mut waiting = false;
         loop {
-            self.tick();
+            // Also if nothing is to be used: commands already refuse the directory, so the person has to hear of it.
+            if self.need_own_home().is_ok() {
+                self.tick();
+            }
             if self.settings.stopped() {
+                self.tell_refusal();
                 return Err(Failure::Exit(INTERRUPTED));
             }
             // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
@@ -368,10 +372,10 @@ struct Daemon(PathBuf);
 
 impl Daemon {
     fn register(home: &Path) -> Result<Daemon, Failure> {
-        if let Some(pid) = daemon(home) {
+        if let Some(pid) = files::daemon(home) {
             return Err(Failure::Told(format!("already running (PID {pid})")));
         }
-        let path = home.join(PID_FILE);
+        let path = files::pid_file(home);
         fs::write(&path, format!("{}\n", process::id()))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
         Ok(Daemon(path))
@@ -380,23 +384,10 @@ impl Daemon {
 
 impl Drop for Daemon {
     fn drop(&mut self) {
-        if read_pid(&self.0).is_some_and(|pid| pid.unsigned_abs() == process::id()) {
+        if files::read_pid(&self.0).is_some_and(|pid| pid.unsigned_abs() == process::id()) {
             let _ = fs::remove_file(&self.0);
         }
     }
-}
-
-const PID_FILE: &str = "daemon.pid";
-
-/// The PID of the daemon, if one is running
-pub fn daemon(home: &Path) -> Option<i32> {
-    read_pid(&home.join(PID_FILE)).filter(|pid| store::is_alive(*pid))
-}
-
-/// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
-fn read_pid(path: &Path) -> Option<i32> {
-    let pid = fs::read_to_string(path).ok()?;
-    pid.trim().parse().ok().filter(|pid| *pid > 0)
 }
 
 #[cfg(test)]

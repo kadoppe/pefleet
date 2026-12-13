@@ -76,6 +76,9 @@ struct View {
     #[serde(default, deserialize_with = "given")]
     next_check: Option<Value>,
     outlook: Option<Value>,
+    claimable: Option<Vec<String>>,
+    #[serde(default)]
+    waits_for: BTreeMap<String, Vec<String>>,
     #[serde(default)]
     times: BTreeMap<String, Value>,
 }
@@ -179,6 +182,16 @@ fn wrong_views(case: &View) -> Vec<String> {
             "summary": found.summary,
         });
         answers.push(("outlook".into(), outlook.clone(), answer));
+    }
+    if let Some(claimable) = &case.claimable {
+        let found = queue.claimable(case.config.park_holds);
+        let found: Vec<&str> = found.into_iter().map(Goal::id).collect();
+        answers.push(("claimable".into(), json!(claimable), json!(found)));
+    }
+    for (id, reasons) in &case.waits_for {
+        let next_round = queue.next_round(&case.config);
+        let answer = json!(queue.waits_for(goal(id), &next_round, &case.config));
+        answers.push((format!("waits_for of {id}"), json!(reasons), answer));
     }
     for (id, times) in &case.times {
         let answer = json!(goal(id).times(case.now));
@@ -348,10 +361,11 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 21] = [
+const EVENTS: [&str; 22] = [
     "learned",
     "launched",
     "launch_failed",
+    "launch_put_off",
     "delivered",
     "not_delivered",
     "recovered",

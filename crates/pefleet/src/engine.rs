@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
 
-use crate::drivers;
+use crate::drivers::{self, program::Program};
 use crate::settings::Settings;
 use crate::store::{Locked, Store};
 
@@ -118,8 +118,20 @@ impl Engine {
     }
 
     pub fn notify(&self, title: &str, body: &str) {
+        let own = self.settings.notifier();
+        let in_home = |own: Program| self.is_in_home(own.path.as_ref());
+        // The notification is shown in any case, also if this process has to end.
+        let trusted =
+            !own.is_some_and(in_home) || self.need_own_home().is_ok() || self.has_own_home();
+        self.show(title, body, trusted);
+    }
+
+    /// The same without a question to git. Unless `trusted`, a program in the directory of the queue does not run,
+    /// and the terminal shows the notification.
+    pub fn show(&self, title: &str, body: &str, trusted: bool) {
+        let own = self.settings.notifier();
+        let own = own.filter(|own| trusted || !self.is_in_home(own.path.as_ref()));
         if let Some(terminal) = self.settings.terminal(&self.settings.backend) {
-            let own = self.settings.notifier();
             drivers::notify(own.as_ref(), &*terminal, title, body);
         }
     }
