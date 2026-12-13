@@ -9,7 +9,7 @@ Usage: pefleet <command> [arguments]
                              --pipeline NAME     steps from pipelines/NAME.json
                              --artifact PATH     a file that must exist at the end (repeatable)
                              --timeout-min N     --cwd DIR      --base REF
-                             --copy PATH         --setup CMD    --backend herdr|rex
+                             --copy PATH         --setup CMD    --backend herdr|rex|tmux
                              --branch NAME       --agent-args ARGS
   adopt <id> <prompt> --branch NAME --at STEP [...]
                            take over existing work at a later step. Options:

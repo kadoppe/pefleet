@@ -18,11 +18,11 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, rounds, stop, store, times};
+use crate::{adopt, facts, files, launch, list, rounds, stop, store, times};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--steps-file JSON | --pipeline NAME]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 
 pub type Done = Result<(), Failure>;
@@ -291,7 +291,9 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
     let goal = new_goal(&engine.settings, words)?;
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
-        let missing = files::missing(&engine.settings, queue.goals().last());
+        let goal = queue.goals().last();
+        let mut missing = files::missing(&engine.settings, goal);
+        missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
         if missing.is_empty() {
             return Ok(());
         }

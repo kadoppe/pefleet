@@ -6,11 +6,14 @@
 
 pub mod claude;
 pub mod delivery;
+pub mod desktop;
 pub mod git;
 pub mod herdr;
 pub mod processes;
 pub mod program;
+pub mod reports;
 pub mod rex;
+pub mod tmux;
 pub mod worktree;
 
 use std::fmt;
@@ -31,14 +34,14 @@ impl Place {
     }
 }
 
-/// Herdr finds a worker by its name, Rex by its place.
+/// Herdr finds a worker by its name, Rex by its place, and tmux by both.
 #[derive(Clone, Copy, Debug)]
 pub struct Worker<'a> {
     pub name: &'a str,
     pub place: &'a Place,
 }
 
-/// How to start the agent. Herdr wants its kind, Rex runs the kind as a command.
+/// How to start the agent. Herdr wants its kind, Rex and tmux run the kind as a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
     pub kind: String,
@@ -119,6 +122,14 @@ pub enum SendAnswer {
     Unknown,
     /// The command succeeded, and the terminal says no more than that.
     Accepted,
+    /// The agent itself has reported that it got the text. `alone` is false if there was other text with it,
+    /// such as a draft of a person.
+    Arrived { alone: bool },
+    /// The terminal has waited for such a report by itself, and there was none. The text may have been typed, so
+    /// it must not be sent again. Its status is no sign either: a dialog may have opened before the Enter.
+    NoSign,
+    /// Nothing was typed, and another attempt would fail in the same way.
+    CannotType,
 }
 
 impl SendAnswer {
@@ -134,6 +145,11 @@ impl SendAnswer {
 
 /// A terminal in which workers run.
 pub trait Terminal: Send + Sync {
+    /// Why this agent cannot run here, if that is known without trying.
+    fn refuses(&self, _launch: &LaunchSpec) -> Option<String> {
+        None
+    }
+
     /// Open a place without taking the focus.
     fn open(&self, opening: &Opening) -> Result<Place, String>;
 
@@ -147,7 +163,7 @@ pub trait Terminal: Send + Sync {
 
     fn state(&self, worker: &Worker) -> Presence;
 
-    /// Type a text and press Enter. None of the answers says whether the agent received it.
+    /// Type a text and press Enter. Only [`SendAnswer::Arrived`] says that the agent received it.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
     /// The recent output with wrapped lines joined. Empty if it cannot be read.
@@ -160,6 +176,11 @@ pub trait Terminal: Send + Sync {
     fn close(&self, workspace: &str) -> bool;
 
     fn notify(&self, title: &str, body: &str);
+
+    /// The command with which a person gets to see a worker, if the terminal does not show it by itself.
+    fn how_to_look(&self, _place: &Place) -> Option<String> {
+        None
+    }
 
     /// Taking over an agent that somebody else has started, if the terminal can do that.
     fn handover(&self) -> Option<&dyn Handover> {
@@ -349,6 +370,17 @@ fn found(value: &serde_json::Value, pointer: &str) -> Option<String> {
 fn beginning(answer: &str) -> String {
     let bytes = &answer.as_bytes()[..answer.len().min(200)];
     String::from_utf8_lossy(bytes).trim_end_matches('\n').into()
+}
+
+/// The last lines of a worker that has ended, for a message.
+fn last_words(output: &str) -> String {
+    let lines: Vec<&str> = output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let last = &lines[lines.len().saturating_sub(3)..];
+    let text: String = last.iter().map(|line| format!("{line} ")).collect();
+    text.chars().take(200).collect()
 }
 
 const AT_A_DIALOG: &str = "the agent stopped at a dialog right after it started";

@@ -60,3 +60,8 @@ jobs:
         run: tests/run.sh
         env:
           TEST_BACKEND: rex
+      - name: tests/run.sh on tmux
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: tests/run.sh
+        env:
+          TEST_BACKEND: tmux

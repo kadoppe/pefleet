@@ -155,5 +155,7 @@ pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
 pub fn remove_goal_state(settings: &Settings, id: &str) {
     if let Some(dir) = state_path(settings, id) {
         let _ = fs::remove_dir_all(dir);
+        // What its workers have reported. One that still runs goes on without it.
+        let _ = fs::remove_dir_all(settings.workers().join(id));
     }
 }

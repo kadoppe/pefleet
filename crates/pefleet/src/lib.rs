@@ -9,6 +9,7 @@ pub mod engine;
 pub mod extension;
 pub mod facts;
 pub mod files;
+pub mod flock;
 mod launch;
 mod list;
 pub mod request;

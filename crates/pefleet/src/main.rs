@@ -1,6 +1,8 @@
+use std::io::Read;
 use std::process::ExitCode;
 
 use pefleet::commands;
+use pefleet::drivers::reports;
 use pefleet::engine::{Failure, complain, say};
 use pefleet::settings::{self, Given, Stop};
 
@@ -16,6 +18,16 @@ fn main() -> ExitCode {
         .is_some_and(|word| word == "--version")
     {
         say(concat!("pefleet ", env!("CARGO_PKG_VERSION")));
+        return ExitCode::SUCCESS;
+    }
+    // The same holds for the hook of a worker, which nobody looks at and which must not cost time.
+    if let [word, file] = &given.arguments[..]
+        && word == "worker-event"
+    {
+        let mut input = Vec::new();
+        if std::io::stdin().read_to_end(&mut input).is_ok() {
+            reports::record(file, &input);
+        }
         return ExitCode::SUCCESS;
     }
     let loaded = match settings::load(&given) {

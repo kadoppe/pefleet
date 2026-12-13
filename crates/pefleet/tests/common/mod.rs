@@ -17,7 +17,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use pefleet::drivers::delivery::Pace;
 use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
+use pefleet::drivers::reports::Reports;
 use pefleet::drivers::rex::Rex;
+use pefleet::drivers::tmux::{Tmux, server_for};
 use pefleet::drivers::{Fact, Level};
 use pefleet::settings::Settings;
 use serde_json::{Value, json};
@@ -135,6 +137,43 @@ impl Stage {
         }
     }
 
+    /// A directory with the stand-in for Claude Code under its real name
+    pub fn agents(&self) -> PathBuf {
+        let dir = self.stub.join("bin");
+        if fs::create_dir(&dir).is_ok() {
+            std::os::unix::fs::symlink(root().join("tests/fake-claude"), dir.join("claude"))
+                .unwrap();
+        }
+        dir
+    }
+
+    pub fn tmux(&self) -> Tmux {
+        let program = self.fake("tmux");
+        Tmux {
+            server: server_for(&self.home()),
+            conf: "/dev/null".into(),
+            reports: Reports {
+                workers: self.home().join("workers"),
+                pefleet: executable(),
+                search_path: self.agents().into(),
+                config_dir: None,
+                env: program.env.clone(),
+                limit: Duration::from_secs(10),
+                pause: Duration::from_millis(5),
+            },
+            program,
+            ps: self.fake("ps"),
+            read_lines: 400,
+            ready_secs: 3,
+            enter_delay: Duration::ZERO,
+            verify: Duration::from_millis(50),
+            settle: Duration::from_millis(5),
+            second: Duration::from_millis(5),
+            osascript: Program::new(self.dir.join("no-osascript")),
+            notify_send: Program::new(self.dir.join("no-notify-send")),
+        }
+    }
+
     /// What the stand-in for the agent does with its next prompt. See tests/fake-herdr.
     pub fn behave(&self, name: &str, behavior: &str) {
         write(&self.stub.join("behavior").join(name), behavior);
@@ -165,6 +204,8 @@ impl Stage {
             ("PEFLEET_BACKEND", backend.into()),
             ("PEFLEET_HERDR", fake("fake-herdr")),
             ("PEFLEET_REX", fake("fake-rex")),
+            ("PEFLEET_TMUX", fake("fake-tmux")),
+            ("PEFLEET_TMUX_ENTER_DELAY", "0".into()),
             ("PEFLEET_PS", fake("fake-ps")),
             ("PEFLEET_NOTIFY", fake("fake-notify")),
             ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
@@ -226,7 +267,11 @@ impl Stage {
                 None => command.env_remove(name),
             };
         }
+        let mut path = self.agents().into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
         command
+            .env("PATH", path)
             .env("STUB", &self.stub)
             .env("LC_ALL", "en_US.UTF-8")
             .envs(self.variables(backend))

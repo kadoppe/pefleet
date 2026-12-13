@@ -9,6 +9,7 @@ What users notice, newest version first. The version is that of the program. Bef
 - `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
 - `pefleet times` shows how long goals have spent working, waiting for their turn, parked, at gates and on errands. With an ID, it does so for each step. `--json` is for other programs. Restart the daemon after the update: the times of goals that an older one moves are incomplete, and so are those of goals that are under way now.
 - `list` says how long a goal has been waiting at a gate.
+- Workers can run in tmux 3.2 or later, with Claude Code 2.1.335 or later: `PEFLEET_BACKEND=tmux`, or `add --backend tmux` for one goal. Herdr stays the default. Restart the daemon after the update: an older one parks such goals.
 
 ### Changed
 

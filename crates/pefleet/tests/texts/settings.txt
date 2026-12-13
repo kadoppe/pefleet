@@ -32,7 +32,7 @@ TIME MARK a: set to done by a person
 
 === another backend
 $ pefleet help
-! pefleet: invalid PEFLEET_BACKEND: tmux (use one of: herdr rex)
+! pefleet: invalid PEFLEET_BACKEND: zellij (use one of: herdr rex tmux)
 (exit code 1)
 
 === a file that ends pefleet

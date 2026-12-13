@@ -34,7 +34,7 @@
           ]
         },
         {"id": "b", "after": ["a", "a@look", "a@two"], "backend": "rex", "steps": null},
-        {"id": "c", "repo": "/r", "branch": "+odd, but git has accepted it"}
+        {"id": "c", "repo": "/r", "branch": "+odd, but git has accepted it", "backend": "tmux"}
       ]
     },
     "problems": []
@@ -52,7 +52,7 @@
         {"id": "branch-3", "branch": 5},
         {"id": "args", "agent_args": ["--model", "opus"]},
         {"id": "copy", "copy": ["", "/etc/x", "..", "a/../b", ".git", ".git/config", "fine"]},
-        {"id": "backend-1", "backend": "tmux"},
+        {"id": "backend-1", "backend": "zellij"},
         {"id": "backend-2", "backend": null},
         {"id": "setup", "setup": ["make"]}
       ]
@@ -71,7 +71,7 @@
       "copy: copy accepts only relative paths inside the repository: a/../b",
       "copy: copy accepts only relative paths inside the repository: .git",
       "copy: copy accepts only relative paths inside the repository: .git/config",
-      "backend-1: invalid backend: tmux",
+      "backend-1: invalid backend: zellij",
       "backend-2: invalid backend: null",
       "setup: setup must be a string (a shell command)"
     ]

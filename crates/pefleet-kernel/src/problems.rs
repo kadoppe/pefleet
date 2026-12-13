@@ -62,7 +62,11 @@ pub fn problems(queue: &Value) -> Result<Vec<String>, String> {
     })?);
     out.extend(all(&|goal, id, out| {
         let backend = get(goal, "backend");
-        if has(goal, "backend") && backend != "herdr" && backend != "rex" {
+        if has(goal, "backend")
+            && !["herdr", "rex", "tmux"]
+                .iter()
+                .any(|known| backend == *known)
+        {
             out.push(format!("{id}: invalid backend: {}", text(backend)));
         }
         Ok(())
