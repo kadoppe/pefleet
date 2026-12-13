@@ -451,13 +451,16 @@ const LATE_ERROR: &str = "error: argument 'auto' is invalid";
 /// typed until then went to the shell.
 #[test]
 fn herdr_agent_that_ends_before_it_reads_has_not_started() {
-    for (behavior, why) in [("start-late", "it has ended"), ("start-ends", "timeout")] {
+    for (behavior, why, attempts) in [
+        ("start-late", "it has ended", 1),
+        ("start-ends", "timeout", 3),
+    ] {
         let stage = Stage::new();
         stage.behave(NAME, behavior);
         let (place, _) = start(&stage.herdr(), &stage, &NOWHERE);
         let why = format!("cannot start the agent: {why}: {LATE_ERROR}");
         assert_eq!(place, Err(why));
-        assert_eq!(stage.count("calls.log", "agent start"), 3);
+        assert_eq!(stage.count("calls.log", "agent start"), attempts);
     }
 }
 
@@ -468,9 +471,10 @@ fn herdr_agent_that_is_slow_to_read_is_waited_for() {
     write(&stage.stub.join("unread"), "2");
     let place = start(&herdr, &stage, &NOWHERE).0.unwrap();
     // A request does not wait, because a person may act on the goal meanwhile.
-    write(&stage.stub.join("unread"), "9");
+    write(&stage.stub.join("unread"), "2");
     let why = "the agent does not read its terminal (prompt not sent)";
     assert_eq!(give(&herdr, &place).0, Delivery::Refused(why));
+    assert_eq!(stage.count("calls.log", "agent prompt"), 0);
     write(&stage.stub.join("unread"), "9");
     let why = "the agent did not accept input within 3s";
     assert_eq!(start(&herdr, &stage, &NOWHERE).0, Err(why.into()));

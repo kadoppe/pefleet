@@ -118,11 +118,11 @@ impl Herdr {
         Ok(Reader::NobodyYet)
     }
 
-    fn not_started(&self, why: &str, worker: &Worker) -> StartError {
-        StartError::Retry(match &*self.last_words(worker) {
+    fn not_started(&self, why: &str, worker: &Worker) -> String {
+        match &*self.last_words(worker) {
             "" => format!("cannot start the agent: {why}"),
             words => format!("cannot start the agent: {why}: {words}"),
-        })
+        }
     }
 
     fn process_info(&self, pane: &str) -> Value {
@@ -189,7 +189,11 @@ fn is_agent_itself(agent: &Value, info: &Value, first: &str) -> bool {
     let process = processes.find(|process| found(process, "/pid").as_deref() == Some(first));
     process.is_some_and(|process| {
         let names = ["/name", "/argv0", "/cmdline"].map(|field| found(process, field));
-        names.iter().flatten().any(|name| name.contains(&*kind))
+        let mut words = names
+            .iter()
+            .flatten()
+            .flat_map(|name| name.split_whitespace());
+        words.any(|word| word.rsplit('/').next() == Some(&*kind))
     })
 }
 
@@ -291,7 +295,10 @@ impl Terminal for Herdr {
         if end == End::Exited(0) {
             return match self.wait_for_reader(worker) {
                 Ok(Reader::Agent) => Ok(()),
-                Ok(Reader::Shell) => Err(self.not_started("it has ended", worker)),
+                // It did run, so it would end again.
+                Ok(Reader::Shell) => {
+                    Err(StartError::Final(self.not_started("it has ended", worker)))
+                }
                 Ok(Reader::NobodyYet) => Err(StartError::Final(format!(
                     "the agent did not accept input within {}s",
                     self.ready_secs
@@ -315,7 +322,7 @@ impl Terminal for Herdr {
                 let ended = ["timeout", "agent_start_failed", "agent_name_not_found"];
                 let why = code.unwrap_or_else(|| beginning(&out));
                 match ended.contains(&&*why) {
-                    true => self.not_started(&why, worker),
+                    true => StartError::Retry(self.not_started(&why, worker)),
                     false => StartError::Retry(format!("cannot start the agent: {why}")),
                 }
             }
