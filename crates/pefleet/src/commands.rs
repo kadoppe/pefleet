@@ -33,7 +33,16 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     {
         settings.stop = Some(stop::listen());
     }
-    let engine = Engine::new(settings);
+    // A daemon may be older than this executable. What a command does for a goal has to fit what the daemon does
+    // with it, so both use the same files.
+    if words.first().is_none_or(|word| word != "run") {
+        let pid = rounds::daemon(&settings.home);
+        let kept = pid.map(|pid| files::kept(&settings.home, pid));
+        if let Some(kept) = kept.filter(|kept| kept.is_dir()) {
+            settings.use_shipped(kept);
+        }
+    }
+    let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().unwrap_or((&"help", &[]));
     // Like no command at all
@@ -589,8 +598,7 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
 }
 
 fn stop_daemon(engine: &Engine) -> Done {
-    let pid = rounds::read_pid(&engine.settings.home.join("daemon.pid"));
-    let Some(pid) = pid.filter(|pid| store::is_alive(*pid)) else {
+    let Some(pid) = rounds::daemon(&engine.settings.home) else {
         say("No daemon is running");
         return Ok(());
     };

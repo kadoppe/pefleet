@@ -7,6 +7,7 @@ use pefleet_kernel::json::{get, items, text};
 use pefleet_kernel::{Goal, Status};
 
 use crate::settings::Settings;
+use crate::store;
 
 const KINDS: [&str; 3] = ["pipelines", "prompts", "extensions"];
 
@@ -24,6 +25,68 @@ pub fn shipped(executable: &Path) -> PathBuf {
     let above = place.ancestors().skip(1);
     let mut complete = above.filter(|dir| KINDS.iter().all(|kind| has(dir, kind)));
     complete.next().unwrap_or(place).into()
+}
+
+/// Where a daemon keeps its copy of the shipped files. The PID is part of it, so that nobody takes the copy of
+/// another daemon for that of the one that runs.
+pub fn kept(home: &Path, pid: i32) -> PathBuf {
+    home.join(KEPT).join(pid.to_string())
+}
+
+const KEPT: &str = "shipped";
+
+/// Copy the shipped files for this process, because an upgrade may remove them while it runs. The copy
+/// appears as a whole or not at all.
+pub fn keep(settings: &Settings) -> Result<PathBuf, String> {
+    forget(&settings.home);
+    let copy = kept(&settings.home, std::process::id().cast_signed());
+    let unfinished = copy.with_extension("new");
+    let failed = |path: &Path, error| format!("cannot create {}: {error}", path.display());
+    fs::create_dir_all(&unfinished).map_err(|error| failed(&unfinished, error))?;
+    for kind in KINDS {
+        let from = settings.dir.join(kind);
+        // An executable without its files does what it can.
+        if from.is_dir() {
+            copy_dir(&from, &unfinished.join(kind))?;
+        }
+    }
+    fs::rename(&unfinished, &copy).map_err(|error| failed(&copy, error))?;
+    Ok(copy)
+}
+
+/// The files can be read-only, as Homebrew makes them, and stay so. The directories are new ones, so that
+/// [`forget`] can remove it all. What is neither of them is left out, such as the link to nowhere with which
+/// an editor marks a file.
+fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+    let failed = |path: &Path, error| format!("cannot copy {}: {error}", path.display());
+    fs::create_dir(to).map_err(|error| failed(from, error))?;
+    for entry in fs::read_dir(from).map_err(|error| failed(from, error))? {
+        let entry = entry.map_err(|error| failed(from, error))?;
+        let (path, copy) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            copy_dir(&path, &copy)?;
+        } else if path.is_file() {
+            fs::copy(&path, &copy).map_err(|error| failed(&path, error))?;
+        }
+    }
+    Ok(())
+}
+
+/// Remove the copies of daemons that are gone, and nothing else that may be there. One that cannot be removed
+/// is in nobody's way.
+fn forget(home: &Path) {
+    for entry in fs::read_dir(home.join(KEPT))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let pid = name.strip_suffix(".new").unwrap_or(&name).parse::<i32>();
+        let ours = |pid: i32| pid.unsigned_abs() == std::process::id();
+        if pid.is_ok_and(|pid| pid > 0 && (ours(pid) || !store::is_alive(pid))) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
 }
 
 /// Find a file by its name: first the user's own, then the one that comes with pefleet. An absolute path

@@ -1,7 +1,7 @@
 //! Rounds: look at every goal once, one after the other. And the daemon, which does that again and again.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -12,7 +12,7 @@ use pefleet_kernel::{Effect, Event, Goal, Queue, Status, What};
 
 use crate::chain::{Chain, contain};
 use crate::engine::{Engine, Failure, complain, now};
-use crate::{facts, store, verdicts};
+use crate::{facts, files, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
 
@@ -198,8 +198,9 @@ impl Engine {
 
     /// Do rounds until nothing is left to do without a person, or longer if the settings say so. The caller
     /// has made sure that the queue has no problems.
-    pub fn run(&self) -> Result<(), Failure> {
-        let _daemon = Daemon::register(self.settings.home.join("daemon.pid"))?;
+    pub fn run(&mut self) -> Result<(), Failure> {
+        let _daemon = Daemon::register(&self.settings.home)?;
+        self.settings.use_shipped(files::keep(&self.settings)?);
         // Nobody knows whether the last process has sent the prompt.
         self.each(is_launching, "recovering the launch", |id| {
             self.recover(id, is_launching)
@@ -298,11 +299,11 @@ fn next(outlook: &Outlook, wait_human: bool, watches_done: impl FnOnce() -> bool
 struct Daemon(PathBuf);
 
 impl Daemon {
-    fn register(path: PathBuf) -> Result<Daemon, Failure> {
-        let other = read_pid(&path).filter(|pid| store::is_alive(*pid));
-        if let Some(pid) = other {
+    fn register(home: &Path) -> Result<Daemon, Failure> {
+        if let Some(pid) = daemon(home) {
             return Err(Failure::Told(format!("already running (PID {pid})")));
         }
+        let path = home.join(PID_FILE);
         fs::write(&path, format!("{}\n", process::id()))
             .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
         Ok(Daemon(path))
@@ -317,8 +318,15 @@ impl Drop for Daemon {
     }
 }
 
+const PID_FILE: &str = "daemon.pid";
+
+/// The PID of the daemon, if one is running
+pub fn daemon(home: &Path) -> Option<i32> {
+    read_pid(&home.join(PID_FILE)).filter(|pid| store::is_alive(*pid))
+}
+
 /// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
-pub fn read_pid(path: &std::path::Path) -> Option<i32> {
+fn read_pid(path: &Path) -> Option<i32> {
     let pid = fs::read_to_string(path).ok()?;
     pid.trim().parse().ok().filter(|pid| *pid > 0)
 }

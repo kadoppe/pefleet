@@ -406,6 +406,12 @@ impl Settings {
         })
     }
 
+    /// Take the files that come with pefleet from another directory.
+    pub fn use_shipped(&mut self, dir: PathBuf) {
+        self.values.insert("PEFLEET_DIR".into(), dir.clone().into());
+        self.dir = dir;
+    }
+
     /// Every `PEFLEET_*`, also those that only the user knows
     pub fn values(&self) -> &BTreeMap<String, OsString> {
         &self.values
