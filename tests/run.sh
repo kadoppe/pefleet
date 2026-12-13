@@ -56,8 +56,8 @@ p() { "$PEFLEET" "$@"; }
 quiet() { "$@" >/dev/null 2>&1; }
 field() { jq -r --arg id "$1" ".goals[] | select(.id == \$id) | $2" "$PEFLEET_HOME/queue.json"; }
 status() { field "$1" .status; }
-# Read a value of a goal with the jq definitions of pefleet.sh (step_label and so on)
-field_def() { p list >/dev/null; jq -r --arg id "$1" "$(sed -n "/^JQ_DEFS='/,/^'/p" "$PEFLEET" | sed "1d;\$d") .goals[] | select(.id == \$id) | $2" "$PEFLEET_HOME/queue.json"; }
+# The current step of a goal as list shows it, such as "2/3 review"
+step() { field "$1" '"\((.step // 0) + 1)/\(.steps | length) \(.steps[.step // 0].name)"'; }
 
 behave() { echo "$2" > "$STUB/behavior/pf-$1"; }
 calls() { cat "$STUB/calls.log" 2>/dev/null | grep -c -- "$1" || true; }
@@ -397,7 +397,9 @@ test_herdr_lists_a_worktree_under_its_repository() {
   setup_repo
   quiet p add a "A"; quiet p tick
   eq running "$(status a)"
-  eq 1 "$(calls "^worktree open --cwd $T/repo --path $WT/a --label pefleet:a --no-focus")"
+  eq 1 "$(calls '^worktree open ')"
+  local call option; call="$(grep '^worktree open ' "$STUB/calls.log") "
+  for option in "--cwd $T/repo" "--path $WT/a" "--label pefleet:a" --no-focus; do has "$call" " $option "; done
   touch "$STUB/no-worktree-open"
   quiet p add b "B"; quiet p tick
   eq running "$(status b)" "the goal runs even if Herdr cannot do it"
@@ -1001,15 +1003,15 @@ test_steps_run_in_order() {
     {"name": "impl", "prompt": "implement it"},
     {"name": "docs", "prompt": "write the usage guide"}]')"
   quiet p tick
-  eq running "$(status a)"; eq "1/3 design" "$(field_def a step_label)"
+  eq running "$(status a)"; eq "1/3 design" "$(step a)"
   has "$(cat "$STUB/out/pf-a")" "build the search feature" "the request for a step includes the prompt of the whole goal"
   has "$(cat "$STUB/out/pf-a")" "write a design note"
   has "$(cat "$STUB/out/pf-a")" "1/3 design"
   quiet p tick
   eq running "$(status a)" "the next step is given in the same round in which a step completes"
-  eq "2/3 impl" "$(field_def a step_label)"
+  eq "2/3 impl" "$(step a)"
   has "$(p list)" "2/3 impl" "the list shows the current step"
-  quiet p tick; eq "3/3 docs" "$(field_def a step_label)"
+  quiet p tick; eq "3/3 docs" "$(step a)"
   quiet p tick; eq "done" "$(status a)"
   eq 3 "$(calls '^agent prompt pf-a')"
   eq 1 "$(calls '^agent start pf-a')" "all steps use the same worker"
@@ -1020,7 +1022,7 @@ test_goal_without_steps_shows_no_step() {
   quiet p add a "A"
   quiet p tick
   eq "null" "$(field a .step)"
-  has "$(p list | sed -n 2p)" "running  -"
+  eq "running -" "$(p list | awk 'NR == 2 { print $2, $3 }')"
   ng grep -qi "this step" "$STUB/out/pf-a"
 }
 
@@ -1040,11 +1042,11 @@ test_step_artifact_gates_progress() {
     {"name": "impl", "prompt": "implement", "done_when": {"artifacts": ["impl.txt"]}}]')"
   behave a make:design.md
   quiet p tick; quiet p tick
-  eq "2/2 impl" "$(field_def a step_label)" "once the artifacts of a step exist, the goal moves on"
+  eq "2/2 impl" "$(step a)" "once the artifacts of a step exist, the goal moves on"
   has "$(cat "$STUB/out/pf-a")" "impl.txt" "the request lists only the artifacts of the current step"
   quiet p tick; eq running "$(status a)" "the goal is not done, because the artifact of the second step is missing"
   quiet p tick; eq park "$(status a)"
-  eq "2/2 impl" "$(field_def a step_label)" "a parked goal stays at the step where it stopped"
+  eq "2/2 impl" "$(step a)" "a parked goal stays at the step where it stopped"
 }
 
 test_each_step_requires_commit_in_worktree() {
@@ -1055,7 +1057,7 @@ test_each_step_requires_commit_in_worktree() {
   quiet p tick
   behave a make:impl.txt
   quiet p tick
-  eq "2/2 impl" "$(field_def a step_label)"
+  eq "2/2 impl" "$(step a)"
   quiet p tick; quiet p tick
   eq park "$(status a)"
   has "$(field a .park_reason)" "uncommitted changes"
@@ -1082,7 +1084,7 @@ test_a_step_can_end_on_another_branch_if_allowed() {
   behave a branch:part-1; quiet p tick
   has "$(last_request a)" "may create and switch to other branches"
   behave a "done"; quiet p tick
-  eq "2/2 fix" "$(field_def a step_label)"
+  eq "2/2 fix" "$(step a)"
   has "$(last_request a)" "Do not switch branches."
   has "$(last_request a)" "on part-1 now, so switch back to pefleet/a first"
   quiet p tick
@@ -1121,10 +1123,10 @@ test_continue_resumes_the_parked_step() {
   quiet p add a "A" --steps-file "$(steps_file '[
     {"name": "design", "prompt": "design"}, {"name": "impl", "prompt": "implement"}]')"
   quiet p tick; behave a human; quiet p tick; quiet p tick
-  eq park "$(status a)"; eq "2/2 impl" "$(field_def a step_label)"
+  eq park "$(status a)"; eq "2/2 impl" "$(step a)"
   behave a "done"
   quiet p continue a "use approach A"
-  eq running "$(status a)"; eq "2/2 impl" "$(field_def a step_label)"
+  eq running "$(status a)"; eq "2/2 impl" "$(step a)"
   quiet p tick; eq "done" "$(status a)"
 }
 
@@ -1143,7 +1145,7 @@ test_reset_returns_to_first_step() {
   quiet p tick; behave a human; quiet p tick; quiet p tick
   eq park "$(status a)"
   quiet p reset a
-  eq pending "$(status a)"; eq "1/2 design" "$(field_def a step_label)"
+  eq pending "$(status a)"; eq "1/2 design" "$(step a)"
 }
 
 test_step_resource_is_held_only_during_the_step() {
@@ -1156,7 +1158,7 @@ test_step_resource_is_held_only_during_the_step() {
   has "$(p list)" "res:db"
   behave a working
   quiet p tick
-  eq "2/2 docs" "$(field_def a step_label)"; eq running "$(status b)" "the resource is released after the step"
+  eq "2/2 docs" "$(step a)"; eq running "$(status b)" "the resource is released after the step"
 }
 
 test_step_waits_for_resource_held_by_another_goal() {
@@ -1168,7 +1170,7 @@ test_step_waits_for_resource_held_by_another_goal() {
   behave b working
   quiet p tick; quiet p tick
   eq waiting "$(status a)" "wait until the resource of the next step is free"
-  eq "2/2 migrate" "$(field_def a step_label)"
+  eq "2/2 migrate" "$(step a)"
   has "$(p list)" "res:db"
   eq 1 "$(calls '^agent prompt pf-a')" "nothing is requested while waiting"
   quiet p add c "C" --resources shared
@@ -1447,7 +1449,7 @@ add_gated() { # add_gated <id> [more arguments for add...]
 test_gate_stops_and_waits_for_human() {
   add_gated a
   quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq "2/3 review" "$(field_def a step_label)"
+  eq gate "$(status a)"; eq "2/3 review" "$(step a)"
   eq 1 "$(calls '^agent prompt pf-a')" "nothing is requested from the worker at a gate"
   eq 1 "$(wc -l < "$STUB/notify.log" | tr -d ' ')" "a person is notified"
   has "$(p list)" "check the design"
@@ -1542,7 +1544,7 @@ test_approve_proceeds_to_next_step() {
   add_gated a
   quiet p tick; quiet p tick
   quiet p approve a
-  eq waiting "$(status a)"; eq "3/3 impl" "$(field_def a step_label)"
+  eq waiting "$(status a)"; eq "3/3 impl" "$(step a)"
   quiet p tick
   eq running "$(status a)"
   has "$(cat "$STUB/out/pf-a")" "implement it"
@@ -1604,7 +1606,7 @@ test_gate_with_hold_keeps_resources() {
   has "$(p list)" "holding resources"
   quiet p reject a "fix the order of the migration"
   quiet p tick
-  eq running "$(status a)"; eq "1/3 migrate" "$(field_def a step_label)"
+  eq running "$(status a)"; eq "1/3 migrate" "$(step a)"
   eq pending "$(status b)" "after a rejection the goal resumes with the same resources"
 }
 
@@ -1635,7 +1637,7 @@ test_hold_survives_approval_if_the_next_step_needs_it() {
   hold_contest '{"name": "apply", "prompt": "apply", "resources": ["db"]}'
   verdict v1 "$(verdict_for a approve)"
   quiet p tick
-  eq "3/3 apply" "$(field_def a step_label)"
+  eq "3/3 apply" "$(step a)"
   eq running "$(status a)"; eq waiting "$(status b)"
 }
 
@@ -1703,7 +1705,7 @@ test_reject_rewinds_with_feedback_and_new_token() {
   add_gated a
   quiet p tick; quiet p tick
   quiet p reject a "include tags in the search"
-  eq waiting "$(status a)"; eq "1/3 design" "$(field_def a step_label)"
+  eq waiting "$(status a)"; eq "1/3 design" "$(step a)"
   eq "include tags in the search" "$(field a '.feedback[0].text')" "the feedback is saved in the queue"
   eq "design" "$(field a '.feedback[0].step')"; eq "review" "$(field a '.feedback[0].from')"
   eq "null" "$(field a '.feedback[0].delivered_at')"
@@ -1725,7 +1727,7 @@ test_stale_declaration_is_ignored_after_reject() {
   quiet p reject a "fix it"
   quiet p tick; quiet p tick
   eq running "$(status a)" "a declaration from before the rejection does not complete the rework"
-  eq "1/3 design" "$(field_def a step_label)"
+  eq "1/3 design" "$(step a)"
 }
 
 test_feedback_is_delivered_once() {
@@ -1760,11 +1762,11 @@ test_reject_targets_nearest_or_named_work_step() {
   quiet p tick; quiet p tick; quiet p tick
   eq gate "$(status a)"; eq gate "$(status b)"
   quiet p reject a "fix the implementation"
-  eq "2/3 impl" "$(field_def a step_label)" "by default the goal goes back to the preceding work step"
+  eq "2/3 impl" "$(step a)" "by default the goal goes back to the preceding work step"
   quiet p reject b "start over from the design" --to design
-  eq "1/3 design" "$(field_def b step_label)"
+  eq "1/3 design" "$(step b)"
   quiet p tick; quiet p tick
-  eq "2/3 impl" "$(field_def b step_label)" "from there the later steps run again in order"
+  eq "2/3 impl" "$(step b)" "from there the later steps run again in order"
 }
 
 test_reject_refuses_invalid_target() {
@@ -1781,10 +1783,10 @@ test_reject_from_park_rewinds_to_previous_work_step() {
   quiet p tick; quiet p tick; quiet p approve a
   behave a human
   quiet p tick; quiet p tick
-  eq park "$(status a)"; eq "3/3 impl" "$(field_def a step_label)"
+  eq park "$(status a)"; eq "3/3 impl" "$(step a)"
   behave a "done"
   quiet p reject a "the design was based on a wrong assumption"
-  eq waiting "$(status a)"; eq "1/3 design" "$(field_def a step_label)"
+  eq waiting "$(status a)"; eq "1/3 design" "$(step a)"
   quiet p tick; quiet p tick
   eq gate "$(status a)"
 }
@@ -1823,7 +1825,7 @@ test_continue_without_worker_restarts_the_same_step() {
   eq park "$(status a)"
   rm "$STUB/agents/pf-a"; behave a working
   quiet p continue a
-  eq waiting "$(status a)"; eq "3/3 impl" "$(field_def a step_label)" "the goal keeps its step even if the worker is lost"
+  eq waiting "$(status a)"; eq "3/3 impl" "$(step a)" "the goal keeps its step even if the worker is lost"
   quiet p tick
   eq running "$(status a)"; eq 2 "$(calls '^agent start pf-a')"
   has "$(cat "$STUB/out/pf-a")" "build the search feature" "the new worker gets the prompt of the whole goal too"
@@ -1852,7 +1854,7 @@ test_run_exits_when_nothing_can_progress() {
   ok quiet p run
   eq "done" "$(status a)"; eq "done" "$(status b)"; eq park "$(status c)"; eq pending "$(status d)"
   ng test -e "$PEFLEET_HOME/daemon.pid"
-  eq "" "$(ls "$PEFLEET_HOME/snapshots")" "the snapshot is removed at the end"
+  eq "" "$(ls "$PEFLEET_HOME/snapshots" 2>/dev/null)" "a snapshot, if there was one, is removed at the end"
 }
 
 test_run_survives_script_rewrite() {
@@ -2101,7 +2103,7 @@ test_verdict_approve_proceeds_to_next_step() {
   verdict v1 "$(verdict_for a approve)"
   quiet p tick
   ng test "$(status a)" = gate
-  eq "3/3 impl" "$(field_def a step_label)" "an approval from outside moves the goal to the next step"
+  eq "3/3 impl" "$(step a)" "an approval from outside moves the goal to the next step"
   quiet p tick; quiet p tick
   eq "done" "$(status a)"
   eq "example-review verdict:v1.json" "$(field a '.approvals[0] | .source + " " + .via')" "the queue records where the verdict came from"
@@ -2116,7 +2118,7 @@ test_verdict_reject_rewinds_with_feedback() {
   behave a working
   verdict v1 "$(verdict_for a reject '{feedback: "it does not say how the index is updated"}')"
   quiet p tick
-  eq running "$(status a)"; eq "1/3 design" "$(field_def a step_label)"
+  eq running "$(status a)"; eq "1/3 design" "$(step a)"
   has "$(cat "$STUB/out/pf-a")" "it does not say how the index is updated" "the worker gets the feedback"
   ng test "$t1" = "$(cat "$STUB/token.pf-a")"   # a new token is issued
   eq "example-review verdict:v1.json review" "$(field a '.feedback[0] | .source + " " + .via + " " + .from')"
@@ -2140,7 +2142,7 @@ test_verdict_reject_can_name_target_step() {
   behave a working
   verdict good "$(verdict_for a reject '{feedback: "rethink the plan", to: "plan"}')"
   quiet p tick
-  eq "1/3 plan" "$(field_def a step_label)"
+  eq "1/3 plan" "$(step a)"
 }
 
 test_verdict_for_goal_not_at_gate_is_ignored() {
@@ -2170,10 +2172,10 @@ test_same_verdict_is_not_applied_twice() {
   local v; v=$(verdict_for a approve)
   verdict first "$v"; verdict second "$v"
   quiet p tick
-  eq gate "$(status a)"; eq "3/4 g2" "$(field_def a step_label)" "two copies of a verdict move the goal only one step"
+  eq gate "$(status a)"; eq "3/4 g2" "$(step a)" "two copies of a verdict move the goal only one step"
   eq 1 "$(applied)"; eq 1 "$(ignored)"
   verdict third "$v"; quiet p tick
-  eq "3/4 g2" "$(field_def a step_label)" "a verdict that was already applied is not applied again"
+  eq "3/4 g2" "$(step a)" "a verdict that was already applied is not applied again"
   eq 1 "$(field a '.approvals | length')"
 }
 
@@ -2195,7 +2197,7 @@ test_verdict_after_manual_decision_is_ignored() {
   behave a working; quiet p approve a; quiet p tick
   eq running "$(status a)"
   verdict late "$v"; quiet p tick
-  eq running "$(status a)"; eq "3/3 impl" "$(field_def a step_label)" "a goal a person has already decided on does not move"
+  eq running "$(status a)"; eq "3/3 impl" "$(step a)" "a goal a person has already decided on does not move"
   eq "null" "$(field a .feedback)"
 }
 
@@ -2254,7 +2256,7 @@ test_sample_adapter_turns_review_results_into_verdicts() {
   printf '%s\n' "CHANGES_REQUESTED" "include notes in the search" > "$T/reviews/a.review.review"
   ok "$ROOT/examples/verdict-adapter.sh" "$T/reviews"
   behave a working; quiet p tick
-  eq "1/3 design" "$(field_def a step_label)"; has "$(cat "$STUB/out/pf-a")" "include notes in the search"
+  eq "1/3 design" "$(step a)"; has "$(cat "$STUB/out/pf-a")" "include notes in the search"
   finish a; sleep 1; quiet p tick; eq gate "$(status a)"
   printf '%s\n' "APPROVED" > "$T/reviews/a.review.review"
   ok "$ROOT/examples/verdict-adapter.sh" "$T/reviews"
@@ -2372,7 +2374,7 @@ test_step_dependency_survives_park_of_predecessor() {
   add_gated a
   quiet p tick; quiet p tick
   behave a human; quiet p approve a; quiet p tick; quiet p tick
-  eq park "$(status a)"; eq "3/3 impl" "$(field_def a step_label)"
+  eq park "$(status a)"; eq "3/3 impl" "$(step a)"
   quiet p add b "B" --after a@review
   eq "b" "$(p next)"
 }
@@ -2740,7 +2742,7 @@ test_exit_code_124_of_a_check_is_not_a_timeout() {
 test_check_leaves_no_process_behind() {
   echo "sleep 60 & echo \$! > '$T/child'; exit 0" | ext slow
   quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick; quiet p tick
-  sleep 0.5; ng kill -0 "$(cat "$T/child")" 2>/dev/null
+  ok test -s "$T/child"; sleep 0.5; ng kill -0 "$(cat "$T/child")" 2>/dev/null
 }
 
 # --- Agents in the background ---
@@ -2821,7 +2823,7 @@ test_target_has_to_be_a_branch() {
   setup_repo; echo 'To {{target}}.' | home_file prompts/t.md; git tag v1
   git remote add origin "$T/none"; git remote add release "$T/none"; git update-ref refs/remotes/origin/release/1.0 main
   local s; s=$(steps_file '[{"name": "x", "prompt_file": "t.md"}]')
-  quiet p add a "A" --base v1 --steps-file "$s"; PEFLEET_FETCH=0 quiet p tick
+  quiet p add a "A" --base v1 --steps-file "$s"; quiet p tick
   eq park "$(status a)"; has "$(field a .park_reason)" "the goal has none"
   eq release/1.0 "$(quiet p add b "B" --base origin/release/1.0 --steps-file "$s"; quiet p tick; field b .target)"
 }
@@ -3774,7 +3776,7 @@ test_adopted_agent_goes_on_after_approve() {
 test_adopted_agent_without_a_name_is_taken_by_its_pane() {
   with_agent; agent_exits searcher; foreign_agent w90:p1 "$OLD"
   has "$(adopt impl --worktree "$OLD" --agent w90:p1 2>/dev/null)" "herdr agent rename pf-x --clear"
-  quiet p tick; quiet p tick; eq 0 "$(opened)"; eq split "$(field_def x cur_step.name)"
+  quiet p tick; quiet p tick; eq 0 "$(opened)"; eq "4/5 split" "$(step x)"
 }
 
 test_adopted_goal_without_agent_starts_one_in_the_worktree() {
@@ -3782,7 +3784,7 @@ test_adopted_goal_without_agent_starts_one_in_the_worktree() {
   adopt review --worktree "$OLD" --cwd "$T/repo/sub" >/dev/null 2>&1
   eq "$OLD/sub" "$(field x .workdir)"; quiet p tick; eq 0 "$(opened)"
   quiet p approve x; quiet p tick; eq 1 "$(opened)"; eq "$OLD/sub" "$(cat "$STUB/cwd/pf-x")"
-  quiet p tick; eq split "$(field_def x cur_step.name)"
+  quiet p tick; eq "4/5 split" "$(step x)"
   ng test -e "$OLD/ran-setup"; ng test -e "$WT"
 }
 
@@ -3829,7 +3831,7 @@ test_adopted_parked_goal_continues() {
     has "$(last_request x)" "IMPL"
     [ -z "$agent" ] || has "$(last_request x)" "Use the first one"
     set_queue '.goals[0].started_at = 0'; quiet p tick; eq park "$(status x)"
-    finish x; ok quiet p accept x; eq split "$(field_def x cur_step.name)"
+    finish x; ok quiet p accept x; eq "4/5 split" "$(step x)"
     quiet p "done" x; quiet p rm x; agent_exits pf-x; rm -f "${STUB:?}/calls.log"
   done
   quiet adopt design --worktree "$OLD" --park "first step"; quiet p continue x; quiet p tick
@@ -3894,7 +3896,7 @@ test_errand_leaves_out_the_goal_if_the_worker_knows_it() {
 test_verdict_applies_to_an_adopted_gate() {
   existing_work; quiet adopt review --worktree "$OLD"
   verdict v "$(verdict_for x approve)"; behave x working; quiet p tick
-  eq 1 "$(applied)"; eq running "$(status x)"; eq impl "$(field_def x cur_step.name)"
+  eq 1 "$(applied)"; eq running "$(status x)"; eq "3/5 impl" "$(step x)"
 }
 
 test_adopt_while_a_daemon_runs() {
@@ -4012,7 +4014,7 @@ test_accept_advances_parked_step_instead_of_finishing_goal() {
   finish a; quiet p tick
   ok quiet p accept a
   eq gate "$(status a)" "the goal moves on to the next step (a gate) and is not done as a whole"
-  eq "2/3 review" "$(field_def a step_label)"
+  eq "2/3 review" "$(step a)"
   quiet p approve a; behave a "done"; quiet p tick; quiet p tick
   eq "done" "$(status a)"
 }
@@ -4025,7 +4027,7 @@ test_accept_hands_next_work_step_to_the_patrol() {
   park_by_timeout a
   finish a
   ok quiet p accept a
-  eq waiting "$(status a)"; eq "2/2 two" "$(field_def a step_label)"
+  eq waiting "$(status a)"; eq "2/2 two" "$(step a)"
   eq 1 "$(calls '^agent prompt pf-a')" "the next round makes the request"
   behave a "done"; quiet p tick; quiet p tick
   eq "done" "$(status a)"; eq 2 "$(tokens a)" "the next step is requested with a new token"
