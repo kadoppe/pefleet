@@ -15,10 +15,10 @@ use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
-use crate::engine::{Engine, Failure, Refused, complain, now, say};
+use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, doctor, facts, files, list, orchestrate, queue_check, stop, store, times, wait,
+    adopt, doctor, facts, files, list, orchestrate, queue_check, stop, store, times, top, wait,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -68,6 +68,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "next" => next(engine),
         "gates" => gates(engine),
         "times" => show_times(engine, rest),
+        "top" => show_top(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
@@ -86,6 +87,28 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "clean" => clean(engine, rest),
         "orchestrate" => orchestrate::run(engine, rest),
         _ => Err(Failure::Usage),
+    }
+}
+
+fn show_top(engine: &Engine, rest: &[&str]) -> Done {
+    const USAGE: &str = "usage: top --from FILE [--still]";
+    let mut options = Options::of(rest);
+    let (mut from, mut still) = (None, false);
+    while let Some(option) = options.pop() {
+        match option {
+            "--still" => still = true,
+            "--from" => from = Some(options.value_of(option)?),
+            _ => return told(USAGE),
+        }
+    }
+    let Some(from) = from else {
+        return told(USAGE);
+    };
+    let from = engine.settings.here.join(from);
+    match top::run(&from, still, local_time) {
+        Ok(top::End::Left) => Ok(()),
+        Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
+        Err(why) => told(why),
     }
 }
 

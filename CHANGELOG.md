@@ -14,6 +14,7 @@ What users notice, newest version first. The version is that of the program. Bef
 ### Added
 
 - The last step of a pipeline can have `past_limit`. It then begins although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. `land` in `full-trunk` and `quick-trunk` has it, so an approved goal lands as soon as `suite` and `land` are free.
+- `pefleet top --from FILE` shows the state of a queue on the whole screen: the workers, what needs you, who waits for what, and the last hours or days. So far, it only shows a file, and no command writes one yet.
 
 ### Changed
 

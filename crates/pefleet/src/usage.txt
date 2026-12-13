@@ -35,6 +35,9 @@ Usage: pefleet <command> [arguments]
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   gates                    print the goals waiting at a gate as JSON (for review tools)
   times [id] [--json]      show how long goals spent working and waiting, per step with an ID
+  top --from FILE [--still]
+                           show the state of a queue from FILE on the whole screen, and read FILE again each second.
+                           --still leaves out what moves only for decoration
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call
   reject <id> <feedback> [--to STEP]

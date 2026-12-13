@@ -45,12 +45,17 @@ impl Action {
 /// once. What was ignored at the start stays ignored, as with `nohup`.
 pub fn listen() -> &'static AtomicBool {
     for signal in SIGNALS {
-        let action = handle(signal, note, libc::SA_RESTART | libc::SA_RESETHAND);
-        if action.old.sa_sigaction == libc::SIG_IGN {
-            action.restore();
-        }
+        listen_to(signal);
     }
     &STOP
+}
+
+/// The same for one more signal
+pub fn listen_to(signal: libc::c_int) {
+    let action = handle(signal, note, libc::SA_RESTART | libc::SA_RESETHAND);
+    if action.old.sa_sigaction == libc::SIG_IGN {
+        action.restore();
+    }
 }
 
 /// What a shell reports for a program that the signal has ended
