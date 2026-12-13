@@ -991,8 +991,8 @@ they complete after all.
 
 The daemon ends when no goal waits for a person either, for example when all goals are done. If the
 person does nothing, it never ends. That is acceptable because waiting costs little. For a goal at a
-gate, a round does nothing but look for verdicts. For a parked goal, it reads the state and output
-of the worker. It never calls an agent. To end it earlier, use the stop command or send the process
+gate without watchers, a round does nothing but look for verdicts. For a parked goal, it reads the
+state and output of the worker. It never calls an agent. To end it earlier, use the stop command or send the process
 a signal. The workers and the queue stay as they are, and a restarted daemon carries on from there.
 
 The interval between rounds stays the same while waiting for a person. A longer one would cost even
@@ -1002,6 +1002,40 @@ interval. The wait is logged once, when it begins, and not in every round.
 Sometimes the old behavior is what you want: a script that waits for the daemon to end, or a machine
 where no daemon should stay around. A setting brings it back, so that the daemon ends when no goal
 can move on automatically.
+
+### Looking after goals while they wait
+
+A goal at a gate used to be left alone completely. That is fine for an hour. Over days, the main branch
+moves on, pull requests get conflicts, CI fails, and the person who finally has time for the review
+finds something that has to go back first. The worker is still there, knows the work, and has nothing
+to do.
+
+So a gate can name watchers. Like checks, they are external programs that answer with an exit code,
+because what to watch depends on the tools in use. When one finds something to fix, the worker gets an
+**errand**.
+
+An errand is not a step. If it were, the goal would leave its gate, its position would change, and
+goals that depend on the gate would have to wait again. The goal stays where it is, and the errand is a
+record next to the status. What decides whether it is complete is the same code as for a step: token,
+declaration, commits, checks, nudge, timeout. Only three things differ: what is demanded, what happens on
+success, and what happens on failure. A failed errand does not park the goal. The goal is waiting for a
+person already, and the gate is the better place to wait.
+
+The danger of such a mechanism is an endless loop: the watcher complains, the worker fixes something, the
+watcher complains again. The watcher therefore names each problem with a key, and a goal never gets two
+errands for the same key. The key is written to the queue together with the errand, before anything is sent.
+If the orchestrator dies in between, an errand may be lost, and a person hears about it. It is never sent
+twice.
+
+A request that cannot be sent yet, because a resource is taken, is thrown away. By the time there is room,
+the problem may be gone or another one. The watcher is asked again instead.
+
+An approval and an errand exclude each other. The person would approve something that is just being changed.
+The command refuses, and a verdict from outside waits. A rejection is different: the work goes back
+anyway, so it cancels the errand and takes effect at once. The errand's token is worth nothing from then on.
+
+A goal that is done is watched too, until it is cleaned up. Its pull requests can get conflicts until they
+are merged. This is also why the daemon keeps running for such a goal.
 
 ## Snapshot self-exec: protection against edits while running
 
@@ -1053,8 +1087,8 @@ at gates. It does not do the following.
 - **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
   another notification or end the daemon. The daemon waits until someone acts on the goal or stops
   it.
-- **Looking after goals at a gate.** Conflicts with the main branch and CI failures are not
-  detected, and no worker is asked to fix them.
+- **Watchers for real tools.** The mechanism for looking after goals at a gate exists, but no watcher
+  that detects conflicts or CI failures comes with it.
 - **Splitting up work.** There is no way to have an agent propose goals from a large request and
   queue them after validation and approval.
 - **Limits on automatic intake.** If goals were imported from an external task tracker, they would
