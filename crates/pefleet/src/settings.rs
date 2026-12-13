@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
+use std::num::NonZeroUsize;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
@@ -31,7 +32,7 @@ use crate::place::{self, Place, is_same, logical, quoted};
 const BACKENDS: [&str; 2] = ["herdr", "rex"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 36] = [
+const DEFAULTS: [(&str, &str); 37] = [
     ("PEFLEET_BACKEND", "herdr"),
     ("PEFLEET_HERDR", "herdr"),
     ("PEFLEET_REX", "rex"),
@@ -55,6 +56,7 @@ const DEFAULTS: [(&str, &str); 36] = [
     ("PEFLEET_TRANSCRIPT_TAIL", "200"),
     ("PEFLEET_VERIFY_SECS", "15"),
     ("PEFLEET_READ_LINES", "400"),
+    ("PEFLEET_PLACES", ""),
     ("PEFLEET_PARK_HOLDS", "1"),
     ("PEFLEET_WORKTREE", "1"),
     ("PEFLEET_WORKTREE_ROOT", ""),
@@ -441,6 +443,7 @@ impl Settings {
             backend,
             kernel: Config {
                 max_parallel: read.count("PEFLEET_MAX_PARALLEL")?,
+                places: read.places("PEFLEET_PLACES")?,
                 park_holds: read.on("PEFLEET_PARK_HOLDS"),
                 timeout_min: read.number("PEFLEET_TIMEOUT_MIN")?,
                 idle_grace_secs: read.number("PEFLEET_IDLE_GRACE_SECS")?,
@@ -663,6 +666,26 @@ impl Values<'_> {
     fn count<T: TryFrom<i64>>(&self, name: &str) -> Result<T, String> {
         let number = self.number(name)?.max(0);
         T::try_from(number).map_err(|_| self.not_a_number(name))
+    }
+    /// Names and numbers, such as `suite=2`, separated by blanks
+    fn places(&self, name: &str) -> Result<BTreeMap<String, NonZeroUsize>, String> {
+        let text = self.text(name);
+        let mut places = BTreeMap::new();
+        for word in text.split_whitespace() {
+            let given = word
+                .split_once('=')
+                .filter(|(resource, _)| !resource.is_empty());
+            let given = given.and_then(|(resource, n)| Some((resource, n.parse().ok()?)));
+            // A name that is there twice has two numbers, and nobody can say which one is meant.
+            let new =
+                given.is_some_and(|(resource, n)| places.insert(resource.into(), n).is_none());
+            if !new {
+                return Err(format!(
+                    "invalid {name}: {text} (resources with a number from 1 are needed, each of them once, such as suite=2)"
+                ));
+            }
+        }
+        Ok(places)
     }
     /// May have a fraction, as for `sleep`
     fn seconds(&self, name: &str) -> Result<Duration, String> {

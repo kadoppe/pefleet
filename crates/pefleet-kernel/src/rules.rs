@@ -14,6 +14,15 @@ pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
     (parts.next().unwrap_or_default(), parts.next())
 }
 
+/// The resources without a free place. Each time that a name occurs in `taken`, it takes one.
+pub(crate) fn full(taken: impl Iterator<Item = String>, config: &Config) -> Vec<String> {
+    let mut taken: Vec<String> = taken.collect();
+    taken.sort();
+    let names = taken.chunk_by(|a, b| a == b);
+    let full = names.filter(|same| same.len() >= config.places(&same[0]));
+    full.map(|same| same[0].clone()).collect()
+}
+
 fn strings(value: &Value) -> impl Iterator<Item = String> {
     items(value).iter().map(text)
 }
@@ -307,12 +316,13 @@ impl Goal {
         }
     }
 
-    /// Stop at a gate. `others` is what other goals hold. If a gate with hold would keep any of that, the goal has
-    /// lost its resources before, and stops there with empty hands. `released` says so, and is absent otherwise.
-    fn enter_gate(&mut self, now: Time, others: &[String]) {
+    /// Stop at a gate. `taken` is what the goal cannot have because others hold it. If a gate with hold would keep
+    /// any of that, the goal has lost its resources before, and stops there with empty hands. `released` says so,
+    /// and is absent otherwise.
+    fn enter_gate(&mut self, now: Time, taken: &[String]) {
         self.set("status", "gate");
         self.set("gate_since", now);
-        if self.holds(false).iter().any(|r| others.contains(r)) {
+        if self.holds(false).iter().any(|r| taken.contains(r)) {
             self.set("released", true);
         }
     }
@@ -400,9 +410,25 @@ impl Queue {
         after.filter(|dep| !self.dep_met(dep)).collect()
     }
 
-    pub fn held_except(&self, id: &str, park_holds: bool) -> Vec<String> {
-        let others = self.goals().iter().filter(|g| g.id() != id);
-        unique(others.flat_map(|g| g.holds(park_holds)).collect())
+    /// What the other goals hold. A name occurs once for each place that is taken.
+    pub(crate) fn places_taken(&self, id: &str, config: &Config) -> impl Iterator<Item = String> {
+        let others = self.goals().iter().filter(move |g| g.id() != id);
+        others.flat_map(|g| g.holds(config.park_holds))
+    }
+
+    /// The resources of which other goals hold all places
+    pub(crate) fn held_except(&self, id: &str, config: &Config) -> Vec<String> {
+        full(self.places_taken(id, config), config)
+    }
+
+    /// What the goal cannot have because others hold it. What it holds itself, it keeps. That matters if more goals
+    /// hold a resource than it has places, after a person has lowered the number: each of them can go on, and
+    /// nobody else gets a place until enough of them have given theirs up.
+    pub(crate) fn held_from(&self, goal: &Goal, config: &Config) -> Vec<String> {
+        let kept = goal.holds(config.park_holds);
+        let mut held = self.held_except(goal.id(), config);
+        held.retain(|r| !kept.contains(r));
+        held
     }
 
     pub fn open_errands(&self) -> usize {
@@ -411,7 +437,7 @@ impl Queue {
 
     /// What keeps an errand from starting now
     pub fn errand_blockers(&self, goal: &Goal, config: &Config) -> Vec<String> {
-        let held = self.held_except(goal.id(), config.park_holds);
+        let held = self.held_from(goal, config);
         let full = self.open_errands() >= config.max_errands;
         let limit = full.then(|| "limit".to_string());
         let check = goal.running_check().map(|_| "check".to_string());
@@ -457,20 +483,20 @@ impl Queue {
     }
 
     /// What keeps a goal from going on, apart from the limit
-    pub fn waiting_on(&self, goal: &Goal, park_holds: bool) -> Vec<String> {
-        let held = self.held_except(goal.id(), park_holds);
+    pub fn waiting_on(&self, goal: &Goal, config: &Config) -> Vec<String> {
+        let held = self.held_from(goal, config);
         let after = match goal.status() {
             Status::Pending => self.unmet_after(goal),
             _ => Vec::new(),
         };
         let in_turn = matches!(goal.status(), Status::Pending | Status::Waiting { .. });
-        let kept = goal.holds(park_holds);
+        let kept = goal.holds(config.park_holds);
         let taken = goal.needs().into_iter().filter_map(|r| {
             if held.contains(&r) {
                 return Some(format!("res:{r}"));
             }
             let turn = in_turn && !kept.contains(&r);
-            let ahead = turn.then(|| self.turn_before(goal, &r, park_holds))??;
+            let ahead = turn.then(|| self.turn_before(goal, &r, config))??;
             Some(format!("turn:{}", ahead.id()))
         });
         let after = after.into_iter().map(|d| format!("after:{d}"));
@@ -479,25 +505,26 @@ impl Queue {
     }
 
     /// What a goal cannot have at another step. What it holds now, it can keep.
-    pub(crate) fn taken_at(&self, goal: &Goal, step: usize, park_holds: bool) -> Vec<String> {
-        let kept = goal.holds(park_holds);
+    pub(crate) fn taken_at(&self, goal: &Goal, step: usize, config: &Config) -> Vec<String> {
+        let kept = goal.holds(config.park_holds);
         // Its place in line and its needs depend on the step.
         let mut goal = goal.clone();
         goal.set("step", step);
-        self.taken_for(&goal, &kept, park_holds)
+        self.taken_for(&goal, &kept, config)
     }
 
     /// Move a goal on after a completed step. The decision and the change happen in one write.
     ///
     /// - that was the last step: done
-    /// - the next step is a gate: gate (a person takes over). With hold, it keeps the resources unless another
-    ///   goal has them by now
+    /// - the next step is a gate: gate (a person takes over). With hold, it keeps the resources unless others
+    ///   have them by now
     /// - the next step has its resources: launching (held without a gap)
-    /// - another goal holds one of them, or needs it and is ahead in line: waiting (releases everything meanwhile)
-    pub(crate) fn advance(&mut self, id: &str, park_holds: bool, now: Time) {
+    /// - others hold all places of one of them, or need them and are ahead in line: waiting (releases everything
+    ///   meanwhile)
+    pub(crate) fn advance(&mut self, id: &str, config: &Config, now: Time) {
         let Some(goal) = self.goal(id) else { return };
-        let held = self.held_except(id, park_holds);
-        let taken = self.taken_at(goal, goal.step_idx() + 1, park_holds);
+        let held = self.held_from(goal, config);
+        let taken = self.taken_at(goal, goal.step_idx() + 1, config);
         self.update(id, |g| {
             g.del(&["idle_since", "park_reason"]);
             if g.step_idx() + 1 >= g.step_count() {
@@ -516,12 +543,12 @@ impl Queue {
 
     /// Approve a gate. If a work step follows, the goal becomes waiting and the normal selection gives it
     /// a slot and, unless it has reserved them, its resources. `by` is kept on record.
-    pub(crate) fn approve(&mut self, id: &str, park_holds: bool, now: Time, by: &Origin) {
+    pub(crate) fn approve(&mut self, id: &str, config: &Config, now: Time, by: &Origin) {
         let Some(goal) = self.goal(id) else { return };
-        let held = self.held_except(id, park_holds);
-        let taken = self.taken_at(goal, goal.step_idx() + 1, park_holds);
+        let held = self.held_from(goal, config);
+        let taken = self.taken_at(goal, goal.step_idx() + 1, config);
         self.update(id, |g| {
-            let kept = g.holds(park_holds);
+            let kept = g.holds(config.park_holds);
             let gate = g.step_name();
             g.push(
                 "approvals",
@@ -548,14 +575,14 @@ impl Queue {
         id: &str,
         to: usize,
         feedback: &str,
-        park_holds: bool,
+        config: &Config,
         now: Time,
         by: &Origin,
     ) {
         let Some(goal) = self.goal(id) else { return };
-        let taken = self.taken_at(goal, to, park_holds);
+        let taken = self.taken_at(goal, to, config);
         self.update(id, |g| {
-            let kept = g.holds(park_holds);
+            let kept = g.holds(config.park_holds);
             let target = g.step(to).map_or("null".into(), |s| s.name());
             let from = g.step_name();
             g.push(
@@ -593,10 +620,7 @@ impl Queue {
         let groups = names.chunk_by(|a, b| a == b);
         let summary: Vec<String> = groups.map(|g| format!("{}={}", g[0], g.len())).collect();
         Outlook {
-            busy: self.active()
-                + self.claimable(config.park_holds).len()
-                + self.open_errands()
-                + checks,
+            busy: self.active() + self.claimable(config).len() + self.open_errands() + checks,
             waiting_for_a_person: waiting,
             summary: summary.join(" "),
         }

@@ -236,6 +236,85 @@
     }
   },
   {
+    "name": "a resource with two places: what they hold and what goals ahead need both count, and a reservation only once",
+    "config": {"max_parallel": 9, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["suite"], "reserved": true},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["suite"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "claimable": ["a", "b"],
+    "waits_for": {"a": [], "b": [], "c": ["turn:b"]}
+  },
+  {
+    "name": "with both places taken, the others wait for the resource and not for their turn",
+    "config": {"max_parallel": 9, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["suite"]},
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["suite"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"]},
+        {"id": "d", "prompt": "do d", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "claimable": [],
+    "waits_for": {"c": ["res:suite"], "d": ["res:suite"]}
+  },
+  {
+    "name": "an errand that waited for a resource is due as soon as a place is free. At a gate with hold, the goal has one",
+    "config": {"places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]}
+          ],
+          "workdir": "/w/a",
+          "watched_at": 9999,
+          "errand_wait": true
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "suite", "prompt": "test it", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]}
+          ],
+          "workdir": "/w/b",
+          "watched_at": 9999,
+          "errand_wait": true
+        },
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["suite", "db"]},
+        {
+          "id": "d",
+          "prompt": "do d",
+          "status": "gate",
+          "step": 1,
+          "steps": [
+            {"name": "suite", "prompt": "test it", "resources": ["db"]},
+            {"name": "look", "type": "gate", "hold": true, "watch": ["w/x"]}
+          ],
+          "workdir": "/w/d",
+          "watched_at": 9999,
+          "errand_wait": true
+        }
+      ]
+    },
+    "watch_order": ["a", "d"]
+  },
+  {
     "name": "a landing needs no free slot, and takes one",
     "config": {"max_parallel": 1},
     "now": 10000,

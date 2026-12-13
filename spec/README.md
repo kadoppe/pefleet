@@ -29,7 +29,7 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 
 | Key | Meaning |
 |---|---|
-| `config` | Settings that differ from the defaults. Can be missing |
+| `config` | Settings that differ from the defaults. Can be missing. `places` says for a resource how many goals can hold it at the same time: `{"suite": 2}`. Without that, it is one |
 | `now` | The time, in seconds since 1970 |
 | `queue` | `queue.json` before the event |
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |

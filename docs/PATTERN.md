@@ -79,10 +79,15 @@ The reverse does not work either. Exclusion only promises that two goals do not 
 time. It says nothing about which one goes first.
 
 Which goals can start should be a function of the queue and nothing else. A goal can start when its
-state is `pending`, every entry in `after` is met, no other goal holds a resource it declares, and no
+state is `pending`, every entry in `after` is met, each resource it declares has a free place, and no
 goal that is ahead of it needs one.
 The minimal implementation puts this in one function, `claimable`. Because it is a function, the
 same calculation can also show why a goal has not started (the WAITING-ON column of `list`).
+
+Not every resource exists only once. Running all tests is declared as a resource because the machine is
+slow, not because two runs would disturb each other. So a resource can have several places, and then as many
+goals hold it at a time. The number is a setting and not part of the goal or the step: it depends on the
+machine, two pipelines could contradict each other, and goals that are in the queue would keep an old one.
 
 Which states hold resources is a design choice. Running goals obviously do. The open question is
 goals that wait for a person. By default, a parked goal keeps its resources, because parking only
@@ -924,6 +929,12 @@ shortens the time that a working tree and a worker are kept around.
 
 Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
 reservation counts. Otherwise the goal ahead would wait for the holder, and the holder for the goal ahead.
+
+If a resource has several places, the rule is about the last one: those who hold it count, and those ahead who
+need it and do not hold it. A goal that waits for a person blocks one place, and only when all are
+blocked like that do the others leave the line. A person can lower the number while more goals than that hold
+the resource. Each of them keeps its place, because keeping is not taking. If holders had to wait
+until the number fits, two that have reserved a place would wait for each other.
 
 The price is that a resource can be idle while the goal ahead waits for a second one. The goal ahead does not
 reserve the first one, because holding one resource while waiting for another leads to deadlocks. Keeping clear

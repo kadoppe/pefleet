@@ -213,8 +213,8 @@ WAITING-ON can show:
 | Shown | Meaning |
 |---|---|
 | `after:ID`, `after:ID@STEP` | This goal or step has to come first |
-| `res:NAME` | Another goal has this resource |
-| `turn:ID` | The resource is free, but this goal needs it and is ahead in line. See [Who goes first](#who-goes-first) |
+| `res:NAME` | Another goal has this resource. If it has [several places](#several-places), all of them are taken |
+| `turn:ID` | The resource is free, but this goal needs it and is ahead in line. If the resource has several places, goals ahead need all that are free, and this is the first of them. See [Who goes first](#who-goes-first) |
 | `check` | A [check](#checks) of the goal itself has not ended yet |
 | `slot` | Only a slot is missing |
 | `(ready)` | The next round starts it, unless something changes before that |
@@ -289,7 +289,7 @@ pefleet add tags-api "Implement the API for tags" --after tags-schema
 | `"<id>"` | That goal is done |
 | `"<id>@<step>"` | That goal has reached that step, so every step before it is complete |
 
-**`resources`** are names you make up, such as `db-schema`. Two goals that declare the same name never run at the same time.
+**`resources`** are names you make up, such as `db-schema`. Two goals that declare the same name never run at the same time, unless you give the resource [several places](#several-places).
 
 ### Starting at a reached step
 
@@ -320,6 +320,23 @@ Some things are outside of this order:
 - `continue`, errands and a gate with `hold` that gets its resources back take what is free.
 - A goal that has reserved its resources keeps them until it resumes, also if a landing needs them.
 - A new goal can be passed by goals that are under way. If you keep adding goals, one that needs a busy resource can wait for long. `list` shows `turn:` then.
+
+### Several places
+
+Some resources bear more than one goal at a time. If your machine can run all tests twice at the same moment, say so in `pefleet.conf`:
+
+```bash
+PEFLEET_PLACES="suite=2"    # for several: "suite=2 build=3". All others have one place
+```
+
+Then up to two goals hold `suite` at the same time, and the third one waits. A goal takes one place, however often it and its step name the resource.
+
+**This is not for things that exist once**, such as a port, a database or a test account. Two goals with a place each would use the same one, and pefleet does not tell them apart. Use it only if each goal brings its own, or if the resource stands for the load on your machine. Before you set it for tests, run them in two worktrees at the same time.
+
+- The order stays the same. Nobody takes the last place that a goal ahead needs. With `suite=2`, one goal can land while another one is in its step `suite`. Two never land together, because `land` still has one place. While a second one waits to land, it keeps the other place of `suite` free.
+- If every place is held at a gate or by a parked goal, goals that need one are not in line. As long as one place is not, they are.
+- **If you lower the number** while more goals than that hold the resource, they keep their places and go on, also into a next step that needs the resource. Nobody else gets one until fewer goals hold it than the new number. The same goes for removing the setting.
+- The setting is about your machine, so it is not part of a pipeline. Restart the daemon after a change, or it goes on with the old number.
 
 ### How long resources are held
 
@@ -466,7 +483,7 @@ All of them need worktrees and Claude Code. Designs, notes and records go to `{{
 - **`-pr`** ends in draft pull requests on GitHub. While a goal waits for your review, and after that until `clean`, its pull requests are [watched](#shipped-watchers) for conflicts and failed checks. These pipelines need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. They leave running all tests to your CI.
 - **`-trunk`** ends on the branch that the work is meant for, in your local repository. All tests run in the step `suite` before you are asked. See [Landing on the trunk](#landing-on-the-trunk).
 
-The step `suite` runs what your repository asks for before a change goes in. It holds the resource `suite`, so two goals never run all tests at the same time. To add it to a pipeline of your own, for example because you have no CI, copy the step from `quick-trunk`.
+The step `suite` runs what your repository asks for before a change goes in. It holds the resource `suite`, so two goals never run all tests at the same time, unless you give it [several places](#several-places). To add it to a pipeline of your own, for example because you have no CI, copy the step from `quick-trunk`.
 
 Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough.
 
@@ -492,7 +509,7 @@ In `full-trunk` and `quick-trunk`, approving at the gate means: this may go into
 2. If that changed any file, it runs all tests again.
 3. The check `trunk/land` moves the trunk forward to the result. It never forces anything.
 
-An approved goal does not wait for a slot, because `land` has `past_limit`, and it comes before all others when `suite` is free. While it lands, it counts towards `PEFLEET_MAX_PARALLEL`, so no new goal starts in the meantime if the limit is reached.
+An approved goal does not wait for a slot, because `land` has `past_limit`, and it comes before all others when `suite` has a free place. While it lands, it counts towards `PEFLEET_MAX_PARALLEL`, so no new goal starts in the meantime if the limit is reached.
 
 Goals land one after the other, each tested on top of the one before. **Nothing is pushed.** pefleet does not fetch either, so if somebody else has pushed in the meantime, you find out when you push.
 
@@ -514,7 +531,7 @@ Good to know:
 - `reject` at the gate goes back to `suite`, the work step before it. Use `--to impl` if the code has to change.
 - `done`, `reset` and `reject` do not stop a check that is running, for example during `accept`. If that is `trunk/land`, the work can still land after the command. The log says so. If pefleet ends at that moment, it says only that the answer of the check is lost, so look at the trunk yourself. Undo it with git if you do not want it.
 - If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on. If it was `accept` that ran it, the goal stays parked. Use `accept` again.
-- `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it. See [How long resources are held](#how-long-resources-are-held).
+- `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it. If `suite` has [several places](#several-places), it blocks only one of them, and other goals can still run their `suite`. See [How long resources are held](#how-long-resources-are-held).
 - A goal with `--after` starts when the other one has landed, from that result. If you use `done` on the other goal instead, the new one starts from work that is not on the trunk, and you are asked before it lands.
 - A goal that started from a tag, a commit or a detached HEAD has no branch to land on, and is parked when `land` begins. Stop the daemon, set `target` of the goal in `queue.json`, start the daemon, and use `continue`.
 
@@ -1072,6 +1089,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_WATCH_SECS` | `300` | Seconds between two looks of the watchers at a goal. `0` means every round |
 | `PEFLEET_TIMEOUT_MIN` | `60` | Default timeout in minutes |
 | `PEFLEET_WAIT_HUMAN` | `1` | Keep the daemon running while goals wait for a person |
+| `PEFLEET_PLACES` | empty | How many goals can hold a resource at the same time, as in `suite=2 build=3`. Those that are not named have one place. Not for things that exist once, such as a port or a database. See [Several places](#several-places) |
 | `PEFLEET_PARK_HOLDS` | `1` | Parked goals keep their resources |
 | `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check or watcher in seconds. `0` means no limit |
 | **Terminal and agent** | | |
@@ -1129,7 +1147,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - `wait` learns from the log. If pefleet is killed in the moment between a change of the queue and its line in the log, `wait` does not report that change. The goals that wait for a person are in its event `timeout` and in `list` all the same.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
-- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0`. Goals for different repositories in one queue wait for each other there too.
+- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. Goals for different repositories in one queue wait for each other there too.
 - `land` stops if the trunk is checked out in a worktree other than the main checkout.
 - That a goal has no branch to land on comes up only after your approval.
 - If `trunk/land` is cut off while git updates your checkout, for example by `PEFLEET_EXTENSION_TIMEOUT_SECS` in a very large repository, some files can be new while the branch is not. They look like changes of yours. `git status` shows them. Restore them, remove `.git/index.lock` if it was left behind, and use `accept`.

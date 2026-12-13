@@ -149,6 +149,35 @@ fn numbers_are_checked() {
 }
 
 #[test]
+fn a_resource_can_have_several_places() {
+    let places = |value: &str| {
+        let settings = Start::new(&[("PEFLEET_PLACES", value)]).load().settings;
+        let places = settings.kernel.places.into_iter();
+        places.map(|(name, n)| (name, n.get())).collect::<Vec<_>>()
+    };
+    assert_eq!(places(""), []);
+    let several = [("db-schema".to_string(), 1), ("suite".to_string(), 2)];
+    assert_eq!(places(" suite=2\n  db-schema=1 "), several);
+    for value in [
+        "suite",
+        "suite=",
+        "suite=0",
+        "suite=-1",
+        "suite=two",
+        "suite= 2",
+        "=2",
+        "suite=2,land=1",
+        "suite=2 suite=3",
+    ] {
+        let why = format!(
+            "invalid PEFLEET_PLACES: {value} (resources with a number from 1 are needed, each of them once, such as suite=2)"
+        );
+        let start = Start::new(&[("PEFLEET_PLACES", value)]);
+        assert_eq!(start.stop(), Stop::Failure(why));
+    }
+}
+
+#[test]
 fn a_directory_keeps_the_name_that_the_shell_has_for_it() {
     let mut start = Start::new(&[("PEFLEET_HOME", "state")]);
     let link = start.dir.join("link");

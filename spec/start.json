@@ -230,10 +230,16 @@
   },
   {
     "name": "a reservation counts against other goals even while its goal cannot start",
+    "config": {"max_parallel": 1},
     "now": 10000,
     "queue": {
       "goals": [
-        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["db"]},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [{"name": "land", "prompt": "land it", "resources": ["db"], "past_limit": true}]
+        },
         {
           "id": "b",
           "prompt": "do b",
@@ -243,7 +249,7 @@
           "resources": ["db", "port"],
           "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
         },
-        {"id": "c", "prompt": "do c", "status": "running", "resources": ["port"]}
+        {"id": "c", "prompt": "do c", "status": "running"}
       ]
     },
     "event": {"type": "start"},
@@ -737,6 +743,263 @@
     "event": {"type": "start"},
     "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
     "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a resource has two places: a second goal starts while one holds it, and the other resources still have one",
+    "config": {"max_parallel": 5, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["suite", "db"]},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"c": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "c"}}]
+  },
+  {
+    "name": "both places are taken, so a third goal waits",
+    "config": {"max_parallel": 5, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["suite"]},
+        {"id": "b", "prompt": "do b", "status": "launching", "resources": ["suite"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a goal takes one place, also if it and its step name the same resource",
+    "config": {"max_parallel": 5, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["suite"], "steps": [{"name": "one", "prompt": "do one", "resources": ["suite"]}]},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a landing and a first run are side by side",
+    "config": {"max_parallel": 5, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "two landings never are, because land has one place, and the one that waits keeps the last place of suite free",
+    "config": {"max_parallel": 5, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "a goal behind takes a place if another one is left for the goal ahead",
+    "config": {"max_parallel": 5, "places": {"suite": 3}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"c": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "c"}}]
+  },
+  {
+    "name": "each goal ahead takes one, so with two of them none is left",
+    "config": {"max_parallel": 5, "places": {"suite": 3}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "d", "prompt": "do d", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "one of two places is held by a parked goal: the other gets free without a person, so who waits for it is in line",
+    "config": {"max_parallel": 5, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "resources": ["suite"]},
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["suite"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite", "db"]},
+        {"id": "d", "prompt": "do d", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
+  },
+  {
+    "name": "both places are held by goals that wait for a person, parked and at a gate: who needs one is not in line",
+    "config": {"max_parallel": 5, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "resources": ["suite"]},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "look", "type": "gate", "hold": true}
+          ]
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite", "db"]},
+        {"id": "d", "prompt": "do d", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"d": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "d"}}]
+  },
+  {
+    "name": "the number was lowered while two goals had reserved the resource: each keeps its place, so they do not block each other",
+    "config": {"max_parallel": 5, "places": {"suite": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "waiting", "resources": ["suite"], "reserved": true},
+        {"id": "b", "prompt": "do b", "status": "waiting", "resources": ["suite"], "reserved": true}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"a": {"set": {"status": "launching", "claimed_at": 10000}, "unset": ["reserved"]}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "the same next to a parked goal, which holds it too",
+    "config": {"max_parallel": 5, "places": {"suite": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "resources": ["suite"]},
+        {"id": "b", "prompt": "do b", "status": "waiting", "resources": ["suite"], "reserved": true}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}, "unset": ["reserved"]}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "the number was lowered: nobody gets a place before enough goals have given theirs up",
+    "config": {"max_parallel": 5, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["suite"]},
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["suite"]},
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["suite"]},
+        {"id": "d", "prompt": "do d", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "do": []
   },
   {
     "name": "two goals with one ID stop every decision",

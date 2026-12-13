@@ -381,7 +381,7 @@ impl Work<'_> {
             });
             return self.log(format!("ERRAND {id}: done"));
         }
-        self.queue.advance(id, self.config.park_holds, now);
+        self.queue.advance(id, self.config, now);
         self.update(id, |g| g.mark_reached(commit, now));
         self.after_advance(id);
     }
@@ -395,10 +395,7 @@ impl Work<'_> {
             Launching => self.effects.push(Effect::Launch { goal: id.into() }),
             Waiting { .. } => {
                 let goal = self.goal(id);
-                let why = self
-                    .queue
-                    .waiting_on(goal, self.config.park_holds)
-                    .join(",");
+                let why = self.queue.waiting_on(goal, self.config).join(",");
                 let step = goal.step_label();
                 self.log(format!(
                     "WAIT {id}: step {step} waits for its resources ({why})"
@@ -424,7 +421,7 @@ impl Work<'_> {
         let mut place = label;
         if *goal.get("released") == true {
             // The person may count on them, for example to try the result out.
-            let held = self.queue.held_except(id, self.config.park_holds);
+            let held = self.queue.held_except(id, self.config);
             let mut taken = goal.needs_after_work();
             taken.retain(|r| held.contains(r));
             let taken = taken.join(", ");

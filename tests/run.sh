@@ -4174,6 +4174,19 @@ test_goal_under_way_lets_a_landing_pass() {
   has "$(p list | grep '^b ')" "res:suite"; finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status b)"
 }
 
+test_resource_with_two_places() {
+  at_trunk_gate a b; export PEFLEET_MAX_PARALLEL=3 PEFLEET_PLACES="suite=2"
+  quiet p add c "C" --pipeline quick-trunk; behave c "commit:c.txt"; quiet p approve a; quiet p approve b; quiet p tick
+  behave c working; quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; has "$(p list | grep '^b ')" "res:land" "only one goal lands"
+  eq "waiting 2/4 suite" "$(status c) $(step c)"; has "$(p list | grep '^c ')" "turn:b" "b needs the second place, and is ahead"
+  finish a; quiet p tick; quiet p tick; eq "done" "$(status a)"; eq "running 4/4 land" "$(status b) $(step b)"
+  eq "running 2/4 suite" "$(status c) $(step c)" "a landing and a first run are side by side"
+  # With fewer places than goals that have one, those two go on, and nobody else begins
+  unset PEFLEET_PLACES; quiet p add d "D" --resources suite; behave d working; quiet p tick; eq "running running pending" "$(status b) $(status c) $(status d)"
+  record c; finish c; quiet p tick; eq "3/4 await-review" "$(step c)"; eq pending "$(status d)" "b still has the only place"
+  export PEFLEET_PLACES="suite=0"; OUT=$(p list 2>&1); RC=$?; answers 1 "invalid PEFLEET_PLACES: suite=0"
+}
+
 test_trunk_that_moves_again_and_again_ends_with_a_person() {
   at_trunk_gate a; quiet p approve a; quiet p tick; git commit -q --allow-empty -m one; finish a; quiet p tick
   has "$(last_request a)" "does not contain the latest commits"; ( cd "$WT/a" && git merge -q --no-edit main ); git commit -q --allow-empty -m two

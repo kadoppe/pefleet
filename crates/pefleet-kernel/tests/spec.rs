@@ -184,7 +184,7 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push(("outlook".into(), outlook.clone(), answer));
     }
     if let Some(claimable) = &case.claimable {
-        let found = queue.claimable(case.config.park_holds);
+        let found = queue.claimable(&case.config);
         let found: Vec<&str> = found.into_iter().map(Goal::id).collect();
         answers.push(("claimable".into(), json!(claimable), json!(found)));
     }

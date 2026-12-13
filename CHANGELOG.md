@@ -14,6 +14,7 @@ What users notice, newest version first. The version is that of the program. Bef
 ### Added
 
 - The last step of a pipeline can have `past_limit`. It then begins although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. `land` in `full-trunk` and `quick-trunk` has it, so an approved goal lands as soon as `suite` and `land` are free.
+- Several goals can hold the same resource at a time: `PEFLEET_PLACES="suite=2"` lets two goals run all tests at the same moment. Use it for what your machine can bear, not for things that exist once, such as a port or a database. Without the setting, nothing changes. An older daemon ignores it, so restart yours.
 
 ### Changed
 

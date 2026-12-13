@@ -381,7 +381,7 @@ fn check(engine: &Engine) -> Done {
 fn next(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
-    for goal in queue.claimable(engine.settings.kernel.park_holds) {
+    for goal in queue.claimable(&engine.settings.kernel) {
         say(goal.id());
     }
     Ok(())

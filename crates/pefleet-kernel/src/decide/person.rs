@@ -69,7 +69,7 @@ impl Work<'_> {
         }
         let (label, gate) = (goal.step_label(), goal.step_name());
         let now = self.now;
-        self.queue.approve(id, self.config.park_holds, now, by);
+        self.queue.approve(id, self.config, now, by);
         self.update(id, |g| g.mark_reached(commit, now));
         self.log(match by.verdict() {
             None => format!("APPROVE {id}: approved {label}"),
@@ -124,7 +124,7 @@ impl Work<'_> {
             }));
         };
         self.queue
-            .reject(id, position, feedback, self.config.park_holds, self.now, by);
+            .reject(id, position, feedback, self.config, self.now, by);
         let step = self.goal(id).step_label();
         match by.verdict() {
             None => {
@@ -151,11 +151,11 @@ impl Work<'_> {
 
     /// If parked goals do not hold their resources, another one may have taken them.
     pub(super) fn resources_free(&self, goal: &Goal) -> Done {
-        let (id, park_holds) = (goal.id(), self.config.park_holds);
-        if goal.can_have(&self.queue.held_except(id, park_holds)) {
+        if goal.can_have(&self.queue.held_from(goal, self.config)) {
             return Ok(());
         }
-        let taken = self.queue.waiting_on(goal, park_holds).join(",");
+        let id = goal.id();
+        let taken = self.queue.waiting_on(goal, self.config).join(",");
         Err(Refusal::no(format!(
             "{id} needs resources that another goal holds ({taken}). Try again when they are free"
         )))
@@ -268,11 +268,10 @@ impl Work<'_> {
         let commit = look.commit()?;
 
         // If a work step follows, let the normal selection give it resources and a slot (as approve does).
-        let park_holds = self.config.park_holds;
-        let kept = goal.holds(park_holds);
+        let kept = goal.holds(self.config.park_holds);
         let next = goal.step_idx() + 1;
-        let taken = self.queue.taken_at(&goal, next, park_holds);
-        self.queue.advance(id, park_holds, now);
+        let taken = self.queue.taken_at(&goal, next, self.config);
+        self.queue.advance(id, self.config, now);
         self.update(id, |g| {
             g.mark_reached(commit, now);
             g.set("accepted_by_human_at", now);
