@@ -36,8 +36,8 @@ pub struct Rex {
 }
 
 impl Rex {
-    /// What the block of the worker says. `None` if Rex refuses, which it does for a block that does not exist. Its
-    /// words for that are not known here, so every other error with this exit code counts as the same.
+    /// What the block of the worker says. `None` if there is no such block. Every other error leaves open
+    /// whether there is a worker.
     fn call(&self, worker: &Worker, method: &str) -> Result<Option<Value>, NoAnswer> {
         let Some(block) = worker.place.pane() else {
             return Ok(None);
@@ -46,8 +46,7 @@ impl Rex {
         let said = self.program.outputs(&args, &self.limits.question());
         match said.end {
             End::Exited(0) => Ok(Some(json(&text(&said.out), ""))),
-            NO_SERVER | UNKNOWN_WORDS => Err(NoAnswer),
-            end if end.is_answer() => Ok(None),
+            NO_BLOCK => Ok(None),
             _ => Err(NoAnswer),
         }
     }
@@ -69,7 +68,9 @@ impl Rex {
     }
 }
 
-/// The server could not be reached. That says nothing about a worker.
+/// There is no block with this ID, or it cannot be one. Seen with the real Rex, for questions and for `capture`.
+const NO_BLOCK: End = End::Exited(3);
+/// The server could not be reached.
 const NO_SERVER: End = End::Exited(4);
 const UNKNOWN_WORDS: End = End::Exited(2);
 const SILENT: &str = "Rex does not answer";
@@ -206,8 +207,10 @@ impl Terminal for Rex {
         let args = ["capture", "-s", block, "-b", block, "--trim", "--unwrap"];
         // Empty lines at the end count, as they do for the tail command.
         let said = self.program.outputs(&args, &self.limits.question());
-        if !said.end.is_answer() || said.end == NO_SERVER {
-            return None;
+        match said.end {
+            End::Exited(0) => {}
+            NO_BLOCK => return Some(String::new()),
+            _ => return None,
         }
         let lines = said.out.split_inclusive(|byte| *byte == b'\n');
         let lines: Vec<&[u8]> = lines.collect();

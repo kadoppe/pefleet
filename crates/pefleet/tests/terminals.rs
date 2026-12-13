@@ -617,16 +617,21 @@ fn rex_that_says_nothing_readable_does_not_say_that_the_worker_is_gone() {
             Err("Rex does not answer".into())
         );
     }
-    // It may mean that there is no such block, but nobody closes a session for that.
-    let t = troubled(
-        Kind::Rex,
-        &stage,
-        "'block call'*",
-        "echo 'rex: error' >&2; exit 1",
-    );
-    assert_eq!(t.state(&at(&first)), Presence::Gone);
-    let _ = start(&*t, &stage, &first);
     assert_eq!(stage.count("rex-calls.log", "kill"), 0);
+}
+
+#[test]
+fn rex_says_that_a_worker_is_gone_only_if_there_is_no_such_block() {
+    let stage = Stage::new();
+    let first = start(&stage.rex(), &stage, &NOWHERE).0.unwrap();
+    for trouble in ["exit 1", "exit 5"] {
+        let t = troubled(Kind::Rex, &stage, "*", trouble);
+        assert_eq!(t.state(&at(&first)), Presence::NoAnswer, "{trouble}");
+        assert_eq!(t.read(&at(&first)), None, "{trouble}");
+    }
+    let t = troubled(Kind::Rex, &stage, "*", "exit 3");
+    assert_eq!(t.state(&at(&first)), Presence::Gone);
+    assert_eq!(t.read(&at(&first)).as_deref(), Some(""));
 }
 
 #[test]
