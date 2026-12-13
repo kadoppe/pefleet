@@ -119,6 +119,7 @@ impl Stage {
             scratch: self.dir.to_path_buf(),
             handover_limit: Duration::from_secs(10),
             stop: None,
+            inside: true,
         }
     }
 
@@ -170,6 +171,8 @@ impl Stage {
             ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
             ("PEFLEET_REX_ENTER_DELAY", "0".into()),
             ("PEFLEET_AGENT_ARGS", "--model opus".into()),
+            // As in a pane of Herdr, wherever the tests run
+            ("HERDR_ENV", "1".into()),
         ]
     }
 

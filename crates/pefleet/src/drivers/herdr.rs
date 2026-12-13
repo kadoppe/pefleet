@@ -1,16 +1,13 @@
 //! Workers in Herdr, which finds an agent by its name.
 
-use std::ffi::OsString;
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::process;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use super::program::{End, Program, Run};
+use super::program::{End, Program};
 use super::{
-    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Opening, Place, Presence, StartError, Status,
-    Terminal, Worker, beginning, found, json,
+    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Look, Opening, Place, Presence, Probe,
+    StartError, Status, Terminal, Worker, beginning, found, json, not_found, with_version,
 };
 
 pub struct Herdr {
@@ -24,31 +21,20 @@ pub struct Herdr {
     pub handover_limit: Duration,
     /// Set when pefleet is told to end, to end these two as well. They do not get its signals.
     pub stop: Option<&'static AtomicBool>,
+    /// Was pefleet started in one of its panes?
+    pub inside: bool,
 }
 
 impl Herdr {
     /// Both outputs, and whether the call succeeded within the limit.
     fn limited(&self, args: &[&str]) -> (bool, String) {
-        static CALLS: AtomicU32 = AtomicU32::new(0);
-        let call = CALLS.fetch_add(1, Ordering::Relaxed);
-        let out = self
-            .scratch
-            .join(format!("herdr.{}.{call}.out", process::id()));
-        // What another process with the same number has left behind
-        let _ = fs::remove_file(&out);
-        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let end = Run {
+        let probe = Probe {
+            scratch: &self.scratch,
             limit: self.handover_limit,
             stop: self.stop,
-            ..Run::new(&self.program, &args, &out)
-        }
-        .run();
-        let answer = fs::read(&out).unwrap_or_default();
-        let _ = fs::remove_file(&out);
-        (
-            end == End::Exited(0),
-            String::from_utf8_lossy(&answer).trim_end().into(),
-        )
+        };
+        let (end, answer) = self.program.limited(args, &probe);
+        (end == End::Exited(0), answer.trim_end().into())
     }
 }
 
@@ -64,6 +50,30 @@ fn error_of(answer: &str) -> String {
 }
 
 impl Terminal for Herdr {
+    /// This call goes the same way as those of a launch.
+    fn look(&self, probe: &Probe) -> Look {
+        let start = "start Herdr, and run pefleet inside one of its panes";
+        if self.program.find().is_none() {
+            let name = self.program.path.to_string_lossy();
+            let repair = format!(
+                "install Herdr (https://herdr.dev), then {start}. Or choose another terminal with PEFLEET_BACKEND"
+            );
+            return Look::obstacle(not_found(&name), repair);
+        }
+        let (end, out) = self.program.limited(&["workspace", "list"], probe);
+        if end == End::TimedOut {
+            let why = format!("Herdr did not answer within {}s", probe.limit.as_secs());
+            return Look::obstacle(why, start);
+        }
+        if end != End::Exited(0) || found(&json(&out, "/result"), "/result").is_none() {
+            return Look::obstacle(format!("Herdr does not answer: {}", error_of(&out)), start);
+        }
+        if !self.inside {
+            return Look::Unclear("Herdr answers, but pefleet was not started inside one of its panes, which has never been tried. Start it there".into());
+        }
+        Look::Fine(with_version("Herdr", &self.program, &["--version"], probe))
+    }
+
     fn open(&self, opening: &Opening) -> Result<Place, String> {
         let dir = opening.dir.to_string_lossy();
         let (_, out) = self.program.merged(&[

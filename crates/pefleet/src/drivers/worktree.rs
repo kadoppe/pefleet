@@ -7,7 +7,10 @@ use std::time::Duration;
 
 use super::git::Repo;
 use super::program::{End, Program, Run};
-use super::{Fact, Inspection, Level, Made, Prepared, Tell, Workspace, WorkspaceSpec};
+use super::{
+    Fact, Foresight, Inspection, Level, Look, Made, Obstacle, Prepared, Probe, Tell, Workspace,
+    WorkspaceSpec, last_words, version_in,
+};
 
 pub struct Worktrees {
     pub git: Program,
@@ -132,6 +135,56 @@ impl Worktrees {
             starts.extend(repo.commit(&label).map(|commit| Start { commit, label }));
         }
         Ok(starts)
+    }
+
+    /// The branch that the work is meant for, unless the goal knows it already.
+    fn target_of(&self, spec: &WorkspaceSpec) -> Option<String> {
+        let target = spec.target.clone().filter(|target| !target.is_empty());
+        target.or_else(|| self.repo(&spec.cwd).target_from(self.base_of(spec)))
+    }
+
+    /// Is there something to start from? This follows `plan`, but does not fetch.
+    fn foresee_start(&self, spec: &WorkspaceSpec, top: &Path) -> Look {
+        let repo = self.repo(top);
+        if !spec.branch.is_empty() && repo.branch_tip(&spec.branch).is_some() {
+            return Look::Fine(START.into());
+        }
+        if spec.adopted {
+            let why = format!("the branch {} does not exist any more", spec.branch);
+            return Look::obstacle(why, "create the branch again, or remove the goal");
+        }
+        let merging = spec.after.len() <= 1 || self.merge_after;
+        if own_base(spec).is_none() && !spec.after.is_empty() && merging {
+            return Look::Fine(START.into());
+        }
+        let base = self.base_of(spec);
+        if repo.commit(base).is_some() {
+            return Look::Fine(START.into());
+        }
+        let place = top.display();
+        let of_remote = |remote: &String| {
+            let branch = base.strip_prefix(remote.as_str());
+            branch.is_some_and(|branch| branch.starts_with('/'))
+        };
+        if repo.remotes().iter().any(of_remote) {
+            return Look::Unclear(format!(
+                "{base} is not known in {place} yet. The first goal fetches it. See whether `git fetch` can"
+            ));
+        }
+        if repo.commit("HEAD").is_none() {
+            return Look::obstacle(
+                format!("nothing has been committed in {place}, so there is nothing to start from"),
+                "commit something, for example a README",
+            );
+        }
+        let repair = match own_base(spec) {
+            Some(_) => "set another base for the goal in queue.json",
+            None => "set PEFLEET_BASE to a branch that exists",
+        };
+        Look::obstacle(
+            format!("there is no {base} in {place} to start from"),
+            repair,
+        )
     }
 
     fn base_of<'a>(&'a self, spec: &'a WorkspaceSpec) -> &'a str {
@@ -290,6 +343,61 @@ impl Worktrees {
 }
 
 impl Workspace for Worktrees {
+    fn look(&self, probe: &Probe) -> Option<Look> {
+        Some(match self.git.limited(&["--version"], probe) {
+            (End::Exited(0), answer) => {
+                let version = version_in(&answer).unwrap_or_default();
+                Look::Fine(format!("git {version}").trim_end().into())
+            }
+            // On macOS there is a git that only asks for the installation of the real one.
+            (_, answer) => Look::obstacle(
+                format!("git does not work: {}", last_words(&answer)),
+                "install git, so that `git --version` works",
+            ),
+        })
+    }
+
+    /// Keep this in step with `prepare`.
+    fn foresee(&self, spec: &WorkspaceSpec) -> Foresight {
+        if !spec.cwd.is_dir() {
+            return no_directory(&spec.cwd).into();
+        }
+        let cwd = self.repo(&spec.cwd);
+        let top = cwd
+            .toplevel()
+            .filter(|top| self.repo(top).main_checkout().is_some());
+        let Some(top) = top else {
+            let place = spec.cwd.display();
+            let (_, why) = self.git_in(&spec.cwd, &["rev-parse", "--show-toplevel"]);
+            return Look::obstacle(
+                format!("no repository with files to work on: {place} ({})", why.lines().next().unwrap_or_default()),
+                "run `git init` there and commit something, or set PEFLEET_WORKTREE=0 to work without worktrees",
+            )
+            .into();
+        };
+        let start = self.foresee_start(spec, &top);
+        let target = self
+            .target_of(spec)
+            .ok_or_else(|| match self.base_of(spec) {
+                "HEAD" => format!("no branch is checked out in {}", top.display()),
+                base => format!("{base} is not a branch"),
+            });
+        let cannot_commit = cwd.identity().err().map(|why| Obstacle {
+            why: format!(
+                "git does not know who commits in {}: {}",
+                top.display(),
+                last_words(&why)
+            ),
+            repair: "git config --global user.name \"Your Name\", and the same with user.email"
+                .into(),
+        });
+        Foresight {
+            target: matches!(start, Look::Fine(_)).then_some(target),
+            start,
+            cannot_commit,
+        }
+    }
+
     /// An existing worktree is used as it is, so that unfinished work is not lost. The recorded one
     /// comes first: it may be somewhere else, because it was taken over or the setting for the place
     /// has changed.
@@ -353,9 +461,7 @@ impl Workspace for Worktrees {
             self.create_branch(spec, &top, &place, tell)?;
         }
 
-        let target = spec.target.clone().filter(|target| !target.is_empty());
-        let target = target.or_else(|| cwd.target_from(self.base_of(spec)));
-        tell(Fact::Target(target.unwrap_or_default()));
+        tell(Fact::Target(self.target_of(spec).unwrap_or_default()));
         let dir = if prefix.is_empty() {
             place.clone()
         } else {
@@ -404,6 +510,17 @@ fn own_base(spec: &WorkspaceSpec) -> Option<&str> {
     spec.base.as_deref().filter(|base| !base.is_empty())
 }
 
+/// What `foresee` calls the thing that it has found
+const START: &str = "starting point";
+
+fn no_directory(dir: &Path) -> Look {
+    let why = format!("the working directory does not exist: {}", dir.display());
+    Look::obstacle(
+        why,
+        "create it, or change the cwd of the goal in queue.json",
+    )
+}
+
 fn last_line(out: &str) -> String {
     out.lines().last().unwrap_or_default().into()
 }
@@ -412,6 +529,17 @@ fn last_line(out: &str) -> String {
 pub struct PlainDirectory;
 
 impl Workspace for PlainDirectory {
+    fn look(&self, _probe: &Probe) -> Option<Look> {
+        None
+    }
+
+    fn foresee(&self, spec: &WorkspaceSpec) -> Foresight {
+        match spec.cwd.is_dir() {
+            true => Look::Fine("working directory".into()).into(),
+            false => no_directory(&spec.cwd).into(),
+        }
+    }
+
     fn prepare(&self, spec: &WorkspaceSpec, _tell: Tell) -> Result<Prepared, String> {
         Ok(Prepared {
             dir: spec.cwd.clone(),

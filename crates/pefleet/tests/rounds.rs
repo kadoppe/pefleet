@@ -14,7 +14,7 @@ use pefleet::chain::Halt;
 use pefleet::checks::Locks;
 use pefleet::commands;
 use pefleet::drivers::{
-    Handover, LaunchSpec, Opening, Place, Presence, StartError, Terminal, Worker,
+    Handover, LaunchSpec, Look, Opening, Place, Presence, Probe, StartError, Terminal, Worker,
 };
 use pefleet::engine::Engine;
 use pefleet::settings::Settings;
@@ -29,6 +29,9 @@ struct Trap {
 }
 
 impl Terminal for Trap {
+    fn look(&self, probe: &Probe) -> Look {
+        self.inner.look(probe)
+    }
     fn send(&self, worker: &Worker, text: &str) -> bool {
         if worker.name == "pf-a" {
             (self.spring)(&self.home);

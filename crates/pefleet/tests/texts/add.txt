@@ -3,6 +3,7 @@ $ pefleet add a x
 (exit code 1)
 $ pefleet init
 Created DIR/home/queue.json
+To see whether anything is missing for the first goal: PEFLEET_HOME=DIR/home pefleet doctor
 $ pefleet init
 ! pefleet: already exists: DIR/home/queue.json
 (exit code 1)

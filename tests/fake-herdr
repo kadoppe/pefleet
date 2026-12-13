@@ -11,7 +11,8 @@
 #   calls.log        every call
 #   on-rename        a script of the test that runs before each rename, with its arguments. If it fails, so does the rename
 #   after-rename     the same, but it runs after the rename. If it fails, the answer is an error although the agent has the name
-#   down             if this file exists, agent get fails
+#   down             if this file exists, agent get and workspace list fail
+#   hang             if this file exists, workspace list never answers
 # It finds the token of a request by the words "`<id>` and `<token>`", with a token of hexadecimal digits.
 # An agent without a name is stored under its pane ID.
 #
@@ -54,6 +55,11 @@ resolve() { # resolve <name or pane>: print what the agent is stored under
 }
 
 case "${1:-} ${2:-}" in
+  "--version ") echo "herdr 0.9.5" ;;
+  "workspace list")
+    [ ! -f "$STUB/hang" ] || exec sleep 60
+    [ ! -f "$STUB/down" ] || err server_unavailable
+    echo '{"result":{"workspaces":[]}}' ;;
   "workspace create")
     n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
     cwd=""; shift 2

@@ -238,6 +238,11 @@ is still on the screen, and with the old token it would count as the next one.
 Checks run inside the round. This keeps the order of events simple, at the price that a slow check
 delays all goals, which is why there is a time limit.
 
+A check can need programs that are not there. It names them in a comment, and the command that looks
+for obstacles before the first goal reads it. Nobody else knows: a table in the orchestrator would be
+wrong as soon as somebody copies and changes a check, and a check that is asked could do its work
+instead of answering.
+
 ## A separate working directory for each goal
 
 Parallel workers in one checkout read each other's half-edited files and overwrite the same ones.

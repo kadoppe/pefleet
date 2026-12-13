@@ -34,10 +34,12 @@ You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
 - git, and bash 3.2 or later. The bash that comes with macOS is enough.
-- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/) for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own.
+- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own.
 - macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 
 Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
+
+[`pefleet doctor`](#check-or-doctor) looks for all of this.
 
 ## Install
 
@@ -68,7 +70,7 @@ The same goes for the prompts, pipelines, checks and watchers that come with pef
 
 ## Quick start
 
-This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking.
+This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking. Run all of it inside a Herdr pane, or in any terminal if you use Rex.
 
 ```bash
 mkdir pefleet-demo && cd pefleet-demo && git init
@@ -79,14 +81,24 @@ echo '.pefleet/' > .gitignore
 git add -A && git commit -m "Initial commit"
 
 pefleet init
-pefleet add hello "Write a short greeting in hello.txt and commit it" --artifact hello.txt
 ```
+
+If git asks who you are, tell it with `git config --global user.name "Your Name"` and the same with `user.email`, and commit again. The worker needs this too.
 
 If you use Rex, say so in the settings file:
 
 ```bash
 echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf
 ```
+
+Add a goal, and see whether anything is missing for it:
+
+```bash
+pefleet add hello "Write a short greeting in hello.txt and commit it" --artifact hello.txt
+pefleet doctor
+```
+
+`doctor` changes nothing. Repair what it lists under "Stops every goal" and "Stops only some goals", and run it again until the last line is `Nothing found that would stop a goal.` It cannot see whether Claude Code is logged in and trusts the new folder. So run `claude` once in this directory, answer what it asks, and leave it again.
 
 Start the daemon. It stays in the foreground and exits when every goal is done.
 
@@ -100,7 +112,7 @@ From a second terminal, anywhere in the repository, see how it is going:
 pefleet list
 ```
 
-Claude Code may ask whether you trust the new folder. The goal is then parked. Answer the dialog in the worker's terminal and resume the goal:
+If Claude Code asks something after all, such as whether you trust the folder, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
 
 ```bash
 pefleet continue hello
@@ -112,6 +124,8 @@ When the goal is done, look at the result and remove the worktree:
 git show pefleet/hello
 pefleet clean
 ```
+
+In a repository of your own, you need only `pefleet init`, `.pefleet/` in `.gitignore`, and `pefleet doctor` before the first `run`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
 
 The state lives in `.pefleet` at the top of the main checkout. You can run every command from any directory of the repository, also from a subdirectory or another worktree. See [Where the state is](#where-the-state-is).
 
@@ -280,6 +294,8 @@ echo "The tests fail:"; tail -30 <<<"$out"; exit 10
 ```
 
 A check that runs longer than `PEFLEET_EXTENSION_TIMEOUT_SECS` is stopped and counts as `30`. All rounds wait while a check runs, so keep checks short. `accept` runs them too, and `done` does not. The full output of the last run is in `$PEFLEET_HOME/extension-logs/`.
+
+If your check needs programs that not everybody has, name them in a line of their own among the first lines: `# pefleet-needs: jq gh`. `pefleet doctor` then says if one is missing, and for `gh` also if it is not logged in. Nothing else reads this line. It works for [watchers](#watching-goals-that-wait) as well.
 
 Checks get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
 
@@ -683,6 +699,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](#taking-over-existing-work) |
 | `list` | Show all goals |
 | `check` | Validate `queue.json`, and print the directory with the state |
+| `doctor` | Say what is missing here for a goal to run, and how to repair it. See [`check` or `doctor`?](#check-or-doctor) |
 | `next` | Print the goals that could start or resume now, without starting them |
 | `run` | Run rounds until every goal is done |
 | `tick` | Run a single round |
@@ -716,6 +733,22 @@ Options of `add`:
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex` | Terminal for this goal |
+
+#### `check` or `doctor`?
+
+| | `check` | `doctor` |
+|---|---|---|
+| The question | Is the queue valid, and do the files it names exist? | Can a goal run here and now? |
+| It looks at | `queue.json`, pipelines, prompts, checks and watchers | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
+| Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `run`, where you will start it |
+
+`doctor` changes nothing and starts no agent and no server. It ends with 1 if something would stop a goal, and with 0 otherwise.
+
+- What stops every goal comes first, then what stops only some, with their IDs. A program that no goal here needs is not mentioned, unless a pipeline in `$PEFLEET_HOME/pipelines/` needs it and it is missing.
+- It looks at what the unfinished goals use. Without any, it looks at what the first one would get from the settings.
+- It cannot know whether the agent is logged in, trusts the directory and has enough permissions. It says where to look.
+- The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several.
+- It calls `gh auth status` if a goal needs the GitHub CLI. That asks GitHub, and it fails if the login for any host has trouble.
 
 ### queue.json
 

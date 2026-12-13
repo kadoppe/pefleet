@@ -15,6 +15,8 @@ pefleet now finds its state from anywhere in a repository. If you run it at the 
 ### Added
 
 - One queue for the whole repository, from every subdirectory and worktree. Another place can be set with `git config pefleet.home`. A wrapper script that only finds the place is no longer needed, and one that sets `PEFLEET_HOME` goes on working.
+- `pefleet doctor` says what is missing for a goal to run here, and how to repair it: the terminal, the agent, git, something to start from, the programs that checks need, settings and queue. It changes nothing and ends with 1 if something would stop a goal. `init` names it in a second line of its output.
+- A check or watcher can name the programs it needs for `doctor`: `# pefleet-needs: jq gh`.
 - A setup command gets `PEFLEET_HOME`, also if it is not set in the environment.
 - `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
 

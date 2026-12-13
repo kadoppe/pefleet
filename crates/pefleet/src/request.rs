@@ -1,7 +1,7 @@
 //! What a worker is sent: the request itself, and the rules that pefleet adds to it.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pefleet_kernel::json::{alt, get, items, order, text as raw, truthy};
 use pefleet_kernel::{Goal, What};
@@ -154,6 +154,22 @@ impl Requests<'_> {
             rules = format!("\n--- Rules ---{rules}\n");
         }
         Ok(rules)
+    }
+
+    /// Would a request of this goal, now or later, need the branch that the work is meant for?
+    pub fn wants_target(&self, goal: &Goal) -> bool {
+        let home = self.settings.home.join("rules");
+        let mut files = vec![home.join("all.md")];
+        for step in items(goal.get("steps")) {
+            files.push(home.join(format!("{}.md", raw(get(step, "name")))));
+            let prompts = files::references(step).into_iter();
+            let prompts = prompts.filter(|(kind, _)| *kind == "prompts");
+            files
+                .extend(prompts.filter_map(|(kind, name)| files::find(self.settings, kind, &name)));
+        }
+        let uses =
+            |file: &PathBuf| fs::read_to_string(file).is_ok_and(|text| text.contains("{{target}}"));
+        files.iter().any(uses)
     }
 
     /// The branch that the work is meant for. It is settled when the worktree is created, because a person may

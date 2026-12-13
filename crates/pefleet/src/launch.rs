@@ -8,8 +8,7 @@ use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt, contain, goal_in};
 use crate::drivers::delivery::{self, Checkout};
-use crate::drivers::worktree::PlainDirectory;
-use crate::drivers::{self, Harness, Opening, Predecessor, Reached, Workspace, WorkspaceSpec};
+use crate::drivers::{self, Harness, Opening, Predecessor, Reached, WorkspaceSpec};
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
 use crate::settings::Settings;
@@ -77,10 +76,7 @@ impl Engine {
     ) -> Chain<(Queue, Option<String>)> {
         let settings = &self.settings;
         let spec = spec(settings, &queue, goal_in(&queue, id)?, cwd);
-        let workspace: &dyn Workspace = match settings.kernel.worktree {
-            true => &settings.worktrees(),
-            false => &PlainDirectory,
-        };
+        let workspace = settings.workspace();
         let prepared = self.hear(id, &mut queue, seen, |tell| workspace.prepare(&spec, tell))?;
         let prepared = match prepared {
             Ok(prepared) => prepared,
@@ -183,7 +179,8 @@ fn branch_of(settings: &Settings, goal: Option<&Goal>, id: &str) -> String {
     )
 }
 
-fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf) -> WorkspaceSpec {
+/// What the place of a goal is made from
+pub(crate) fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf) -> WorkspaceSpec {
     let text_of = |key| goal.text(key).map(String::from);
     let strings = |value: &Value| items(value).iter().map(text).collect::<Vec<String>>();
     let after = strings(goal.get("after"));

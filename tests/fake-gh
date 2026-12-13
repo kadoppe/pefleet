@@ -1,6 +1,6 @@
 #!/bin/bash
 # Stand-in for the GitHub CLI. The pull requests are in $STUB/gh.json, and calls go to $STUB/gh-calls.log.
-# If $STUB/gh-down exists, every call fails. If $STUB/gh-answer exists, api graphql prints it as it is.
+# If $STUB/gh-logged-out exists, auth status fails. If $STUB/gh-down exists, every call fails. If $STUB/gh-answer exists, api graphql prints it as it is.
 #
 # Optional fields of a pull request, for api graphql:
 #   mergeable   default MERGEABLE. With an array, each call takes the first element, and the last one stays
@@ -42,7 +42,9 @@ graphql() {
   esac
 }
 
-case "$1 $2" in
+case "$1 ${2:-}" in
+  "--version ") echo "gh version 2.80.0 (2026-01-01)" ;;
+  "auth status") [ ! -e "$STUB/gh-logged-out" ] || { echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1; } ;;
   "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select(.branch == $b) | del(.body, .branch, .mergeable, .baseTip, .checks))' "$prs" ;;
   "pr view")
     if [ "${6:-}" = --jq ]; then jq -r --arg u "$3" ".[] | select(.url == \$u) | $7" "$prs"
