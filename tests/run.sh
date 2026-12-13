@@ -140,6 +140,12 @@ age_nudge() { jq --arg id "$1" '(.goals[] | select(.id == $id)).nudged_at -= 100
 # Move the time of the request back by 50 minutes, so that the timestamps in the transcript decide and
 # not the time since the request. This stays below the default timeout of 60 minutes
 age_start() { jq --arg id "$1" '(.goals[] | select(.id == $id)).started_at -= 3000' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
+# Let time pass for a goal: move everything that says since when it is where it is. Usage: let_pass <id> <seconds>
+let_pass() {
+  jq --arg id "$1" --argjson secs "$2" '(.goals[] | select(.id == $id)) |= (
+      (.claimed_at, .step_started_at, .parked_at, .gate_since, .times.since, .times.at, .errands[]?.at, .errands[]?.ended_at | numbers) -= $secs
+      | if .errand then .errand.at -= $secs else . end)' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"
+}
 
 # Wait until a condition holds (about 15 seconds at most). Usage: wait_until <command...>
 wait_until() { local i=0; until "$@" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 300 ] || return 1; sleep 0.1; done; }
@@ -2260,6 +2266,46 @@ test_list_shows_quiet_time() {
   has "$(grep '^a ' <<<"$out")" "2m0"
   eq "?" "$(grep '^b ' <<<"$out" | awk '{print $4}')" "a running goal without a transcript"
   eq "-" "$(grep '^c ' <<<"$out" | awk '{print $4}')" "a goal that is not running"
+}
+
+# --- Where the time goes ---------------------------------------------------------
+# The row of a step, or of the total. The seconds of a short time depend on the machine, so they are cut off
+times_of() { p times "$1" | awk -v step="$2" '$1 == step { print $2, $3, $4, $5, $6, $7 }' | sed -E 's/m0[0-9]s/m/g'; }
+
+test_times_show_where_the_time_of_a_goal_went() {
+  add_gated a; quiet p add b "B"
+  has "$(p times | grep '^a ')" "not started"
+  quiet p tick; eq running "$(status a)"; let_pass a 3600; has "$(p times | grep '^a ')" "now at design: working"
+  quiet p tick; eq gate "$(status a)"; let_pass a 7200
+  quiet p reject a "again"; eq waiting "$(status a)"; let_pass a 600; has "$(p times a | grep '^design ')" "now: waiting"
+  quiet p tick; eq running "$(status a)"; let_pass a 1800; quiet p tick; eq gate "$(status a)"
+  eq "2 1h30m 10m - - -" "$(times_of a design)" "both visits to the step are added up"
+  has "$(times_of a review)" "2 - - - 2h00m"; has "$(p times a | grep '^review ')" "now: at the gate"
+  has "$(times_of a total)" "- 1h30m 10m - 2h00m"; ng grep -q incomplete <<<"$(p times)"
+  quiet p approve a; let_pass a 60; quiet p tick; behave a need_human; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  eq 1 "$(p times a --json | wc -l | tr -d ' ')"; eq 2 "$(p times --json | wc -l | tr -d ' ')"
+  eq "true null design,review,impl 2,2,1" "$(p times a --json | jq -r '"\(.complete) \(.now) \(.steps | map(.step) | join(",")) \(.steps | map(.visits | tostring) | join(","))"')"
+  ok jq -e '.steps[0] | .working >= 5400 and .waiting >= 600 and .parked == 0' <<<"$(p times a --json)"
+  ng p times nobody 2>/dev/null
+}
+
+test_times_of_a_parked_goal_and_of_one_that_an_older_version_moved() {
+  quiet p add a "A"; behave a need_human; quiet p tick; quiet p tick; eq park "$(status a)"; let_pass a 5400
+  has "$(p times | grep '^a ')" "now at main: parked"
+  behave a working; quiet p continue a; eq running "$(status a)"; has "$(times_of a main)" "1 "; has "$(times_of a main)" "1h30m - -"
+  # An older version does not know the record: it keeps it, and moves the goal without it
+  let_pass a 7300; set_queue '.goals[0] |= (.status = "gate" | .gate_since = now - 7230)'
+  has "$(p times a)" "incomplete, recorded since"; has "$(p times a)" "2h00m"
+}
+
+test_list_shows_how_long_a_goal_has_waited_at_a_gate() {
+  on_errand a; let_pass a 10800
+  has "$(p list)" "waiting for review for 3h00m; working on an errand from ci"
+  eq "?" "$(p list | awk 'NR == 2 { print $5 }')" "QUIET is about the worker on its errand, and there is no transcript"
+  has "$(times_of a review)" "3h00m"; has "$(p times a)" "now: on an errand"
+  finish a; quiet p tick; eq null "$(field a .errand)"
+  has "$(p list)" "waiting for review for 3h00m"; eq "-" "$(p list | awk 'NR == 2 { print $5 }')" "QUIET stays empty at a gate"
+  ng grep -q incomplete <<<"$(p times)"; has "$(p times a)" "now: at the gate"
 }
 
 # --- Gate verdicts from outside -----------------------------------------------

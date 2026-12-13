@@ -1,0 +1,37 @@
+$ pefleet times
+GOAL      WORKING  WAITING  PARKED  GATE   ERRANDS  NOTE
+search    1h43m    5m12s    -       3h12m  6m40s    now at impl: working
+finished  31m40s   -        -       -      -        -
+parked    -        -        1h00m   -      -        now at main: parked; incomplete, recorded since TIME
+errand    -        -        -       -      1h00m    now at design-review: on an errand; incomplete, recorded since TIME
+gate      -        -        -       1h00m  -        now at design-review: at the gate; incomplete, recorded since TIME
+turn      -        -        -       -      -        now at main: waiting; not recorded
+launch    -        -        -       -      -        now at main: starting; not recorded
+old       -        -        -       -      -        not recorded
+new       -        -        -       -      -        not started
+skipped   -        -        -       -      -        never started
+$ pefleet times search
+STEP           VISITS  WORKING  WAITING  PARKED  GATE   ERRANDS  NOTE
+design         2       43m10s   5m12s    -       -      -        -
+design-review  2       -        -        -       3h12m  6m40s    -
+impl           1       1h00m    -        -       -      -        now: working
+total          -       1h43m    5m12s    -       3h12m  6m40s    -
+$ pefleet times gate
+STEP           VISITS  WORKING  WAITING  PARKED  GATE   ERRANDS  NOTE
+design-review  1       -        -        -       1h00m  -        now: at the gate
+total          -       -        -        -       1h00m  -        incomplete, recorded since TIME
+$ pefleet times new
+STEP   VISITS  WORKING  WAITING  PARKED  GATE  ERRANDS  NOTE
+total  -       -        -        -       -     -        not started
+$ pefleet times nobody
+! pefleet: no such goal: nobody
+(exit code 1)
+$ pefleet times search new
+! pefleet: usage: times [id] [--json]
+(exit code 1)
+$ pefleet times --yaml
+! pefleet: usage: times [id] [--json]
+(exit code 1)
+$ pefleet times 
+! pefleet: usage: times [id] [--json]
+(exit code 1)

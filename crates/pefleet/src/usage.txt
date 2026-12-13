@@ -30,6 +30,7 @@ Usage: pefleet <command> [arguments]
   continue <id> [text]     resume a parked goal at the step where it stopped
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   gates                    print the goals waiting at a gate as JSON (for review tools)
+  times [id] [--json]      show how long goals spent working and waiting, per step with an ID
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on

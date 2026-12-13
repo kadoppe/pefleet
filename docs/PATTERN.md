@@ -1086,6 +1086,29 @@ nothing from then on.
 A goal that is done is watched too, until it is cleaned up. Its pull requests can get conflicts
 until they are merged. This is also why the daemon keeps running for such a goal.
 
+### Where the time goes
+
+Why did a goal take so long? Often it was not the work. Measured by hand for one day, goals waited at
+gates for longer than anybody worked on them. The person who could change that does not see it, because
+every single wait looks short. So the orchestrator keeps count.
+
+The queue holds sums: for each step, the seconds spent working, waiting for a turn, parked, at the gate
+and on errands. The log has the same events, but it is written for people, and to add them up, a program
+would have to understand its sentences. A list of all changes in the queue would grow with every
+rejection. Sums do not, and they answer the question.
+
+They are brought up to date at one place, after each decision, by comparing the goals before and after.
+The result is part of the same write. The rules that move a goal know nothing about it, and a new rule
+cannot forget it.
+
+Next to the sums stands what is being counted, and since when. If the goal is found somewhere else, an
+older version of the orchestrator has moved it. The time in between is then dropped, and the record is
+marked as incomplete. The same goes for goals that were under way before there was a record, and for
+those that were taken over. A number that is known to be too small is more useful than one that may be
+wrong.
+
+No rule depends on these numbers, so a damaged record never stops a goal.
+
 ### Taking over work in progress
 
 Work that was started by hand, or with another orchestrator, can join the queue at a later step. The

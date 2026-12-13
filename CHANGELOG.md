@@ -7,6 +7,12 @@ What users notice, newest version first. The version is that of the program. Bef
 ### Added
 
 - `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
+- `pefleet times` shows how long goals have spent working, waiting for their turn, parked, at gates and on errands. With an ID, it does so for each step. `--json` is for other programs. Restart the daemon after the update: the times of goals that an older one moves are incomplete, and so are those of goals that are under way now.
+- `list` says how long a goal has been waiting at a gate.
+
+### Changed
+
+- The request that comes with pefleet for the step `impl` asks the worker to run only the affected tests while it works, and everything once at the end. This one and the one for `verify` also ask it not to prove more than somebody needs to know.
 
 ### Fixed
 

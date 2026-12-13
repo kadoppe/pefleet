@@ -5,3 +5,5 @@ Try out the finished work. Tests that run automatically do not count here.
 3. If something does not work, fix it. Commit the fix on the branch it belongs to, merge that branch into the ones after it, and bring the same fix to `{{branch}}`, so that `{{branch}}` and the last branch have the same files. Push the branches that have a pull request.
 4. Write into the description of each pull request what you tried and what happened, including what you could not try and why. Add screenshots if the change is visible.
 5. Stop everything that you started.
+
+Match the effort of proving something to what can go wrong. One run that shows the behavior is enough. Do not repeat or measure anything that nobody will decide on.

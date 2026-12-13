@@ -160,6 +160,61 @@ search       running  1/4 design  2m05s  -                        -
 search-docs  pending  -           -      after:search@acceptance  -
 ```
 
+For a goal at a gate, NOTE says how long ago it got there: `waiting for review for 3h12m`. This includes [errands](#watching-goals-that-wait).
+
+### Where the time goes
+
+`times` shows how long each goal has spent working and waiting. With an ID, it shows the steps of that goal:
+
+```text
+$ pefleet times
+GOAL    WORKING  WAITING  PARKED  GATE   ERRANDS  NOTE
+search  1h48m    5m12s    -       3h12m  6m40s    now at impl: working
+tags    22m05s   -        41m10s  -      -        now at main: parked; incomplete, recorded since 2026-12-13 14:02:10
+export  -        -        -       -      -        not started
+
+$ pefleet times search
+STEP           VISITS  WORKING  WAITING  PARKED  GATE   ERRANDS  NOTE
+design         2       43m10s   5m12s    -       -      -        -
+design-review  2       -        -        -       3h12m  6m40s    -
+impl           1       1h05m    -        -       -      -        now: working
+total          -       1h48m    5m12s    -       3h12m  6m40s    -
+```
+
+| Column | Meaning |
+|---|---|
+| VISITS | How often the goal came to the step. After a rejection, the time of the new visit is added to that of the earlier ones |
+| WORKING | The worker had the step. This includes the launch, the setup and the checks |
+| WAITING | The goal waited for a slot or a resource before a step |
+| PARKED, GATE | It waited for a person |
+| ERRANDS | The worker was on an [errand](#watching-goals-that-wait). This time is not part of GATE. An errand of a done goal counts for the last gate it passed |
+
+- Time passes by the clock, also while no daemon is running. The end of a step counts from the round that notices it, and a parked goal counts as parked even if its worker goes on.
+- The time before the first start does not count, nor does the time after `reset` until the next start. What was recorded before a `reset` stays. `continue` has the same effect as `reset` if the goal is at its first step and its worker is gone.
+- A goal without steps has one step called `main`.
+- pefleet does not guess. `incomplete` means that a part of the time is missing: the goal was under way before pefleet recorded times, it was taken over with `adopt`, or an older pefleet or an edit of `queue.json` has moved it since. Setting the clock back can have the same effect. `not recorded` means that nothing is known.
+
+For other programs, `times --json` and `times <id> --json` print one JSON object per line and goal, always with the steps. This one is shortened to its first step:
+
+```json
+{"goal":"search","status":"running","as_of":1797163900,"since":1797150000,"complete":true,"now":{"step":"impl","state":"working","since":1797160000},"steps":[{"step":"design","visits":2,"working":2590,"starting":45,"waiting":312,"parked":0,"gate":0,"errand":0}]}
+```
+
+| Key | Meaning |
+|---|---|
+| `goal`, `status` | The ID, and the [status](#goal-status) |
+| `as_of` | The time at which the numbers are right, in seconds since 1970 like all times here |
+| `since` | When the record begins. `null` if nothing was recorded, or nothing is known |
+| `complete` | `false` if a part of the time is missing. The numbers are then what is known, and the real ones can be higher |
+| `now` | What is being counted: `step`, `state` (`starting`, `working`, `waiting`, `parked`, `gate` or `errand`) and `since`, from when it is being counted, which is `null` if unknown. `now` itself is `null` if nothing is being counted, because the goal has not started or is done |
+| `steps` | The steps that the goal has come to, in its order. All durations are in seconds and include the time up to `as_of` |
+| `step`, `visits` | The name of the step, and how often the goal came to it |
+| `working` | As WORKING above |
+| `starting` | The part of `working` before the request had arrived, with the setup |
+| `waiting`, `parked`, `gate`, `errand` | As the columns above |
+
+`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
+
 ## Dependencies and resources
 
 ```bash
@@ -687,6 +742,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `tick` | Run a single round |
 | `stop` | Stop the daemon. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
+| `times [id] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](#where-the-time-goes) |
 | `approve <id>` | Approve a gate. Refused during an errand |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. `-` reads the feedback from standard input |
 | `continue <id> [text]` | Resume a parked goal |
@@ -752,6 +808,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
 | `released` | `true` at a gate with `hold` that the goal reached without its resources |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
+| `times` | How long the goal has spent where. See [Where the time goes](#where-the-time-goes) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran |
 | `feedback`, `approvals` | Rejections and approvals, with who decided |
