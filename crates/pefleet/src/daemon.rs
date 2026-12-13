@@ -173,17 +173,11 @@ pub fn take(home: &Path) -> Result<Post, String> {
     if let Some(pid) = without_lock(home, last.trim().parse().ok()) {
         return Err(refusal_by_number(home, pid));
     }
-    // Before our number gets into the lock file. Next to another one there, what a dead daemon has left in
-    // `daemon.pid` would look like an old version that runs.
-    match fs::remove_file(pid_file(home)) {
-        Err(error) if error.kind() != ErrorKind::NotFound => {
-            return Err(format!(
-                "cannot remove {}: {error}",
-                pid_file(home).display()
-            ));
-        }
-        _ => {}
-    }
+    // Emptied before our number gets into the lock file. Next to another one there, what a dead daemon has left in
+    // `daemon.pid` would look like an old version that runs. It is not removed, because scripts take a missing file
+    // as the end of the daemon.
+    let path = pid_file(home);
+    fs::write(&path, "").map_err(|error| format!("cannot write {}: {error}", path.display()))?;
     file.set_len(0).map_err(failed)?;
     file.rewind().map_err(failed)?;
     if locked {
@@ -221,7 +215,9 @@ impl Post {
 impl Drop for Post {
     fn drop(&mut self) {
         let path = pid_file(&self.home);
-        if read_pid(&path) == Some(own_pid()) {
+        // Empty if it was never announced. If it has another number, it is not ours.
+        let left = fs::read_to_string(&path).unwrap_or_default();
+        if left.is_empty() || read_pid(&path) == Some(own_pid()) {
             let _ = fs::remove_file(&path);
         }
         // The file is closed right after this, and the lock ends with it.

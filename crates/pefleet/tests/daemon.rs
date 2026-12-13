@@ -396,7 +396,7 @@ fn the_place_is_free_again_after_its_daemon() {
     write(&home.join("daemon.pid"), &ours.to_string());
     assert_eq!(daemon::running(&home), None);
     let post = daemon::take(&home).unwrap();
-    assert!(!home.join("daemon.pid").exists(), "not before it is ready");
+    assert_eq!(read(&home.join("daemon.pid")), "", "not before it is ready");
     assert_eq!(daemon::running(&home), Some(ours));
     let why = daemon::take(&home).unwrap_err();
     assert!(
@@ -409,4 +409,5 @@ fn the_place_is_free_again_after_its_daemon() {
     assert_eq!(daemon::running(&home), None);
     assert!(!home.join("daemon.pid").exists());
     drop(daemon::take(&home).unwrap());
+    assert!(!home.join("daemon.pid").exists());
 }
