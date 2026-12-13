@@ -128,7 +128,7 @@ This is for the maintainer. **A version is one commit.** That commit is pushed a
 
    ```bash
    commit=$(git log -1 --format=%H --grep='^Release 1.2.3$')
-   git push origin "$commit:main" && git tag v1.2.3 "$commit" && git push origin v1.2.3
+   git push origin "${commit:?there is no such commit}:main" && git tag v1.2.3 "$commit" && git push origin v1.2.3
    ```
 
    If this fails, see what GitHub has before you go on: `git fetch origin && git merge-base --is-ancestor "$commit" origin/main && echo there`. If it says `there`, only the tag is missing, so go on with `git tag`, or with the last push if the tag exists here. If it does not, and the reason is that `main` has moved on at GitHub, undo the release with `git revert "$commit"`, which also brings the files back. Then pull and begin again.
