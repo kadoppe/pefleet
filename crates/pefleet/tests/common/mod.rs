@@ -7,20 +7,21 @@
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use pefleet::daemon;
 use pefleet::drivers::delivery::Pace;
 use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::reports::Reports;
 use pefleet::drivers::rex::Rex;
 use pefleet::drivers::tmux::{Tmux, server_for};
-use pefleet::drivers::{Fact, Level};
+use pefleet::drivers::{Fact, Level, Limits};
 use pefleet::settings::{Given, Loaded, Settings, Stop, load};
 use serde_json::{Value, json};
 
@@ -40,10 +41,16 @@ pub struct Temp(PathBuf);
 impl Temp {
     pub fn new() -> Self {
         static COUNT: AtomicU32 = AtomicU32::new(0);
-        let n = COUNT.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("pefleet-test.{}.{n}", process::id()));
-        fs::create_dir(&path).unwrap();
-        Temp(path.canonicalize().unwrap())
+        loop {
+            let n = COUNT.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("pefleet-test.{}.{n}", process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Temp(path.canonicalize().unwrap()),
+                // Tests that were killed have left it behind, and their process had the same number.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => panic!("cannot create {}: {error}", path.display()),
+            }
+        }
     }
 }
 
@@ -114,11 +121,16 @@ impl Stage {
         program
     }
 
+    /// Those of the real program. So a slow machine does not make a test fail.
+    pub fn limits(&self) -> Limits {
+        Limits::new(self.dir.to_path_buf())
+    }
+
     pub fn herdr(&self) -> Herdr {
         Herdr {
             program: self.fake("herdr"),
             read_lines: 400,
-            scratch: self.dir.to_path_buf(),
+            limits: self.limits(),
             handover_limit: Duration::from_secs(10),
             stop: None,
             inside: true,
@@ -129,6 +141,7 @@ impl Stage {
         Rex {
             program: self.fake("rex"),
             ps: self.fake("ps"),
+            limits: self.limits(),
             read_lines: 400,
             ready_secs: 3,
             enter_delay: Duration::ZERO,
@@ -164,6 +177,7 @@ impl Stage {
             },
             program,
             ps: self.fake("ps"),
+            limits: self.limits(),
             read_lines: 400,
             ready_secs: 3,
             enter_delay: Duration::ZERO,
@@ -354,6 +368,7 @@ pub fn git() -> Program {
 }
 
 /// Run git in a directory, and give back what it prints.
+#[track_caller]
 pub fn run_git(dir: &Path, words: &[&str]) -> String {
     let dir = dir.to_str().unwrap();
     let (fine, out) = git().merged(&[&["-C", dir], words].concat());
@@ -413,14 +428,16 @@ impl Start {
     }
 
     pub fn load(&self) -> Loaded {
-        match load(&self.given) {
+        match load(&self.given, daemon::kept) {
             Ok(loaded) => loaded,
             Err(why) => panic!("{why:?}"),
         }
     }
 
     pub fn stop(&self) -> Stop {
-        load(&self.given).err().expect("there are settings")
+        load(&self.given, daemon::kept)
+            .err()
+            .expect("there are settings")
     }
 }
 
@@ -480,6 +497,19 @@ impl Session {
         self.0.push(serde_json::json!({
             "type": "queue-operation", "timestamp": time(at), "content": text
         }));
+        self
+    }
+
+    /// A request to the model
+    pub fn asks(mut self, at: i64) -> Self {
+        self.0
+            .push(serde_json::json!({"type": "api-request", "timestamp": time(at)}));
+        self
+    }
+
+    /// A record of any kind
+    pub fn has(mut self, record: serde_json::Value) -> Self {
+        self.0.push(record);
         self
     }
 

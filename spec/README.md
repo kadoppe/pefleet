@@ -35,7 +35,8 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
 | `do` | What has to be done after the queue was written, in this order |
-| `refuse` | In place of the four keys above: the event is refused, and the queue stays as it is |
+| `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
+| `refuse` | In place of the keys above, from `change` on: the event is refused, and the queue stays as it is |
 
 Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
 
@@ -63,6 +64,24 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 `start_check`. If the goal has no running `check_run` with that name, the answer is `stale`. If the record has `cancelled`, or a `token` that is not the one of the goal,
 the record goes away, and the log says so. Nothing else happens.
 
+`urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
+
+`conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
+that sender, or is not `asking` any more, the answer is `stale`.
+
+## `conditions.json`
+
+This file is about the programs that can open a gate in the place of a person: `approve_if` of a gate. The goal has a record of them in `conditions` for as long as it is at the gate.
+`gate` and `since` say for which stop it is. With any other values, it does not count.
+
+| `state` | Meaning |
+|---|---|
+| `due` | The next round asks them. Nobody has been told of the stop yet |
+| `asking` | They are being asked about `commit`, by the process `sender` |
+| `person` | The gate is up to a person, and `why` says why. `name` is the condition that did not agree, if it was one |
+
+There is no way back from `person`.
+
 ## `times.json`
 
 This file is about the record of times, the key `times` of a goal. Nearly every event that moves a goal changes it, so the cases in all other files
@@ -70,6 +89,9 @@ leave it out: there, the test removes `times` from the goals before it compares 
 
 In the record, `steps` has the sums up to `at`, and `step` and `state` say what has been counted since then. Both are missing if nothing is being counted.
 `partial` is `true` if a part of the time is not known. `visits` says how often the goal came to the step.
+
+Most cases also have `moves`, one entry for each goal that has come to another step or state, or whose check has asked for a fix. `Move` in `src/times.rs` of the crate describes the keys
+and the events. `was` is the step and the state before, and `since` when that began. `state` is `null`, and `was` too, if the goal is not under way.
 
 ## `usage.json`
 
@@ -110,7 +132,7 @@ and at least one of these:
 | `next_check` | The goal whose check begins next, or `null` |
 | `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. The main README explains the keys |
 | `usage` | For each goal named: with these `answers` about its requests, is its record `complete`, and what have its `steps` used? `null` stands for unknown |
-| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
+| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done and a gate whose conditions have not answered yet, `waiting_for_a_person` the other goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## `problems.json`
 

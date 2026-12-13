@@ -19,38 +19,36 @@ use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, daemon, doctor, facts, files, launch, list, orchestrate, queue_check, rounds, stop,
-    store, times, tokens, wait,
+    adopt, allow, author, daemon, doctor, facts, files, launch, list, orchestrate, queue_check,
+    rounds, stop, times, tokens, wait,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--steps-file JSON | --pipeline NAME]";
+const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
+const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 
 pub type Done = Result<(), Failure>;
 
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept", "doctor"];
+    let waits = ["tick", "run", "accept", "doctor", "extension"];
     if words
         .first()
         .is_some_and(|word| waits.contains(&word.as_str()))
     {
         settings.stop = Some(stop::listen());
     }
-    // A daemon may be older than this executable. What a command does for a goal has to fit what the daemon does
-    // with it, so both use the same files.
-    if words
-        .first()
-        .is_none_or(|word| word != "run" && word != "start")
+    if files::go_with_daemon(words.first().map(String::as_str))
+        && let Some(kept) = daemon::kept(&settings.home)
     {
-        let pid = daemon::running(&settings.home);
-        let kept = pid.map(|pid| files::kept(&settings.home, pid));
-        if let Some(kept) = kept.filter(|kept| kept.is_dir()) {
-            settings.use_shipped(kept);
-        }
+        settings.use_shipped(kept);
+    }
+    if let Some(command) = words.first() {
+        allow::before(&settings, command)?;
     }
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -76,8 +74,10 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
+        "ask-person" => ask_person(engine, rest),
         "done" => mark(engine, rest, |goal| Event::Finish { goal }),
         "reset" => mark(engine, rest, |goal| Event::Reset { goal }),
+        "urgent" => urgent(engine, rest),
         "rm" => remove(engine, rest),
         "start" => start_daemon(engine),
         "stop" => stop_daemon(engine),
@@ -90,8 +90,10 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "continue" => resume(engine, rest),
         "accept" => accept(engine, rest),
         "adopt" => adopt::run(engine, rest),
+        "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
         "orchestrate" => orchestrate::run(engine, rest),
+        "extension" => author::run(engine, rest),
         _ => Err(Failure::Usage),
     }
 }
@@ -120,7 +122,7 @@ fn first(words: &[&str], why: &str) -> Result<String, Failure> {
 /// The options that add up when they are given more than once
 const REPEATABLE: [&str; 5] = ["--after", "--resources", "--artifact", "--copy", "--asked"];
 
-/// The options of a command. Each has a value.
+/// The options of a command. Each has a value, except for those that are read with [`Options::flag`].
 pub struct Options<'a> {
     words: VecDeque<&'a str>,
     given: Vec<&'a str>,
@@ -135,6 +137,15 @@ impl<'a> Options<'a> {
 
     pub fn pop(&mut self) -> Option<&'a str> {
         self.words.pop_front()
+    }
+
+    /// An option without a value. Giving it twice is refused as for any other.
+    pub fn flag(&mut self, option: &'a str) -> Result<bool, Failure> {
+        if self.given.contains(&option) {
+            return told(format!("option given twice: {option}"));
+        }
+        self.given.push(option);
+        Ok(true)
     }
 
     /// The value after an option. A second one must not silently replace the first.
@@ -214,16 +225,9 @@ fn finish(engine: &Engine, result: Chain<Queue>) -> Result<Option<Queue>, Failur
 
 pub const CANNOT_PARSE: &str = "cannot parse the arguments";
 
-/// The documents in a file. `None` if it cannot be read.
-fn documents(file: &Path) -> Option<Vec<Value>> {
-    let bytes = fs::read(file).ok()?;
-    let documents = serde_json::Deserializer::from_slice(store::without_mark(&bytes)).into_iter();
-    documents.collect::<Result<_, _>>().ok()
-}
-
 /// The steps in a file. `shown` is what the user calls it.
 pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure> {
-    let Some(mut documents) = documents(file) else {
+    let Some(mut documents) = files::documents(file) else {
         return told(format!("cannot read the {what}: {shown}"));
     };
     match (documents.pop(), documents.is_empty()) {
@@ -259,6 +263,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     let (mut branch, mut agent_args) = ("", "");
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
+    let mut ask_person = false;
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
         let simple = match option {
@@ -282,6 +287,10 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
             }
             "--copy" => {
                 copy.push(options.value_of(option)?);
+                continue;
+            }
+            "--ask-person" => {
+                ask_person = options.flag(option)?;
                 continue;
             }
             "--setup" => {
@@ -343,6 +352,9 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     if !artifacts.is_empty() {
         set("done_when", json!({"artifacts": artifacts}));
     }
+    if ask_person {
+        set("ask_person", json!(true));
+    }
     Ok(goal)
 }
 
@@ -391,6 +403,9 @@ fn check(engine: &Engine) -> Done {
     }
     // With the place, because it does not depend on the directory that the person is in
     say(&format!("OK: {}", engine.settings.home.display()));
+    for line in files::own_beside_project(&engine.settings) {
+        say(&line);
+    }
     Ok(())
 }
 
@@ -425,6 +440,9 @@ fn gates(engine: &Engine) -> Done {
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),
             "errand": goal.has_errand(),
+            // Also why the gate is up to a person. A record of another stop says nothing about this one.
+            "conditions": goal.conditions().map_or(&Value::Null, |_| goal.get("conditions")),
+            "ask_person": goal.asks_person(),
         });
         say(&line.to_string());
     }
@@ -567,6 +585,54 @@ fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Don
     change_and_warn(engine, &id, &event(id.clone()))
 }
 
+/// Put a goal first, or no longer. Nothing but this command leads to the event: it is up to a person.
+fn urgent(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let (id, on) = match words {
+        [id] => (id, true),
+        [id, "--off"] | ["--off", id] => (id, false),
+        _ => return told(URGENT_USAGE),
+    };
+    if id.is_empty() || id.starts_with('-') {
+        return told(URGENT_USAGE);
+    }
+    let goal = id.to_string();
+    change(engine, &Event::Urgent { goal, on })
+}
+
+/// From now on, no gate of these goals opens by itself.
+fn ask_person(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let ids: Vec<String> = match words {
+        ["--all"] => {
+            let queue = engine.store.read()?;
+            queue.goals().iter().map(|goal| goal.id().into()).collect()
+        }
+        [] => return told(ASK_PERSON_USAGE),
+        ids if ids.iter().any(|id| id.is_empty() || id.starts_with('-')) => {
+            return told(ASK_PERSON_USAGE);
+        }
+        ids => ids.iter().map(|id| id.to_string()).collect(),
+    };
+    // Whoever wants to stop all of it needs the rest to be stopped, even if one goal is gone.
+    let mut failed = false;
+    for goal in ids {
+        match change(engine, &Event::AskPerson { goal }) {
+            Ok(()) => {}
+            Err(Failure::Told(why) | Failure::Lines(why)) => {
+                complain(&why);
+                failed = true;
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    if failed {
+        Err(Failure::Exit(1))
+    } else {
+        Ok(())
+    }
+}
+
 /// How long to wait for the terminal before a warning is left out
 const WARNING_LIMIT: Duration = Duration::from_secs(2);
 
@@ -617,7 +683,7 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
     thread::spawn(move || tell.send(terminal.state(&handle.worker())));
     match answer.recv_timeout(WARNING_LIMIT) {
         Ok(Presence::Alive { status, .. }) => Some(status),
-        Ok(Presence::Gone) | Err(_) => None,
+        Ok(Presence::Gone | Presence::NoAnswer) | Err(_) => None,
     }
 }
 
@@ -646,7 +712,17 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
     let goal = queue.goal(&id).filter(parked);
-    let alive = goal.is_some_and(|goal| facts::is_there(&engine.settings, goal));
+    let alive = match goal.map(|goal| facts::presence(&engine.settings, goal)) {
+        Some(Presence::Alive { .. }) => true,
+        Some(Presence::Gone) | None => false,
+        // If it is there, the goal must not get a second one.
+        Some(Presence::NoAnswer) => {
+            return told(format!(
+                "{id}: {}, so nobody knows whether its worker is still there. The goal stays parked. Try again when the terminal answers",
+                facts::NO_ANSWER
+            ));
+        }
+    };
     let asked = engine.ask(Some(&id), &|known| Event::Continue {
         goal: id.clone(),
         text: text.into(),
@@ -763,7 +839,11 @@ fn tick(engine: &Engine) -> Done {
 /// does not close it. A goal with a workspace has another worker by now, one that pefleet started.
 fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     let agent = get(goal.get("adopted"), "agent");
-    if agent.is_null() || !goal.get("workspace").is_null() || !facts::is_there(settings, goal) {
+    if agent.is_null() || !goal.get("workspace").is_null() {
+        return None;
+    }
+    // Without an answer it may be there, and then the person has to know this.
+    if facts::presence(settings, goal) == Presence::Gone {
         return None;
     }
     let name = agent_name(goal.id());

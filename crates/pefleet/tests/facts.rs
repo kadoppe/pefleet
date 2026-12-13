@@ -25,6 +25,8 @@ impl Scene {
         let stage = Stage::new();
         let dir = stage.dir.join("repo");
         repository(&dir);
+        // For the answers of the terminal
+        std::fs::create_dir(stage.home()).unwrap();
         stage.agent("pf-a", "idle 1");
         let goal = json!({
             "id": "a", "prompt": "x", "status": "running", "token": TOKEN, "started_at": DAY + 1000,
@@ -149,6 +151,14 @@ fn the_record_tells_what_is_still_open() {
             Transcript {
                 last: DAY + 1001,
                 agents: true,
+                ..Transcript::default()
+            },
+        ),
+        (
+            Session::new(1000, TOKEN).asks(1001),
+            Transcript {
+                last: DAY + 1001,
+                model: true,
                 ..Transcript::default()
             },
         ),

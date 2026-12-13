@@ -62,12 +62,17 @@ This is what keeps it free of input and output:
 | `own.rs` | Asking again whether the files in the state are the person's own, before they are used |
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
+| `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs |
+| `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
+| `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. Nothing is decided by it |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, so it has to know the terminals and agents by name |
+| `project.rs` | What a project brings in `.pefleet-project`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid and the files it names exist |
 | `stop.rs` | Being told to end |
+| `scratch.rs` | A directory for short-lived files outside of the state |
 
 Three things hold for all of them:
 
@@ -85,7 +90,7 @@ Three things hold for all of them:
 | New | Where |
 |---|---|
 | A rule | The kernel, with a case in `spec/`. If it needs a fact, add a `Need` and look it up in `facts.rs` |
-| A terminal | A file in `drivers/` that implements `Terminal`. `Settings::real_terminal` creates it. It needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/terminals.rs` and `tests/run.sh`. Its name goes into several lists, also in the kernel, the help, the tests and the CI. In `crates/pefleet/tests/layers.rs`, these are `DRIVERS` and `NAMES`. Search for `rex` in the whole repository to find them |
+| A terminal | A file in `drivers/` that implements `Terminal`. `Settings::real_terminal` creates it. It needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh`. Its name goes into several lists, also in the kernel, the help, the tests and the CI. In `crates/pefleet/tests/layers.rs`, these are `DRIVERS` and `NAMES`. Search for `rex` in the whole repository to find them |
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check or a watcher | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The README says what one gets and answers, for [checks](../README.md#checks) and for [watchers](../README.md#watching-goals-that-wait) |
 | A command | `commands::run`, `usage.txt` and the README. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |

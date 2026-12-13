@@ -1,6 +1,8 @@
 //! The lock file of a check. It tells everybody whether the check still runs, also when the pefleet that started
 //! it is gone: `check-runs/<run>.lock`, with a lock of the system on it.
 //!
+//! [`crate::conditions`] uses such a file too, but its programs do not inherit it.
+//!
 //! The check inherits the open file, and with it the lock. So the lock is held as long as pefleet or the check
 //! lives. A PID alone could not tell that, because it can belong to another program by then.
 
@@ -14,7 +16,7 @@ use std::sync::Arc;
 use crate::flock::{Flock, flock};
 use crate::store::is_alive;
 
-/// The lock files of all checks
+/// The lock files of all checks, and of those who ask conditions
 pub struct Locks {
     pub dir: PathBuf,
     /// Only tests want another one.

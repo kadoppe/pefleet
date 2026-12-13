@@ -79,14 +79,14 @@ fn waiting() -> Value {
     json!([
         {"id": "a", "prompt": "x", "status": "done"},
         {"id": "b", "prompt": "x", "status": "launching", "resources": ["\u{ff24}\u{ff22}"]},
-        {"id": "c", "prompt": "x", "status": "pending", "after": ["a", "b"], "resources": ["\u{ff24}\u{ff22}", "x"]},
+        {"id": "c", "prompt": "x", "status": "pending", "after": ["a", "b"], "resources": ["\u{ff24}\u{ff22}", "x"], "urgent_at": 5},
         {"id": "d", "prompt": "x", "status": "pending", "after": ["a"]},
         {"id": "e", "status": "waiting", "prompt": "x", "step": 1, "reserved": true, "steps": [
             {"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x", "resources": ["y"]}]},
         {"id": "f", "prompt": "x", "status": "pending", "after": ["e@two"], "resources": ["y"]},
         {"id": "g", "prompt": "x", "status": "waiting", "feedback": [
             {"step": "main", "from": "gate", "text": "no"}]},
-        {"id": "h", "prompt": "x", "status": "park", "park_reason": "why\nnot", "resources": ["r"]},
+        {"id": "h", "prompt": "x", "status": "park", "park_reason": "why\nnot", "resources": ["r"], "urgent_at": 5},
         {"id": "i", "prompt": "x", "status": "park", "park_reason": "why", "done_ready_at": 5},
         {"id": "j", "prompt": "x", "status": "park"},
         {"id": "k", "prompt": "x", "status": "pending", "resources": ["r"]},
@@ -144,7 +144,7 @@ fn gates() -> Value {
     ])
 }
 
-/// Workers that are silent, with and without a command to wait for
+/// Workers that are silent, with and without something to wait for
 fn running() -> Value {
     let goal = |id: &str, more: Value| {
         let mut goal = json!({"id": id, "prompt": "x", "status": "running", "token": format!("{id}0a"),
@@ -162,6 +162,7 @@ fn running() -> Value {
             "d",
             json!({"command_wait": "in the background", "nudged_at": nudged})
         ),
+        goal("e", json!({"command_wait": "the model"})),
         goal("none", json!({"cwd": "/elsewhere"}))
     ])
 }
@@ -181,7 +182,7 @@ fn what_people_see_of_a_queue() {
         worker(&stage, "pf-queued", "block:queued");
         let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
         write(&stage.home().join("pefleet.conf"), limits);
-        for id in ["a", "b", "c", "d"] {
+        for id in ["a", "b", "c", "d", "e"] {
             let record =
                 json!({"timestamp": "2020-01-01T00:00:00.000Z", "text": format!("`{id}0a`")});
             let file = stage.dir.join(format!("projects/-somewhere/{id}.jsonl"));
@@ -586,6 +587,44 @@ fn what_decisions_say_and_write() {
         text += &plain(&stage, &format!("{}\n", Value::from(goal)));
     }
     expect("deciding.txt", &text);
+}
+
+#[test]
+fn what_urgent_says_and_writes() {
+    let stage = Stage::new();
+    let goal = |id: &str, status: &str| json!({"id": id, "prompt": "x", "status": status});
+    let (mut search, mut export) = (goal("search", "pending"), goal("export", "pending"));
+    search["after"] = json!(["tags-api"]);
+    export["resources"] = json!(["suite"]);
+    let mut tags = goal("tags-api", "running");
+    tags["resources"] = json!(["suite"]);
+    let goals = [
+        tags,
+        search,
+        export,
+        goal("next", "pending"),
+        goal("old", "done"),
+    ];
+    put(&stage, &json!(goals));
+    let commands: &[&[&str]] = &[
+        &["urgent", "search"],
+        &["urgent", "export"],
+        &["urgent", "next"],
+        &["urgent", "tags-api"],
+        &["urgent", "search"],
+        &["urgent", "next"],
+        &["urgent", "tags-api", "--off"],
+        &["urgent", "tags-api", "--off"],
+        &["urgent", "old"],
+        &["urgent", "nobody"],
+        &["urgent"],
+        &["urgent", "search", "export"],
+        &["urgent", "--off"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    text += &left(&stage, "pefleet.log");
+    text += &left(&stage, "queue.json");
+    expect("urgent.txt", &text);
 }
 
 #[test]

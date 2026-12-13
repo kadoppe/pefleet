@@ -22,7 +22,7 @@ use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux]";
+const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person]";
 
 /// What the person has said
 #[derive(Default)]
@@ -45,6 +45,7 @@ struct Wish<'a> {
     copy: Vec<&'a str>,
     setup: Option<&'a str>,
     backend: &'a str,
+    ask_person: bool,
 }
 
 fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure> {
@@ -59,6 +60,10 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
     };
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
+        if option == "--ask-person" {
+            wish.ask_person = options.flag(option)?;
+            continue;
+        }
         let value = options.value_of(option)?;
         let given = || match value {
             "" => told(format!("{option} is empty")),
@@ -398,6 +403,9 @@ fn new_goal(wish: &Wish, found: &Found) -> Result<Map, Failure> {
     }
     if let Some(setup) = wish.setup {
         set("setup", json!(setup));
+    }
+    if wish.ask_person {
+        set("ask_person", json!(true));
     }
     if let Some(worktree) = &found.worktree {
         let workdir = below(worktree, &found.prefix);

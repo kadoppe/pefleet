@@ -31,6 +31,7 @@ struct Expected {
     #[serde(rename = "do")]
     effects: Vec<Value>,
     refuse: Option<Value>,
+    moves: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -281,6 +282,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         "continue",
         "finish",
         "reset",
+        "urgent",
         "add",
         "adopt",
         "clean",
@@ -289,6 +291,8 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         "start_check",
         "check_answered",
         "check_over",
+        "conditions_answered",
+        "ask_person",
     ];
     if event.get("seen").is_none() && !unstamped.contains(&kind) {
         // There is none for an unknown goal, which some events can still be about.
@@ -351,6 +355,12 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
     if !same(&effects, &wanted) {
         return Err(format!("expected: {wanted}\nactual:   {effects}"));
     }
+    if let Some(wanted) = &expected.moves {
+        let moves = json!(times::moves(&queue, &decision.queue, &event, case.now));
+        if !same(&moves, wanted) {
+            return Err(format!("expected moves: {wanted}\nactual:         {moves}"));
+        }
+    }
     Ok(())
 }
 
@@ -381,7 +391,7 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 23] = [
+const EVENTS: [&str; 27] = [
     "learned",
     "launched",
     "launch_failed",
@@ -395,12 +405,16 @@ const EVENTS: [&str; 23] = [
     "check_over",
     "look",
     "watch_answered",
+    "ask_conditions",
+    "conditions_answered",
+    "ask_person",
     "approve",
     "reject",
     "continue",
     "accept",
     "finish",
     "reset",
+    "urgent",
     "remove",
     "clean",
     "cleaned",
@@ -408,8 +422,17 @@ const EVENTS: [&str; 23] = [
 ];
 
 /// What a person can do, and where the check of the goal can be then
-const COMMANDS: [&str; 8] = [
-    "approve", "reject", "continue", "accept", "finish", "reset", "remove", "clean",
+const COMMANDS: [&str; 10] = [
+    "approve",
+    "reject",
+    "continue",
+    "accept",
+    "finish",
+    "reset",
+    "urgent",
+    "remove",
+    "clean",
+    "ask_person",
 ];
 const CHECKS: [&str; 4] = [
     "a check that is queued",

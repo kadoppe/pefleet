@@ -1,0 +1,95 @@
+//! A goal on its way through its steps: done, parked, at a gate, sent back by a check
+
+use serde_json::json;
+
+use crate::scene::{play, play_on_one_terminal};
+
+#[test]
+fn a_goal_is_done_once_it_is_declared_and_its_file_is_there() {
+    play(|s| {
+        s.run("add a A --artifact out/result.txt");
+        s.behave("a", "make:out/result.txt");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn a_worker_at_a_dialog_parks_its_goal_and_gets_nothing_more() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "blocked");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.prompts("a"), 1);
+    });
+}
+
+#[test]
+fn continue_goes_on_with_the_step_that_was_parked() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([{"name": "design", "prompt": "D"}, {"name": "impl", "prompt": "I"}]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.step("a"), "2/2 impl");
+
+        s.behave("a", "done");
+        s.run("continue a 'use approach A'");
+        assert_eq!(s.status("a"), "running");
+        assert_eq!(s.step("a"), "2/2 impl");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn a_goal_waits_at_a_gate_for_a_person() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([
+            {"name": "design", "prompt": "write a design note"},
+            {"name": "review", "type": "gate", "note": "check the design"},
+            {"name": "impl", "prompt": "implement it"},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        assert_eq!(s.step("a"), "2/3 review");
+        assert_eq!(s.prompts("a"), 1, "the worker is asked for nothing");
+        assert_eq!(s.notices(), 1);
+        assert!(s.run("list").contains("check the design"));
+
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "more rounds change nothing");
+    });
+}
+
+#[test]
+fn a_failed_check_sends_the_reason_and_passes_after_the_fix() {
+    play_on_one_terminal(|s| {
+        let check = "test -e fixed.txt || { echo 'please create fixed.txt'; exit 10; }";
+        s.extension("team/file", check);
+        s.steps(&json!([{"name": "impl", "prompt": "I", "checks": ["team/file"]}]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        let token = s.goal("a")["token"].clone();
+
+        s.behave("a", "make:fixed.txt");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert!(s.last_request("a").contains("please create fixed.txt"));
+        assert_ne!(s.goal("a")["token"], token);
+
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        assert!(!s.log().contains("ERROR"));
+    });
+}

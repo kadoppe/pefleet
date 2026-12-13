@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::thread;
@@ -523,7 +524,7 @@ fn a_signal() {
         assert!(started.elapsed() < Duration::from_secs(20));
         thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(files_in(&temp).len(), 2, "its own directory and the answer");
+    assert_eq!(files_in(&temp).len(), 1, "its own directory");
     // SAFETY: it only sends a signal, to a child that has not been waited for.
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
     let found = child.wait_with_output().unwrap();
@@ -671,8 +672,16 @@ fn tools_are_named_only_if_something_here_needs_them() {
 
 #[test]
 fn the_shipped_extensions_say_what_they_need() {
-    for kind in fs::read_dir(root().join("extensions")).unwrap().flatten() {
+    let mut seen = 0;
+    let kinds = fs::read_dir(root().join("extensions")).unwrap().flatten();
+    // Beside them is a list of settings, and perhaps the .DS_Store of Finder.
+    for kind in kinds.filter(|kind| kind.path().is_dir()) {
         for file in fs::read_dir(kind.path()).unwrap().flatten() {
+            let about = file.metadata().unwrap();
+            if !about.is_file() || about.permissions().mode() & 0o111 == 0 {
+                continue;
+            }
+            seen += 1;
             let text = fs::read_to_string(file.path()).unwrap();
             let code = text
                 .lines()
@@ -689,6 +698,7 @@ fn the_shipped_extensions_say_what_they_need() {
             );
         }
     }
+    assert!(seen > 0, "there are no extensions");
 }
 
 #[test]
