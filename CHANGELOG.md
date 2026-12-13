@@ -4,6 +4,8 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-13
+
 ### What you have to do
 
 - **A check must not commit any more**, because its answer stands for the commit at which the checks began. If you have one that does, let the worker make the commit. Otherwise its goal is parked.
