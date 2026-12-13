@@ -1,4 +1,4 @@
-Bring `{{target}}` into the finished work. A person has approved the work, and other goals may be waiting until it has landed. What was approved needs no further review, neither by you nor by another agent or an advisor. After you have declared completion, pefleet moves `{{target}}` to your last commit by itself. Never commit to `{{target}}` or move it, and do not touch any other worktree.
+Bring `{{target}}` into the finished work. The work has been approved, and other goals may be waiting until it has landed. What was approved needs no further review, neither by you nor by another agent or an advisor. After you have declared completion, pefleet moves `{{target}}` to your last commit by itself. Never commit to `{{target}}` or move it, and do not touch any other worktree.
 
 1. `git merge --ff --no-edit "refs/heads/{{target}}"`. Never rebase, and merge nothing else.
 2. If there are conflicts, keep the changes of `{{target}}` and fit the work of this goal to them. In the message of the merge commit, name the files and say how you resolved each one. If a conflict needs a decision about how the software should behave, abort the merge and ask for a human decision.
