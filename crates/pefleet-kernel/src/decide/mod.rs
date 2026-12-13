@@ -224,6 +224,7 @@ pub fn decide(
         Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
         Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
+    work.queue.end_counts();
     let sent_back = matches!(event, Event::Reject { .. });
     times::record(queue, &mut work.queue, sent_back, now);
     usage::record(queue, &mut work.queue);
@@ -406,7 +407,6 @@ impl Work<'_> {
                 "nudged_at",
                 "command_wait",
                 "check_state",
-                "passed",
             ]);
         });
         self.send(id, what, extra);

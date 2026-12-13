@@ -574,7 +574,7 @@
     },
     "event": {"type": "change", "goal": "a", "place": "first"},
     "order": ["a", "b", "c"],
-    "change": {"c": {"set": {"passed": 1}}},
+    "change": {"b": {"unset": ["passed"]}, "c": {"set": {"passed": 1}}},
     "do": [{"log": "CHANGE a: moved ahead of b, c"}, {"reply": "a is now ahead of b, c"}, {"reply": "Waiting for: slot"}]
   },
   {

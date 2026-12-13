@@ -436,7 +436,7 @@ impl Work<'_> {
                 "conditions",
             ]);
             if status == "done" {
-                g.del(&["urgent_at", "passed"]);
+                g.del(&["urgent_at"]);
             }
             if status == "pending" {
                 g.leave_stop();

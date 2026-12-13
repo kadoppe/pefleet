@@ -115,6 +115,12 @@ impl Queue {
             .collect()
     }
 
+    /// How often a goal was passed counts until it starts, in whatever way it does.
+    pub(crate) fn end_counts(&mut self) {
+        let started = self.goals.iter_mut().filter(|g| !g.not_started());
+        started.for_each(|g| g.del(&["passed"]));
+    }
+
     /// Which of these are in line at the moment and go before a goal wherever it is in the queue: the urgent ones, and
     /// those that are further on
     pub(crate) fn first_all_the_same<'a>(
