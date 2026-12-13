@@ -1198,6 +1198,7 @@ docs/ARCHITECTURE.md         the layers of the program, and where something new 
 CONTRIBUTING.md              how to build and test, and what a change needs
 CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
 CHANGELOG.md                 what is new in each version
+changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 packaging/                   what a release needs, with the Homebrew formula

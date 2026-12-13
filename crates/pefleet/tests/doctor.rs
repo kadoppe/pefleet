@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::thread;
@@ -671,8 +672,18 @@ fn tools_are_named_only_if_something_here_needs_them() {
 
 #[test]
 fn the_shipped_extensions_say_what_they_need() {
+    let mut seen = 0;
     for kind in fs::read_dir(root().join("extensions")).unwrap().flatten() {
+        // Other files can be there too, such as the .DS_Store of Finder.
+        if !kind.path().is_dir() {
+            continue;
+        }
         for file in fs::read_dir(kind.path()).unwrap().flatten() {
+            let about = file.metadata().unwrap();
+            if !about.is_file() || about.permissions().mode() & 0o111 == 0 {
+                continue;
+            }
+            seen += 1;
             let text = fs::read_to_string(file.path()).unwrap();
             let code = text
                 .lines()
@@ -689,6 +700,7 @@ fn the_shipped_extensions_say_what_they_need() {
             );
         }
     }
+    assert!(seen > 0, "there are no extensions");
 }
 
 #[test]

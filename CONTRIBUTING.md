@@ -68,7 +68,7 @@ GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for 
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - What a person sees from outside: `tests/run.sh`.
 - **The README**, if something in it is no longer true or is missing. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
-- **A line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md)**, if users notice the change.
+- **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).
 
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough.
 
@@ -78,6 +78,24 @@ When you review the change, look for these:
 - a daemon that stops halfway
 - GitHub, the terminal or the worker giving no answer
 - a dependency that points outwards
+
+## The changelog
+
+Each change that users notice brings a file of its own, `changelog.d/<name>.md`, so that two branches never touch the same lines. Leave [CHANGELOG.md](CHANGELOG.md) alone. Any name will do that no other branch takes, such as that of your branch without slashes. Create the directory if it is missing. The file looks like this:
+
+```markdown
+### Added
+
+- `pefleet list` shows how old a goal is.
+
+### Fixed
+
+- `pefleet clean` no longer stops at a goal without a branch.
+```
+
+The headings are "What you have to do", "Added", "Changed" and "Fixed". Use those that you need. Under "What you have to do" belongs what a person has to change or look at after the update. Each point begins with `- `, and lines that go on with it are indented. `packaging/collect.sh --check` says whether the form is right, and `cargo test` runs it too, so CI notices a mistake.
+
+If your branch still has lines under "Unreleased" in `CHANGELOG.md`, move them into such a file when you merge `main`. Look where the merge has put them, because after a release they can end up in the section of that version.
 
 ## Commits
 
@@ -97,3 +115,37 @@ The repository is public. Keep names of companies and private projects, internal
 - Shell scripts run with bash 3.2: no associative arrays, no `${var,,}`, no `mapfile`.
 
 **Extensions are written by people who do not know pefleet.** If you change what one gets or answers, keep it small and the same for all. Messages about a broken one should name the file, the exit code, and where the output is. The shipped ones are also examples, so write them so that others can learn from them.
+
+## Making a release
+
+This is for the maintainer. **A version is one commit.** That commit is pushed and tagged, not "the newest `main`", so other work can go on landing. What lands later belongs to the next version.
+
+1. Be on `main`, up to date with GitHub, and see that CI has passed there. Do steps 2 to 4 while nothing else is landing: that work would have to merge and test again.
+2. Set the version in `Cargo.toml` (`[workspace.package]`) and run `cargo update --workspace`, which brings it into `Cargo.lock`.
+3. Run `packaging/collect.sh 1.2.3`. It makes the section of the version out of the files in `changelog.d/` and removes them. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release.
+4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md` and the removed files as `Release 1.2.3`.
+5. Push this commit and tag it. The commit is named each time, so what lands on your `main` in the meantime stays out:
+
+   ```bash
+   commit=$(git rev-parse HEAD)    # or the hash of the release commit, if something has landed on top
+   git push origin "$commit:main"
+   git tag v1.2.3 "$commit"
+   git push origin v1.2.3
+   ```
+
+   If GitHub refuses the first push, its `main` has moved on. Do not tag. Take the release commit back, pull, and begin again.
+
+6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, or a version without a section in the changelog. Otherwise it builds and tests, and creates a draft. Read the draft when the run is green.
+7. Publish the draft. Before that, nobody can download the archives without an account.
+8. Update the formula in the tap, the repository `homebrew-tap` of the same owner. From the top of this repository, with the path of your clone of the tap:
+
+   ```bash
+   gh release download v1.2.3 --pattern SHA256SUMS --output - |
+     packaging/formula.sh 1.2.3 > path/to/homebrew-tap/Formula/pefleet.rb
+   ```
+
+   Commit and push it there, and try `brew update && brew upgrade pefleet`.
+
+**If something is wrong before step 7,** delete the draft and the tag, here and on GitHub. Repair it in a commit on top of the release commit, and tag that one. If `main` has moved on, do this on a branch that starts at the release commit, and merge it into `main` afterwards. **After step 7,** only a new version can repair it, because people have the checksums.
+
+To try the workflow without a release, start it by hand on GitHub. It then builds and tests, and makes no draft.
