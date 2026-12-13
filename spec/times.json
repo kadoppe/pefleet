@@ -1688,5 +1688,152 @@
       }
     },
     "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "a goal whose check runs goes on working",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one", "checks": ["c/a"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {"since": 1000, "at": 9000, "step": "one", "state": "working", "steps": {"one": {"visits": 1}}},
+          "check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 9500, "commit": "", "head": "", "token": "t1"}
+        }
+      ]
+    },
+    "event": {"type": "start_check", "goal": "a", "run": "r1", "facts": {"commit": "", "head": ""}},
+    "change": {
+      "a": {
+        "set": {
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9500,
+            "commit": "",
+            "head": "",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 10000,
+            "holds": []
+          }
+        }
+      }
+    },
+    "do": [{"run_check": {"goal": "a", "run": "r1", "name": "c/a"}}]
+  },
+  {
+    "name": "done while a check runs: the program that is still alive counts as nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "one", "prompt": "do one", "checks": ["c/a"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {"since": 1000, "at": 9000, "step": "one", "state": "working", "steps": {"one": {"visits": 1}}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9500,
+            "commit": "",
+            "head": "",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9600,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "times": {"since": 1000, "at": 10000, "steps": {"one": {"visits": 1, "working": 1000}}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9500,
+            "commit": "",
+            "head": "",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9600,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "nor does its end change the record",
+    "now": 10500,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one", "checks": ["c/a"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "step_started_at": 9000,
+          "claimed_at": 8900,
+          "times": {"since": 1000, "at": 10000, "steps": {"one": {"visits": 1, "working": 1000}}},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9500,
+            "commit": "",
+            "head": "",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9600,
+            "holds": [],
+            "cancelled": true
+          },
+          "marked_by_human_at": 10000
+        }
+      ]
+    },
+    "event": {"type": "check_over", "goal": "a", "run": "r1", "why": "crashed"},
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [
+      {
+        "log": "INFO a: the answer of the check c/a is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
   }
 ]

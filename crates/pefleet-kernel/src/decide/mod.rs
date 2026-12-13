@@ -1,5 +1,6 @@
 //! What each event does to the queue, and what has to be done after that.
 
+mod check;
 mod goals;
 mod launch;
 mod person;
@@ -60,26 +61,38 @@ pub fn decide(
             facts,
             token,
         } => work.observed(goal, seen, facts, token)?,
+        Event::StartCheck {
+            goal,
+            run,
+            accept,
+            facts,
+        } => match accept {
+            Some(index) => work.start_accepting(goal, run, *index)?,
+            None => work.start_check(goal, run, facts)?,
+        },
         Event::CheckAnswered {
             goal,
-            seen,
-            index,
-            name,
+            run,
             answer,
             message,
             token,
             commit,
+            head,
+            uncommitted,
+            facts,
         } => {
-            work.unmoved(goal, seen)?;
-            let check = round::Check {
+            let checked = check::Checked {
                 id: goal,
-                index: *index,
-                name,
+                run,
                 token,
                 commit,
+                head,
+                uncommitted: *uncommitted,
+                facts,
             };
-            work.check_answered(&check, *answer, message)?
+            work.check_answered(&checked, *answer, message)?
         }
+        Event::CheckOver { goal, run, why } => work.check_over(goal, run, why)?,
         Event::Look { goal, seen, facts } => work.look(goal, seen, facts)?,
         Event::WatchAnswered {
             goal,
@@ -201,6 +214,7 @@ impl Work<'_> {
             | Event::Delivered { goal, .. }
             | Event::NotDelivered { goal, .. }
             | Event::Recovered { goal, .. }
+            | Event::CheckOver { goal, .. }
             | Event::Cleaned { goal, .. } => {
                 let mut same = self.queue.goals().iter().filter(|g| g.id() == goal);
                 let Some(goal) = same.next() else {
@@ -208,6 +222,13 @@ impl Work<'_> {
                 };
                 if same.next().is_some() {
                     return Err(Refusal::no(format!("duplicate ID: {}", goal.id())));
+                }
+                // The end of a check that nobody needs only removes its record. Otherwise nobody could remove a
+                // damaged goal.
+                let unwanted = matches!(event, Event::CheckOver { .. })
+                    && (!goal.is_busy() || goal.running_check().is_some_and(|c| c.cancelled));
+                if unwanted {
+                    return Ok(());
                 }
                 return goal.check_types().map_err(Refusal::no);
             }
@@ -274,7 +295,10 @@ impl Work<'_> {
         if self.queue.goals().iter().any(|g| g.get("token") == token) {
             return Err(Refusal::no("the token is in use"));
         }
-        self.update(id, |g| g.set("token", token));
+        self.update(id, |g| {
+            g.set("token", token);
+            g.del(&["check_moves"]);
+        });
         Ok(())
     }
 
@@ -282,6 +306,7 @@ impl Work<'_> {
     /// it is. Otherwise the goal is parked: the worker stays, and a person takes over.
     fn give_up(&mut self, id: &str, reason: &str, by_check: bool) {
         let now = self.now;
+        self.update(id, Goal::cancel_check);
         if self.goal(id).has_errand() {
             self.update(id, |g| {
                 let watcher = crate::json::text(crate::json::get(g.get("errand"), "watcher"));
@@ -377,7 +402,7 @@ impl Work<'_> {
                     "WAIT {id}: step {step} waits for its resources ({why})"
                 ));
             }
-            Pending | Running { .. } | Verifying { .. } | Park { .. } | Other(_) => {}
+            Pending | Running { .. } | Park { .. } | Other(_) => {}
         }
     }
 

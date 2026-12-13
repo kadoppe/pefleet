@@ -11,6 +11,8 @@ Usage: pefleet <command> [arguments]
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend herdr|rex
                              --branch NAME       --agent-args ARGS
+                           --after, --resources, --artifact and --copy add up when they are repeated.
+                           Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
                            take over existing work at a later step. Options:
                              --pipeline NAME, --steps-file JSON (one of them is required)
@@ -42,5 +44,7 @@ Usage: pefleet <command> [arguments]
   help                     show this text
   --version                print the version
 
-State lives in ${PEFLEET_HOME} (default ./.pefleet). Settings come from pefleet.conf there, or from
-PEFLEET_* environment variables.
+State lives in .pefleet at the top of the main checkout, from wherever in the repository you call pefleet.
+For another place: git config pefleet.home PATH, or PEFLEET_HOME in the environment. Outside of a repository
+it is ./.pefleet. `check` says which one is used. Settings come from pefleet.conf there, or from PEFLEET_*
+environment variables.

@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Stage, executable, outcome, put, read, run, write};
-use serde_json::json;
+use serde_json::{Value, json};
 
 fn ask(stage: &Stage, words: &[&str]) -> (Option<i32>, String) {
     let outcome = run(stage, "herdr", words, "");
@@ -41,10 +41,59 @@ fn mistakes_in_the_arguments_are_explained() {
             "cannot read queue.json: b: timeout_min: not a number",
         ),
         (&["reject", "a", "-"], "the feedback is empty"),
+        (
+            &["add", "b", "x", "--base", "main", "--base", "next"],
+            "option given twice: --base",
+        ),
+        (
+            &["add", "b", "x", "--setup", "", "--setup", "make"],
+            "option given twice: --setup",
+        ),
+        (
+            &[
+                "add",
+                "b",
+                "x",
+                "--pipeline",
+                "full-pr",
+                "--pipeline",
+                "quick-pr",
+            ],
+            "option given twice: --pipeline",
+        ),
+        (
+            &["reject", "a", "x", "--to", "one", "--to", "two"],
+            "option given twice: --to",
+        ),
     ] {
         assert_eq!(ask(&stage, words), (Some(1), format!("pefleet: {why}\n")));
     }
     assert_eq!(read(&stage.queue()), before);
+}
+
+#[test]
+fn lists_add_up_when_their_option_is_repeated() {
+    let stage = Stage::new();
+    let goal = |id: &str| json!({"id": id, "prompt": "x", "status": "pending"});
+    put(&stage, &json!([goal("a"), goal("b"), goal("c")]));
+    let words = [
+        "add",
+        "d",
+        "x",
+        "--after",
+        "a,b",
+        "--resources",
+        "db",
+        "--after",
+        "c",
+        "--resources",
+        "api,x",
+    ];
+    assert_eq!(ask(&stage, &words).0, Some(0));
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let added = &queue["goals"][3];
+    assert_eq!(added["after"], json!(["a", "b", "c"]));
+    assert_eq!(added["resources"], json!(["db", "api", "x"]));
 }
 
 #[test]
@@ -141,5 +190,5 @@ fn check_reports_what_stops_the_other_commands() {
 fn a_byte_order_mark_is_ignored() {
     let stage = Stage::new();
     write(&stage.queue(), "\u{feff}{\"goals\": []}");
-    assert_eq!(ask(&stage, &["check"]), (Some(0), "OK\n".into()));
+    assert_eq!(ask(&stage, &["check"]), (Some(0), "OK: DIR/home\n".into()));
 }

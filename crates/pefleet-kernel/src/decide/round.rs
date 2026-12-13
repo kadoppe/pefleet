@@ -1,13 +1,13 @@
 //! Collecting results: has the worker finished, does it need a person, has it stalled?
 
-use super::{Done, Work, stale};
-use crate::config::{CHECK_WAITS_MAX, Config};
-use crate::effect::{Effect, Need, Refusal, What};
-use crate::event::{Answer, Facts, Record, Screen, Transcript, Worker};
-use crate::json::{get, int, items, truthy};
-use crate::queue::{Goal, Stamp, minutes, object_at};
-use crate::status::{ParkedBy, Status, Time};
-use crate::text::{self, brief, first_line, fmt_secs, one_line};
+use super::{Done, Work};
+use crate::config::Config;
+use crate::effect::{Need, Refusal, What};
+use crate::event::{Facts, Record, Screen, Transcript, Worker};
+use crate::json::{int, truthy};
+use crate::queue::{Goal, Stamp, minutes};
+use crate::status::{CheckRun, ParkedBy, Phase, Status, Time};
+use crate::text::{self, fmt_secs, one_line};
 
 /// The facts about the worker of a goal, and what follows from them. Asking for one that is missing ends the
 /// decision with [`Refusal::need`], so the order of the questions is the order in which the caller looks.
@@ -44,6 +44,10 @@ impl Look<'_> {
             .ok_or(Refusal::need(Need::Commit))
     }
 
+    pub fn head(&self) -> Result<&str, Refusal> {
+        self.facts.head.as_deref().ok_or(Refusal::need(Need::Head))
+    }
+
     /// The transcript, and for how long the worker has been silent
     fn silence(&self) -> Result<Option<(&Transcript, i64)>, Refusal> {
         match self
@@ -63,6 +67,26 @@ impl Look<'_> {
         Ok(self.silence()?.is_some_and(|(t, quiet)| {
             quiet > self.config.idle_grace_secs && t.tools.is_empty() && !t.background && !t.agents
         }))
+    }
+
+    /// Has the worker done anything since then, as far as anybody can tell?
+    pub fn active_since(&self, then: Time) -> Result<bool, Refusal> {
+        if *self.worker()? == Worker::Working && !self.settled()? {
+            return Ok(true);
+        }
+        Ok(self.silence()?.is_some_and(|(t, _)| t.last > then))
+    }
+
+    /// What the worker wants a person to decide, as the reason for a park
+    pub fn human_decision(&self) -> Result<Option<String>, Refusal> {
+        let worker = self.worker()?;
+        if *worker == Worker::Gone || (*worker == Worker::Working && !self.settled()?) {
+            return Ok(None);
+        }
+        Ok(match self.screen()? {
+            Screen::Human { human, .. } => Some(human_decision(human)),
+            _ => None,
+        })
     }
 
     /// Is the silence short enough to be explained by a command or an agent?
@@ -144,16 +168,6 @@ impl Look<'_> {
     }
 }
 
-/// An answer of a check. Its name and position have to fit the request.
-pub(super) struct Check<'a> {
-    pub id: &'a str,
-    pub index: usize,
-    pub name: &'a str,
-    pub token: &'a str,
-    /// The commit of the branch, in case the goal moves on
-    pub commit: &'a str,
-}
-
 impl Work<'_> {
     pub fn observed(&mut self, id: &str, seen: &Stamp, facts: &Facts, token: &str) -> Done {
         self.unmoved(id, seen)?;
@@ -166,7 +180,10 @@ impl Work<'_> {
             now: self.now,
         };
         if goal.is_busy() {
-            return self.reap(id, &look, token);
+            return match goal.check_run() {
+                Some(check) => self.watch_checked(id, &look, &check),
+                None => self.reap(id, &look, token),
+            };
         }
         match goal.status() {
             Status::Park {
@@ -194,14 +211,11 @@ impl Work<'_> {
         // that has nothing to do with the work. Evidence outranks the status.
         if *worker != Worker::Working || look.settled()? {
             match look.screen()? {
-                Screen::Human { human, .. } => {
-                    let reason: String = human.chars().take(200).collect();
-                    return give_up(self, &format!("needs a human decision: {reason}"));
-                }
+                Screen::Human { human, .. } => return give_up(self, &human_decision(human)),
                 Screen::Done if !look.agent_running()? => {
                     let unmet = look.unmet()?.join("\n");
                     if unmet.is_empty() {
-                        return self.run_check(id, 0, || look.commit());
+                        return self.begin_checks(id, look);
                     }
                     let text = format!(
                         "You declared completion, but these conditions are not met. Fix them, then declare completion again:\n{unmet}"
@@ -368,111 +382,19 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Go on with the check at this position, or complete the request if there is none.
-    fn run_check<'c>(
-        &mut self,
-        id: &str,
-        index: usize,
-        commit: impl FnOnce() -> Result<&'c str, Refusal>,
-    ) -> Done {
-        match self.goal(id).duty().check(index) {
-            Some((name, _)) => self.effects.push(Effect::RunCheck {
-                goal: id.into(),
-                index,
-                name: name.into(),
-            }),
-            None => self.complete(id, commit()?),
+    /// The result of the worker is being checked, so only one thing matters: has it asked for a human decision
+    /// after its declaration? Its work is committed, so a stall, a dialog or its end can wait.
+    fn watch_checked(&mut self, id: &str, look: &Look, check: &CheckRun) -> Done {
+        if check.cancelled {
+            // Only after an older version. Whatever the worker has done, the program has to end first.
+            return Ok(());
+        }
+        if let Some(asked) = look.human_decision()? {
+            self.give_up(id, &asked, false);
+        } else if check.phase == Phase::Later {
+            self.put_check(id, Phase::Queued, check);
         }
         Ok(())
-    }
-
-    /// Each check can send the worker back once per attempt at the step.
-    pub fn check_answered(&mut self, check: &Check, answer: Answer, message: &str) -> Done {
-        let &Check {
-            id, index, name, ..
-        } = check;
-        let goal = self.goal(id);
-        let duty = goal.duty();
-        let warns = match duty.check(index) {
-            Some((run, warns)) if goal.is_busy() && run == name => warns,
-            _ => return Err(stale(id)),
-        };
-        let state = get(goal.get("check_state"), name);
-        let (sent, waits) = (*get(state, "sent") == true, int(get(state, "waits")));
-        let now = self.now;
-        match answer {
-            Answer::Fix if !sent => {
-                // A new token, because the declaration that was just checked is still on the screen.
-                self.use_token(id, check.token)?;
-                self.update(id, |g| {
-                    g.set("nudges", 0);
-                    g.object("check_state")
-                        .insert(name.into(), serde_json::json!({"sent": true}));
-                    g.del(&["idle_since", "nudged_at", "command_wait"]);
-                });
-                let first = first_line(message);
-                self.log(format!("CHECK {id}: {name} asks for a fix: {first}"));
-                let text = format!(
-                    "You declared completion, but a check found something to fix. Fix it, then declare completion again.\n\n{message}"
-                );
-                self.send(id, What::Fix, &text);
-                return Ok(());
-            }
-            Answer::Fix if !warns => {
-                let why = format!("the check {name} still fails: {}", brief(message));
-                self.give_up(id, &why, true);
-                return Ok(());
-            }
-            Answer::Fix => {
-                self.update(id, |g| g.warn(name, message, now));
-                let first = first_line(message);
-                self.log(format!(
-                    "WARN {id}: going on although the check {name} fails: {first}"
-                ));
-            }
-            Answer::Fine => self.log_passed(id, name, message),
-            Answer::Person => {
-                let why = format!("the check {name} needs a person: {}", brief(message));
-                self.give_up(id, &why, true);
-                return Ok(());
-            }
-            Answer::Broken => {
-                let why = format!("cannot use the check {name}: {}", brief(message));
-                self.give_up(id, &why, true);
-                return Ok(());
-            }
-            Answer::Later => {
-                let waits = waits + 1;
-                self.update(id, |g| {
-                    object_at(g.object("check_state"), name).insert("waits".into(), waits.into());
-                });
-                if waits <= 1 {
-                    let first = first_line(message);
-                    self.log(format!("CHECK {id}: {name} cannot tell yet: {first}"));
-                }
-                if waits >= CHECK_WAITS_MAX {
-                    let message = brief(message);
-                    let why = format!("the check {name} could not answer {waits} times: {message}");
-                    self.give_up(id, &why, true);
-                }
-                return Ok(());
-            }
-        }
-        // Only answers put off in a row count.
-        if waits != 0 {
-            self.update(id, |g| {
-                object_at(g.object("check_state"), name).shift_remove("waits");
-            });
-        }
-        self.run_check(id, index + 1, || Ok(check.commit))
-    }
-
-    /// What a check says although it passes. It may have changed something, and the log has to show that.
-    pub(super) fn log_passed(&mut self, id: &str, name: &str, message: &str) {
-        let first = first_line(message);
-        if !first.is_empty() {
-            self.log(format!("CHECK {id}: {name}: {first}"));
-        }
     }
 
     /// A parked goal belongs to a person, and the worker gets nothing. But when the worker meets the conditions
@@ -496,9 +418,9 @@ impl Work<'_> {
         }
         Ok(())
     }
+}
 
-    /// How many checks the current request has
-    pub(super) fn check_count(&self, id: &str) -> usize {
-        items(&self.goal(id).duty().checks).len()
-    }
+fn human_decision(asked: &str) -> String {
+    let reason: String = asked.chars().take(200).collect();
+    format!("needs a human decision: {reason}")
 }

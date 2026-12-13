@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use common::{Temp, commit, commit_text, git, info, read, repository, run_git, warn, write};
+use common::{
+    Temp, commit, commit_text, git, info, read, repository, run_git, script, warn, write,
+};
 use pefleet::drivers::git::{Listed, Repo};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::worktree::{PlainDirectory, Worktrees};
@@ -449,6 +451,67 @@ fn removing_keeps_what_is_not_committed() {
 }
 
 #[test]
+fn removing_keeps_commits_that_nothing_else_contains() {
+    let f = fixture();
+    let wt = f.root.join("a");
+    let detached = || {
+        f.prepare(&f.spec("a")).0.unwrap();
+        run_git(&wt, &["switch", "-q", "--detach"]);
+        commit(&wt, "new.txt")
+    };
+    let remove = || f.worktrees.remove(&f.repo, &wt);
+
+    // Also if the directory is gone: git still knows the commit then, and would forget it.
+    let tip = detached();
+    for _ in 0..2 {
+        let error = remove().unwrap_err();
+        assert!(error.contains(&tip[..7]), "{error}");
+        let _ = fs::remove_dir_all(&wt);
+    }
+    run_git(&f.repo, &["tag", "kept", &tip]);
+    remove().unwrap();
+    assert_eq!(f.ask(&f.repo).worktrees().len(), 1);
+
+    let pushed = detached();
+    run_git(&wt, &["commit", "-q", "--allow-empty", "-m", "on top"]);
+    assert!(remove().is_err());
+    run_git(&f.repo, &["update-ref", "refs/remotes/origin/a", &pushed]);
+    assert!(remove().is_err() && wt.exists(), "only its parent is there");
+    run_git(&wt, &["update-ref", "refs/remotes/origin/a", "HEAD"]);
+    remove().unwrap();
+    assert!(!wt.exists());
+}
+
+#[test]
+fn worktree_that_is_gone_counts_as_removed() {
+    let f = fixture();
+    let wt = f.root.join("a");
+    f.prepare(&f.spec("a")).0.unwrap();
+    f.worktrees.remove(&f.repo, &wt).unwrap();
+    f.worktrees.remove(&f.repo, &wt).unwrap();
+
+    // Without an answer of git, nobody knows.
+    let error = f.worktrees.remove(&f.t.join("elsewhere"), &wt).unwrap_err();
+    assert!(error.contains("elsewhere"), "{error}");
+    // Something else is there now.
+    write(&wt.join("draft"), "");
+    assert!(f.worktrees.remove(&f.repo, &wt).is_err());
+    assert!(wt.join("draft").exists());
+}
+
+#[test]
+fn nothing_is_removed_if_git_does_not_list_the_worktrees() {
+    let mut f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    let mute = r#"#!/bin/sh
+case "$*" in *"worktree list"*) exit 1 ;; esac
+exec git "$@""#;
+    f.worktrees.git.path = script(&f.t.join("mute-git"), mute).path;
+    assert!(f.worktrees.remove(&f.repo, &wt).is_err() && wt.exists());
+}
+
+#[test]
 fn questions_about_a_repository() {
     let f = fixture();
     let first = f.head();
@@ -464,6 +527,7 @@ fn questions_about_a_repository() {
     let listed = |path: &Path, branch: Option<&str>| Listed {
         path: path.into(),
         branch: branch.map(Into::into),
+        head: Some(run_git(path, &["rev-parse", "HEAD"])),
     };
     let both = [
         listed(&f.repo, Some("main")),

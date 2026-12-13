@@ -42,3 +42,7 @@ impl Default for Config {
 
 /// Rounds in a row in which a check may put off its answer
 pub const CHECK_WAITS_MAX: i64 = 10;
+/// How often the work of one request may change while it is checked
+pub const CHECK_MOVES_MAX: i64 = 3;
+/// How often the same check may lose its pefleet
+pub const CHECK_LOST_MAX: i64 = 3;

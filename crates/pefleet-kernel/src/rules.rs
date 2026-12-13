@@ -5,7 +5,7 @@ use crate::config::Config;
 use crate::event::Origin;
 use crate::json::{Map, alt, get, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, object_at};
-use crate::status::{Status, Time};
+use crate::status::{Phase, Status, Time};
 use serde_json::{Value, json};
 
 /// Split a dependency: `ID` or `ID@STEP`
@@ -137,12 +137,19 @@ impl Goal {
 
     /// The resources a goal holds right now. A gate releases them by default. A gate with hold expects to
     /// resume on the same resources after a rejection, so it also keeps those of the preceding work step.
+    /// As long as the program of a check may be alive, what the goal had then is taken too.
     pub fn holds(&self, park_holds: bool) -> Vec<String> {
+        let mut names = self.holds_by_status(park_holds);
+        names.extend(self.running_check().into_iter().flat_map(|c| c.holds));
+        unique(names)
+    }
+    /// The same without the program of a check. This is what is left when that has ended.
+    pub fn holds_by_status(&self, park_holds: bool) -> Vec<String> {
         if self.has_errand() {
             return self.needs_after_work();
         }
         match self.status() {
-            Status::Launching | Status::Running { .. } | Status::Verifying { .. } => self.needs(),
+            Status::Launching | Status::Running { .. } => self.needs(),
             Status::Park { .. } if park_holds => self.needs(),
             Status::Gate { .. } if self.keeps_at_gate() => self.needs_after_work(),
             Status::Waiting { reserved: true } => self.needs(),
@@ -184,6 +191,17 @@ impl Goal {
     }
 
     // --- Changes ---
+
+    /// Nobody wants the answer of the check any more. Its program may still be alive, so the record of a running
+    /// one stays until that has ended.
+    pub(crate) fn cancel_check(&mut self) {
+        if self.running_check().is_some() {
+            self.object("check_run")
+                .insert("cancelled".into(), true.into());
+        } else {
+            self.del(&["check_run"]);
+        }
+    }
 
     /// Forget the warnings of a step or gate. It gets another request.
     pub(crate) fn drop_warnings(&mut self, step: &Value) {
@@ -396,12 +414,14 @@ impl Queue {
         let held = self.held_except(goal.id(), config.park_holds);
         let full = self.open_errands() >= config.max_errands;
         let limit = full.then(|| "limit".to_string());
+        let check = goal.running_check().map(|_| "check".to_string());
         let taken = goal
             .needs_after_work()
             .into_iter()
             .filter(|r| held.contains(r));
         limit
             .into_iter()
+            .chain(check)
             .chain(taken.map(|r| format!("res:{r}")))
             .collect()
     }
@@ -424,13 +444,16 @@ impl Queue {
     }
 
     pub fn active(&self) -> usize {
-        let active = |g: &&Goal| {
-            matches!(
-                g.status(),
-                Status::Launching | Status::Running { .. } | Status::Verifying { .. }
-            )
-        };
-        self.goals().iter().filter(active).count()
+        self.goals().iter().filter(|g| g.is_active()).count()
+    }
+
+    /// The goal whose check begins next: the one that has waited longest
+    pub fn next_check(&self) -> Option<&Goal> {
+        let queued = self.goals().iter().filter_map(|g| {
+            let check = g.check_run().filter(|c| c.phase == Phase::Queued)?;
+            Some((check.since, g))
+        });
+        queued.min_by_key(|(since, _)| *since).map(|(_, g)| g)
     }
 
     /// Goals that can start or resume. Those already under way (waiting) come before new ones (pending).
@@ -442,6 +465,7 @@ impl Queue {
             .clone()
             .filter(waiting)
             .chain(goals.filter(ready))
+            .filter(|g| g.running_check().is_none())
             .filter(|g| g.can_have(&self.held_except(g.id(), park_holds)))
             .collect()
     }
@@ -454,7 +478,9 @@ impl Queue {
         };
         let taken = goal.needs().into_iter().filter(|r| held.contains(r));
         let after = after.into_iter().map(|d| format!("after:{d}"));
-        after.chain(taken.map(|r| format!("res:{r}"))).collect()
+        let check = goal.running_check().map(|_| "check".to_string());
+        let taken = taken.map(|r| format!("res:{r}"));
+        after.chain(check).chain(taken).collect()
     }
 
     /// Move a goal on after a completed step. The decision and the change happen in one write.
@@ -530,6 +556,7 @@ impl Queue {
             );
             let gate = g.watch_gate_name();
             g.drop_warnings(&gate);
+            g.cancel_check();
             g.end_errand("cancelled", None, now);
             g.leave_stop();
             g.set("step", to);
@@ -550,11 +577,17 @@ impl Queue {
         let mut names: Vec<String> = self.goals().iter().map(|g| text(g.get("status"))).collect();
         let human = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
         let waiting = self.goals().iter().filter(human).count();
+        // Whatever the goal does now, somebody has to see the end of the program. It may hold up others.
+        let left = |g: &&Goal| g.check_run().is_some() && !g.is_active() && !g.has_errand();
+        let checks = self.goals().iter().filter(left).count();
         names.sort();
         let groups = names.chunk_by(|a, b| a == b);
         let summary: Vec<String> = groups.map(|g| format!("{}={}", g[0], g.len())).collect();
         Outlook {
-            busy: self.active() + self.claimable(config.park_holds).len() + self.open_errands(),
+            busy: self.active()
+                + self.claimable(config.park_holds).len()
+                + self.open_errands()
+                + checks,
             waiting_for_a_person: waiting,
             summary: summary.join(" "),
         }
@@ -563,7 +596,7 @@ impl Queue {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlook {
-    /// Goals and errands that get on without a person
+    /// Goals, errands and checks that get on without a person
     pub busy: usize,
     /// Goals at a gate, and parked ones
     pub waiting_for_a_person: usize,
@@ -575,6 +608,10 @@ impl Goal {
     /// Has the worker been given a step or an errand that it has not ended?
     pub fn is_busy(&self) -> bool {
         matches!(self.status(), Status::Running { .. }) || self.errand_sent()
+    }
+    /// Does it take one of the slots for goals?
+    fn is_active(&self) -> bool {
+        matches!(self.status(), Status::Launching | Status::Running { .. })
     }
     pub(crate) fn status_text(&self) -> String {
         text(self.get("status"))

@@ -62,7 +62,8 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
             let since = *position.gone_since.insert(since.unwrap_or(now));
             if events.is_empty() && !position.told_gone && now - since >= patience {
                 position.told_gone = true;
-                let text = "no daemon is running (start it with: pefleet run)";
+                let run = engine.settings.command("run");
+                let text = format!("no daemon is running (start it with: {run})");
                 events.push(Event::new("no_daemon", None, now, text));
             }
         }

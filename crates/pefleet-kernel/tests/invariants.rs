@@ -35,7 +35,7 @@ fn counts_as(goal: &Goal) -> Option<&'static str> {
 #[test]
 fn invariants_hold_in_random_sequences() {
     let mut witness = Witness::default();
-    for seed in 0..120 {
+    for seed in 0..200 {
         let mut player = Player::new(seed);
         witness.tokens.clear();
         witness.passed.clear();
@@ -66,7 +66,9 @@ fn invariants_hold_in_random_sequences() {
         "not_delivered",
         "recovered",
         "observed",
+        "start_check",
         "check_answered",
+        "check_over",
         "look",
         "watch_answered",
         "approve",
@@ -127,6 +129,7 @@ impl Witness {
         let Ok(decision) = &turn.result else {
             return;
         };
+        self.check_answers(event, &turn.before, &decision.queue);
         *self.seen.entry(kind).or_default() += 1;
         let queue = &decision.queue;
 
@@ -145,7 +148,33 @@ impl Witness {
                 assert!(self.tokens.insert(token.clone()), "a token is used twice");
             }
 
-            // 5. A person can always go on with a goal.
+            // While the program of a check may be alive, nothing begins in its worktree.
+            let checked = goal.running_check();
+            if let Some(check) = &checked {
+                let launching = goal.status() == Status::Launching;
+                assert!(!launching, "a launch next to a check");
+                let held = goal.holds(config.park_holds);
+                assert!(check.holds.iter().all(|name| held.contains(name)));
+                let sent = decision.effects.iter().any(|effect| match effect {
+                    Effect::Launch { goal: id } | Effect::Send { goal: id, .. } => id == goal.id(),
+                    _ => false,
+                });
+                assert!(!sent, "a request next to a check");
+            }
+            if goal.check_run().is_some() {
+                assert!(queue.outlook(config).busy > 0, "nobody looks after a check");
+            }
+            // It goes away only through an event about this run.
+            let ran = before.and_then(Goal::running_check);
+            if let Some(ran) = ran.filter(|ran| checked.as_ref().is_none_or(|c| c.run != ran.run)) {
+                let end = matches!(event, Event::CheckAnswered { .. } | Event::CheckOver { .. });
+                assert!(
+                    end && value(event, "run") == *ran.run,
+                    "a check is forgotten"
+                );
+            }
+
+            // 5. A person can always go on with a goal. Only a check that still runs can delay that.
             let possible = |event| decide(queue, &event, config, player.now).is_ok();
             let goal_id = || goal.id().to_string();
             let by = || Origin {
@@ -174,12 +203,13 @@ impl Witness {
             }
             if let Status::Park { .. } = goal.status() {
                 let token = "unused".into();
-                assert!(possible(Event::Continue {
+                let resumed = possible(Event::Continue {
                     goal: goal_id(),
                     text: String::new(),
                     alive: false,
-                    token
-                }));
+                    token,
+                });
+                assert!(resumed == checked.is_none());
             }
 
             // 7. A done goal has no record of reaching a step that comes after the one where it ended.
@@ -201,6 +231,39 @@ impl Witness {
         check_resources(queue, config);
         assert_eq!(queue.to_json()["later"], json!([1, null]));
         assert_eq!(Queue::from_json(queue.to_json()).unwrap(), *queue);
+    }
+
+    /// Rule 4 for a check: the run takes the place of the stamp. An answer that nobody wants only ends the record, and
+    /// so does one for a commit that is not the one at the beginning.
+    fn check_answers(&self, event: &Event, before: &Queue, after: &Queue) {
+        let Event::CheckAnswered {
+            goal,
+            run,
+            commit,
+            head,
+            ..
+        } = event
+        else {
+            return;
+        };
+        let mut left = before.to_json();
+        let (before, whole) = (before.goal(goal).unwrap(), after);
+        let after = whole.goal(goal).unwrap();
+        let check = before.running_check().expect("no check runs");
+        assert_eq!(check.run, *run, "an answer of another run counts");
+        if check.cancelled {
+            let goals = left["goals"].as_array_mut().unwrap();
+            let same = goals.iter_mut().find(|g| g["id"] == *goal).unwrap();
+            same.as_object_mut().unwrap().shift_remove("check_run");
+            assert!(
+                whole.to_json() == left,
+                "a cancelled check decides something"
+            );
+        }
+        if check.commit != *commit || check.head != *head {
+            let on = |g: &Goal| (g.get("step").clone(), g.get("token").clone());
+            assert!(on(before) == on(after) && after.check_run().is_none());
+        }
     }
 
     /// 7. The record of times accounts for every second, and does not grow with what happens.
@@ -237,13 +300,17 @@ impl Witness {
                     self.passed.entry(request).or_default();
                 }
             }
-            Event::CheckAnswered { index, answer, .. } => {
-                let warns = goal.duty().check(*index).unwrap().1;
+            Event::CheckAnswered { run, answer, .. } => {
+                let check = goal.running_check().filter(|c| !c.cancelled);
+                let Some(check) = check.filter(|c| c.run == *run) else {
+                    return;
+                };
+                let warns = goal.duty().check(check.index).unwrap().warns;
                 if *answer == Answer::Fine || (*answer == Answer::Fix && warns) {
                     let passed = self.passed.get_mut(&request);
                     passed
                         .expect("a check without a declaration")
-                        .insert(*index);
+                        .insert(check.index);
                 }
             }
             _ => {}
@@ -273,7 +340,7 @@ impl Witness {
                 let duty = before.duty();
                 let good = |(i, c): (usize, &event::CheckResult)| {
                     c.answer == Answer::Fine
-                        || (c.answer == Answer::Fix && duty.check(i).unwrap().1)
+                        || (c.answer == Answer::Fix && duty.check(i).unwrap().warns)
                 };
                 assert!(answers.len() == checks && answers.iter().enumerate().all(good));
             }
@@ -302,7 +369,8 @@ fn check_resources(queue: &Queue, config: &Config) {
         }
         // 6. Goals that wait do not wait for each other.
         if let Status::Waiting { reserved } = a.status() {
-            assert!(reserved || holds.is_empty());
+            let checked = a.running_check().is_some();
+            assert!(reserved || checked || holds.is_empty());
             let others = queue
                 .goals()
                 .iter()

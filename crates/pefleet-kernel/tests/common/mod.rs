@@ -62,7 +62,7 @@ fn steps(rng: &mut Rng) -> Value {
             if rng.chance(50) {
                 step["resources"] = json!(rng.some(&RESOURCES, 40));
             }
-            if rng.chance(35) {
+            if rng.chance(60) {
                 step["checks"] = rng
                     .pick(&[
                         json!(["c/one"]),

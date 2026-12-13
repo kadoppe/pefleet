@@ -22,12 +22,12 @@ use crate::{adopt, facts, files, list, rounds, stop, store, times, wait};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 
 pub type Done = Result<(), Failure>;
 
-/// Run a command. `words` are its name and its arguments.
+/// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
     let waits = ["tick", "run", "accept"];
@@ -48,9 +48,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     }
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
-    let (command, rest) = words.split_first().unwrap_or((&"help", &[]));
-    // Like no command at all
-    let command = if command.is_empty() { &"help" } else { command };
+    let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
     match *command {
         "init" => init(&engine),
         "add" => add(&engine, rest),
@@ -66,10 +64,6 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
         "rm" => remove(&engine, rest),
         "stop" => stop_daemon(&engine),
-        "help" | "-h" | "--help" => {
-            say(USAGE.trim_end());
-            Ok(())
-        }
         "tick" => tick(&engine),
         "run" => {
             need_sound_queue(&engine)?;
@@ -92,7 +86,8 @@ pub fn need_queue(engine: &Engine) -> Done {
         return Ok(());
     }
     let path = engine.store.path.display();
-    told(format!("no queue at {path} (create it with: pefleet init)"))
+    let init = engine.settings.command("init");
+    told(format!("no queue at {path} (create it with: {init})"))
 }
 
 /// The first argument, which must not be empty
@@ -103,10 +98,37 @@ fn first(words: &[&str], why: &str) -> Result<String, Failure> {
     }
 }
 
-/// The value after an option
-pub fn value_of<'a>(option: &str, words: &mut VecDeque<&'a str>) -> Result<&'a str, Failure> {
-    let why = || format!("unknown option, or one without a value: {option}");
-    words.pop_front().ok_or_else(|| Failure::Told(why()))
+/// The options that add up when they are given more than once
+const REPEATABLE: [&str; 5] = ["--after", "--resources", "--artifact", "--copy", "--asked"];
+
+/// The options of a command. Each has a value.
+pub struct Options<'a> {
+    words: VecDeque<&'a str>,
+    given: Vec<&'a str>,
+}
+
+impl<'a> Options<'a> {
+    pub fn of(words: &[&'a str]) -> Self {
+        let words = words.iter().copied().collect();
+        let given = Vec::new();
+        Self { words, given }
+    }
+
+    pub fn pop(&mut self) -> Option<&'a str> {
+        self.words.pop_front()
+    }
+
+    /// The value after an option. A second one must not silently replace the first.
+    pub fn value_of(&mut self, option: &'a str) -> Result<&'a str, Failure> {
+        let Some(value) = self.pop() else {
+            return told(format!("unknown option, or one without a value: {option}"));
+        };
+        if self.given.contains(&option) && !REPEATABLE.contains(&option) {
+            return told(format!("option given twice: {option}"));
+        }
+        self.given.push(option);
+        Ok(value)
+    }
 }
 
 fn init(engine: &Engine) -> Done {
@@ -124,6 +146,13 @@ fn init(engine: &Engine) -> Done {
         .map_err(|error| cannot(path, error))?;
     say(&format!("Created {}", path.display()));
     Ok(())
+}
+
+/// A check may have lost its pefleet. If its program has ended since, do not refuse a command because of it, also
+/// when no round runs.
+fn recover_check(engine: &Engine, id: &str) {
+    // If this fails, the kernel still knows of the check, and the command says so.
+    let _ = engine.recover_check(id);
 }
 
 /// Change the queue, and do what follows from it.
@@ -202,50 +231,55 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
         [id, prompt, options @ ..] if !id.is_empty() && !prompt.is_empty() => (id, prompt, options),
         _ => return told(ADD_USAGE),
     };
-    let own_cwd = settings.cwd.to_string_lossy();
-    let (mut after, mut resources, mut timeout) = ("", "", "null");
-    let (mut cwd, mut base, mut backend) = (&*own_cwd, "", "");
+    let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
+    let (mut cwd, mut base, mut backend) = ("", "", "");
     let (mut branch, mut agent_args) = ("", "");
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
-    let mut options: VecDeque<&str> = options.iter().copied().collect();
-    while let Some(option) = options.pop_front() {
+    let mut options = Options::of(options);
+    while let Some(option) = options.pop() {
         let simple = match option {
-            "--after" => &mut after,
-            "--resources" => &mut resources,
             "--timeout-min" => &mut timeout,
             "--cwd" => &mut cwd,
             "--base" => &mut base,
             "--backend" => &mut backend,
             "--branch" => &mut branch,
             "--agent-args" => &mut agent_args,
+            "--after" => {
+                after.extend(separated(options.value_of(option)?));
+                continue;
+            }
+            "--resources" => {
+                resources.extend(separated(options.value_of(option)?));
+                continue;
+            }
             "--artifact" => {
-                artifacts.push(value_of(option, &mut options)?);
+                artifacts.push(options.value_of(option)?);
                 continue;
             }
             "--copy" => {
-                copy.push(value_of(option, &mut options)?);
+                copy.push(options.value_of(option)?);
                 continue;
             }
             "--setup" => {
-                setup = Some(value_of(option, &mut options)?);
+                setup = Some(options.value_of(option)?);
                 continue;
             }
             "--pipeline" | "--steps-file" => {
+                let name = options.value_of(option)?;
                 if !steps.is_null() {
                     return told("use either --pipeline or --steps-file");
                 }
-                let name = value_of(option, &mut options)?;
                 steps = if option == "--pipeline" {
                     read_pipeline(settings, name)?
                 } else {
-                    read_steps(&settings.cwd.join(name), "step definitions", name)?
+                    read_steps(&settings.here.join(name), "step definitions", name)?
                 };
                 continue;
             }
             _ => return told(format!("unknown option: {option}")),
         };
-        *simple = value_of(option, &mut options)?;
+        *simple = options.value_of(option)?;
     }
     let Ok(timeout) = serde_json::from_str::<Value>(timeout) else {
         return told(CANNOT_PARSE);
@@ -257,9 +291,9 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     };
     set("id", json!(id));
     set("prompt", json!(prompt));
-    set("cwd", json!(cwd));
-    set("after", json!(separated(after)));
-    set("resources", json!(separated(resources)));
+    set("cwd", json!(settings.goal_dir(cwd)?.to_string_lossy()));
+    set("after", json!(after));
+    set("resources", json!(resources));
     set("status", json!("pending"));
     if !timeout.is_null() {
         set("timeout_min", timeout);
@@ -333,7 +367,8 @@ fn check(engine: &Engine) -> Done {
     if !found.is_empty() {
         return told(found.join("\n"));
     }
-    say("OK");
+    // With the place, because it does not depend on the directory that the person is in
+    say(&format!("OK: {}", engine.settings.home.display()));
     Ok(())
 }
 
@@ -409,12 +444,12 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let (mut json, mut limit) = (false, None);
-    let mut words: VecDeque<&str> = words.iter().copied().collect();
-    while let Some(word) = words.pop_front() {
+    let mut words = Options::of(words);
+    while let Some(word) = words.pop() {
         match word {
             "--json" => json = true,
             "--timeout-min" => {
-                let Ok(minutes) = value_of(word, &mut words)?.parse::<u32>() else {
+                let Ok(minutes) = words.value_of(word)?.parse::<u32>() else {
                     return told("--timeout-min has to be a whole number of minutes");
                 };
                 limit = Some(Duration::from_secs(u64::from(minutes) * 60));
@@ -465,10 +500,10 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
         _ => return told(REJECT_USAGE),
     };
     let mut to = None;
-    let mut options: VecDeque<&str> = options.iter().copied().collect();
-    while let Some(option) = options.pop_front() {
+    let mut options = Options::of(options);
+    while let Some(option) = options.pop() {
         match option {
-            "--to" => to = Some(value_of(option, &mut options)?),
+            "--to" => to = Some(options.value_of(option)?),
             _ => return told(format!("unknown option: {option}")),
         }
     }
@@ -506,21 +541,24 @@ fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Don
 /// How long to wait for the terminal before a warning is left out
 const WARNING_LIMIT: Duration = Duration::from_secs(2);
 
-/// Change the queue, and say so if that frees resources which the worker of the goal may still be using. A busy
-/// worker does not keep them, because one that is stuck would block them for good.
+/// Change the queue, and say so if that frees resources which the worker of the goal may still be using, now or at
+/// the end of a check that still runs. A busy worker does not keep them, because one that is stuck would block them
+/// for good.
 fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
     let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
     let park_holds = engine.settings.kernel.park_holds;
     // These commands also repair a goal that is damaged. One beyond its last step holds nothing that counts, and
     // looking for its last work step could take for ever.
     let sound = |goal: &&Goal| goal.step_idx() <= goal.step_count();
-    let held = |queue: &Queue| {
-        let goal = queue.goal(id).filter(sound);
-        goal.map(|goal| goal.holds(park_holds))
-    };
-    let kept = held(&settled.queue).unwrap_or_default();
-    let mut freed = held(&settled.before).unwrap_or_default();
-    freed.retain(|name| !kept.contains(name));
+    let after = settled.queue.goal(id).filter(sound);
+    let kept = after.map(|goal| goal.holds_by_status(park_holds));
+    let check = after.and_then(Goal::running_check);
+    let when = check.map_or("are free now".into(), |check| {
+        format!("will be free when the check {} has ended", check.name)
+    });
+    let held = settled.before.goal(id).filter(sound);
+    let mut freed = held.map_or_else(Vec::new, |goal| goal.holds(park_holds));
+    freed.retain(|name| !kept.iter().flatten().any(|kept| kept == name));
     let before = settled.before.goal(id).cloned();
     finish(engine, engine.follow(settled))?;
 
@@ -534,7 +572,7 @@ fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
         _ => return Ok(()),
     };
     engine.log(&format!(
-        "WARN {id}: its worker {} {doing}, but these resources are free now: {}. Stop the worker, or let it finish before another goal that needs them starts",
+        "WARN {id}: its worker {} {doing}, but these resources {when}: {}. Stop the worker, or let it finish before another goal that needs them starts",
         agent_name(id),
         freed.join(",")
     ));
@@ -557,6 +595,7 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
 fn remove(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, "usage: rm <id>")?;
+    recover_check(engine, &id);
     let queue = engine.store.read()?;
     let goal = queue.goal(&id);
     let note = goal.and_then(|goal| adopted_note(&engine.settings, goal));
@@ -574,6 +613,7 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, "usage: continue <id> [extra instructions]")?;
     let text = words.get(1).copied().unwrap_or_default();
+    recover_check(engine, &id);
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
     let goal = queue.goal(&id).filter(parked);
@@ -601,6 +641,7 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
 fn accept(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, "usage: accept <id>")?;
+    recover_check(engine, &id);
     let seen = engine.store.read()?.stamp(&id);
     let asked = engine.ask(Some(&id), &|known| Event::Accept {
         goal: id.clone(),
@@ -630,6 +671,7 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
     };
     let mut kept = false;
     for id in ids {
+        recover_check(engine, &id);
         let queue = engine.store.read()?;
         let goal = queue.goal(&id);
         if goal

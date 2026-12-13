@@ -4,7 +4,7 @@ ID  STATUS  STEP  QUIET  WAITING-ON  NOTE
 $ pefleet next
 $ pefleet gates
 $ pefleet check
-OK
+OK: DIR/home
 
 === goals that wait
 $ pefleet list
@@ -26,7 +26,7 @@ g
 d
 $ pefleet gates
 $ pefleet check
-OK
+OK: DIR/home
 
 === gates
 $ pefleet list
@@ -48,7 +48,7 @@ $ pefleet gates
 {"goal":"sending","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/sending","worktree":null,"commit":null,"errand":true}
 {"goal":"queued","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/queued","worktree":null,"commit":null,"errand":false}
 $ pefleet check
-OK
+OK: DIR/home
 
 === running goals
 $ pefleet list
@@ -61,5 +61,5 @@ none  running  -     ?      -           -
 $ pefleet next
 $ pefleet gates
 $ pefleet check
-OK
+OK: DIR/home
 

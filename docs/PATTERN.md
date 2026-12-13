@@ -90,8 +90,8 @@ expected to take long, releasing fits better (see "Where to put gates"). When pa
 their resources, resuming one has to check that they are free again. If they are not, the command
 refuses and changes nothing.
 
-A person can get around this. Finishing or resetting a goal frees its resources at once, even if the
-worker is still writing, and so does rejecting a parked goal to a step that does not need them. The
+A person can get around this. Finishing or resetting a goal frees its resources at once, or when a
+check that still runs has ended (see "Checks from outside"), even if the worker is still writing, and so does rejecting a parked goal to a step that does not need them. The
 next goal may then start and use the same resource. A busy worker could keep the resources until it
 is idle, but one that is stuck would block them for good, and these commands are the way out for
 exactly that case. So the command does what it was told, then asks the terminal, and warns if the
@@ -239,9 +239,32 @@ A check that passes may have done something, and not only looked. The one that l
 "Landing"). Nothing guarantees that a check runs only once: the orchestrator can stop between the end of
 the check and the write of its answer, and then asks again. So such a check first looks whether its work
 is already done. What it prints goes to the log, because nothing else would show what it did.
+This also holds if a person has finished the goal in the meantime: the decision stands, but the check
+has done its work.
 
 Checks run inside the round. This keeps the order of events simple, at the price that a slow check
 delays all goals, which is why there is a time limit.
+
+A check is a program that works in the worktree of the goal, and it can outlive the decision that made
+it necessary. A person finishes or resets the goal, or the orchestrator dies. If only the status said
+that a check runs, the next worker could start in a worktree in which the old check is still
+building, and another goal could take a database that the check still uses. The queue therefore has a
+record of the check next to the status. The status changes at once when a person decides. The record
+stays until the program has really ended, and until then the resources stay taken and the goal does not
+begin again.
+
+The queue alone cannot tell whether the program is still alive. The check holds a lock on a file, which
+the system releases when the last process that has it ends, whatever became of the orchestrator. The
+file is there before the record is, so whoever reads the record can ask.
+
+An answer says something about the work that the check saw. A worker that has declared completion can
+still go on. So the orchestrator notes the commits when the first check begins, and an answer counts
+only if they are the same after the last one. Otherwise a goal could pass with a commit that nobody
+has tested. If a check itself changes the work each time, repeating it would never end, so after three
+times a person has to look.
+
+A check that cannot tell yet is asked again alone. Those before it have already answered for the same
+commit.
 
 ## A separate working directory for each goal
 
@@ -267,6 +290,27 @@ the main checkout.
 
 The location is a setting. If the directory cannot be created, for example because the parent is not
 writable, the goal is parked.
+
+### One queue per repository
+
+With many worktrees, "the current directory" says little. A person looks into the worktree of a goal and
+wants to approve it from there, and a worker in it may ask for the list. If the queue belonged to the
+current directory, each of them would find another one, or an empty one. So there is one queue per
+repository, in the main checkout, and every command finds it from everywhere.
+
+- **A copy in a worktree is never used.** Untracked files are copied into worktrees, and the state can be
+  among them. A copy looks exactly like a queue that somebody made there on purpose, so the orchestrator
+  does not try to tell them apart. It uses the one in the main checkout and says that there is another.
+- **It does not begin an empty queue beside another one that it can see.** To a person that would look
+  as if all goals were gone. It stops and names the command for each of the two wishes.
+- **A goal means the same wherever it is added.** Its starting point and its directory come from the main
+  checkout. If they came from the worktree in which the person happens to be, the goal would start from
+  another commit, and lose its directory when that worktree is cleaned up.
+- **The repository cannot say where its queue is.** The settings next to the queue are a script. A tracked
+  file that names the place would let a clone or a pull choose which script runs. The configuration
+  of git is local, so it can name one. Files that it includes do not count, because they can be tracked.
+- **Where git cannot name the main checkout, it does not guess.** This is so for a bare repository. The
+  place has to be set once.
 
 ### The starting point of the branch
 
@@ -487,9 +531,12 @@ examine.
 
 Cleaning up is a separate command, `clean`, that a person runs. It only handles finished goals,
 leaves the removal to git, and never forces it. If there are uncommitted changes or untracked files
-that are not ignored, git refuses and the worktree stays. Branches are never deleted, so the results
-remain on them. The worker's place in the terminal loses its working directory, so it is closed, but
-only if the worktree was removed.
+that are not ignored, git refuses and the worktree stays. git does not refuse if `HEAD`
+is detached at a commit that no branch or tag contains, so pefleet looks for that itself and keeps such
+a worktree too. Branches are never deleted, so the results remain on them. The worker's place in the
+terminal loses its working directory, so it is closed, but only if the worktree was removed. A worktree
+that does not exist any more, and that git does not list either, counts as removed: pefleet may have
+died before it wrote that down, and the rest still has to be done.
 
 ## Confirming that a prompt arrived
 
@@ -507,6 +554,13 @@ If no change is seen, the prompt is sent again once. The orchestrator cannot tel
 arrive" from "it arrived, but we missed it". In the second case, sending again gives the same
 instruction twice, and the agent does the work twice. If two attempts cannot be confirmed, the cause
 is probably not one that more attempts would solve, and the goal is parked.
+
+The drivers for Herdr and Rex only use whether the command succeeded. If it failed, that counts as
+"not typed", and the prompt is sent again at once. A terminal may know more, and then its answer
+decides. If nothing was typed, the prompt is sent again at once. If it was typed, or if the terminal
+does not know, the orchestrator waits for a change as above, but never sends again: a goal that
+waits for a person is better than the same work done twice. If the terminal refused because the
+agent sits at a dialog, the goal is parked at once.
 
 If the agent is already blocked by an approval or a question, nothing is sent. Text typed into a
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
