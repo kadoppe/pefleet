@@ -467,11 +467,7 @@ fn herdr_agent_that_is_slow_to_read_is_waited_for() {
     let herdr = stage.herdr();
     write(&stage.stub.join("unread"), "2");
     let place = start(&herdr, &stage, &NOWHERE).0.unwrap();
-    write(&stage.stub.join("unread"), "2");
-    assert_eq!(give(&herdr, &place), (SENT_ONCE, vec![]));
-    assert_eq!(read(&stage.stub.join("shell.log")), "");
-
-    // Longer than it is waited for
+    // A request does not wait, because a person may act on the goal meanwhile.
     write(&stage.stub.join("unread"), "9");
     let why = "the agent does not read its terminal (prompt not sent)";
     assert_eq!(give(&herdr, &place).0, Delivery::Refused(why));
@@ -490,6 +486,27 @@ fn herdr_types_nothing_if_the_shell_is_in_front() {
     write(&stage.stub.join("procinfo").join(pane), "50\n");
     assert_eq!(herdr.send(&at(&place), PROMPT), SendAnswer::NotInFront);
     assert_eq!(stage.count("calls.log", "agent prompt"), 0);
+}
+
+/// Somebody else has started it, with `exec`.
+#[test]
+fn herdr_agent_without_a_shell_gets_its_requests() {
+    let stage = Stage::new();
+    let herdr = stage.herdr();
+    let place = start(&herdr, &stage, &NOWHERE).0.unwrap();
+    let pane = place.pane.as_ref().unwrap();
+    write(&stage.stub.join("procinfo").join(pane), "exec\n");
+    assert_eq!(give(&herdr, &place), (SENT_ONCE, vec![]));
+}
+
+#[test]
+fn tmux_last_words_are_not_those_of_the_last_turn() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    assert_eq!(give(&tmux, &place).0, SENT_ONCE);
+    write(&stage.stub.join("out").join(NAME), "error: it crashed\n");
+    stage.end_agent(NAME);
+    assert_eq!(tmux.last_words(&at(&place)), "error: it crashed");
 }
 
 #[test]

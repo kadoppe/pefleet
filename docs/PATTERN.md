@@ -609,8 +609,8 @@ needed. Is the agent in the foreground, and not the shell? And does it read yet?
 program starts stays in the terminal, and the shell gets it if the program ends first. That happened: an
 agent took 5 seconds to end with an error about its arguments, Herdr called it ready after 3, and the shell
 ran the request. So the driver asks for the mode of the terminal. While a program starts, the terminal hands
-over whole lines, and an agent that draws its own input line switches that off. As long as it has not, the
-driver waits. If nobody can tell, nothing is typed.
+over whole lines, and an agent that draws its own input line switches that off. A start waits for that. A
+request does not wait, because a person may act on the goal meanwhile. If nobody can tell, nothing is typed.
 
 The agent can still end between the question and the typing. The driver asks right before it calls Herdr,
 which takes some hundredths of a second, and Herdr looks at the foreground once more itself before it types.

@@ -71,18 +71,16 @@ impl Herdr {
         let Some(agent) = self.agent(worker)? else {
             return Ok(Reader::Shell);
         };
-        // A person may have moved it.
-        let pane = found(&agent, "/result/agent/pane_id").filter(|pane| !pane.is_empty());
-        let Some(pane) = pane.as_deref().or(worker.place.pane()) else {
+        let Some(pane) = pane_of(&agent).or(worker.place.pane().map(String::from)) else {
             return Err(NoAnswer);
         };
-        let info = self.process_info(pane);
+        let info = self.process_info(&pane);
         let of = |field| found(&info, &format!("/result/process_info/{field}"));
         let (Some(shell), Some(group)) = (of("shell_pid"), of("foreground_process_group_id"))
         else {
             return Err(NoAnswer);
         };
-        if shell == group {
+        if shell == group && !is_agent_itself(&agent, &info, &shell) {
             return Ok(Reader::Shell);
         }
         let question = &self.limits.question();
@@ -172,6 +170,27 @@ fn error_in(said: &Outputs) -> Option<String> {
 /// Herdr has no agent with this name. Any other error says nothing about the agent.
 fn is_unknown(said: &Outputs) -> bool {
     error_in(said).is_some_and(|code| code == "agent_not_found")
+}
+
+/// The pane in which an agent is now. A person may have moved it.
+fn pane_of(agent: &Value) -> Option<String> {
+    found(agent, "/result/agent/pane_id").filter(|pane| !pane.is_empty())
+}
+
+/// Is the first process of the pane the agent, and no shell? So it is after `exec claude`, for an agent that somebody
+/// else has started. No shell comes back when that one ends.
+fn is_agent_itself(agent: &Value, info: &Value, first: &str) -> bool {
+    let kind = found(agent, "/result/agent/agent").filter(|kind| !kind.is_empty());
+    let processes = info.pointer("/result/process_info/foreground_processes");
+    let (Some(kind), Some(processes)) = (kind, processes.and_then(Value::as_array)) else {
+        return false;
+    };
+    let mut processes = processes.iter();
+    let process = processes.find(|process| found(process, "/pid").as_deref() == Some(first));
+    process.is_some_and(|process| {
+        let names = ["/name", "/argv0", "/cmdline"].map(|field| found(process, field));
+        names.iter().flatten().any(|name| name.contains(&*kind))
+    })
 }
 
 /// What the last command has printed, on the screen of a shell that shows its prompt again. `None` if no prompt is
@@ -292,9 +311,13 @@ impl Terminal for Herdr {
             // The agent is up but sits at a dialog. Another attempt would type into that.
             Some(code) if code == "agent_not_ready" => StartError::Final(AT_A_DIALOG.into()),
             code => {
-                let why = code.unwrap_or_else(|| beginning(&out));
                 // If it ended at once, Herdr only says that the time is over.
-                self.not_started(&why, worker)
+                let ended = ["timeout", "agent_start_failed", "agent_name_not_found"];
+                let why = code.unwrap_or_else(|| beginning(&out));
+                match ended.contains(&&*why) {
+                    true => self.not_started(&why, worker),
+                    false => StartError::Retry(format!("cannot start the agent: {why}")),
+                }
             }
         })
     }
@@ -315,7 +338,9 @@ impl Terminal for Herdr {
     /// Herdr looks once more at who is in the foreground, right before it types. So an agent that ends after the
     /// question here does not get the request typed into its shell, unless it ends within the moment that follows.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
-        match self.wait_for_reader(worker) {
+        // No waiting here, as in `start`: a person may act on the goal meanwhile, and a new status of the agent would
+        // look like a sign of the request.
+        match self.reader(worker) {
             Ok(Reader::Agent) => {}
             Ok(Reader::Shell) => return SendAnswer::NotInFront,
             Ok(Reader::NobodyYet) => return SendAnswer::Refused(READS_NOTHING),
@@ -348,9 +373,12 @@ impl Terminal for Herdr {
     /// The name of an agent goes away with it, so this reads the pane. `read` must not do that: in the shell, a
     /// request that was typed there would look like one that has arrived.
     fn last_words(&self, worker: &Worker) -> String {
-        let Some(pane) = worker.place.pane() else {
+        let now = self.agent(worker).ok().flatten();
+        let pane = now.as_ref().and_then(pane_of);
+        let Some(pane) = pane.or(worker.place.pane().map(String::from)) else {
             return String::new();
         };
+        let pane = &*pane;
         let mut screen = self.screen(pane);
         if !screen.is_empty() && printed_last(&screen).is_none() {
             // The shell may be about to show its prompt.

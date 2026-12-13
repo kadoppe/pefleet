@@ -226,6 +226,15 @@ impl Tmux {
         }
     }
 
+    /// `None` if tmux does not answer
+    fn screen(&self, address: &Address, pane: &Pane) -> Option<String> {
+        let start = format!("-{}", self.read_lines);
+        let capture = ["capture-pane", "-p", "-J", "-S", &start, "-t", &pane.id];
+        let capture = self.args(address.server, &capture);
+        let said = self.program.outputs(&capture, &self.limits.question());
+        said.end.is_answer().then(|| text(&said.out))
+    }
+
     /// `answer` is what `-V` says.
     fn check_version(answer: &str) -> Result<(), String> {
         // `tmux 3.8a`, `tmux next-3.9`, `tmux master`
@@ -504,18 +513,20 @@ impl Terminal for Tmux {
         let Some(pane) = self.find(&address, Some(goal(worker))).ok()? else {
             return Some(String::new());
         };
-        let start = format!("-{}", self.read_lines);
-        let capture = ["capture-pane", "-p", "-J", "-S", &start, "-t", &pane.id];
-        let capture = self.args(address.server, &capture);
-        let said = self.program.outputs(&capture, &self.limits.question());
-        if !said.end.is_answer() {
-            return None;
-        }
+        let screen = self.screen(&address, &pane)?;
         let events = pane.launch.events().into_iter();
         let said_before = events.filter_map(|event| event.prompt.or(event.message));
-        let screen = text(&said.out);
         let all: Vec<String> = std::iter::once(screen).chain(said_before).collect();
         Some(all.join("\n"))
+    }
+
+    /// Only the screen. What the agent said in its last turn is not why it ended.
+    fn last_words(&self, worker: &Worker) -> String {
+        let screen = Address::of(worker.place).and_then(|address| {
+            let pane = self.find(&address, Some(goal(worker))).ok()??;
+            self.screen(&address, &pane)
+        });
+        last_lines(&screen.unwrap_or_default()).trim_end().into()
     }
 
     /// The agent is the command of the pane, so it leads the group in the foreground.

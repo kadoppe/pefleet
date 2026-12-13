@@ -7,7 +7,8 @@
 #   cwd/<name>       the directory the agent started in
 #   behavior/<name>  what to do with the next prompt (written by the test, "done" by default)
 #   procinfo/<pane>  the foreground process group of the pane (written by the test; without it, one that is in no table
-#                    of fake-ps). The shell of every pane has the number 50, so with that one the shell is in front
+#                    of fake-ps). The shell of every pane has the number 50, so with that one the shell is in front.
+#                    With "none" the call fails, and with "exec" the agent is the first process and not a shell
 #   screen/<pane>    what the pane shows apart from the agent (returned by pane read)
 #   shell.log        what was typed while the agent did not read, so that the shell got it
 #   pane/<name>      the pane of the agent
@@ -92,7 +93,7 @@ case "${1:-} ${2:-}" in
     read -r st seq < "$STUB/agents/$key"
     first_line "$STUB/pane/$key"; pane="$LINE"; first_line "$STUB/cwd/$key"; cwd="$LINE"
     jq -cn --arg n "$key" --arg st "$st" --argjson seq "$seq" --arg pane "$pane" --arg cwd "$cwd" \
-      '{result: {agent: {name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
+      '{result: {agent: {agent: "claude", name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
         pane_id: $pane, workspace_id: ($pane | split(":")[0]), cwd: $cwd, foreground_cwd: $cwd}}}' ;;
   "agent rename")
     if [ -f "$STUB/on-rename" ]; then bash "$STUB/on-rename" "$3" "$4" || err rename_failed; fi
@@ -155,6 +156,11 @@ case "${1:-} ${2:-}" in
     esac ;;
   "pane process-info")
     first_line "$STUB/procinfo/$4" || LINE=99
+    [ "$LINE" != none ] || err pane_not_found
+    if [ "$LINE" = exec ]; then
+      echo '{"result":{"process_info":{"shell_pid":50,"foreground_process_group_id":50,"foreground_processes":[{"pid":50,"name":"claude"}]}}}'
+      exit 0
+    fi
     echo "{\"result\":{\"process_info\":{\"pane_id\":\"$4\",\"shell_pid\":50,\"foreground_process_group_id\":$LINE}}}" ;;
   "pane read")
     cat "$STUB/screen/$3" 2>/dev/null ;;

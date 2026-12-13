@@ -2788,10 +2788,13 @@ test_unavailable_process_info_falls_back_to_stall() {
   export PEFLEET_MAX_PARALLEL=3
   quiet p tick; age_start a; age_start b; age_start c
   transcript_tool a 700; transcript_tool b 700; transcript_tool c 700
-  # a: the process group of the pane is not in the list
+  # a: there is no process information for the pane. Herdr also has to say who would read the nudge
   procs b running; rm "$STUB/procinfo/$(field a .pane)" 2>/dev/null
+  [ "$PEFLEET_BACKEND" != herdr ] || echo none > "$STUB/procinfo/$(field a .pane)"
   quiet p tick
-  eq 2 "$(calls '^agent prompt pf-a')" "without process information, nudge as usual"
+  if [ "$PEFLEET_BACKEND" = herdr ]; then
+    eq 1 "$(calls '^agent prompt pf-a')"; has "$(field a .park_reason)" "the terminal does not answer"
+  else eq 2 "$(calls '^agent prompt pf-a')" "without process information, nudge as usual"; fi
   eq 1 "$(calls '^agent prompt pf-b')" "goals with process information are still told apart"
   # c: the process list is not available
   mkdir -p "$STUB/procinfo"; echo 100 > "$STUB/procinfo/$(field c .pane)"
