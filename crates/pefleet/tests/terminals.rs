@@ -632,6 +632,11 @@ fn rex_says_that_a_worker_is_gone_only_if_there_is_no_such_block() {
     let t = troubled(Kind::Rex, &stage, "*", "exit 3");
     assert_eq!(t.state(&at(&first)), Presence::Gone);
     assert_eq!(t.read(&at(&first)).as_deref(), Some(""));
+    // Nobody closes the session of a block that was just not found.
+    let t = troubled(Kind::Rex, &stage, "'block call'*", "exit 3");
+    let _ = start(&*t, &stage, &first);
+    assert_eq!(stage.count("rex-calls.log", "new"), 2);
+    assert_eq!(stage.count("rex-calls.log", "kill"), 0);
 }
 
 #[test]
