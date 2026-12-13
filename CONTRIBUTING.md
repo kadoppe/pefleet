@@ -22,13 +22,15 @@ cargo test -p pefleet lock
 # The whole program from outside, as far as these tests are in Rust
 cargo test -p pefleet --test outside
 
-# The others, on the Herdr stand-in
+# The others: those about a terminal on each stand-in, and the general ones once
 cargo build --release
 tests/run.sh
 
-# The same suite on the stand-ins for Rex and tmux
-TEST_BACKEND=rex tests/run.sh
-TEST_BACKEND=tmux tests/run.sh
+# Only one of the groups: general, herdr, rex or tmux
+tests/run.sh --group tmux
+
+# Every test on one terminal, as before a release
+tests/run.sh --all-on tmux
 
 # Only tests with "park" or "adopt" in their name
 tests/run.sh park adopt
@@ -52,7 +54,7 @@ ln -s /bin/bash "$dir/bash"
 PATH="$dir:$PATH" tests/run.sh
 ```
 
-While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/run.sh` on all three stand-ins:
+While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/run.sh` without any arguments:
 
 ```bash
 cargo fmt --check
@@ -61,7 +63,7 @@ cargo test --workspace --locked
 shellcheck path/to/script    # every script that you changed. tests/run.sh needs -S warning
 ```
 
-GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there.
+GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each of its terminals, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
 ## What a change needs
 
@@ -117,7 +119,17 @@ Some things to know:
 - Wait for another process with `wait_until`, and not for a fixed time.
 - Write a program that the test needs with `extension`, or with `script` from `common`. On Linux, one that is still open for writing cannot be started.
 
-**Moving a test from `tests/run.sh`:** do it when you have to change that test anyway. Delete the old one in the same commit, after you have seen the new one fail without the behavior. If a test of a part notices the same fault, only delete the old one.
+**In `tests/run.sh`, the name says the same:**
+
+| The name begins with | The test runs |
+|---|---|
+| `terminal_test_` | on every terminal, like `play` |
+| `test_` | once, like `play_on_one_terminal`. This group is called "general". It runs on the stand-in for Herdr, but nothing in it is a test of Herdr |
+| `herdr_test_`, `rex_test_`, `tmux_test_` | only on this terminal, because only that one can do it or the test needs it |
+
+The script counts the general tests and runs nothing if the number is not the one in `GENERAL_TESTS`. Before you change that number, ask yourself whether the new test is about the terminal.
+
+**Moving a test from `tests/run.sh`:** do it when you have to change that test anyway. Delete the old one in the same commit, after you have seen the new one fail without the behavior. If a test of a part notices the same fault, only delete the old one. If it was a general one, lower `GENERAL_TESTS`.
 
 ## Commits
 

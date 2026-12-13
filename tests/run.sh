@@ -4,7 +4,7 @@
 # Usage: tests/run.sh [--group GROUP | --all-on TERMINAL] [--slowest N] [part of a test name]...
 #   Runs the tests whose names contain any of the parts, or all tests, each where its name says:
 #     test_*            the group "general": the terminal is only there so that a goal gets on, or there is none.
-#                       Once, on whatever stand-in GENERAL_ON names. That makes none of them a test of this terminal
+#                       Once, on the stand-in that GENERAL_ON names. That does not make them tests of this terminal
 #     terminal_test_*   the subject is what pefleet asks of the terminal, or what that answers. On every terminal
 #     herdr_test_*, rex_test_*, tmux_test_*   only this terminal can do it, or the test needs it. Only there
 #   --group GROUP        only what belongs to general, herdr, rex or tmux
