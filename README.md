@@ -27,7 +27,7 @@ You need one of these three terminals. The workers run in it.
 
 | Terminal | What must hold |
 |---|---|
-| [Herdr](https://herdr.dev) (default) | Herdr is running. You can run pefleet from any terminal. From outside of Herdr, [a named session](#the-daemon) has to be set |
+| [Herdr](https://herdr.dev) (default) | Herdr is running. Start pefleet inside one of its panes. It should also work from any other terminal, but that has never been tried, and [a named session](#the-daemon) has to be set there |
 | [Rex](https://www.superlogical.com/rex) | The `rex` CLI works. You can run pefleet from any terminal |
 | [tmux](https://github.com/tmux/tmux) | Version 3.2 or later, and Claude Code 2.1.335 or later as the agent. You can run pefleet from any terminal |
 

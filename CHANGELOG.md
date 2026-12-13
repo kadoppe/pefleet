@@ -23,7 +23,7 @@ What users notice, newest version first. The version is that of the program. Bef
 
 - The daemon waits while another git command changes the main checkout, such as a pull or a `git commit -a` whose editor is open. After a minute, it tells you.
 - `pefleet stop` works without `PEFLEET_HOME` if your `.pefleet` is part of the repository, unless git tracks `daemon.pid` or `daemon.lock` in it or the directory itself as a link or a submodule.
-- The README no longer asks you to run pefleet inside a Herdr pane. If you use a named session of Herdr and start the daemon elsewhere, set `HERDR_SESSION`.
+- You can close the Herdr pane in which you started the daemon with `pefleet start`. It should also work to start it outside of Herdr, but that has never been tried. If you use a named session of Herdr, set `HERDR_SESSION` there.
 - `stop` waits until the daemon has ended, for up to 10 seconds. You can use `start` right after it.
 - The daemon ends before its next round if `.pefleet` has been removed, moved or replaced. Before, it went on where nobody could find it, next to a new one.
 - `wait` names `pefleet start` when no daemon runs.
