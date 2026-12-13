@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::full::{self, AMBER, BG, BLUE, CYAN, GREEN, Look, PINK, RED, SPANS};
+use super::fire::FIRE;
+use super::full::{self, AMBER, BG, BLUE, CYAN, EMBER, GREEN, INK, Look, PINK, RED, SPANS};
 use super::object::Steps;
 use super::{parse, turn};
 use crate::screen::{Color, Grid};
@@ -124,7 +125,7 @@ fn a_color_means_the_same_everywhere() {
 
 /// How many cells of the fire have the red of a flame in them
 fn orange(grid: &Grid) -> usize {
-    let cells = (1..6).flat_map(|y| (23..SIZE.0).map(move |x| (x, y)));
+    let cells = (1..6).flat_map(|y| (FIRE..SIZE.0).map(move |x| (x, y)));
     cells
         .filter_map(|(x, y)| grid.cell(x, y))
         .filter(|cell| [cell.fg, cell.bg].iter().any(|[r, g, _]| *r > 60 && r > g))
@@ -145,6 +146,31 @@ fn the_fire_is_orange_only_where_a_goal_got_done() {
     let now = object["as_of"].as_i64().unwrap();
     object["wire"] = json!([{"at": now, "goal": "login", "event": "done"}]);
     assert!(orange(&draw(&object)) > 0);
+}
+
+#[test]
+fn the_mark_is_there_where_it_has_room() {
+    let mut object = object();
+    let grid = draw(&object);
+    let lowest = |x: usize| {
+        let cell = grid.cell(x, 4).unwrap();
+        (cell.ch, cell.fg)
+    };
+    assert_eq!([3, 7, 11].map(lowest), [INK, EMBER, INK].map(|c| ('█', c)));
+    assert_eq!([6, 10, 14, 15].map(|x| lowest(x).0), [' '; 4]);
+
+    // With many workers on few lines, the fire has three of them, and they are all for the fire.
+    let worker = object["goals"][1].clone();
+    object["goals"] = (0..20).map(|_| worker.clone()).collect();
+    object["pulse"] = Value::Null;
+    let low = Look {
+        size: (150, 38),
+        ..look(&object)
+    };
+    let grid = full::draw(&object, &low);
+    assert_eq!(find(&grid, " LINE ").1, 4);
+    let start = |y: usize| -> String { (0..6).map(|x| grid.cell(x, y).unwrap().ch).collect() };
+    assert_eq!([1, 2, 3].map(start), ["      ", "      ", " ·····"]);
 }
 
 #[test]

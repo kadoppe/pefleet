@@ -1,4 +1,4 @@
-//! The top of the screen: a face with horns, and a fire that is as high as the workers were busy.
+//! The top of the screen: the mark of pefleet, and a fire that is as high as the workers were busy.
 
 use serde_json::Value;
 
@@ -6,20 +6,17 @@ use super::full::{BG, EMBER, GREEN, INK, LINE, Look};
 use super::object::{done, numbers};
 use crate::screen::{Color, Grid, mix};
 
-/// Two pixels for each cell, one above the other. `h` is a horn, `t` a flame between the horns, `f` the face, `s` its
-/// shadow, `k` is dark, `e` an eye, `w` a tooth.
-const FACE: [&str; 10] = [
-    "..hh...........hh..",
-    ".hh.............hh.",
-    "hhh....t.t.t....hhh",
-    "hhhh..ttttttt..hhhh",
-    ".hhhhfffffffffhhhh.",
-    "..ffkkfffffffkkff..",
-    "..ffeekkfffkkeeff..",
-    "...ffeeekfkeeeff...",
-    "....fkwkkkkkwkf....",
-    ".....sfffffffs.....",
+/// Three lanes side by side, whose tops go up like flames. The columns between them keep them apart without color too.
+#[rustfmt::skip]
+const MARK: [&str; 4] = [
+    "     ▂▄    ",
+    "    ▅██  ▁▄",
+    "▁▅▇ ███ ▅██",
+    "███ ███ ███",
 ];
+
+/// Where the mark begins, in line with the titles of the panels
+const LEFT: usize = 3;
 
 /// The colors of a flame, from the tip to where it is hottest
 const GREEN_FIRE: [Color; 5] = [
@@ -37,18 +34,29 @@ const ORANGE_FIRE: [Color; 5] = [
     [0xff, 0xf3, 0xc4],
 ];
 
-/// Where the fire begins when the face is there
-const FIRE: usize = 23;
+/// Where the fire begins when the mark is there
+pub const FIRE: usize = 17;
 
 pub fn draw(grid: &mut Grid, object: &Value, look: &Look, y: usize, lines: usize) {
-    // With fewer lines, nobody would recognise the face.
-    let left = if lines * 2 >= FACE.len() {
-        face(grid, object, look, y);
+    // The mark has one size, and a free line keeps it apart from the panel below.
+    let left = if lines > MARK.len() {
+        mark(grid, y);
         FIRE
     } else {
         1
     };
     fire(grid, object, look, (left, y), lines);
+}
+
+fn mark(grid: &mut Grid, y: usize) {
+    for (line, cells) in MARK.iter().enumerate() {
+        for (x, ch) in cells.chars().enumerate().filter(|(_, ch)| *ch != ' ') {
+            let color = if x / 4 == 1 { EMBER } else { INK };
+            // As in the fire, no font may leave a gap between two full cells.
+            let behind = (ch == '█').then_some(color);
+            grid.set(LEFT + x, y + line, ch, color, behind, false);
+        }
+    }
 }
 
 /// How far into a color a flame is, in so few steps that most cells stay as they are from one picture to the next
@@ -71,47 +79,6 @@ pub fn half_blocks(
         (Some(up), Some(down)) if up == down => grid.set(x, y, '█', up, Some(up), false),
         (Some(up), _) => grid.set(x, y, '▀', up, down, false),
         (None, Some(down)) => grid.set(x, y, '▄', down, None, false),
-    }
-}
-
-fn face(grid: &mut Grid, object: &Value, look: &Look, y: usize) {
-    let awake = !object["daemon"].is_null();
-    let t = look.flicker(6.0);
-    let pixel = |x: usize, y: usize| -> Option<Color> {
-        let part = y as f64 / 9.0;
-        let side = (x as f64 - 9.0).abs() / 9.0;
-        let color = match FACE[y].as_bytes()[x] {
-            b'h' => {
-                // Hot at the root, and the tips go out and flare up again.
-                let lick = 0.1 * (t * 5.0 + x as f64 * 1.9 - y as f64 * 1.3).sin();
-                burn(&ORANGE_FIRE, 0.2 + 1.5 * part + lick)
-            }
-            b't' => {
-                let lick = 0.12 * (t * 7.0 + x as f64 * 2.3).sin();
-                burn(&ORANGE_FIRE, 0.2 + 1.5 * part + lick)
-            }
-            b'f' => mix(GREEN, GREEN_FIRE[1], 1.6 * (part - 0.5) + 0.4 * side),
-            b's' => mix(GREEN_FIRE[1], BG, 0.3),
-            b'k' => [2, 5, 3],
-            b'w' => mix(INK, GREEN, 0.3),
-            b'e' if !awake => [0x1c, 0x2a, 0x22],
-            // They glow slowly, like embers when somebody breathes on them.
-            b'e' => mix(ORANGE_FIRE[3], ORANGE_FIRE[4], 0.6 + 0.4 * (t * 1.5).sin()),
-            _ => return None,
-        };
-        // Without a daemon, the fire is out.
-        Some(if awake {
-            color
-        } else {
-            let gray = color.iter().map(|part| f64::from(*part)).sum::<f64>() / 3.0;
-            mix(mix([gray as u8; 3], LINE, 0.5), BG, 0.35)
-        })
-    };
-    for x in 0..FACE[0].len() {
-        for line in 0..FACE.len() / 2 {
-            let (up, down) = (pixel(x, 2 * line), pixel(x, 2 * line + 1));
-            half_blocks(grid, (2 + x, y + line), up, down);
-        }
     }
 }
 
