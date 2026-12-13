@@ -15,10 +15,11 @@ use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
 use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt};
+use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, rounds, stop, store, times, wait};
+use crate::{adopt, daemon, facts, files, list, rounds, stop, store, times, wait};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -39,8 +40,11 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     }
     // A daemon may be older than this executable. What a command does for a goal has to fit what the daemon does
     // with it, so both use the same files.
-    if words.first().is_none_or(|word| word != "run") {
-        let pid = rounds::daemon(&settings.home);
+    if words
+        .first()
+        .is_none_or(|word| word != "run" && word != "start")
+    {
+        let pid = daemon::running(&settings.home);
         let kept = pid.map(|pid| files::kept(&settings.home, pid));
         if let Some(kept) = kept.filter(|kept| kept.is_dir()) {
             settings.use_shipped(kept);
@@ -63,10 +67,12 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
         "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
         "rm" => remove(&engine, rest),
+        "start" => start_daemon(&engine),
         "stop" => stop_daemon(&engine),
         "tick" => tick(&engine),
         "run" => {
             need_sound_queue(&engine)?;
+            rounds::note_panics(engine.settings.log.clone());
             engine.run()
         }
         "continue" => resume(&engine, rest),
@@ -348,6 +354,13 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
+    // Programs read the table, so this does not go with it.
+    if daemon::running(&engine.settings.home).is_none() && engine.needs_daemon(&queue) {
+        let start = engine.settings.command("start");
+        complain(&format!(
+            "No daemon is running, so nothing goes on here. Start it with: {start}"
+        ));
+    }
     Ok(())
 }
 
@@ -749,18 +762,38 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     ))
 }
 
+fn start_daemon(engine: &Engine) -> Done {
+    need_sound_queue(engine)?;
+    let settings = &engine.settings;
+    let given = settings.given.as_ref();
+    let given = given.ok_or("cannot tell how this process was started".to_string())?;
+    say(
+        &match daemon::start(given, &settings.home, &settings.log)? {
+            Started::Runs(pid) => format!(
+                "Started the daemon (PID {pid}). It writes to {}\nStop it with: {}",
+                settings.cwd.join(&settings.log).display(),
+                settings.command("stop")
+            ),
+            Started::HasEnded => {
+                "The daemon has ended again, because nothing is left to do without a person".into()
+            }
+        },
+    );
+    Ok(())
+}
+
+/// How long `stop` waits for the end
+const STOP_LIMIT: Duration = Duration::from_secs(10);
+
 fn stop_daemon(engine: &Engine) -> Done {
-    let Some(pid) = rounds::daemon(&engine.settings.home) else {
-        say("No daemon is running");
-        return Ok(());
-    };
-    // SAFETY: kill touches no memory.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-        let error = std::io::Error::last_os_error();
-        return told(format!("cannot stop the daemon (PID {pid}): {error}"));
-    }
-    say(&format!(
-        "Stopped the daemon (PID {pid}). Workers and the queue are left as they are"
-    ));
+    say(&match daemon::stop(&engine.settings.home, STOP_LIMIT)? {
+        Stopped::NoneRuns => "No daemon is running".into(),
+        Stopped::Ended(pid) => {
+            format!("Stopped the daemon (PID {pid}). Workers and the queue are left as they are")
+        }
+        Stopped::StillEnding(pid) => format!(
+            "Told the daemon (PID {pid}) to stop. It is still finishing something, such as a prompt that it is sending"
+        ),
+    });
     Ok(())
 }

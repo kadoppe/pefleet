@@ -94,7 +94,8 @@ pub fn contain<T>(work: impl FnOnce() -> Chain<T>) -> Chain<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| Err(Halt::Crash(said(&*panic))))
 }
 
-fn said(panic: &(dyn Any + Send)) -> String {
+/// The text of a panic
+pub fn said(panic: &(dyn Any + Send)) -> String {
     let text = panic.downcast_ref::<String>().map(String::as_str);
     let text = text.or(panic.downcast_ref::<&str>().copied());
     text.unwrap_or("panic").into()

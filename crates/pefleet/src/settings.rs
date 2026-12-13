@@ -87,6 +87,7 @@ PEFLEET_HOME=$1 PEFLEET_DIR=$2; shift 2
 type Environment = BTreeMap<OsString, OsString>;
 
 /// What a process is started with
+#[derive(Clone, Debug)]
 pub struct Given {
     pub environment: Environment,
     pub executable: PathBuf,
@@ -188,6 +189,7 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
     settings.here = place.here;
     settings.linked = place.linked;
     settings.given_home = place.given;
+    settings.given = Some(given.clone());
     Ok(Loaded {
         settings,
         environment,
@@ -327,6 +329,8 @@ pub struct Settings {
     linked: Option<PathBuf>,
     /// `PEFLEET_HOME` from the environment, absolute
     given_home: Option<PathBuf>,
+    /// What this process was started with, before `pefleet.conf`. `None` if the settings were not loaded from that
+    pub given: Option<Given>,
     pub queue: PathBuf,
     pub log: PathBuf,
     pub verdicts: PathBuf,
@@ -400,6 +404,7 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
+            given: None,
             cwd,
             log: read.path("PEFLEET_LOG"),
             verdicts: read.path("PEFLEET_VERDICT_DIR"),

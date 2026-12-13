@@ -27,7 +27,9 @@ Usage: pefleet <command> [arguments]
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   next                     print the goals that could start or resume now, without starting them
   tick                     run a single round
-  run                      run rounds until every goal is done. Goals at a gate, parked or watched keep it waiting
+  start                    start the daemon in the background. It runs rounds until every goal is done. Goals at a
+                           gate, parked or watched keep it waiting
+  run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)

@@ -4,6 +4,22 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+### Added
+
+- `pefleet start` runs the daemon in the background, so it no longer needs a window. It goes on when you close the terminal. `run` still runs it in the foreground.
+- `list` says on the standard error if no daemon runs although there is something to do. The table stays the same.
+- The log says where pefleet crashed, and when the daemon was stopped. Before, the place of a crash was only on the screen, and the end nowhere.
+
+### Changed
+
+- The README no longer asks you to run pefleet inside a Herdr pane. If you use a named session of Herdr and start the daemon elsewhere, set `HERDR_SESSION`.
+- `stop` waits until the daemon has ended, for up to 10 seconds. You can use `start` right after it.
+- `wait` names `pefleet start` when no daemon runs.
+
+### Fixed
+
+- A daemon that was killed no longer counts as running when another program has got its process number. `stop` would have ended that program. This does not hold yet for a daemon of 0.5.0 or older. If `start` says that such a daemon runs and it does not, remove the file that it names.
+
 ## 0.5.0 - 2026-12-13
 
 ### What you have to do

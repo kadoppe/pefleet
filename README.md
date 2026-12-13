@@ -27,7 +27,7 @@ You need one of these two terminals. The workers run in it.
 
 | Terminal | What must hold |
 |---|---|
-| [Herdr](https://herdr.dev) (default) | Run pefleet inside a Herdr pane |
+| [Herdr](https://herdr.dev) (default) | Herdr is running. You can run pefleet from any terminal. From outside of Herdr, [a named session](#the-daemon) has to be set |
 | [Rex](https://www.superlogical.com/rex) | The `rex` CLI works. You can run pefleet from any terminal |
 
 You also need:
@@ -63,7 +63,7 @@ ln -s "$PWD/target/release/pefleet" /usr/local/bin/pefleet    # or another direc
 
 ### Updating
 
-A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet run`. Workers and the queue stay as they are. If `run` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](#when-a-goal-waits-for-a-person) at the next start.
+A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet start`. Workers and the queue stay as they are. If `start` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](#when-a-goal-waits-for-a-person) at the next start.
 
 The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, or next to the executable.
 
@@ -89,13 +89,13 @@ If you use Rex, say so in the settings file:
 echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf
 ```
 
-Start the daemon. It stays in the foreground and exits when every goal is done.
+Start the daemon. It works in the background and exits when every goal is done.
 
 ```bash
-pefleet run
+pefleet start
 ```
 
-From a second terminal, anywhere in the repository, see how it is going:
+From anywhere in the repository, see how it is going:
 
 ```bash
 pefleet list
@@ -126,7 +126,7 @@ The state lives in `.pefleet` at the top of the main checkout. You can run every
 
 ## How it works
 
-A **goal** is a piece of work with a prompt. The **daemon** (`run`) repeats a **round** every 20 seconds. In each round it:
+A **goal** is a piece of work with a prompt. The [**daemon**](#the-daemon) (`start`) repeats a **round** every 20 seconds. In each round it:
 
 1. applies gate verdicts that arrived from outside,
 2. checks the errands and the running goals: finished, waiting for an answer, timed out or stalled,
@@ -358,7 +358,7 @@ While a check runs:
 - The same goes for `reject` during the checks of an errand.
 - The worker may still notice a problem and ask for a human decision. pefleet sees that when the check has ended, and parks the goal whatever the answer is. An errand ends.
 - `rm`, `clean`, `continue` and `accept` refuse the goal. Try again when the check has ended.
-- `stop` and Ctrl-C end the check, and the next `run` starts it again. If pefleet is killed, the check goes on by itself. The rounds of the next `run` leave the goal alone until the check has ended, and then run the check again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that another process has started. This can also be a program that the check has left in the background. The reason names the process group and a file in `$PEFLEET_HOME/check-runs/`, and `lsof` shows who uses that file. End that program, or delete the file if it does no harm. Then pefleet takes the check as ended. A check that `accept` has started is not run again by itself. The goal stays parked, so use `accept` once more.
+- `stop` ends the check, and the next daemon starts it again. If pefleet is killed, the check goes on by itself. The rounds of the next daemon leave the goal alone until the check has ended, and then run the check again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that another process has started. This can also be a program that the check has left in the background. The reason names the process group and a file in `$PEFLEET_HOME/check-runs/`, and `lsof` shows who uses that file. End that program, or delete the file if it does no harm. Then pefleet takes the check as ended. A check that `accept` has started is not run again by itself. The goal stays parked, so use `accept` once more.
 
 Checks get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
 
@@ -537,11 +537,27 @@ Both watchers and the checks above use the [GitHub CLI](https://cli.github.com/)
 
 If GitHub cannot be asked, or the answer is not as expected, the watchers look again at the next interval and tell nobody, even if `gh` is logged out. The last answer is in `$PEFLEET_HOME/extension-logs/<goal>.github.conflicts.out` and `<goal>.github.ci.out`.
 
+## The daemon
+
+`pefleet start` starts the daemon in the background and returns when it runs. If it does not, `start` says why. The daemon goes on when you close the terminal or end the agent session in which you started it. `pefleet stop` ends it. There is one daemon for each queue.
+
+`pefleet run` does the same in the foreground, for when you want to watch, or for a service manager such as launchd or systemd. It ends with Ctrl-C and with its terminal.
+
+- **What it does** is in `$PEFLEET_HOME/pefleet.log`, also if it crashes: look for `CRASH` and `ERROR`. `tail -f` shows it as `run` would.
+- **Whether it runs:** `list` says so if no daemon runs although there is something to do. [`wait`](#letting-an-agent-look-after-the-queue) reports it too. If the log does not end with `RUN finished` or `RUN stopped`, the daemon was killed. After a restart of the computer, start it again.
+- **When it ends by itself:** when nothing is left to do without a person, and no goal waits for one. If you add a goal after that, start it again.
+- **Its environment** is that of the shell in which you typed `start`. This includes `PATH`, with which it finds your terminal's command, git and `gh`, and all `PEFLEET_*` variables. After a restart from another shell they can be different. Put what it needs into [`pefleet.conf`](#settings), which can also set `PATH` with `export`.
+- **A named session of Herdr:** in its panes, Herdr says which session pefleet has to use. If you start the daemon elsewhere, set `HERDR_SESSION` to the name. The default session needs nothing.
+- **Started by an agent:** if the shell of the agent has a sandbox, the daemon stays in it and may not reach the terminal of the workers. Let the agent run `pefleet start` outside of it.
+- **Directory:** with `PEFLEET_HOME`, the daemon works in the directory in which you start it. Do not use a worktree that will be removed.
+- **On macOS**, access to folders such as Documents and Desktop belongs to the app in which you started the daemon. We do not know what happens to it when you quit that app. If git or a check then fails with `Operation not permitted`, start the daemon again.
+- **On Linux**, systemd can be set to end all your processes when you log out (`KillUserProcesses=yes`). This includes the daemon. `loginctl enable-linger` and `systemd-run --user pefleet run` should help, but we have not tried it.
+
 ## When a goal waits for a person
 
 You get a notification when a goal reaches a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
 
-While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop` or Ctrl-C. The workers and the queue stay as they are, and `run` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
+While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
 
 ### Dealing with a parked goal
 
@@ -693,7 +709,7 @@ pefleet add tags-notes "Write a design note about tags" --setup ""
 - **Repeats:** after a failure, fix the cause and use `continue`. The setup runs again, so write it in a way that allows this. After a success it does not run again in the same worktree.
 - **Files it creates:** git should ignore them. Otherwise they get into the worker's commits or block completion. pefleet logs a warning and records them in `setup_run.dirty`.
 - **Other goals wait:** rounds stop while a setup runs.
-- **Stopping the daemon:** `stop` also ends a setup that is running. The next `run` parks the goal, and `continue` runs the setup again.
+- **Stopping the daemon:** `stop` also ends a setup that is running. The next daemon parks the goal, and `continue` runs the setup again.
 - **Without worktrees** (`PEFLEET_WORKTREE=0`), no setup runs.
 
 The command gets these variables:
@@ -854,12 +870,13 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `init` | Create an empty queue |
 | `add <id> <prompt> [options]` | Add a goal |
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](#taking-over-existing-work) |
-| `list` | Show all goals |
+| `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |
 | `check` | Validate `queue.json`, and print the directory with the state |
 | `next` | Print the goals that could start or resume now, without starting them |
-| `run` | Run rounds until every goal is done |
+| `start` | Start [the daemon](#the-daemon) in the background. It runs rounds until every goal is done |
+| `run` | The same in the foreground |
 | `tick` | Run a single round |
-| `stop` | Stop the daemon. Workers and the queue stay |
+| `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
 | `times [id] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](#where-the-time-goes) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](#letting-an-agent-look-after-the-queue) |
@@ -1020,7 +1037,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real run of watchers and errands, on Herdr on macOS:** one goal, with a watcher that looked for conflicts with a local branch. The worker resolved a conflict and then did what a `watch_checks` entry asked for. An errand went on after the daemon was killed, another was cancelled by a rejection, and a done goal got one too. `approve`, `rm` and `clean` were refused during an errand.
 - **Real run of `github/conflicts` and `github/ci`, on Herdr on macOS:** one goal with two stacked pull requests. The remote was local, and a script took the place of the GitHub CLI. The worker asked for a decision about one conflict, carried the solution of the next one up the stack, and fixed a check that failed because of somebody else's commit. Each watcher has also been run on its own for public pull requests on GitHub, without changing them.
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
-- **Never tried for real:** `adopt` without an agent, watchers and errands on Rex, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **Never tried for real:** a daemon that was started outside of Herdr, or whose terminal was closed, `adopt` without an agent, watchers and errands on Rex, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 

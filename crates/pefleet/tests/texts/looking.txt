@@ -20,6 +20,7 @@ h   park       -        -      -                 why\nnot
 i   park       -        -      -                 meets its completion conditions (check, then accept or done). Parked because: why
 j   park       -        -      -                 -
 k   pending    -        -      res:r             -
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 e
 g
@@ -39,6 +40,7 @@ errand   gate    2/2 review  ?      -           waiting for review for 3h12m; wo
 sending  gate    2/2 review  ?      -           waiting for review for 3h12m; working on an errand from github/ci: fix
 queued   gate    2/2 review  -      -           waiting for review for 3h12m; an errand waits for limit,res:r
 cleaned  done    2/2 review  -      -           -
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
 {"goal":"plain","gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/plain","worktree":null,"commit":null,"errand":false}
@@ -58,6 +60,7 @@ b     running  -     2h30m  -           waiting for a command (Bash)
 c     running  -     1h30m  -           -
 d     running  -     1h30m  -           waiting for a command (in the background)
 none  running  -     ?      -           -
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
 $ pefleet check

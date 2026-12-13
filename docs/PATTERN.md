@@ -1136,6 +1136,24 @@ Sometimes the old behavior is what you want: a script that waits for the daemon 
 where no daemon should stay around. A setting brings it back, so that the daemon ends when no goal
 can move on automatically.
 
+### A daemon that nobody watches
+
+The daemon has little to show, so it should not need a window that somebody could close. It runs in a
+session of its own, and no hangup of a terminal reaches it. But then nobody sees it end either. Three
+things follow.
+
+**Others have to be able to tell whether it runs.** A file with its process ID is no proof. A daemon
+that is killed leaves the file behind, and the system gives the number to another program. Whoever
+then stops "the daemon" ends that one. So the daemon holds a lock of the system for as long as it
+lives. The system releases the lock however the process ends, and says which process holds it. The file
+with the ID stays for older versions, and for file systems without locks.
+
+**Everything it says has to go to the log,** also a crash, and what it says before it is ready. The
+command that starts it waits until it is ready, and passes on the reason if it fails.
+
+**The place where people look at the goals has to say that nothing moves them.** The list does so if a
+daemon would have something to do. It says this apart from the table, because programs read that.
+
 ### Looking after goals while they wait
 
 A goal at a gate used to be left alone completely. That is fine for an hour. Over days, the main

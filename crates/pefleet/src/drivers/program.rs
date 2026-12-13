@@ -145,7 +145,9 @@ impl Program {
 /// that belongs to the terminal, and the answer of a program that they have ended looks like any other: no
 /// output can mean that the worker is gone, or that nothing is uncommitted. In a session of its own the program
 /// cannot ask anything on the terminal either. In a mere process group it would stop there and wait for ever.
-fn apart(command: &mut Command) -> &mut Command {
+///
+/// The daemon in the background gets a session of its own for the first reason.
+pub(crate) fn apart(command: &mut Command) -> &mut Command {
     let leave = || {
         // SAFETY: setsid takes no argument and touches no memory of ours.
         match unsafe { libc::setsid() } {
