@@ -672,15 +672,15 @@ fn approvals(goal: &Value) -> &[Value] {
 /// 12. What has opened without a person stays on record, whatever happens to the goal.
 fn check_openings(before: &Queue, after: &Queue) {
     let all = |queue: &Queue| -> Vec<Value> {
-        let openings = queue.openings();
+        let openings = queue.openings().unwrap();
         let about = |o: &Opening| json!([o.goal, o.record["gate"], o.at(), o.record["commit"]]);
         openings.iter().map(about).collect()
     };
-    let now = all(after);
-    let lost = all(before)
-        .into_iter()
-        .find(|opening| !now.contains(opening));
-    assert!(lost.is_none(), "forgotten: {lost:?}");
+    let mut now = all(after);
+    for opening in all(before) {
+        let kept = now.iter().position(|o| *o == opening);
+        now.swap_remove(kept.unwrap_or_else(|| panic!("forgotten: {opening}")));
+    }
 }
 
 /// 8. Each request is in the record of usage once, and what has been stored stays.

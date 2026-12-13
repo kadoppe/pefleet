@@ -7,7 +7,6 @@ use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, object_at};
 use crate::status::{Phase, Status, Time};
 use serde_json::{Value, json};
-use std::cmp::Reverse;
 
 /// Split a dependency: `ID` or `ID@STEP`
 pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
@@ -25,6 +24,8 @@ pub struct Opening<'a> {
     pub goal: String,
     /// The status that the goal has now, or `None` if it has been removed
     pub status: Option<String>,
+    /// The repository of the goal, or null
+    pub repo: &'a Value,
     /// The entry in `approvals`
     pub record: &'a Value,
 }
@@ -575,25 +576,28 @@ impl Queue {
         });
     }
 
-    /// Every gate that has opened without a person, the newest first, also those of goals that have been removed
-    pub fn openings(&self) -> Vec<Opening<'_>> {
+    /// Every gate that has opened without a person, the newest last, also those of goals that have been removed. Fails
+    /// if some of them cannot be read, because nobody would miss them.
+    pub fn openings(&self) -> Result<Vec<Opening<'_>>, String> {
+        self.check_openings()?;
         let removed = self.opened_before().iter().map(|record| Opening {
             goal: text(get(record, "goal")),
             status: None,
+            repo: get(record, "repo"),
             record,
         });
         let there = self.goals.iter().flat_map(|goal| {
             goal.openings().map(|record| Opening {
                 goal: goal.id().into(),
                 status: Some(goal.status_text()),
+                repo: goal.get("repo"),
                 record,
             })
         });
         let mut all: Vec<Opening> = removed.chain(there).collect();
-        // Two gates in a row can open in the same second. The later one is further back in the list.
-        all.reverse();
-        all.sort_by_key(|opening| Reverse(opening.at()));
-        all
+        // Two gates in a row can open in the same second. They stay in their order.
+        all.sort_by_key(Opening::at);
+        Ok(all)
     }
 
     /// Approve a gate. If a work step follows, the goal becomes waiting and the normal selection gives it

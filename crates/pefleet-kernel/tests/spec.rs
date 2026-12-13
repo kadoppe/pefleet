@@ -199,7 +199,7 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push(("outlook".into(), outlook.clone(), answer));
     }
     if let Some(openings) = &case.openings {
-        let found = queue.openings();
+        let found = queue.openings().expect(&case.name);
         let found = found.iter().map(|opening| {
             let gate = opening.record["gate"].clone();
             json!([opening.goal, gate, opening.at(), opening.status])

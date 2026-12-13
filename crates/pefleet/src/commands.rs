@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::chain::{Chain, Halt};
 use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence};
-use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
+use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
 use crate::{
     adopt, allow, daemon, doctor, facts, files, launch, list, opened, orchestrate, queue_check,
@@ -448,7 +448,8 @@ fn gates(engine: &Engine) -> Done {
     Ok(())
 }
 
-/// Print which gates have opened without a person, the newest first. With --json, one object per line, for outside
+/// Print which gates have opened without a person, the newest last: that is what a terminal shows after a long
+/// output. With --json, one object per line, for outside
 /// programs.
 fn show_opened(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
@@ -465,14 +466,14 @@ fn show_opened(engine: &Engine, words: &[&str]) -> Done {
         }
     }
     let queue = engine.store.read()?;
-    let mut openings = queue.openings();
+    let mut openings = queue.openings()?;
     openings.retain(|opening| since.is_none_or(|since| opening.at() >= since));
     if json {
         for opening in &openings {
             say(&opened::json(opening).to_string());
         }
     } else if openings.is_empty() {
-        let since = since.map(|since| format!(" since {}", local_time(since)));
+        let since = since.map(|since| format!(" since {}", opened::minute(since)));
         say(&format!(
             "No gate has opened without a person{}",
             since.unwrap_or_default()

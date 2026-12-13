@@ -30,6 +30,7 @@ fn what_opened_without_a_person_can_be_looked_at_later_also_when_the_goal_is_gon
 
         let mut before: Value = serde_json::from_str(&s.run("opened --json")).unwrap();
         assert_eq!(before["commit"], *s.tip("pefleet/a").trim());
+        assert!(before["repo"].is_string());
         s.run("rm a");
         let after: Value = serde_json::from_str(&s.run("opened --json --since 1h")).unwrap();
         before["status"] = json!("removed");

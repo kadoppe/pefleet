@@ -39,7 +39,7 @@ Usage: pefleet <command> [arguments]
   ask-person <id>... | --all
                            from now on, no gate of these goals opens without a person
   opened [--since 12h|2d|"YYYY-MM-DD HH:MM"] [--json]
-                           show which gates opened without a person, the newest first, also those of goals that
+                           show which gates opened without a person, the newest last, also those of goals that
                            were removed
   gates                    print the goals waiting at a gate as JSON (for review tools)
   times [id] [--tokens] [--json]

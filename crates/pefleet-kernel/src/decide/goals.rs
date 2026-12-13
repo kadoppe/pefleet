@@ -143,12 +143,18 @@ impl Work<'_> {
         }
         self.not_checked(goal)?;
         let worktree = goal.text("worktree").map(str::to_string);
-        // What has passed a gate unseen stays on record. Another goal can have the same ID, and goes too.
+        // What has passed a gate unseen stays on record. If several goals have this ID, all of them are removed, so
+        // the records of all are kept.
         let gone = self.queue.goals().iter().filter(|g| g.id() == id);
-        let opened = gone.flat_map(Goal::openings).map(|approval| {
-            let mut kept = approval.clone();
-            kept["goal"] = id.into();
-            kept
+        let opened = gone.flat_map(|goal| {
+            goal.openings().map(|approval| {
+                let mut kept = approval.clone();
+                kept["goal"] = id.into();
+                if !goal.get("repo").is_null() {
+                    kept["repo"] = goal.get("repo").clone();
+                }
+                kept
+            })
         });
         let opened = opened.collect();
         self.queue.keep_opened(opened);

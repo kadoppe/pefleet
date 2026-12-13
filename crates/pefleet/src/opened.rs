@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 use crate::engine::{local_time, seconds};
 use crate::shown::visible;
 
+/// How much of what the conditions have said is shown
+const LONG: usize = 120;
+
 const REMOVED: &str = "removed";
 
 /// The time that a person means with `12h`, `2d` or `2026-12-14 03:12`
@@ -24,6 +27,11 @@ pub fn since(given: &str, now: Time) -> Option<Time> {
     seconds(&whole).filter(|time| local_time(*time) == whole)
 }
 
+/// A time without its seconds, as [`since`] takes it
+pub fn minute(time: Time) -> String {
+    local_time(time).chars().take(16).collect()
+}
+
 /// One opening for outside programs
 pub fn json(opening: &Opening) -> Value {
     let of = |key| alt(get(opening.record, key), &Value::Null);
@@ -36,6 +44,7 @@ pub fn json(opening: &Opening) -> Value {
         "commit": of("commit"),
         "base": of("base"),
         "said": of("said"),
+        "repo": alt(opening.repo, &Value::Null),
     })
 }
 
@@ -48,8 +57,7 @@ pub fn in_words(openings: &[Opening]) -> String {
 
 fn one(opening: &Opening) -> String {
     let of = |key| get(opening.record, key).as_str().unwrap_or_default();
-    // Without the seconds, as `--since` takes it
-    let time: String = local_time(opening.at()).chars().take(16).collect();
+    let time = minute(opening.at());
     let said = [of("said"), of("source")];
     let said = said.into_iter().find(|text| !text.is_empty());
     let mut lines = vec![
@@ -57,7 +65,7 @@ fn one(opening: &Opening) -> String {
         format!(
             "  {} ({})",
             text(get(opening.record, "gate")),
-            said.unwrap_or("?")
+            cut(said.unwrap_or("?"))
         ),
     ];
     let (base, commit) = (short(of("base")), short(of("commit")));
@@ -73,6 +81,14 @@ fn one(opening: &Opening) -> String {
 
 fn status<'a>(opening: &'a Opening) -> &'a str {
     opening.status.as_deref().unwrap_or(REMOVED)
+}
+
+/// What conditions say can fill the screen of a phone. `--json` has all of it.
+fn cut(said: &str) -> String {
+    match said.char_indices().nth(LONG) {
+        Some((end, _)) => format!("{}...", &said[..end]),
+        None => said.into(),
+    }
 }
 
 /// Long enough to be the only one in a large repository

@@ -1,35 +1,35 @@
 $ pefleet opened
-2026-12-14 04:40  slow-list (removed)
-  await-review (gate/small: 12 lines in 2 files)
-  git diff 1a2b3c4d5e...3f2a9c1d7e
-
-2026-12-14 03:12  typo-in-help (done)
-  await-review (gate/small: 12 lines in 2 files)
-  git diff 1a2b3c4d5e...3f2a9c1d7e
-
-2026-12-13 22:05  typo-in-help (done)
-  design-review (gate/small: \u{1b}[2J)
-  at 3f2a9c1d7e
-
 2026-12-12 23:59  slow-list (removed)
   await-review (gate/small)
   at an unknown commit
-$ pefleet opened --since 2026-12-14 03:12
-2026-12-14 04:40  slow-list (removed)
-  await-review (gate/small: 12 lines in 2 files)
-  git diff 1a2b3c4d5e...3f2a9c1d7e
+
+2026-12-13 22:05  typo-in-help (done)
+  design-review (gate/small: \u{1b}[2Jxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...)
+  at 3f2a9c1d7e
 
 2026-12-14 03:12  typo-in-help (done)
   await-review (gate/small: 12 lines in 2 files)
   git diff 1a2b3c4d5e...3f2a9c1d7e
+
+2026-12-14 04:40  slow-list (removed)
+  await-review (gate/small: 12 lines in 2 files)
+  git diff 1a2b3c4d5e...3f2a9c1d7e
+$ pefleet opened --since 2026-12-14 03:12
+2026-12-14 03:12  typo-in-help (done)
+  await-review (gate/small: 12 lines in 2 files)
+  git diff 1a2b3c4d5e...3f2a9c1d7e
+
+2026-12-14 04:40  slow-list (removed)
+  await-review (gate/small: 12 lines in 2 files)
+  git diff 1a2b3c4d5e...3f2a9c1d7e
 $ pefleet opened --since 2026-12-14 04:41
-No gate has opened without a person since 2026-12-14 04:41:00
+No gate has opened without a person since 2026-12-14 04:41
 $ pefleet opened --since 2026-12-14 04:41 --json
 $ pefleet opened --json
-{"goal":"slow-list","status":"removed","gate":"await-review","at":AT-4,"source":"gate/small","commit":"3f2a9c1d7e6f5a4b3c2d","base":"1a2b3c4d5e6f7a8b9c0d","said":"gate/small: 12 lines in 2 files"}
-{"goal":"typo-in-help","status":"done","gate":"await-review","at":AT-3,"source":"gate/small","commit":"3f2a9c1d7e6f5a4b3c2d","base":"1a2b3c4d5e6f7a8b9c0d","said":"gate/small: 12 lines in 2 files"}
-{"goal":"typo-in-help","status":"done","gate":"design-review","at":AT-2,"source":"gate/small","commit":"3f2a9c1d7e6f5a4b3c2d","base":null,"said":"gate/small: \u001b[2J"}
-{"goal":"slow-list","status":"removed","gate":"await-review","at":AT-1,"source":"gate/small","commit":null,"base":null,"said":null}
+{"goal":"slow-list","status":"removed","gate":"await-review","at":AT-1,"source":"gate/small","commit":null,"base":null,"said":null,"repo":null}
+{"goal":"typo-in-help","status":"done","gate":"design-review","at":AT-2,"source":"gate/small","commit":"3f2a9c1d7e6f5a4b3c2d","base":null,"said":"gate/small: \u001b[2Jxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","repo":"/r"}
+{"goal":"typo-in-help","status":"done","gate":"await-review","at":AT-3,"source":"gate/small","commit":"3f2a9c1d7e6f5a4b3c2d","base":"1a2b3c4d5e6f7a8b9c0d","said":"gate/small: 12 lines in 2 files","repo":"/r"}
+{"goal":"slow-list","status":"removed","gate":"await-review","at":AT-4,"source":"gate/small","commit":"3f2a9c1d7e6f5a4b3c2d","base":"1a2b3c4d5e6f7a8b9c0d","said":"gate/small: 12 lines in 2 files","repo":null}
 $ pefleet opened a
 ! pefleet: usage: opened [--since 12h|2d|"YYYY-MM-DD HH:MM"] [--json]
 (exit code 1)

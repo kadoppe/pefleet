@@ -545,7 +545,7 @@
           ]
         },
         {"id": "b", "prompt": "do b", "status": "park", "approvals": [{"gate": "one", "at": 30, "source": "gate/x", "via": "conditions"}]},
-        {"id": "c", "prompt": "do c", "status": "done", "approvals": "?"}
+        {"id": "c", "prompt": "do c", "status": "done", "approvals": null}
       ],
       "opened": [
         {"goal": "a", "gate": "one", "at": 40, "source": "gate/x", "via": "conditions"},
@@ -553,11 +553,11 @@
       ]
     },
     "openings": [
-      ["a", "one", 40, null],
-      ["b", "one", 30, "park"],
-      ["a", "two", 20, "pending"],
+      ["z", "one", 10, null],
       ["a", "one", 20, "pending"],
-      ["z", "one", 10, null]
+      ["a", "two", 20, "pending"],
+      ["b", "one", 30, "park"],
+      ["a", "one", 40, null]
     ]
   },
   {

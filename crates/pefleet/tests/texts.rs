@@ -212,11 +212,11 @@ fn what_has_opened_without_a_person() {
     };
     let (base, commit) = ("1a2b3c4d5e6f7a8b9c0d", "3f2a9c1d7e6f5a4b3c2d");
     let small = json!({"base": base, "commit": commit, "said": "gate/small: 12 lines in 2 files"});
-    let odd = json!({"base": null, "commit": commit, "said": "gate/small: \u{1b}[2J"});
+    let odd = json!({"base": null, "commit": commit, "said": format!("gate/small: \u{1b}[2J{}", "x".repeat(130))});
     put(
         &stage,
         &json!([
-            {"id": "typo-in-help", "prompt": "x", "status": "done", "approvals": [
+            {"id": "typo-in-help", "prompt": "x", "status": "done", "repo": "/r", "approvals": [
                 opening("design-review", "2026-12-13 22:05", odd),
                 {"gate": "other", "at": at("2026-12-14 06:00"), "source": "human", "via": "cli"},
                 opening("await-review", "2026-12-14 03:12", small.clone())]},
