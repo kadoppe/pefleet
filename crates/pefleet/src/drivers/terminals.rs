@@ -25,7 +25,8 @@ pub struct Kind {
     /// The variables by which a program knows that it runs in this terminal. One that ends with `_` stands for all
     /// that begin with it.
     pub marks: &'static [&'static str],
-    /// Only `settings.rs` calls this. An error names the setting that is wrong.
+    /// Only `settings.rs` calls this. An error names the setting that is wrong. It is asked for when the settings are
+    /// loaded, and must not come up later: so never fail because of the environment or a file, which can change.
     pub build: fn(&Needs) -> Result<Box<dyn Terminal>, String>,
 }
 

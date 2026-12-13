@@ -307,6 +307,13 @@ impl Scene {
         self.stage.count("calls.log", &call)
     }
 
+    /// How many places were opened for workers
+    pub fn opened(&self) -> usize {
+        self.stage.count("calls.log", "workspace create")
+            + self.stage.count("rex-calls.log", "new ")
+            + self.stage.count("tmux-calls.log", "new-session ")
+    }
+
     /// How many places of workers were closed
     pub fn closed(&self) -> usize {
         self.stage.count("calls.log", "workspace close")

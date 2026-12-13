@@ -720,6 +720,11 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
     let goal = queue.goal(&id).filter(parked);
+    if let Some(why) = goal.and_then(|goal| facts::without_terminal(&engine.settings, goal)) {
+        return told(format!(
+            "{id}: {why}. The goal stays parked. Repair its backend in queue.json first. If it had a worker, name the terminal of that one"
+        ));
+    }
     let alive = match goal.map(|goal| facts::presence(&engine.settings, goal)) {
         Some(Presence::Alive { .. }) => true,
         Some(Presence::Gone) | None => false,

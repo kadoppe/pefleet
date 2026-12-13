@@ -115,5 +115,39 @@ fn a_terminal_that_does_not_exist_stops_only_its_own_goal() {
         assert_eq!(s.status("b"), "running");
         s.run("tick");
         assert_eq!(s.status("b"), "done");
+        s.edit("b", "backend", json!("nosuch"));
+        let said = s.refused("check");
+        assert!(
+            said.contains("b: there is no terminal called nosuch"),
+            "{said}"
+        );
+    });
+}
+
+/// The worker is still in the terminal that the goal had before.
+#[test]
+fn a_goal_that_loses_its_terminal_does_not_lose_its_worker() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.edit("a", "backend", json!("nosuch"));
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+
+        s.edit("a", "started_at", json!(0));
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let said = s.refused("continue a");
+        assert!(
+            said.contains("there is no terminal called nosuch"),
+            "{said}"
+        );
+        assert_eq!(s.status("a"), "park");
+
+        s.edit("a", "backend", json!("herdr"));
+        s.run("continue a");
+        assert_eq!(s.status("a"), "running");
+        assert_eq!(s.opened(), 1, "it goes on with the same worker");
     });
 }
