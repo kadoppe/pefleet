@@ -422,6 +422,12 @@ mod tests {
                 None,
                 "starting goals crashed: x",
             ),
+            (
+                "ERROR the queue cannot be used: cannot get the lock x (y)",
+                "error",
+                None,
+                "the queue cannot be used: cannot get the lock x (y)",
+            ),
         ] {
             let line = format!("2026-12-13 20:27:29 {entry}\n");
             let expected = (event, goal.map(String::from), text.to_string());

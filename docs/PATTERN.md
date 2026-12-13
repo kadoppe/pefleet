@@ -178,7 +178,16 @@ is read again for every decision.
 
 A goal that was parked because its next step could not begin has not crashed. Parking is an ordinary
 decision with its reason in the queue. The round takes everything that ended without a decision for a
-crash. That includes a goal that could not be parked because the queue could not be written.
+crash.
+
+**A queue that cannot be written.** A full disk stops all goals at once, so it is no fault of one of
+them. What matters is what was under way. If nothing has happened yet, the decision is dropped, and the
+next round makes it again. But an answer, such as "the prompt has arrived", exists only in the memory of
+the process. Without it, the goal would stay `launching`, and nobody could tell whether its worker has
+the prompt. So the process keeps the answer and tries again until it is written. Nothing is started
+or sent twice. Facts such as the commit of the branch are looked up again, because the work may have
+changed meanwhile. A person hears of it once, and so does the log. A full disk does not take an
+entry either, so the log gets another one when it is over, with the reason.
 
 ## How completion is decided
 

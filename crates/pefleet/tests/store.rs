@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::sync::Barrier;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -142,6 +143,30 @@ fn a_directory_that_cannot_be_written_is_no_reason_to_wait() {
     };
     let why = store.lock().err().unwrap();
     assert!(why.contains("No such file or directory"), "{why}");
+}
+
+/// As on a disk that is full, or that can only be read for a while
+#[test]
+fn a_lock_that_could_not_be_given_back_is_no_obstacle_later() {
+    let dir = Temp::new();
+    let store = store(&dir);
+    let allow = |mode| fs::set_permissions(&*dir, fs::Permissions::from_mode(mode)).unwrap();
+    let lock = store.lock().unwrap();
+    allow(0o555);
+    if fs::write(dir.join("anyway"), "").is_ok() {
+        return allow(0o755); // root may do everything
+    }
+    let queue = lock.read().unwrap();
+    assert!(lock.replace(&queue).is_err());
+    drop(lock);
+    // Whoever comes after the end of this process finds a dead owner.
+    let pid = std::process::id();
+    assert_eq!(read(&dir.join("queue.json.lock/pid")), format!("{pid}\n"));
+    let why = store.lock_within(1000, SOON).err().unwrap();
+    assert!(why.contains("Permission denied"), "{why}");
+    allow(0o755);
+    drop(store.lock_within(0, SOON).unwrap());
+    assert_eq!(names(&dir), ["queue.json"]);
 }
 
 #[test]

@@ -205,9 +205,10 @@ pub fn failure(halt: impl Into<Halt>) -> Failure {
             kind: Kind::Problems,
             text,
         }) => Failure::Lines(text),
-        Halt::Refused(Refusal { text: why, .. }) | Halt::Overtaken(why) | Halt::Crash(why) => {
-            Failure::Told(why)
-        }
+        Halt::Refused(Refusal { text: why, .. })
+        | Halt::Overtaken(why)
+        | Halt::NoQueue(why)
+        | Halt::Crash(why) => Failure::Told(why),
         Halt::Stopped => Failure::Exit(stop::exit_code()),
     }
 }

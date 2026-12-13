@@ -15,7 +15,8 @@ use crate::settings::Settings;
 
 impl Engine {
     /// A launch that cannot go on parks the goal. Only a crash leaves it in `launching`, where no round would
-    /// look at it again, so it is parked here.
+    /// look at it again, so it is parked here. If the queue cannot be used, the launch waits (see
+    /// [`Engine::ask`]). When it gives that up, parking would fail too, and the next daemon does it.
     pub fn launch(&self, queue: Queue, id: &str) -> Chain<Queue> {
         let result = contain(|| self.launch_goal(queue, id));
         if let Err(Halt::Crash(_) | Halt::Refused(_)) = result {
