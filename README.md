@@ -786,7 +786,7 @@ A watcher is found, run and limited in time like a [check](#checks), and gets th
 
 You are notified again about `20` or a broken watcher only after the watcher has answered `0` or sent an errand, or at another gate.
 
-The **key** names the problem, for example `conflict:` and the commits involved. A goal never gets an errand for the same key twice, not even after a failure, a rejection or a `reset`. If the key comes up again, you are notified, once. The keys of all watchers of a goal share one list, so start them with what they are about.
+The **key** names the problem, for example `conflict:` and the commits involved. A goal never gets an errand for the same key twice, not even after a failure, a rejection or a `reset`. If the key comes up again, you are notified, once. NOTE in `list` then has the first line of the request, and `request` under [`watching`](#queuejson) in `queue.json` the whole text. The keys of all watchers of a goal share one list, so start them with what they are about.
 
 ```bash
 #!/usr/bin/env bash
@@ -1390,7 +1390,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `times` | How long the goal has spent where. See [Where the time goes](#where-the-time-goes) |
 | `usage` | The requests that the worker was given, with their steps, and what was used for them once the goal is done. See [Tokens](#tokens) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
-| `watching`, `watched_at` | What the watchers found at this stop, and when they last ran |
+| `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix |
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](#gates-that-open-by-themselves), also the commit and what they said |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
