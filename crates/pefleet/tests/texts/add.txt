@@ -19,8 +19,7 @@ $ pefleet add a x
 ! duplicate ID: a
 ! several goals use the branch pefleet/a: a, a
 (exit code 1)
-$ pefleet add e x --after nobody --backend tmux
-! e: invalid backend: tmux
+$ pefleet add e x --after nobody --backend zellij
 ! e: unknown goal in after: nobody
 ! dependencies form a cycle or cannot be resolved: e
 (exit code 1)
@@ -28,7 +27,7 @@ $ pefleet add f x --branch topic/b --cwd sub
 ! several goals use the branch topic/b: b, f
 (exit code 1)
 $ pefleet add g x --pipeline lost
-! g: no such file in prompts: lost.md
+! g: no such file in prompts: lost.md (looked in DIR/home/prompts and in those that come with pefleet)
 (exit code 1)
 $ pefleet add g x --pipeline nothing
 ! pefleet: no such pipeline: nothing (there are: full-pr, full-trunk, lost, mine, quick-pr, quick-trunk)
@@ -46,7 +45,7 @@ $ pefleet add g x --nope
 ! pefleet: unknown option: --nope
 (exit code 1)
 $ pefleet add g 
-! pefleet: usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]
+! pefleet: usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--steps-file JSON | --pipeline NAME]
 (exit code 1)
 
 === queue.json

@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::thread;
@@ -109,7 +110,7 @@ fn all_is_fine() {
     let (_, rest) = rest.split_once("; ").unwrap();
     assert_eq!(
         rest,
-        "starting point; target branch (main)\nState: DIR/home\nNo daemon is running. To start it: PEFLEET_HOME=DIR/home pefleet run\n\nNothing found that would stop a goal.\n"
+        "starting point; target branch (main)\nState: DIR/home\nNo daemon is running. To start it: PEFLEET_HOME=DIR/home pefleet start\n\nNothing found that would stop a goal.\n"
     );
 }
 
@@ -268,10 +269,25 @@ fn a_queue_with_problems() {
     );
     let text = says(&stage, 1, &[]);
     assert!(
-        some(&text).starts_with("- a: no such file in prompts: none.md\n"),
+        some(&text).starts_with("- a: no such file in prompts: none.md ("),
         "{text}"
     );
     assert_eq!(every(&text), "");
+
+    put(
+        &stage,
+        &json!([
+            goal("a", json!({"backend": "zellij"})),
+            goal("b", json!({}))
+        ]),
+    );
+    let text = says(&stage, 1, &[]);
+    let why = "- a: there is no terminal called zellij (use one of: herdr rex tmux)\n";
+    assert!(some(&text).starts_with(why), "{text}");
+    assert!(
+        text.ends_with("\n1 thing would stop a goal.\n"),
+        "said once: {text}"
+    );
 }
 
 #[test]
@@ -523,7 +539,7 @@ fn a_signal() {
         assert!(started.elapsed() < Duration::from_secs(20));
         thread::sleep(Duration::from_millis(20));
     }
-    assert_eq!(files_in(&temp).len(), 2, "its own directory and the answer");
+    assert_eq!(files_in(&temp).len(), 1, "its own directory");
     // SAFETY: it only sends a signal, to a child that has not been waited for.
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
     let found = child.wait_with_output().unwrap();
@@ -656,24 +672,41 @@ fn tools_are_named_only_if_something_here_needs_them() {
     assert!(text.contains("; gh 2.80.0; jq\n"), "{text}");
 
     // An extension of one's own, with a program that nobody has
-    write(
-        &stage.home().join("extensions/mine"),
-        "#!/bin/bash\n# pefleet-needs: no-such-tool\n",
-    );
+    let mine = stage.home().join("extensions/mine");
+    let needs = "#!/bin/bash\n# pefleet-needs: no-such-tool pefleet>=999.1 pefleet>=0.1\n";
+    write(&mine, needs);
     let check = json!([{"name": "one", "prompt": "x", "checks": ["mine"]}]);
     put(&stage, &json!([goal("a", json!({"steps": check}))]));
     let text = says(&stage, 1, &gh);
-    assert!(
-        some(&text).starts_with("- a: no-such-tool is not in the PATH (needed by mine)\n"),
-        "{text}"
+    let ours = env!("CARGO_PKG_VERSION");
+    let chmod = "- a: not executable: mine\n  Repair: chmod +x DIR/home/extensions/mine\n";
+    let expected = format!(
+        "{chmod}- a: no-such-tool is not in the PATH (needed by mine)\n  Repair: install no-such-tool\n- a: pefleet 999.1 or later is needed, and this is {ours} (needed by mine)\n  Repair: update pefleet, and restart the daemon"
     );
+    assert_eq!(some(&text), expected);
+    assert!(text.contains(&format!("; pefleet {ours}\n")), "{text}");
+    script(&mine, needs);
+    assert!(!says(&stage, 1, &gh).contains("executable"));
 }
 
 #[test]
-fn the_shipped_extensions_say_what_they_need() {
-    for kind in fs::read_dir(root().join("extensions")).unwrap().flatten() {
+fn the_shipped_extensions_say_what_they_are_and_need() {
+    let mut seen = 0;
+    let kinds = fs::read_dir(root().join("extensions")).unwrap().flatten();
+    // Beside them is a list of settings, and perhaps the .DS_Store of Finder.
+    for kind in kinds.filter(|kind| kind.path().is_dir()) {
         for file in fs::read_dir(kind.path()).unwrap().flatten() {
+            let about = file.metadata().unwrap();
+            if !about.is_file() || about.permissions().mode() & 0o111 == 0 {
+                continue;
+            }
+            seen += 1;
             let text = fs::read_to_string(file.path()).unwrap();
+            let first = text.lines().nth(1).unwrap();
+            let kinds = ["# Check: ", "# Watcher: ", "# A condition for a gate: "];
+            // What is in changes/ only helps conditions.
+            let says_kind = kinds.iter().any(|kind| first.starts_with(kind));
+            assert!(says_kind || kind.file_name() == "changes", "{first}");
             let code = text
                 .lines()
                 .filter(|line| !line.trim_start().starts_with('#'));
@@ -689,6 +722,7 @@ fn the_shipped_extensions_say_what_they_need() {
             );
         }
     }
+    assert!(seen > 0, "there are no extensions");
 }
 
 #[test]

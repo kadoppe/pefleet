@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt, contain, goal_in};
 use crate::drivers::delivery::{self, Checkout};
-use crate::drivers::{self, Harness, Opening, Predecessor, Reached, WorkspaceSpec};
+use crate::drivers::{self, Harness, Opening, Predecessor, Presence, Reached, WorkspaceSpec};
 use crate::engine::Engine;
 use crate::facts::{self, Handle};
 use crate::settings::Settings;
@@ -70,14 +70,21 @@ impl Engine {
             let why = format!("the working directory does not exist: {}", cwd.display());
             return self.failed(queue, id, &seen, &why);
         }
-        if facts::is_there(&self.settings, goal) {
-            let name = Handle::of(goal).name;
-            self.log(&format!("INFO {id}: reusing the existing agent {name}"));
-        } else {
-            match self.new_worker(queue, id, &mut seen, cwd)? {
+        // Before the worktree and its setup, which can take long
+        if let Some(why) = facts::without_terminal(&self.settings, goal) {
+            return self.failed(queue, id, &seen, &why);
+        }
+        match facts::presence(&self.settings, goal) {
+            Presence::Alive { .. } => {
+                let name = Handle::of(goal).name;
+                self.log(&format!("INFO {id}: reusing the existing agent {name}"));
+            }
+            // There may be a worker, and a second one must not start beside it.
+            Presence::NoAnswer => return self.failed(queue, id, &seen, facts::NO_ANSWER),
+            Presence::Gone => match self.new_worker(queue, id, &mut seen, cwd)? {
                 (next, None) => queue = next,
                 (next, Some(why)) => return self.failed(next, id, &seen, &why),
-            }
+            },
         }
         self.answer(queue, id, &|known| Event::Launched {
             goal: id.into(),
@@ -143,6 +150,11 @@ impl Engine {
         let launched = self.hear(id, &mut queue, seen, |tell| {
             delivery::launch(&*terminal, &opening, checkout.as_ref(), &self.pace(), tell)
         })?;
+        // Also after a failure: then a person may have to answer a dialog there.
+        let place = Handle::of(goal_in(&queue, id)?).place;
+        if let Some(command) = terminal.how_to_look(&place) {
+            self.log(&format!("INFO {id}: to look at the worker: {command}"));
+        }
         Ok((queue, launched.err()))
     }
 
@@ -187,6 +199,14 @@ impl Engine {
             None => Ok(result),
         }
     }
+}
+
+/// Why the agent of a goal cannot run in its terminal, if that is known before the launch
+pub fn refusal(settings: &Settings, goal: &Goal) -> Option<String> {
+    let terminal = settings.terminal(facts::backend(settings, goal))?;
+    let launch = settings.harness().launch(goal.text("agent_args"));
+    let why = terminal.refuses(&launch)?;
+    Some(format!("{}: {why}", goal.id()))
 }
 
 /// The stamp of a goal that is being launched

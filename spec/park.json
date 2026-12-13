@@ -722,6 +722,28 @@
     }
   },
   {
+    "name": "not accepted: the terminal does not answer",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {"type": "accept", "goal": "a", "facts": {"worker": "no_answer"}},
+    "refuse": {
+      "kind": "no",
+      "text": "a does not meet its completion conditions: the terminal does not answer (use done to finish it anyway, or continue to resume the work)"
+    }
+  },
+  {
     "name": "not accepted: its worker is busy",
     "now": 10000,
     "queue": {
@@ -1163,6 +1185,45 @@
     "event": {"type": "observed", "goal": "a", "facts": {"worker": "gone"}, "token": "t2"},
     "change": {"a": {"unset": ["done_ready_at"]}},
     "do": [{"log": "INFO a: completion conditions no longer met"}]
+  },
+  {
+    "name": "the terminal does not answer: what was announced stays",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "done_ready_at": 9500
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "the terminal does not answer: nothing is announced",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "t2"},
+    "do": []
   },
   {
     "name": "a goal parked by a check has declared completion already",

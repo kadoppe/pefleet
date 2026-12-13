@@ -2,10 +2,26 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use super::program::Program;
+
+/// Variables that tell git about a repository or its index, as in a hook. With them, it would answer for that one.
+pub const ABOUT_ANOTHER: [&str; 4] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_COMMON_DIR",
+    "GIT_INDEX_FILE",
+];
+
+/// Variables that change how git reads the paths in its arguments
+const ABOUT_PATHS: [&str; 4] = [
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+];
 
 /// The repository that a directory is in. The directory may also be a linked worktree.
 #[derive(Clone, Copy)]
@@ -21,6 +37,25 @@ pub struct Listed {
     pub branch: Option<String>,
     /// The commit that is checked out. A bare repository has none.
     pub head: Option<String>,
+}
+
+/// Something in a tree
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// `100644`, `100755`, `120000` for a link, `160000` for a submodule, `040000` for a directory
+    pub mode: String,
+    pub id: String,
+    /// From the top of the tree
+    pub path: PathBuf,
+}
+
+/// Where a reference leads
+#[derive(Debug)]
+pub struct Lead {
+    /// The directory that all working trees of the repository share, with links resolved
+    pub common: PathBuf,
+    /// `None` if there is no such commit
+    pub commit: Option<String>,
 }
 
 impl Repo<'_> {
@@ -44,6 +79,12 @@ impl Repo<'_> {
     pub fn toplevel(&self) -> Option<PathBuf> {
         self.ask(&["rev-parse", "--show-toplevel"])
             .map(PathBuf::from)
+    }
+
+    /// The directory that all working trees of the repository share, with links resolved
+    pub fn common(&self) -> Option<PathBuf> {
+        let common = self.ask(&["rev-parse", "--git-common-dir"])?;
+        self.dir.join(common).canonicalize().ok()
     }
 
     /// The path from the top to the directory, without a slash at the end.
@@ -126,6 +167,12 @@ impl Repo<'_> {
         self.ask(&["merge-base", one, other])
     }
 
+    /// How many commits HEAD has that this one does not have, if git can tell
+    pub fn commits_since(&self, commit: &str) -> Option<usize> {
+        let range = format!("{commit}..HEAD");
+        self.ask(&["rev-list", "--count", &range])?.parse().ok()
+    }
+
     pub fn is_ancestor(&self, ancestor: &str, of: &str) -> bool {
         self.holds(&["merge-base", "--is-ancestor", ancestor, of])
     }
@@ -188,6 +235,19 @@ impl Repo<'_> {
         status.lines().map(String::from).collect()
     }
 
+    /// How many uncommitted changes and untracked files there are, whatever the settings of the repository hide.
+    /// `None` if git cannot tell.
+    pub fn changes(&self) -> Option<usize> {
+        let args = [
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ];
+        let (known, status) = self.git.output(&self.args(&args));
+        known.then(|| status.lines().count())
+    }
+
     /// The files that git tracks, as paths from the top of the working tree, which this directory has to be. Staged
     /// ones count, and a link or a submodule is one entry. Fails if git cannot tell, because no files would mean
     /// something else.
@@ -206,14 +266,202 @@ impl Repo<'_> {
         Some(self.dir.join(lock))
     }
 
+    /// What git ignores and does not track, as it prints it: from the top of the working tree, which this directory has
+    /// to be, and a directory with a slash at its end. One that is ignored as a whole stands for what is in it.
+    pub(super) fn ignored(&self) -> Result<Vec<Vec<u8>>, String> {
+        self.names(&self.args(&[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ]))
+    }
+
+    /// What git does not track and what matches the patterns in a file, in the same form, also if git does not ignore
+    /// it. Git does not look into the `closed` directories. If one of them matches itself, it is there.
+    pub(super) fn matching(
+        &self,
+        patterns: &Path,
+        closed: &[&Vec<u8>],
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let mut args = self.args(&["ls-files", "-z", "--others", "--ignored", "--directory"]);
+        let mut from = OsString::from("--exclude-from=");
+        from.push(patterns);
+        args.extend([from, "--".into(), ":(top)".into()]);
+        args.extend(closed.iter().map(|dir| {
+            let mut exclusion = b":(exclude,top,glob)".to_vec();
+            for byte in dir.iter() {
+                if b"*?[\\".contains(byte) {
+                    exclusion.push(b'\\');
+                }
+                exclusion.push(*byte);
+            }
+            exclusion.extend(b"**");
+            OsString::from_vec(exclusion)
+        }));
+        self.names(&args)
+    }
+
+    /// The same for what is in these directories, with these patterns
+    pub(super) fn matching_in(
+        &self,
+        patterns: &[&[u8]],
+        dirs: &[&Vec<u8>],
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let mut args = self.args(&["ls-files", "-z", "--others", "--ignored", "--directory"]);
+        args.extend(patterns.iter().map(|pattern| {
+            let mut exclude = b"--exclude=".to_vec();
+            exclude.extend(*pattern);
+            OsString::from_vec(exclude)
+        }));
+        args.push("--".into());
+        args.extend(dirs.iter().map(|dir| exact_path(dir)));
+        self.names(&args)
+    }
+
+    /// Those of these paths that git would ignore here. They need not exist. A directory needs a slash at its end.
+    pub(super) fn ignores(&self, paths: &[&Path]) -> Vec<PathBuf> {
+        let mut input = Vec::new();
+        for path in paths {
+            // Otherwise a colon at the beginning would mean something.
+            input.extend(b"./");
+            input.extend(path.as_os_str().as_bytes());
+            input.push(0);
+        }
+        let args = self.args(&["check-ignore", "-z", "--stdin"]);
+        let names = self.git.made_of(&args, &input);
+        let names = names.split(|byte| *byte == 0);
+        let names = names.filter_map(|name| name.strip_prefix(b"./"));
+        names.map(|name| OsStr::from_bytes(name).into()).collect()
+    }
+
+    /// All files in these directories that git does not track. Another repository in there is one name with a slash at
+    /// its end.
+    pub(super) fn untracked_in(&self, dirs: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {
+        let mut args = self.args(&["ls-files", "-z", "--others", "--"]);
+        args.extend(dirs.iter().map(|dir| exact_path(dir)));
+        self.names(&args)
+    }
+
     fn paths(&self, args: &[&str]) -> Result<Vec<PathBuf>, String> {
-        let args = self.args(args);
-        let (known, files) = self.git.bytes(&args);
+        let files = self.names(&self.args(args))?;
+        Ok(files
+            .into_iter()
+            .map(|file| OsString::from_vec(file).into())
+            .collect())
+    }
+
+    /// The answer of a command that puts a zero after each name
+    fn names(&self, args: &[OsString]) -> Result<Vec<Vec<u8>>, String> {
+        let mut git = self.git.clone();
+        git.env.extend(ABOUT_PATHS.map(|name| (name.into(), None)));
+        let (known, names) = git.bytes(args);
+        if !known {
+            return Err(git.merged(args).1);
+        }
+        let names = names.split(|byte| *byte == 0);
+        Ok(names
+            .filter(|name| !name.is_empty())
+            .map(Vec::from)
+            .collect())
+    }
+
+    /// Arguments for what has to be exact. Somebody can put another object in the place of one with `git replace`, and
+    /// then an ID says nothing about the content. And git does not take the current directory for a bare repository,
+    /// because a clone can contain one, with a configuration of its own.
+    fn exact(&self, args: &[&str]) -> Vec<OsString> {
+        let first = ["--no-replace-objects", "-c", "safe.bareRepository=explicit"];
+        let first = first.into_iter().map(OsString::from);
+        first.chain(self.args(args)).collect()
+    }
+
+    fn exactly(&self, args: &[&str]) -> Result<Vec<u8>, String> {
+        let args = self.exact(args);
+        let (known, bytes) = self.git.bytes(&args);
         if !known {
             return Err(self.git.merged(&args).1);
         }
-        let files = files.split(|byte| *byte == 0);
-        let files = files.filter(|file| !file.is_empty());
-        Ok(files.map(|file| OsStr::from_bytes(file).into()).collect())
+        Ok(bytes)
     }
+
+    /// `Ok(None)` outside of a repository, in a bare one, or without git. Compares what git says, so it needs `LC_ALL=C`.
+    pub fn lead(&self, reference: &str) -> Result<Option<Lead>, String> {
+        let args = self.exact(&[
+            "rev-parse",
+            "--git-common-dir",
+            &format!("{reference}^{{commit}}"),
+        ]);
+        // If there is no such commit, git repeats the question and fails.
+        let (known, answer) = self.git.output(&args);
+        let mut lines = answer.lines();
+        let Some(common) = lines.next() else {
+            let why = self.git.merged(&args).1;
+            // A bare repository has no files of its own to look at.
+            let mut outside = ["not a git repository", "cannot use bare repository"].iter();
+            let outside =
+                outside.any(|words| why.contains(words)) || !self.git.succeeds(&["--version"]);
+            return if outside { Ok(None) } else { Err(why) };
+        };
+        let common = self.dir.join(common);
+        let common = common
+            .canonicalize()
+            .map_err(|error| format!("cannot find {}: {error}", common.display()))?;
+        let commit = lines.next().filter(|_| known).map(String::from);
+        Ok(Some(Lead { common, commit }))
+    }
+
+    /// What has one of these names at the top of a commit. Fails if git cannot tell, because nothing would mean
+    /// something else.
+    pub fn at_top(&self, commit: &str, names: &[&str]) -> Result<Vec<Entry>, String> {
+        let mut args = vec!["ls-tree", "-z", "--full-tree", commit];
+        args.extend(names);
+        entries(&self.exactly(&args)?)
+    }
+
+    /// All files of a tree, also links and submodules
+    pub fn tree_files(&self, id: &str) -> Result<Vec<Entry>, String> {
+        entries(&self.exactly(&["ls-tree", "-r", "-z", "--full-tree", id])?)
+    }
+
+    /// The content of a file as it was committed, without any of the changes that a checkout makes
+    pub fn blob(&self, id: &str) -> Result<Vec<u8>, String> {
+        self.exactly(&["cat-file", "blob", id])
+    }
+
+    /// The first line of the message of a commit. No command that shows commits, because settings change what those
+    /// print.
+    pub fn subject(&self, commit: &str) -> Option<String> {
+        let commit = self.exactly(&["cat-file", "commit", commit]).ok()?;
+        let commit = String::from_utf8_lossy(&commit).into_owned();
+        let (_, message) = commit.split_once("\n\n")?;
+        message.lines().next().map(String::from)
+    }
+}
+
+/// An argument for a path from the top, in which no character means anything else
+fn exact_path(path: &[u8]) -> OsString {
+    let mut exact = b":(top,literal)".to_vec();
+    exact.extend(path);
+    OsString::from_vec(exact)
+}
+
+/// What `git ls-tree -z` prints: `MODE TYPE ID<tab>PATH`, each with a zero at the end
+fn entries(list: &[u8]) -> Result<Vec<Entry>, String> {
+    let lines = list
+        .split(|byte| *byte == 0)
+        .filter(|line| !line.is_empty());
+    let entry = |line: &[u8]| {
+        let tab = line.iter().position(|byte| *byte == b'\t')?;
+        let about = std::str::from_utf8(&line[..tab]).ok()?;
+        let mut about = about.split(' ');
+        Some(Entry {
+            mode: about.next()?.into(),
+            id: about.nth(1)?.into(),
+            path: OsStr::from_bytes(&line[tab + 1..]).into(),
+        })
+    };
+    let all: Option<Vec<_>> = lines.map(entry).collect();
+    all.ok_or_else(|| "cannot read the answer of git ls-tree".into())
 }

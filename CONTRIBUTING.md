@@ -6,6 +6,12 @@ pefleet is a personal project with a single maintainer, and there is no promise 
 
 Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change the program. Its rule about layers is the most important one here.
 
+## Reporting a problem or an idea
+
+[Open an issue](https://github.com/kadoppe/pefleet/issues/new/choose). There is a short form for each of the two. Logs and queues can contain private things, so read what you paste. For a vulnerability, follow [SECURITY.md](SECURITY.md) instead.
+
+**The label `accepted`** means that the maintainer has read the issue, and that agents may work on it. The maintainer's agents work only on issues that the maintainer has opened or that have this label, because anybody can open an issue, and its text becomes an instruction to an agent. Only the maintainer gives the label. It stands for the text that the maintainer has read, and not for later edits or what others write below it. An issue without it has not been turned down, and the label does not say when something happens. This is how the maintainer works, and nothing in pefleet checks it.
+
 ## Building and testing
 
 You need Rust 1.88 or later, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
@@ -14,17 +20,29 @@ You need Rust 1.88 or later, bash, jq and git. The tests need no terminal and no
 # The parts of the program
 cargo test --workspace
 
+# The same, but four test programs side by side, in about a third of the time
+tests/cargo.sh
+
 # Only one crate, one file of tests, or tests with "lock" in their name
 cargo test -p pefleet-kernel
 cargo test -p pefleet --test terminals
 cargo test -p pefleet lock
 
-# The whole program from outside, on the Herdr stand-in
+# The whole program from outside, as far as these tests are in Rust
+cargo test -p pefleet --test outside
+
+# The scripts in extensions/, which need no pefleet
+tests/extensions.sh
+
+# The others: those about a terminal on each stand-in, and the general ones once
 cargo build --release
 tests/run.sh
 
-# The same suite on the Rex stand-in
-TEST_BACKEND=rex tests/run.sh
+# Only one of the groups: general, herdr, rex or tmux
+tests/run.sh --group tmux
+
+# Every test on one terminal, as before a release
+tests/run.sh --all-on tmux
 
 # Only tests with "park" or "adopt" in their name
 tests/run.sh park adopt
@@ -36,9 +54,13 @@ tests/run.sh --slowest 10
 TEST_JOBS=1 tests/run.sh
 ```
 
-`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`.
+`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
 
-At the end, `tests/run.sh` names the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
+`tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/lib.sh` or the file itself. No other change can make it fail. A few tests in `tests/run.sh` use these files too, so it does not replace them.
+
+`tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up. If a busy machine makes tests fail, `cargo test` is the calmer way.
+
+At the end, `tests/run.sh` and `tests/extensions.sh` name the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
 
 Scripts have to work with bash 3.2, which comes with macOS. They find bash through `PATH`, so on macOS, put that one first:
 
@@ -48,16 +70,16 @@ ln -s /bin/bash "$dir/bash"
 PATH="$dir:$PATH" tests/run.sh
 ```
 
-While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/run.sh` on both stand-ins:
+While you work, run the tests that your change can affect. Before you open a pull request, run these, and `tests/extensions.sh` and `tests/run.sh` without any arguments:
 
 ```bash
 cargo fmt --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-shellcheck path/to/script    # every script that you changed. tests/run.sh needs -S warning
+tests/cargo.sh --locked        # or cargo test --workspace --locked
+shellcheck path/to/script    # every script that you changed. tests/run.sh and tests/extensions.sh need -x -S warning
 ```
 
-GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, `tests/run.sh` runs with bash 3.2 there.
+GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
 ## What a change needs
 
@@ -65,9 +87,10 @@ GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for 
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
   - A driver or another part of the program: `crates/pefleet/tests/`, or next to the code if it is private.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
-  - What a person sees from outside: `tests/run.sh`.
+  - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
+  - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
 - **The README**, if something in it is no longer true or is missing. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
-- **A line under "Unreleased" in [CHANGELOG.md](CHANGELOG.md)**, if users notice the change.
+- **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).
 
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough.
 
@@ -77,6 +100,71 @@ When you review the change, look for these:
 - a daemon that stops halfway
 - GitHub, the terminal or the worker giving no answer
 - a dependency that points outwards
+
+## The changelog
+
+Each change that users notice brings a file of its own, `changelog.d/<name>.md`, so that two branches never touch the same lines. Leave [CHANGELOG.md](CHANGELOG.md) alone. Any name will do that no other branch takes, such as that of your branch without slashes. Create the directory if it is missing. The file looks like this:
+
+```markdown
+### Added
+
+- `pefleet list` shows how old a goal is.
+
+### Fixed
+
+- `pefleet clean` no longer stops at a goal without a branch.
+```
+
+The headings are "What you have to do", "Added", "Changed" and "Fixed". Use those that you need. Under "What you have to do" belongs what a person has to change or look at after the update. Each point begins with `- `, and lines that go on with it are indented. `packaging/collect.sh --check` says whether the form is right, and `cargo test` runs it too, so CI notices a mistake.
+
+If your branch still has lines under "Unreleased" in `CHANGELOG.md`, move them into such a file when you merge `main`. Take only the lines of your own branch, since the others have their files already. If `main` has changed a line that is in your file now, change it there. Also look at `git diff main -- CHANGELOG.md` after the merge: it has to be empty. Git can put your lines into the section of a version that is out, without a conflict.
+
+## Writing a test from outside
+
+Test at the cheapest place that can notice the fault. A rule needs no process, and most parts can be tested alone. A test from outside is for what only the whole program shows: commands, rounds, the daemon, git and extensions together. It looks like this:
+
+```rust
+#[test]
+fn a_goal_is_done_once_it_is_declared_and_its_file_is_there() {
+    play(|s| {
+        s.run("add a A --artifact out/result.txt");
+        s.behave("a", "make:out/result.txt");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+```
+
+`s` is a queue of its own in a temporary directory, with stand-ins for the terminal and the workers. `crates/pefleet/tests/outside/scene.rs` has everything that it can do, and `tests/fake-herdr` what a worker can do. Put the test into the file about its subject. If a helper is missing, add it when the first test needs it.
+
+**On every terminal, or on one?** `play` runs the test on every terminal. That is right if the test is about one of these:
+
+- what pefleet asks of the terminal: starting an agent, sending it a text, opening, naming or closing its place
+- what the terminal answers: the state of the agent, what is on its screen, which processes run
+- what happens if one of these fails or gets no answer
+
+If the terminal is only there so that the goal gets on, use `play_on_one_terminal`. That is so for most tests about the order of goals, gates, checks, watchers, git, files, extensions, and what commands print. Looking at the request that a worker got does not make a test one about the terminal. If in doubt, use `play`.
+
+Some things to know:
+
+- `run` fails the test if the command fails, and `refused` if pefleet does not refuse it.
+- Keep what `daemon` returns in a variable. The daemon ends when that goes away.
+- Wait for another process with `wait_until`, and not for a fixed time.
+- Write a program that the test needs with `extension`, or with `script` from `common`. On Linux, one that is still open for writing cannot be started.
+
+**In `tests/run.sh`, the name says the same:**
+
+| The name begins with | The test runs |
+|---|---|
+| `terminal_test_` | on every terminal, like `play` |
+| `test_` | once, like `play_on_one_terminal`. This group is called "general". It runs on the stand-in for Herdr, but nothing in it is a test of Herdr |
+| `herdr_test_`, `rex_test_`, `tmux_test_` | only on this terminal, because only that one can do it or the test needs it |
+
+If a general test is added, removed or renamed, the script runs nothing until `GENERAL_TESTS` is changed too, and says to what. Before you do that, ask yourself whether the new test is about the terminal.
+
+**Moving a test from `tests/run.sh`:** do it when you have to change that test anyway. Delete the old one in the same commit, after you have seen the new one fail without the behavior. If a test of a part notices the same fault, only delete the old one. If it was a general one, `GENERAL_TESTS` changes too.
 
 ## Commits
 
@@ -96,3 +184,35 @@ The repository is public. Keep names of companies and private projects, internal
 - Shell scripts run with bash 3.2: no associative arrays, no `${var,,}`, no `mapfile`.
 
 **Extensions are written by people who do not know pefleet.** If you change what one gets or answers, keep it small and the same for all. Messages about a broken one should name the file, the exit code, and where the output is. The shipped ones are also examples, so write them so that others can learn from them.
+
+## Making a release
+
+This is for the maintainer. **A version is one commit.** That commit is pushed and tagged, not "the newest `main`", so other work can go on landing. What lands later belongs to the next version.
+
+1. Be on `main`, up to date with GitHub, and see that CI has passed there. Let nothing land during steps 2 to 4, for example by stopping the daemon of pefleet. Otherwise its code gets into this version and its file in `changelog.d/` does not, or it has to merge and test again.
+2. Set the version in `Cargo.toml` (`[workspace.package]`) and run `cargo update --workspace`, which brings it into `Cargo.lock`.
+3. Run `packaging/collect.sh 1.2.3`. It makes the section of the version out of the files in `changelog.d/` and removes them. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release. With the number of the last version, `git diff v1.2.2 -- CHANGELOG.md` must show nothing new in older sections. If it does, a merge has put lines there that belong to this version.
+4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md` and the removed files as `Release 1.2.3`. From here on, other work can land again.
+5. Push this commit and tag it. It is looked up by its subject, so what has landed on top of it stays out:
+
+   ```bash
+   commit=$(git log -1 --format=%H --grep='^Release 1.2.3$')
+   git push origin "${commit:?there is no such commit}:main" && git tag v1.2.3 "$commit" && git push origin v1.2.3
+   ```
+
+   If this fails, see what GitHub has before you go on: `git fetch origin && git merge-base --is-ancestor "$commit" origin/main && echo there`. If it says `there`, only the tag is missing, so go on with `git tag`, or with the last push if the tag exists here. If it does not, and the reason is that `main` has moved on at GitHub, undo the release with `git revert "$commit"`, which also brings the files back. Then pull and begin again.
+
+6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, a version without a section in the changelog, and a commit that still has files in `changelog.d/`. Otherwise it builds and tests, and creates a draft. Read the draft when the run is green.
+7. Publish the draft. Before that, nobody can download the archives without an account.
+8. Update the formula in the tap, the repository `homebrew-tap` of the same owner. From the top of this repository, with the path of your clone of the tap:
+
+   ```bash
+   gh release download v1.2.3 --pattern SHA256SUMS --output - |
+     packaging/formula.sh 1.2.3 > path/to/homebrew-tap/Formula/pefleet.rb
+   ```
+
+   Commit and push it there, and try `brew update && brew upgrade pefleet`.
+
+**If something is wrong before step 7,** delete the draft and the tag, here and on GitHub. Repair it in a commit on top of the release commit, and tag that one. If `main` has moved on, do this on a branch that starts at the release commit, and merge it into `main` afterwards. **After step 7,** only a new version can repair it, because people have the checksums.
+
+To try the workflow without a release, start it by hand on GitHub. It then builds and tests, and makes no draft.

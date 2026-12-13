@@ -8,6 +8,7 @@ use crate::problems::branch_clashes;
 use crate::queue::Goal;
 use crate::status::Status;
 use crate::text::agent_name;
+use crate::usage::Answers;
 use serde_json::{Value, json};
 
 /// Work that was started without pefleet, and what the caller knows about it
@@ -142,6 +143,21 @@ impl Work<'_> {
         }
         self.not_checked(goal)?;
         let worktree = goal.text("worktree").map(str::to_string);
+        // What has passed a gate unseen stays on record. If several goals have this ID, all of them are removed, so
+        // the records of all are kept.
+        let gone = self.queue.goals().iter().filter(|g| g.id() == id);
+        let opened = gone.flat_map(|goal| {
+            goal.openings().map(|approval| {
+                let mut kept = approval.clone();
+                kept["goal"] = id.into();
+                if !goal.get("repo").is_null() {
+                    kept["repo"] = goal.get("repo").clone();
+                }
+                kept
+            })
+        });
+        let opened = opened.collect();
+        self.queue.keep_opened(opened);
         self.queue.goals.retain(|g| g.id() != id);
         self.effects.push(Effect::RemoveState { goal: id.into() });
         self.reply(format!("Removed {id}"));
@@ -213,6 +229,17 @@ impl Work<'_> {
         self.log(format!(
             "CLEAN {id}: removed the worktree {worktree} (branch {branch} is kept)"
         ));
+        Ok(())
+    }
+
+    /// Store what a done goal has used, before the agent throws its records away.
+    pub fn counted(&mut self, id: &str, answers: &Answers) -> Done {
+        let goal = self.queue.goal(id).filter(|goal| goal.wants_count());
+        let mut goal = goal.ok_or_else(|| stale(id))?.clone();
+        if !goal.store_usage(answers) {
+            return Err(stale(id));
+        }
+        self.update(id, |g| *g = goal.clone());
         Ok(())
     }
 }

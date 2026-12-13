@@ -2,7 +2,9 @@
 //! know, or that only an earlier state needed. The types here are views of it.
 
 use crate::json::{self, Map, get, int, items, truthy};
-use crate::status::{CheckRun, Delivery, Errand, ParkedBy, Phase, Request, Status, Time};
+use crate::status::{
+    CheckRun, Conditions, Delivery, Errand, ParkedBy, Phase, Request, Status, Time,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -68,6 +70,38 @@ impl Queue {
         }
     }
 
+    /// The gates that had opened without a person in goals that have been removed since: entries of `approvals`, each
+    /// with the ID and the repository of its goal in `goal` and `repo`, the oldest removal first
+    pub(crate) fn opened_before(&self) -> &[Value] {
+        self.top.get("opened").map_or(&[], items)
+    }
+
+    /// Can every record of a gate that opened without a person be read?
+    pub(crate) fn check_openings(&self) -> Result<(), String> {
+        let goals = self.goals.iter();
+        let mut wrong = goals.filter_map(|goal| {
+            let wrong = wrong_type(&goal.0, APPROVALS)?;
+            Some(format!("{}: {wrong}", goal.id()))
+        });
+        let wrong = wrong.next().or_else(|| wrong_type(&self.top, OPENED));
+        wrong.map_or(Ok(()), |wrong| {
+            Err(format!("cannot read queue.json: {wrong}"))
+        })
+    }
+
+    /// Keep such entries beyond their goal. Without any, the queue gets no key for them.
+    pub(crate) fn keep_opened(&mut self, entries: Vec<Value>) {
+        if entries.is_empty() {
+            return;
+        }
+        match self.top.get_mut("opened") {
+            Some(Value::Array(kept)) => kept.extend(entries),
+            _ => {
+                self.top.insert("opened".into(), entries.into());
+            }
+        }
+    }
+
     /// Change a goal. If several have the id, this changes all of them.
     pub(crate) fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
         self.goals
@@ -117,6 +151,22 @@ const CHECK_RUN_KEYS: &[(&str, Type)] = &[
     ("holds", Type::Texts),
     ("lost", Type::Number),
 ];
+const CONDITIONS_KEYS: &[(&str, Type)] = &[
+    ("state", Type::Text),
+    ("gate", Type::Text),
+    ("since", Type::Number),
+    ("commit", Type::Text),
+    ("head", Type::Text),
+    ("sender", Type::Number),
+    ("at", Type::Number),
+    ("name", Type::Text),
+    ("why", Type::Text),
+];
+const APPROVALS: &[(&str, Type)] = &[("approvals", Type::List(&[("at", Type::Number)]))];
+const OPENED: &[(&str, Type)] = &[(
+    "opened",
+    Type::List(&[("goal", Type::Text), ("at", Type::Number)]),
+)];
 const STEP_KEYS: &[(&str, Type)] = &[
     ("name", Type::Text),
     ("type", Type::Text),
@@ -126,6 +176,7 @@ const STEP_KEYS: &[(&str, Type)] = &[
     ("checks", Type::Checks),
     ("watch", Type::Texts),
     ("watch_checks", Type::Checks),
+    ("approve_if", Type::Texts),
 ];
 const GOAL_KEYS: &[(&str, Type)] = &[
     ("status", Type::Text),
@@ -158,7 +209,9 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("check_state", Type::Table(&[("waits", Type::Number)])),
     ("check_run", Type::Keys(CHECK_RUN_KEYS)),
     ("check_moves", Type::Number),
+    ("conditions", Type::Keys(CONDITIONS_KEYS)),
     ("adopted", Type::Object),
+    ("urgent_at", Type::Number),
 ];
 
 /// A time limit
@@ -345,6 +398,11 @@ impl Goal {
         }
     }
 
+    /// Has a person put it first?
+    pub fn is_urgent(&self) -> bool {
+        self.time("urgent_at").is_some()
+    }
+
     pub fn has_errand(&self) -> bool {
         !self.get("errand").is_null()
     }
@@ -393,6 +451,47 @@ impl Goal {
     pub fn running_check(&self) -> Option<CheckRun> {
         self.check_run()
             .filter(|check| check.phase == Phase::Running)
+    }
+
+    /// Where the conditions of the gate are. A record of another stop does not count: a version that knows nothing of
+    /// it can have left it behind.
+    pub fn conditions(&self) -> Option<Conditions> {
+        let record = self.get("conditions");
+        let current = matches!(self.status(), Status::Gate { .. })
+            && get(record, "gate") == &self.step_name()
+            && json::same(get(record, "since"), self.get("gate_since"));
+        if !current {
+            return None;
+        }
+        let text = |key| get(record, key).as_str().unwrap_or_default().to_string();
+        match get(record, "state").as_str()? {
+            "due" => Some(Conditions::Due),
+            "asking" => Some(Conditions::Asking {
+                commit: text("commit"),
+                head: text("head"),
+                sender: get(record, "sender")
+                    .as_u64()
+                    .and_then(|n| n.try_into().ok())
+                    .unwrap_or_default(),
+                at: int(get(record, "at")),
+            }),
+            "person" => Some(Conditions::Person {
+                name: get(record, "name").as_str().map(Into::into),
+                why: text("why"),
+            }),
+            _ => None,
+        }
+    }
+    /// Are the conditions of the gate due, or being asked? Until that is over, no person has been told of the stop.
+    pub fn asks_conditions(&self) -> bool {
+        matches!(
+            self.conditions(),
+            Some(Conditions::Due | Conditions::Asking { .. })
+        )
+    }
+    /// Does a person want to decide at every gate? Anything but false and null counts as a yes.
+    pub fn asks_person(&self) -> bool {
+        truthy(self.get("ask_person"))
     }
 
     /// Do the keys that the rules read have the right types? `problems` does not look at all of them.
@@ -445,7 +544,7 @@ impl Goal {
         self.step(self.step_idx())
     }
     /// The name of the current step, for a text or as a key
-    pub(crate) fn step_name(&self) -> String {
+    pub fn step_name(&self) -> String {
         self.cur_step().map_or("null".into(), |s| s.name())
     }
     /// The steps from the first to the current one

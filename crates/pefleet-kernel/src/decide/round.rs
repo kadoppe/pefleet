@@ -80,7 +80,9 @@ impl Look<'_> {
     /// What the worker wants a person to decide, as the reason for a park
     pub fn human_decision(&self) -> Result<Option<String>, Refusal> {
         let worker = self.worker()?;
-        if *worker == Worker::Gone || (*worker == Worker::Working && !self.settled()?) {
+        if matches!(worker, Worker::Gone | Worker::NoAnswer)
+            || (*worker == Worker::Working && !self.settled()?)
+        {
             return Ok(None);
         }
         Ok(match self.screen()? {
@@ -89,7 +91,7 @@ impl Look<'_> {
         })
     }
 
-    /// Is the silence short enough to be explained by a command or an agent?
+    /// Is the silence short enough to be explained by a command, an agent or the model?
     fn within_command_limit(&self, quiet: i64) -> bool {
         self.config.stall_command_secs <= 0 || quiet <= self.config.stall_command_secs
     }
@@ -104,10 +106,14 @@ impl Look<'_> {
         Ok(silence.is_some_and(|(t, quiet)| t.agents && self.within_command_limit(quiet)))
     }
 
-    /// What the worker waits for, if it waits for a command. Nothing if that is unclear.
-    fn waiting_on_command(&self, transcript: &Transcript) -> Result<Option<String>, Refusal> {
+    /// What the worker waits for, if it waits for its model or a command. Nothing if that is unclear.
+    fn waiting_on(&self, transcript: &Transcript) -> Result<Option<String>, Refusal> {
         if !self.config.command_wait {
             return Ok(None);
+        }
+        // An idle worker waits for no answer, whatever its record says. A person may have interrupted it.
+        if transcript.model && *self.worker()? == Worker::Working {
+            return Ok(Some(text::MODEL.into()));
         }
         // An agent in the background is part of the worker's process, so there is no process to look for.
         if transcript.agents {
@@ -139,6 +145,7 @@ impl Look<'_> {
                 let name = text::agent_name(goal.id());
                 return Ok(Err(format!("the worker is gone ({name})")));
             }
+            Worker::NoAnswer => return why("the terminal does not answer"),
             // A busy worker is still writing, and may yet ask for a decision after its declaration.
             Worker::Working if !self.settled()? => return why("the worker is busy"),
             _ => {}
@@ -209,7 +216,9 @@ impl Work<'_> {
 
         // Look at the evidence first. After finishing and declaring, an agent can end up blocked by a dialog
         // that has nothing to do with the work. Evidence outranks the status.
-        if *worker != Worker::Working || look.settled()? {
+        // Without an answer there is no evidence either.
+        let silent = *worker == Worker::NoAnswer;
+        if !silent && (*worker != Worker::Working || look.settled()?) {
             match look.screen()? {
                 Screen::Human { human, .. } => return give_up(self, &human_decision(human)),
                 Screen::Done if !look.agent_running()? => {
@@ -242,6 +251,7 @@ impl Work<'_> {
         if self.now - look.goal.int("started_at") > limit {
             let status = match worker {
                 Worker::Gone => "gone",
+                Worker::NoAnswer => "no answer",
                 Worker::Idle => "idle",
                 Worker::Done => "done",
                 Worker::Working => "working",
@@ -250,6 +260,9 @@ impl Work<'_> {
             };
             let why = format!("timed out ({} min, agent status: {status})", limit / 60);
             return give_up(self, &why);
+        }
+        if silent {
+            return Ok(());
         }
 
         match look.silence()? {
@@ -282,7 +295,7 @@ impl Work<'_> {
         match look.worker()? {
             Worker::Idle | Worker::Done => {
                 if quiet <= self.config.idle_grace_secs
-                    || self.excused_by_command(id, look, transcript, quiet)?
+                    || self.excused(id, look, transcript, quiet)?
                 {
                     return Ok(());
                 }
@@ -299,25 +312,25 @@ impl Work<'_> {
                     }
                     return Ok(());
                 }
-                if self.excused_by_command(id, look, transcript, quiet)? {
+                if self.excused(id, look, transcript, quiet)? {
                     return Ok(());
                 }
                 let quiet = fmt_secs(quiet);
                 let why = match self.goal(id).text("command_wait") {
-                    Some(tools) => format!("stalled: waiting for a command ({tools}) for {quiet}"),
+                    Some(wait) => format!("stalled: {} for {quiet}", text::waiting_for(wait)),
                     None => format!(
                         "stalled: looks busy, but the transcript has been silent for {quiet}"
                     ),
                 };
                 self.nudge(id, What::Nudge, text::STALL_WORKING, &why, token)
             }
-            Worker::Gone | Worker::Blocked | Worker::Other(_) => Ok(()),
+            Worker::Gone | Worker::NoAnswer | Worker::Blocked | Worker::Other(_) => Ok(()),
         }
     }
 
-    /// Does a command explain the silence of a worker? Keeps `command_wait` up to date, which holds what the
-    /// worker waits for. False if it waits for nothing or for longer than the limit.
-    fn excused_by_command(
+    /// Does a command or the model explain the silence of a worker? Keeps `command_wait` up to date, which
+    /// holds what the worker waits for. False if it waits for nothing or for longer than the limit.
+    fn excused(
         &mut self,
         id: &str,
         look: &Look,
@@ -325,17 +338,18 @@ impl Work<'_> {
         quiet: i64,
     ) -> Result<bool, Refusal> {
         let known = look.goal.text("command_wait");
-        let Some(tools) = look.waiting_on_command(transcript)? else {
+        let Some(wait) = look.waiting_on(transcript)? else {
             if known.is_some() {
                 self.update(id, |g| g.del(&["command_wait"]));
             }
             return Ok(false);
         };
-        if known != Some(&tools) {
-            self.update(id, |g| g.set("command_wait", tools.as_str()));
+        if known != Some(&wait) {
+            self.update(id, |g| g.set("command_wait", wait.as_str()));
             let quiet = fmt_secs(quiet);
             self.log(format!(
-                "INFO {id}: the transcript has been silent for {quiet}, but the worker is waiting for a command ({tools})"
+                "INFO {id}: the transcript has been silent for {quiet}, but the worker is {}",
+                text::waiting_for(&wait)
             ));
         }
         Ok(look.within_command_limit(quiet))
@@ -401,6 +415,10 @@ impl Work<'_> {
     /// after all, that is recorded and announced. A person decides whether it counts.
     fn watch_parked(&mut self, id: &str, look: &Look, was_ready: bool) -> Done {
         let ready = look.park_ready()?.is_ok();
+        if look.facts.worker == Some(Worker::NoAnswer) {
+            // What was announced may still be true. Otherwise the same would be announced again later.
+            return Ok(());
+        }
         let now = self.now;
         if ready && !was_ready {
             self.update(id, |g| g.set("done_ready_at", now));

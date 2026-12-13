@@ -11,6 +11,8 @@ type Rank = (Class, usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Class {
+    /// A person has put it first.
+    Urgent,
     /// Its step may begin beyond the limit, so it is the last one.
     Landing,
     UnderWay,
@@ -25,6 +27,7 @@ impl Goal {
 
     fn class(&self) -> Class {
         match self.status() {
+            _ if self.is_urgent() => Class::Urgent,
             _ if self.passes_limit() => Class::Landing,
             Status::Pending => Class::New,
             _ => Class::UnderWay,
@@ -41,11 +44,13 @@ impl Goal {
 
     /// What is taken until a person acts: what a goal holds at a gate or parked. If its check does not end without
     /// its pefleet, the goal cannot go on either, so that is everything it holds.
-    fn holds_for_a_person(&self, park_holds: bool) -> Vec<String> {
+    pub(crate) fn holds_for_a_person(&self, park_holds: bool) -> Vec<String> {
         if self.running_check().is_some_and(|check| check.stuck) {
             return self.holds(park_holds);
         }
         match self.status() {
+            // Its conditions answer without a person.
+            Status::Gate { .. } if self.asks_conditions() => Vec::new(),
             Status::Gate { errand: None, .. } | Status::Park { .. } => {
                 self.holds_by_status(park_holds)
             }
@@ -115,6 +120,34 @@ impl Queue {
         ahead.into_iter().find(|g| g.lacks(config).contains(name))
     }
 
+    /// The urgent goals that get a resource before this urgent one, if no place of it is left then. Some are not in
+    /// line yet, because a person has to free that same resource first. What it has reserved already, nobody gets
+    /// before it.
+    pub(crate) fn urgent_before(&self, goal: &Goal, config: &Config) -> Vec<&Goal> {
+        let (needs, kept) = (goal.needs(), goal.holds(config.park_holds));
+        let goals = self.goals().iter();
+        let blocked = goals
+            .clone()
+            .flat_map(|g| g.holds_for_a_person(config.park_holds));
+        let mut elsewhere = full(blocked, config);
+        elsewhere.retain(|n| !needs.contains(n));
+        let before = goals.take_while(|g| g.id() != goal.id());
+        let waits = before.filter(|g| match g.status() {
+            Status::Waiting { .. } => true,
+            Status::Pending => self.unmet_after(g).is_empty(),
+            _ => false,
+        });
+        let waits = waits.filter(|g| g.is_urgent() && g.running_check().is_none());
+        let waits: Vec<&Goal> = waits
+            .filter(|g| g.lacks(config).iter().all(|n| !elsewhere.contains(n)))
+            .collect();
+        let claimed = waits.iter().flat_map(|g| g.lacks(config));
+        let mut taken = full(self.places_taken(goal.id(), config).chain(claimed), config);
+        taken.retain(|n| needs.contains(n) && !kept.contains(n));
+        let shares = |g: &&Goal| g.needs().iter().any(|n| taken.contains(n));
+        waits.into_iter().filter(shares).collect()
+    }
+
     /// What the goal cannot have: what others hold, and what goals ahead of it in line need
     pub(crate) fn taken_for(&self, goal: &Goal, kept: &[String], config: &Config) -> Vec<String> {
         self.taken_by(&self.ahead_of(goal, config), goal, kept, config)
@@ -134,9 +167,15 @@ impl Queue {
         ready
     }
 
-    /// Is there a slot for the goal, or does it not need a free one? It counts all the same once it runs.
-    fn has_room(&self, goal: &Goal, config: &Config) -> bool {
-        config.max_parallel > 0 && (self.active() < config.max_parallel || goal.passes_limit())
+    /// Is there a slot for the goal, or does it not need a free one? It counts all the same once it runs. Of the
+    /// urgent goals, only one at a time goes beyond the limit, or that would mean nothing after a few marks.
+    pub(crate) fn has_room(&self, goal: &Goal, config: &Config) -> bool {
+        let first_urgent = || {
+            let mut active = self.goals().iter().filter(|g| g.is_active());
+            goal.is_urgent() && !active.any(Goal::is_urgent)
+        };
+        config.max_parallel > 0
+            && (self.active() < config.max_parallel || goal.passes_limit() || first_urgent())
     }
 
     pub(crate) fn next_start(&self, config: &Config) -> Option<&Goal> {

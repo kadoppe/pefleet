@@ -84,10 +84,10 @@ impl Engine {
             return;
         }
         let home = self.settings.home.display();
-        let [check, run] = ["check", "run"].map(|word| self.settings.command(word));
+        let [check, start] = ["check", "start"].map(|word| self.settings.command(word));
         // Without the name of the file. The repository has chosen that, and the log can be a link by now.
         let body = format!(
-            "It cannot use {home} any more. The goals wait. To see why, and what to do: {check}. Then start it again: {run}"
+            "It cannot use {home} any more. The goals wait. To see why, and what to do: {check}. Then start it again: {start}"
         );
         self.log(&format!("ERROR the daemon has stopped: {body}"));
         self.show("pefleet: the daemon has stopped", &body, false);

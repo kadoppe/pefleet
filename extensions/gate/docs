@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# A condition for a gate: it agrees if the goal changes nothing but documents, and none that is protected.
+#   PEFLEET_GATE_DOCS        extended regular expression for the paths of documents
+#   PEFLEET_GATE_PROTECTED   the same for documents that a person has to see, because programs or agents follow them.
+#                            changes/protected says which ones always count as such
+# It cannot know whether a document is right. Every end but the last one leaves the gate to a person.
+set -uo pipefail
+export LC_ALL=C
+: "${PEFLEET_GATE_DOCS:=\.(md|markdown|rst|adoc)$}"
+helpers="$PEFLEET_DIR/extensions/changes"
+person() { printf '%s\n' "$*"; exit 20; }
+
+# grep would take each line for an expression of its own, and an empty one fits everything.
+[[ "$PEFLEET_GATE_DOCS" != *$'\n'* ]] || { echo "PEFLEET_GATE_DOCS has more than one line" >&2; exit 1; }
+list=$("$helpers/list"); code=$?
+[ "$code" -eq 0 ] || { printf '%s\n' "$list"; exit "$code"; }
+[ -n "$list" ] || person "there is no change"
+paths=$(cut -f5- <<<"$list") || exit 1
+
+# grep fails with 1 if nothing is left, and with more if the expression is wrong.
+other=$(printf '%s\n' "$paths" | grep -a -v -E -e "$PEFLEET_GATE_DOCS"); [ $? -le 1 ] || exit 1
+[ -z "$other" ] || person "$(head -1 <<<"$other") is no document"
+program=$(awk -F '\t' '$1 != "100644" { print $5 }' <<<"$list") || exit 1
+[ -z "$program" ] || person "$(head -1 <<<"$program") can be run as a program"
+protected=$("$helpers/protected" <<<"$paths") || exit 1
+[ -z "$protected" ] || person "$(head -1 <<<"$protected") is protected"
+
+awk -F '\t' '{ lines += $2 + $3 }
+  END { printf "%d line%s in %d document%s\n", lines, (lines == 1 ? "" : "s"), NR, (NR == 1 ? "" : "s") }' <<<"$list"

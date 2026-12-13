@@ -121,6 +121,7 @@ impl Work<'_> {
         let now = self.now;
         self.update(id, |g| {
             g.set("prompt_sends", sends);
+            g.request_arrived();
             match what {
                 What::Step | What::ResumedStep => {
                     let (position, step) = (g.step_idx(), g.step_name());
@@ -196,6 +197,7 @@ impl Work<'_> {
             self.update(id, |g| {
                 g.object("errand").insert("sent_at".into(), now.into());
                 g.set("started_at", now);
+                g.request_arrived();
             });
             self.log(format!(
                 "INFO {id}: carrying on with the errand that was being sent"

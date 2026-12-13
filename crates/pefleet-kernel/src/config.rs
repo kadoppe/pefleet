@@ -23,6 +23,8 @@ pub struct Config {
     pub watch_secs: i64,
     pub max_errands: usize,
     pub verify_secs: i64,
+    /// May the conditions of a gate open it? Otherwise nobody asks them.
+    pub approve_if: bool,
 }
 
 impl Default for Config {
@@ -41,6 +43,7 @@ impl Default for Config {
             watch_secs: 300,
             max_errands: 2,
             verify_secs: 15,
+            approve_if: true,
         }
     }
 }

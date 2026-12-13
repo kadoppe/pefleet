@@ -1,15 +1,24 @@
-//! The same tests for both terminals, with the stand-ins from tests/.
+//! The same tests for all terminals, with the stand-ins from tests/.
 
 mod common;
 
+use std::ffi::OsString;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use common::{Stage, info, pace, read, root, script, warn, write};
 use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch};
-use pefleet::drivers::{Fact, LaunchSpec, Opening, Place, Presence, Status, Terminal, Worker};
+use pefleet::drivers::herdr::Herdr;
+use pefleet::drivers::program::Program;
+use pefleet::drivers::reports;
+use pefleet::drivers::rex::Rex;
+use pefleet::drivers::tmux::{Tmux, foreign_variables, server_for};
+use pefleet::drivers::{
+    Fact, LaunchSpec, Limits, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer, Status,
+    Terminal, Worker, notify,
+};
 
 static STOP: AtomicBool = AtomicBool::new(true);
 const NAME: &str = "pf-a";
@@ -23,12 +32,14 @@ const NOWHERE: Place = Place {
 enum Kind {
     Herdr,
     Rex,
+    Tmux,
 }
 
 fn terminal(kind: Kind, stage: &Stage) -> Box<dyn Terminal> {
     match kind {
         Kind::Herdr => Box::new(stage.herdr()),
         Kind::Rex => Box::new(stage.rex()),
+        Kind::Tmux => Box::new(stage.tmux()),
     }
 }
 
@@ -62,7 +73,7 @@ fn give(t: &dyn Terminal, place: &Place) -> (Delivery, Vec<Fact>) {
 
 fn status(t: &dyn Terminal, place: &Place) -> Option<Status> {
     match t.state(&at(place)) {
-        Presence::Gone => None,
+        Presence::Gone | Presence::NoAnswer => None,
         Presence::Alive { status, .. } => Some(status),
     }
 }
@@ -75,8 +86,15 @@ fn worker_gets_a_prompt(kind: Kind) {
     assert_eq!(facts, [Fact::Place(place.clone())]);
     assert_eq!(status(&*t, &place), Some(Status::Idle));
     assert_eq!(give(&*t, &place), (Delivery::Arrived { sends: 1 }, vec![]));
-    let screen = t.read(&at(&place));
-    assert!(screen.ends_with("⏺ PEFLEET_DONE: a 0a1b"), "{screen}");
+    let screen = t.read(&at(&place)).unwrap();
+    let end = match kind {
+        Kind::Herdr | Kind::Rex => "⏺ PEFLEET_DONE: a 0a1b",
+        // The last message, as the agent has reported it
+        Kind::Tmux => {
+            "⏺ PEFLEET_DONE: a 0a1b\n<pasted_content id=\"1\">\nDo it. Declare with `a` and `0a1b`\n</pasted_content id=\"1\">\nPEFLEET_DONE: a 0a1b"
+        }
+    };
+    assert!(screen.ends_with(end), "{screen}");
 
     stage.processes(place.pane.as_ref().unwrap(), None);
     assert_eq!(t.process_group(&at(&place)), Some(100));
@@ -110,10 +128,10 @@ fn agent_that_does_not_start(kind: Kind) {
     stage.behave(NAME, "start-fail");
     let t = terminal(kind, &stage);
     let why = start(&*t, &stage, &NOWHERE).0.unwrap_err();
-    // Herdr's shell may not be ready yet. Under Rex the agent is the block's own command.
+    // Herdr's shell may not be ready yet. Elsewhere the agent is the command of its place.
     let (text, attempts) = match kind {
         Kind::Herdr => ("cannot start the agent: pane_not_available", 3),
-        Kind::Rex => ("cannot start the agent: ", 1),
+        Kind::Rex | Kind::Tmux => ("cannot start the agent: ", 1),
     };
     assert_eq!(why, text);
     assert_eq!(stage.count("calls.log", "agent start"), attempts);
@@ -135,6 +153,11 @@ fn no_place_for_the_worker(kind: Kind) {
             let mut rex = stage.rex();
             rex.program = broken;
             (Box::new(rex), "cannot create a Rex session: no server")
+        }
+        Kind::Tmux => {
+            let mut tmux = stage.tmux();
+            tmux.program = broken;
+            (Box::new(tmux), "cannot create a tmux session: no server")
         }
     };
     assert_eq!(start(&*t, &stage, &NOWHERE), (Err(text.into()), vec![]));
@@ -160,18 +183,28 @@ fn prompt_that_does_not_arrive(kind: Kind) {
     let t = terminal(kind, &stage);
     let place = start(&*t, &stage, &NOWHERE).0.unwrap();
     let (delivery, facts) = give(&*t, &place);
-    let why = "cannot confirm that the prompt arrived (sent twice)";
-    assert_eq!(
-        (delivery, delivery.failure()),
-        (Delivery::Unconfirmed, Some(why))
-    );
-    let lines = [1, 2].map(|n| {
+    let (expected, why, attempts) = match kind {
+        Kind::Herdr | Kind::Rex => (
+            Delivery::Unconfirmed,
+            "cannot confirm that the prompt arrived (sent twice)",
+            2,
+        ),
+        // It was typed, and what the agent made of it is unknown.
+        Kind::Tmux => (
+            Delivery::NotRepeated,
+            "cannot confirm that the prompt arrived (not sent again, because it may have been typed)",
+            1,
+        ),
+    };
+    assert_eq!((delivery, delivery.failure()), (expected, Some(why)));
+    let line = |n| {
         warn(&format!(
             "cannot confirm that the prompt arrived (attempt {n})"
         ))
-    });
+    };
+    let lines: Vec<Fact> = (1..=attempts).map(line).collect();
     assert_eq!(facts, lines);
-    assert_eq!(stage.count("calls.log", "agent prompt"), 2);
+    assert_eq!(stage.count("calls.log", "agent prompt"), attempts);
 }
 
 fn person_acts_between_the_attempts(kind: Kind) {
@@ -189,6 +222,141 @@ fn person_acts_between_the_attempts(kind: Kind) {
     assert_eq!(stage.count("calls.log", "agent prompt"), 1);
 }
 
+/// The terminal with a program that does this in place of the calls that begin with one of these words. The others
+/// work. Where tmux has its own options first, they do not count.
+fn troubled(kind: Kind, stage: &Stage, calls: &str, trouble: &str) -> Box<dyn Terminal> {
+    let name = match kind {
+        Kind::Herdr => "fake-herdr",
+        Kind::Rex => "fake-rex",
+        Kind::Tmux => "fake-tmux",
+    };
+    let real = root().join("tests").join(name);
+    let text = format!(
+        "#!/usr/bin/env bash\nwords=\"$*\"; [ \"$1\" != -u ] || words=\"${{*:6}}\"\ncase \"$words\" in {calls}) {trouble} ;; esac\nexec '{}' \"$@\"",
+        real.display()
+    );
+    let program = stage.on_stage(script(&stage.dir.join("troubled"), &text));
+    let limits = Limits {
+        question: Duration::from_secs(3),
+        change: Duration::from_secs(3),
+        ..stage.limits()
+    };
+    match kind {
+        Kind::Herdr => Box::new(Herdr {
+            program,
+            limits,
+            ..stage.herdr()
+        }),
+        Kind::Rex => Box::new(Rex {
+            program,
+            limits,
+            ..stage.rex()
+        }),
+        Kind::Tmux => Box::new(Tmux {
+            program,
+            limits,
+            ..stage.tmux()
+        }),
+    }
+}
+
+const HANGS: &str = "exec sleep 60";
+
+/// The worker is alive all the time, and nobody must take it for gone.
+fn terminal_that_does_not_answer(kind: Kind) {
+    let stage = Stage::new();
+    let place = start(&*terminal(kind, &stage), &stage, &NOWHERE).0.unwrap();
+    for trouble in [HANGS, "kill -KILL $$", "exec /no/such/program"] {
+        let t = troubled(kind, &stage, "*", trouble);
+        assert_eq!(t.state(&at(&place)), Presence::NoAnswer, "{trouble}");
+        assert_eq!(t.read(&at(&place)), None, "{trouble}");
+    }
+    let t = troubled(kind, &stage, "*", HANGS);
+    assert_eq!(t.process_group(&at(&place)), None);
+    assert!(!t.close(place.workspace.as_ref().unwrap()));
+    assert_eq!(stage.count("calls.log", "agent start"), 1);
+    assert_eq!(status(&*terminal(kind, &stage), &place), Some(Status::Idle));
+}
+
+fn place_that_is_not_opened_in_time(kind: Kind) {
+    let stage = Stage::new();
+    let (calls, why) = match kind {
+        Kind::Herdr => (
+            "'workspace create'*",
+            "cannot create a workspace: Herdr did not answer within 3s",
+        ),
+        Kind::Rex => (
+            "'new '*",
+            "cannot create a Rex session: Rex did not answer within 3s. The agent may be running all the same, so look before you use continue",
+        ),
+        Kind::Tmux => (
+            "*new-session*",
+            "cannot create a tmux session: tmux did not answer within 3s. The agent may be running all the same, so look before you use continue",
+        ),
+    };
+    let t = troubled(kind, &stage, calls, HANGS);
+    assert_eq!(start(&*t, &stage, &NOWHERE), (Err(why.into()), vec![]));
+}
+
+fn agent_that_is_not_started_in_time(kind: Kind) {
+    let stage = Stage::new();
+    let (calls, why) = match kind {
+        Kind::Herdr => (
+            "'agent start'*) echo start >> \"$STUB/starts\"; sleep 60 ;; none",
+            "cannot start the agent: Herdr did not answer within 3s",
+        ),
+        Kind::Rex => (
+            "'block call'*",
+            "cannot start the agent: Rex does not answer",
+        ),
+        Kind::Tmux => (
+            "list-panes*",
+            "cannot start the agent: tmux does not answer",
+        ),
+    };
+    let t = troubled(kind, &stage, calls, HANGS);
+    assert_eq!(start(&*t, &stage, &NOWHERE).0, Err(why.into()));
+    if kind == Kind::Herdr {
+        assert_eq!(stage.count("starts", "start"), 1, "no second attempt");
+    }
+}
+
+fn request_that_is_not_typed_in_time(kind: Kind) {
+    let stage = Stage::new();
+    let place = start(&*terminal(kind, &stage), &stage, &NOWHERE).0.unwrap();
+    let cases: &[(&str, SendAnswer)] = match kind {
+        Kind::Herdr => &[("'agent prompt'*", SendAnswer::Unknown)],
+        Kind::Rex => &[
+            ("'send '*", SendAnswer::Unknown),
+            ("'send-key'*", SendAnswer::Unknown),
+        ],
+        Kind::Tmux => &[
+            ("list-panes*", SendAnswer::NotTyped),
+            ("load-buffer*", SendAnswer::CannotType),
+            ("*paste-buffer*", SendAnswer::NoSign),
+            ("*send-keys*", SendAnswer::NoSign),
+        ],
+    };
+    for (calls, answer) in cases {
+        let t = troubled(kind, &stage, calls, HANGS);
+        assert_eq!(t.send(&at(&place), PROMPT), *answer, "{calls}");
+    }
+    assert_eq!(stage.count("calls.log", "agent prompt"), 0);
+}
+
+mod tmux {
+    use super::Kind::Tmux;
+
+    macro_rules! for_tmux { ($($test:ident)*) => { $(#[test] fn $test() { super::$test(Tmux) })* }; }
+    // Not the one between two attempts, because there is only one.
+    for_tmux! {
+        worker_gets_a_prompt gone_worker dialog_at_the_start agent_that_does_not_start no_place_for_the_worker
+        nothing_is_typed_into_a_dialog prompt_that_does_not_arrive
+        terminal_that_does_not_answer place_that_is_not_opened_in_time agent_that_is_not_started_in_time
+        request_that_is_not_typed_in_time
+    }
+}
+
 macro_rules! for_both_terminals {
     ($($test:ident)*) => {
         mod herdr { $(#[test] fn $test() { super::$test(super::Kind::Herdr) })* }
@@ -198,6 +366,30 @@ macro_rules! for_both_terminals {
 for_both_terminals! {
     worker_gets_a_prompt gone_worker dialog_at_the_start agent_that_does_not_start no_place_for_the_worker
     nothing_is_typed_into_a_dialog prompt_that_does_not_arrive person_acts_between_the_attempts
+    terminal_that_does_not_answer place_that_is_not_opened_in_time agent_that_is_not_started_in_time
+    request_that_is_not_typed_in_time
+}
+
+/// `PEFLEET_NOTIFY`, and the notifications of the terminals themselves
+#[test]
+fn notification_that_hangs_is_cut_off() {
+    let stage = Stage::new();
+    let hangs = script(&stage.dir.join("hangs"), "#!/usr/bin/env bash\nsleep 60");
+    let limits = Limits {
+        question: Duration::from_millis(200),
+        ..stage.limits()
+    };
+    let begin = Instant::now();
+    let herdr = troubled(Kind::Herdr, &stage, "*", HANGS);
+    notify(Some(&hangs), &*herdr, &limits, "title", "body");
+    notify(None, &*herdr, &limits, "title", "body");
+    let rex = Rex {
+        osascript: hangs,
+        limits,
+        ..stage.rex()
+    };
+    rex.notify("title", "body");
+    assert!(begin.elapsed() < Duration::from_secs(30));
 }
 
 // --- Herdr ------------------------------------------------------------------
@@ -209,6 +401,35 @@ fn herdr_says_unknown_statuses_in_its_own_words() {
     let state = stage.herdr().state(&at(&NOWHERE));
     let (status, marker) = (Status::Other("unknown".into()), "7".into());
     assert_eq!(state, Presence::Alive { status, marker });
+}
+
+/// Only this one error says that there is no such agent.
+#[test]
+fn herdr_with_another_error_does_not_say_that_the_worker_is_gone() {
+    let stage = Stage::new();
+    let herdr = stage.herdr();
+    assert_eq!(herdr.state(&at(&NOWHERE)), Presence::Gone);
+    write(&stage.stub.join("down"), "");
+    assert_eq!(herdr.state(&at(&NOWHERE)), Presence::NoAnswer);
+    let down = r#"echo '{"error":{"code":"server_unavailable"}}' >&2; exit 1"#;
+    let t = troubled(Kind::Herdr, &stage, "*", down);
+    assert_eq!(t.state(&at(&NOWHERE)), Presence::NoAnswer);
+    assert_eq!(t.read(&at(&NOWHERE)), None);
+    let warns = "echo careful >&2; echo '{\"error\":{\"code\":\"agent_not_found\"}}' >&2; exit 1";
+    let t = troubled(Kind::Herdr, &stage, "*", warns);
+    assert_eq!(t.state(&at(&NOWHERE)), Presence::Gone);
+    assert_eq!(t.read(&at(&NOWHERE)).as_deref(), Some(""));
+    let t = troubled(
+        Kind::Herdr,
+        &stage,
+        "*",
+        &format!("echo careful >&2; {down}"),
+    );
+    assert_eq!(t.read(&at(&NOWHERE)), None);
+    let t = troubled(Kind::Herdr, &stage, "*", "echo broken >&2; exit 1");
+    assert_eq!(t.read(&at(&NOWHERE)), None);
+    let t = troubled(Kind::Herdr, &stage, "*", "echo '{}'; exit 0");
+    assert_eq!(t.state(&at(&NOWHERE)), Presence::NoAnswer);
 }
 
 #[test]
@@ -358,6 +579,66 @@ fn rex_session_of_a_dead_worker_is_closed() {
     assert_eq!(stage.count("rex-calls.log", "kill session:1"), 1);
 }
 
+/// Its session must not be closed: the worker may be in the middle of its work.
+#[test]
+fn rex_worker_without_an_answer_keeps_its_session() {
+    let stage = Stage::new();
+    let first = start(&stage.rex(), &stage, &NOWHERE).0.unwrap();
+    let t = troubled(Kind::Rex, &stage, "'block call'*", HANGS);
+    let found = start(&*t, &stage, &first);
+    assert_eq!(found, (Err("Rex does not answer".into()), vec![]));
+    assert_eq!(stage.count("rex-calls.log", "kill"), 0);
+    assert_eq!(stage.count("rex-calls.log", "new"), 1);
+}
+
+#[test]
+fn rex_without_its_server_does_not_say_that_the_worker_is_gone() {
+    let stage = Stage::new();
+    let place = start(&stage.rex(), &stage, &NOWHERE).0.unwrap();
+    let t = troubled(Kind::Rex, &stage, "*", "exit 4");
+    assert_eq!(t.state(&at(&place)), Presence::NoAnswer);
+    assert_eq!(t.read(&at(&place)), None);
+}
+
+#[test]
+fn rex_that_says_nothing_readable_does_not_say_that_the_worker_is_gone() {
+    let stage = Stage::new();
+    let first = start(&stage.rex(), &stage, &NOWHERE).0.unwrap();
+    for trouble in [
+        "exit 0",
+        "echo garbage; exit 0",
+        "echo '{}'; exit 0",
+        "exit 2",
+    ] {
+        let t = troubled(Kind::Rex, &stage, "'block call'*", trouble);
+        assert_eq!(t.state(&at(&first)), Presence::NoAnswer, "{trouble}");
+        assert_eq!(
+            start(&*t, &stage, &first).0,
+            Err("Rex does not answer".into())
+        );
+    }
+    assert_eq!(stage.count("rex-calls.log", "kill"), 0);
+}
+
+#[test]
+fn rex_says_that_a_worker_is_gone_only_if_there_is_no_such_block() {
+    let stage = Stage::new();
+    let first = start(&stage.rex(), &stage, &NOWHERE).0.unwrap();
+    for trouble in ["exit 1", "exit 5"] {
+        let t = troubled(Kind::Rex, &stage, "*", trouble);
+        assert_eq!(t.state(&at(&first)), Presence::NoAnswer, "{trouble}");
+        assert_eq!(t.read(&at(&first)), None, "{trouble}");
+    }
+    let t = troubled(Kind::Rex, &stage, "*", "exit 3");
+    assert_eq!(t.state(&at(&first)), Presence::Gone);
+    assert_eq!(t.read(&at(&first)).as_deref(), Some(""));
+    // Nobody closes the session of a block that was just not found.
+    let t = troubled(Kind::Rex, &stage, "'block call'*", "exit 3");
+    let _ = start(&*t, &stage, &first);
+    assert_eq!(stage.count("rex-calls.log", "new"), 2);
+    assert_eq!(stage.count("rex-calls.log", "kill"), 0);
+}
+
 #[test]
 fn rex_reads_the_last_lines() {
     let stage = Stage::new();
@@ -365,7 +646,7 @@ fn rex_reads_the_last_lines() {
     let place = start(&rex, &stage, &NOWHERE).0.unwrap();
     write(&stage.stub.join("out").join(NAME), "one\ntwo\nthree\n\n");
     rex.read_lines = 3;
-    assert_eq!(rex.read(&at(&place)), "two\nthree");
+    assert_eq!(rex.read(&at(&place)).unwrap(), "two\nthree");
 }
 
 #[test]
@@ -383,6 +664,474 @@ fn rex_shows_notifications_with_the_desktop() {
     rex.osascript = script(&stage.dir.join("osascript"), &record);
     rex.notify("title", "body");
     assert!(read(&log).ends_with("|end run|title|body|"));
+}
+
+// --- tmux -------------------------------------------------------------------
+
+/// A worker in tmux that has started
+fn in_tmux(stage: &Stage) -> (Tmux, Place) {
+    let tmux = stage.tmux();
+    let place = start(&tmux, stage, &NOWHERE).0.unwrap();
+    (tmux, place)
+}
+
+/// The directory in which a worker reports
+fn reports_of(stage: &Stage, place: &Place) -> PathBuf {
+    let launch = place.workspace.as_ref().unwrap().rsplit(':').next();
+    stage.home().join("workers/a").join(launch.unwrap())
+}
+
+/// Let the worker report something.
+fn report(stage: &Stage, place: &Place, event: &str) {
+    let file = reports_of(stage, place).join("events.jsonl");
+    reports::record(file.as_os_str(), event.as_bytes());
+}
+
+const SENT_ONCE: Delivery = Delivery::Arrived { sends: 1 };
+
+#[test]
+fn tmux_says_what_is_missing_if_the_agent_does_not_report() {
+    let nothing = "nothing has reported it. Maybe it asks whether to trust the directory";
+    let hooks = "no hook has reported. Maybe hooks are switched off (disableAllHooks, --bare, managed settings)";
+    for (files, why) in [
+        (&["no-hooks", "unlisted"][..], nothing),
+        (&["no-hooks"], hooks),
+        (&["unlisted"], "claude agents --json does not list it"),
+    ] {
+        let stage = Stage::new();
+        for file in files {
+            write(&stage.stub.join(file), "");
+        }
+        let tmux = stage.tmux();
+        let expected = format!("the agent did not accept input within 3s: {why}");
+        assert_eq!(start(&tmux, &stage, &NOWHERE).0, Err(expected));
+    }
+}
+
+#[test]
+fn tmux_worker_that_is_no_longer_listed_counts_as_blocked() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    write(&stage.stub.join("unlisted"), "");
+    assert_eq!(status(&tmux, &place), Some(Status::Blocked));
+    assert_eq!(give(&tmux, &place).0, Delivery::Blocked);
+    assert_eq!(stage.count("tmux-calls.log", "paste-buffer"), 0);
+}
+
+#[test]
+fn tmux_does_not_start_what_cannot_work() {
+    let program = |stage: &Stage| stage.agents().join("claude").display().to_string();
+    for (file, says, expected) in [
+        (
+            "claude-version",
+            "2.1.334 (Claude Code)",
+            "Claude Code 2.1.334 is too old for workers in this terminal (CLAUDE). It has to be 2.1.335 or newer",
+        ),
+        (
+            "claude-version",
+            "what?",
+            "cannot tell the version of Claude Code: CLAUDE --version says \"what?\"",
+        ),
+        (
+            "tmux-version",
+            "tmux 3.1c",
+            "tmux 3.1c is too old for workers. It has to be 3.2 or newer",
+        ),
+    ] {
+        let stage = Stage::new();
+        write(&stage.stub.join(file), says);
+        let expected = expected.replace("CLAUDE", &program(&stage));
+        let found = start(&stage.tmux(), &stage, &NOWHERE);
+        assert_eq!(found, (Err(expected), vec![]));
+        assert_eq!(stage.count("tmux-calls.log", ""), 0);
+        let left = fs::read_dir(stage.home().join("workers/a"));
+        assert_eq!(left.map_or(0, Iterator::count), 0);
+    }
+}
+
+/// What `doctor` says about it. No server is asked, because the first goal starts it.
+#[test]
+fn tmux_says_whether_it_is_there_and_new_enough() {
+    let stage = Stage::new();
+    let mut tmux = stage.tmux();
+    let look = |tmux: &Tmux| {
+        tmux.look(&Probe {
+            scratch: &stage.dir,
+            limit: Duration::from_secs(10),
+            stop: None,
+        })
+    };
+    let obstacle = |why: &str, repair: &str| {
+        let (why, repair) = (why.into(), repair.into());
+        Look::Obstacle(Obstacle { why, repair })
+    };
+    assert_eq!(look(&tmux), Look::Fine("tmux 3.8a".into()));
+    write(&stage.stub.join("tmux-version"), "tmux 3.1c");
+    let install = "install tmux 3.2 or newer";
+    let old = "tmux 3.1c is too old for workers. It has to be 3.2 or newer";
+    assert_eq!(look(&tmux), obstacle(old, install));
+    assert_eq!(stage.count("tmux-calls.log", ""), 0);
+    let broken = "#!/bin/bash\necho broken >&2; exit 1";
+    tmux.program = script(&stage.dir.join("broken"), broken);
+    let repair = "see whether `tmux -V` works in this terminal";
+    let why = "tmux does not answer: broken";
+    assert_eq!(look(&tmux), obstacle(why, repair));
+    tmux.program = Program::new("/no/tmux");
+    let none = "there is no program /no/tmux";
+    assert_eq!(look(&tmux), obstacle(none, install));
+}
+
+#[test]
+fn tmux_does_not_wait_for_an_agent_that_gives_no_answer() {
+    let stage = Stage::new();
+    let mut tmux = stage.tmux();
+    fs::create_dir(stage.dir.join("slow")).unwrap();
+    script(&stage.dir.join("slow/claude"), "#!/bin/bash\nexec sleep 20");
+    tmux.reports.search_path = stage.dir.join("slow").into();
+    tmux.reports.limit = Duration::from_millis(200);
+    let begin = Instant::now();
+    let why = start(&tmux, &stage, &NOWHERE).0.unwrap_err();
+    assert!(why.starts_with("cannot tell the version"), "{why}");
+    assert!(begin.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn tmux_takes_newer_versions_of_itself_and_of_the_agent() {
+    for version in ["tmux 3.2", "tmux next-4.0", "tmux master"] {
+        let stage = Stage::new();
+        write(&stage.stub.join("tmux-version"), version);
+        write(&stage.stub.join("claude-version"), "2.2.0 (Claude Code)");
+        in_tmux(&stage);
+    }
+}
+
+#[test]
+fn tmux_runs_only_claude_code_without_settings_of_its_own() {
+    let tmux = Stage::new().tmux();
+    let refuses = |kind: &str, args: &[&str]| {
+        let args = args.iter().map(|arg| arg.to_string()).collect();
+        tmux.refuses(&LaunchSpec {
+            kind: kind.into(),
+            args,
+        })
+    };
+    assert_eq!(refuses("/opt/claude", &["--model", "opus"]), None);
+    let why = "workers in tmux need Claude Code (PEFLEET_AGENT_KIND=claude), not codex. Use another terminal for other agents";
+    assert_eq!(refuses("codex", &[]).as_deref(), Some(why));
+    for args in [&["--settings", "x"][..], &["--settings={}"]] {
+        assert!(refuses("claude", args).unwrap().contains("--settings"));
+    }
+}
+
+#[test]
+fn tmux_does_not_press_enter_at_a_dialog_that_opens_after_the_paste() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    let opens = format!(
+        "echo blocked 9 > '{}'",
+        stage.stub.join("agents").join(NAME).display()
+    );
+    write(&stage.stub.join("after-paste"), &opens);
+    assert_eq!(give(&tmux, &place).0, Delivery::NotRepeated);
+    assert_eq!(stage.count("tmux-calls.log", "paste-buffer"), 1);
+    assert_eq!(stage.count("tmux-calls.log", "send-keys"), 0);
+}
+
+/// The driver looks by itself, because a dialog may have opened since the last look.
+#[test]
+fn tmux_does_not_paste_at_a_dialog() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    stage.agent(NAME, "blocked 5");
+    assert_eq!(tmux.send(&at(&place), "text"), SendAnswer::AtDialog);
+    assert_eq!(stage.count("tmux-calls.log", "paste-buffer"), 0);
+}
+
+/// A person has scrolled back, before the request or between its text and Enter.
+#[test]
+fn tmux_prompt_arrives_although_the_pane_is_in_copy_mode() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    let mode = stage.stub.join("mode").join(place.pane.as_ref().unwrap());
+    write(&mode, "");
+    let scrolls = format!("touch '{}'", mode.display());
+    write(&stage.stub.join("after-paste"), &scrolls);
+    assert_eq!(give(&tmux, &place), (SENT_ONCE, vec![]));
+}
+
+#[test]
+fn tmux_servers_get_the_configuration_file_of_the_settings() {
+    let stage = Stage::new();
+    let mut tmux = stage.tmux();
+    tmux.conf = "/my own.conf".into();
+    let place = start(&tmux, &stage, &NOWHERE).0.unwrap();
+    let server = server_for(&stage.home());
+    let expected = format!("{server} /my own.conf");
+    let calls = stage.calls("tmux-servers.log");
+    assert!(calls.iter().all(|call| *call == expected), "{calls:?}");
+    // This starts a server too, if there is none.
+    let look = tmux.how_to_look(&place).unwrap();
+    let end = format!(" -L {server} -f '/my own.conf' attach -t '=pf-a'");
+    assert!(look.ends_with(&end), "{look}");
+}
+
+#[test]
+fn tmux_tells_that_a_draft_went_with_the_prompt() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    write(
+        &stage.stub.join("typed").join(place.pane.as_ref().unwrap()),
+        "half a draft ",
+    );
+    let line = "the prompt arrived together with other text, maybe a draft from the input line";
+    assert_eq!(give(&tmux, &place), (SENT_ONCE, vec![warn(line)]));
+}
+
+#[test]
+fn tmux_prompt_that_somebody_stops_at_once_did_not_arrive() {
+    let stage = Stage::new();
+    let (mut tmux, place) = in_tmux(&stage);
+    stage.behave(NAME, "working");
+    let stops = format!(
+        "echo '{{\"hook_event_name\": \"Interrupt\"}}' | '{}' worker-event \"$1/events.jsonl\"",
+        common::executable().display()
+    );
+    write(&stage.stub.join("after-enter"), &stops);
+    assert_eq!(give(&tmux, &place).0, Delivery::NotRepeated);
+    assert_eq!(stage.count("calls.log", "agent prompt"), 1);
+
+    // The same a moment after the report
+    let later = format!("({{ sleep 0.3; {stops}; }} > /dev/null 2>&1) &");
+    write(&stage.stub.join("after-enter"), &later);
+    tmux.settle = Duration::from_secs(2);
+    assert_eq!(give(&tmux, &place).0, Delivery::NotRepeated);
+}
+
+#[test]
+fn tmux_prompt_is_not_taken_for_an_earlier_one_with_the_same_text() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    assert_eq!(give(&tmux, &place).0, SENT_ONCE);
+    stage.behave(NAME, "nodeliver");
+    assert_eq!(give(&tmux, &place).0, Delivery::NotRepeated);
+}
+
+#[test]
+fn tmux_prompt_reaches_a_worker_that_is_busy() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    stage.behave(NAME, "working");
+    for _ in 0..2 {
+        assert_eq!(give(&tmux, &place), (SENT_ONCE, vec![]));
+        assert_eq!(status(&tmux, &place), Some(Status::Working));
+    }
+}
+
+#[test]
+fn tmux_says_so_if_it_cannot_type() {
+    let stage = Stage::new();
+    let (mut tmux, place) = in_tmux(&stage);
+    let fake = root().join("tests/fake-tmux");
+    let text = format!(
+        "#!/usr/bin/env bash\ncase \"$*\" in *paste-buffer*) exit 1 ;; esac\nexec '{}' \"$@\"",
+        fake.display()
+    );
+    tmux.program = stage.on_stage(script(&stage.dir.join("no-paste"), &text));
+    let (delivery, facts) = give(&tmux, &place);
+    let why = "cannot type the prompt into the terminal of the worker (nothing was sent)";
+    assert_eq!(
+        (delivery, delivery.failure()),
+        (Delivery::NotSent, Some(why))
+    );
+    assert_eq!(facts, []);
+    assert_eq!(stage.count("tmux-calls.log", "delete-buffer"), 1);
+}
+
+#[test]
+fn tmux_types_no_escape_sequences() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    let text = "one\x1b[201~\r\n\ttwo `a` and `0a1b`";
+    let sent = deliver(&tmux, &at(&place), text, &pace(), &mut || true, &mut |_| {});
+    assert_eq!(sent, SENT_ONCE);
+    let screen = read(&stage.stub.join("out").join(NAME));
+    assert!(screen.contains("❯ one[201~\n\ttwo `a`"), "{screen}");
+}
+
+#[test]
+fn tmux_worker_is_done_while_a_command_runs_in_the_background() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    stage.agent(NAME, "working 5");
+    let stop = r#"{"hook_event_name": "Stop", "background_tasks": [{"type": "shell"}]}"#;
+    report(&stage, &place, stop);
+    assert_eq!(status(&tmux, &place), Some(Status::Done));
+    report(&stage, &place, r#"{"hook_event_name": "PreToolUse"}"#);
+    assert_eq!(status(&tmux, &place), Some(Status::Working));
+}
+
+#[test]
+fn tmux_says_in_two_ways_that_there_is_no_server() {
+    let stage = Stage::new();
+    let (_, place) = in_tmux(&stage);
+    for (says, expected) in [
+        ("no server running on /tmp/x", Presence::Gone),
+        (
+            "error connecting to /tmp/x (No such file or directory)",
+            Presence::Gone,
+        ),
+        (
+            "error connecting to /tmp/x (Permission denied)",
+            Presence::NoAnswer,
+        ),
+        ("server exited unexpectedly", Presence::NoAnswer),
+    ] {
+        let t = troubled(
+            Kind::Tmux,
+            &stage,
+            "*",
+            &format!("echo '{says}' >&2; exit 1"),
+        );
+        assert_eq!(t.state(&at(&place)), expected, "{says}");
+    }
+    // A server without a pane ends, so this is an answer that was lost.
+    let t = troubled(Kind::Tmux, &stage, "*", "exit 0");
+    assert_eq!(t.state(&at(&place)), Presence::NoAnswer);
+}
+
+/// A new server numbers its panes from the beginning. And a person can give a session any name.
+#[test]
+fn tmux_worker_is_not_mistaken_for_another_one() {
+    let stage = Stage::new();
+    let (tmux, first) = in_tmux(&stage);
+    let mut other = first.clone();
+    let place = other.workspace.take().unwrap();
+    let (rest, _) = place.rsplit_once(':').unwrap();
+    other.workspace = Some(format!("{rest}:1-1"));
+    assert_eq!(tmux.state(&at(&other)), Presence::Gone);
+    assert!(!tmux.close(other.workspace.as_ref().unwrap()));
+    let worker = Worker {
+        name: "pf-b",
+        place: &first,
+    };
+    assert_eq!(tmux.state(&worker), Presence::Gone);
+    for place in ["", "session:1", "a:b:c:d"] {
+        other.workspace = Some(place.into());
+        assert_eq!(tmux.state(&at(&other)), Presence::Gone);
+    }
+    assert_eq!(status(&tmux, &first), Some(Status::Idle));
+}
+
+#[test]
+fn tmux_gives_a_new_worker_another_session_if_the_old_one_is_there() {
+    let stage = Stage::new();
+    let (tmux, first) = in_tmux(&stage);
+    let second = start(&tmux, &stage, &NOWHERE).0.unwrap();
+    let command = tmux.how_to_look(&second).unwrap();
+    assert!(command.ends_with(" attach -t '=pf-a_2'"), "{command}");
+    assert!(tmux.close(second.workspace.as_ref().unwrap()));
+    assert!(!reports_of(&stage, &second).exists());
+    assert!(reports_of(&stage, &first).exists());
+    // The session of one that has ended makes room.
+    stage.end_agent(NAME);
+    let third = start(&tmux, &stage, &first).0.unwrap();
+    assert!(third.workspace.unwrap().contains(":pf-a:"));
+    assert!(!reports_of(&stage, &first).exists());
+}
+
+#[test]
+fn tmux_keeps_two_queues_with_the_same_goal_apart() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    for shared in [false, true] {
+        let mut other = stage.tmux();
+        let home = stage.dir.join(format!("other-{shared}"));
+        other.reports.workers = home.join("workers");
+        fs::create_dir(&home).unwrap();
+        if !shared {
+            other.server = server_for(&home);
+            assert_ne!(other.server, tmux.server);
+        }
+        let theirs = start(&other, &stage, &NOWHERE).0.unwrap();
+        assert!(other.close(theirs.workspace.as_ref().unwrap()));
+        assert_eq!(status(&tmux, &place), Some(Status::Idle));
+    }
+}
+
+#[test]
+fn tmux_asks_for_the_list_as_the_worker_was_started() {
+    let stage = Stage::new();
+    let mut tmux = stage.tmux();
+    tmux.reports.config_dir = Some("/mine".into());
+    let place = start(&tmux, &stage, &NOWHERE).0.unwrap();
+    tmux.reports.config_dir = None;
+    assert_eq!(status(&tmux, &place), Some(Status::Idle));
+    let calls = stage.calls("claude-calls.log");
+    assert_eq!(calls.last().unwrap(), "agents --json /mine");
+    // An upgrade may have removed the agent under its old path.
+    let about = r#"{"program": "/no/such/claude", "config_dir": null}"#;
+    write(&reports_of(&stage, &place).join("agent.json"), about);
+    assert_eq!(status(&tmux, &place), Some(Status::Idle));
+}
+
+#[test]
+fn tmux_gets_every_argument_as_it_is() {
+    let stage = Stage::new();
+    let tmux = stage.tmux();
+    let dir = stage.dir.join("a #{pid};");
+    fs::create_dir(&dir).unwrap();
+    let spec = LaunchSpec {
+        kind: "claude".into(),
+        args: vec!["one;".into(), "a;b".into()],
+    };
+    let opening = Opening {
+        label: "pefleet:a",
+        dir: &dir,
+        old: at(&NOWHERE),
+        launch: &spec,
+    };
+    tmux.open(&opening).unwrap();
+    let calls = stage.calls("tmux-calls.log");
+    let call = calls.iter().find(|call| call.starts_with("new-session"));
+    let call = call.unwrap();
+    assert!(call.contains(r"-c DIR/a ##{pid}\; -P"), "{call}");
+    assert!(call.ends_with(r"/settings.json one\; a;b"), "{call}");
+}
+
+#[test]
+fn tmux_worker_gets_nothing_that_belongs_to_the_session_of_pefleet() {
+    let foreign = |names: &[&str]| {
+        let found = foreign_variables(names.iter().map(OsString::from));
+        assert!(found.iter().all(|(_, value)| value.is_none()));
+        let names = found
+            .into_iter()
+            .map(|(name, _)| name.into_string().unwrap());
+        names.collect::<Vec<_>>().join(" ")
+    };
+    let outside = [
+        "TMUX",
+        "TMUX_PANE",
+        "TMUX_TMPDIR",
+        "HERDR_ENV",
+        "REX_X",
+        "PEFLEET_HOME",
+        "PATH",
+        "CLAUDE_CODE_USE_X",
+    ];
+    assert_eq!(
+        foreign(&outside),
+        "TMUX TMUX_PANE HERDR_ENV REX_X PEFLEET_HOME"
+    );
+    let inside = [
+        "CLAUDECODE",
+        "CLAUDE_PID",
+        "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_CONFIG_DIR",
+    ];
+    assert_eq!(
+        foreign(&inside),
+        "CLAUDECODE CLAUDE_PID CLAUDE_CODE_SESSION_ID"
+    );
 }
 
 /// Not the one of this process, which may have another tab, or none.

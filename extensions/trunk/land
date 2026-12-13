@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# Put the work of a goal on the branch it is meant for, the trunk. This check has a side effect: if all is well,
-# it moves the trunk forward to the last commit of the goal. It never forces, never pushes, and does nothing the
-# second time. Where the trunk is checked out, the files are updated with it.
+# Check: the work of a goal is on the branch it is meant for, the trunk. This check has a side effect: if all is
+# well, it moves the trunk forward to the last commit of the goal. It never forces, never pushes, and does nothing
+# the second time. Where the trunk is checked out, the files are updated with it.
+# pefleet-changes: moves the trunk forward
+#
 # Needs git 2.38. Writes to the state directory:
-#   landing.diff   what the worker changed after the approval, beyond files with conflicts
+#   landing.diff   what the worker changed after the approval, beyond files with conflicts. If a conflict is the
+#                  reason to look again, all that would land
 #   shown          the commits that a person was asked to look at again. Accepting the goal after that lands them
 set -uo pipefail
 export LC_ALL=C
@@ -23,6 +26,11 @@ target="${PEFLEET_GOAL_TARGET:-}"; branch="${PEFLEET_GOAL_BRANCH:-}"; state="$PE
 if real=$(git symbolic-ref -q "refs/heads/$target"); then
   person "$target is only another name for ${real#refs/heads/}. Stop the daemon, set \"target\" of the goal in queue.json to that, start the daemon, and use accept."
 fi
+
+# If the conditions of a gate opened it, nobody will look at what lands. Then what the repository of the worker says
+# about its own history does not count either.
+unseen_by_people=""
+if [ "${PEFLEET_STEP_APPROVED_BY:-}" = conditions ]; then unseen_by_people=1; export GIT_NO_REPLACE_OBJECTS=1; fi
 
 # From here on, only these two commits count, whatever happens to the branches.
 work=$(commit "refs/heads/$branch") || { echo "cannot read $branch" >&2; exit 1; }
@@ -56,6 +64,72 @@ if [ -n "$others" ]; then
   git diff --no-ext-diff --ignore-submodules=none "$expected" "$work" -- > "$state/landing.diff" || exit 1
   if [ -n "$approved" ]; then look=" After the approval, the worker changed more than the conflicts: $(some <<<"$others"). See $state/landing.diff."
   else look=" It is not known which commit was approved. See $state/landing.diff for all that would land."; fi
+fi
+
+# A person who approved the work trusts the worker with the conflicts. Without one, a resolved conflict may only put
+# together what both sides did: each line that it adds to the trunk or removes from it, the approved work has added or
+# removed too, and the same the other way round, so that neither side loses a part of its change. Anything else, also
+# a file that has no lines, is for a person.
+entry() { git -C "$top" --literal-pathspecs ls-tree "$1" -- "$2"; }   # entry <commit> <file>: mode, type, object and name, or nothing
+lines() { # lines <from> <to> <file>: the lines that differ, after the first "@@"
+  git -C "$top" --literal-pathspecs diff-tree -p -U0 --text --minimal --no-color --no-textconv --no-ext-diff --no-renames "$1" "$2" -- "$3"
+}
+# known_lines <from> <to> <other from> <other to> <file>: is each line of the second difference in the first one too?
+known_lines() {
+  local found
+  # A line of a file never begins a line here, so "next" is none.
+  found=$({ lines "$1" "$2" "$5" && echo next && lines "$3" "$4" "$5"; } | awk '
+    $0 == "next" { second = 1; inside = 0; next }
+    /^@@/ { inside = 1; next }
+    !inside || !/^[-+]/ { next }
+    !second { known[$0]++; next }
+    known[$0]-- < 1 { fresh = 1 }
+    END { print (fresh ? "fresh" : "known") }') || exit 1
+  [ "$found" = known ]
+}
+only_known_lines() { # only_known_lines <file>
+  local file="$1" commit found mode object binary modes="" words stage=0 had="" merged
+  for commit in "$fork" "$approved" "$trunk" "$work"; do
+    found=$(entry "$commit" "$file") || exit 1
+    stage=$((stage + 1))
+    mode="${found%% *}"
+    case "$mode" in
+      "") mode=none ;;
+      100644 | 100755)
+        object="${found%%$'\t'*}"; object="${object##* }"
+        binary=$(git cat-file blob "$object" | tr -dc '\000' | wc -c) || exit 1
+        [ "$binary" -eq 0 ] || return 1
+        [ "$stage" -gt 3 ] || had="$had$mode $object $stage"$'\n' ;;
+      *) return 1 ;;
+    esac
+    modes="$modes $mode"
+  done
+  # If a side has renamed the file, git merged it with one of another name, and this name alone does not show what the
+  # other side did.
+  merged=$(FILE="$file" awk '{ at = index($0, "\t") } substr($0, at + 1) == ENVIRON["FILE"] { print substr($0, 1, at - 1) }' <<<"$stages") || exit 1
+  [ "$merged" = "${had%$'\n'}" ] || return 1
+  # The mode, and whether there is a file at all
+  read -r -a words <<<"$modes"
+  [ "${words[3]}" = "${words[2]}" ] || { [ "${words[1]}" != "${words[0]}" ] && [ "${words[3]}" = "${words[1]}" ]; } || return 1
+  [ "${words[3]}" = "${words[1]}" ] || { [ "${words[2]}" != "${words[0]}" ] && [ "${words[3]}" = "${words[2]}" ]; } || return 1
+  known_lines "$fork" "$approved" "$trunk" "$work" "$file" && known_lines "$fork" "$trunk" "$approved" "$work" "$file"
+}
+if [ -n "$unseen_by_people" ] && [ -n "$conflicts" ]; then
+  top=$(git rev-parse --show-toplevel) || exit 1
+  fork=$(git merge-base --all "$approved" "$trunk") || exit 1
+  # What git has merged under each name: mode, object, 1 for the fork, 2 for the approved commit or 3 for the trunk
+  stages=$(git -c core.quotePath=false merge-tree --write-tree --no-messages "$approved" "$trunk")
+  [ $? -le 1 ] && [ -n "$stages" ] || exit 1
+  fresh=""
+  while IFS= read -r file; do
+    # git has quoted a name with unusual characters. With several merge bases, nobody can tell what each side did.
+    case "$file$fork" in \"* | *$'\n'*) fresh="$fresh$file"$'\n'; continue ;; esac
+    only_known_lines "$file" || fresh="$fresh$file"$'\n'
+  done <<<"$conflicts"
+  if [ -n "$fresh" ]; then
+    git diff --no-ext-diff --ignore-submodules=none "$trunk" "$work" -- > "$state/landing.diff" || exit 1
+    look="$look Nobody has looked at this work, and the worker resolved conflicts in another way than by keeping what both sides did: $(some <<<"${fresh%$'\n'}"). See $state/landing.diff for all that would land."
+  fi
 fi
 
 # What the branch was built on, and what was merged into it since, has to be on the trunk already. Otherwise the
