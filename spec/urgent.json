@@ -156,6 +156,62 @@
     "do": [{"log": "URGENT a: marked by a person"}, {"reply": "a is urgent. It is next for: res:db (held by b)"}]
   },
   {
+    "name": "one that a person holds up with another resource is not ahead of it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "p", "prompt": "do p", "status": "park", "resources": ["port"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db", "port"], "urgent_at": 5},
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [
+      {"log": "URGENT a: marked by a person"},
+      {"reply": "a is urgent. The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the same if the resource is taken",
+    "config": {"max_parallel": 3},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "p", "prompt": "do p", "status": "park", "resources": ["port"]},
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db", "port"], "urgent_at": 5},
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [{"log": "URGENT a: marked by a person"}, {"reply": "a is urgent. It is next for: res:db (held by b)"}]
+  },
+  {
+    "name": "a goal that has reserved its resources goes on, whoever is ahead",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"], "urgent_at": 5},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two", "resources": ["db"]}],
+          "reserved": true
+        }
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [
+      {"log": "URGENT a: marked by a person"},
+      {"reply": "a is urgent. The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
     "name": "another urgent goal is at work, so it may not start as soon as the goals before it are done",
     "config": {"max_parallel": 1},
     "now": 10000,

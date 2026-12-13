@@ -90,18 +90,25 @@ impl Queue {
         ahead.find(|g| g.needs().iter().any(|n| n == name))
     }
 
-    /// The urgent goals that get a resource before this urgent one, also if a person has to free it first. Those are
-    /// not in line until then.
-    pub(crate) fn urgent_before(&self, goal: &Goal) -> Vec<&Goal> {
-        let needs = goal.needs();
-        let before = self.goals().iter().take_while(|g| g.id() != goal.id());
+    /// The urgent goals that get a resource before this urgent one, which waits for it. Some are not in line yet,
+    /// because a person has to free that same resource first. What it has reserved already, nobody gets before it.
+    pub(crate) fn urgent_before(&self, goal: &Goal, park_holds: bool) -> Vec<&Goal> {
+        let (needs, kept) = (goal.needs(), goal.holds(park_holds));
+        let goals = self.goals().iter();
+        let blocked = goals.clone().flat_map(|g| g.holds_for_a_person(park_holds));
+        let elsewhere: Vec<String> = blocked.filter(|n| !needs.contains(n)).collect();
+        let before = goals.take_while(|g| g.id() != goal.id());
         let waits = before.filter(|g| match g.status() {
             Status::Waiting { .. } => true,
             Status::Pending => self.unmet_after(g).is_empty(),
             _ => false,
         });
         waits
-            .filter(|g| g.is_urgent() && g.needs().iter().any(|n| needs.contains(n)))
+            .filter(|g| g.is_urgent() && g.running_check().is_none() && g.can_have(&elsewhere))
+            .filter(|g| {
+                let mut shared = g.needs().into_iter().filter(|n| needs.contains(n));
+                shared.any(|n| !kept.contains(&n))
+            })
             .collect()
     }
 

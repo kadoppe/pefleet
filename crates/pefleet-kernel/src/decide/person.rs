@@ -355,8 +355,12 @@ impl Work<'_> {
     fn urgent_waits(&self, goal: &Goal) -> Vec<String> {
         let (queue, park_holds) = (&self.queue, self.config.park_holds);
         let next_round = queue.next_round(self.config);
+        let reasons = queue.waits_for(goal, &next_round, self.config);
+        if reasons.is_empty() {
+            return Vec::new();
+        }
         let mut waits = Vec::new();
-        for on in queue.waits_for(goal, &next_round, self.config) {
+        for on in reasons {
             let more = if let Some(dep) = on.strip_prefix("after:") {
                 let first = queue.goal(dependency(dep).0);
                 let urgent = first.is_some_and(Goal::is_urgent);
@@ -384,7 +388,7 @@ impl Work<'_> {
             };
             waits.push(format!("{on} ({more})"));
         }
-        for ahead in queue.urgent_before(goal) {
+        for ahead in queue.urgent_before(goal, park_holds) {
             waits.push(format!("turn:{} (urgent too, and ahead of it)", ahead.id()));
         }
         if self.config.max_parallel == 0 {
