@@ -456,7 +456,13 @@ const WARNING_LIMIT: Duration = Duration::from_secs(2);
 fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
     let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
     let park_holds = engine.settings.kernel.park_holds;
-    let held = |queue: &Queue| queue.goal(id).map(|goal| goal.holds(park_holds));
+    // These commands also repair a goal that is damaged. One beyond its last step holds nothing that counts, and
+    // looking for its last work step could take for ever.
+    let sound = |goal: &&Goal| goal.step_idx() < goal.step_count();
+    let held = |queue: &Queue| {
+        let goal = queue.goal(id).filter(sound);
+        goal.map(|goal| goal.holds(park_holds))
+    };
     let kept = held(&settled.queue).unwrap_or_default();
     let mut freed = held(&settled.before).unwrap_or_default();
     freed.retain(|name| !kept.contains(name));
@@ -469,7 +475,7 @@ fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
     };
     let doing = match worker_status(&engine.settings, &goal) {
         Some(drivers::Status::Working) => "is still working",
-        Some(drivers::Status::Blocked) => "is at a dialog and may still go on",
+        Some(drivers::Status::Blocked) => "is blocked, maybe at a dialog, and may still go on",
         _ => return Ok(()),
     };
     engine.log(&format!(
@@ -481,7 +487,7 @@ fn change_and_warn(engine: &Engine, id: &str, event: &Event) -> Done {
 }
 
 /// What the terminal says about the worker of a goal. `None` if there is no worker, or no answer in time. The
-/// question goes on in its thread then, which ends with this process.
+/// thread ends with this process then, but a program of the terminal that hangs stays until it ends by itself.
 fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
     let terminal = settings.terminal(facts::backend(settings, goal))?;
     let handle = facts::Handle::of(goal);

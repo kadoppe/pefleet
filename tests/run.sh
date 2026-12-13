@@ -1810,8 +1810,15 @@ test_only_a_worker_that_may_go_on_is_warned_about() {
   echo "blocked 50" > "$STUB/agents/pf-dialog"; echo "idle 50" > "$STUB/agents/pf-idle"
   echo "done 50" > "$STUB/agents/pf-finished"; rm "${STUB:?}/agents/pf-gone"
   for id in idle finished gone dialog; do eq running "$(status "$id")"; frees "done" "$id"; eq "done" "$(status "$id")"; done
-  has "$OUT" "worker pf-dialog is at a dialog and may still go on, but these resources are free now: dialog."
+  has "$OUT" "worker pf-dialog is blocked, maybe at a dialog, and may still go on, but these resources are free now: dialog."
   eq 1 "$(busy_warnings)" "the others do not work any more"
+}
+
+test_a_goal_beyond_its_last_step_can_still_be_marked() {
+  # The steps before the current one are not looked through, because a damaged goal can have any number there
+  quiet p add a "A" --resources db; behave a working; quiet p tick
+  set_queue '.goals[0] += {status: "gate", step: 1000, errand: {key: "k"}}'
+  frees "done" a; eq "done" "$(status a)"; eq 0 "$(busy_warnings)"
 }
 
 test_a_terminal_that_does_not_answer_prevents_nothing() {
