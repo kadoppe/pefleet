@@ -26,7 +26,9 @@ use std::path::Path;
 /// A row may have a module that does not exist yet.
 const LAYERS: &[&[&str]] = &[
     // Base: needs nothing else of pefleet
-    &["flock", "scratch", "shown", "stop", "store", "values"],
+    &[
+        "flock", "history", "scratch", "screen", "shown", "stop", "store", "values",
+    ],
     // Drivers: carry out what they are told. What they need to know comes from the caller
     &["drivers"],
     // Setting: where the state is and what the person has set. Picks the drivers
@@ -49,9 +51,15 @@ const LAYERS: &[&[&str]] = &[
         "verdicts",
     ],
     // Commands: what a person types and reads. First what other commands may use
-    &["list", "options", "times", "wait"],
-    &["adopt", "allow", "author", "doctor", "orchestrate"],
+    &["list", "opened", "options", "state", "times", "wait"],
+    &["adopt", "allow", "author", "doctor", "orchestrate", "top"],
     &["commands"],
+];
+
+/// Modules that may use less than their row says: the module, and all that it may use of pefleet.
+const ONLY: &[(&str, &[&str])] = &[
+    // It shows an object that anybody can read. What a view needs has to be in there, so that others can build one too
+    ("top", &["screen", "state"]),
 ];
 
 /// The files in `drivers/` that know one tool each. A directory with the same name belongs to the file.
@@ -59,8 +67,17 @@ const DRIVERS: &[&str] = &[
     "claude", "desktop", "github", "herdr", "reports", "rex", "tmux", "worktree",
 ];
 
-/// The other files in `drivers/`. Everybody may use these.
-const HELPERS: &[&str] = &["delivery", "git", "mod", "processes", "program"];
+/// The other files in `drivers/`. Everybody may use these. But only `settings.rs` builds a terminal from what
+/// `terminals` has, so that tests can put another one in its place.
+const HELPERS: &[&str] = &[
+    "delivery",
+    "git",
+    "include",
+    "mod",
+    "processes",
+    "program",
+    "terminals",
+];
 
 /// The names that only a driver may contain, in any case. `rex` counts only as a word
 /// of its own, also in `RexWindow`, because others contain these letters: `OsStrExt`.
@@ -75,11 +92,9 @@ const PRINTING: &[&str] = &["dbg!", "eprint!", "eprintln!", "print!", "println!"
 
 /// How many lines outside of the drivers have one of the [`NAMES`]. All other files have none.
 const NAMED: &[(&str, usize)] = &[
-    ("crates/pefleet-kernel/src/problems.rs", 1), // refuses a terminal that it has not heard of
-    ("crates/pefleet/src/adopt.rs", 23),
-    ("crates/pefleet/src/commands.rs", 3),
     ("crates/pefleet/src/drivers/mod.rs", 4), // one `pub mod` for each driver
-    ("crates/pefleet/src/settings.rs", 58),
+    ("crates/pefleet/src/drivers/terminals.rs", 3), // one line for each terminal
+    ("crates/pefleet/src/settings.rs", 11),
 ];
 
 /// Who uses something against the rules: the module, what it uses, and why that is so
@@ -159,6 +174,7 @@ fn check(
             let module: Vec<&str> = inside.trim_end_matches(".rs").split('/').collect();
             check_place(file, &module, &mut problems);
             check_uses(file, &module, &text, exceptions, &mut needed, &mut problems);
+            check_only(file, &module, &text, &mut problems);
             if module[0] == "drivers" && module.get(1).is_some_and(|name| DRIVERS.contains(name)) {
                 continue;
             }
@@ -302,6 +318,26 @@ fn check_uses<'a>(
     }
 }
 
+/// Does a module that is in [`ONLY`] use nothing else of pefleet?
+fn check_only(file: &str, module: &[&str], text: &str, problems: &mut Vec<String>) {
+    let Some((name, only)) = ONLY.iter().find(|(name, _)| *name == module[0]) else {
+        return;
+    };
+    let mut found = BTreeSet::new();
+    for (line, path) in paths_from_the_top(module, text) {
+        let part = path.first().filter(|part| *part != name);
+        found.extend(part.filter(|part| !only.contains(part)).map(|p| (line, *p)));
+    }
+    let kernel = paths(text, "pefleet_kernel");
+    found.extend(kernel.iter().map(|(line, _)| (*line, "pefleet_kernel")));
+    for (line, what) in found {
+        let only = only.join("` and `");
+        problems.push(format!(
+            "{file}:{line} uses `{what}`, but `{name}` may only use `{only}` of pefleet. It shows what is in the object, so put what it needs there, or let the caller pass it in."
+        ));
+    }
+}
+
 /// Has the file as many lines with names of tools as we know of?
 fn check_names(file: &str, found: &[(usize, &str)], known: usize) -> Option<String> {
     let count = found.len();
@@ -329,9 +365,11 @@ fn check_names(file: &str, found: &[(usize, &str)], known: usize) -> Option<Stri
     let repair = if file.starts_with(KERNEL) {
         "The rules of the kernel are the same for all tools. Let the caller in crates/pefleet find out what depends on the tool, and pass in the answer."
     } else if file.strip_prefix(PROGRAM) == Some("settings.rs") {
-        "This file picks the drivers and reads their settings, so a new driver or a new setting of one is named here. Anything else about a tool belongs in its driver."
+        "This file picks the drivers, and reads the settings of those that are no terminals. Anything else about a tool belongs in its driver. For a terminal, that is its `KIND`."
     } else if file.strip_prefix(PROGRAM) == Some("drivers/mod.rs") {
         "This file has the traits, which are the same for all tools, and one `pub mod` for each driver. Anything else about a tool belongs in its driver."
+    } else if file.strip_prefix(PROGRAM) == Some("drivers/terminals.rs") {
+        "This file has one line for each terminal. Anything else about one belongs in the `KIND` in its driver."
     } else {
         "Only the driver of a tool in drivers/ knows its name, so that another tool needs no change here. Put what depends on the tool behind a trait in drivers/mod.rs, such as `Terminal`, and ask that."
     };
@@ -546,6 +584,24 @@ fn a_module_does_not_use_what_is_further_out() {
     assert_told(&told(file, after_the_tests), &["src/facts.rs:4"]);
     let in_another_file = "#[cfg(test)]\nmod tests;\nuse crate::rounds;";
     assert_told(&told(file, in_another_file), &["src/facts.rs:3"]);
+}
+
+#[test]
+fn the_view_knows_only_the_object_and_the_screen() {
+    let file = "crates/pefleet/src/top/panels.rs";
+    for (text, what) in [
+        ("\nuse crate::engine::now;", "`engine`"),
+        ("\nuse crate::{screen::Grid, store::Store};", "`store`"),
+        ("\nuse super::super::settings;", "`settings`"),
+        ("\nuse pefleet_kernel::Queue;", "`pefleet_kernel`"),
+    ] {
+        assert_told(
+            &told(file, text),
+            &["top/panels.rs:2", what, "`screen` and `state`"],
+        );
+    }
+    let fine = "use super::object::text;\nuse crate::{screen::Grid, state::Watcher, top::full};";
+    assert!(told(file, fine).is_empty());
 }
 
 #[test]

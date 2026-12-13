@@ -53,10 +53,18 @@ fn terminal(settings: &Settings, goal: &Goal) -> Option<Box<dyn Terminal>> {
 /// For everybody who does not know what to do without an answer
 pub const NO_ANSWER: &str = "the terminal does not answer";
 
-/// What the terminal says about the worker. There is none in a terminal that does not exist.
+/// What the terminal says about the worker. If somebody has written a name into the queue that no terminal has, the
+/// worker may still run in the one that was there before.
 pub fn presence(settings: &Settings, goal: &Goal) -> Presence {
     let terminal = terminal(settings, goal);
-    terminal.map_or(Presence::Gone, |t| t.state(&Handle::of(goal).worker()))
+    terminal.map_or(Presence::NoAnswer, |t| t.state(&Handle::of(goal).worker()))
+}
+
+/// The reason why nobody can work on this goal, if its terminal does not exist
+pub fn without_terminal(settings: &Settings, goal: &Goal) -> Option<String> {
+    let name = backend(settings, goal);
+    let missing = settings.terminal(name).is_none();
+    missing.then(|| format!("there is no terminal called {name}"))
 }
 
 /// The record of the session that got the current request

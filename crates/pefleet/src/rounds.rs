@@ -18,7 +18,7 @@ use crate::checks::Locks;
 use crate::drivers::Presence;
 use crate::engine::{Engine, Failure, now, write_entry};
 use crate::project::{self, Standing};
-use crate::{daemon, facts, files, store, verdicts};
+use crate::{daemon, facts, files, history, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
@@ -286,6 +286,18 @@ impl Engine {
         let post = daemon::take(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
         post.announce()?;
+        let pid = process::id();
+        let limit = self.settings.kernel.max_parallel;
+        self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
+        let ended = self.rounds(&post);
+        // Another home in its place has a history of its own.
+        if !post.is_lost() {
+            self.remember(&[history::stop(now(), pid)]);
+        }
+        ended
+    }
+
+    fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
         // Nobody knows whether the last process has sent the prompt.
         self.each(is_launching, "recovering the launch", |id| {
             self.recover(id, is_launching)
@@ -300,7 +312,7 @@ impl Engine {
         let mut waiting = false;
         let mut told = BTreeSet::new();
         loop {
-            // Not an entry in the log, which would create the home again.
+            // Not an entry in the log, which has usually gone with the home, or belongs to another one now.
             if post.is_lost() {
                 let home = self.settings.home.display();
                 return Err(Failure::Told(format!(
@@ -353,9 +365,25 @@ impl Engine {
     /// allow another version, and only the next daemon uses it.
     fn look_at_project(&self, told: &mut BTreeSet<Option<String>>) {
         let (found, what) = match self.settings.standing() {
-            Standing::New(found) => (found, "there are files for pefleet in"),
-            Standing::Changed(found) => (found, "there is another version of"),
-            Standing::Gone(found) => (found, "there is no longer a"),
+            // It may be there for other tools, so nobody is called for it.
+            Standing::New(found) if found.dir.is_none() => {
+                if told.insert(found.version) {
+                    self.log(&format!(
+                        "PROJECT new worktrees do not get the files that {} names, until you have allowed it with: {}",
+                        project::INCLUDE,
+                        self.settings.command("allow")
+                    ));
+                }
+                return;
+            }
+            Standing::New(found) => {
+                let names = found.names();
+                (found, format!("there are files for pefleet in {names}"))
+            }
+            Standing::Changed(found, names) => {
+                (found, format!("there is another version of {names}"))
+            }
+            Standing::Gone(found, names) => (found, format!("there is no longer a {names}")),
             Standing::Unknown(why) => {
                 // No version has this name. It is no news about the project, so nobody is called.
                 if told.insert(Some("unknown".into())) {
@@ -372,8 +400,7 @@ impl Engine {
             return;
         }
         let news = format!(
-            "{what} {} on {}. Nothing changes until you have looked at it with: {}",
-            project::DIR,
+            "{what} on {}. Nothing changes until you have looked at it with: {}",
             found.reference,
             self.settings.command("allow")
         );
@@ -454,7 +481,7 @@ fn next(outlook: &Outlook, wait_human: bool, watches_done: impl FnOnce() -> bool
 
 /// Let the log have each panic of this process, with the place in the program. Nobody may be looking at the standard
 /// error, and the entry that follows from a panic in a round has only its text.
-pub fn note_panics(log: PathBuf) {
+pub fn note_panics(home: PathBuf, log: PathBuf) {
     panic::set_hook(Box::new(move |info| {
         let place = info.location();
         let place = place.map_or_else(|| "an unknown place".into(), ToString::to_string);
@@ -465,7 +492,7 @@ pub fn note_panics(log: PathBuf) {
         if trace.status() == BacktraceStatus::Captured {
             text += &format!("\n{trace}");
         }
-        write_entry(&log, &text);
+        write_entry(&home, &log, &text);
     }));
 }
 

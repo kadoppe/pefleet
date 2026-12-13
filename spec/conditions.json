@@ -873,6 +873,7 @@
       "head": "abcdef0123",
       "uncommitted": 0
     },
+    "moves": [{"at": 10000, "event": "approve", "goal": "a", "was": "look/gate", "since": 9000, "step": "two", "index": 2, "of": 3, "gate": false, "resources": [], "state": "waiting", "commit": "abcdef0123", "ready": 0}],
     "change": {
       "a": {
         "set": {

@@ -2,6 +2,7 @@
 
 use pefleet_kernel::json::same;
 use pefleet_kernel::problems::{branch_clashes, problems};
+use pefleet_kernel::waits::in_words;
 use pefleet_kernel::*;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -28,9 +29,12 @@ struct Expected {
     change: BTreeMap<String, Change>,
     added: Vec<Value>,
     removed: Vec<String>,
+    /// Keys beside `goals` that have another value after the event
+    top: Map<String, Value>,
     #[serde(rename = "do")]
     effects: Vec<Value>,
     refuse: Option<Value>,
+    moves: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -76,9 +80,18 @@ struct View {
     #[serde(default, deserialize_with = "given")]
     next_check: Option<Value>,
     outlook: Option<Value>,
+    openings: Option<Vec<Value>>,
     claimable: Option<Vec<String>>,
     #[serde(default)]
     waits_for: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    waits: BTreeMap<String, Value>,
+    #[serde(default)]
+    holds_up: BTreeMap<String, Vec<String>>,
+    order: Option<Vec<String>>,
+    /// `null` stands for none.
+    #[serde(default, deserialize_with = "given")]
+    bottleneck: Option<Value>,
     #[serde(default)]
     times: BTreeMap<String, Value>,
     #[serde(default)]
@@ -195,15 +208,45 @@ fn wrong_views(case: &View) -> Vec<String> {
         });
         answers.push(("outlook".into(), outlook.clone(), answer));
     }
+    if let Some(openings) = &case.openings {
+        let found = queue.openings().expect(&case.name);
+        let found = found.iter().map(|opening| {
+            let gate = opening.record["gate"].clone();
+            json!([opening.goal, gate, opening.at(), opening.status])
+        });
+        answers.push(("openings".into(), json!(openings), found.collect()));
+    }
     if let Some(claimable) = &case.claimable {
-        let found = queue.claimable(case.config.park_holds);
+        let found = queue.claimable(&case.config);
         let found: Vec<&str> = found.into_iter().map(Goal::id).collect();
         answers.push(("claimable".into(), json!(claimable), json!(found)));
     }
     for (id, reasons) in &case.waits_for {
         let next_round = queue.next_round(&case.config);
-        let answer = json!(queue.waits_for(goal(id), &next_round, &case.config));
-        answers.push((format!("waits_for of {id}"), json!(reasons), answer));
+        let answer = in_words(&queue.waits_for(goal(id), &next_round, &case.config));
+        answers.push((
+            format!("waits_for of {id}"),
+            json!(reasons.join(",")),
+            json!(answer),
+        ));
+    }
+    let waits = queue.waits(&case.config);
+    for (id, expected) in &case.waits {
+        let (_, on) = waits.all().find(|(goal, _)| goal.id() == id).expect(id);
+        answers.push((format!("waits of {id}"), expected.clone(), json!(on)));
+    }
+    for (id, others) in &case.holds_up {
+        let answer = json!(waits.holds_up(id));
+        answers.push((format!("holds_up of {id}"), json!(others), answer));
+    }
+    if let Some(order) = &case.order {
+        let order_found = queue.order(&case.config).into_iter();
+        let answer: Vec<&str> = order_found.map(Goal::id).collect();
+        answers.push(("order".into(), json!(order), json!(answer)));
+    }
+    if let Some(bottleneck) = &case.bottleneck {
+        let answer = json!(waits.bottleneck(case.now));
+        answers.push(("bottleneck".into(), bottleneck.clone(), answer));
     }
     for (id, times) in &case.times {
         let answer = json!(goal(id).times(case.now));
@@ -339,6 +382,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         goal.extend(change.set.clone());
     }
     goals.extend(expected.added.iter().cloned());
+    after.as_object_mut().unwrap().extend(expected.top.clone());
     let mut actual = decision.queue.to_json();
     let records = ["times", "usage"];
     for record in records.iter().filter(|r| file != format!("{r}.json")) {
@@ -353,6 +397,12 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
     let wanted = Value::from(expected.effects.clone());
     if !same(&effects, &wanted) {
         return Err(format!("expected: {wanted}\nactual:   {effects}"));
+    }
+    if let Some(wanted) = &expected.moves {
+        let moves = json!(times::moves(&queue, &decision.queue, &event, case.now));
+        if !same(&moves, wanted) {
+            return Err(format!("expected moves: {wanted}\nactual:         {moves}"));
+        }
     }
     Ok(())
 }

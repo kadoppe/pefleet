@@ -9,7 +9,7 @@ Usage: pefleet <command> [arguments]
                              --pipeline NAME     steps from pipelines/NAME.json
                              --artifact PATH     a file that must exist at the end (repeatable)
                              --timeout-min N     --cwd DIR      --base REF
-                             --copy PATH         --setup CMD    --backend herdr|rex|tmux
+                             --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
                              --ask-person        no gate opens without a person, whatever its conditions say
                            --after, --resources, --artifact and --copy add up when they are repeated.
@@ -38,10 +38,20 @@ Usage: pefleet <command> [arguments]
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   ask-person <id>... | --all
                            from now on, no gate of these goals opens without a person
+  opened [--since 12h|2d|"YYYY-MM-DD HH:MM"] [--json]
+                           show which gates opened without a person, the newest last, also those of goals that
+                           were removed
   gates                    print the goals waiting at a gate as JSON (for review tools)
+  state [--span 3h] [--work]
+                           print everything about the queue as one JSON object, for programs that show it. --span
+                           is how far back its history goes. --work adds what the workers use their tools for,
+                           which can contain secrets
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
+  top --from FILE [--still]
+                           show the state of a queue from FILE on the whole screen, and read FILE again each second.
+                           --still leaves out what moves only for decoration
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
                            The first call ends at once if goals wait already, later ones only for news

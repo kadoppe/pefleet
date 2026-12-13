@@ -45,12 +45,25 @@ impl Action {
 /// once. What was ignored at the start stays ignored, as with `nohup`.
 pub fn listen() -> &'static AtomicBool {
     for signal in SIGNALS {
-        let action = handle(signal, note, libc::SA_RESTART | libc::SA_RESETHAND);
-        if action.old.sa_sigaction == libc::SIG_IGN {
-            action.restore();
-        }
+        listen_to(signal, libc::SA_RESTART | libc::SA_RESETHAND);
     }
     &STOP
+}
+
+/// For whoever has changed the terminal and must put it back in any case: also SIGQUIT sets the flag, and no signal ends
+/// pefleet at once. Each one interrupts a call that waits, such as writing to a terminal that takes nothing.
+pub fn listen_all() -> &'static AtomicBool {
+    for signal in SIGNALS.into_iter().chain([libc::SIGQUIT]) {
+        listen_to(signal, 0);
+    }
+    &STOP
+}
+
+fn listen_to(signal: libc::c_int, flags: libc::c_int) {
+    let action = handle(signal, note, flags);
+    if action.old.sa_sigaction == libc::SIG_IGN {
+        action.restore();
+    }
 }
 
 /// What a shell reports for a program that the signal has ended

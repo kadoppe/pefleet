@@ -5,43 +5,19 @@
 mod common;
 
 use std::fs;
-use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
 use common::{Session, outcome, worker, write};
 use common::{
-    Stage, executable, git, now, plain, put, read, repository, root, run, run_git, script,
+    Stage, executable, expect, git, now, plain, put, read, repository, root, run, run_git, script,
 };
 use pefleet::request::Requests;
 use pefleet::settings::Settings;
 use pefleet::{commands, extension};
 use pefleet_kernel::{Answer, Goal, Queue, What};
 use serde_json::{Value, json};
-
-/// Compare a text with a file in `texts/`.
-fn expect(name: &str, actual: &str) {
-    let file = root().join("crates/pefleet/tests/texts").join(name);
-    let expected = read(&file);
-    if actual == expected {
-        return;
-    }
-    let new = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    write(&new, actual);
-    let differs = |(a, b): &(&str, &str)| a != b;
-    let (old, now) = (expected.lines(), actual.lines());
-    let same = old.zip(now).take_while(|pair| !differs(pair)).count();
-    let line = |text: &str| text.lines().nth(same).unwrap_or("(the end)").to_string();
-    panic!(
-        "texts/{name} differs at line {}. See: diff {} {}\nexpected: {}\nactual:   {}",
-        same + 1,
-        file.display(),
-        new.display(),
-        line(&expected),
-        line(actual)
-    );
-}
 
 /// Run commands one after the other, and write down what each of them prints. Lines of the standard error
 /// begin with "! ".
@@ -197,6 +173,61 @@ fn what_people_see_of_a_queue() {
         text += &format!("=== {title}\n{seen}\n");
     }
     expect("looking.txt", &text);
+}
+
+/// The times are local ones, so this is the same everywhere.
+#[test]
+fn what_has_opened_without_a_person() {
+    let stage = Stage::new();
+    let at = |time: &str| pefleet::engine::seconds(&format!("{time}:00")).unwrap();
+    let opening = |gate: &str, time: &str, more: Value| {
+        let mut opening =
+            json!({"gate": gate, "at": at(time), "source": "gate/small", "via": "conditions"});
+        let keys = opening.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        opening
+    };
+    let (base, commit) = ("1a2b3c4d5e6f7a8b9c0d", "3f2a9c1d7e6f5a4b3c2d");
+    let small = json!({"base": base, "commit": commit, "said": "gate/small: 12 lines in 2 files"});
+    let odd = json!({"base": null, "commit": commit, "said": format!("gate/small: \u{1b}[2J{}", "x".repeat(130))});
+    put(
+        &stage,
+        &json!([
+            {"id": "typo-in-help", "prompt": "x", "status": "done", "repo": "/r", "approvals": [
+                opening("design-review", "2026-12-13 22:05", odd),
+                {"gate": "other", "at": at("2026-12-14 06:00"), "source": "human", "via": "cli"},
+                opening("await-review", "2026-12-14 03:12", small.clone())]},
+            {"id": "waits", "prompt": "x", "status": "gate"}
+        ]),
+    );
+    let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let mut gone = opening("await-review", "2026-12-14 04:40", small);
+    gone["goal"] = json!("slow-list");
+    let mut bare = opening("await-review", "2026-12-12 23:59", json!({}));
+    bare["goal"] = json!("slow-list");
+    queue["opened"] = json!([bare, gone]);
+    write(&stage.queue(), &queue.to_string());
+    let before = read(&stage.queue());
+
+    let commands: &[&[&str]] = &[
+        &["opened"],
+        &["opened", "--since", "2026-12-14 03:12"],
+        &["opened", "--since", "2026-12-14 04:41"],
+        &["opened", "--since", "2026-12-14 04:41", "--json"],
+        &["opened", "--json"],
+        &["opened", "a"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    for (time, name) in [
+        ("2026-12-14 04:40", "AT-4"),
+        ("2026-12-14 03:12", "AT-3"),
+        ("2026-12-13 22:05", "AT-2"),
+        ("2026-12-12 23:59", "AT-1"),
+    ] {
+        text = text.replace(&at(time).to_string(), name);
+    }
+    expect("opened.txt", &text);
+    assert_eq!(read(&stage.queue()), before);
 }
 
 /// What `times` prints about goals in all kinds of situations. Times that go on have room for some seconds.
@@ -385,9 +416,11 @@ fn what_check_says_about_the_files_that_a_goal_names() {
     second["steps"] = json!([
         {"name": "one", "prompt_file": "none.md", "checks": ["no/check", {"run": "github/pr"}]},
         {"name": "two", "type": "gate", "watch": ["mine"], "watch_checks": [{"run": "no/such"}]},
-        {"name": "three", "prompt_file": "own.md"}
+        {"name": "three", "prompt_file": "own.md", "checks": ["plain"]},
+        {"name": "four", "prompt_file": "/no/such.md"}
     ]);
     put(&stage, &json!([goal("a"), second]));
+    write(&stage.home().join("extensions/plain"), "exit 0");
     write(&stage.home().join("prompts/own.md"), "x");
     let mut text = session(&stage, "herdr", &[&["check"]]);
     // `list` leaves the cell out if a goal has no status.
@@ -711,18 +744,22 @@ fn the_help_goes_to_whoever_asks_for_it() {
     let stage = Stage::new();
     for words in [&[][..], &["help"], &[""], &["-h"]] {
         let found = run(&stage, "herdr", words, "");
-        let expected = (Some(0), commands::USAGE, "");
+        let expected = (Some(0), &*commands::usage(), "");
         assert_eq!(
             (found.code, &*found.out, &*found.err),
             expected,
             "{words:?}"
         );
     }
-    for line in ["Usage: pefleet <command>", "  --version  "] {
-        assert!(commands::USAGE.contains(line), "{line}");
+    for line in [
+        "Usage: pefleet <command>",
+        "  --version  ",
+        " --backend herdr|rex|tmux\n",
+    ] {
+        assert!(commands::usage().contains(line), "{line}");
     }
     let found = run(&stage, "herdr", &["nonsense"], "");
-    let expected = (Some(2), "", commands::USAGE);
+    let expected = (Some(2), "", &*commands::usage());
     assert_eq!((found.code, &*found.out, &*found.err), expected);
 }
 
@@ -1048,13 +1085,27 @@ fn what_an_extension_says_is_read_like_this() {
         (
             "echo 'rm -rf x'; seq 5 >&2; exit 1",
             Answer::Broken,
-            "it is broken (exit code 1): 3 4 5  ",
+            "it is broken (exit code 1) [extensions/team/mine, output in extension-logs/a.team.mine.err and .out]: 3 4 5",
         ),
-        ("exit 124", Answer::Broken, "it is broken (exit code 1):  "),
+        (
+            "echo 'one test fails'; echo ' ' >&2; exit 1",
+            Answer::Broken,
+            "it is broken (exit code 1) [extensions/team/mine, output in extension-logs/a.team.mine.out]: one test fails",
+        ),
+        (
+            "exit 124",
+            Answer::Broken,
+            "it is broken (exit code 1) [extensions/team/mine]: it has written nothing",
+        ),
+        (
+            "# pefleet-needs: no-such-tool bash pefleet>=999.1 pefleet>=0.1\ntouch ran",
+            Answer::Broken,
+            "it needs no-such-tool, which is not in the PATH of pefleet; pefleet 999.1 or later, and this is VERSION (a daemon keeps its version until it is restarted)",
+        ),
         (
             "sleep 30 & echo begun; wait",
             Answer::Later,
-            "it took longer than 1s",
+            "it took longer than 1s (PEFLEET_EXTENSION_TIMEOUT_SECS)",
         ),
     ] {
         let limit = if text.starts_with("sleep") { "1" } else { "60" };
@@ -1064,17 +1115,99 @@ fn what_an_extension_says_is_read_like_this() {
             text,
             &[("PEFLEET_EXTENSION_TIMEOUT_SECS", limit)],
         );
-        assert_eq!(found, (answer, message.into()), "{text}");
+        let message = message.replace("VERSION", env!("CARGO_PKG_VERSION"));
+        assert_eq!(found, (answer, message), "{text}");
     }
+    assert!(!stage.dir.join("ran").exists(), "it lacks what it needs");
+    let (_, missing) = extend(&stage, &goal, "no-such-tool", &[]);
+    let start = "it is broken (exit code 127) [extensions/team/mine, output in extension-logs/a.team.mine.err]: ";
+    assert!(missing.starts_with(start), "{missing}");
+    assert!(missing.contains("no-such-tool: command not found"));
     // 0 means no limit.
     let no_limit = [("PEFLEET_EXTENSION_TIMEOUT_SECS", "0")];
     let long = extend(&stage, &goal, "printf '%05000d' 5", &no_limit);
     assert_eq!((long.0, long.1.len()), (Answer::Fine, 4000));
     let nowhere = json!({"id": "a", "prompt": "x", "workdir": "/no/such/directory"});
-    assert_eq!(extend(&stage, &nowhere, "exit 0", &[]).0, Answer::Broken);
+    let gone = "it is broken (exit code 1) [extensions/team/mine]: there is no directory /no/such/directory to run it in";
+    assert_eq!(
+        extend(&stage, &nowhere, "exit 0", &[]),
+        (Answer::Broken, gone.into())
+    );
     let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
     let found = answer(&stage.settings(&[]), &queue.goals()[0], "none");
     assert_eq!(found, (Answer::Broken, "there is no such extension".into()));
+}
+
+/// The copies of pefleet are in directories whose names say nothing, and the copy of a project has to stay as it is.
+#[test]
+fn whose_extension_is_broken() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
+    let mut settings = stage.settings(&[]);
+    settings.dir = stage.home().join("shipped/1");
+    let project = stage.home().join("project/1a2b");
+    fs::create_dir_all(&project).unwrap();
+    settings.project.dir = Some(project.clone());
+    for (place, whose) in [
+        (settings.dir.clone(), " of pefleet"),
+        (project.clone(), " of the project"),
+        (stage.home(), ""),
+    ] {
+        let path = place.join("extensions/mine");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        script(&path, "#!/bin/bash\necho oh; exit 3");
+        let (_, message) = answer(&settings, &queue.goals()[0], "mine");
+        let expected = format!(
+            "it is broken (exit code 3) [extensions/mine{whose}, output in extension-logs/a.mine.out]: oh"
+        );
+        assert_eq!(message, expected);
+    }
+
+    fs::remove_file(stage.home().join("extensions/mine")).unwrap();
+    let path = project.join("extensions/mine");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o444)).unwrap();
+    let (_, message) = answer(&settings, &queue.goals()[0], "mine");
+    let repair = "git update-index --chmod=+x .pefleet-project/extensions/mine, commit that to the base branch, and use allow";
+    let start = format!(
+        "it is broken (exit code 126) [extensions/mine of the project]: not executable. Repair: {repair}"
+    );
+    assert_eq!(message, start);
+}
+
+#[test]
+fn a_line_about_needs_that_cannot_be_read() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    for word in ["bash,", "pefleet>=soon", "pefleet=0.6", "bin/tool"] {
+        let text = format!("# pefleet-needs: {word}");
+        let why = format!(
+            "it needs \"{word}\", which is no name of a program and no version. Write it like this: # pefleet-needs: jq gh pefleet>=0.6"
+        );
+        assert_eq!(extend(&stage, &goal, &text, &[]), (Answer::Broken, why));
+    }
+    assert_eq!(
+        extend(&stage, &goal, "# pefleet-needs: /bin/sh", &[]).0,
+        Answer::Fine
+    );
+}
+
+/// The extensions take the GitHub CLI from this setting, so what is in the PATH does not matter.
+#[test]
+fn the_github_cli_of_the_setting_is_enough() {
+    let stage = Stage::new();
+    let goal = json!({"id": "a", "cwd": *stage.dir, "prompt": "x"});
+    let gh = |path: &str| {
+        let text = "# pefleet-needs: gh\necho ran";
+        extend(&stage, &goal, text, &[("PEFLEET_GH", path)])
+    };
+    let asked = stage.dir.join("asked");
+    let own = stage.dir.join("my-gh");
+    script(&own, &format!("#!/bin/bash\ntouch '{}'", asked.display()));
+    assert_eq!(gh(&own.display().to_string()), (Answer::Fine, "ran".into()));
+    assert!(!asked.exists(), "nobody asks GitHub before a run");
+    let why = "it needs /no/such/gh, but there is no such program";
+    assert_eq!(gh("/no/such/gh"), (Answer::Broken, why.into()));
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! Workers in Herdr, which finds an agent by its name.
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::thread::sleep;
@@ -8,11 +9,35 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::program::{End, Outputs, Program};
+use super::terminals::{Kind, Needs};
 use super::{
     AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, NoAnswer, Opening, Place,
     Presence, Probe, SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json,
     last_lines, not_found, program::text, too_late, with_version,
 };
+
+pub const KIND: Kind = Kind {
+    name: "herdr",
+    settings: &[("PEFLEET_HERDR", "herdr"), ("PEFLEET_STTY", "stty")],
+    marks: &["HERDR_"],
+    build,
+};
+
+fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
+    let inside = needs.environment.get(OsStr::new("HERDR_ENV"));
+    Ok(Box::new(Herdr {
+        program: needs.program("PEFLEET_HERDR"),
+        read_lines: needs.values.count("PEFLEET_READ_LINES")?,
+        limits: needs.limits(),
+        handover_limit: Duration::from_secs(10),
+        stop: needs.stop,
+        inside: inside.is_some_and(|value| value == "1"),
+        ps: needs.program("PEFLEET_PS"),
+        stty: needs.program("PEFLEET_STTY"),
+        ready_secs: 60,
+        second: Duration::from_secs(1),
+    }))
+}
 
 pub struct Herdr {
     pub program: Program,
@@ -431,7 +456,16 @@ impl Terminal for Herdr {
     }
 }
 
+/// Without a name, take the present one away.
+fn rename_words<'a>(target: &'a str, name: Option<&'a str>) -> [&'a str; 4] {
+    ["agent", "rename", target, name.unwrap_or("--clear")]
+}
+
 impl Handover for Herdr {
+    fn title(&self) -> &'static str {
+        "Herdr"
+    }
+
     fn find(&self, target: &str) -> Result<FoundAgent, String> {
         let (answered, out) = self.handover_call(&["agent", "get", target]);
         let answer = json(&out, "/result/agent");
@@ -450,10 +484,14 @@ impl Handover for Herdr {
     }
 
     fn rename(&self, target: &str, name: Option<&str>) -> Result<(), String> {
-        match self.handover_call(&["agent", "rename", target, name.unwrap_or("--clear")]) {
+        match self.handover_call(&rename_words(target, name)) {
             (true, _) => Ok(()),
             (false, out) => Err(error_of(&out)),
         }
+    }
+
+    fn undo(&self, target: &str, name: Option<&str>) -> String {
+        format!("herdr {}", rename_words(target, name).join(" "))
     }
 }
 

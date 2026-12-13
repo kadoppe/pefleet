@@ -1022,6 +1022,15 @@ fn tmux_prompt_that_somebody_stops_at_once_did_not_arrive() {
 }
 
 #[test]
+fn tmux_prompt_is_not_taken_for_an_earlier_one_with_the_same_text() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    assert_eq!(give(&tmux, &place).0, SENT_ONCE);
+    stage.behave(NAME, "nodeliver");
+    assert_eq!(give(&tmux, &place).0, Delivery::NotRepeated);
+}
+
+#[test]
 fn tmux_prompt_reaches_a_worker_that_is_busy() {
     let stage = Stage::new();
     let (tmux, place) = in_tmux(&stage);

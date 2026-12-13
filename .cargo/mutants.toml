@@ -11,6 +11,7 @@ examine_globs = [
     "crates/pefleet-kernel/src/queue.rs",
     "crates/pefleet-kernel/src/times.rs",
     "crates/pefleet-kernel/src/usage.rs",
+    "crates/pefleet-kernel/src/waits.rs",
 ]
 
 # The random sequences take seconds without optimization, for every mutant.
