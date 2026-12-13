@@ -169,8 +169,8 @@ failures explicitly.
 
 A goal that was parked because its next step could not begin has not crashed. The functions that start
 a step therefore end with an exit status of their own once they have parked the goal and the reason is
-in the queue. Every other failure counts as a crash and is logged as one. If parking itself fails, that
-is a crash too.
+in the queue. The round takes any other failure status for a crash. That includes a goal that could not
+be parked because the queue could not be written.
 
 ## How completion is decided
 

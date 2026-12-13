@@ -378,7 +378,16 @@ worker_exits_after_its_step() {
 
 test_next_step_without_a_new_worker_is_no_crash() {
   worker_exits_after_its_step < /dev/null; behave a start-blocked; quiet p tick
-  eq park "$(status a)"; parked_without_crash "$(field a .park_reason)"; eq 1 "$(prompts a)"
+  parked_without_crash "the agent stopped at a dialog right after it started"; eq 1 "$(prompts a)"
+}
+
+test_next_step_without_a_place_for_its_worker_is_no_crash() {
+  local tool; worker_exits_after_its_step < /dev/null
+  for tool in herdr rex; do
+    printf '#!/usr/bin/env bash\ncase "$1" in workspace|new) exit 1 ;; esac\nexec "%s" "$@"\n' "$ROOT/tests/fake-$tool" > "$T/$tool"; chmod +x "$T/$tool"
+  done
+  PEFLEET_HERDR="$T/herdr" PEFLEET_REX="$T/rex" quiet p tick
+  parked_without_crash "cannot create a "; eq 1 "$(opened)"; eq 1 "$(prompts a)"
 }
 
 test_next_step_without_its_worktree_is_no_crash() {
