@@ -1,7 +1,8 @@
 //! Questions to git about a repository. Nothing here changes one.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::program::Program;
@@ -109,6 +110,14 @@ impl Repo<'_> {
         ])
     }
 
+    /// Could somebody commit here? Otherwise git says what it does not know about them.
+    pub fn identity(&self) -> Result<(), String> {
+        match self.git.merged(&self.args(&["var", "GIT_COMMITTER_IDENT"])) {
+            (true, _) => Ok(()),
+            (false, why) => Err(why),
+        }
+    }
+
     pub fn branch_tip(&self, branch: &str) -> Option<String> {
         self.commit(&format!("refs/heads/{branch}"))
     }
@@ -177,5 +186,28 @@ impl Repo<'_> {
     pub fn status(&self) -> Vec<String> {
         let status = self.git.stdout(&self.args(&["status", "--porcelain"]));
         status.lines().map(String::from).collect()
+    }
+
+    /// The files that git tracks, as paths from the top of the working tree, which this directory has to be. Staged
+    /// ones count, and a link or a submodule is one entry. Fails if git cannot tell, because no files would mean
+    /// something else.
+    pub fn tracked(&self) -> Result<Vec<PathBuf>, String> {
+        let files = self.paths(&["ls-files", "-z"])?;
+        // While a clone is being checked out, and after that has failed, there are files but no index.
+        if files.is_empty() && self.commit("HEAD").is_some() {
+            return self.paths(&["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
+        }
+        Ok(files)
+    }
+
+    fn paths(&self, args: &[&str]) -> Result<Vec<PathBuf>, String> {
+        let args = self.args(args);
+        let (known, files) = self.git.bytes(&args);
+        if !known {
+            return Err(self.git.merged(&args).1);
+        }
+        let files = files.split(|byte| *byte == 0);
+        let files = files.filter(|file| !file.is_empty());
+        Ok(files.map(|file| OsStr::from_bytes(file).into()).collect())
     }
 }

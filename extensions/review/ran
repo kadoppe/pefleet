@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# pefleet-needs: jq
 # Check that the worker started another agent during this step, to review its work. A review from before
 # the step, for example before a rejection, does not count.
 #   PEFLEET_REVIEW_AGENT   the type of agent that has to run. Empty: any agent, whatever its task was

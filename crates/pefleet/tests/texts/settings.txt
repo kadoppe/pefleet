@@ -1,5 +1,6 @@
 $ pefleet init
 Created DIR/home/mine.json
+To see whether anything is missing for the first goal: PEFLEET_HOME=DIR/home pefleet doctor
 $ pefleet add a x
 Added a
 $ pefleet done a

@@ -12,7 +12,7 @@
 #   - be a single file that can be copied, linked and replaced by a rename
 #   - find pipelines/, prompts/ and extensions/ with the content of this repository
 #   - stay the process that was started, also for run. A wrapper has to use exec
-#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_PS and PEFLEET_NOTIFY instead of the real ones
+#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_CLAUDE, PEFLEET_PS and PEFLEET_NOTIFY instead of the real ones
 #   - read queue.json again for every decision, and replace it with a rename
 #   - share the queue with other versions of pefleet. The lock is the directory queue.json.lock with the PID of
 #     its owner in the file pid, and is stale only if that process is dead. The file comes a moment after the
@@ -40,9 +40,12 @@ setup() {
   # Settings from outside, or from a check in which this suite runs, must not count
   # shellcheck disable=SC2086
   unset ${!PEFLEET_@}
+  # Nor must the terminal in which this suite runs. pefleet would give its tab another name
+  # shellcheck disable=SC2086
+  unset ${!HERDR_@} ${!REX_@}
   # git finds no repository above this directory, wherever TMPDIR is. One at its top would be found
   export GIT_CEILING_DIRECTORIES="${T%/*}"
-  export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex"
+  export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex" PEFLEET_CLAUDE="$ROOT/tests/fake-claude"
   export PEFLEET_BACKEND="${TEST_BACKEND:-herdr}" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   # Every backend reports through the stub, so that no test raises a real desktop notification
   export PEFLEET_NOTIFY="$ROOT/tests/fake-notify"
@@ -4788,7 +4791,7 @@ in_dir() { local dir="$1"; shift; ( cd "$T/$dir" && exec env -u PEFLEET_HOME "$P
 
 test_one_queue_for_the_whole_repository() {
   setup_unwrapped
-  eq "Created $T/repo/.pefleet/queue.json" "$(in_dir repo/sub init)"
+  eq "Created $T/repo/.pefleet/queue.json" "$(in_dir repo/sub init | head -1)"
   has "$(in_dir linked init 2>&1)" "already exists: $T/repo/.pefleet/queue.json"
   quiet in_dir repo add a "A"; quiet in_dir repo/sub add b "B"; quiet in_dir linked/sub add c "C"; quiet in_dir linked add d "D" --cwd sub
   for id in a b c; do eq "$T/repo" "$(field "$id" .cwd)" "$id means the same as from the top"; done
@@ -4837,12 +4840,45 @@ test_old_queue_in_a_subdirectory_is_not_lost() {
   eq "OK: $T/repo/sub/.pefleet" "$(in_dir linked check 2>&1)"
 }
 
+test_doctor() {
+  setup_repo; export HERDR_ENV=1
+  # There may be no agent on this machine, and a real one must not be called
+  mkdir "$T/bin"; printf '#!/bin/sh\necho "2.1.346 (Claude Code)"\n' > "$T/bin/claude"; chmod +x "$T/bin/claude"
+  PATH="$T/bin:$PATH"
+  local out before; before=$(find "$T" | grep -v "^$STUB" | sort)
+  out=$(p doctor) || fail "doctor fails although nothing is missing: $out"
+  has "$out" "Claude Code 2.1.346"; has "$out" "State: $PEFLEET_HOME"
+  eq "Nothing found that would stop a goal." "$(tail -1 <<< "$out")"
+  eq "$before" "$(find "$T" | grep -v "^$STUB" | sort)" "it leaves nothing behind"
+  # What stops every goal comes before what stops only some
+  p add a "A" --base gone >/dev/null; p add b "B" >/dev/null
+  rm "$T/bin/claude"
+  out=$(PEFLEET_AGENT_KIND="$T/bin/claude" p doctor); eq 1 $?
+  eq "Stops every goal:|Stops only some goals:|pefleet cannot tell whether this is fine, so look yourself:" \
+    "$(grep '^[^-].*:$' <<< "$out" | paste -s -d '|' -)"
+  has "$out" "- a: there is no gone in $T/repo to start from"
+  eq "2 things would stop a goal." "$(tail -1 <<< "$out")"
+  eq pending "$(status a)"; eq 0 "$(opened)"
+}
+
 test_adopt_from_inside_the_worktree() {
   existing_work; PEFLEET_HOME="$T/repo/.pefleet"; quiet in_dir repo init; echo 'exit 0' | ci
   mkdir "$OLD/below"
   local out; out=$(in_dir elsewhere/below adopt x "X" --steps-file ../../steps.json --branch feature/x --at impl --worktree .. 2>&1)
   has "$out" "worktree  $OLD"; has "$out" "To go back: pefleet rm x"
   eq "$T/repo" "$(field x .cwd)"; eq "$OLD" "$(field x .worktree)"
+}
+
+# --- The session for a person ---------------------------------------------------
+
+test_orchestrate_starts_one_session() {
+  setup_unwrapped; quiet in_dir repo init
+  in_dir linked/sub orchestrate "How is it going?" </dev/null; eq 7 $? "the exit code is that of the agent"
+  has "$(cat "$STUB/claude-started")" "pefleet: repo"; has "$(cat "$STUB/claude-started")" "How is it going?"
+  mv "$STUB/claude-started" "$STUB/before"
+  echo '[{"name": "pefleet: repo", "cwd": "/somewhere", "pid": 23, "sessionId": "0a1b"}]' > "$STUB/claude-sessions.json"
+  has "$(in_dir repo orchestrate 2>&1 </dev/null)" "running already, in /somewhere (process 23)"
+  ng test -e "$STUB/claude-started"
 }
 
 # --- Running the tests --------------------------------------------------------

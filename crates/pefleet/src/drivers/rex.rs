@@ -10,10 +10,10 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::processes::Processes;
-use super::program::{Program, text};
+use super::program::{End, Program, text};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Status, Terminal,
-    Worker, beginning, found, json, raw,
+    AT_A_DIALOG, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
+    Terminal, Worker, beginning, found, json, last_words, not_found, raw, with_version,
 };
 
 pub struct Rex {
@@ -56,7 +56,35 @@ impl Rex {
     }
 }
 
+/// Every command of Rex starts a missing server, unless it is told not to.
+const START_NOTHING: &str = "--autostart=false";
+
 impl Terminal for Rex {
+    fn look(&self, probe: &Probe) -> Look {
+        if self.program.find().is_none() {
+            let name = self.program.path.to_string_lossy();
+            let repair = "install Rex (https://www.superlogical.com/rex) and its command";
+            return Look::obstacle(not_found(&name), repair);
+        }
+        let rex = || with_version("Rex", &self.program, &[START_NOTHING, "version"], probe);
+        let repair = "see whether `rex ls` works in this terminal";
+        match self.program.limited(&[START_NOTHING, "ls", "--json"], probe) {
+            (End::Exited(0), _) => Look::Fine(rex()),
+            // The server could not be reached.
+            (End::Exited(4), _) => Look::Fine(format!(
+                "{} (no server is running; Rex starts one with the first goal, unless its autostart is switched off)",
+                rex()
+            )),
+            // It does not know the words.
+            (End::Exited(2), _) => Look::Unclear("this version of Rex cannot be asked without starting its server. See whether `rex ls` works in this terminal".into()),
+            (End::TimedOut, _) => Look::obstacle(
+                format!("Rex did not answer within {}s", probe.limit.as_secs()),
+                repair,
+            ),
+            (_, out) => Look::obstacle(format!("Rex does not answer: {}", last_words(&out)), repair),
+        }
+    }
+
     fn open(&self, opening: &Opening) -> Result<Place, String> {
         // --keep-open leaves the session of an agent that has exited. Nobody needs it once a new one
         // starts.
@@ -163,6 +191,24 @@ impl Terminal for Rex {
 
     fn close(&self, workspace: &str) -> bool {
         self.program.succeeds(&["kill", workspace])
+    }
+
+    /// A tab is a window here. Rex takes the one that contains the block of this variable. Without it, it would
+    /// take one that somebody may be looking at.
+    fn name_tab(
+        &self,
+        variable: &dyn Fn(&str) -> Option<String>,
+        name: &str,
+    ) -> Option<Result<(), String>> {
+        let block = variable("REX_BLOCK").filter(|block| !block.is_empty())?;
+        let mut program = self.program.clone();
+        program.env.push(("REX_BLOCK".into(), Some(block.into())));
+        let (renamed, out) = program.merged(&["window", "rename", name]);
+        Some(if renamed {
+            Ok(())
+        } else {
+            Err(beginning(&out))
+        })
     }
 
     fn notify(&self, title: &str, body: &str) {

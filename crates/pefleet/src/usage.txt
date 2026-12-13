@@ -25,6 +25,8 @@ Usage: pefleet <command> [arguments]
                              --backend --agent-args
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
+  doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.
+                           Changes nothing. Ends with 1 if something would stop a goal
   next                     print the goals that could start or resume now, without starting them
   tick                     run a single round
   run                      run rounds until every goal is done. Goals at a gate, parked or watched keep it waiting
@@ -41,6 +43,8 @@ Usage: pefleet <command> [arguments]
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)
+  orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
+                           The words are arguments for the agent
   help                     show this text
   --version                print the version
 
