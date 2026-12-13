@@ -8,6 +8,7 @@
 //! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
 
 mod conversation;
+mod login;
 mod usage;
 
 use std::collections::BTreeSet;
@@ -20,7 +21,7 @@ use serde_json::Value;
 
 use super::program::{End, Program};
 use super::{
-    Background, Conversation, Found, Harness, LaunchSpec, Look, Probe, Request, Running,
+    Background, Conversation, Found, Harness, LaunchSpec, Login, Look, Probe, Request, Running,
     last_words, not_found, version_in,
 };
 
@@ -90,16 +91,29 @@ impl Harness for ClaudeCode {
         }
     }
 
-    /// No file of the agent is read. Its settings come from several places, so a part of them proves nothing.
-    fn to_look_at(&self, dir: &Path) -> String {
+    fn login(&self, dir: &Path, own_args: &str, probe: &Probe) -> Login {
+        if !self.is_claude() {
+            return Login::Unknown;
+        }
+        let args = self.launch(Some(own_args)).args;
+        login::login(&Program::new(&self.kind), &args, dir, probe)
+    }
+
+    /// The trust and the permissions are not read from the files of the agent. They come from several places, so a
+    /// part of them proves nothing.
+    fn to_look_at(&self, dir: &Path, login: &Login) -> String {
         let (kind, dir) = (&self.kind, dir.display());
         if !self.is_claude() {
             return format!(
                 "login, trust and permissions of the agent: start {kind} once by hand in {dir}, and see whether it asks anything"
             );
         }
+        let what = match login {
+            Login::Unknown => "login, trust and permissions",
+            Login::Done | Login::Missing(_) => "trust and permissions",
+        };
         format!(
-            "login, trust and permissions of the agent: run `{kind}` once in {dir}. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there"
+            "{what} of the agent: run `{kind}` once in {dir}. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there"
         )
     }
 

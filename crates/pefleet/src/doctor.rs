@@ -11,7 +11,7 @@ use pefleet_kernel::json::items;
 use pefleet_kernel::{Goal, Queue, Status};
 
 use crate::commands::Done;
-use crate::drivers::{Foresight, Harness, Look, Obstacle, Probe, WorkspaceSpec};
+use crate::drivers::{Foresight, Harness, Login, Look, Obstacle, Probe, WorkspaceSpec};
 use crate::engine::{Engine, Failure, say};
 use crate::place::logical;
 use crate::request::Requests;
@@ -178,7 +178,9 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         report.add(Scope::Every, obstacle);
     }
     look_at_terminals(engine, probe, &unfinished, &mut report);
-    report.look(Scope::Every, settings.harness().look(probe));
+    let agent = settings.harness().look(probe);
+    let answers = matches!(agent, Look::Fine(_));
+    report.look(Scope::Every, agent);
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
 
@@ -193,12 +195,7 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         let repair = "set it to a program that exists, or leave it empty".into();
         report.add(Scope::Later, Obstacle { why, repair });
     }
-    for dir in dirs {
-        report.look(
-            Scope::Every,
-            Look::Unclear(settings.harness().to_look_at(&dir)),
-        );
-    }
+    look_at_logins(engine, probe, &unfinished, dirs, answers, &mut report);
     report
         .about
         .push(format!("State: {}", settings.home.display()));
@@ -400,6 +397,50 @@ fn look_at_places(
         dirs.insert(settings.cwd.clone());
     }
     dirs
+}
+
+/// Whether the agent finds a login in these directories, and what else a person has to look at there. A directory can
+/// bring a login of its own. An agent that does not answer is not asked again.
+fn look_at_logins(
+    engine: &Engine,
+    probe: &Probe,
+    goals: &[&Goal],
+    dirs: BTreeSet<PathBuf>,
+    answers: bool,
+    report: &mut Report,
+) {
+    let harness = engine.settings.harness();
+    let own: Vec<&str> = goals.iter().filter_map(|g| g.text("agent_args")).collect();
+    let own = own.join(" ");
+    let mut found = Vec::new();
+    for dir in dirs {
+        let login = match answers {
+            true => harness.login(&dir, &own, probe),
+            false => Login::Unknown,
+        };
+        let text = harness.to_look_at(&dir, &login);
+        report.look(Scope::Every, Look::Unclear(text));
+        found.push((dir, login));
+    }
+    if found.iter().all(|(_, login)| *login == Login::Done) {
+        report.fine.push("login".into());
+    }
+    let mut missing = found.iter().filter_map(|(dir, login)| match login {
+        Login::Missing(obstacle) => Some((dir, obstacle)),
+        _ => None,
+    });
+    // One login is enough for all of them.
+    if found.iter().all(|(_, l)| matches!(l, Login::Missing(_))) {
+        if let Some((_, obstacle)) = missing.next() {
+            report.add(Scope::Every, obstacle.clone());
+        }
+        return;
+    }
+    for (dir, Obstacle { why, repair }) in missing {
+        let why = format!("{why}, for goals in {}", dir.display());
+        let repair = repair.clone();
+        report.add(Scope::Some(BTreeSet::new()), Obstacle { why, repair });
+    }
 }
 
 /// What is known about the use of a program

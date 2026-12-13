@@ -42,7 +42,7 @@ You also need:
 
 Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
 
-[`pefleet doctor`](#check-or-doctor) says whether the terminal, the agent and git are there, and jq and the GitHub CLI if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux shows when a goal starts.
+[`pefleet doctor`](#check-or-doctor) says whether the terminal, the agent and git are there, whether you are logged in to Claude Code, and whether jq and the GitHub CLI are there if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux shows when a goal starts.
 
 ## Install
 
@@ -103,7 +103,7 @@ pefleet add hello "Write a short greeting in hello.txt and commit it" --artifact
 pefleet doctor
 ```
 
-`doctor` changes nothing. Repair what it lists under "Stops every goal" and "Stops only some goals", and run it again until the last line is `Nothing found that would stop a goal.` It cannot see whether Claude Code is logged in and trusts the new folder. So run `claude` once in this directory, answer what it asks, and leave it again.
+`doctor` changes nothing. Repair what it lists under "Stops every goal" and "Stops only some goals", and run it again until the last line is `Nothing found that would stop a goal.` It cannot see whether Claude Code trusts the new folder. So run `claude` once in this directory, answer what it asks, and leave it again.
 
 Start the daemon. It works in the background and exits when every goal is done.
 
@@ -117,7 +117,7 @@ From anywhere in the repository, see how it is going:
 pefleet list
 ```
 
-If Claude Code asks something after all, such as whether you trust the folder, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
+If Claude Code asks something after all, such as whether you trust the folder, or shows its first-run screen, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
 
 ```bash
 pefleet continue hello
@@ -1403,7 +1403,9 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 - What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. One that nothing here needs is never mentioned.
 - It looks at what the unfinished goals use. Without any, it looks at what the first one would get from the settings.
-- It cannot know whether the agent is logged in, trusts the directory and has enough permissions. It says where to look.
+- It asks Claude Code whether you are logged in, with `claude auth status`, in each directory that goals start from. An API key, a token, an `apiKeyHelper` and another provider such as Bedrock count as a login. Whether the key is valid, nobody asks.
+- It cannot tell about the login, and says so, if Claude Code is older than 2.1.325 or gives another answer. The same goes if Claude Code knows of no login, but a key may come from where `claude auth status` does not look: the `env` of a project's `.claude/settings.json`, or `--settings` in the arguments of the agent.
+- It cannot know whether the agent trusts the directory and has enough permissions. It says where to look.
 - The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several.
 - It calls `gh auth status` if a goal or a pipeline of your own needs the GitHub CLI. That asks GitHub, and it fails if the account in use has trouble on any host.
 - If a setting is invalid, it prints only that, like every other command. Repair it first.
