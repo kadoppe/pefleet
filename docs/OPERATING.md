@@ -1,5 +1,7 @@
 # Running a queue
 
+What to do with a parked goal is in [When something is in the way](TROUBLESHOOTING.md#dealing-with-a-parked-goal), and how to answer at a gate in [Gates](GATES.md#approving-and-rejecting).
+
 ## Talking to an agent about the queue
 
 You can let an agent add goals, report how they are going, and ask you for decisions. Start a session of Claude Code for that in the terminal you are in, from anywhere in the repository:

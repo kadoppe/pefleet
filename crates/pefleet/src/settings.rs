@@ -31,8 +31,8 @@ use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
 use crate::values::Values;
 
-/// README.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other settings in
-/// [`Settings::from_values`].
+/// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
+/// settings in [`Settings::from_values`].
 const DEFAULTS: [(&str, &str); 35] = [
     ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),

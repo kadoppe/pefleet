@@ -1,5 +1,7 @@
 # Gates
 
+How to put a gate into a pipeline is in [Steps, pipelines and landing](PIPELINES.md#steps-and-gates).
+
 ## Approving and rejecting
 
 ```bash

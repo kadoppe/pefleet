@@ -5,6 +5,7 @@ pefleet runs coding agents in parallel from a queue of goals. This file is for a
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): the layers, and where something new goes. Read it before you change Rust code.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to build and test, and what a change and a commit need.
 - [docs/PATTERN.md](docs/PATTERN.md): the design and its reasons. It is long, so read the section about your subject.
+- The other pages in [docs/](docs) are for users. The table in the [README](README.md#documentation) says what is where. Change the page about your subject, and the README only rarely.
 
 ## The rule that matters most
 

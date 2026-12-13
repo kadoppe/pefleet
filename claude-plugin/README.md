@@ -16,7 +16,7 @@ They need pefleet 0.5.0 or later, which is installed separately. The [README of 
 ## Changing the skills
 
 - Use only what the latest release of pefleet has, because people get the skills from `main` and pefleet from a release. For anything newer, write "if `pefleet help` lists it".
-- Do not repeat options, defaults or formats. Name the section of the README that has them.
+- Do not repeat options, defaults or formats. Name the section of the documentation that has them.
 - "Before you begin" is the same in all skills. Change it everywhere.
 - A worker that pefleet starts sees the skills too. Each description says that they are not for workers.
 - `plugin.json` has no version on purpose. Claude Code then goes by the commit, so nobody stays on an old text because a number was not raised.

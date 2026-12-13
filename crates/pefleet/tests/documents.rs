@@ -1,8 +1,52 @@
-//! What the documents of the repository say about each other.
+//! What the documents of the repository say about each other: links between them, and the sections that the skills
+//! name by their titles. Nothing here needs the network, so links to other places are not followed.
 
 mod common;
 
-use common::{read, root};
+use std::collections::BTreeMap;
+
+use common::{read, root, run_git};
+
+/// Links to this repository on GitHub that end in an anchor lead to the README
+const README_ON_GITHUB: &str = "https://github.com/kadoppe/pefleet#";
+
+/// What is in a document, without what is in blocks of code
+#[derive(Default)]
+struct Page {
+    titles: Vec<String>,
+    /// Those of headings, and those that `<a name>` sets
+    anchors: Vec<String>,
+    links: Vec<String>,
+}
+
+impl Page {
+    fn new(text: &str) -> Self {
+        let mut page = Self::default();
+        let mut code = false;
+        for line in text.lines() {
+            if line.trim_start().starts_with("```") {
+                code = !code;
+            } else if !code {
+                page.line(line);
+            }
+        }
+        page
+    }
+
+    fn line(&mut self, line: &str) {
+        let title = line.trim_start_matches('#').strip_prefix(' ');
+        if let Some(title) = title.filter(|_| line.starts_with('#')) {
+            self.titles.push(title.trim().into());
+            self.anchors.push(anchor(title));
+        }
+        let line = without_code(line);
+        self.anchors.extend(between(&line, "<a name=\"", '"'));
+        for begin in ["](", "href=\"", "src=\"", "srcset=\""] {
+            let end = if begin == "](" { ')' } else { '"' };
+            self.links.extend(between(&line, begin, end));
+        }
+    }
+}
 
 /// The anchor that GitHub gives a heading
 fn anchor(heading: &str) -> String {
@@ -13,28 +57,147 @@ fn anchor(heading: &str) -> String {
     kept.map(|c| if c == ' ' { '-' } else { c }).collect()
 }
 
-/// SECURITY.md says what counts by pointing at what the README promises, so these places have to be there.
-#[test]
-fn the_links_in_security_md_lead_somewhere() {
-    let text = read(&root().join("SECURITY.md"));
-    let targets = text.split("](").skip(1);
-    let targets = targets.filter_map(|rest| rest.split(')').next());
-    let inside: Vec<_> = targets.filter(|to| !to.starts_with("https://")).collect();
-    assert!(!inside.is_empty(), "no links found in SECURITY.md");
-    for target in inside {
-        let (file, wanted) = target.split_once('#').unwrap_or((target, ""));
-        assert!(root().join(file).is_file(), "there is no {file}");
-        let page = read(&root().join(file));
-        // A line with # in a block of code is no heading.
-        let mut code = false;
-        let mut headings = page.lines().filter(|line| {
-            code ^= line.trim_start().starts_with("```");
-            !code && line.starts_with('#')
-        });
-        assert!(
-            wanted.is_empty()
-                || headings.any(|line| anchor(line.trim_start_matches('#')) == wanted),
-            "{file} has no heading for #{wanted}"
-        );
+/// The line without what is in backticks. A backtick without a second one is text.
+fn without_code(line: &str) -> String {
+    let mut parts = line.split('`');
+    let mut kept = parts.next().unwrap_or_default().to_string();
+    while let Some(code) = parts.next() {
+        match parts.next() {
+            Some(text) => kept += text,
+            None => kept += code,
+        }
     }
+    kept
+}
+
+/// What is between each `begin` and the next `end`
+fn between(text: &str, begin: &str, end: char) -> Vec<String> {
+    let rest = text.split(begin).skip(1);
+    let found = rest.filter_map(|rest| Some(rest.split_once(end)?.0.to_string()));
+    found.collect()
+}
+
+/// Every file of the repository, also one that is not committed yet, but none that git ignores
+fn files() -> Vec<String> {
+    let words = ["ls-files", "-z", "-co", "--exclude-standard"];
+    let all = run_git(&root(), &words);
+    let there = all.split('\0').filter(|file| root().join(file).is_file());
+    there.map(String::from).collect()
+}
+
+/// The documents by their paths, without links to another one such as AGENTS.md
+fn pages(files: &[String]) -> BTreeMap<&str, Page> {
+    let documents = files.iter().filter(|file| file.ends_with(".md"));
+    let own = documents.filter(|file| !root().join(file).is_symlink());
+    own.map(|file| (file.as_str(), Page::new(&read(&root().join(file)))))
+        .collect()
+}
+
+/// The path from the top of the repository that a link in `from` leads to
+fn target(from: &str, link: &str) -> String {
+    let mut path: Vec<&str> = from.split('/').collect();
+    path.pop();
+    for part in link.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => drop(path.pop()),
+            part => path.push(part),
+        }
+    }
+    path.join("/")
+}
+
+/// Whether a link in `from` leads to no file or to no anchor there
+fn broken(from: &str, link: &str, files: &[String], pages: &BTreeMap<&str, Page>) -> bool {
+    let (file, wanted) = match link.strip_prefix(README_ON_GITHUB) {
+        Some(wanted) => ("README.md".into(), wanted),
+        None if link.contains("://") || link.starts_with("mailto:") => return false,
+        None => match link.split_once('#').unwrap_or((link, "")) {
+            ("", wanted) => (from.into(), wanted),
+            (file, wanted) => (target(from, file), wanted),
+        },
+    };
+    let directory = format!("{file}/");
+    // Compared with the names that git has: on macOS, a file is also found by a name in the wrong case.
+    let mut names = files.iter();
+    let there = names.any(|name| *name == file || name.starts_with(&directory));
+    let page = pages.get(file.as_str());
+    let leads = wanted.is_empty() || page.is_some_and(|p| p.anchors.iter().any(|a| a == wanted));
+    !there || !leads
+}
+
+#[test]
+fn links_lead_somewhere() {
+    let files = files();
+    let pages = pages(&files);
+    let mut links: Vec<(&str, String)> = Vec::new();
+    for (file, page) in &pages {
+        links.extend(page.links.iter().map(|link| (*file, link.clone())));
+    }
+    assert!(links.len() > 100, "only {} links found", links.len());
+    // The formula sends people with an Intel Mac to the README.
+    let formula = "packaging/Formula/pefleet.rb";
+    let anchors = between(&read(&root().join(formula)), README_ON_GITHUB, ')');
+    assert!(!anchors.is_empty(), "no link to the README in {formula}");
+    links.extend(
+        anchors
+            .iter()
+            .map(|a| (formula, format!("{README_ON_GITHUB}{a}"))),
+    );
+
+    links.retain(|(file, link)| broken(file, link, &files, &pages));
+    assert!(links.is_empty(), "lead nowhere: {links:#?}");
+}
+
+/// With the same title twice, GitHub gives the second one another anchor. Versions in the changelog repeat theirs.
+#[test]
+fn a_page_has_each_anchor_once() {
+    let files = files();
+    let mut twice = Vec::new();
+    for (file, page) in pages(&files) {
+        let mut anchors = page.anchors;
+        anchors.sort();
+        let same = anchors.windows(2).filter(|two| two[0] == two[1]);
+        twice.extend(same.map(|two| format!("{file}#{}", two[0])));
+    }
+    twice.retain(|anchor| !anchor.starts_with("CHANGELOG.md#"));
+    assert!(twice.is_empty(), "there twice: {twice:#?}");
+}
+
+/// The skills name sections by their titles, because they also have to work with other versions of pefleet.
+#[test]
+fn the_sections_that_the_skills_name_are_there() {
+    let files = files();
+    let pages = pages(&files);
+    let mut named = 0;
+    let mut missing = Vec::new();
+    for skill in files.iter().filter(|file| file.ends_with("/SKILL.md")) {
+        let text = read(&root().join(skill));
+        for (place, only_readme) in [("README", true), ("documentation", false)] {
+            let before: Vec<_> = text.split(&format!("\" in the {place}")).collect();
+            for before in &before[..before.len() - 1] {
+                let title = before.rsplit('"').next().unwrap_or_default().to_string();
+                let mut documents = pages.iter().filter(|(file, _)| {
+                    **file == "README.md" || !only_readme && file.starts_with("docs/")
+                });
+                named += 1;
+                if !documents.any(|(_, page)| page.titles.contains(&title)) {
+                    missing.push(format!("{skill}: \"{title}\" in the {place}"));
+                }
+            }
+        }
+    }
+    assert!(named > 5, "only {named} sections found in the skills");
+    assert!(missing.is_empty(), "no such section: {missing:#?}");
+}
+
+/// The table in the README is the only list of the pages.
+#[test]
+fn the_readme_leads_to_every_page_in_docs() {
+    let files = files();
+    let pages = pages(&files);
+    let mut unknown: Vec<_> = pages.keys().filter(|f| f.starts_with("docs/")).collect();
+    let links = &pages["README.md"].links;
+    unknown.retain(|file| !links.iter().any(|to| to.split('#').next() == Some(**file)));
+    assert!(unknown.is_empty(), "no link in README.md: {unknown:#?}");
 }

@@ -129,7 +129,7 @@ Beside `goals`, the key `opened` keeps what `pefleet opened` shows of goals that
 
 In a git repository, there is one queue: `.pefleet` in the main checkout, or the place that `git config pefleet.home` names. pefleet works as if you had started it at the top of the main checkout, and only the paths that you type start where you are.
 
-So `pefleet list` shows the same from a subdirectory and from any worktree, and a goal means the same wherever you add it. `pefleet check` prints the directory in use. In this README, `$PEFLEET_HOME` stands for that directory, also if you have not set the variable.
+So `pefleet list` shows the same from a subdirectory and from any worktree, and a goal means the same wherever you add it. `pefleet check` prints the directory in use. In these documents, `$PEFLEET_HOME` stands for that directory, also if you have not set the variable.
 
 To keep the state elsewhere, say so once per repository. A relative path starts at the main checkout:
 
