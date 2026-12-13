@@ -1,0 +1,8 @@
+{
+  "name": "pefleet",
+  "description": "Put goals into the queue of pefleet, and look after it",
+  "author": { "name": "pefleet" },
+  "homepage": "https://github.com/kadoppe/pefleet",
+  "repository": "https://github.com/kadoppe/pefleet",
+  "license": "MIT"
+}

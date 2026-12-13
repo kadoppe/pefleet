@@ -19,7 +19,7 @@ use crate::drivers::{Foresight, Harness, Look, Obstacle, Probe, WorkspaceSpec};
 use crate::engine::{Engine, Failure, say};
 use crate::place::logical;
 use crate::request::Requests;
-use crate::{facts, files, launch, queue_check, rounds, stop};
+use crate::{allow, daemon, facts, files, launch, queue_check, stop};
 
 /// How long a terminal, an agent or another program may take to answer. Only the questions about a repository have no
 /// limit, as in a launch.
@@ -201,6 +201,9 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let unfinished = |goal: &&Goal| !matches!(goal.status(), Status::Done { .. });
     let unfinished: Vec<&Goal> = goals.iter().filter(unfinished).collect();
 
+    if let Some(obstacle) = allow::stops(settings) {
+        report.add(Scope::Every, obstacle);
+    }
     look_at_terminals(engine, probe, &unfinished, &mut report);
     report.look(Scope::Every, settings.harness().look(probe));
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
@@ -226,11 +229,11 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     report
         .about
         .push(format!("State: {}", settings.home.display()));
-    report.about.push(match rounds::daemon(&settings.home) {
+    report.about.push(match daemon::running(&settings.home) {
         Some(pid) => format!("The daemon is running (PID {pid})"),
         None => format!(
             "No daemon is running. To start it: {}",
-            settings.command("run")
+            settings.command("start")
         ),
     });
     report

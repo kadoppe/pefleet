@@ -118,6 +118,7 @@ fn a_queue_that_cannot_be_read_stops_every_command() {
             &["clean"],
             &["tick"],
             &["run"],
+            &["start"],
         ] {
             let (code, said) = ask(&stage, words);
             assert_eq!(code, Some(1), "{words:?}");

@@ -1,4 +1,4 @@
-//! Running an extension: a program of the user that checks or watches the work of a goal. It answers with
+//! Running an extension: a program of the user that checks or watches the work of a goal, or opens a gate. It answers with
 //! its exit code, and what it prints is the message.
 //!
 //! An ordinary failure such as 1 must not mean "fix this", because the output of a crashed script would then
@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use pefleet_kernel::json::{alt, get, text, truthy};
-use pefleet_kernel::{Answer, Goal};
+use pefleet_kernel::{Answer, By, Goal};
 use serde_json::Value;
 
 use crate::checks::Share;
@@ -160,11 +160,18 @@ fn environment(
     ]
     .map(|(name, value)| (format!("PEFLEET_GOAL_{name}"), value));
     let started = alt(get(errand, "at"), goal.get("step_started_at"));
+    let approved_by = match goal.approved_by() {
+        Some(By::Person) => "person",
+        Some(By::Verdict(_)) => "verdict",
+        Some(By::Conditions) => "conditions",
+        None => "",
+    };
     let request = [
         ("PEFLEET_STEP", text(&duty.name).into()),
         ("PEFLEET_STEP_STARTED_AT", own(started)),
         ("PEFLEET_STEP_ATTEMPT", own(alt(attempts, &Value::from(1)))),
         ("PEFLEET_STEP_COMMIT", own(get(arrival, "commit"))),
+        ("PEFLEET_STEP_APPROVED_BY", approved_by.into()),
         ("PEFLEET_ERRAND_KEY", own(get(errand, "key"))),
         // A shell sets this with `cd`.
         ("PWD", dir.into()),

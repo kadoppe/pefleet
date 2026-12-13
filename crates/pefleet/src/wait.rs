@@ -16,8 +16,8 @@ use pefleet_kernel::text::{fmt_secs, one_line};
 use pefleet_kernel::{Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
+use crate::daemon;
 use crate::engine::{Engine, Failure, complain, local_time, now, seconds};
-use crate::rounds;
 
 const POSITION: &str = "wait.json";
 /// Without this, the first call looks as if `wait` always printed all of that and ended.
@@ -57,7 +57,7 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         let mut events = position.news(log)?;
-        let daemon = rounds::daemon(home).is_some();
+        let daemon = daemon::running(home).is_some();
         if daemon {
             position.gone_since = None;
         } else {
@@ -67,8 +67,8 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
             let since = *position.gone_since.insert(since.unwrap_or(now));
             if events.is_empty() && !position.told_gone && now - since >= patience {
                 position.told_gone = true;
-                let run = engine.settings.command("run");
-                let text = format!("no daemon is running (start it with: {run})");
+                let start = engine.settings.command("start");
+                let text = format!("no daemon is running (start it with: {start})");
                 events.push(Event::new("no_daemon", None, now, text));
             }
         }
@@ -262,6 +262,7 @@ impl Event {
         };
         let event = match kind {
             "GATE" => "gate",
+            "OPEN" => "opened",
             "PARK" => "park",
             "READY" => "ready",
             "DONE" => "done",
@@ -318,6 +319,8 @@ fn print(events: &[Event], json: bool) -> Result<(), String> {
 fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
     let event = |goal: &Goal| {
         let (event, since, text) = match goal.status() {
+            // Not yet, or not at all
+            Status::Gate { .. } if goal.asks_conditions() => return None,
             Status::Gate { .. } => {
                 let text = format!("waiting for a person at {}", goal.step_label());
                 ("gate", "gate_since", text)
@@ -399,6 +402,12 @@ mod tests {
                 "park",
                 Some("a"),
                 "at 1/3 one (park), branch x, agent p1 is now pf-a",
+            ),
+            (
+                "OPEN a: 2/3 look without a person at 3f2a9c1 (gate/small)",
+                "opened",
+                Some("a"),
+                "2/3 look without a person at 3f2a9c1 (gate/small)",
             ),
             ("WARN a: careful", "warning", Some("a"), "careful"),
             (
