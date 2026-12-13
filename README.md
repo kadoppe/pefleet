@@ -10,7 +10,7 @@ pefleet runs several coding agents in parallel from a queue of goals. You write 
 - **Trouble comes to you.** When a goal times out, stalls or needs an answer, pefleet parks it and sends a notification.
 - **The control is plain code.** pefleet never calls an LLM itself. Locks, timeouts and completion checks are deterministic.
 
-pefleet itself never pushes or opens pull requests, and tells the agents not to push either, except in steps that you mark with `push`. It moves a branch of yours only if you choose a pipeline that [lands on the trunk](docs/PIPELINES.md#landing-on-the-trunk), and only after your approval, or that of [conditions that you have put into the pipeline](docs/GATES.md#gates-that-open-by-themselves).
+pefleet itself never pushes or opens pull requests. It tells the agents not to push either, except in steps that you mark with `push`. pefleet moves a branch of yours only if you choose a pipeline that [lands on the trunk](docs/PIPELINES.md#landing-on-the-trunk), and only after your approval, or that of [conditions that you have put into the pipeline](docs/GATES.md#gates-that-open-by-themselves).
 
 > **Status:** a personal project, published as a small reference implementation. There is no promise of support. It depends on details of Herdr, Rex, tmux and Claude Code that can change and break it. See [What has been tested](docs/TERMINALS.md#what-has-been-tested).
 
@@ -75,7 +75,7 @@ git show pefleet/hello
 pefleet clean
 ```
 
-If the goal is parked instead, see [If the quick start stops](docs/INSTALL.md#if-the-quick-start-stops). For real work, go on with [In a repository of your own](docs/INSTALL.md#in-a-repository-of-your-own): there, a goal gets a pipeline, with tests and your approval before anything lands.
+If git asks who you are, or the goal is parked, see [If the quick start stops](docs/INSTALL.md#if-the-quick-start-stops). For real work, go on with [In a repository of your own](docs/INSTALL.md#in-a-repository-of-your-own): there, a goal gets a pipeline, and waits for your approval before anything lands.
 
 ## Skills for Claude Code
 

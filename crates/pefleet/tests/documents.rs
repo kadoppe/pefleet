@@ -10,7 +10,8 @@ use common::{read, root, run_git};
 /// Links to this repository on GitHub that end in an anchor lead to the README
 const README_ON_GITHUB: &str = "https://github.com/kadoppe/pefleet#";
 
-/// What is in a document, without what is in blocks of code
+/// What is in a document, without what is in blocks of code. Links are found if they look like `[text](target)` or are
+/// in an attribute of HTML, and code in backticks if it ends on the same line.
 #[derive(Default)]
 struct Page {
     titles: Vec<String>,
@@ -93,18 +94,18 @@ fn pages(files: &[String]) -> BTreeMap<&str, Page> {
         .collect()
 }
 
-/// The path from the top of the repository that a link in `from` leads to
-fn target(from: &str, link: &str) -> String {
+/// The path from the top of the repository that a link in `from` leads to, or nothing if it leads out of it
+fn target(from: &str, link: &str) -> Option<String> {
     let mut path: Vec<&str> = from.split('/').collect();
     path.pop();
     for part in link.split('/') {
         match part {
             "" | "." => {}
-            ".." => drop(path.pop()),
+            ".." => drop(path.pop()?),
             part => path.push(part),
         }
     }
-    path.join("/")
+    Some(path.join("/"))
 }
 
 /// Whether a link in `from` leads to no file or to no anchor there
@@ -114,7 +115,10 @@ fn broken(from: &str, link: &str, files: &[String], pages: &BTreeMap<&str, Page>
         None if link.contains("://") || link.starts_with("mailto:") => return false,
         None => match link.split_once('#').unwrap_or((link, "")) {
             ("", wanted) => (from.into(), wanted),
-            (file, wanted) => (target(from, file), wanted),
+            (file, wanted) => match target(from, file) {
+                Some(file) => (file, wanted),
+                None => return true,
+            },
         },
     };
     let directory = format!("{file}/");
@@ -164,7 +168,8 @@ fn a_page_has_each_anchor_once() {
     assert!(twice.is_empty(), "there twice: {twice:#?}");
 }
 
-/// The skills name sections by their titles, because they also have to work with other versions of pefleet.
+/// The skills name sections by their titles, because they also have to work with other versions of pefleet. An agent
+/// looks for the title in the README, which has it as a heading or in its table of pages.
 #[test]
 fn the_sections_that_the_skills_name_are_there() {
     let files = files();
@@ -173,6 +178,7 @@ fn the_sections_that_the_skills_name_are_there() {
     let mut missing = Vec::new();
     for skill in files.iter().filter(|file| file.ends_with("/SKILL.md")) {
         let text = read(&root().join(skill));
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         for (place, only_readme) in [("README", true), ("documentation", false)] {
             let before: Vec<_> = text.split(&format!("\" in the {place}")).collect();
             for before in &before[..before.len() - 1] {
@@ -181,7 +187,8 @@ fn the_sections_that_the_skills_name_are_there() {
                     **file == "README.md" || !only_readme && file.starts_with("docs/")
                 });
                 named += 1;
-                if !documents.any(|(_, page)| page.titles.contains(&title)) {
+                let listed = pages["README.md"].anchors.contains(&anchor(&title));
+                if !listed || !documents.any(|(_, page)| page.titles.contains(&title)) {
                     missing.push(format!("{skill}: \"{title}\" in the {place}"));
                 }
             }
