@@ -1062,8 +1062,9 @@ from the goal ID. The terminal guarantees that the name is unique, so the rename
 It comes before the write to the queue, and both happen under the queue lock. The other way round,
 a round could find the goal without a worker and start a second one in the same worktree. If the
 write fails, the agent gets its old name back. If that fails too, the command says what is left. If
-the process is killed in between, the agent has a new name and nothing else has happened. Running
-the command again completes it.
+the process is killed in between, the agent has a new name and nothing else has happened. The same
+command completes it, with the agent under its new name. The terminal gets little time to answer,
+because everybody else waits for the lock meanwhile.
 
 The command touches things that the orchestrator did not make, so it checks everything first and
 refuses when in doubt. It is easier to allow more later than to repair a branch that two workers

@@ -3456,6 +3456,69 @@ test_adopt_refuses_if_the_agent_cannot_be_renamed() {
   eq "$before" "$(world)"; ng test -e "$PEFLEET_HOME/queue.json.lock"
 }
 
+test_adopt_when_the_answer_to_the_rename_is_lost() {
+  with_agent; echo 'exit 1' > "$STUB/after-rename"
+  ok quiet adopt impl --worktree "$OLD" --agent searcher; eq waiting "$(status x)"; ok test -e "$STUB/agents/pf-x"
+  quiet p rm x; agent_exits pf-x; foreign_agent searcher "$OLD"
+  echo "touch '$STUB/down'; exit 1" > "$STUB/after-rename"
+  local out; out=$(adopt impl --worktree "$OLD" --agent searcher 2>&1)
+  has "$out" "It is unknown whether"; has "$out" "herdr agent rename w90:p1 searcher"; eq "" "$(status x)"
+  rm -f "${STUB:?}/down" "${STUB:?}/after-rename"
+  has "$(adopt impl --worktree "$OLD" --agent searcher 2>&1)" "use --agent pf-x"
+  ok quiet adopt impl --worktree "$OLD" --agent pf-x
+}
+
+test_adopt_gives_up_if_herdr_does_not_answer() {
+  with_agent; on_rename <<< 'sleep 100'; local start; start=$(date +%s)
+  has "$(adopt impl --worktree "$OLD" --agent searcher 2>&1)" "no answer from Herdr"
+  ok test $(($(date +%s) - start)) -lt 25; eq "" "$(status x)"; ok test -e "$STUB/agents/searcher"
+  ng test -e "$PEFLEET_HOME/queue.json.lock"
+}
+
+test_adopt_refuses_the_future_worktree_of_another_goal() {
+  existing_work; mkdir -p "$WT"; git worktree move "$OLD" "$WT/y"; quiet p add y "Y"
+  refused "the goal y will use this worktree" adopt impl --worktree "$WT/y"
+  quiet p "done" y; ok quiet adopt impl --worktree "$WT/y"
+}
+
+test_adopt_refuses_what_git_would_refuse_later() {
+  existing_work
+  # A rebase that stops at a conflict
+  echo new > old.txt; git add old.txt; git commit -q -m new; ng quiet git -C "$OLD" rebase main
+  refused "in the middle of a rebase" adopt impl; git -C "$OLD" rebase --abort
+  git -C "$OLD" switch -q -c part-1; git worktree add -q -b part-2 "$WT/x"; mv "$WT/x" "$T/gone"
+  refused "git still lists it" adopt impl; git worktree prune; ok quiet adopt impl
+}
+
+test_adopt_in_a_bare_repository_needs_a_cwd() {
+  existing_work; git clone -q --bare "$T/repo" "$T/bare.git"; git -C "$T/bare.git" worktree add -q "$T/fx" feature/x; cd "$T/fx" || exit 1
+  if adopt impl --worktree . >/dev/null 2>&1; then fail "a worker could not be started there later"; fi
+  has "$(adopt impl --worktree . 2>&1)" "Say with --cwd"
+}
+
+test_adopt_looks_at_subdirectories() {
+  with_agent; git branch side; git worktree add -q "$T/side" side; mkdir "$OLD/only-here"
+  refused "there is no only-here in the main checkout" adopt impl --worktree "$OLD" --cwd "$OLD/only-here"
+  mkdir "$T/side/new"; refused "does not exist in the worktree: new" adopt impl --worktree "$OLD" --cwd "$T/side/new"
+  foreign_agent searcher "$OLD/sub"; touch "$OLD/junk"
+  # The base comes from the main checkout, not from the one in --cwd
+  local out; out=$(adopt impl --worktree "$OLD" --cwd "$T/side" --agent searcher 2>/dev/null)
+  has "$out" "meant for main"; has "$out" "has uncommitted changes"; eq "$OLD/sub" "$(field x .workdir)"
+}
+
+test_adopt_refuses_a_gate_that_holds_what_is_taken() {
+  existing_work; quiet p add b "B" --resources db; behave b working; quiet p tick
+  echo '[{"name": "impl", "prompt": "I", "resources": ["db"]}, {"name": "review", "type": "gate", "hold": true}]' > "$T/steps.json"
+  refused "would hold from now on: db" adopt review --worktree "$OLD"
+}
+
+test_agent_of_a_cleaned_goal_gets_nothing_more() {
+  with_agent; quiet adopt final --worktree "$OLD" --agent searcher; quiet p approve x; ok quiet p clean x; quiet p reset x; quiet p tick
+  eq park "$(status x)"; has "$(field x .park_reason)" "its worktree was removed"; eq 0 "$(prompts x)"
+  quiet p continue x; eq park "$(status x)"; eq 0 "$(prompts x)"
+  agent_exits pf-x; quiet p continue x; quiet p tick; eq running "$(status x)"; eq "$WT/x" "$(cat "$STUB/cwd/pf-x")"
+}
+
 test_adopted_agent_goes_on_after_approve() {
   with_agent; export PEFLEET_WORKTREE_SETUP="touch ran-setup"
   local out; out=$(adopt review --worktree "$OLD" --agent searcher 2>/dev/null)

@@ -506,7 +506,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 | `--at STEP` | Where the goal is. Required |
 | `--branch NAME` | The branch, which has to exist locally. Required. `adopt` never creates one, and neither does pefleet later if this one is deleted |
 | `--worktree PATH` | The worktree of the work. It is used where it is. Without it, the next work step creates one at the usual place |
-| `--agent NAME\|PANE` | A running agent in that worktree, by its name or its pane ID. Herdr only. pefleet renames it to `pf-<goal ID>`. Without it, the next work step starts a new worker |
+| `--agent NAME\|PANE` | A running agent in that worktree, by its name or its pane ID. Herdr only. pefleet renames it to `pf-<goal ID>`. Without it, the next work step starts a new worker. Until then, there is nobody for errands, so the watchers of a gate do not run |
 | `--park REASON` | Park the goal at the work step |
 | `--base REF` | The branch the work is meant for, such as `origin/main`. Defaults to `PEFLEET_BASE`. With `HEAD`, that is the branch checked out in the main checkout |
 | `--base-commit SHA` | Where the branch started. Defaults to the commit it shares with the base |
@@ -524,11 +524,13 @@ Before you use it:
 
 - a branch that is checked out anywhere but in `--worktree`, and a worktree on another branch, unless the current or an earlier step has `any_branch`,
 - the main checkout as the worktree,
-- a branch that an unfinished goal uses, and a worktree that any goal uses, even a done one,
+- a branch that an unfinished goal uses, and a worktree that any goal uses, even a done one, or will use when it starts,
 - an agent that is not idle, that works outside the worktree, or that is the worker of another goal,
 - resources that the goal would hold at once, as a parked goal or at a gate with `hold`, while another goal has them.
 
-pefleet never closes the terminal of an agent that it took over, because other things of yours may be in there. `clean` removes the worktree and leaves the agent running.
+pefleet never closes the terminal of an agent that it took over, because other things of yours may be in there. `clean` removes the worktree and leaves the agent running. If you `reset` the goal after that, rename or close the agent first. Otherwise the goal is parked, because the agent has lost its directory.
+
+If `adopt` is killed in the middle, the agent may have its new name while the goal is not in the queue. Run it again with `--agent pf-<goal ID>`, or rename the agent.
 
 To go back, remove the goal first, and then give the agent its old name. In the other order, a daemon could find the goal without a worker and start one. `adopt` and `rm` print the command for your case.
 

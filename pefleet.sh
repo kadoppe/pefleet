@@ -505,16 +505,22 @@ herdr_group() {
   herdr_cli pane process-info --pane "$pane" 2>/dev/null | jq -r '.result.process_info.foreground_process_group_id // empty' 2>/dev/null
 }
 # Only Herdr can hand over an agent that somebody else has started (see cmd_adopt). A target is a name or a
-# pane ID. Both print the error code and fail if it does not work.
-herdr_error() { jq -r '.error.code // empty' <<<"$1" 2>/dev/null | grep . || head -c 200 <<<"${1:-no answer}"; }
+# pane ID. Both print the error code and fail if it does not work. They run under the queue lock, which the
+# others wait for, so a Herdr that does not answer must not hold it for long.
+herdr_limited() {
+  local out="$PEFLEET_HOME/herdr.$$.out" rc
+  : > "$out"; run_limited 10 "$out" "$out" "$PEFLEET_HERDR" "$@"; rc=$?
+  cat "$out"; rm -f "$out"; return "$rc"
+}
+herdr_error() { jq -r '.error.code // empty' <<<"$1" 2>/dev/null | grep . || head -c 200 <<<"${1:-no answer from Herdr}"; }
 herdr_agent() { # TARGET: print what Herdr knows about the agent, as JSON
   local out
-  out=$(herdr_cli agent get "$1" 2>&1) && jq -ce '.result.agent // empty' <<<"$out" 2>/dev/null && return 0
+  out=$(herdr_limited agent get "$1") && jq -ce '.result.agent // empty' <<<"$out" 2>/dev/null && return 0
   herdr_error "$out"; return 1
 }
 herdr_rename() { # TARGET NAME: an empty name takes the name away
   local out
-  out=$(herdr_cli agent rename "$1" "${2:---clear}" 2>&1) && return 0
+  out=$(herdr_limited agent rename "$1" "${2:---clear}") && return 0
   herdr_error "$out"; return 1
 }
 herdr_close()  { herdr_cli workspace close "$1"; }
@@ -1008,6 +1014,10 @@ step_body() {
 start_step() {
   local id="$1" extra="${2:-}" name token body
   name=$(agent_name "$id"); token=$(new_token)
+  # clean leaves an agent that was taken over running, but its worktree is gone.
+  if [ "$PEFLEET_WORKTREE" = 1 ] && [ "$(get_field "$id" '.adopted != null and .worktree == null')" = true ]; then
+    park "$id" "the agent $name is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"; return 1
+  fi
   qset --arg id "$id" --arg t "$token" --arg n "$name" "$JQ_DEFS"'
     (.goals[] | select(.id == $id)) |= (cur_step.name as $s | .token = $t | .agent = $n | .nudges = 0 | .attempts[$s] += 1
       | (if .warnings then .warnings |= map(select(.step != $s)) else . end)
@@ -2048,7 +2058,7 @@ cmd_adopt() {
   [ -z "$why" ] || die "$why"
 
   # The repository. None of this depends on the queue, and it can take a while.
-  local main top prefix wt="" cur place ref meant tip start
+  local main top prefix wt="" cur place ref meant tip start dir other
   cwd=$(cd "$cwd" 2>/dev/null && pwd) || die "the working directory does not exist"
   top=$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null) && main=$(main_checkout "$cwd") && [ -n "$main" ] || die "not a git repository: $cwd"
   prefix=$(git -C "$cwd" rev-parse --show-prefix); prefix="${prefix%/}"
@@ -2068,16 +2078,25 @@ cmd_adopt() {
     # The directory has to outlive the worktree.
     if [ "$top" = "$wt" ]; then
       cwd="$main${prefix:+/$prefix}"
-      [ -d "$cwd" ] || die "there is no $prefix in the main checkout. Say with --cwd where a new worker would start"
+      [ "$(git -C "$cwd" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || die "there is no ${prefix:-working tree} in the main checkout. Say with --cwd where a new worker would start"
     fi
   else
-    cur="$(worktree_root "$main")/$id"
+    cur=$(worktree_root "$main"); cur="$(cd "$cur" 2>/dev/null && pwd -P || printf '%s' "$cur")/$id"
+    if [ ! -e "$cur" ] && git -C "$main" worktree list --porcelain | grep -F -x -- "worktree $cur" >/dev/null; then
+      die "the worktree $cur is gone, but git still lists it. Run git worktree prune first"
+    fi
     [ ! -e "$cur" ] && [ ! -L "$cur" ] || [ "$cur" -ef "$place" ] || die "something is in the place of the worktree: $cur"
   fi
   if [ -n "$place" ] && [ "$place" != "$wt" ]; then
     if [ "$place" = "$main" ]; then die "the main checkout is on the branch $branch. Switch it to another one first: $main"
     elif [ ! -d "$place" ]; then die "the worktree of the branch $branch is gone: $place. Run git worktree prune first"
     else die "the branch $branch is checked out in $place. Use --worktree to take that over too"; fi
+  fi
+  # During a rebase, git does not list the branch, but does not let anybody else check it out either.
+  dir=$(cd "$main" && cd "$(git rev-parse --git-common-dir)" && pwd)
+  other=$(cat "$dir"/rebase-*/head-name "$dir"/worktrees/*/rebase-*/head-name 2>/dev/null)
+  if grep -F -x -- "refs/heads/$branch" <<<"$other" >/dev/null; then
+    die "the branch $branch is in the middle of a rebase. Finish that first"
   fi
   # Look at the base from the main checkout. In the worktree of the goal, HEAD would be the goal itself.
   ref="${base:-$PEFLEET_BASE}"; meant=$(target_from "$main" "$ref")
@@ -2090,7 +2109,7 @@ cmd_adopt() {
     start=$(git -C "$main" merge-base "$tip" "$ref" 2>/dev/null) || die "$branch and $ref have no commit in common. Name the start with --base-commit"
   fi
 
-  local goal problems other agent="" pane="" old="" dir name
+  local goal problems agent="" pane="" old="" name
   name=$(agent_name "$id")
   goal=$(jq -cn --arg id "$id" --arg p "$prompt" --arg cwd "$cwd" --arg base "$base" --arg backend "$backend" --arg branch "$branch" --arg args "$agent_args" \
     --argjson tmo "$tmo" --argjson res "$(csv_json "$res")" --argjson steps "$steps" --argjson copy "$copy" --argjson setup "$setup" \
@@ -2114,6 +2133,12 @@ cmd_adopt() {
   # A done goal counts here, because clean would remove the worktree.
   other=$(q -r --arg wt "$wt" '[.goals[] | select(.worktree != null and .worktree == $wt) | .id] | .[0] // empty')
   [ -z "$other" ] || refuse "the goal $other uses this worktree: $wt"
+  # A goal that has not started would find the worktree at its own place, and use it.
+  other=$(basename "${wt:-/}")
+  if [ "$(get_field "$other" '.status != "done" and .worktree == null')" = true ] \
+    && [ "$(worktree_root "$(main_checkout "$(get_field "$other" '.cwd // "."')")")/$other" -ef "$wt" ]; then
+    refuse "the goal $other will use this worktree: $wt"
+  fi
   for other in $(q -r --arg b "$branch" --arg p "$PEFLEET_BRANCH_PREFIX" '.goals[] | select(.status != "done" and (.branch // ($p + .id)) == $b) | .id'); do
     [ "$(main_checkout "$(get_field "$other" '.repo // .cwd // "."')")" != "$main" ] || refuse "the goal $other uses the branch $branch"
   done
@@ -2121,7 +2146,10 @@ cmd_adopt() {
   [ -z "$other" ] || refuse "another goal holds resources that $id would hold from now on: $other"
 
   if [ -n "$target" ]; then
-    agent=$(herdr_agent "$target") || refuse "cannot find the agent $target: $agent"
+    if ! agent=$(herdr_agent "$target"); then
+      ! herdr_agent "$name" >/dev/null || agent="$agent. There is one named $name. If that is the one you mean, use --agent $name"
+      refuse "cannot find the agent $target: $agent"
+    fi
     pane=$(jq -r '.pane_id // empty' <<<"$agent"); old=$(jq -r '.name // empty' <<<"$agent")
     [ -n "$pane" ] || refuse "Herdr does not say in which pane the agent $target is"
     [ "$(q --arg n "$old" 'any(.goals[]; "pf-" + .id == $n)')" != true ] || refuse "the agent $target is the worker of the goal ${old#pf-}"
@@ -2137,13 +2165,14 @@ cmd_adopt() {
     refuse "there is an agent named $name already$([ -n "$target" ] || printf ' (take it over with --agent %s, or rename it)' "$name")"
   fi
 
-  # From here on, a signal must not leave the agent renamed without a goal.
-  trap '' HUP INT TERM
+  # From here on, a signal must not leave the agent renamed without a goal. It is taken, but does nothing.
+  trap : HUP INT TERM
   if [ -n "$target" ]; then
     if [ "$old" = "$name" ]; then old=""
     elif ! why=$(herdr_rename "$pane" "$name"); then
       # A missing answer does not mean that nothing happened.
-      other=$(herdr_agent "$name") && [ "$(jq -r .pane_id <<<"$other")" = "$pane" ] || refuse "cannot rename the agent $target: $why"
+      other=$(herdr_agent "$pane") || refuse "cannot rename the agent $target: $why. It is unknown whether the agent in the pane $pane is called $name now. The goal is not in the queue. To give the agent its name back: herdr agent rename $pane ${old:---clear}"
+      [ "$(jq -r '.name // empty' <<<"$other")" = "$name" ] || refuse "cannot rename the agent $target: $why"
     fi
     goal=$(jq -c --arg pane "$pane" --arg old "$old" --arg name "$name" --arg dir "$dir" \
       '. + {agent: $name, pane: $pane, workdir: $dir} | .adopted.agent = {name: (if $old == "" then null else $old end), pane: $pane}' <<<"$goal")
@@ -2251,7 +2280,7 @@ cmd_clean() {
       # The worker's place has lost its working directory, so close it too
       [ -z "$ws" ] || term_close "$id" "$ws" >/dev/null 2>&1 || true
       qset --arg id "$id" --argjson now "$(now)" \
-        '(.goals[] | select(.id == $id)) |= (.cleaned_at = $now | del(.worktree, .workdir, .workspace, .pane, .cleaning))'
+        '(.goals[] | select(.id == $id)) |= (.cleaned_at = $now | del(.worktree, .workdir, .workspace, .pane, .cleaning, .adopted.worktree))'
       log "CLEAN $id: removed the worktree ${wt} (branch $(get_field "$id" .branch) is kept)"
       [ -z "$note" ] || echo "$note"
     else

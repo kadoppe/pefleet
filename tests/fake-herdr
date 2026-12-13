@@ -10,6 +10,8 @@
 #   pane/<name>      the pane of the agent
 #   calls.log        every call
 #   on-rename        a script of the test that runs before each rename, with its arguments. If it fails, so does the rename
+#   after-rename     the same, but it runs after the rename. If it fails, the answer is an error although the agent has the name
+#   down             if this file exists, agent get fails
 # An agent without a name is stored under its pane ID.
 #
 # Behaviors:
@@ -53,6 +55,7 @@ case "${1:-} ${2:-}" in
   "workspace close")
     echo '{"result":{"type":"ok"}}' ;;
   "agent get")
+    [ ! -f "$STUB/down" ] || err server_unavailable
     key=$(resolve "$3") || err agent_not_found
     read -r st seq < "$STUB/agents/$key"
     jq -cn --arg n "$key" --arg st "$st" --argjson seq "$seq" --arg pane "$(cat "$STUB/pane/$key" 2>/dev/null)" --arg cwd "$(cat "$STUB/cwd/$key" 2>/dev/null)" \
@@ -71,6 +74,7 @@ case "${1:-} ${2:-}" in
       done
       [ ! -f "$STUB/token.$key" ] || mv "$STUB/token.$key" "$STUB/token.$new"
     fi
+    if [ -f "$STUB/after-rename" ]; then bash "$STUB/after-rename" "$3" "$4" || err timeout; fi
     echo '{"result":{}}' ;;
   "agent start")
     name="$3"; pane=""; shift 3
