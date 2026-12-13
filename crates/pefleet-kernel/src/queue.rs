@@ -58,6 +58,16 @@ impl Queue {
         self.goals.iter().try_for_each(Goal::check_types)
     }
 
+    /// The same, and whether each ID stands for one goal. This is what most events need.
+    pub fn check_usable(&self) -> Result<(), String> {
+        let mut ids: Vec<&str> = self.goals.iter().map(Goal::id).collect();
+        ids.sort_unstable();
+        match ids.windows(2).find(|w| w[0] == w[1]) {
+            Some(twice) => Err(format!("duplicate ID: {}", twice[0])),
+            None => self.check_types(),
+        }
+    }
+
     /// Change a goal. Like jq, this changes every goal with the id.
     pub(crate) fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
         self.goals

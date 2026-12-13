@@ -307,10 +307,13 @@ impl Engine {
         Pace::new(u32::try_from(self.settings.kernel.verify_secs).unwrap_or(0))
     }
 
-    /// Is the goal where our last write left it? Not if the queue cannot be read.
+    /// Is the goal where our last write left it? A queue that cannot be read does not say that somebody has
+    /// changed the goal, so go on. If that lasts, the next write fails.
     fn is_still(&self, id: &str, seen: &Stamp) -> bool {
-        let stamp = self.store.read().ok().and_then(|queue| queue.stamp(id));
-        stamp.is_some_and(|now| seen.matches(&now))
+        let Ok(queue) = self.store.read() else {
+            return true;
+        };
+        queue.stamp(id).is_some_and(|now| seen.matches(&now))
     }
 
     /// Write down something that a launch has found out or made. It is true whatever has happened to the goal,

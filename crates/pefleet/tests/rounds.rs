@@ -3,6 +3,7 @@
 mod common;
 
 use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child};
 use std::thread::sleep;
@@ -219,6 +220,59 @@ fn a_verdict_is_not_lost_if_the_queue_cannot_be_written() {
 }
 
 #[test]
+fn a_verdict_waits_until_another_goal_is_repaired() {
+    let stage = Stage::new();
+    add(
+        &stage,
+        "a",
+        &json!([{"name": "one", "prompt": "ONE"}, {"name": "look", "type": "gate"}]),
+    );
+    let engine = engine(&stage);
+    engine.tick();
+    engine.tick();
+    let since = &goal(&stage, "a")["gate_since"];
+    let verdict = json!({"goal": "a", "gate": "look", "since": since, "verdict": "approve"});
+    let file = stage.home().join("verdicts/v.json");
+    write(&file, &verdict.to_string());
+    let sound = read(&stage.queue());
+    let mut queue: Value = serde_json::from_str(&sound).unwrap();
+    let damaged = json!({"id": "b", "prompt": "x", "status": "done", "resources": "r"});
+    queue["goals"].as_array_mut().unwrap().push(damaged);
+    write(&stage.queue(), &queue.to_string());
+    engine.tick();
+    assert!(file.is_file(), "{}", log(&stage));
+    write(&stage.queue(), &sound);
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["status"], "done");
+}
+
+fn that_breaks_the_queue(settings: &Settings, backend: &str) -> Option<Box<dyn Terminal>> {
+    // As when an editor saves the file: for a moment, only half of it is there.
+    trap(settings, backend, |home| {
+        let (file, whole) = (home.join("queue.json"), home.join("whole"));
+        if whole.exists() {
+            write(&file, &read(&whole));
+        } else {
+            write(&whole, &read(&file));
+            write(&file, "{");
+        }
+    })
+}
+
+#[test]
+fn a_queue_that_is_unreadable_for_a_moment_is_not_the_work_of_a_person() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    stage.behave("pf-a", "nodeliver");
+    let mut engine = engine(&stage);
+    engine.settings.terminals = that_breaks_the_queue;
+    engine.tick();
+    let log = log(&stage);
+    assert_eq!(goal(&stage, "a")["status"], "park", "{log}");
+    assert!(log.contains("(attempt 2)") && !log.contains("changed by a person"));
+}
+
+#[test]
 fn a_question_that_comes_back_is_a_crash() {
     let stage = Stage::new();
     add(&stage, "a", &two_steps());
@@ -310,6 +364,73 @@ fn a_person_resets_a_goal_while_its_place_is_prepared() {
     assert_eq!(goal(&stage, "a")["status"], "running", "{log}");
     assert_eq!(log.matches("setup has already succeeded").count(), 1);
     assert_eq!(stage.count("calls.log", "agent prompt"), 1);
+}
+
+/// Run a round as a shell does for its terminal, in a process group of its own, and interrupt the whole group as
+/// Ctrl-C does. `when` says during which call of `program`: when that has done its work, but has not ended yet.
+fn interrupt(stage: &Stage, program: &str, when: &str) -> Option<i32> {
+    let pid = stage.dir.join("caller");
+    let path = stage.dir.join("bin").join(program);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let path_before = std::env::var("PATH").unwrap();
+    let mut command = stage.command(Version::Rust.path(), "herdr");
+    let real = if program == "git" {
+        let first = path.parent().unwrap().display();
+        command.env("PATH", format!("{first}:{path_before}"));
+        format!("PATH='{path_before}' git")
+    } else {
+        command.env("PEFLEET_HERDR", &path);
+        format!("'{}'", common::root().join("tests/fake-herdr").display())
+    };
+    let text = format!(
+        r#"#!/bin/bash
+out=$({real} "$@"); code=$?
+case "$*" in *'{when}'*) [ -e '{pid}' ] || {{ echo $$ > '{pid}'; sleep 1; }} ;; esac
+[ -z "$out" ] || printf '%s\n' "$out"; exit $code"#,
+        pid = pid.display()
+    );
+    script(&path, &text);
+    command.current_dir(stage.dir.join("repo")).arg("tick");
+    command.env("PEFLEET_VERIFY_SECS", "1").process_group(0);
+    let mut child = command.spawn().unwrap();
+    wait_for(&pid);
+    sleep(Duration::from_millis(100));
+    // SAFETY: sends a signal to the group of a child that has not been waited for.
+    unsafe { libc::kill(-(child.id() as i32), libc::SIGINT) };
+    child.wait().unwrap().code()
+}
+
+const INTERRUPTED: Option<i32> = Some(128 + libc::SIGINT);
+
+#[test]
+fn an_interrupt_does_not_make_a_worker_look_gone() {
+    let stage = Stage::new();
+    add_in_repository(&stage, &[]);
+    stage.behave("pf-a", "working");
+    assert!(round(&stage).wait().unwrap().success());
+    assert_eq!(interrupt(&stage, "herdr", "agent get"), INTERRUPTED);
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+}
+
+#[test]
+fn an_interrupt_does_not_send_a_prompt_twice() {
+    let stage = Stage::new();
+    add_in_repository(&stage, &[]);
+    stage.behave("pf-a", "working");
+    assert_eq!(interrupt(&stage, "herdr", "agent prompt"), INTERRUPTED);
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+    assert_eq!(stage.count("calls.log", "agent prompt"), 1);
+}
+
+#[test]
+fn an_interrupt_does_not_hide_uncommitted_changes() {
+    let stage = Stage::new();
+    add_in_repository(&stage, &[]);
+    assert!(round(&stage).wait().unwrap().success());
+    write(&stage.dir.join("repo.worktrees/a/draft"), "");
+    let when = "status --porcelain";
+    assert_eq!(interrupt(&stage, "git", when), INTERRUPTED);
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
 }
 
 #[test]

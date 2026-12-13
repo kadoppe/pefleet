@@ -148,14 +148,18 @@ impl Worktrees {
     ) -> Result<(), String> {
         let wt = place.to_string_lossy();
         let branch = &spec.branch;
+        // This can take a while and be cut short. Nothing is there yet then, so the next launch does it all again.
+        let start = match spec.base_known {
+            true => None,
+            false => self.plan(spec, top, tell)?.into_iter().next(),
+        };
         let (created, out) = self.git_in(top, &["worktree", "add", &wt, branch]);
         if !created {
             return Err(format!("cannot create the worktree: {}", last_line(&out)));
         }
         let text = format!("created the worktree {wt} from the existing branch {branch}");
         tell(Fact::Log(Level::Info, text));
-        if !spec.base_known
-            && let Some(first) = self.plan(spec, top, tell)?.first()
+        if let Some(first) = start
             && let Some(commit) = self.repo(place).merge_base("HEAD", &first.commit)
         {
             let label = None;

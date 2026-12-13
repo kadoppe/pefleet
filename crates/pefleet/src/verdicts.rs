@@ -69,6 +69,13 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
         // An errand has started after we looked.
         Err(Halt::Refused(refusal)) if refusal.kind == Kind::Wait && put_back() => {}
         Err(Halt::Refused(refusal)) => {
+            // Was it the verdict, or is another goal damaged? Then it counts once that is repaired.
+            let queue = engine.store.read();
+            if let Err(why) = queue.and_then(|queue| queue.check_usable())
+                && put_back()
+            {
+                return Err(Halt::Crash(why));
+            }
             let why = refusal.text;
             let moved = move_to(&claimed, dir, "ignored", name);
             let _ = fs::write(format!("{}.reason", moved.display()), format!("{why}\n"));
