@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A stand-in for the rex CLI. It covers only what pefleet.sh calls.
+# A stand-in for the rex CLI. It covers only what pefleet calls.
 #
 # The agent itself is played by fake-herdr, so a test describes the worker once
 # ($STUB/behavior/<name>) and runs against either backend. calls.log therefore holds
