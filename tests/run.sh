@@ -3297,16 +3297,6 @@ test_github_pr_check_compares_the_base() {
   rm "$STUB/gh.json"; pull pefleet/a-1 1 MERGED; pull pefleet/a-2 2; run_ext github/pr; answers 0
 }
 
-test_github_pr_check() {
-  goal_with_work
-  run_ext github/pr; answers 10 "no pull request for the branch pefleet/a"
-  pull pefleet/a 1 CLOSED; run_ext github/pr; answers 10 "no pull request"
-  pull pefleet/a 2; run_ext github/pr; answers 0
-  eq "https://github.invalid/pull/2" "$(jq -r '.[].url' "$S/prs.json")"
-  ( cd "$WT/a" && git commit -q --allow-empty -m more ); run_ext github/pr; answers 10 "different commits"
-  touch "$STUB/gh-down"; run_ext github/pr; answers 30 "error connecting"
-}
-
 test_github_pr_check_accepts_what_a_person_closed_during_an_errand() {
   goal_with_work; git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a~1; git branch pefleet/a-3 pefleet/a
   segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)" "$(segment three pefleet/a-3 pefleet/a-2)"
