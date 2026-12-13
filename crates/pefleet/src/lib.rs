@@ -1,5 +1,4 @@
-//! pefleet in Rust: everything around the kernel. The kernel decides, the drivers act, and [`chain`] is
-//! between them. `pefleet.sh` is still the version that people use.
+//! Everything around the kernel. The kernel decides, the drivers act, and [`chain`] is between them.
 
 mod adopt;
 pub mod chain;

@@ -238,7 +238,7 @@ fn check_resources(queue: &Queue, config: &Config) {
         let holds = a.holds(ph);
         for b in &queue.goals()[i + 1..] {
             // 1. A resource belongs to one goal. Except for a gate with hold: a goal that arrives there from
-            // another gate takes its resources back without asking, as in pefleet.sh.
+            // another gate takes its resources back without asking.
             let both = b.holds(ph).iter().any(|r| holds.contains(r));
             assert!(
                 !both || hold_gate(a) || hold_gate(b),

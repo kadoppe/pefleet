@@ -7,7 +7,7 @@ Use it when you have more work than you want to hand out one prompt at a time, a
 - **Agents do not grade themselves.** A goal is done when the agent has declared it, the files you named exist, and everything is committed.
 - **You decide where to look.** A goal can have steps, with gates between them where it waits for your approval.
 - **Trouble comes to you.** When a goal times out, stalls or needs an answer, pefleet parks it and sends a notification.
-- **The control is plain code.** pefleet is one bash script. It never calls an LLM itself; locks, timeouts and completion checks are deterministic.
+- **The control is plain code.** pefleet never calls an LLM itself. Locks, timeouts and completion checks are deterministic.
 
 pefleet itself never pushes, opens pull requests or merges into your own branches. It tells the agents not to push either, except in steps that you mark with `push`.
 
@@ -33,17 +33,40 @@ You need one of these two terminals. The workers run in it.
 You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
-- bash 3.2 or later, jq 1.6 or later, and git.
+- git, and bash 3.2 or later. The bash that comes with macOS is enough.
+- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/) for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own.
 - macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 
 Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
+
+## Install
+
+With Homebrew, on macOS and Linux. This brings jq if your system has none. The command is on the page of the [releases](https://github.com/kadoppe/pefleet/releases).
+
+Or download the archive for your system from the [releases](https://github.com/kadoppe/pefleet/releases), unpack it, and link `pefleet` into a directory in your `PATH`. Leave the executable next to the directories that come with it. macOS blocks an archive that a browser has downloaded, because pefleet is not notarized. Get it with `curl -LO` or `gh release download` instead.
+
+Or build it from source, with Rust 1.88 or later. Here too, the executable has to stay where it is, because it finds its files from there:
+
+```bash
+git clone https://github.com/kadoppe/pefleet.git
+cd pefleet
+cargo build --release
+ln -s "$PWD/target/release/pefleet" /usr/local/bin/pefleet    # or another directory in your PATH
+```
+
+`pefleet --version` prints the version. [CHANGELOG.md](CHANGELOG.md) says what is new, and how to change over from `pefleet.sh`, the bash script that pefleet was before.
+
+### Updating
+
+A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet run`. Workers and the queue stay as they are. If `run` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](#when-a-goal-waits-for-a-person) at the next start.
+
+The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is `./.pefleet` by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, or next to the executable.
 
 ## Quick start
 
 This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking.
 
 ```bash
-git clone https://github.com/kadoppe/pefleet.git
 mkdir pefleet-demo && cd pefleet-demo && git init
 
 mkdir .claude
@@ -51,8 +74,8 @@ echo '{"permissions": {"allow": ["Edit", "Write", "Bash(git add:*)", "Bash(git c
 echo '.pefleet/' > .gitignore
 git add -A && git commit -m "Initial commit"
 
-../pefleet/pefleet.sh init
-../pefleet/pefleet.sh add hello "Write a short greeting in hello.txt and commit it" --artifact hello.txt
+pefleet init
+pefleet add hello "Write a short greeting in hello.txt and commit it" --artifact hello.txt
 ```
 
 If you use Rex, say so in the settings file:
@@ -64,29 +87,29 @@ echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf
 Start the daemon. It stays in the foreground and exits when every goal is done.
 
 ```bash
-../pefleet/pefleet.sh run
+pefleet run
 ```
 
 From a second terminal, in the same directory, see how it is going:
 
 ```bash
-../pefleet/pefleet.sh list
+pefleet list
 ```
 
 Claude Code may ask whether you trust the new folder. The goal is then parked. Answer the dialog in the worker's terminal and resume the goal:
 
 ```bash
-../pefleet/pefleet.sh continue hello
+pefleet continue hello
 ```
 
 When the goal is done, look at the result and remove the worktree:
 
 ```bash
 git show pefleet/hello
-../pefleet/pefleet.sh clean
+pefleet clean
 ```
 
-The state lives in `./.pefleet`, so run every command from the same directory, or set `PEFLEET_HOME`. The examples below write `./pefleet.sh` for wherever you put the script.
+The state lives in `./.pefleet`, so run every command from the same directory, or set `PEFLEET_HOME`.
 
 ## How it works
 
@@ -136,9 +159,9 @@ search-docs  pending  -           -      after:search@acceptance  -
 ## Dependencies and resources
 
 ```bash
-./pefleet.sh add tags-schema "Write a migration that adds a tags table" \
+pefleet add tags-schema "Write a migration that adds a tags table" \
   --resources db-schema --artifact notes/tags-schema.md
-./pefleet.sh add tags-api "Implement the API for tags" --after tags-schema
+pefleet add tags-api "Implement the API for tags" --after tags-schema
 ```
 
 **`after`** lists what must happen first. It has two forms:
@@ -185,8 +208,8 @@ Put the steps in a JSON file, for example `steps.json`:
 ```
 
 ```bash
-./pefleet.sh add search "Add full-text search for bookmarks" --steps-file steps.json
-./pefleet.sh add search-docs "Write docs/search.md about the search" --after search@acceptance
+pefleet add search "Add full-text search for bookmarks" --steps-file steps.json
+pefleet add search-docs "Write docs/search.md about the search" --after search@acceptance
 ```
 
 | Key | Meaning |
@@ -194,7 +217,7 @@ Put the steps in a JSON file, for example `steps.json`:
 | `name` | Name of the step, unique within the goal. Same format as a goal ID, up to 24 characters |
 | `type` | `agent` (a work step, the default) or `gate`. The first step must be a work step |
 | `prompt` | The request. A work step needs this or `prompt_file`. The goal's own `prompt` is sent before it |
-| `prompt_file` | A file with the request, looked up in `$PEFLEET_HOME/prompts/` and then in `prompts/` next to `pefleet.sh` |
+| `prompt_file` | A file with the request, looked up in `$PEFLEET_HOME/prompts/` and then among those that come with pefleet |
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
 | `checks` | Programs that decide whether the step is complete. See [Checks](#checks) |
@@ -211,7 +234,7 @@ The paths in `done_when.artifacts` can contain `{{state}}` and `{{id}}`. In a go
 
 ### Prompt files and rules
 
-A prompt file is read when the step starts, so an edit applies to the next request without restarting the daemon. It can contain these placeholders:
+A prompt file is read when the step starts, so an edit of your own files applies to the next request without restarting the daemon. [Shipped ones](#updating) are read when the daemon starts. It can contain these placeholders:
 
 | Placeholder | Becomes |
 |---|---|
@@ -232,7 +255,7 @@ A check is a program of yours that looks at the result of a step after the worke
   "checks": ["tests", { "run": "docs/links", "on_fail": "warn" }] }
 ```
 
-Each name is an executable file in `$PEFLEET_HOME/extensions/`, or in `extensions/` next to `pefleet.sh`. It runs at the top of the goal's worktree without standard input, and answers with its exit code:
+Each name is an executable file in `$PEFLEET_HOME/extensions/`, or one that comes with pefleet. It runs at the top of the goal's worktree without standard input, and answers with its exit code:
 
 | Exit code | Meaning | What pefleet does |
 |---|---|---|
@@ -273,7 +296,7 @@ Checks get these variables, and every `PEFLEET_*` setting, including your own fr
 | `quick` | `impl`, `pr` |
 
 ```bash
-./pefleet.sh add search "Build the search API" --pipeline overnight
+pefleet add search "Build the search API" --pipeline overnight
 ```
 
 Both end in draft pull requests on GitHub. While a goal of `overnight` waits for your review, and after that until `clean`, its pull requests are [watched](#shipped-watchers) for conflicts and failed checks. They need worktrees, Claude Code, the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. The design goes to `{{state}}/design.md`, outside the repository, so the agent also needs permission to write there.
@@ -295,16 +318,16 @@ The pull request of a goal that builds on another one with `--after` goes to the
 
 ```bash
 # Go on to the next step
-./pefleet.sh approve search
+pefleet approve search
 
 # Go back to the work step before the gate
-./pefleet.sh reject search "Include tags in the search"
+pefleet reject search "Include tags in the search"
 
 # Go back to a step you name
-./pefleet.sh reject search "Compare the options again" --to design
+pefleet reject search "Compare the options again" --to design
 
 # Read the feedback from standard input
-./pefleet.sh reject search - < review.txt
+pefleet reject search - < review.txt
 ```
 
 - Both commands only change the queue. The next round gives the work to the worker, so you can run them while the daemon is running.
@@ -385,7 +408,7 @@ If GitHub cannot be asked, or the answer is not as expected, the watchers look a
 
 You get a notification when a goal reaches a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
 
-While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `./pefleet.sh stop` or Ctrl-C. The workers and the queue stay as they are, and `run` picks them up again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
+While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop` or Ctrl-C. The workers and the queue stay as they are, and `run` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
 
 ### Dealing with a parked goal
 
@@ -437,10 +460,10 @@ pefleet does not resolve merge conflicts. It undoes the merge, removes the new w
 
 ```bash
 # All finished goals
-./pefleet.sh clean
+pefleet clean
 
 # Only this one
-./pefleet.sh clean tags-schema
+pefleet clean tags-schema
 ```
 
 `clean` removes the worktree of a finished goal and closes the worker's place, unless the worker [was taken over](#taking-over-existing-work). That also ends watching. It keeps a worktree that has uncommitted changes or untracked files. Files that git ignores are deleted with the worktree. Branches are always kept. `rm` removes a goal from the queue and keeps both its worktree and its branch.
@@ -454,7 +477,7 @@ A new worktree contains only the files git tracks. Local settings and installed 
 PEFLEET_WORKTREE_COPY=".env.local:config/local.json"
 
 # For one goal, in addition to the setting
-./pefleet.sh add tags-api "Implement the API for tags" --copy vendor-cache
+pefleet add tags-api "Implement the API for tags" --copy vendor-cache
 ```
 
 - Write paths relative to the top of the repository. Patterns do not work. A directory is copied with its contents.
@@ -474,10 +497,10 @@ To install packages or generate code before the worker starts, give pefleet a co
 PEFLEET_WORKTREE_SETUP="./scripts/prepare-worktree.sh"
 
 # A different command for one goal
-./pefleet.sh add tags-api "Implement the API for tags" --setup "./scripts/prepare-worktree.sh --with-fixtures"
+pefleet add tags-api "Implement the API for tags" --setup "./scripts/prepare-worktree.sh --with-fixtures"
 
 # No setup for this goal
-./pefleet.sh add tags-notes "Write a design note about tags" --setup ""
+pefleet add tags-notes "Write a design note about tags" --setup ""
 ```
 
 `prepare-worktree.sh` stands for a script in your own repository.
@@ -487,7 +510,8 @@ PEFLEET_WORKTREE_SETUP="./scripts/prepare-worktree.sh"
 - **Failure:** a nonzero exit code, or running longer than `PEFLEET_SETUP_TIMEOUT_SECS`, parks the goal before the worker starts. The time limit also stops the processes the command started. The full output is in `$PEFLEET_HOME/setup/<goal ID>.log`.
 - **Repeats:** after a failure, fix the cause and use `continue`. The setup runs again, so write it in a way that allows this. After a success it does not run again in the same worktree.
 - **Files it creates:** git should ignore them. Otherwise they get into the worker's commits or block completion. pefleet logs a warning and records them in `setup_run.dirty`.
-- **Other goals wait:** rounds stop while a setup runs. `stop` also takes effect only after the setup and the launch of that goal have finished.
+- **Other goals wait:** rounds stop while a setup runs.
+- **Stopping the daemon:** `stop` also ends a setup that is running. The next `run` parks the goal, and `continue` runs the setup again.
 - **Without worktrees** (`PEFLEET_WORKTREE=0`), no setup runs.
 
 The command gets these variables:
@@ -506,11 +530,11 @@ The command gets these variables:
 
 ```bash
 # The pull requests are open and wait for a review. Keep the agent and its conversation
-./pefleet.sh adopt search "Build the search API" --pipeline overnight --at await-review \
+pefleet adopt search "Build the search API" --pipeline overnight --at await-review \
   --branch feature/search --worktree ../search --agent searcher --base origin/main
 
 # Only a branch is left. A new worker goes on with the implementation
-./pefleet.sh adopt tags "Add tags to bookmarks" --pipeline quick --at impl --branch feature/tags
+pefleet adopt tags "Add tags to bookmarks" --pipeline quick --at impl --branch feature/tags
 ```
 
 `--at` names a gate or a work step:
@@ -556,7 +580,7 @@ If `adopt` is killed in the middle, the agent may have its new name while the go
 To go back, remove the goal first, and then give the agent its old name. In the other order, a daemon could find the goal without a worker and start one. `adopt` and `rm` print the command for your case.
 
 ```bash
-./pefleet.sh rm search
+pefleet rm search
 herdr agent rename pf-search searcher    # or --clear, if it had no name
 ```
 
@@ -608,7 +632,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 1. Read which gates are waiting. `gates` prints one JSON object per line:
 
    ```bash
-   ./pefleet.sh gates
+   pefleet gates
    ```
 
    ```json
@@ -663,6 +687,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `rm <id>` | Remove a goal that is not running and has no errand. Its directory under `goals/` is deleted |
 | `clean [id...]` | Remove the worktrees of finished goals |
 | `help` | Show the usage |
+| `--version` | Print the version |
 
 Options of `add`:
 
@@ -671,7 +696,7 @@ Options of `add`:
 | `--after a,b@STEP` | Dependencies, separated by commas |
 | `--resources r,s` | Resources, separated by commas |
 | `--steps-file JSON` | File with the steps |
-| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, or next to `pefleet.sh`. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
+| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
 | `--timeout-min N` | Timeout in minutes |
 | `--cwd DIR` | Working directory. Defaults to the current one |
@@ -684,7 +709,7 @@ Options of `add`:
 
 ### queue.json
 
-You can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `./pefleet.sh check` afterwards. [examples/queue.sample.json](examples/queue.sample.json) shows a complete queue.
+You can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](examples/queue.sample.json) shows a complete queue.
 
 | Key | Meaning |
 |---|---|
@@ -725,7 +750,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 
 ### Settings
 
-Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That file is a shell script that pefleet reads at startup, so restart the daemon after a change.
+Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That file is a bash script that pefleet runs at startup, so restart the daemon after a change.
 
 A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment.
 
@@ -776,6 +801,8 @@ For settings that are on or off, `1` means on and `0` means off.
 
 ## What has been tested
 
+The real runs below were made with `pefleet.sh`, the bash script that pefleet was up to v0.3.0. The program in Rust passes the same stub tests, and it drives the work on this repository on Herdr, on macOS. The runs below have not been repeated with it one by one.
+
 - **Stub tests:** the test suite covers the features above on both backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
 - **Real runs on Herdr with Claude Code:** steps, gates, approval, completion after park, starting at a reached step, and stall detection. Each was tried once, on macOS, before the prompts were translated into English. With the English prompts, one goal with two work steps and a gate has run to the end.
 - **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
@@ -809,13 +836,17 @@ The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
 ## Files
 
 ```text
-pefleet.sh                   the whole program
+crates/pefleet-kernel/       the rules: what happens to a queue of goals
+crates/pefleet/              the program around them
+spec/                        the rules as data, for any implementation
 extensions/                  checks and watchers that come with pefleet
 pipelines/, prompts/         pipelines and their requests
 docs/PATTERN.md              the design and its reasons
+CHANGELOG.md                 what is new in each version
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
-tests/run.sh                 the test suite
+packaging/                   what a release needs, with the Homebrew formula
+tests/run.sh                 the test suite for the whole program
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
 tests/fake-gh                stand-in for the GitHub CLI
@@ -826,7 +857,11 @@ tests/fake-notify            stand-in for the notification program
 ## Running the tests
 
 ```bash
-# On the Herdr stand-in
+# The parts of the program
+cargo test
+
+# The whole program from outside, on the Herdr stand-in
+cargo build --release
 tests/run.sh
 
 # The same suite on the Rex stand-in
@@ -842,11 +877,11 @@ tests/run.sh --slowest 10
 TEST_JOBS=1 tests/run.sh
 ```
 
-To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. A few tests that only make sense for `pefleet.sh` are then skipped.
+`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`.
 
 The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
 
-GitHub Actions runs this suite on macOS and Linux, for `pefleet.sh` and for the Rust version in `crates/`, and also the Rust tests. It does so for every pull request and every push to `main`.
+GitHub Actions runs all of this on macOS and Linux, for every pull request and every push to `main`.
 
 ## License
 

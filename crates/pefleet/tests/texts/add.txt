@@ -1,5 +1,5 @@
 $ pefleet add a x
-! pefleet: no queue at DIR/home/queue.json (create it with: pefleet.sh init)
+! pefleet: no queue at DIR/home/queue.json (create it with: pefleet init)
 (exit code 1)
 $ pefleet init
 Created DIR/home/queue.json

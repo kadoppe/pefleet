@@ -1,5 +1,4 @@
-//! Whole texts that people, workers and other programs get, with fixed expected results in `texts/`. They were
-//! printed by `pefleet.sh`, and this needs nothing from it.
+//! Whole texts that people, workers and other programs get, with fixed expected results in `texts/`.
 //!
 //! If a text changes on purpose, change its file by hand. The message of a failed test says where the new text is.
 
@@ -9,7 +8,9 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use common::{Stage, Version, git, now, plain, put, read, repository, root, run, run_git, script};
+use common::{
+    Stage, executable, git, now, plain, put, read, repository, root, run, run_git, script,
+};
 use common::{outcome, worker, write};
 use pefleet::request::Requests;
 use pefleet::settings::Settings;
@@ -45,13 +46,7 @@ fn expect(name: &str, actual: &str) {
 fn session(stage: &Stage, backend: &str, commands: &[&[&str]]) -> String {
     let mut text = String::new();
     for words in commands {
-        let found = run(
-            stage,
-            Version::Rust,
-            backend,
-            words,
-            "Fix it\n- and this\n\n",
-        );
+        let found = run(stage, backend, words, "Fix it\n- and this\n\n");
         text += &format!(
             "$ pefleet {}\n{}",
             words.join(" ").replace('\n', "\\n"),
@@ -319,7 +314,7 @@ fn a_goal_gets_the_name_that_the_shell_has_for_the_directory() {
     fs::create_dir(stage.dir.join("real")).unwrap();
     let link = stage.dir.join("link");
     symlink("real", &link).unwrap();
-    let mut command = stage.command(Version::Rust.path(), "herdr");
+    let mut command = stage.command(executable(), "herdr");
     command.args(["add", "a", "x"]).current_dir(&link);
     command.env("PWD", &link);
     assert_eq!(outcome(&stage, command, "").code, Some(0));
@@ -484,7 +479,7 @@ fn how_an_agent_gets_its_old_name_back() {
 fn the_help_goes_to_whoever_asks_for_it() {
     let stage = Stage::new();
     for words in [&[][..], &["help"], &[""], &["-h"]] {
-        let found = run(&stage, Version::Rust, "herdr", words, "");
+        let found = run(&stage, "herdr", words, "");
         let expected = (Some(0), commands::USAGE, "");
         assert_eq!(
             (found.code, &*found.out, &*found.err),
@@ -492,7 +487,10 @@ fn the_help_goes_to_whoever_asks_for_it() {
             "{words:?}"
         );
     }
-    let found = run(&stage, Version::Rust, "herdr", &["nonsense"], "");
+    for line in ["Usage: pefleet <command>", "  --version  "] {
+        assert!(commands::USAGE.contains(line), "{line}");
+    }
+    let found = run(&stage, "herdr", &["nonsense"], "");
     let expected = (Some(2), "", commands::USAGE);
     assert_eq!((found.code, &*found.out, &*found.err), expected);
 }
@@ -715,6 +713,20 @@ fn a_worker_learns_where_its_worktree_is() {
 }
 
 #[test]
+fn a_goal_without_files_gets_no_directory() {
+    let scene = Scene::new();
+    fs::remove_dir_all(scene.stage.home().join("rules")).unwrap();
+    let directory = scene.stage.home().join("goals/a");
+    let bare = json!({"id": "a", "prompt": "Do it", "token": TOKEN});
+    scene.request(&bare, What::Step, "").unwrap();
+    assert!(!directory.exists());
+    scene
+        .request(&scene.goal(json!({"step": 1})), What::Step, "")
+        .unwrap();
+    assert!(directory.is_dir());
+}
+
+#[test]
 fn a_request_with_a_gap_is_not_sent() {
     let scene = Scene::new();
     let home = scene.stage.home();
@@ -807,8 +819,12 @@ fn what_an_extension_says_is_read_like_this() {
         );
         assert_eq!(found, (answer, message.into()), "{text}");
     }
-    let long = extend(&stage, &goal, "printf '%05000d' 5", &[]);
-    assert_eq!(long.1.len(), 4000);
+    // 0 means no limit.
+    let no_limit = [("PEFLEET_EXTENSION_TIMEOUT_SECS", "0")];
+    let long = extend(&stage, &goal, "printf '%05000d' 5", &no_limit);
+    assert_eq!((long.0, long.1.len()), (Answer::Fine, 4000));
+    let nowhere = json!({"id": "a", "prompt": "x", "workdir": "/no/such/directory"});
+    assert_eq!(extend(&stage, &nowhere, "exit 0", &[]).0, Answer::Broken);
     let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
     let found = extension::run(&stage.settings(&[]), &queue.goals()[0], "none", None);
     assert_eq!(found, (Answer::Broken, "there is no such extension".into()));

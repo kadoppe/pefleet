@@ -236,7 +236,7 @@ impl Engine {
                     // Say so once, when it begins.
                     Next::Wait if !waiting => {
                         self.log(&format!(
-                            "RUN waiting: only goals that need a person or are being watched are left ({summary}). Stop with: pefleet.sh stop"
+                            "RUN waiting: only goals that need a person or are being watched are left ({summary}). Stop with: pefleet stop"
                         ));
                         waiting = true;
                     }

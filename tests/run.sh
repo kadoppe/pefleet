@@ -3,7 +3,7 @@
 #
 # Usage: tests/run.sh [--slowest N] [part of a test name]...
 #   Runs the tests whose names contain any of the parts, or all tests. --slowest lists the N slowest ones at the end
-#   PEFLEET_UNDER_TEST   path of the executable to test (default: pefleet.sh of this repository)
+#   PEFLEET_UNDER_TEST   path of the executable to test (default: target/release/pefleet of this repository)
 #   TEST_BACKEND         herdr (default) or rex
 #   TEST_JOBS            how many tests run at the same time (default: the number of cores)
 # Requires bash, jq and git
@@ -25,11 +25,11 @@ unset CDPATH   # with it, cd can print the directory
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # pefleet passes every variable that starts with PEFLEET_ on to checks, so this one must not stay in the environment
-PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/pefleet.sh}"   # an empty path is an error, not the default
+PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/target/release/pefleet}"   # an empty path is an error, not the default
+[ -n "${PEFLEET_UNDER_TEST+x}" ] || [ -e "$PEFLEET" ] || { echo "there is no $PEFLEET (build it with: cargo build --release)" >&2; exit 2; }
 [ -f "$PEFLEET" ] && [ -x "$PEFLEET" ] || { echo "PEFLEET_UNDER_TEST is not an executable file: $PEFLEET" >&2; exit 2; }
 PEFLEET="$(cd "$(dirname "$PEFLEET")" && pwd)/$(basename "$PEFLEET")"
 unset PEFLEET_UNDER_TEST
-SKIPPED=77   # exit code of a test that does not apply
 
 # --- The environment of each test ---------------------------------------------
 # Each test runs in a subshell with a temporary directory of its own as the working directory.
@@ -150,9 +150,6 @@ prompts_at_least() { [ "$(calls "^agent prompt pf-$1")" -ge "$2" ]; }
 # Call the executable directly: through the function p, the PID would be that of a subshell and the daemon could not be stopped
 start_run() { "$PEFLEET" run >/dev/null 2>&1 & RUN_PID=$!; trap 'kill "$RUN_PID" 2>/dev/null' EXIT; }
 
-# Skip a test that can only make sense for pefleet.sh. $1: the reason
-only_for_bash() { [ "$PEFLEET" -ef "$ROOT/pefleet.sh" ] || { echo "$1"; exit "$SKIPPED"; }; }
-
 fail() { echo "  NG: $*"; exit 1; }
 eq() { [ "$1" = "$2" ] || fail "${3:-wrong value}: expected '$1', got '$2'"; }
 ok() { "$@" || fail "should succeed: $*"; }
@@ -161,13 +158,12 @@ has() { case "$1" in *"$2"*) ;; *) fail "${3:-missing text}: '$2' is not in '$1'
 
 # --- Static checks ------------------------------------------------------------
 test_no_bare_variable_before_multibyte_char() {
-  only_for_bash "it reads the source"
   # When a multibyte character directly follows "$VAR", bash 3.2 takes its first byte as part of the name.
-  # Search all scripts for expansions without braces that touch such a character.
-  command -v perl >/dev/null || { echo "  (skipped, perl is missing)"; return 0; }
+  # Search the scripts for expansions without braces that touch such a character.
+  command -v perl >/dev/null || return 0
   local hits
   hits=$(perl -ne 'print "$ARGV:$.\n" if /\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]/; close ARGV if eof' \
-    "$ROOT/pefleet.sh" "$ROOT/tests/fake-herdr" "$ROOT/tests/run.sh" "$ROOT/examples/verdict-adapter.sh")
+    "$ROOT"/tests/* "$ROOT"/extensions/*/* "$ROOT"/packaging/*.sh "$ROOT/examples/verdict-adapter.sh")
   eq "" "$hits" "a variable without braces touches a multibyte character"
 }
 
@@ -462,24 +458,6 @@ test_next_step_whose_setup_fails_is_no_crash() {
   setup_repo; worker_exits_after_its_step --setup 'test ! -e ../fail' < /dev/null
   touch "$WT/fail"; set_queue 'del(.goals[0].setup_run)'; quiet p tick
   parked_without_crash "setup failed (exit code 1"; eq 1 "$(prompts a)"
-}
-
-test_round_that_crashes_while_it_starts_the_next_step() {
-  only_for_bash "it kills the subshell that handles one goal, while the round goes on"
-  export PEFLEET_BACKEND=herdr; at_the_next_step; finish a
-  printf '#!/usr/bin/env bash\n[ "$1 $2" != "agent prompt" ] || { kill -9 $PPID; exit 1; }\nexec "%s" "$@"\n' "$ROOT/tests/fake-herdr" > "$T/herdr"
-  chmod +x "$T/herdr"; PEFLEET_HERDR="$T/herdr" quiet p tick
-  eq park "$(status a)"; eq "the launch crashed" "$(field a .park_reason)"
-  has "$(plog)" "ERROR a: collecting the result crashed"; rm "$PEFLEET_HOME/pefleet.log"
-}
-
-test_park_that_cannot_be_written_is_still_a_crash() {
-  only_for_bash "it makes a write fail with a stand-in for jq"
-  at_the_next_step; finish a; echo "blocked 99" > "$STUB/agents/pf-a"; mkdir "$T/bin"
-  printf '#!/usr/bin/env bash\ncase "$*" in *"prompt not sent"*) exit 5 ;; esac\nexec "%s" "$@"\n' "$(command -v jq)" > "$T/bin/jq"
-  chmod +x "$T/bin/jq"; PATH="$T/bin:$PATH" quiet p tick
-  eq park "$(status a)"; eq "the launch crashed" "$(field a .park_reason)" "the goal does not stay in launching"
-  has "$(plog)" "ERROR a: collecting the result crashed"; rm "$PEFLEET_HOME/pefleet.log"
 }
 
 test_idle_without_declaration_is_nudged_once_then_parked() {
@@ -1415,7 +1393,7 @@ test_rm_forgets_the_files_of_the_goal() {
   ok test -d "$PEFLEET_HOME/goals/a"; quiet p rm a; ng test -e "$PEFLEET_HOME/goals/a"
 }
 
-test_daemon_finds_shipped_files_from_its_snapshot() {
+test_daemon_finds_shipped_files_through_links() {
   # A prompt that comes with pefleet, and an executable started through two links
   local text; text=$(grep -v '{{' "$ROOT/prompts/design.md" | tail -1); ng test -z "$text"
   mkdir "$T/opt" "$T/bin"; ln -s "$PEFLEET" "$T/opt/current"; ln -s ../opt/current "$T/bin/pefleet"; PEFLEET="$T/bin/pefleet"
@@ -1617,36 +1595,13 @@ test_run_stays_at_gate_and_picks_up_approve() {
   ok wait_until is_status a gate
   sleep 2; ok kill -0 "$RUN_PID"
   eq gate "$(status a)" "the daemon keeps running while a goal waits at a gate"
-  has "$(cat "$PEFLEET_HOME/pefleet.log")" "RUN waiting"
+  has "$(cat "$PEFLEET_HOME/pefleet.log")" "RUN waiting"; has "$(cat "$PEFLEET_HOME/pefleet.log")" "Stop with: pefleet stop"
   eq 1 "$(grep -c 'RUN waiting' "$PEFLEET_HOME/pefleet.log")" "the start of the wait is logged only once"
   quiet p approve a
   ok wait_until is_status b "done"
   eq "done" "$(status a)" "the next round picks up an approval without restarting the daemon"
   wait "$RUN_PID"; eq 0 "$?" "the daemon ends by itself when everything is done"
   ng test -e "$PEFLEET_HOME/daemon.pid"
-}
-
-test_goal_handed_back_while_the_daemon_decides_whether_to_stop() {
-  only_for_bash "it gets between two reads of the queue with a stand-in for jq"
-  export PEFLEET_WAIT_HUMAN=1
-  local jq; jq=$(command -v jq); mkdir -p "$T/shim"
-  # Hand the goal back right after the daemon has looked whether anything is left to do
-  cat > "$T/shim/jq" <<E
-#!/usr/bin/env bash
-"$jq" "\$@"; rc=\$?
-case "\$*" in *"active + (claimable"*)
-  if [ "\$("$jq" -r '.goals[0].status' "$PEFLEET_HOME/queue.json")" = park ] && mkdir "$T/once" 2>/dev/null; then
-    echo "done" > "$STUB/behavior/pf-a"
-    "$jq" '.goals[0].status = "waiting"' "$PEFLEET_HOME/queue.json" > "$T/q" && mv "$T/q" "$PEFLEET_HOME/queue.json"
-  fi ;;
-esac
-exit "\$rc"
-E
-  chmod +x "$T/shim/jq"
-  quiet p add a "A"; behave a human
-  PATH="$T/shim:$PATH" start_run
-  ok wait_until is_status a "done"
-  ok test -d "$T/once"
 }
 
 test_running_daemon_picks_up_reject() {
@@ -2000,28 +1955,18 @@ test_run_exits_when_nothing_can_progress() {
   ok quiet p run
   eq "done" "$(status a)"; eq "done" "$(status b)"; eq park "$(status c)"; eq pending "$(status d)"
   ng test -e "$PEFLEET_HOME/daemon.pid"
-  eq "" "$(ls "$PEFLEET_HOME/snapshots" 2>/dev/null)" "a snapshot, if there was one, is removed at the end"
 }
 
-# Replace the executable under a running daemon, which must not notice. $1: how
-replaced_while_running() {
+test_run_survives_an_update() {
+  # Replace the executable under a running daemon, which must not notice
   cp "$PEFLEET" "$T/installed"; PEFLEET="$T/installed"
   quiet p add a "A"; quiet p add b "B" --after a
   start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"
-  "$1"; ng is_status b "done"; ng quiet p list
+  printf '#!/bin/sh\nexit 99\n' > "$T/new"; chmod +x "$T/new"; mv "$T/new" "$T/installed"
+  ng is_status b "done"; ng quiet p list
   wait "$RUN_PID"; eq 0 "$?" "exit code of the daemon"
   eq "done" "$(status b)"
 }
-# bash reads on from where it was. In a file that is shorter than before it would only find the end
-overwrite() { local n; n=$(wc -c < "$T/installed"); yes 'exit 99' | head -c $((2 * n)) > "$T/installed"; }
-install_new() { printf '#!/bin/sh\nexit 99\n' > "$T/new"; chmod +x "$T/new"; mv "$T/new" "$T/installed"; }
-
-test_run_survives_script_rewrite() {
-  only_for_bash "a running binary cannot be overwritten in place"
-  replaced_while_running overwrite
-}
-
-test_run_survives_an_update() { replaced_while_running install_new; }
 
 test_interrupted_launch_is_parked_on_next_run() {
   quiet p add a "A"
@@ -3520,13 +3465,6 @@ killed_while_sending() {
   ( set -m; PEFLEET_HERDR="$T/herdr" bash -c 'echo $$ > "$0/round.pid"; exec "$1" tick' "$T" "$PEFLEET" & wait $! ) >/dev/null 2>&1
 }
 
-test_round_that_crashes_while_sending_an_errand() {
-  only_for_bash "it kills the subshell that handles one goal, while the round goes on"
-  killed_while_sending 'kill -9 $PPID'
-  has "$(cat "$PEFLEET_HOME/pefleet.log")" "ERROR a: watching the goal crashed"; rm "$PEFLEET_HOME/pefleet.log"
-  eq failed "$(field a '.errands[0].result')"; eq 1 "$(notices 'errand of a failed')"; ok quiet p approve a
-}
-
 test_process_that_is_killed_while_sending_an_errand() {
   killed_while_sending "kill -9 -- -\$(cat '$T/round.pid')"
   ok has_field a .errand; eq null "$(field a .errand.sent_at)"; ng quiet p approve a
@@ -3924,7 +3862,7 @@ test_agent_of_a_cleaned_goal_gets_nothing_more() {
 test_adopted_agent_goes_on_after_approve() {
   with_agent; export PEFLEET_WORKTREE_SETUP="touch ran-setup"
   local out; out=$(adopt review --worktree "$OLD" --agent searcher 2>/dev/null)
-  has "$out" "Adopted x at 2/5 review (gate)"; has "$out" "herdr agent rename pf-x searcher"
+  has "$out" "Adopted x at 2/5 review (gate)"; has "$out" "To go back: pefleet rm x, then: herdr agent rename pf-x searcher"
   eq 0 "$(prompts x)"; ng test -e "$STUB/agents/searcher"
   eq "w90:p1 pf-x herdr $OLD null searcher" "$(field x '"\(.pane) \(.agent) \(.backend) \(.workdir) \(.workspace) \(.adopted.agent.name)"')"
   eq "$TIP" "$(p gates | jq -r .commit)"
@@ -4268,10 +4206,14 @@ test_suite_runs_against_another_executable() {
   printf '#!/bin/sh\n[ -z "${PEFLEET_UNDER_TEST+x}" ] || touch "%s/leaked"\nexec "%s" "$@"\n' "$T" "$PEFLEET" > another-name
   echo '#!/bin/sh' > nothing; chmod +x another-name nothing
   suite ./another-name test_need_human_parks; answers 0 "1 passed, 0 failed"; ng test -e "$T/leaked"
-  suite ./another-name test_no_bare_variable; answers 0 "0 passed, 0 failed, 1 skipped"
   suite nothing test_need_human_parks; answers 1 "0 passed, 1 failed"
   suite ./absent test_need_human_parks; answers 2 "not an executable file: ./absent"
   suite "" test_need_human_parks; answers 2 "not an executable file"
+}
+
+test_suite_says_how_to_build_what_it_tests() {
+  mkdir "$T/tests"; cp "$ROOT/tests/run.sh" "$T/tests/"
+  OUT=$("$BASH" "$T/tests/run.sh" 2>&1); RC=$?; answers 2 "there is no $T/target/release/pefleet (build it with: cargo build --release)"
 }
 
 test_suite_takes_several_parts() {
@@ -4301,7 +4243,6 @@ if [ "${1:-}" = --one ]; then
   TIMEFORMAT="%R $2"
   { time out=$( ( setup; "$2"; no_crash ) 2>&1 ); rc=$?; } 2>> "${TMPDIR:-/tmp}/times"
   if [ "$rc" -eq 0 ]; then printf 'ok    %s\n' "$2"
-  elif [ "$rc" -eq "$SKIPPED" ]; then printf 'skip  %s: %s\n' "$2" "$(tail -1 <<<"$out")"
   else printf 'FAIL  %s\n%s\n' "$2" "$(sed 's/^/      /' <<<"$out")"; fi
   exit 0
 fi
@@ -4329,11 +4270,9 @@ cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null); case "$cores" in ""|0*|*[!0-9]*)
 jobs="${TEST_JOBS:-$cores}"
 < "$TMPDIR/selected" PEFLEET_UNDER_TEST="$PEFLEET" xargs -P "$jobs" -n 1 "$BASH" "$0" --one | tee "$TMPDIR/results"
 n_failed=$(grep -c '^FAIL  ' "$TMPDIR/results"); n_passed=$(grep -c '^ok    ' "$TMPDIR/results")
-n_skipped=$(grep -c '^skip  ' "$TMPDIR/results")
-n_lost=$(( $(wc -l < "$TMPDIR/selected") - n_passed - n_failed - n_skipped ))
+n_lost=$(( $(wc -l < "$TMPDIR/selected") - n_passed - n_failed ))
 echo "---"
-skipped=""; [ "$n_skipped" -eq 0 ] || skipped=", $n_skipped skipped (they only make sense for pefleet.sh)"
-echo "$n_passed passed, $n_failed failed$skipped"
+echo "$n_passed passed, $n_failed failed"
 [ "$n_lost" -eq 0 ] || echo "$n_lost ended without a result"
 # Not in a pipe or $( ), where times would tell about the subshell. Its second line is about the finished children
 times > "$TMPDIR/cpu"

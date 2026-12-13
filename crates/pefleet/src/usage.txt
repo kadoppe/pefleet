@@ -1,6 +1,6 @@
 pefleet: drive parallel coding agents from a queue of goals
 
-Usage: pefleet.sh <command> [arguments]
+Usage: pefleet <command> [arguments]
   init                     create an empty queue.json
   add <id> <prompt> [...]  add a goal. Options:
                              --after a,b@STEP    wait for goal a, and for b to reach STEP
@@ -36,6 +36,8 @@ Usage: pefleet.sh <command> [arguments]
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)
+  help                     show this text
+  --version                print the version
 
 State lives in ${PEFLEET_HOME} (default ./.pefleet). Settings come from pefleet.conf there, or from
 PEFLEET_* environment variables.

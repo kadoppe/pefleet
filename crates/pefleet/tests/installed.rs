@@ -9,14 +9,14 @@ use std::process::{Child, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Stage, Version, read, script, write};
+use common::{Stage, executable, read, script, write};
 use serde_json::{Value, json};
 
 #[test]
 fn the_version_does_not_need_the_settings() {
     let stage = Stage::new();
     write(&stage.home().join("pefleet.conf"), "exit 3");
-    let mut command = stage.command(Version::Rust.path(), "herdr");
+    let mut command = stage.command(executable(), "herdr");
     let output = command.arg("--version").output().unwrap();
     assert!(output.status.success(), "{output:?}");
     let expected = format!("pefleet {}\n", env!("CARGO_PKG_VERSION"));
@@ -45,7 +45,7 @@ impl Cellar {
         fs::create_dir_all(files.join("extensions")).unwrap();
         // Another process copies it, for the same reason as in `script`.
         let mut copy = Command::new("cp");
-        let copied = copy.arg(Version::Rust.path()).arg(&files).status();
+        let copied = copy.arg(executable()).arg(&files).status();
         assert!(copied.unwrap().success());
         let name = format!("of-{version}");
         let step = json!([{"name": name, "prompt_file": "trial.md", "checks": ["trial"]}]);

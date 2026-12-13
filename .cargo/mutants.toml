@@ -10,9 +10,6 @@ examine_globs = [
     "crates/pefleet-kernel/src/queue.rs",
 ]
 
-# tests/bash.rs is left out: it goes away together with pefleet.sh, and the others have to do without it.
-additional_cargo_test_args = ["--lib", "--test", "spec", "--test", "invariants"]
-
 # The random sequences take seconds without optimization, for every mutant.
 additional_cargo_args = ["--config", "profile.test.opt-level=1"]
 

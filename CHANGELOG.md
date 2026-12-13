@@ -1,0 +1,80 @@
+# Changelog
+
+What users notice, newest version first. The version is that of the program. Before 1.0, any version can need a change on your side. If so, its section begins with that.
+
+## Unreleased
+
+pefleet is a program in Rust now, and the bash script `pefleet.sh` is gone. Commands, settings, `queue.json` and everything else in `.pefleet` work as before.
+
+### Changing over from `pefleet.sh`
+
+1. Install pefleet. The README says how. Run `pefleet list` in the directory where you run pefleet. If it says `invalid`, followed by the name of a setting, repair that one first: a setting that has to be a number and is none, such as `PEFLEET_STALL_SECS=5m`, now stops every command.
+2. Run `pefleet stop` there. It stops the daemon of `pefleet.sh` too. Workers go on, and the queue stays as it is.
+3. Run `pefleet run` there. It goes on with the same `.pefleet`, with goals in any state. If it says `already running`, the old daemon is still finishing the setup or the launch of a goal. Try again a little later.
+
+Also look at these:
+
+- **Whatever calls or links `pefleet.sh` by its path breaks:** aliases, scripts, scheduled jobs, adapters for verdicts. Let them call `pefleet`. There is no script with the old name that passes calls on.
+- Do not go on using an old copy of `pefleet.sh` on the same queue. It can take away a lock that is in use, and a change to the queue is then lost.
+- `pefleet.conf` runs in a process of its own. Variables count as before, and exported ones reach the programs that pefleet calls. Functions, `cd`, `umask` and traps no longer have an effect on pefleet, and what the file prints goes to the standard error.
+- Programs that pefleet calls, such as `git`, get no terminal and no standard input. A git hook or a signature that asks for something in the terminal cannot work there.
+- `.pefleet/snapshots` is not used any more. You can delete it once the old daemon has ended.
+
+### Added
+
+- Installation with Homebrew, and archives for macOS and Linux.
+- `pefleet --version`.
+
+### Changed
+
+- pefleet itself no longer needs jq. The checks and watchers that come with it still do.
+- A running daemon keeps the prompts, pipelines, checks and watchers that came with pefleet as they were when it started, in `.pefleet/shipped`. An update no longer disturbs it, and an edit of the shipped files does not reach it. Your own files in `.pefleet` are still read when they are needed.
+- A queue that cannot be read, or that has a value of the wrong type, stops nearly every command with a message that names the place. `check` reports it too.
+- A missing argument or value is explained, in place of an error message of bash.
+- `*` in the arguments for the agent is no longer replaced by file names.
+- `stop` and Ctrl-C end a setup that is running. The next `run` parks the goal, and `continue` runs the setup again. Before, `stop` took effect only after the setup and the launch.
+- The first Ctrl-C lets a prompt that is being sent arrive. A second one ends pefleet at once.
+- The lines with "crashed" in the log name the reason.
+
+### Fixed
+
+- `done` and `reset` during the launch of a goal are no longer overwritten by the result of the launch.
+- `add` no longer says `Added` if the queue could not be written.
+- Two processes that find the lock of a dead one at the same moment no longer take it from each other.
+- A verdict stays where it is while the queue cannot be read or written. It used to end up in `verdicts/ignored/`.
+- A check, watcher or setup that was cut off because pefleet was told to stop no longer counts as failed.
+- The log no longer reports a crash if a goal was only parked because its next step could not begin.
+
+## 0.3.0 - 2026-12-13
+
+Restart the daemon after the update. An old one does not know the new keys in the queue.
+
+### Added
+
+- Watchers look after a goal that waits at a gate, or is done and not cleaned up yet. If they find something to fix, the worker gets an errand, and the goal goes on waiting. See `watch` and `watch_checks` for gates, `PEFLEET_WATCH_SECS` and `PEFLEET_MAX_ERRANDS`.
+- The watchers `github/conflicts` and `github/ci`, for pull requests with conflicts or failed checks. The gate of the pipeline `overnight` uses both.
+- `adopt` takes over work that was started without pefleet, with its branch, worktree and running agent.
+
+### Changed
+
+- The daemon keeps running while a done goal is watched. `clean` ends that.
+- The check `github/pr` accepts pull requests that you have closed during an errand.
+- A goal keeps its worktree as long as that exists, even if the setting for the place changes.
+
+## 0.2.1 - 2026-12-13
+
+### Changed
+
+- Herdr lists the workspaces of workers under their repository.
+
+## 0.2.0 - 2026-12-13
+
+The first version with a number.
+
+### Added
+
+- Goals with dependencies and resources, each in its own git worktree, with a worker in Herdr or Rex.
+- Steps and gates, with `approve`, `reject`, and verdicts from other tools.
+- Pipelines, with `overnight` and `quick` to begin with. Requests from prompt files, and rules for every step.
+- Checks that decide whether a step is complete. Four come with pefleet: for reviews, splits, pull requests and screenshots.
+- Detection of workers that stall, also while a command or another agent runs in the background.

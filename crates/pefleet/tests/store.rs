@@ -8,7 +8,7 @@ use std::sync::Barrier;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
-use common::{Stage, Temp, Version, read, write};
+use common::{Stage, Temp, executable, read, write};
 use pefleet::store::Store;
 
 const EMPTY: &str = "{\n  \"version\": 1,\n  \"goals\": []\n}\n";
@@ -110,7 +110,7 @@ fn the_queue_is_replaced_by_a_rename() {
     lock.replace(&queue).unwrap();
     drop(lock);
     assert_ne!(fs::metadata(&store.path).unwrap().ino(), before);
-    // The same layout as that of jq
+    // With two blanks for each level and a newline at the end, because people read and edit this file
     assert_eq!(read(&store.path), EMPTY);
     assert_eq!(names(&dir), ["queue.json"]);
 }
@@ -145,25 +145,25 @@ fn a_directory_that_cannot_be_written_is_no_reason_to_wait() {
 }
 
 #[test]
-fn both_versions_add_to_one_queue_at_the_same_time() {
-    let stage = Stage::new();
-    let run = |version: Version, words: &[&str]| {
-        let mut command = stage.command(version.path(), "herdr");
-        command.args(words).stdout(Stdio::null());
-        command.spawn().unwrap()
-    };
-    assert!(run(Version::Bash, &["init"]).wait().unwrap().success());
-    let mut all = Vec::new();
-    for n in 0..8 {
-        all.push(run(Version::Bash, &["add", &format!("bash-{n}"), "x"]));
-        all.push(run(Version::Rust, &["add", &format!("rust-{n}"), "x"]));
+fn many_processes_add_to_one_queue_at_the_same_time() {
+    for _ in 0..5 {
+        let stage = Stage::new();
+        let run = |words: &[&str]| {
+            let mut command = stage.command(executable(), "herdr");
+            command.args(words).stdout(Stdio::null());
+            command.spawn().unwrap()
+        };
+        assert!(run(&["init"]).wait().unwrap().success());
+        let all: Vec<_> = (0..16)
+            .map(|n| run(&["add", &format!("goal-{n}"), "x"]))
+            .collect();
+        for mut child in all {
+            assert!(child.wait().unwrap().success());
+        }
+        let queue = Store {
+            path: stage.queue(),
+        };
+        assert_eq!(queue.read().unwrap().goals().len(), 16);
+        assert!(!stage.home().join("queue.json.lock").exists());
     }
-    for mut child in all {
-        assert!(child.wait().unwrap().success());
-    }
-    let queue = Store {
-        path: stage.queue(),
-    };
-    assert_eq!(queue.read().unwrap().goals().len(), 16);
-    assert!(!stage.home().join("queue.json.lock").exists());
 }

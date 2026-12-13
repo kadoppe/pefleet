@@ -3,7 +3,7 @@
 //! [`decide`] takes the queue and one event, and returns the new queue and the things to do, or the reason
 //! for a refusal. Nothing in this crate reads a file, a clock, the environment or a random number.
 //!
-//! The rules are those of `pefleet.sh`. Until that is gone, `tests/bash.rs` compares the two.
+//! `spec/` at the top of the repository describes the rules as data, and `tests/spec.rs` runs that.
 
 pub mod config;
 mod decide;

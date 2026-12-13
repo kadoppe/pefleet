@@ -1,4 +1,4 @@
-//! The definitions in `JQ_DEFS` of `pefleet.sh`, under the same names. They depend on the queue alone.
+//! The rules that depend on the queue alone: what a goal holds, needs and waits for, and where it goes next.
 //! Functions that change something work on a goal, or on the queue if they depend on other goals.
 
 use crate::config::Config;
@@ -394,11 +394,6 @@ impl Queue {
         let mut goals: Vec<&Goal> = self.goals().iter().filter(due).collect();
         goals.sort_by_key(|g| g.int("watched_at"));
         goals.iter().map(|g| g.id()).collect()
-    }
-
-    pub fn done_ids(&self) -> Vec<&str> {
-        let done = |g: &&Goal| matches!(g.status(), Status::Done { .. });
-        self.goals().iter().filter(done).map(Goal::id).collect()
     }
 
     pub fn active(&self) -> usize {

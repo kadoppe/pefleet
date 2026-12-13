@@ -1,4 +1,5 @@
-//! `queue.json` on disk. Several processes share it, and some of them may be `pefleet.sh`.
+//! `queue.json` on disk. Several processes share it, and some of them may be `pefleet.sh`: the bash script that
+//! pefleet was up to v0.3.0, which somebody may still have.
 //!
 //! Whoever writes holds the lock: the directory `queue.json.lock`, with the PID of its owner in the file
 //! `pid`. The queue is replaced with a rename, so readers need no lock.
@@ -44,7 +45,7 @@ fn is_dead(owner: &str) -> bool {
     pid.is_some_and(|pid| !is_alive(pid))
 }
 
-/// Some editors begin a file with a byte order mark, and jq does not mind.
+/// Some editors begin a file with a byte order mark, which says nothing about the content.
 pub fn without_mark(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
 }
@@ -138,7 +139,7 @@ impl Store {
         let dir = File::open(dir.unwrap_or(Path::new("."))).ok()?;
         // SAFETY: flock touches no memory, and the file is open.
         let failed = unsafe { libc::flock(dir.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0;
-        // Some file systems have no such locks. Then it is as with pefleet.sh.
+        // Some file systems have no such locks. Then two processes can get here at once, as `pefleet.sh` can.
         let busy = failed && io::Error::last_os_error().kind() == ErrorKind::WouldBlock;
         (!busy).then_some(dir)
     }

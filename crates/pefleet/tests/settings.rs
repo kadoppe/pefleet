@@ -23,7 +23,8 @@ impl Start {
         let path = std::env::var_os("PATH").unwrap();
         let mut given = Given {
             environment: [("PATH".into(), path), ("HOME".into(), "/somebody".into())].into(),
-            executable: root().join("pefleet.sh"),
+            // Any file that has the shipped ones next to it
+            executable: root().join("Cargo.toml"),
             arguments: vec!["list".into()],
             dir: dir.to_path_buf(),
         };
@@ -58,7 +59,7 @@ fn value(loaded: &Loaded, name: &str) -> String {
 }
 
 #[test]
-fn defaults_are_those_of_pefleet_sh() {
+fn settings_without_a_file() {
     let start = Start::new(&[("PEFLEET_HERDR", ""), ("PEFLEET_SNAPSHOT", "x")]);
     let loaded = start.load();
     let settings = &loaded.settings;
@@ -68,25 +69,8 @@ fn defaults_are_those_of_pefleet_sh() {
     assert_eq!(settings.kernel, pefleet_kernel::Config::default());
     assert_eq!(settings.tick, Duration::from_secs(20));
     assert!(loaded.environment.is_empty());
-
-    // Every setting with its default, as bash assigns it
-    let script = fs::read_to_string(root().join("pefleet.sh")).unwrap();
-    let mut count = 0;
-    for line in script.lines() {
-        let Some(line) = line.strip_prefix(": \"${PEFLEET_") else {
-            continue;
-        };
-        let (name, default) = line.split_once(":=").unwrap();
-        let default = default.split("}\"").next().unwrap();
-        let home = settings.home.to_str().unwrap();
-        let default = default
-            .replace("$PEFLEET_HOME", home)
-            .replace("${CLAUDE_CONFIG_DIR:-$HOME/.claude}", "/somebody/.claude");
-        assert_eq!(value(&loaded, &format!("PEFLEET_{name}")), default);
-        count += 1;
-    }
-    // And PEFLEET_HOME and PEFLEET_DIR, but not PEFLEET_SNAPSHOT
-    assert_eq!(settings.values().len(), count + 2);
+    // With this, pefleet.sh marked its daemon. Checks must not see it.
+    assert!(!settings.values().contains_key("PEFLEET_SNAPSHOT"));
 }
 
 /// The defaults that `texts/environment.txt` does not show, because a stage sets them. From the table in README.md,

@@ -131,6 +131,7 @@ fn environment(
     let mut all: Vec<_> = all
         .map(|(name, value)| (name.into(), Some(value)))
         .collect();
+    // Not a setting: `pefleet.sh` marks its daemon with this.
     all.push(("PEFLEET_SNAPSHOT".into(), None));
     all
 }

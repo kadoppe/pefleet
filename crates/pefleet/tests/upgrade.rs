@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{Stage, Version, now, read, root, run, script, write};
+use common::{Stage, now, read, root, run, script, write};
 use serde_json::Value;
 
 fn goal(stage: &Stage, id: &str) -> Value {
@@ -15,7 +15,7 @@ fn goal(stage: &Stage, id: &str) -> Value {
 }
 
 fn pefleet(stage: &Stage, words: &[&str]) {
-    let found = run(stage, Version::Rust, "herdr", words, "");
+    let found = run(stage, "herdr", words, "");
     assert_eq!(found.code, Some(0), "{words:?}: {}{}", found.out, found.err);
 }
 
