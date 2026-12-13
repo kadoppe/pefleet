@@ -1,0 +1,89 @@
+//! Being told to end. A signal only sets a flag here. Whoever waits for something looks at the flag, ends what it
+//! waits for, and decides nothing from an answer that was cut off.
+
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+
+const SIGNALS: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
+
+static STOP: AtomicBool = AtomicBool::new(false);
+static SIGNAL: AtomicI32 = AtomicI32::new(0);
+
+extern "C" fn note(signal: libc::c_int) {
+    SIGNAL.store(signal, Ordering::Relaxed);
+    STOP.store(true, Ordering::Relaxed);
+}
+
+extern "C" fn ignore(_: libc::c_int) {}
+
+fn handle(signal: libc::c_int, handler: extern "C" fn(libc::c_int), flags: libc::c_int) -> Action {
+    // SAFETY: sigaction is a plain C structure, for which all zeros is a valid value.
+    let (mut new, mut old): (libc::sigaction, libc::sigaction) = unsafe { std::mem::zeroed() };
+    new.sa_sigaction = handler as *const () as libc::sighandler_t;
+    new.sa_flags = flags;
+    // SAFETY: both pointers are valid for the time of the calls. The handlers only store to atomics, which is
+    // allowed at any moment.
+    unsafe {
+        libc::sigemptyset(&mut new.sa_mask);
+        libc::sigaction(signal, &new, &mut old);
+    }
+    Action { signal, old }
+}
+
+struct Action {
+    signal: libc::c_int,
+    old: libc::sigaction,
+}
+
+impl Action {
+    fn restore(&self) {
+        // SAFETY: `old` is what the system said about this signal before.
+        unsafe { libc::sigaction(self.signal, &self.old, std::ptr::null_mut()) };
+    }
+}
+
+/// From now on, the first signal sets the flag that this returns. A second one of the same kind ends pefleet at
+/// once. What was ignored at the start stays ignored, as with `nohup`.
+pub fn listen() -> &'static AtomicBool {
+    for signal in SIGNALS {
+        let action = handle(signal, note, libc::SA_RESTART | libc::SA_RESETHAND);
+        if action.old.sa_sigaction == libc::SIG_IGN {
+            action.restore();
+        }
+    }
+    &STOP
+}
+
+/// What a shell reports for a program that the signal has ended
+pub fn exit_code() -> i32 {
+    128 + SIGNAL.load(Ordering::Relaxed)
+}
+
+/// As long as this exists, signals do nothing. Programs that are started meanwhile do not inherit that, because
+/// a handler does not outlive `exec`.
+pub struct Deaf([Action; 3]);
+
+impl Deaf {
+    pub fn new() -> Deaf {
+        Deaf(SIGNALS.map(|signal| {
+            let action = handle(signal, ignore, libc::SA_RESTART);
+            if action.old.sa_sigaction == libc::SIG_IGN {
+                action.restore();
+            }
+            action
+        }))
+    }
+}
+
+impl Default for Deaf {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for Deaf {
+    fn drop(&mut self) {
+        for action in &self.0 {
+            action.restore();
+        }
+    }
+}

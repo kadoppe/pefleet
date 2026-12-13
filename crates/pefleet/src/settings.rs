@@ -12,7 +12,7 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::Duration;
 
 use pefleet_kernel::Config;
@@ -287,6 +287,8 @@ fn is_variable(name: &OsStr) -> bool {
     !bytes.is_empty() && !bytes[0].is_ascii_digit() && bytes.iter().all(word)
 }
 
+pub type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
+
 #[derive(Debug)]
 pub struct Settings {
     /// `PEFLEET_HOME`
@@ -311,6 +313,10 @@ pub struct Settings {
     pub extension_limit: Duration,
     pub tick: Duration,
     pub wait_human: bool,
+    /// Set when pefleet is told to end. `None` if nobody listens to signals
+    pub stop: Option<&'static AtomicBool>,
+    /// How to get a terminal by its name. Only tests want another one.
+    pub terminals: Terminals,
     merge_after: bool,
     transcripts: Option<PathBuf>,
     transcript_tail: usize,
@@ -385,6 +391,8 @@ impl Settings {
             extension_limit: Duration::from_secs(read.count("PEFLEET_EXTENSION_TIMEOUT_SECS")?),
             tick: read.seconds("PEFLEET_TICK_SECS")?,
             wait_human: read.on("PEFLEET_WAIT_HUMAN"),
+            stop: None,
+            terminals: Settings::real_terminal,
             merge_after: read.on("PEFLEET_MERGE_AFTER"),
             transcripts: read
                 .on("PEFLEET_TRANSCRIPT")
@@ -411,19 +419,32 @@ impl Settings {
         Program::new("git")
     }
 
+    pub fn ps(&self) -> Program {
+        self.program("PEFLEET_PS")
+    }
+
+    /// Has pefleet been told to end?
+    pub fn stopped(&self) -> bool {
+        self.stop.is_some_and(|stop| stop.load(Ordering::Relaxed))
+    }
+
     /// `None` if there is no such terminal. A person can write anything into the queue.
     pub fn terminal(&self, backend: &str) -> Option<Box<dyn Terminal>> {
+        (self.terminals)(self, backend)
+    }
+
+    pub fn real_terminal(&self, backend: &str) -> Option<Box<dyn Terminal>> {
         match backend {
             "herdr" => Some(Box::new(Herdr {
                 program: self.program("PEFLEET_HERDR"),
                 read_lines: self.read_lines,
                 scratch: self.home.clone(),
                 handover_limit: Duration::from_secs(10),
-                stop: None,
+                stop: self.stop,
             })),
             "rex" => Some(Box::new(Rex {
                 program: self.program("PEFLEET_REX"),
-                ps: self.program("PEFLEET_PS"),
+                ps: self.ps(),
                 read_lines: self.read_lines as usize,
                 ready_secs: self.rex_ready_secs,
                 enter_delay: self.rex_enter_delay,
@@ -456,7 +477,7 @@ impl Settings {
             base: self.base.clone(),
             fetch_log: self.home.join("fetch.log"),
             fetch_limit: Duration::from_secs(60),
-            stop: None,
+            stop: self.stop,
         }
     }
 

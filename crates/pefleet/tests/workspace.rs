@@ -344,7 +344,15 @@ fn remote_that_does_not_answer_can_be_given_up() {
     f.worktrees.fetch_limit = Duration::from_secs(60);
     f.worktrees.stop = Some(&STOP);
     (spec.id, spec.branch) = ("b".into(), "pefleet/b".into());
-    assert!(warned(&f.prepare(&spec).1));
+    let (prepared, facts) = f.prepare(&spec);
+    assert_eq!(prepared.unwrap_err(), "stopped while fetching origin/main");
+    assert!(facts.is_empty(), "{facts:?}");
+    // The same for a branch that is there already. The next launch must not take a worktree that is half
+    // prepared for one that is in use.
+    run_git(&f.repo, &["branch", "pefleet/b"]);
+    let (prepared, facts) = f.prepare(&spec);
+    assert!(prepared.is_err() && facts.is_empty(), "{facts:?}");
+    assert!(!run_git(&f.repo, &["worktree", "list"]).contains("pefleet/b"));
     assert!(started.elapsed() < Duration::from_secs(30));
 }
 

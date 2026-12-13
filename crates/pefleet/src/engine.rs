@@ -1,15 +1,14 @@
-//! The one place where a decision of the kernel gets into the queue, and where its effects are carried out.
+//! The one place where a decision of the kernel gets into the queue. What follows from it is in [`crate::chain`].
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pefleet_kernel::{Effect, Event, Queue, Refusal, Time, decide};
+use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
 
 use crate::drivers;
-use crate::files;
 use crate::settings::Settings;
-use crate::store::Store;
+use crate::store::{Locked, Store};
 
 /// Why a command ends without success
 #[derive(Debug, PartialEq, Eq)]
@@ -19,6 +18,8 @@ pub enum Failure {
     Lines(String),
     /// There is no such command.
     Usage,
+    /// End with this code. Everything has been said.
+    Exit(i32),
 }
 
 impl From<String> for Failure {
@@ -46,6 +47,15 @@ impl From<String> for Refused {
     }
 }
 
+/// A decision that has been written
+pub struct Settled {
+    /// The queue before it, as it was under the lock
+    pub before: Queue,
+    pub queue: Queue,
+    /// What to do now, in this order
+    pub effects: Vec<Effect>,
+}
+
 pub struct Engine {
     pub settings: Settings,
     pub store: Store,
@@ -66,34 +76,29 @@ impl Engine {
         &self,
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
-    ) -> Result<Vec<Effect>, Refused> {
-        let lock = self.store.lock()?;
-        let queue = lock.read()?;
-        let decision =
-            decide(&queue, event, &self.settings.kernel, now()).map_err(Refused::Kernel)?;
-        before_write(&decision.queue)?;
-        if decision.queue != queue {
-            lock.replace(&decision.queue)?;
-        }
-        Ok(decision.effects)
+    ) -> Result<Settled, Refused> {
+        self.settle_in(&self.store.lock()?, event, before_write)
     }
 
-    /// Do what follows from a decision, in its order.
-    pub fn act(&self, effects: Vec<Effect>) {
-        for effect in effects {
-            match effect {
-                Effect::Log(text) => self.log(&text),
-                Effect::Reply(text) => say(&text),
-                Effect::Notify { title, body } => self.notify(&title, &body),
-                Effect::RemoveState { goal } => files::remove_goal_state(&self.settings, &goal),
-                // Only rounds, `continue` and `clean` lead to these, and they are not part of this version.
-                Effect::Launch { .. }
-                | Effect::Send { .. }
-                | Effect::RunCheck { .. }
-                | Effect::RunWatcher { .. }
-                | Effect::RemoveWorktree { .. } => unreachable!("no command here needs a worker"),
-            }
+    /// The same for a caller that has the lock and keeps it.
+    pub fn settle_in(
+        &self,
+        lock: &Locked,
+        event: &Event,
+        before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
+    ) -> Result<Settled, Refused> {
+        let before = lock.read()?;
+        let Decision { queue, effects } =
+            decide(&before, event, &self.settings.kernel, now()).map_err(Refused::Kernel)?;
+        before_write(&queue)?;
+        if queue != before {
+            lock.replace(&queue)?;
         }
+        Ok(Settled {
+            before,
+            queue,
+            effects,
+        })
     }
 
     /// Write a line to the log and to the standard error.
@@ -134,7 +139,7 @@ pub fn now() -> Time {
     since.map_or(0, |since| since.as_secs() as Time)
 }
 
-fn local_time(time: Time) -> String {
+pub fn local_time(time: Time) -> String {
     // SAFETY: tm is a plain C structure, for which all zeros is a valid value.
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     // SAFETY: both pointers are valid for the time of the call. It reads TZ, and nothing in pefleet changes

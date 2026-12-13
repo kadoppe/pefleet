@@ -195,6 +195,31 @@ impl Stage {
         Settings::from_values(self.dir.to_path_buf(), set).unwrap()
     }
 
+    /// Settings with stand-ins that know this stage by themselves. The others find it through the environment,
+    /// which a test cannot set for its own process.
+    pub fn settings_for_rounds(&self, more: &[(&str, &str)]) -> Settings {
+        let fakes = ["HERDR", "REX", "PS", "NOTIFY"].map(|name| {
+            let program = format!("fake-{}", name.to_lowercase());
+            let path = self.dir.join(&program);
+            if !path.exists() {
+                let (stub, real) = (self.stub.display(), root().join("tests").join(program));
+                let real = real.display();
+                script(
+                    &path,
+                    &format!("#!/bin/bash\nSTUB='{stub}' exec '{real}' \"$@\""),
+                );
+            }
+            (format!("PEFLEET_{name}"), path.display().to_string())
+        });
+        let fakes = fakes.iter().map(|(name, path)| (&**name, &**path));
+        let quick = [
+            ("PEFLEET_VERIFY_SECS", "1"),
+            ("PEFLEET_IDLE_GRACE_SECS", "0"),
+        ];
+        let all: Vec<_> = fakes.chain(quick).chain(more.iter().copied()).collect();
+        self.settings(&all)
+    }
+
     /// A command that sees this stage and nothing of the pefleet that may run these tests: its
     /// environment names the real queue.
     pub fn command(&self, program: impl Into<OsString>, backend: &str) -> Command {

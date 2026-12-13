@@ -1,0 +1,220 @@
+//! Looking up what the kernel asks for ([`Need`]): the state of a worker, its records, its screen, its files.
+//!
+//! These are facts. Whether a worker that looks busy has settled, whether its declaration counts, and what its
+//! silence means are questions for the kernel, so there is no limit and no judgement here.
+
+use std::path::{Path, PathBuf};
+
+use pefleet_kernel::json::alt;
+use pefleet_kernel::text::agent_name;
+use pefleet_kernel::{Facts, Goal, Need, Record, Screen, Time, Transcript, Worker as State};
+
+use crate::drivers::git::Repo;
+use crate::drivers::processes::Processes;
+use crate::drivers::{Harness, Place, Presence, Status, Terminal, Worker, Workspace};
+use crate::request::{DONE_MARK, HUMAN_MARK, Requests};
+use crate::settings::Settings;
+
+/// The worker of a goal, as the queue describes it
+pub struct Handle {
+    pub name: String,
+    pub place: Place,
+}
+
+impl Handle {
+    pub fn of(goal: &Goal) -> Handle {
+        let text = |key| goal.text(key).map(String::from);
+        Handle {
+            name: agent_name(goal.id()),
+            place: Place {
+                pane: text("pane"),
+                workspace: text("workspace"),
+            },
+        }
+    }
+
+    pub fn worker(&self) -> Worker<'_> {
+        Worker {
+            name: &self.name,
+            place: &self.place,
+        }
+    }
+}
+
+/// The name of the terminal in which the worker of a goal runs
+pub fn backend<'a>(settings: &'a Settings, goal: &'a Goal) -> &'a str {
+    goal.text("backend").unwrap_or(&settings.backend)
+}
+
+fn terminal(settings: &Settings, goal: &Goal) -> Option<Box<dyn Terminal>> {
+    settings.terminal(backend(settings, goal))
+}
+
+fn presence(settings: &Settings, goal: &Goal) -> Presence {
+    let terminal = terminal(settings, goal);
+    terminal.map_or(Presence::Gone, |t| t.state(&Handle::of(goal).worker()))
+}
+
+/// Is there a worker? Not if its terminal does not answer.
+pub fn is_there(settings: &Settings, goal: &Goal) -> bool {
+    presence(settings, goal) != Presence::Gone
+}
+
+/// The record of the session that got the current request
+pub fn session(harness: &dyn Harness, goal: &Goal) -> Option<PathBuf> {
+    let token = goal.text("token")?;
+    let dir = alt(goal.get("workdir"), goal.get("cwd")).as_str()?;
+    let known = goal.text("transcript");
+    let known = known.filter(|_| goal.get("transcript_token") == token);
+    harness.session(Path::new(dir), token, known.map(Path::new))
+}
+
+/// For how long the worker has been silent, in seconds. `None` if nobody knows.
+pub fn silence(harness: &dyn Harness, goal: &Goal, now: Time) -> Option<i64> {
+    let last = harness.last_record(&session(harness, goal)?)?;
+    Some(goal.silence(last, now))
+}
+
+/// The commit of the branch of a goal, or nothing. The worktree may be on another branch.
+pub fn branch_tip(settings: &Settings, goal: &Goal) -> String {
+    let repo = alt(goal.get("repo"), goal.get("worktree")).as_str();
+    let (Some(repo), Some(branch)) = (repo, goal.text("branch")) else {
+        return String::new();
+    };
+    let repo = Repo {
+        git: &settings.git(),
+        dir: Path::new(repo),
+    };
+    repo.branch_tip(branch).unwrap_or_default()
+}
+
+/// Fill in one fact. The answers of checks, and whether a prompt has arrived, are not among the facts.
+pub fn supply(
+    settings: &Settings,
+    goal: &Goal,
+    need: Need,
+    facts: &mut Facts,
+) -> Result<(), String> {
+    match need {
+        Need::Worker => facts.worker = Some(state(presence(settings, goal))),
+        Need::Record => facts.record = Some(record(&settings.harness(), goal)),
+        Need::Screen => facts.screen = Some(screen(settings, goal)),
+        Need::Unmet => facts.unmet = Some(unmet(settings, goal)?),
+        Need::Commands => facts.commands = Some(commands(settings, goal).unwrap_or(false)),
+        Need::Commit => facts.commit = Some(branch_tip(settings, goal)),
+        Need::Check(_) | Need::Arrival => return Err(format!("{need:?} is no fact")),
+    }
+    Ok(())
+}
+
+fn state(presence: Presence) -> State {
+    match presence {
+        Presence::Gone => State::Gone,
+        Presence::Alive { status, .. } => match status {
+            Status::Idle => State::Idle,
+            Status::Done => State::Done,
+            Status::Working => State::Working,
+            Status::Blocked => State::Blocked,
+            Status::Other(word) => State::Other(word),
+        },
+    }
+}
+
+fn record(harness: &dyn Harness, goal: &Goal) -> Record {
+    let found = session(harness, goal).and_then(|session| {
+        let last = harness.last_record(&session)?;
+        let background = harness.background(&session);
+        Some(Transcript {
+            last,
+            tools: harness.open_calls(&session).join(","),
+            background: !background.commands.is_empty(),
+            agents: !background.agents.is_empty(),
+            path: session.to_string_lossy().into_owned(),
+        })
+    });
+    found.map_or(Record::None, Record::Found)
+}
+
+fn read_screen(settings: &Settings, goal: &Goal) -> String {
+    let terminal = terminal(settings, goal);
+    terminal.map_or(String::new(), |t| t.read(&Handle::of(goal).worker()))
+}
+
+/// The last line that the worker has written in the agreed format, with the token of its current request
+fn screen(settings: &Settings, goal: &Goal) -> Screen {
+    let Some(token) = goal.text("token") else {
+        return Screen::Nothing;
+    };
+    let screen = read_screen(settings, goal);
+    let human_mark = format!("{HUMAN_MARK}: {token}");
+    let last = |mark: &str| {
+        let lines = screen.split('\n').enumerate();
+        lines.filter(|(_, line)| line.contains(mark)).last()
+    };
+    let done = last(&format!("{DONE_MARK}: {} {token}", goal.id()));
+    match (done, last(&human_mark)) {
+        (None, None) => Screen::Nothing,
+        (Some(_), None) => Screen::Done,
+        // If both are there, the later one is what the worker finally meant.
+        (Some((done, _)), Some((human, _))) if done >= human => Screen::Done,
+        (done, Some((_, line))) => {
+            let reason = line.rsplit(&human_mark).next().unwrap_or_default();
+            Screen::Human {
+                human: reason.trim_start_matches(' ').chars().take(200).collect(),
+                after_done: done.is_some(),
+            }
+        }
+    }
+}
+
+/// The completion conditions that are not met
+fn unmet(settings: &Settings, goal: &Goal) -> Result<Vec<String>, String> {
+    let git = settings.git();
+    let artifacts = Requests {
+        settings,
+        git: &git,
+    }
+    .artifacts(goal)?;
+    let dir = alt(goal.get("workdir"), goal.get("cwd"));
+    let dir = Path::new(dir.as_str().unwrap_or("."));
+    let mut unmet: Vec<String> = artifacts
+        .iter()
+        .map(|artifact| dir.join(artifact))
+        .filter(|path| !path.exists())
+        .map(|path| format!("missing artifact: {}", path.display()))
+        .collect();
+    let Some(worktree) = goal.text("worktree").filter(|_| settings.require_commit) else {
+        return Ok(unmet);
+    };
+    let Some(found) = settings.worktrees().inspect(Path::new(worktree)) else {
+        return Ok(unmet);
+    };
+    // Later goals start from this branch. They cannot see uncommitted changes.
+    let branch = goal.text("branch").unwrap_or_default();
+    match found.branch {
+        None => unmet.push("the worktree is not on any branch (detached HEAD)".into()),
+        Some(current) if current != branch && !goal.duty().any_branch => unmet.push(format!(
+            "the worktree is not on the branch of the goal ({branch}) but on {current}"
+        )),
+        Some(_) => {}
+    }
+    if found.uncommitted > 0 {
+        unmet.push(format!("uncommitted changes: {}", found.uncommitted));
+    }
+    Ok(unmet)
+}
+
+/// Is a process alive that the agent started? `None` if that is unknown.
+fn commands(settings: &Settings, goal: &Goal) -> Option<bool> {
+    let group = terminal(settings, goal)?.process_group(&Handle::of(goal).worker())?;
+    Some(Processes::list(&settings.ps())?.started_by(group) > 0)
+}
+
+/// Has the current request arrived, as far as the screen or the record shows?
+pub fn arrived(settings: &Settings, goal: &Goal) -> bool {
+    let Some(token) = goal.text("token") else {
+        return false;
+    };
+    read_screen(settings, goal).contains(&format!("`{token}`"))
+        || session(&settings.harness(), goal).is_some()
+}

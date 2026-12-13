@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::drivers::program::{End, Program, Run};
 use crate::settings::Settings;
-use crate::{files, worker};
+use crate::{facts, files};
 
 pub fn run(
     settings: &Settings,
@@ -104,7 +104,7 @@ fn environment(
         _ => OsString::new(),
     };
     let attempts = get(goal.get("attempts"), &text(&duty.name));
-    let session = worker::session(&settings.harness(), goal);
+    let session = facts::session(&settings.harness(), goal);
     let about = [
         ("ID", goal.id().into()),
         ("STATE", state.into()),

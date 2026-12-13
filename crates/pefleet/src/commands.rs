@@ -1,4 +1,4 @@
-//! The commands that need no worker. The texts are those of `pefleet.sh`, and so name it.
+//! The commands, except for `adopt`. The texts are those of `pefleet.sh`, and so name it.
 
 use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
@@ -8,23 +8,31 @@ use std::path::Path;
 use pefleet_kernel::json::{Map, alt, get, text, truthy};
 use pefleet_kernel::problems::{branch_clashes, problems};
 use pefleet_kernel::text::agent_name;
-use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Status};
+use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
 use serde_json::{Value, json};
 
-use crate::drivers::git::Repo;
-use crate::engine::{Engine, Failure, Refused, now, say};
+use crate::chain::{Chain, Halt};
+use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{files, list, store, worker};
+use crate::{adopt, facts, files, list, rounds, stop, store};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
 const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 
-type Done = Result<(), Failure>;
+pub type Done = Result<(), Failure>;
 
 /// Run a command. `words` are its name and its arguments.
-pub fn run(settings: Settings, words: &[String]) -> Done {
+pub fn run(mut settings: Settings, words: &[String]) -> Done {
+    // These run programs with a time limit, which do not get the signals for pefleet.
+    let waits = ["tick", "run", "accept"];
+    if words
+        .first()
+        .is_some_and(|word| waits.contains(&word.as_str()))
+    {
+        settings.stop = Some(stop::listen());
+    }
     let engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().unwrap_or((&"help", &[]));
@@ -42,23 +50,29 @@ pub fn run(settings: Settings, words: &[String]) -> Done {
         "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
         "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
         "rm" => remove(&engine, rest),
-        "stop" => stop(&engine),
+        "stop" => stop_daemon(&engine),
         "help" | "-h" | "--help" => {
             say(USAGE.trim_end());
             Ok(())
         }
-        "tick" | "run" | "continue" | "accept" | "adopt" | "clean" => {
-            told(format!("this version cannot do that yet: {command}"))
+        "tick" => tick(&engine),
+        "run" => {
+            need_sound_queue(&engine)?;
+            engine.run()
         }
+        "continue" => resume(&engine, rest),
+        "accept" => accept(&engine, rest),
+        "adopt" => adopt::run(&engine, rest),
+        "clean" => clean(&engine, rest),
         _ => Err(Failure::Usage),
     }
 }
 
-fn told<T>(why: impl Into<String>) -> Result<T, Failure> {
+pub fn told<T>(why: impl Into<String>) -> Result<T, Failure> {
     Err(Failure::Told(why.into()))
 }
 
-fn need_queue(engine: &Engine) -> Done {
+pub fn need_queue(engine: &Engine) -> Done {
     if engine.store.path.is_file() {
         return Ok(());
     }
@@ -77,7 +91,7 @@ fn first(words: &[&str], why: &str) -> Result<String, Failure> {
 }
 
 /// The value after an option
-fn value_of<'a>(option: &str, words: &mut VecDeque<&'a str>) -> Result<&'a str, Failure> {
+pub fn value_of<'a>(option: &str, words: &mut VecDeque<&'a str>) -> Result<&'a str, Failure> {
     let why = || format!("unknown option, or one without a value: {option}");
     words.pop_front().ok_or_else(|| Failure::Told(why()))
 }
@@ -101,22 +115,39 @@ fn init(engine: &Engine) -> Done {
 
 /// Change the queue, and do what follows from it.
 fn change(engine: &Engine, event: &Event) -> Done {
-    let effects = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
-    engine.act(effects);
-    Ok(())
+    let settled = engine.settle(event, &mut |_| Ok(())).map_err(failure)?;
+    finish(engine, engine.follow(settled)).map(drop)
 }
 
-fn failure(refused: Refused) -> Failure {
-    match refused {
-        Refused::Failure(failure) => failure,
-        Refused::Kernel(refusal) if refusal.kind == Kind::Problems => Failure::Lines(refusal.text),
-        Refused::Kernel(refusal) => Failure::Told(refusal.text),
+/// Why the event of the command itself led to nothing
+pub fn failure(halt: impl Into<Halt>) -> Failure {
+    match halt.into() {
+        Halt::Refused(Refusal {
+            kind: Kind::Problems,
+            text,
+        }) => Failure::Lines(text),
+        Halt::Refused(Refusal { text: why, .. }) | Halt::Overtaken(why) | Halt::Crash(why) => {
+            Failure::Told(why)
+        }
+        Halt::Stopped => Failure::Exit(stop::exit_code()),
+    }
+}
+
+/// The end of what followed from a command. If a person has changed the goal meanwhile, that is no failure.
+fn finish(engine: &Engine, result: Chain<Queue>) -> Result<Option<Queue>, Failure> {
+    match result {
+        Ok(queue) => Ok(Some(queue)),
+        Err(Halt::Overtaken(line)) => {
+            engine.log(&line);
+            Ok(None)
+        }
+        Err(halt) => Err(failure(halt)),
     }
 }
 
 // --- Adding -----------------------------------------------------------------------
 
-const CANNOT_PARSE: &str = "cannot parse the arguments";
+pub const CANNOT_PARSE: &str = "cannot parse the arguments";
 
 /// The documents in a file. `None` if it cannot be read.
 fn documents(file: &Path) -> Option<Vec<Value>> {
@@ -126,7 +157,7 @@ fn documents(file: &Path) -> Option<Vec<Value>> {
 }
 
 /// The steps in a file. `shown` is what the user calls it.
-fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure> {
+pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure> {
     let Some(mut documents) = documents(file) else {
         return told(format!("cannot read the {what}: {shown}"));
     };
@@ -136,7 +167,7 @@ fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure> {
     }
 }
 
-fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
+pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
     let good = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
     if name.is_empty() || !name.bytes().all(good) {
         return told(format!("malformed pipeline name: {name}"));
@@ -147,7 +178,7 @@ fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
     }
 }
 
-fn separated(names: &str) -> Vec<&str> {
+pub fn separated(names: &str) -> Vec<&str> {
     names.split(',').filter(|name| !name.is_empty()).collect()
 }
 
@@ -254,11 +285,12 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         }
         Err(Failure::Lines(missing.join("\n")))
     };
-    let effects = engine
-        .settle(&Event::Add { goal }, &mut files_exist)
-        .map_err(failure)?;
-    engine.act(effects);
-    Ok(())
+    let added = engine.settle(&Event::Add { goal }, &mut files_exist);
+    let added = added.map_err(|refused| match refused {
+        Refused::Failure(failure) => failure,
+        refused => failure(refused),
+    })?;
+    finish(engine, engine.follow(added)).map(drop)
 }
 
 // --- Looking ----------------------------------------------------------------------
@@ -337,26 +369,13 @@ fn by_cli() -> Origin {
     }
 }
 
-/// The commit of the branch of a goal, or nothing. The worktree may be on another branch.
-fn branch_tip(settings: &Settings, goal: &Goal) -> String {
-    let repo = alt(goal.get("repo"), goal.get("worktree")).as_str();
-    let (Some(repo), Some(branch)) = (repo, goal.text("branch")) else {
-        return String::new();
-    };
-    let repo = Repo {
-        git: &settings.git(),
-        dir: Path::new(repo),
-    };
-    repo.branch_tip(branch).unwrap_or_default()
-}
-
 fn approve(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, "usage: approve <id>")?;
     let queue = engine.store.read()?;
     let commit = match queue.goal(&id) {
         Some(goal) if matches!(goal.status(), Status::Gate { .. }) => {
-            branch_tip(&engine.settings, goal)
+            facts::branch_tip(&engine.settings, goal)
         }
         _ => String::new(),
     };
@@ -426,9 +445,126 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
         seen: goal.map(Goal::stamp),
         goal: id,
     };
-    let mut effects = engine.settle(&event, &mut |_| Ok(())).map_err(failure)?;
-    effects.extend(note.map(Effect::Reply));
-    engine.act(effects);
+    let mut settled = engine.settle(&event, &mut |_| Ok(())).map_err(failure)?;
+    settled.effects.extend(note.map(Effect::Reply));
+    finish(engine, engine.follow(settled)).map(drop)
+}
+
+/// Resume a parked goal at the step where it stopped, with a new token.
+fn resume(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let id = first(words, "usage: continue <id> [extra instructions]")?;
+    let text = words.get(1).copied().unwrap_or_default();
+    let queue = engine.store.read()?;
+    let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
+    let goal = queue.goal(&id).filter(parked);
+    let alive = goal.is_some_and(|goal| facts::is_there(&engine.settings, goal));
+    let asked = engine.ask(Some(&id), &|known| Event::Continue {
+        goal: id.clone(),
+        text: text.into(),
+        alive,
+        token: known.token.clone(),
+    });
+    let Some(settled) = asked.map_err(failure)? else {
+        return Ok(());
+    };
+    let queue = finish(engine, engine.follow(settled))?;
+    // The request did not arrive. The log has said why.
+    let parked = queue
+        .as_ref()
+        .and_then(|queue| queue.goal(&id))
+        .filter(parked);
+    parked.map_or(Ok(()), |_| Err(Failure::Exit(1)))
+}
+
+/// Accept the current step of a parked goal as complete. The conditions are checked again, and the goal moves on
+/// only if they hold. The command `done` ignores them.
+fn accept(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let id = first(words, "usage: accept <id>")?;
+    let seen = engine.store.read()?.stamp(&id);
+    let asked = engine.ask(Some(&id), &|known| Event::Accept {
+        goal: id.clone(),
+        seen: seen.clone(),
+        facts: known.facts.clone(),
+        checks: known.checks.clone(),
+    });
+    match asked.map_err(failure)? {
+        Some(settled) => finish(engine, engine.follow(settled)).map(drop),
+        None => Ok(()),
+    }
+}
+
+/// Remove the worktrees of finished goals. Branches stay, and so do the results on them.
+fn clean(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
+    let queue = engine.store.read()?;
+    let ids: Vec<String> = if words.is_empty() {
+        let goals = queue.goals().iter().filter(done);
+        let goals = goals.filter(|goal| !goal.get("worktree").is_null());
+        goals.map(|goal| goal.id().into()).collect()
+    } else {
+        // An ID never has a blank.
+        let words = words.iter().flat_map(|word| word.split_whitespace());
+        words.map(String::from).collect()
+    };
+    let mut kept = false;
+    for id in ids {
+        let queue = engine.store.read()?;
+        let goal = queue.goal(&id);
+        if goal
+            .filter(done)
+            .is_some_and(|goal| goal.text("worktree").is_none())
+        {
+            say(&format!("{id}: has no worktree"));
+            continue;
+        }
+        let event = Event::Clean { goal: id.clone() };
+        let settled = engine.settle(&event, &mut |_| Ok(())).map_err(Halt::from);
+        let cleaned = settled.and_then(|settled| {
+            let note = settled.queue.goal(&id);
+            let note = note.and_then(|goal| adopted_note(&engine.settings, goal));
+            engine.follow(settled)?;
+            Ok(note)
+        });
+        match cleaned {
+            Ok(note) => {
+                if let Some(note) = note {
+                    say(&note);
+                }
+            }
+            Err(Halt::Overtaken(_)) => {} // The goal is gone, but so is the worktree.
+            Err(Halt::Refused(refusal)) => {
+                complain(&refusal.text);
+                kept = true;
+            }
+            Err(halt) => return Err(failure(halt)),
+        }
+    }
+    if kept { Err(Failure::Exit(1)) } else { Ok(()) }
+}
+
+// --- Rounds -----------------------------------------------------------------------
+
+/// For whoever changes goals without a person: a queue with problems has to be repaired first.
+fn need_sound_queue(engine: &Engine) -> Done {
+    need_queue(engine)?;
+    let found = problems(&engine.store.json()?);
+    let found = found.map_err(|why| format!("cannot read queue.json: {why}"))?;
+    if found.is_empty() {
+        return Ok(());
+    }
+    complain(&found.join("\n"));
+    told("queue.json has problems")
+}
+
+fn tick(engine: &Engine) -> Done {
+    need_sound_queue(engine)?;
+    engine.tick();
+    if engine.settings.stopped() {
+        return Err(Failure::Exit(stop::exit_code()));
+    }
     Ok(())
 }
 
@@ -436,7 +572,7 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
 /// does not close it. A goal with a workspace has another worker by now, one that pefleet started.
 fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     let agent = get(goal.get("adopted"), "agent");
-    if agent.is_null() || !goal.get("workspace").is_null() || !worker::is_there(settings, goal) {
+    if agent.is_null() || !goal.get("workspace").is_null() || !facts::is_there(settings, goal) {
         return None;
     }
     let name = agent_name(goal.id());
@@ -452,11 +588,9 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     ))
 }
 
-fn stop(engine: &Engine) -> Done {
-    let pid = fs::read_to_string(engine.settings.home.join("daemon.pid"));
-    let pid = pid.ok().and_then(|pid| pid.trim().parse().ok());
-    // 0 and negative numbers stand for groups of processes.
-    let Some(pid) = pid.filter(|pid| *pid > 0 && store::is_alive(*pid)) else {
+fn stop_daemon(engine: &Engine) -> Done {
+    let pid = rounds::read_pid(&engine.settings.home.join("daemon.pid"));
+    let Some(pid) = pid.filter(|pid| store::is_alive(*pid)) else {
         say("No daemon is running");
         return Ok(());
     };

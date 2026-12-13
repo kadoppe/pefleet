@@ -69,7 +69,8 @@ impl Program {
 
     /// The same, with the line breaks at the end.
     pub(super) fn bytes<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, Vec<u8>) {
-        match self.start(args, |mut command| command.stderr(Stdio::null()).output()) {
+        let run = |mut command: Command| apart(&mut command).stderr(Stdio::null()).output();
+        match self.start(args, run) {
             Ok(output) => (output.status.success(), output.stdout),
             Err(_) => (false, Vec::new()),
         }
@@ -81,7 +82,7 @@ impl Program {
         let run = |mut command: Command| -> io::Result<(bool, String)> {
             let (mut reader, writer) = io::pipe()?;
             command.stdout(writer.try_clone()?).stderr(writer);
-            let mut child = command.spawn()?;
+            let mut child = apart(&mut command).spawn()?;
             // It holds the writing end, and the read below ends only when all of those are closed.
             drop(command);
             let mut bytes = Vec::new();
@@ -100,6 +101,7 @@ impl Program {
 
     pub(super) fn status<S: AsRef<OsStr>>(&self, args: &[S]) -> io::Result<ExitStatus> {
         self.start(args, |mut command| {
+            let command = apart(&mut command);
             command.stdout(Stdio::null()).stderr(Stdio::null()).status()
         })
     }
@@ -107,7 +109,7 @@ impl Program {
     /// Give the program a text on its standard input.
     pub fn feed<S: AsRef<OsStr>>(&self, args: &[S], input: &str) -> bool {
         let run = |mut command: Command| -> io::Result<bool> {
-            let mut child = command
+            let mut child = apart(&mut command)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -125,6 +127,23 @@ impl Program {
     fn cannot_run(&self, error: &io::Error) -> String {
         format!("cannot run {}: {error}", self.path.to_string_lossy())
     }
+}
+
+/// Let a short call come to its end when somebody presses Ctrl-C or closes the terminal. Both reach everything
+/// that belongs to the terminal, and the answer of a program that they have ended looks like any other: no
+/// output can mean that the worker is gone, or that nothing is uncommitted. In a session of its own the program
+/// cannot ask anything on the terminal either. In a mere process group it would stop there and wait for ever.
+fn apart(command: &mut Command) -> &mut Command {
+    let leave = || {
+        // SAFETY: setsid takes no argument and touches no memory of ours.
+        match unsafe { libc::setsid() } {
+            -1 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    };
+    // SAFETY: between fork and exec only functions that are safe in a signal handler are allowed. setsid is one
+    // of them, and reading its error allocates nothing and takes no lock.
+    unsafe { command.pre_exec(leave) }
 }
 
 /// What a program printed, without the line breaks at the end.

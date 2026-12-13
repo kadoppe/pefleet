@@ -211,12 +211,7 @@ impl Work<'_> {
             }
             _ => {}
         }
-        let mut ids: Vec<&str> = self.queue.goals().iter().map(Goal::id).collect();
-        ids.sort_unstable();
-        if let Some(twice) = ids.windows(2).find(|w| w[0] == w[1]) {
-            return Err(Refusal::no(format!("duplicate ID: {}", twice[0])));
-        }
-        self.queue.check_types().map_err(Refusal::no)
+        self.queue.check_usable().map_err(Refusal::no)
     }
 
     /// The problems of the queue as it is now

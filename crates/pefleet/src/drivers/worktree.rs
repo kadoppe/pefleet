@@ -56,13 +56,15 @@ impl Worktrees {
 
     /// If the ref is a branch of a remote (origin/main), get its latest state. A remote that cannot be
     /// reached does not stop the goal: it starts from the last known commit, and the log says so.
-    fn fetch(&self, top: &Path, reference: &str, tell: Tell) {
+    ///
+    /// Fails only if pefleet has been told to end: what was cut off says nothing about the remote.
+    fn fetch(&self, top: &Path, reference: &str, tell: Tell) -> Result<(), String> {
         let remotes = self.repo(top).remotes();
         let Some((remote, branch)) = remotes.iter().find_map(|remote| {
             let branch = reference.strip_prefix(remote.as_str())?.strip_prefix('/')?;
             Some((remote, branch))
         }) else {
-            return;
+            return Ok(());
         };
         let _ = fs::write(&self.fetch_log, "");
         let mut git = self.git.clone();
@@ -76,8 +78,10 @@ impl Worktrees {
             ..Run::new(&git, &args, &self.fetch_log)
         }
         .run();
-        if end == End::Exited(0) {
-            return;
+        match end {
+            End::Exited(0) => return Ok(()),
+            End::Stopped => return Err(format!("stopped while fetching {reference}")),
+            _ => {}
         }
         let log = fs::read(&self.fetch_log).unwrap_or_default();
         let log = String::from_utf8_lossy(&log);
@@ -89,6 +93,7 @@ impl Worktrees {
         let why = why.unwrap_or_default();
         let text = format!("cannot fetch {reference}, using the last known commit ({why})");
         tell(Fact::Log(Level::Warn, text));
+        Ok(())
     }
 
     /// What a goal starts from. The first commit is the starting one, and the following ones are
@@ -99,7 +104,7 @@ impl Worktrees {
     ///   commit at which it did. Work done after that is left out even if it has moved on, so the
     ///   starting point does not depend on when the goal starts. Goals without a branch are skipped.
     /// - Neither: the base of the setting.
-    fn plan(&self, spec: &WorkspaceSpec, top: &Path, tell: Tell) -> Vec<Start> {
+    fn plan(&self, spec: &WorkspaceSpec, top: &Path, tell: Tell) -> Result<Vec<Start>, String> {
         let repo = self.repo(top);
         let merging = spec.after.len() <= 1 || self.merge_after;
         let mut starts: Vec<Start> = Vec::new();
@@ -123,10 +128,10 @@ impl Worktrees {
         }
         if starts.is_empty() {
             let label = self.base_of(spec).to_string();
-            self.fetch(top, &label, tell);
+            self.fetch(top, &label, tell)?;
             starts.extend(repo.commit(&label).map(|commit| Start { commit, label }));
         }
-        starts
+        Ok(starts)
     }
 
     fn base_of<'a>(&'a self, spec: &'a WorkspaceSpec) -> &'a str {
@@ -143,14 +148,18 @@ impl Worktrees {
     ) -> Result<(), String> {
         let wt = place.to_string_lossy();
         let branch = &spec.branch;
+        // This can take a while and be cut short. Nothing is there yet then, so the next launch does it all again.
+        let start = match spec.base_known {
+            true => None,
+            false => self.plan(spec, top, tell)?.into_iter().next(),
+        };
         let (created, out) = self.git_in(top, &["worktree", "add", &wt, branch]);
         if !created {
             return Err(format!("cannot create the worktree: {}", last_line(&out)));
         }
         let text = format!("created the worktree {wt} from the existing branch {branch}");
         tell(Fact::Log(Level::Info, text));
-        if !spec.base_known
-            && let Some(first) = self.plan(spec, top, tell).first()
+        if let Some(first) = start
             && let Some(commit) = self.repo(place).merge_base("HEAD", &first.commit)
         {
             let label = None;
@@ -169,7 +178,7 @@ impl Worktrees {
         place: &Path,
         tell: Tell,
     ) -> Result<(), String> {
-        let starts = self.plan(spec, top, tell);
+        let starts = self.plan(spec, top, tell)?;
         let Some((first, others)) = starts.split_first() else {
             let base = self.base_of(spec);
             return Err(format!("cannot resolve the starting commit: {base}"));

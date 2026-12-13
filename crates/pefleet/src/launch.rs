@@ -1,0 +1,221 @@
+//! Creating the worker of a goal if there is none, and giving it the current step.
+
+use std::path::{Path, PathBuf};
+
+use pefleet_kernel::json::{get, items, text};
+use pefleet_kernel::{Event, Fact, Goal, Queue, Stamp};
+use serde_json::{Value, json};
+
+use crate::chain::{Chain, Halt, contain, goal_in};
+use crate::drivers::delivery::{self, Checkout};
+use crate::drivers::worktree::PlainDirectory;
+use crate::drivers::{self, Harness, Opening, Predecessor, Reached, Workspace, WorkspaceSpec};
+use crate::engine::Engine;
+use crate::facts::{self, Handle};
+use crate::settings::Settings;
+
+impl Engine {
+    /// A launch that cannot go on parks the goal. Only a crash leaves it in `launching`, where no round would
+    /// look at it again, so it is parked here.
+    pub fn launch(&self, queue: Queue, id: &str) -> Chain<Queue> {
+        let result = contain(|| self.launch_goal(queue, id));
+        if let Err(Halt::Crash(_) | Halt::Refused(_)) = result {
+            self.end(&format!("{id}: parking it after the launch"), self.park(id));
+        }
+        result
+    }
+
+    fn park(&self, id: &str) -> Chain<Queue> {
+        let queue = self.store.read()?;
+        let launching = |goal: &&Goal| *goal.get("status") == "launching";
+        let Some(seen) = queue.goal(id).filter(launching).map(Goal::stamp) else {
+            return Ok(queue);
+        };
+        self.failed(queue, id, &seen, "the launch crashed")
+    }
+
+    fn failed(&self, queue: Queue, id: &str, seen: &Stamp, reason: &str) -> Chain<Queue> {
+        self.answer(queue, id, &|_| Event::LaunchFailed {
+            goal: id.into(),
+            seen: seen.clone(),
+            reason: reason.into(),
+        })
+    }
+
+    fn launch_goal(&self, mut queue: Queue, id: &str) -> Chain<Queue> {
+        let goal = goal_in(&queue, id)?;
+        let mut seen = goal.stamp();
+        let cwd = goal.text("cwd").map(PathBuf::from);
+        let cwd = cwd.unwrap_or_else(|| self.settings.cwd.clone());
+        if !cwd.is_dir() {
+            let why = format!("the working directory does not exist: {}", cwd.display());
+            return self.failed(queue, id, &seen, &why);
+        }
+        if facts::is_there(&self.settings, goal) {
+            let name = Handle::of(goal).name;
+            self.log(&format!("INFO {id}: reusing the existing agent {name}"));
+        } else {
+            match self.new_worker(queue, id, &mut seen, cwd)? {
+                (next, None) => queue = next,
+                (next, Some(why)) => return self.failed(next, id, &seen, &why),
+            }
+        }
+        self.answer(queue, id, &|known| Event::Launched {
+            goal: id.into(),
+            seen: seen.clone(),
+            token: known.token.clone(),
+        })
+    }
+
+    /// Prepare the place of a worker and start it. Returns the reason if that does not work.
+    fn new_worker(
+        &self,
+        mut queue: Queue,
+        id: &str,
+        seen: &mut Stamp,
+        cwd: PathBuf,
+    ) -> Chain<(Queue, Option<String>)> {
+        let settings = &self.settings;
+        let spec = spec(settings, &queue, goal_in(&queue, id)?, cwd);
+        let workspace: &dyn Workspace = match settings.kernel.worktree {
+            true => &settings.worktrees(),
+            false => &PlainDirectory,
+        };
+        let prepared = self.hear(id, &mut queue, seen, |tell| workspace.prepare(&spec, tell))?;
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            // It may have been cut off, which says nothing about the goal.
+            Err(_) if settings.stopped() => return Err(Halt::Stopped),
+            Err(why) => return Ok((queue, Some(why))),
+        };
+        if let Some(made) = &prepared.worktree {
+            let fact = Fact::Worktree {
+                worktree: shown(&made.path),
+                branch: made.branch.clone(),
+                repo: shown(&made.repo),
+                fresh: made.fresh,
+            };
+            queue = self.learn(id, seen, fact)?;
+            let (next, failure) = self.set_up(queue, id, seen, &prepared.dir)?;
+            queue = next;
+            if failure.is_some() {
+                return Ok((queue, failure));
+            }
+        }
+        let backend = facts::backend(settings, goal_in(&queue, id)?).to_string();
+        let Some(terminal) = settings.terminal(&backend) else {
+            let why = format!("there is no terminal called {backend}");
+            return Ok((queue, Some(why)));
+        };
+        let workdir = shown(&prepared.dir);
+        queue = self.learn(id, seen, Fact::Place { workdir, backend })?;
+
+        let goal = goal_in(&queue, id)?;
+        let old = Handle::of(goal);
+        let opening = Opening {
+            label: &format!("pefleet:{id}"),
+            dir: &prepared.dir,
+            old: old.worker(),
+            launch: &settings.harness().launch(goal.text("agent_args")),
+        };
+        let checkout = prepared.worktree.as_ref().map(|made| Checkout {
+            repo: &made.repo,
+            worktree: &made.path,
+        });
+        let launched = self.hear(id, &mut queue, seen, |tell| {
+            delivery::launch(&*terminal, &opening, checkout.as_ref(), &self.pace(), tell)
+        })?;
+        Ok((queue, launched.err()))
+    }
+
+    /// Let a driver work, and write down each fact at the moment it becomes true, so that a crash later does
+    /// not lose it. The driver cannot be told to end in between. If somebody else has changed the goal
+    /// meanwhile, the rest of its facts are still written.
+    fn hear<T>(
+        &self,
+        id: &str,
+        queue: &mut Queue,
+        seen: &mut Stamp,
+        work: impl FnOnce(drivers::Tell) -> Result<T, String>,
+    ) -> Chain<Result<T, String>> {
+        let mut halt = None;
+        let result = work(&mut |fact| {
+            let fact = match fact {
+                drivers::Fact::Log(level, text) => return self.note(id, level, &text),
+                drivers::Fact::Place(place) => Fact::Opened {
+                    pane: place.pane.unwrap_or_default(),
+                    workspace: json!(place.workspace),
+                },
+                drivers::Fact::Base { commit, label } => Fact::Base {
+                    commit,
+                    from: label,
+                },
+                drivers::Fact::Target(target) => Fact::Target(target),
+                drivers::Fact::Copied { paths, skipped } => Fact::Copied {
+                    copied: paths,
+                    skipped: skipped
+                        .iter()
+                        .map(|(path, why)| json!({"path": path, "reason": why}))
+                        .collect(),
+                },
+            };
+            match self.learn(id, seen, fact) {
+                Ok(next) => *queue = next,
+                Err(why) => halt = halt.take().or(Some(why)),
+            }
+        });
+        match halt {
+            Some(halt) => Err(halt),
+            None => Ok(result),
+        }
+    }
+}
+
+fn shown(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn branch_of(settings: &Settings, goal: Option<&Goal>, id: &str) -> String {
+    let own = goal.and_then(|goal| goal.text("branch"));
+    own.map_or_else(
+        || format!("{}{id}", settings.kernel.branch_prefix),
+        String::from,
+    )
+}
+
+fn spec(settings: &Settings, queue: &Queue, goal: &Goal, cwd: PathBuf) -> WorkspaceSpec {
+    let text_of = |key| goal.text(key).map(String::from);
+    let strings = |value: &Value| items(value).iter().map(text).collect::<Vec<String>>();
+    let after = strings(goal.get("after"));
+    let after = after.iter().map(|dependency| {
+        let (id, step) = match dependency.split_once('@') {
+            Some((id, step)) => (id, Some(step)),
+            None => (dependency.as_str(), None),
+        };
+        let other = queue.goal(id);
+        let reached = other.zip(step).and_then(|(other, step)| {
+            let commit = get(get(other.get("reached"), step), "commit").as_str()?;
+            Some(Reached {
+                step: step.into(),
+                commit: commit.into(),
+            })
+        });
+        Predecessor {
+            branch: branch_of(settings, other, id),
+            reached: reached.filter(|reached| !reached.commit.is_empty()),
+        }
+    });
+    WorkspaceSpec {
+        id: goal.id().into(),
+        cwd,
+        branch: branch_of(settings, Some(goal), goal.id()),
+        recorded: goal.text("worktree").map(PathBuf::from),
+        may_stray: goal.may_stray(),
+        adopted: !goal.get("adopted").is_null(),
+        base: text_of("base"),
+        base_known: goal.text("base_commit").is_some(),
+        after: after.collect(),
+        target: text_of("target"),
+        copy: strings(goal.get("copy")),
+    }
+}

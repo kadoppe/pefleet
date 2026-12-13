@@ -1,0 +1,176 @@
+//! Verdicts on gates from outside. A review tool or any other program puts a JSON file into the directory for
+//! verdicts, and the next round applies it like the commands `approve` and `reject`.
+//!
+//! Each file is claimed with a rename first, so that a daemon and a `tick` running at the same time do not
+//! apply one verdict twice. Applied files move to `applied/`, the others to `ignored/` along with the reason.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process;
+
+use pefleet_kernel::event::Stop;
+use pefleet_kernel::json::Map;
+use pefleet_kernel::{Event, Kind, Origin, Refusal, decide};
+use serde_json::{Deserializer, Value};
+
+use crate::chain::{Chain, Halt, contain};
+use crate::engine::{Engine, local_time, now};
+use crate::{facts, store};
+
+/// Process all verdicts in the directory.
+pub fn apply(engine: &Engine) {
+    engine.end("processing verdicts", contain(|| apply_all(engine)));
+}
+
+fn apply_all(engine: &Engine) -> Chain<()> {
+    let dir = &engine.settings.verdicts;
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    let mut names: Vec<String> = entries
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".json") && !name.starts_with('.'))
+        .filter(|name| dir.join(name).is_file())
+        .collect();
+    names.sort();
+    for name in names {
+        if engine.settings.stopped() {
+            return Err(Halt::Stopped);
+        }
+        apply_one(engine, dir, &name)?;
+    }
+    Ok(())
+}
+
+fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
+    let file = dir.join(name);
+    if has_to_wait(engine, &file, name)? {
+        return Ok(());
+    }
+    let claimed = dir.join(format!(".taking.{}.{name}", process::id()));
+    if fs::rename(&file, &claimed).is_err() {
+        return Ok(()); // Another process has it.
+    }
+    // There may be a newer one by now, which then counts.
+    let put_back = || !file.exists() && fs::rename(&claimed, &file).is_ok();
+    let event = read(&claimed, name).map_err(Halt::Refused);
+    let settled = event.and_then(|mut event| {
+        let queue = engine.store.read()?;
+        if let Event::Approve { goal, commit, .. } = &mut event
+            && let Some(goal) = queue.goal(goal)
+        {
+            *commit = facts::branch_tip(&engine.settings, goal);
+        }
+        Ok(engine.settle(&event, &mut |_| Ok(()))?)
+    });
+    match settled {
+        Ok(settled) => {
+            move_to(&claimed, dir, "applied", name);
+            engine.follow(settled)?;
+        }
+        // An errand has started after we looked.
+        Err(Halt::Refused(refusal)) if refusal.kind == Kind::Wait && put_back() => {}
+        Err(Halt::Refused(refusal)) => {
+            // Was it the verdict, or is another goal damaged? Then it counts once that is repaired.
+            let queue = engine.store.read();
+            if let Err(why) = queue.and_then(|queue| queue.check_usable())
+                && put_back()
+            {
+                return Err(Halt::Crash(why));
+            }
+            let why = refusal.text;
+            let moved = move_to(&claimed, dir, "ignored", name);
+            let _ = fs::write(format!("{}.reason", moved.display()), format!("{why}\n"));
+            engine.log(&format!("VERDICT ignored: {name} ({why})"));
+        }
+        Err(halt) => {
+            // Nothing was decided.
+            put_back();
+            return Err(halt);
+        }
+    }
+    Ok(())
+}
+
+/// Is this an approval for the current stop of a goal whose worker is on an errand? It has to wait, because the
+/// errand may still change what was approved.
+fn has_to_wait(engine: &Engine, file: &Path, name: &str) -> Chain<bool> {
+    let queue = engine.store.read()?;
+    let Ok(event) = read(file, name) else {
+        return Ok(false);
+    };
+    let decision = decide(&queue, &event, &engine.settings.kernel, now());
+    Ok(decision.is_err_and(|refusal| refusal.kind == Kind::Wait))
+}
+
+fn move_to(claimed: &Path, dir: &Path, place: &str, name: &str) -> PathBuf {
+    let time = local_time(now()).replace(['-', ':'], "").replace(' ', "-");
+    let place = dir.join(place);
+    let _ = fs::create_dir_all(&place);
+    let to = place.join(format!("{time}-{name}"));
+    let _ = fs::rename(claimed, &to);
+    to
+}
+
+/// What a file says, still without the commit, or why it counts for nothing
+fn read(file: &Path, name: &str) -> Result<Event, Refusal> {
+    let bytes = fs::read(file).unwrap_or_default();
+    let documents = Deserializer::from_slice(store::without_mark(&bytes)).into_iter::<Value>();
+    let documents: Vec<Value> = documents.collect::<Result<_, _>>().unwrap_or_default();
+    let verdict = match documents.as_slice() {
+        [Value::Object(verdict)] => understand(verdict, name),
+        _ => Err("not a single JSON object"),
+    };
+    verdict.map_err(|why| Refusal {
+        kind: Kind::No,
+        text: why.into(),
+    })
+}
+
+fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
+    let at = |key: &str| verdict.get(key).unwrap_or(&Value::Null);
+    let needed = |key: &str, why| at(key).as_str().map(String::from).ok_or(why);
+    let optional = |key: &str, why| match at(key) {
+        Value::Null => Ok(None),
+        Value::String(text) => Ok(Some(text.clone())),
+        _ => Err(why),
+    };
+    let goal = needed("goal", "goal is missing")?;
+    let gate = needed("gate", "gate is missing")?;
+    if !at("since").is_number() {
+        return Err("since is missing");
+    }
+    let approves = match at("verdict").as_str() {
+        Some("approve") => true,
+        Some("reject") => false,
+        _ => return Err("verdict is neither approve nor reject"),
+    };
+    let feedback = at("feedback")
+        .as_str()
+        .filter(|text| !text.trim().is_empty());
+    if !approves && feedback.is_none() {
+        return Err("reject without feedback");
+    }
+    let to = optional("to", "to is not a string")?;
+    let source = optional("source", "source is not a string")?;
+    let by = Origin {
+        source: source.unwrap_or_else(|| "unknown".into()),
+        via: format!("verdict:{name}"),
+    };
+    let since = at("since").clone();
+    let stop = Some(Stop { gate, since });
+    Ok(match approves {
+        true => Event::Approve {
+            goal,
+            seen: None,
+            by,
+            stop,
+            commit: String::new(),
+        },
+        false => Event::Reject {
+            goal,
+            text: feedback.unwrap_or_default().trim_end_matches('\n').into(),
+            to,
+            by,
+            stop,
+        },
+    })
+}

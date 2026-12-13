@@ -1,0 +1,158 @@
+//! The command that prepares a new worktree. Repositories differ in what they need (installing packages,
+//! generating code), so the user provides it. Here is only when and where it runs, and what a failure means.
+
+use std::fs;
+use std::path::Path;
+
+use pefleet_kernel::json::{Map, get, text};
+use pefleet_kernel::text::one_line;
+use pefleet_kernel::{Fact, Goal, Queue, Stamp};
+use serde_json::json;
+
+use crate::chain::{Chain, Halt, goal_in};
+use crate::drivers::git::Repo;
+use crate::drivers::program::{End, Program, Run};
+use crate::engine::{Engine, now};
+
+impl Engine {
+    /// Run the setup, if there is one and it has not succeeded in this worktree yet. Never in one that was
+    /// taken over: whoever made it has prepared it. Returns the reason if it fails.
+    pub fn set_up(
+        &self,
+        queue: Queue,
+        id: &str,
+        seen: &mut Stamp,
+        workdir: &Path,
+    ) -> Chain<(Queue, Option<String>)> {
+        let settings = &self.settings;
+        let goal = goal_in(&queue, id)?;
+        // An empty one on the goal turns it off, also if there is one in the settings.
+        let (command, from) = match goal.json().get("setup") {
+            Some(own) => (text(own), "goal"),
+            None => (settings.setup.clone(), "config"),
+        };
+        if command.is_empty() {
+            return Ok((queue, None));
+        }
+        let adopted = get(goal.get("adopted"), "worktree");
+        if !adopted.is_null() && adopted == goal.get("worktree") {
+            self.log(&format!(
+                "INFO {id}: this worktree was taken over, so setup does not run"
+            ));
+            return Ok((queue, None));
+        }
+        if *get(goal.get("setup_run"), "ok") == true {
+            self.log(&format!(
+                "INFO {id}: setup has already succeeded in this worktree (not run again)"
+            ));
+            return Ok((queue, None));
+        }
+
+        let worktree = text(goal.get("worktree"));
+        let worktree = Path::new(&worktree);
+        let dir = settings.home.join("setup");
+        let log = dir.join(format!("{id}.log"));
+        let emptied = fs::create_dir_all(&dir).and_then(|()| fs::write(&log, ""));
+        emptied.map_err(|error| format!("cannot write {}: {error}", log.display()))?;
+        let shown: String = one_line(&command).chars().take(200).collect();
+        let git = settings.git();
+        let status = || {
+            let dir = worktree;
+            Repo { git: &git, dir }.status()
+        };
+        let before = status();
+        self.log(&format!("SETUP {id}: started (from the {from}): {shown}"));
+        let start = now();
+        let end = Run {
+            dir: Some(worktree),
+            limit: settings.setup_limit,
+            // It may start a server for the worker.
+            keep_children: true,
+            stop: settings.stop,
+            ..Run::new(
+                &program(goal, worktree, workdir),
+                &["-c".into(), command.clone().into()],
+                &log,
+            )
+        }
+        .run();
+        if settings.stopped() {
+            return Err(Halt::Stopped);
+        }
+        let secs = now() - start;
+        let code = match end {
+            End::NoDirectory => 126,
+            end => end.code(),
+        };
+
+        // Files made by the setup that git does not ignore end up in the worker's commits or block completion
+        // (no uncommitted changes). This does not stop the goal, but it leaves a trace.
+        let after = status();
+        let mut dirty = Vec::new();
+        if code == 0 && before != after {
+            dirty.extend(after.into_iter().filter(|line| !before.contains(line)));
+            dirty.truncate(5);
+            self.log(&format!(
+                "WARN {id}: after setup the worktree has changes that git does not ignore: {}",
+                dirty.join(", ")
+            ));
+        }
+        let mut record = Map::new();
+        for (key, value) in [
+            ("command", json!(command)),
+            ("from", json!(from)),
+            ("ok", json!(code == 0)),
+            ("exit", json!(code)),
+            ("timed_out", json!(end == End::TimedOut)),
+            ("secs", json!(secs)),
+            ("at", json!(now())),
+            ("log", json!(log.to_string_lossy())),
+        ] {
+            record.insert(key.into(), value);
+        }
+        if !dirty.is_empty() {
+            record.insert("dirty".into(), json!(dirty));
+        }
+        let queue = self.learn(id, seen, Fact::Setup(record))?;
+        if code == 0 {
+            self.log(&format!("SETUP {id}: succeeded ({secs}s)"));
+            return Ok((queue, None));
+        }
+        let what = if end == End::TimedOut {
+            let limit = settings.setup_limit.as_secs();
+            format!("setup exceeded the time limit ({limit}s) and was stopped")
+        } else {
+            format!("setup failed (exit code {code}, {secs}s)")
+        };
+        let (last, log) = (last_words(&log), log.display());
+        let why = format!("{what}: {shown}. End of the output: {last}. Full output: {log}");
+        Ok((queue, Some(why)))
+    }
+}
+
+fn program(goal: &Goal, worktree: &Path, workdir: &Path) -> Program {
+    let about = [
+        ("ID", goal.id().into()),
+        ("WORKTREE", worktree.into()),
+        ("WORKDIR", workdir.into()),
+        ("BRANCH", text(goal.get("branch")).into()),
+        ("REPO", text(goal.get("repo")).into()),
+    ];
+    let env = about.map(|(name, value)| (format!("PEFLEET_GOAL_{name}").into(), Some(value)));
+    Program {
+        path: "bash".into(),
+        env: env.to_vec(),
+    }
+}
+
+/// The last lines of the output on one line
+fn last_words(log: &Path) -> String {
+    let output = fs::read(log).unwrap_or_default();
+    let output = String::from_utf8_lossy(&output);
+    let lines = output.split('\n').filter(|line| !line.trim().is_empty());
+    let lines: Vec<String> = lines.map(|line| line.chars().take(160).collect()).collect();
+    match &lines[lines.len().saturating_sub(3)..] {
+        [] => "(none)".into(),
+        last => last.join(" / "),
+    }
+}

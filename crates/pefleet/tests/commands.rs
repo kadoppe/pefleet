@@ -631,6 +631,65 @@ fn the_file_with_settings_counts_for_every_command() {
     same("herdr", prepare, &[&["help"]]);
 }
 
+#[test]
+fn clean_goes_on_after_a_worktree_that_has_to_stay() {
+    let done = |id: &str, worktree: &str| {
+        json!({"id": id, "prompt": "x", "status": "done", "branch": format!("pefleet/{id}"), "repo": "REPO",
+            "worktree": worktree, "workspace": "w9", "workdir": worktree})
+    };
+    let prepare = |stage: &Stage| {
+        let repo = stage.dir.join("repo");
+        repository(&repo);
+        for id in ["a", "b", "c"] {
+            let (branch, place) = (format!("pefleet/{id}"), stage.dir.join(id));
+            let place = place.to_str().unwrap();
+            run_git(&repo, &["worktree", "add", "-q", "-b", &branch, place]);
+        }
+        write(&stage.dir.join("a/draft"), "");
+        let mut goals = json!([
+            done("a", "DIR/a"), done("b", "DIR/b"), done("c", "DIR/c"),
+            {"id": "none", "prompt": "x", "status": "done"},
+            {"id": "busy", "prompt": "x", "status": "running", "token": "0a", "worktree": "/w"}
+        ]);
+        goals[2]["adopted"] = json!({"at": 5, "old_name": "mine"});
+        let dir = stage.dir.to_str().unwrap();
+        let goals = goals.to_string().replace("REPO", "DIR/repo");
+        put(
+            stage,
+            &serde_json::from_str(&goals.replace("DIR", dir)).unwrap(),
+        );
+    };
+    let commands: &[&[&str]] = &[
+        &["clean", "busy", "none", "nobody", "b"],
+        &["clean"],
+        &["clean"],
+    ];
+    let last = same("herdr", prepare, commands);
+    assert!(last.contains("a: worktree kept ("), "{last}");
+}
+
+#[test]
+fn continue_and_accept_are_refused() {
+    let goals = json!([
+        {"id": "a", "prompt": "x", "status": "pending"},
+        {"id": "b", "prompt": "x", "status": "park", "park_reason": "why", "token": "0a", "prompted_step": 0},
+        {"id": "c", "prompt": "x", "status": "park", "park_reason": "why"}
+    ]);
+    let commands: &[&[&str]] = &[
+        &["continue", "nobody"],
+        &["continue", "a", "go on"],
+        &["accept", "nobody"],
+        &["accept", "a"],
+        &["accept", "b"],
+        &["accept", "c"],
+    ];
+    let last = same("herdr", |stage| put(stage, &goals), commands);
+    assert!(
+        last.contains("the worker has not been given this step"),
+        "{last}"
+    );
+}
+
 // --- What differs from pefleet.sh on purpose --------------------------------------
 
 fn rust(stage: &Stage, words: &[&str]) -> (Option<i32>, String) {
@@ -675,21 +734,6 @@ fn mistakes_in_the_arguments_are_explained() {
 }
 
 #[test]
-fn the_commands_of_the_rounds_do_nothing_yet() {
-    let stage = Stage::new();
-    put(
-        &stage,
-        &json!([{"id": "a", "prompt": "x", "status": "pending"}]),
-    );
-    let before = read(&stage.queue());
-    for command in ["tick", "run", "continue", "accept", "adopt", "clean"] {
-        let why = format!("pefleet: this version cannot do that yet: {command}\n");
-        assert_eq!(rust(&stage, &[command, "a"]), (Some(1), why));
-    }
-    assert_eq!(read(&stage.queue()), before);
-}
-
-#[test]
 fn a_queue_that_cannot_be_read_stops_every_command() {
     let stage = Stage::new();
     for text in ["{", "", r#"{"goals": 5}"#] {
@@ -704,6 +748,11 @@ fn a_queue_that_cannot_be_read_stops_every_command() {
             &["reject", "a", "x"],
             &["done", "a"],
             &["rm", "a"],
+            &["continue", "a"],
+            &["accept", "a"],
+            &["clean"],
+            &["tick"],
+            &["run"],
         ] {
             let (code, said) = rust(&stage, words);
             assert_eq!(code, Some(1), "{words:?}");

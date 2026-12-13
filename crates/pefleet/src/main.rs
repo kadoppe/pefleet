@@ -39,6 +39,7 @@ fn fail(failure: Failure) -> ExitCode {
     let (text, code) = match failure {
         Failure::Told(why) => (format!("pefleet: {why}"), 1),
         Failure::Lines(lines) => (lines, 1),
+        Failure::Exit(code) => return exit(code),
         Failure::Usage => (commands::USAGE.trim_end().into(), 2),
     };
     complain(&text);

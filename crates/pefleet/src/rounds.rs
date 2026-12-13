@@ -1,0 +1,349 @@
+//! Rounds: look at every goal once, one after the other. And the daemon, which does that again and again.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use pefleet_kernel::json::{get, int};
+use pefleet_kernel::rules::Outlook;
+use pefleet_kernel::{Effect, Event, Goal, Queue, Status, What};
+
+use crate::chain::{Chain, contain};
+use crate::engine::{Engine, Failure, complain, now};
+use crate::{facts, store, verdicts};
+
+const INTERRUPTED: i32 = 130;
+
+fn is_sending(goal: &Goal) -> bool {
+    goal.has_errand() && !goal.errand_sent()
+}
+
+fn is_running(goal: &Goal) -> bool {
+    matches!(goal.status(), Status::Running { .. })
+}
+
+fn is_parked(goal: &Goal) -> bool {
+    matches!(goal.status(), Status::Park { .. })
+}
+
+fn is_launching(goal: &Goal) -> bool {
+    goal.status() == Status::Launching
+}
+
+impl Engine {
+    /// One round. What happens to one goal, even a crash, does not keep the others from their turn.
+    pub fn tick(&self) {
+        verdicts::apply(self);
+        self.each(is_sending, "recovering the errand", |id| {
+            self.recover(id, is_sending)
+        });
+        let errands = self.each(
+            Goal::errand_sent,
+            "collecting the result of the errand",
+            |id| self.observe(id, Goal::errand_sent),
+        );
+        // Approvals that waited for an errand come before anything that could start another one.
+        if errands {
+            verdicts::apply(self);
+        }
+        self.each(is_running, "collecting the result", |id| {
+            self.observe(id, is_running)
+        });
+        self.each(is_parked, "watching the parked goal", |id| {
+            self.observe(id, is_parked)
+        });
+        self.start_goals();
+        self.watch_goals();
+    }
+
+    /// The queue, or nothing to do if it cannot be read. The next step of the round tries again.
+    fn look(&self) -> Option<Queue> {
+        let queue = self.store.read();
+        queue
+            .map_err(|why| complain(&format!("pefleet: {why}")))
+            .ok()
+    }
+
+    /// Handle every goal that is like this now. Tells whether there was one.
+    fn each(&self, like: fn(&Goal) -> bool, what: &str, work: impl Fn(&str) -> Chain<()>) -> bool {
+        let Some(queue) = self.look() else {
+            return false;
+        };
+        let ids = queue.goals().iter().filter(|goal| like(goal));
+        let ids: Vec<&str> = ids.map(Goal::id).collect();
+        for id in &ids {
+            if self.settings.stopped() {
+                break;
+            }
+            self.end(&format!("{id}: {what}"), contain(|| work(id)));
+        }
+        !ids.is_empty()
+    }
+
+    /// Look at the worker of a goal, unless a person has decided since the round picked it.
+    fn observe(&self, id: &str, like: fn(&Goal) -> bool) -> Chain<()> {
+        let queue = self.store.read()?;
+        let Some(goal) = queue.goal(id).filter(|goal| like(goal)) else {
+            return Ok(());
+        };
+        let seen = goal.stamp();
+        self.answer(queue, id, &|known| Event::Observed {
+            goal: id.into(),
+            seen: seen.clone(),
+            facts: known.facts.clone(),
+            token: known.token.clone(),
+        })?;
+        Ok(())
+    }
+
+    /// Deal with what another process has left unfinished.
+    fn recover(&self, id: &str, like: fn(&Goal) -> bool) -> Chain<()> {
+        let queue = self.store.read()?;
+        let Some(goal) = queue.goal(id).filter(|goal| like(goal)) else {
+            return Ok(());
+        };
+        let seen = goal.stamp();
+        // This process sends one thing at a time, so what it was sending before this is not being sent any more.
+        let sender_alive = is_sent_by(goal, |pid| {
+            pid != i64::from(process::id()) && i32::try_from(pid).is_ok_and(store::is_alive)
+        });
+        self.answer(queue, id, &|known| Event::Recovered {
+            goal: id.into(),
+            seen: seen.clone(),
+            sender_alive,
+            arrived: known.arrived,
+        })?;
+        Ok(())
+    }
+
+    /// Start and resume goals as long as there is room.
+    fn start_goals(&self) {
+        while !self.settings.stopped() {
+            match contain(|| self.ask(None, &|_| Event::Start {})) {
+                Ok(Some(settled)) => {
+                    let id = settled.effects.iter().find_map(|effect| match effect {
+                        Effect::Launch { goal } => Some(goal.clone()),
+                        _ => None,
+                    });
+                    let what = format!("{}: the launch", id.unwrap_or_default());
+                    self.end(&what, contain(|| self.follow(settled)));
+                }
+                Ok(None) => return,
+                // Trying again at once would fail again.
+                Err(halt) => {
+                    self.end::<()>("starting goals", Err(halt));
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Run the watchers that are due. This comes last, because watchers take time, and so that goals get their
+    /// resources before errands do. When they take long, the rest waits for the next round, so that slow
+    /// watchers cannot hold up everything else.
+    fn watch_goals(&self) {
+        let Some(queue) = self.look() else {
+            return;
+        };
+        let start = now();
+        let limit = self.settings.tick.as_secs_f64();
+        for id in queue.watch_order(&self.settings.kernel, start) {
+            if (now() - start) as f64 > limit || self.settings.stopped() {
+                return;
+            }
+            let crashed = self.end(
+                &format!("{id}: watching the goal"),
+                contain(|| self.watch(id)),
+            );
+            if crashed {
+                // Nobody else would ever pick up an errand that was being sent.
+                let what = format!("{id}: giving up its errand");
+                self.end(&what, contain(|| self.give_up_errand(id)));
+            }
+        }
+    }
+
+    fn watch(&self, id: &str) -> Chain<()> {
+        let queue = self.store.read()?;
+        let Some(goal) = queue.goal(id) else {
+            return Ok(());
+        };
+        let seen = goal.stamp();
+        self.answer(queue, id, &|known| Event::Look {
+            goal: id.into(),
+            seen: seen.clone(),
+            facts: known.facts.clone(),
+        })?;
+        Ok(())
+    }
+
+    fn give_up_errand(&self, id: &str) -> Chain<()> {
+        let queue = self.store.read()?;
+        let ours = |goal: &&Goal| {
+            is_sending(goal) && is_sent_by(goal, |pid| pid == i64::from(process::id()))
+        };
+        let Some(seen) = queue.goal(id).filter(ours).map(Goal::stamp) else {
+            return Ok(());
+        };
+        self.answer(queue, id, &|_| Event::NotDelivered {
+            goal: id.into(),
+            seen: seen.clone(),
+            what: What::Errand,
+            reason: "sending the errand crashed".into(),
+        })?;
+        Ok(())
+    }
+
+    /// Do rounds until nothing is left to do without a person, or longer if the settings say so. The caller
+    /// has made sure that the queue has no problems.
+    pub fn run(&self) -> Result<(), Failure> {
+        let _daemon = Daemon::register(self.settings.home.join("daemon.pid"))?;
+        // Nobody knows whether the last process has sent the prompt.
+        self.each(is_launching, "recovering the launch", |id| {
+            self.recover(id, is_launching)
+        });
+        let seconds = self.settings.values().get("PEFLEET_TICK_SECS");
+        let seconds = seconds.map(|text| text.to_string_lossy());
+        self.log(&format!(
+            "RUN started (up to {} goals, every {}s)",
+            self.settings.kernel.max_parallel,
+            seconds.unwrap_or_default()
+        ));
+        let mut waiting = false;
+        loop {
+            self.tick();
+            if self.settings.stopped() {
+                return Err(Failure::Exit(INTERRUPTED));
+            }
+            // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
+            // two looks it would be missing from both. And a queue that cannot be read does not mean that
+            // nothing is left to do.
+            if let Some(queue) = self.look() {
+                let outlook = queue.outlook(&self.settings.kernel);
+                let summary = &outlook.summary;
+                match next(&outlook, self.settings.wait_human, || {
+                    self.watches_done(&queue)
+                }) {
+                    Next::Finish => {
+                        self.log(&format!(
+                            "RUN finished: nothing left to do without a person ({summary})"
+                        ));
+                        return Ok(());
+                    }
+                    // Say so once, when it begins.
+                    Next::Wait if !waiting => {
+                        self.log(&format!(
+                            "RUN waiting: only goals that need a person or are being watched are left ({summary}). Stop with: pefleet.sh stop"
+                        ));
+                        waiting = true;
+                    }
+                    Next::Wait => {}
+                    Next::GoOn => waiting = false,
+                }
+            }
+            self.rest()?;
+        }
+    }
+
+    /// Is there a done goal whose worker can still get an errand?
+    fn watches_done(&self, queue: &Queue) -> bool {
+        let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
+        let mut watched = queue.goals().iter().filter(done);
+        watched.any(|goal| !goal.watchers().is_empty() && facts::is_there(&self.settings, goal))
+    }
+
+    /// Wait for the next round, but not after a signal.
+    fn rest(&self) -> Result<(), Failure> {
+        let start = Instant::now();
+        loop {
+            if self.settings.stopped() {
+                return Err(Failure::Exit(INTERRUPTED));
+            }
+            let left = self.settings.tick.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return Ok(());
+            }
+            sleep(left.min(Duration::from_millis(100)));
+        }
+    }
+}
+
+fn is_sent_by(goal: &Goal, who: impl Fn(i64) -> bool) -> bool {
+    let sender = int(get(goal.get("errand"), "sender"));
+    sender > 0 && who(sender)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    GoOn,
+    /// Only a person can get things going again. They can do that at any time, so stay.
+    Wait,
+    Finish,
+}
+
+/// What the daemon does after a round. A done goal with watchers is not finished either until a person cleans it.
+fn next(outlook: &Outlook, wait_human: bool, watches_done: impl FnOnce() -> bool) -> Next {
+    if outlook.busy > 0 {
+        Next::GoOn
+    } else if wait_human && (outlook.waiting_for_a_person > 0 || watches_done()) {
+        Next::Wait
+    } else {
+        Next::Finish
+    }
+}
+
+/// The file with the PID of the daemon, as long as it runs
+struct Daemon(PathBuf);
+
+impl Daemon {
+    fn register(path: PathBuf) -> Result<Daemon, Failure> {
+        let other = read_pid(&path).filter(|pid| store::is_alive(*pid));
+        if let Some(pid) = other {
+            return Err(Failure::Told(format!("already running (PID {pid})")));
+        }
+        fs::write(&path, format!("{}\n", process::id()))
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        Ok(Daemon(path))
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        if read_pid(&self.0).is_some_and(|pid| pid.unsigned_abs() == process::id()) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+}
+
+/// The PID in a file. 0 and negative numbers stand for groups of processes, so they are none.
+pub fn read_pid(path: &std::path::Path) -> Option<i32> {
+    let pid = fs::read_to_string(path).ok()?;
+    pid.trim().parse().ok().filter(|pid| *pid > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_daemon_ends_only_when_nothing_is_left() {
+        let outlook = |busy, waiting_for_a_person| Outlook {
+            busy,
+            waiting_for_a_person,
+            summary: String::new(),
+        };
+        for (busy, human, wait_human, watched, expected) in [
+            (1, 0, false, false, Next::GoOn),
+            (1, 1, true, true, Next::GoOn),
+            (0, 1, true, false, Next::Wait),
+            (0, 0, true, true, Next::Wait),
+            (0, 0, true, false, Next::Finish),
+            (0, 1, false, true, Next::Finish),
+        ] {
+            let found = next(&outlook(busy, human), wait_human, || watched);
+            assert_eq!(found, expected, "{busy} {human} {wait_human} {watched}");
+        }
+    }
+}
