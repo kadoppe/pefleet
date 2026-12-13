@@ -1,0 +1,44 @@
+use serde::{Deserialize, Serialize};
+
+/// The settings that the rules depend on. Names, meaning and defaults are those of `PEFLEET_*`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub max_parallel: usize,
+    /// Do parked goals keep their resources?
+    pub park_holds: bool,
+    pub timeout_min: i64,
+    pub idle_grace_secs: i64,
+    /// 0 turns the check of workers that look busy off.
+    pub stall_secs: i64,
+    pub command_wait: bool,
+    /// 0 means no limit.
+    pub stall_command_secs: i64,
+    pub worktree: bool,
+    pub branch_prefix: String,
+    pub watch_secs: i64,
+    pub max_errands: usize,
+    pub verify_secs: i64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            max_parallel: 2,
+            park_holds: true,
+            timeout_min: 60,
+            idle_grace_secs: 120,
+            stall_secs: 300,
+            command_wait: true,
+            stall_command_secs: 1800,
+            worktree: true,
+            branch_prefix: "pefleet/".into(),
+            watch_secs: 300,
+            max_errands: 2,
+            verify_secs: 15,
+        }
+    }
+}
+
+/// Rounds in a row in which a check may put off its answer
+pub const CHECK_WAITS_MAX: i64 = 10;

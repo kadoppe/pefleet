@@ -1,0 +1,376 @@
+//! What each event does: the functions around `JQ_DEFS` in `pefleet.sh`, without their contact to the outside.
+
+mod goals;
+mod launch;
+mod person;
+mod round;
+mod watch;
+
+use crate::config::Config;
+use crate::effect::{Decision, Effect, Kind, Refusal, What};
+use crate::event::Event;
+use crate::queue::{Goal, Queue, Stamp};
+use crate::status::Time;
+use crate::{problems, text};
+
+/// Decide what follows from an event. Nothing has happened yet when this returns: the caller writes the queue,
+/// and then does what the effects say.
+///
+/// An answer of [`Kind::Need`] asks for one more fact. Collect facts without the lock, from the queue as read,
+/// and ask once more under the lock.
+pub fn decide(
+    queue: &Queue,
+    event: &Event,
+    config: &Config,
+    now: Time,
+) -> Result<Decision, Refusal> {
+    let mut work = Work {
+        queue: queue.clone(),
+        config,
+        now,
+        effects: Vec::new(),
+    };
+    work.check_queue(event)?;
+    match event {
+        Event::Start {} => work.start(),
+        Event::Learned { goal, fact } => work.learned(goal, fact)?,
+        Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
+        Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,
+        Event::Delivered {
+            goal,
+            seen,
+            what,
+            sends,
+        } => work.delivered(goal, seen, *what, *sends)?,
+        Event::NotDelivered {
+            goal,
+            seen,
+            what,
+            reason,
+        } => work.not_delivered(goal, seen, *what, reason)?,
+        Event::Recovered {
+            goal,
+            seen,
+            sender_alive,
+            arrived,
+        } => work.recovered(goal, seen, *sender_alive, *arrived)?,
+        Event::Observed {
+            goal,
+            seen,
+            facts,
+            token,
+        } => work.observed(goal, seen, facts, token)?,
+        Event::CheckAnswered {
+            goal,
+            seen,
+            index,
+            name,
+            answer,
+            message,
+            token,
+            commit,
+        } => {
+            work.unmoved(goal, seen)?;
+            let check = round::Check {
+                id: goal,
+                index: *index,
+                name,
+                token,
+                commit,
+            };
+            work.check_answered(&check, *answer, message)?
+        }
+        Event::Look { goal, seen, facts } => work.look(goal, seen, facts)?,
+        Event::WatchAnswered {
+            goal,
+            seen,
+            index,
+            name,
+            waited,
+            answer,
+            message,
+            body_error,
+            facts,
+            token,
+            sender,
+        } => {
+            work.unmoved(goal, seen)?;
+            let turn = watch::Turn {
+                id: goal,
+                index: *index,
+                name,
+                waited: *waited,
+                body_error: body_error.as_deref(),
+                facts,
+                token,
+                sender: *sender,
+            };
+            work.watch_answered(&turn, *answer, message)?
+        }
+        Event::Approve {
+            goal,
+            by,
+            stop,
+            commit,
+        } => work.approve(goal, by, stop.as_ref(), commit)?,
+        Event::Reject {
+            goal,
+            text,
+            to,
+            by,
+            stop,
+        } => work.reject(goal, text, to.as_deref(), by, stop.as_ref())?,
+        Event::Continue {
+            goal,
+            text,
+            alive,
+            token,
+        } => work.resume(goal, text, *alive, token)?,
+        Event::Accept {
+            goal,
+            seen,
+            facts,
+            checks,
+        } => work.accept(goal, seen, facts, checks)?,
+        Event::Finish { goal } => work.mark(goal, "done")?,
+        Event::Reset { goal } => work.mark(goal, "pending")?,
+        Event::Add { goal } => work.add(goal)?,
+        Event::Adopt {
+            goal,
+            at,
+            commit,
+            park,
+            asked,
+            agent,
+            uses_place,
+            uses_branch,
+        } => work.adopt(&goals::Adoption {
+            goal,
+            at: *at,
+            commit,
+            park: park.as_deref(),
+            asked,
+            agent: agent.as_ref(),
+            uses_place: uses_place.as_deref(),
+            uses_branch: uses_branch.as_deref(),
+        })?,
+        Event::Remove { goal } => work.remove(goal)?,
+        Event::Clean { goal } => work.clean(goal)?,
+        Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
+    }
+    Ok(Decision {
+        queue: work.queue,
+        effects: work.effects,
+    })
+}
+
+type Done = Result<(), Refusal>;
+
+/// A decision in the making
+struct Work<'a> {
+    queue: Queue,
+    config: &'a Config,
+    now: Time,
+    effects: Vec<Effect>,
+}
+
+impl Work<'_> {
+    /// Can the rules work with this queue? A person can set or remove a goal even if not, because nothing else
+    /// helps next to a goal that is damaged.
+    fn check_queue(&self, event: &Event) -> Done {
+        match event {
+            Event::Finish { .. } | Event::Reset { .. } | Event::Remove { .. } => return Ok(()),
+            // These look at the problems of the whole queue themselves.
+            Event::Add { .. } | Event::Adopt { .. } => return Ok(()),
+            _ => {}
+        }
+        let mut ids: Vec<&str> = self.queue.goals().iter().map(Goal::id).collect();
+        ids.sort_unstable();
+        if let Some(twice) = ids.windows(2).find(|w| w[0] == w[1]) {
+            return Err(Refusal::no(format!("duplicate ID: {}", twice[0])));
+        }
+        self.queue.check_types().map_err(Refusal::no)
+    }
+
+    /// The problems of the queue as it is now
+    fn check_problems(&self) -> Result<Vec<String>, Refusal> {
+        problems::problems(&self.queue.to_json())
+            .map_err(|why| Refusal::no(format!("cannot read queue.json: {why}")))
+    }
+
+    fn goal(&self, id: &str) -> &Goal {
+        self.queue
+            .goal(id)
+            .expect("the caller has looked for the goal")
+    }
+
+    fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
+        self.queue.update(id, change);
+    }
+
+    /// Fails if the goal is not where it was when the question was asked.
+    fn unmoved(&self, id: &str, seen: &Stamp) -> Done {
+        match self.queue.stamp(id) {
+            Some(now) if seen.matches(&now) => Ok(()),
+            _ => Err(stale(id)),
+        }
+    }
+
+    fn log(&mut self, text: String) {
+        self.effects.push(Effect::Log(text));
+    }
+    fn reply(&mut self, text: String) {
+        self.effects.push(Effect::Reply(text));
+    }
+    fn notify(&mut self, title: String, body: String) {
+        self.effects.push(Effect::Notify { title, body });
+    }
+    fn send(&mut self, id: &str, what: What, text: &str) {
+        self.effects.push(Effect::Send {
+            goal: id.into(),
+            what,
+            text: text.into(),
+        });
+    }
+
+    /// Give a goal the token of a new request.
+    fn use_token(&mut self, id: &str, token: &str) -> Done {
+        if self.queue.goals().iter().any(|g| g.get("token") == token) {
+            return Err(Refusal::no("the token is in use"));
+        }
+        self.update(id, |g| g.set("token", token));
+        Ok(())
+    }
+
+    /// The worker cannot or must not go on with its current request. An errand ends, and the goal stays where
+    /// it is. Otherwise the goal is parked: the worker stays, and a person takes over.
+    fn give_up(&mut self, id: &str, reason: &str, by_check: bool) {
+        let now = self.now;
+        if self.goal(id).has_errand() {
+            self.update(id, |g| {
+                let watcher = crate::json::text(crate::json::get(g.get("errand"), "watcher"));
+                g.end_errand("failed", Some(reason), now);
+                g.note(&watcher, &format!("its errand failed: {reason}"));
+            });
+            self.log(format!("ERRAND {id}: failed: {reason}"));
+            self.notify(format!("pefleet: an errand of {id} failed"), reason.into());
+            return;
+        }
+        self.update(id, |g| {
+            g.set("status", "park");
+            g.set("park_reason", reason);
+            g.set("parked_at", now);
+            g.del(&["idle_since", "done_ready_at", "parked_by"]);
+            if by_check {
+                g.set("parked_by", "check");
+            }
+        });
+        self.log(format!("PARK {id}: {reason}"));
+        self.notify(format!("pefleet: {id} is parked"), reason.into());
+    }
+
+    /// Give the current step to the worker. Every step and every attempt gets a new token. The goal is
+    /// `launching` until the prompt has arrived.
+    fn start_step(&mut self, id: &str, token: &str, what: What, extra: &str) -> Done {
+        let goal = self.goal(id);
+        let name = text::agent_name(id);
+        // clean leaves an agent that was taken over running, but its worktree is gone.
+        if self.config.worktree && !goal.get("adopted").is_null() && goal.get("worktree").is_null()
+        {
+            let why = format!(
+                "the agent {name} is still there, but its worktree was removed. Rename or close it, then use continue to start a new worker"
+            );
+            self.give_up(id, &why, false);
+            return Ok(());
+        }
+        self.use_token(id, token)?;
+        self.update(id, |g| {
+            let step = g.step_name();
+            g.set("agent", name.as_str());
+            g.set("nudges", 0);
+            let attempts = g.object("attempts");
+            let count = attempts.get(&step).map_or(0, crate::json::int) + 1;
+            attempts.insert(step.clone(), count.into());
+            g.drop_warnings(&step.into());
+            g.del(&[
+                "idle_since",
+                "park_reason",
+                "nudged_at",
+                "command_wait",
+                "check_state",
+            ]);
+        });
+        self.send(id, what, extra);
+        Ok(())
+    }
+
+    /// The worker has met everything its current request demands.
+    fn complete(&mut self, id: &str, commit: &str) {
+        let now = self.now;
+        if self.goal(id).has_errand() {
+            // The goal stays at its gate, now with the commit that contains the fix.
+            self.update(id, |g| {
+                g.end_errand("done", None, now);
+                g.mark_reached(commit, now);
+            });
+            return self.log(format!("ERRAND {id}: done"));
+        }
+        self.queue.advance(id, self.config.park_holds, now);
+        self.update(id, |g| g.mark_reached(commit, now));
+        self.after_advance(id);
+    }
+
+    /// Follow up on the new position of a goal. If it goes on with a work step, the worker gets that step now.
+    fn after_advance(&mut self, id: &str) {
+        use crate::Status::*;
+        match self.goal(id).status() {
+            Done { .. } => self.log(format!("DONE {id}")),
+            Gate { .. } => self.announce_gate(id),
+            Launching => self.effects.push(Effect::Launch { goal: id.into() }),
+            Waiting { .. } => {
+                let goal = self.goal(id);
+                let why = self
+                    .queue
+                    .waiting_on(goal, self.config.park_holds)
+                    .join(",");
+                let step = goal.step_label();
+                self.log(format!(
+                    "WAIT {id}: step {step} waits for its resources ({why})"
+                ));
+            }
+            Pending | Running { .. } | Verifying { .. } | Park { .. } | Other(_) => {}
+        }
+    }
+
+    fn announce_gate(&mut self, id: &str) {
+        let goal = self.goal(id);
+        let label = goal.step_label();
+        let mut body = label.clone();
+        if let Some(step) = goal.cur_step()
+            && crate::json::truthy(step.get("note"))
+        {
+            body += &format!("  {}", crate::json::text(step.get("note")));
+        }
+        let warned = goal.warned();
+        if !warned.is_empty() {
+            body += &format!("  ({warned})");
+        }
+        self.log(format!("GATE {id}: waiting for a person at {label}"));
+        self.notify(format!("pefleet: {id} is waiting at a gate"), body);
+    }
+
+    /// What a command says when the next round goes on with a goal
+    fn reply_next_round(&mut self, id: &str) {
+        let step = self.goal(id).step_label();
+        self.reply(format!(
+            "{id}: the next round starts step {step} (use run or tick if no daemon is running)"
+        ));
+    }
+}
+
+fn stale(id: &str) -> Refusal {
+    Refusal {
+        kind: Kind::Stale,
+        text: format!("INFO {id}: changed by a person in the meantime, leaving it as it is"),
+    }
+}

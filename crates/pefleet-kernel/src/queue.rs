@@ -1,0 +1,422 @@
+//! `queue.json` and its goals. The JSON itself is kept, so that nothing gets lost that this version does not
+//! know, or that only an earlier state needed. The types here are views of it.
+
+use crate::json::{self, Map, get, int, items, truthy};
+use crate::status::{Delivery, Errand, ParkedBy, Request, Status, Time};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::borrow::Cow;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Queue {
+    /// Everything but the goals. The key `goals` stays in its place, with the value null.
+    top: Map,
+    pub(crate) goals: Vec<Goal>,
+}
+
+impl Queue {
+    /// Fails only if there are no goals to be found. `problems` reports everything else.
+    pub fn from_json(value: Value) -> Result<Queue, String> {
+        let Value::Object(mut top) = value else {
+            return Err("the queue is not an object".into());
+        };
+        let goals = match top.get_mut("goals").map(Value::take) {
+            Some(Value::Array(goals)) => goals,
+            _ => return Err("the queue has no array of goals".into()),
+        };
+        let goals = goals
+            .into_iter()
+            .map(|goal| match goal {
+                Value::Object(map) if map.get("id").is_some_and(Value::is_string) => Ok(Goal(map)),
+                _ => Err("a goal is not an object with an id".to_string()),
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Queue { top, goals })
+    }
+
+    pub fn to_json(&self) -> Value {
+        let mut top = self.top.clone();
+        let goals = self.goals.iter().map(|g| g.0.clone().into()).collect();
+        top.insert("goals".into(), Value::Array(goals));
+        Value::Object(top)
+    }
+
+    pub fn goals(&self) -> &[Goal] {
+        &self.goals
+    }
+
+    pub fn goal(&self, id: &str) -> Option<&Goal> {
+        self.goals.iter().find(|g| g.id() == id)
+    }
+
+    pub fn stamp(&self, id: &str) -> Option<Stamp> {
+        self.goal(id).map(Goal::stamp)
+    }
+
+    /// Change a goal. Like jq, this changes every goal with the id.
+    pub(crate) fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
+        self.goals
+            .iter_mut()
+            .filter(|g| g.id() == id)
+            .for_each(change);
+    }
+
+    /// Do the keys that the rules read have the right types? `problems` does not look at all of them.
+    pub(crate) fn check_types(&self) -> Result<(), String> {
+        for goal in &self.goals {
+            if let Some(key) = wrong_type(&goal.0, GOAL_KEYS) {
+                return Err(format!("cannot read queue.json: {}: {key}", goal.id()));
+            }
+        }
+        Ok(())
+    }
+}
+
+enum Type {
+    Text,
+    Number,
+    Position,
+    Texts,
+    /// An object with any content
+    Object,
+    /// An object with these keys
+    Keys(&'static [(&'static str, Type)]),
+    /// An array of objects with these keys
+    List(&'static [(&'static str, Type)]),
+    /// An object whose values are objects with these keys
+    Table(&'static [(&'static str, Type)]),
+    /// A check: a name, or an object with `run`
+    Checks,
+}
+
+const ERRAND_KEYS: &[(&str, Type)] = &[
+    ("key", Type::Text),
+    ("watcher", Type::Text),
+    ("text", Type::Text),
+    ("at", Type::Number),
+    ("sent_at", Type::Number),
+    ("sender", Type::Number),
+];
+const STEP_KEYS: &[(&str, Type)] = &[
+    ("name", Type::Text),
+    ("type", Type::Text),
+    ("resources", Type::Texts),
+    ("timeout_min", Type::Number),
+    ("done_when", Type::Keys(&[("artifacts", Type::Texts)])),
+    ("checks", Type::Checks),
+    ("watch", Type::Texts),
+    ("watch_checks", Type::Checks),
+];
+const GOAL_KEYS: &[(&str, Type)] = &[
+    ("status", Type::Text),
+    ("step", Type::Position),
+    ("steps", Type::List(STEP_KEYS)),
+    ("after", Type::Texts),
+    ("resources", Type::Texts),
+    ("timeout_min", Type::Number),
+    ("done_when", Type::Keys(&[("artifacts", Type::Texts)])),
+    ("token", Type::Text),
+    ("started_at", Type::Number),
+    ("nudged_at", Type::Number),
+    ("nudges", Type::Number),
+    ("idle_since", Type::Number),
+    ("watched_at", Type::Number),
+    ("done_ready_at", Type::Number),
+    ("prompted_step", Type::Number),
+    ("command_wait", Type::Text),
+    ("errand", Type::Keys(ERRAND_KEYS)),
+    ("errands", Type::List(&[("key", Type::Text)])),
+    ("feedback", Type::List(&[("step", Type::Text)])),
+    ("approvals", Type::List(&[])),
+    (
+        "warnings",
+        Type::List(&[("step", Type::Text), ("check", Type::Text)]),
+    ),
+    ("attempts", Type::Object),
+    ("reached", Type::Object),
+    ("watching", Type::Table(&[("told", Type::Texts)])),
+    ("check_state", Type::Table(&[("waits", Type::Number)])),
+    ("adopted", Type::Object),
+];
+
+/// The first key with a value of another type. Absent keys and null are fine.
+fn wrong_type(map: &Map, keys: &[(&str, Type)]) -> Option<String> {
+    keys.iter().find_map(|(key, kind)| {
+        let value = map.get(*key).filter(|v| !v.is_null())?;
+        let inner = |map: &Value, keys| match map {
+            Value::Object(map) => wrong_type(map, keys),
+            _ => Some("not an object".into()),
+        };
+        let wrong = match kind {
+            Type::Text => (!value.is_string()).then(|| "not a string".to_string()),
+            Type::Number => (!value.is_number()).then(|| "not a number".into()),
+            Type::Position => value.as_u64().is_none().then(|| "not a position".into()),
+            Type::Texts => (!value.is_array() || !items(value).iter().all(Value::is_string))
+                .then(|| "not an array of strings".into()),
+            Type::Object => (!value.is_object()).then(|| "not an object".into()),
+            Type::Keys(keys) => inner(value, keys),
+            Type::List(keys) => match value {
+                Value::Array(list) => list.iter().find_map(|v| inner(v, keys)),
+                _ => Some("not an array".into()),
+            },
+            Type::Table(keys) => match value {
+                Value::Object(table) => table
+                    .values()
+                    .filter(|v| !v.is_null())
+                    .find_map(|v| inner(v, keys)),
+                _ => Some("not an object".into()),
+            },
+            Type::Checks => {
+                let good = |c: &Value| c.is_string() || get(c, "run").is_string();
+                (!value.is_array() || !items(value).iter().all(good))
+                    .then(|| "not an array of checks".into())
+            }
+        };
+        wrong.map(|why| format!("{key}: {why}"))
+    })
+}
+
+/// Where a goal is, as far as an answer that took time depends on it: status, token, step,
+/// marked_by_human_at, workdir, and whether there is an errand. An answer carries the stamp from when
+/// its question was asked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Stamp([Value; 6]);
+
+impl Stamp {
+    /// Is the goal still where it was? Only `clean` takes the workdir of a goal away, and only from a done one.
+    /// A launch sets it itself, so it says nothing in the other states.
+    pub fn matches(&self, now: &Stamp) -> bool {
+        let done = self.0[0] == "done";
+        self.0
+            .iter()
+            .zip(&now.0)
+            .enumerate()
+            .all(|(i, (a, b))| json::same(a, b) || (i == 4 && !done))
+    }
+}
+
+/// A goal, as it is in the queue
+#[derive(Clone, Debug, PartialEq)]
+pub struct Goal(pub(crate) Map);
+
+impl Goal {
+    /// The value of a key, and null if it is absent
+    pub fn get(&self, key: &str) -> &Value {
+        self.0.get(key).unwrap_or(&Value::Null)
+    }
+    pub fn json(&self) -> &Map {
+        &self.0
+    }
+    pub fn id(&self) -> &str {
+        self.get("id").as_str().unwrap_or_default()
+    }
+    /// A string that is there and not empty
+    pub fn text(&self, key: &str) -> Option<&str> {
+        self.get(key).as_str().filter(|s| !s.is_empty())
+    }
+    /// A number, with 0 for an absent one
+    pub fn int(&self, key: &str) -> i64 {
+        int(self.get(key))
+    }
+    fn time(&self, key: &str) -> Option<Time> {
+        Some(self.get(key)).filter(|v| v.is_number()).map(int)
+    }
+
+    pub(crate) fn set(&mut self, key: &str, value: impl Into<Value>) {
+        self.0.insert(key.into(), value.into());
+    }
+    pub(crate) fn del(&mut self, keys: &[&str]) {
+        for key in keys {
+            self.0.shift_remove(*key);
+        }
+    }
+    /// The object at a key. Anything else there is replaced by an empty one, as `.key.x = y` does with null.
+    pub(crate) fn object(&mut self, key: &str) -> &mut Map {
+        object_at(&mut self.0, key)
+    }
+    /// `.key += [value]`
+    pub(crate) fn push(&mut self, key: &str, value: Value) {
+        match self.0.get_mut(key) {
+            Some(Value::Array(list)) => list.push(value),
+            _ => self.set(key, vec![value]),
+        }
+    }
+    /// The objects in an array, for changing them
+    pub(crate) fn entries(&mut self, key: &str) -> impl Iterator<Item = &mut Map> {
+        self.0
+            .get_mut(key)
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object_mut)
+    }
+    /// `del(.key[name])`
+    pub(crate) fn del_in(&mut self, key: &str, name: &str) {
+        if let Some(Value::Object(map)) = self.0.get_mut(key) {
+            map.shift_remove(name);
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        let request = |delivery| Request {
+            token: self.text("token").map(Into::into),
+            delivery,
+            started_at: self.time("started_at"),
+            nudged: self.int("nudges") >= 1,
+        };
+        let errand = || {
+            let e = self.get("errand");
+            let text = |key| get(e, key).as_str().unwrap_or_default().to_string();
+            (!e.is_null()).then(|| Errand {
+                key: text("key"),
+                watcher: text("watcher"),
+                text: text("text"),
+                at: int(get(e, "at")),
+                sender: get(e, "sender").as_u64().and_then(|n| n.try_into().ok()),
+                request: request(match get(e, "sent_at") {
+                    Value::Null => Delivery::Sending,
+                    _ => Delivery::Confirmed,
+                }),
+            })
+        };
+        match self.get("status").as_str().unwrap_or_default() {
+            "pending" => Status::Pending,
+            "waiting" => Status::Waiting {
+                reserved: *self.get("reserved") == true,
+            },
+            "launching" => Status::Launching,
+            "running" => Status::Running {
+                request: request(Delivery::Confirmed),
+            },
+            "gate" => Status::Gate {
+                since: self.time("gate_since"),
+                errand: errand(),
+            },
+            "park" => Status::Park {
+                reason: self.text("park_reason").map(Into::into),
+                by: if *self.get("parked_by") == "check" {
+                    ParkedBy::Check
+                } else {
+                    ParkedBy::Other
+                },
+                ready_at: self.time("done_ready_at").filter(|t| *t != 0),
+            },
+            "done" => Status::Done {
+                at: self.time("done_at"),
+                errand: errand(),
+            },
+            other => Status::Other(other.into()),
+        }
+    }
+
+    pub fn has_errand(&self) -> bool {
+        !self.get("errand").is_null()
+    }
+    /// Is the worker on an errand whose prompt has arrived?
+    pub fn errand_sent(&self) -> bool {
+        !get(self.get("errand"), "sent_at").is_null()
+    }
+
+    pub fn stamp(&self) -> Stamp {
+        Stamp([
+            self.get("status").clone(),
+            self.get("token").clone(),
+            self.get("step").clone(),
+            self.get("marked_by_human_at").clone(),
+            self.get("workdir").clone(),
+            self.has_errand().into(),
+        ])
+    }
+
+    // --- Steps ---
+
+    pub fn has_steps(&self) -> bool {
+        !items(self.get("steps")).is_empty()
+    }
+    pub fn step_count(&self) -> usize {
+        items(self.get("steps")).len().max(1)
+    }
+    pub fn step_idx(&self) -> usize {
+        self.int("step").try_into().unwrap_or(0)
+    }
+    /// A step by its position. A goal without steps has one called main.
+    pub fn step(&self, i: usize) -> Option<Step<'_>> {
+        if self.has_steps() {
+            return items(self.get("steps"))
+                .get(i)
+                .map(|s| Step(Cow::Borrowed(s)));
+        }
+        (i == 0).then(|| {
+            Step(Cow::Owned(serde_json::json!({
+                "name": "main",
+                "prompt": self.get("prompt"),
+                "done_when": self.get("done_when"),
+                "timeout_min": self.get("timeout_min"),
+            })))
+        })
+    }
+    pub fn cur_step(&self) -> Option<Step<'_>> {
+        self.step(self.step_idx())
+    }
+    /// The name of the current step, for a text or as a key
+    pub(crate) fn step_name(&self) -> String {
+        self.cur_step().map_or("null".into(), |s| s.name())
+    }
+    /// The steps from the first to the current one
+    pub(crate) fn steps_so_far(&self) -> impl Iterator<Item = Step<'_>> {
+        (0..=self.step_idx().min(self.step_count())).filter_map(|i| self.step(i))
+    }
+}
+
+pub(crate) fn object_at<'a>(map: &'a mut Map, key: &str) -> &'a mut Map {
+    let value = map.entry(key).or_insert(Value::Null);
+    if !value.is_object() {
+        *value = Value::Object(Map::new());
+    }
+    value.as_object_mut().expect("an object was just put there")
+}
+
+#[derive(Clone, Debug)]
+pub struct Step<'a>(Cow<'a, Value>);
+
+impl Step<'_> {
+    pub fn get(&self, key: &str) -> &Value {
+        get(&self.0, key)
+    }
+    pub fn name(&self) -> String {
+        json::text(self.get("name"))
+    }
+    pub fn is_gate(&self) -> bool {
+        self.get("type") == "gate"
+    }
+    /// A step that a worker does
+    pub fn is_work(&self) -> bool {
+        let kind = self.get("type");
+        !truthy(kind) || kind == "agent"
+    }
+    pub fn flag(&self, key: &str) -> bool {
+        *self.get(key) == true
+    }
+}
+
+/// What the current request demands of the worker
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Duty {
+    pub name: Value,
+    pub artifacts: Value,
+    pub checks: Value,
+    pub timeout_min: Value,
+    pub push: bool,
+    pub any_branch: bool,
+}
+
+impl Duty {
+    /// The name of a check, and whether the goal goes on without it
+    pub fn check(&self, i: usize) -> Option<(&str, bool)> {
+        let check = items(&self.checks).get(i)?;
+        match check {
+            Value::String(run) => Some((run, false)),
+            _ => Some((get(check, "run").as_str()?, get(check, "on_fail") == "warn")),
+        }
+    }
+}

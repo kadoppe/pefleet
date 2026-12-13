@@ -1,0 +1,372 @@
+//! What can happen to a goal. In JSON, an event is an object with its name in `type`.
+
+use crate::effect::What;
+use crate::json::Map;
+use crate::queue::Stamp;
+use crate::status::{Time, Token};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// An event with `seen` answers a question that took time. `seen` is the stamp of the goal from when it was
+/// asked. If the goal has moved on, the answer is refused as stale.
+///
+/// `token` is a new one, made by the caller. It is used only if the event leads to a new request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Event {
+    /// There may be room for a goal. Starts one at most.
+    Start {},
+
+    // --- Launching ---
+    /// Something that exists outside of the queue now. It stays true whatever a person does meanwhile, so
+    /// this has no stamp.
+    Learned {
+        goal: String,
+        fact: Fact,
+    },
+    /// The worker is there and accepts input.
+    Launched {
+        goal: String,
+        seen: Stamp,
+        token: Token,
+    },
+    LaunchFailed {
+        goal: String,
+        seen: Stamp,
+        reason: String,
+    },
+    /// The prompt has arrived, after `sends` attempts.
+    Delivered {
+        goal: String,
+        seen: Stamp,
+        what: What,
+        sends: u32,
+    },
+    /// The prompt could not be built, was not sent, or nobody knows whether it has arrived.
+    NotDelivered {
+        goal: String,
+        seen: Stamp,
+        what: What,
+        reason: String,
+    },
+    /// Something that the last process left unfinished: a launch, or an errand that was being sent
+    Recovered {
+        goal: String,
+        seen: Stamp,
+        /// Is the process that sends the errand alive? False if it is the caller itself.
+        #[serde(default)]
+        sender_alive: bool,
+        /// Does the worker show the prompt of the errand?
+        #[serde(default)]
+        arrived: Option<bool>,
+    },
+
+    // --- Rounds ---
+    /// A look at the worker of a running or parked goal, or of an errand
+    Observed {
+        goal: String,
+        seen: Stamp,
+        facts: Facts,
+        token: Token,
+    },
+    CheckAnswered {
+        goal: String,
+        seen: Stamp,
+        /// The position of the check in the duty of the goal, and its name
+        index: usize,
+        name: String,
+        answer: Answer,
+        #[serde(default)]
+        message: String,
+        token: Token,
+        /// The commit of the branch after the check, or nothing
+        #[serde(default)]
+        commit: String,
+    },
+    /// It may be time to run the watchers of a goal.
+    Look {
+        goal: String,
+        seen: Stamp,
+        facts: Facts,
+    },
+    WatchAnswered {
+        goal: String,
+        seen: Stamp,
+        index: usize,
+        name: String,
+        /// From the effect: did an errand have to wait before?
+        #[serde(default)]
+        waited: bool,
+        answer: Answer,
+        #[serde(default)]
+        message: String,
+        /// For an answer that asks for a fix: why its prompt cannot be built
+        #[serde(default)]
+        body_error: Option<String>,
+        facts: Facts,
+        token: Token,
+        /// The PID of the caller
+        sender: u32,
+    },
+
+    // --- People ---
+    Approve {
+        goal: String,
+        by: Origin,
+        /// The stop that a verdict from outside is for. A command means the current one.
+        #[serde(default)]
+        stop: Option<Stop>,
+        #[serde(default)]
+        commit: String,
+    },
+    Reject {
+        goal: String,
+        text: String,
+        /// The step to go back to. Without it, the last work step before the current one
+        #[serde(default)]
+        to: Option<String>,
+        by: Origin,
+        #[serde(default)]
+        stop: Option<Stop>,
+    },
+    Continue {
+        goal: String,
+        #[serde(default)]
+        text: String,
+        /// Is the worker still there?
+        alive: bool,
+        token: Token,
+    },
+    /// `checks` are the answers of the checks so far, in order.
+    Accept {
+        goal: String,
+        seen: Stamp,
+        facts: Facts,
+        #[serde(default)]
+        checks: Vec<CheckResult>,
+    },
+    Finish {
+        goal: String,
+    },
+    Reset {
+        goal: String,
+    },
+
+    // --- The queue ---
+    Add {
+        goal: Map,
+    },
+    Adopt {
+        /// Without the keys that say where the goal is
+        goal: Map,
+        /// The position of the step
+        at: usize,
+        /// The commit of the branch
+        commit: String,
+        /// Park the goal there, for this reason
+        #[serde(default)]
+        park: Option<String>,
+        /// Errands that were tried before
+        #[serde(default)]
+        asked: Vec<Asked>,
+        #[serde(default)]
+        agent: Option<AdoptedAgent>,
+        /// Another goal that will use the worktree
+        #[serde(default)]
+        uses_place: Option<String>,
+        /// Another goal that uses the branch in the same repository
+        #[serde(default)]
+        uses_branch: Option<String>,
+    },
+    Remove {
+        goal: String,
+    },
+    /// Remove the worktree of a done goal.
+    Clean {
+        goal: String,
+    },
+    /// Like `Learned`, this has no stamp.
+    Cleaned {
+        goal: String,
+        removed: bool,
+    },
+}
+
+/// What a launch finds out or prepares
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Fact {
+    /// What the branch starts from
+    Base {
+        commit: String,
+        #[serde(default, rename = "ref")]
+        from: Option<String>,
+    },
+    /// The branch that the work is meant for. Empty if there is none
+    Target(String),
+    Copied {
+        copied: Vec<String>,
+        skipped: Vec<Value>,
+    },
+    Worktree {
+        worktree: String,
+        branch: String,
+        repo: String,
+        fresh: bool,
+    },
+    /// The record of the setup command
+    Setup(Map),
+    Place {
+        workdir: String,
+        backend: String,
+    },
+    Opened {
+        pane: String,
+        workspace: Value,
+    },
+}
+
+/// Facts about a worker and its work. One that has not been looked up is absent. The kernel asks for it
+/// ([`crate::Need`]) if it makes a difference.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Facts {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worker: Option<Worker>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<Record>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<Screen>,
+    /// The completion conditions that are not met, one per line
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unmet: Option<Vec<String>>,
+    /// Is a process alive that the agent started? False if unknown
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commands: Option<bool>,
+    /// The commit of the branch of the goal. Empty if there is none
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+}
+
+/// What the terminal says about the agent
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Worker {
+    Gone,
+    Idle,
+    Done,
+    Working,
+    /// At a question or an approval
+    Blocked,
+    #[serde(untagged)]
+    Other(String),
+}
+
+/// What the agent itself has recorded
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Record {
+    /// There is no transcript with the token of the request, or it has no times.
+    None,
+    #[serde(untagged)]
+    Found(Transcript),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transcript {
+    pub path: String,
+    /// The time of the last entry
+    pub last: Time,
+    /// The names of tool calls without a result, separated by commas
+    #[serde(default)]
+    pub tools: String,
+    /// Does a command run in the background?
+    #[serde(default)]
+    pub background: bool,
+    /// Does an agent run in the background?
+    #[serde(default)]
+    pub agents: bool,
+}
+
+/// What the worker has written in the agreed format, with the token of its current request. The last line counts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Screen {
+    Nothing,
+    Done,
+    #[serde(untagged)]
+    Human {
+        /// The reason why it needs a person
+        human: String,
+        /// Had it declared completion before that?
+        #[serde(default)]
+        after_done: bool,
+    },
+}
+
+/// The answer of a check or a watcher
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Answer {
+    Fine,
+    /// The worker has something to fix. The message says what.
+    Fix,
+    /// A person has to decide. The message says why.
+    Person,
+    /// It cannot tell yet.
+    Later,
+    /// It did not work. The message says how.
+    Broken,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CheckResult {
+    pub name: String,
+    pub answer: Answer,
+    #[serde(default)]
+    pub message: String,
+}
+
+/// Who approved or rejected, for the record
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Origin {
+    pub source: String,
+    /// `cli`, or `verdict:FILE`
+    pub via: String,
+}
+
+impl Origin {
+    /// The name of the file, if this is a verdict from outside
+    pub fn verdict(&self) -> Option<&str> {
+        self.via.strip_prefix("verdict:")
+    }
+}
+
+/// A stop at a gate
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stop {
+    pub gate: String,
+    pub since: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Asked {
+    pub watcher: String,
+    pub key: String,
+}
+
+/// An agent that was started without pefleet. The caller gives it the name that pefleet looks for, between the
+/// decision and the write.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdoptedAgent {
+    pub pane: String,
+    pub workdir: String,
+    #[serde(default)]
+    pub old_name: Option<String>,
+}

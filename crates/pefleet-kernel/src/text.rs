@@ -1,0 +1,45 @@
+//! Texts that workers and people get
+
+pub const STALL_IDLE: &str = "Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format.";
+pub const STALL_WORKING: &str = "Nothing has been recorded from you for a while. If you are only waiting for something slow to finish, keep waiting. If you are stuck, ask for a human decision in the agreed format.";
+pub const CARRY_ON: &str = "Carry on from where you stopped.";
+
+/// The name of the worker of a goal in its terminal
+pub fn agent_name(id: &str) -> String {
+    format!("pf-{id}")
+}
+
+pub fn fmt_secs(secs: i64) -> String {
+    match secs {
+        ..60 => format!("{secs}s"),
+        60..3600 => format!("{}m{:02}s", secs / 60, secs % 60),
+        _ => format!("{}h{:02}m", secs / 3600, secs % 3600 / 60),
+    }
+}
+
+/// A message on one line, short enough for a notification and for `list`. As in `pefleet.sh`, the end of the
+/// last line counts as a line break too, and becomes a blank.
+pub fn brief(message: &str) -> String {
+    one_line(message).chars().take(300).collect()
+}
+
+pub(crate) fn one_line(message: &str) -> String {
+    format!("{message}\n").replace('\n', " ")
+}
+
+pub(crate) fn first_line(message: &str) -> &str {
+    message.split('\n').next().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texts_are_those_of_pefleet_sh() {
+        assert_eq!(brief("one\ntwo"), "one two ");
+        assert_eq!(brief(&"é".repeat(400)), "é".repeat(300));
+        let times = [59, 60, 3599, 3600, 7260].map(fmt_secs);
+        assert_eq!(times, ["59s", "1m00s", "59m59s", "1h00m", "2h01m"]);
+    }
+}

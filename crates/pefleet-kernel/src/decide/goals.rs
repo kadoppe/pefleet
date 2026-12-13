@@ -1,0 +1,213 @@
+//! Goals that come into the queue and leave it
+
+use super::{Done, Work, stale};
+use crate::effect::{Effect, Refusal};
+use crate::event::{AdoptedAgent, Asked};
+use crate::json::{Map, text};
+use crate::problems::branch_clashes;
+use crate::queue::Goal;
+use crate::status::Status;
+use crate::text::agent_name;
+use serde_json::{Value, json};
+
+/// Work that was started without pefleet, and what the caller knows about it
+pub(super) struct Adoption<'a> {
+    pub goal: &'a Map,
+    pub at: usize,
+    pub commit: &'a str,
+    pub park: Option<&'a str>,
+    pub asked: &'a [Asked],
+    pub agent: Option<&'a AdoptedAgent>,
+    pub uses_place: Option<&'a str>,
+    pub uses_branch: Option<&'a str>,
+}
+
+impl Work<'_> {
+    fn put_in(&mut self, goal: &Map) -> Result<String, Refusal> {
+        let id = goal.get("id").and_then(Value::as_str);
+        let id = id.ok_or(Refusal::no("cannot parse the arguments"))?;
+        self.queue.goals.push(Goal(goal.clone()));
+        Ok(id.to_string())
+    }
+
+    pub fn add(&mut self, goal: &Map) -> Done {
+        let id = self.put_in(goal)?;
+        let mut problems = self.check_problems()?;
+        problems.extend(branch_clashes(
+            &self.queue.to_json(),
+            &self.config.branch_prefix,
+        ));
+        if !problems.is_empty() {
+            return Err(Refusal::no(problems.join("\n")));
+        }
+        self.queue.check_types().map_err(Refusal::no)?;
+        self.reply(format!("Added {id}"));
+        Ok(())
+    }
+
+    /// Put the work into the queue at a later step, as if pefleet had brought it there.
+    pub fn adopt(&mut self, new: &Adoption) -> Done {
+        let now = self.now;
+        let id = self.put_in(new.goal)?;
+        let problems = self.check_problems()?;
+        if !problems.is_empty() {
+            return Err(Refusal::no(problems.join("\n")));
+        }
+        self.queue.check_types().map_err(Refusal::no)?;
+
+        let worktree = new.goal.get("worktree").cloned().unwrap_or_default();
+        let place = text(&worktree);
+        // A done goal counts here, because clean would remove the worktree.
+        let mut others = self.queue.goals().iter().filter(|g| g.id() != id);
+        let same_place = |g: &&Goal| !worktree.is_null() && *g.get("worktree") == worktree;
+        if let Some(other) = others.find(same_place) {
+            let other = other.id();
+            return Err(Refusal::no(format!(
+                "the goal {other} uses this worktree: {place}"
+            )));
+        }
+        // A goal that has not started would find the worktree at its own place, and use it.
+        if let Some(other) = new.uses_place {
+            return Err(Refusal::no(format!(
+                "the goal {other} will use this worktree: {place}"
+            )));
+        }
+        let branch = new.goal.get("branch").map(text).unwrap_or_default();
+        if let Some(other) = new.uses_branch {
+            return Err(Refusal::no(format!(
+                "the goal {other} uses the branch {branch}"
+            )));
+        }
+        if self.goal(&id).step(new.at).is_none() {
+            return Err(Refusal::no(format!("there is no step {}", new.at)));
+        }
+
+        let asked: Vec<Value> = new.asked.iter().map(|a| json!(a)).collect();
+        let name = agent_name(&id);
+        self.update(&id, |g| {
+            g.object("adopted").insert("at".into(), now.into());
+            if !worktree.is_null() {
+                g.object("adopted")
+                    .insert("worktree".into(), worktree.clone());
+            }
+            g.adopted(
+                new.at,
+                new.commit,
+                new.park.unwrap_or_default(),
+                &asked,
+                now,
+            );
+            if let Some(agent) = new.agent {
+                g.set("agent", name.as_str());
+                g.set("pane", agent.pane.as_str());
+                g.set("workdir", agent.workdir.as_str());
+                let record = json!({"name": old_name(agent, &name), "pane": agent.pane});
+                g.object("adopted").insert("agent".into(), record);
+            }
+        });
+        let held = self.queue.held_except(&id, self.config.park_holds);
+        let goal = self.goal(&id);
+        let mut taken = goal.holds(self.config.park_holds);
+        taken.retain(|r| held.contains(r));
+        if !taken.is_empty() {
+            let taken = taken.join(", ");
+            return Err(Refusal::no(format!(
+                "another goal holds resources that {id} would hold from now on: {taken}"
+            )));
+        }
+
+        let place = format!("{} ({})", goal.step_label(), goal.status_text());
+        let agent = new.agent.map_or(String::new(), |a| {
+            format!(
+                ", agent {} is now {name}",
+                old_name(a, &name).unwrap_or(&a.pane)
+            )
+        });
+        self.log(format!("ADOPT {id}: at {place}, branch {branch}{agent}"));
+        Ok(())
+    }
+
+    pub fn remove(&mut self, id: &str) -> Done {
+        let Some(goal) = self.queue.goal(id) else {
+            return Err(Refusal::no(format!("no such goal: {id}")));
+        };
+        if matches!(goal.status(), Status::Launching | Status::Running { .. }) {
+            let why = format!("{id} is running. Stop it first (done or reset)");
+            return Err(Refusal::no(why));
+        }
+        if goal.has_errand() {
+            return Err(Refusal::no(format!(
+                "the worker of {id} is on an errand. Cancel it first (reject, done or reset)"
+            )));
+        }
+        let worktree = goal.text("worktree").map(str::to_string);
+        self.queue.goals.retain(|g| g.id() != id);
+        self.effects.push(Effect::RemoveState { goal: id.into() });
+        self.reply(format!("Removed {id}"));
+        if let Some(worktree) = worktree {
+            self.reply(format!("The worktree and its branch are kept: {worktree}"));
+        }
+        Ok(())
+    }
+
+    /// Without its workdir the goal is no longer watched, so no errand can start while the worktree goes away.
+    pub fn clean(&mut self, id: &str) -> Done {
+        let done = |g: &&Goal| matches!(g.status(), Status::Done { .. });
+        let Some(goal) = self.queue.goal(id).filter(done) else {
+            return Err(Refusal::no(format!("{id}: kept, because it is not done")));
+        };
+        let Some(worktree) = goal.text("worktree") else {
+            return Err(Refusal::no(format!("{id}: has no worktree")));
+        };
+        if goal.has_errand() {
+            return Err(Refusal::no(format!(
+                "{id}: kept, because its worker is on an errand (done cancels it)"
+            )));
+        }
+        self.effects.push(Effect::RemoveWorktree {
+            goal: id.into(),
+            worktree: worktree.into(),
+            repo: goal.get("repo").clone(),
+            workspace: goal.get("workspace").clone(),
+        });
+        self.update(id, |g| {
+            let workdir = g.get("workdir").clone();
+            if !workdir.is_null() {
+                g.set("cleaning", workdir);
+            }
+            g.del(&["workdir"]);
+        });
+        Ok(())
+    }
+
+    pub fn cleaned(&mut self, id: &str, removed: bool) -> Done {
+        let goal = self.queue.goal(id).ok_or_else(|| stale(id))?;
+        if !removed {
+            self.update(id, |g| {
+                let workdir = g.get("cleaning").clone();
+                if !workdir.is_null() && g.get("workdir").is_null() {
+                    g.set("workdir", workdir);
+                }
+                g.del(&["cleaning"]);
+            });
+            return Ok(());
+        }
+        let (worktree, branch) = (text(goal.get("worktree")), text(goal.get("branch")));
+        let now = self.now;
+        self.update(id, |g| {
+            g.set("cleaned_at", now);
+            g.del(&["worktree", "workdir", "workspace", "pane", "cleaning"]);
+            g.del_in("adopted", "worktree");
+        });
+        self.log(format!(
+            "CLEAN {id}: removed the worktree {worktree} (branch {branch} is kept)"
+        ));
+        Ok(())
+    }
+}
+
+/// The name that the agent had before, if it was another one
+fn old_name<'a>(agent: &'a AdoptedAgent, name: &str) -> Option<&'a str> {
+    let old = agent.old_name.as_deref();
+    old.filter(|old| !old.is_empty() && *old != name)
+}
