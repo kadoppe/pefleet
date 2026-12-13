@@ -21,12 +21,15 @@ pub struct Place {
     pub home: PathBuf,
     /// Where pefleet works: the main checkout, or else the current directory
     pub cwd: PathBuf,
-    /// The current directory, as the shell calls it
+    /// The current directory, as the shell calls it. But if the shell came through a link into the middle of the
+    /// repository, its name says nothing about the top, and this is the name that the system knows.
     pub here: PathBuf,
     /// The top of the working tree that the person is in. Only if the place was found through the repository
     pub top: Option<PathBuf>,
     /// The same, if that is a linked worktree and there is a main checkout
     pub linked: Option<PathBuf>,
+    /// Is `cwd` a main checkout?
+    main: bool,
     /// `PEFLEET_HOME` as it was given, but absolute
     pub given: Option<PathBuf>,
     /// Was the place found through the repository? Then another queue may have been the one in use before.
@@ -41,6 +44,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
         here,
         top: None,
         linked: None,
+        main: false,
         given: None,
         found: false,
     };
@@ -55,6 +59,12 @@ pub fn find(given: &Given) -> Result<Place, String> {
         return Ok(place);
     };
     place.found = true;
+    if let Some(top) = &repository.top
+        && !place.here.ancestors().any(|dir| is_same(dir, top))
+    {
+        place.here.clone_from(&given.dir);
+        place.cwd.clone_from(&given.dir);
+    }
     let named = |path: &Path| name(&place.here, path);
     place.top = repository.top.as_deref().map(named);
     let wish = wish(&git, &place.here)?;
@@ -65,6 +75,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
     let top = place.top.clone();
     place.linked = top.filter(|top| !is_same(top, &main));
     place.cwd = named(&main);
+    place.main = true;
     place.home = match wish {
         // From the path that git knows. After a link, `..` would lead elsewhere than from another worktree.
         Some(wish) => logical(&main.join(wish)),
@@ -96,8 +107,11 @@ fn git(given: &Given) -> Program {
     }
 }
 
+/// A clone can contain a directory that looks like a bare repository, with a configuration of its own. With this
+/// setting, git does not take the current directory for one. Worktrees of a bare repository still work.
 fn in_dir(dir: &Path, words: &[&str]) -> Vec<OsString> {
-    let mut args = vec!["-C".into(), dir.into()];
+    let only_named = "safe.bareRepository=explicit";
+    let mut args = vec!["-c".into(), only_named.into(), "-C".into(), dir.into()];
     args.extend(words.iter().map(OsString::from));
     args
 }
@@ -155,18 +169,14 @@ fn looks_like_a_repository(given: &Given, here: &Path) -> bool {
 fn wish(git: &Program, here: &Path) -> Result<Option<PathBuf>, String> {
     let words = ["config", "--local", "--type=path", "--get", "pefleet.home"];
     let args = in_dir(here, &words);
-    let (known, value) = git.output(&args);
-    if known {
-        return Ok(Some(value)
-            .filter(|value| !value.is_empty())
-            .map(Into::into));
-    }
-    // If it is not set, git fails without a word.
-    match git.merged(&args) {
-        (false, why) if !why.is_empty() => {
+    match git.answer(&args) {
+        (Some(0), value) => Ok((!value.is_empty()).then(|| value.into())),
+        // It is not set.
+        (Some(1), _) => Ok(None),
+        _ => {
+            let why = git.merged(&args).1;
             Err(format!("cannot read git config pefleet.home:\n{why}"))
         }
-        _ => Ok(None),
     }
 }
 
@@ -193,15 +203,18 @@ fn without_main(here: &Path, wish: Option<PathBuf>) -> Result<PathBuf, String> {
 }
 
 impl Place {
-    /// Another queue, the nearest from here up to the top of the working tree. It may be a copy for a worker, or
-    /// the one that the person used before pefleet looked in the main checkout. Nothing here can tell.
+    /// Another queue, the nearest from here up to the top of the working tree, or else the one at the usual place.
+    /// It may be a copy for a worker, or the one that the person used before pefleet looked in the main checkout, or
+    /// before they set another place. Nothing here can tell.
     pub fn other(&self, home: &Path) -> Option<PathBuf> {
         if !self.found {
             return None;
         }
         let top = self.top.as_ref().unwrap_or(&self.here);
         let dirs = self.here.ancestors().take_while(|dir| dir.starts_with(top));
-        dirs.map(|dir| dir.join(STATE))
+        let usual = self.main.then_some(&*self.cwd);
+        dirs.chain(usual)
+            .map(|dir| dir.join(STATE))
             .find(|state| has_queue(state) && !is_same(state, home))
     }
 
@@ -223,17 +236,15 @@ impl Place {
             home.display(),
             other.display()
         );
-        let use_it = if self.linked.is_some() {
-            // The setting is for all worktrees, and this one may be removed.
+        // The setting is for all worktrees, and a linked one may be removed.
+        let in_linked = |dir: &PathBuf| other.starts_with(dir);
+        let use_it = if !self.main || self.linked.as_ref().is_some_and(in_linked) {
             format!(
                 "To use that one: PEFLEET_HOME={} pefleet ...",
                 quoted(other)
             )
         } else {
-            let path = match self.top {
-                Some(_) => other.strip_prefix(&self.cwd).unwrap_or(other),
-                None => other,
-            };
+            let path = other.strip_prefix(&self.cwd).unwrap_or(other);
             format!(
                 "To use that one in the whole repository: git config pefleet.home {}",
                 quoted(path)
@@ -244,9 +255,11 @@ impl Place {
     }
 }
 
-/// `pefleet.conf` alone does not make one. A team may track that file, and then every worktree has it.
+/// `pefleet.conf` alone does not make one. A team may track that file, and then every worktree has it. But it can
+/// give the queue another name. Then there is at least the log.
 fn has_queue(state: &Path) -> bool {
-    state.join("queue.json").is_file()
+    let has = |name| state.join(name).is_file();
+    has("queue.json") || has("pefleet.log")
 }
 
 /// The name that the shell has for a directory, if the person is in it. git knows only the one without links.

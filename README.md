@@ -773,8 +773,9 @@ git config pefleet.home ../notes/pefleet
 
 - Only the configuration of the repository itself counts, not the global one and not a file that it includes.
 - `PEFLEET_HOME` in the environment wins over all of this. A relative path starts at the current directory then, as do the paths in the settings and the default for `--cwd`. The same goes for `./.pefleet` outside of a repository.
-- A `.pefleet` with a queue in a subdirectory or in another worktree is not used, because it could be a copy. pefleet mentions it. If there is no other queue, pefleet stops and says how to go on with that one.
-- A bare repository has no main checkout, so set `pefleet.home` to an absolute path there. The same goes for the other worktrees of a repository that was made with `--separate-git-dir`. A submodule is a repository of its own.
+- A `.pefleet` with a queue in a subdirectory or in another worktree is not used, because it could be a copy. If you are in that directory or below it, pefleet mentions it. If there is no other queue, pefleet stops and says how to go on with that one.
+- A bare repository has no main checkout, so set `pefleet.home` to an absolute path there, and call pefleet from one of its worktrees. The same goes for the other worktrees of a repository that was made with `--separate-git-dir`. A submodule is a repository of its own.
+- If `pefleet.conf` names files of the state, such as the queue, begin their paths with `$PEFLEET_HOME`. Another relative path starts somewhere else when that variable is set, as it is for checks and setup commands that call pefleet.
 - pefleet runs `pefleet.conf` in this directory as a script. If a repository that you cloned has one, read it first.
 
 ### Settings

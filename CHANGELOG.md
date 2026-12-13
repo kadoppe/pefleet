@@ -6,7 +6,7 @@ What users notice, newest version first. The version is that of the program. Bef
 
 pefleet now finds its state from anywhere in a repository. If you run it at the top of the main checkout, or with `PEFLEET_HOME`, your queue stays where it is. Otherwise look at these:
 
-- **A `.pefleet` in a subdirectory or in another worktree is no longer used by itself.** pefleet uses the one in the main checkout, and says so if it sees another. If there is none in the main checkout, every command stops and names the ways to go on: `git config pefleet.home sub/.pefleet` for the whole repository, or `PEFLEET_HOME`.
+- **A `.pefleet` in a subdirectory or in another worktree is no longer used by itself.** pefleet uses the one in the main checkout, and says so if there is another in the current directory or above it. If there is none in the main checkout, every command then stops and names the ways to go on: `git config pefleet.home sub/.pefleet` for the whole repository, or `PEFLEET_HOME`.
 - **In a bare repository, and in a linked worktree of one with `--separate-git-dir`,** set `git config pefleet.home` to an absolute path.
 - **A goal that you add without `--cwd` starts at the top of the main checkout,** and from what is checked out there, also if you are in a subdirectory or another worktree. For a subdirectory, use `--cwd .`. With `PEFLEET_WORKTREE=0`, the worker changes the files of the main checkout.
 - **Relative paths in settings and in the `cwd` of old goals** start at the main checkout, which matters if your `.pefleet` is in a subdirectory.

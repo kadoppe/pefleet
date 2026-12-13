@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -103,6 +103,20 @@ fn the_shells_name_for_the_main_checkout_stays() {
     }
 }
 
+/// A link into the middle of a repository, where the name of the shell says nothing about the top
+#[test]
+fn a_link_to_a_subdirectory_hides_nothing() {
+    let mut start = scene();
+    let top = start.dir.to_path_buf();
+    symlink("linked/sub", top.join("link")).unwrap();
+    let name = top.join("link");
+    start.given.environment.insert("PWD".into(), name.into());
+    let settings = at(&mut start, "linked/sub").settings;
+    assert_eq!(settings.goal_dir("."), Ok(top.join("repo/sub")));
+    queue(&top.join("linked/sub/.pefleet"));
+    assert!(refused(&mut start, "linked/sub").contains("there is one in"));
+}
+
 #[test]
 fn the_file_with_settings_runs_in_the_main_checkout() {
     let mut start = scene();
@@ -174,7 +188,7 @@ fn without_a_main_checkout_the_place_has_to_be_named() {
         (apart.clone(), apart.join(".pefleet"))
     );
 
-    for (repo, dir) in [("bare", "bare"), ("bare", "of-bare"), ("apart", "of-apart")] {
+    for (repo, dir) in [("bare", "of-bare"), ("apart", "of-apart")] {
         let why = refused(&mut start, dir);
         assert!(
             why.ends_with("git config pefleet.home /absolute/path"),
@@ -191,6 +205,9 @@ fn without_a_main_checkout_the_place_has_to_be_named() {
         assert!(why.contains("has to be an absolute path: state"), "{why}");
         let state = top.join("state");
         set_home(&start, repo, &state.to_string_lossy());
+        // The setting is right, so nothing may suggest to replace it.
+        let why = refused(&mut start, dir);
+        assert!(why.contains("To use that one: PEFLEET_HOME="), "{why}");
         queue(&state);
         assert_eq!(found(&mut start, dir), (top.join(dir), state));
         run_git(&top.join(repo), &["config", "--unset", "pefleet.home"]);
@@ -218,6 +235,28 @@ fn a_place_can_be_set_for_the_repository() {
     assert!(why.contains("missing value for 'pefleet.home'"), "{why}");
 }
 
+#[test]
+fn a_setting_that_cannot_be_read_is_not_an_unset_one() {
+    let mut start = scene();
+    let dir = start.dir.to_path_buf();
+    let path = start.given.environment[OsStr::new("PATH")].clone();
+    let mut first = OsString::from(dir.join("bin:"));
+    first.push(&path);
+    start.given.environment.insert("PATH".into(), first);
+    fs::create_dir(dir.join("bin")).unwrap();
+    let path = path.to_string_lossy();
+    let git = |what: &str| {
+        let text = format!(
+            "#!/bin/sh\ncase \"$*\" in *pefleet.home*) {what} ;; esac\nPATH='{path}' exec git \"$@\""
+        );
+        script(&dir.join("bin/git"), &text);
+    };
+    git("kill -9 $$");
+    assert!(refused(&mut start, "repo").contains("cannot read git config"));
+    git("echo a warning >&2");
+    assert_eq!(found(&mut start, "repo").0, dir.join("repo"));
+}
+
 /// `pefleet.conf` is a script, so nothing that comes with a clone or a pull can say where it is.
 #[test]
 fn only_the_own_configuration_of_the_repository_counts() {
@@ -231,6 +270,13 @@ fn only_the_own_configuration_of_the_repository_counts() {
     let environment = &mut start.given.environment;
     environment.insert("GIT_CONFIG_GLOBAL".into(), global.into());
     assert_eq!(found(&mut start, "repo").1, repo.join(".pefleet"));
+
+    // A directory of the clone that looks like the one of git
+    run_git(&repo, &["clone", "-q", "--bare", ".", "planted"]);
+    let config = "[core]\n\tbare = false\n\tworktree = ..\n[pefleet]\n\thome = tools\n";
+    write(&repo.join("planted/config"), config);
+    let why = refused(&mut start, "repo/planted");
+    assert!(why.contains("cannot use bare repository"), "{why}");
 }
 
 #[test]
@@ -337,6 +383,13 @@ fn a_queue_that_is_not_used_is_mentioned() {
     for dir in ["repo", "linked/../repo/.git"] {
         assert_eq!(at(&mut start, dir).note, None, "{dir}");
     }
+    // Another place was set, but the goals are still at the usual one.
+    set_home(&start, "repo", "new");
+    let why = refused(&mut start, "repo");
+    assert!(why.contains("git config pefleet.home .pefleet"), "{why}");
+    link(&start, "repo", "fourth");
+    assert!(refused(&mut start, "fourth").contains("git config pefleet.home "));
+    run_git(&top.join("repo"), &["config", "--unset", "pefleet.home"]);
     // A link to the queue that is used
     link(&start, "repo", "third");
     symlink(state("repo"), state("third")).unwrap();
@@ -345,6 +398,10 @@ fn a_queue_that_is_not_used_is_mentioned() {
 
 #[test]
 fn a_queue_with_another_name_is_a_queue_too() {
+    let mut start = scene();
+    write(&start.dir.join("repo/sub/.pefleet/pefleet.log"), "x");
+    refused(&mut start, "repo/sub");
+
     let mut start = scene();
     let top = start.dir.to_path_buf();
     queue(&top.join("linked/.pefleet"));
@@ -365,7 +422,8 @@ fn the_search_for_another_queue_ends_at_the_top_of_the_repository() {
     run_git(&top, &["clone", "-q", "--bare", "repo", "bare"]);
     let state = top.join("state");
     set_home(&start, "bare", &state.to_string_lossy());
-    for dir in ["repo/sub", "bare", "bare/refs"] {
+    link(&start, "bare", "of-bare");
+    for dir in ["repo/sub", "of-bare"] {
         assert_eq!(at(&mut start, dir).note, None, "{dir}");
     }
 }
