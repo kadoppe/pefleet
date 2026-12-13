@@ -12,7 +12,7 @@ The behaviour is that of `pefleet.sh`, with these exceptions:
 
 ## A case
 
-Every file except `states.json` is an array of cases:
+Every file except `states.json` and `views.json` is an array of cases:
 
 ```json
 {
@@ -73,3 +73,32 @@ This file is about what is refused or ignored in which state. `goals` has one go
 the `states` in which to try it, and what is expected, which is the same for all of them.
 
 The test also checks that each event about a goal has a case for each state, in any of the files.
+
+## `views.json`
+
+This file is about what a queue means without an event, for the parts that no event shows. Each case has `name`, `config`, `now` and `queue` as above,
+and at least one of these:
+
+| Key | Meaning |
+|---|---|
+| `duty` | For each goal named: what its current request demands of the worker. `push` and `any_branch` say what the worker may do |
+| `may_stray` | For each goal named: may its worktree be on another branch than that of the goal by now? |
+| `watch_order` | The goals whose watchers are due, in the order in which to look at them |
+| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log |
+
+## Do the cases notice a broken rule?
+
+[cargo-mutants](https://mutants.rs) breaks the rules in many small ways and runs the tests each time. A change that no test notices is reported as `MISSED`.
+After changing a rule, run it for the lines that you touched:
+
+```bash
+cargo install --locked cargo-mutants    # once
+
+git diff --merge-base main > /tmp/change.diff
+cargo mutants --in-diff /tmp/change.diff -o /tmp
+```
+
+This takes a few seconds for each mutant. The results are also in `/tmp/mutants.out`. For each `MISSED` one, ask whether a user would notice the difference.
+If so, add a case here, and take what it expects from the documentation and not from what the kernel does. If not, leave it.
+
+`.cargo/mutants.toml` says what is tested and what is left out. There is no need to run everything regularly. `cargo mutants -j 4 -o /tmp` does that, in about ten minutes.

@@ -1,0 +1,23 @@
+# For `cargo mutants`, which breaks the code in small ways and reports what no test notices.
+# spec/README.md says how to run it.
+
+# Only the rules. The rest of the kernel describes or converts data.
+examine_globs = [
+    "crates/pefleet-kernel/src/rules.rs",
+    "crates/pefleet-kernel/src/decide/**/*.rs",
+]
+
+# tests/bash.rs is left out: it goes away together with pefleet.sh, and the others have to do without it.
+additional_cargo_test_args = ["--lib", "--test", "spec", "--test", "invariants"]
+
+# The random sequences take seconds without optimization, for every mutant.
+additional_cargo_args = ["--config", "profile.test.opt-level=1"]
+
+# The limit that the tool derives from such short tests is too low for a busy machine.
+minimum_test_timeout = 60
+
+# Mutants that change nothing
+exclude_re = [
+    # Deletes a key that is not there.
+    "replace match guard since != 0 with true in Work<'_>::check_idleness",
+]

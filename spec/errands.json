@@ -184,6 +184,27 @@
     "do": []
   },
   {
+    "name": "a worker that only looks busy is free",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "workdir": "/w",
+          "token": "t1"
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "working", "record": {"path": "/t", "last": 9000}}},
+    "change": {"a": {"set": {"watched_at": 10000}}},
+    "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": false}}]
+  },
+  {
     "name": "an agent of the worker still runs",
     "now": 10000,
     "queue": {
@@ -659,7 +680,7 @@
           "status": "gate",
           "step": 1,
           "steps": [
-            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "one", "prompt": "do one"},
             {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
             {"name": "two", "prompt": "do two", "resources": ["port"]}
           ],
@@ -688,6 +709,59 @@
     "do": [
       {"log": "WAIT a: an errand from w/x has to wait"},
       {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
+    ]
+  },
+  {
+    "name": "the only errand that may be open",
+    "config": {"max_errands": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "workdir": "/w",
+          "token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "key 1\nfix this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {
+      "a": {
+        "set": {
+          "token": "t2",
+          "started_at": 10000,
+          "nudges": 0,
+          "errand": {
+            "watcher": "w/x",
+            "key": "key 1",
+            "text": "fix this",
+            "at": 10000,
+            "sender": 77,
+            "sent_at": null
+          },
+          "errands": [{"key": "key 1", "watcher": "w/x", "gate": "look", "at": 10000}]
+        }
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: from w/x (key 1): fix this"},
+      {"send": {"goal": "a", "what": "errand", "text": "fix this"}}
     ]
   },
   {
@@ -727,6 +801,42 @@
     },
     "change": {"a": {"set": {"errand_wait": true}}},
     "do": [{"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": true}}]
+  },
+  {
+    "name": "for a done goal, the last work step is the one after the gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "step": 2,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "workdir": "/w",
+          "token": "t1"
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["port"]}
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "key 1\nfix this",
+      "facts": {"worker": "idle", "record": "none"},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {"a": {"set": {"errand_wait": true}}},
+    "do": [{"log": "WAIT a: an errand from w/x has to wait"}]
   },
   {
     "name": "the worker has become busy meanwhile",

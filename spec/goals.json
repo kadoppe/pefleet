@@ -31,6 +31,15 @@
     }
   },
   {
+    "name": "also those that were in the queue before",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "done"}, {"id": "a", "prompt": "do a", "status": "done"}]
+    },
+    "event": {"type": "add", "goal": {"id": "Bad", "prompt": "do Bad", "status": "pending", "cwd": "/r"}},
+    "refuse": {"kind": "no", "text": "duplicate ID: a\nmalformed ID: Bad"}
+  },
+  {
     "name": "an ID is there already",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},
@@ -326,6 +335,46 @@
       }
     ],
     "do": [{"log": "ADOPT n: at 2/3 look (gate), branch feature, agent p1 is now pf-n"}]
+  },
+  {
+    "name": "the agent has the name that pefleet gives it already, so there is no old one",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}],
+        "worktree": "/w"
+      },
+      "at": 1,
+      "commit": "abc",
+      "agent": {"pane": "p1", "workdir": "/w", "old_name": "pf-n"}
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}],
+        "step": 1,
+        "adopted": {"at": 10000, "worktree": "/w", "agent": {"name": null, "pane": "p1"}},
+        "worktree": "/w",
+        "workdir": "/w",
+        "agent": "pf-n",
+        "pane": "p1",
+        "status": "gate",
+        "gate_since": 10000,
+        "reached": {"look": {"at": 10000, "commit": "abc"}}
+      }
+    ],
+    "do": [{"log": "ADOPT n: at 2/2 look (gate), branch feature, agent p1 is now pf-n"}]
   },
   {
     "name": "another goal has the worktree, even a done one",
