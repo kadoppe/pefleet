@@ -1,6 +1,7 @@
 mod common;
 
 use std::fs;
+use std::os::fd::AsFd;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -74,6 +75,25 @@ fn script_without_an_interpreter_line() {
     assert_eq!(Run::new(&program, &args, &out).run(), End::Exited(20));
     assert_eq!(read(&out), "got it\n");
     assert_eq!(program.stdout(&["it"]), "got it");
+}
+
+/// The C library would give such a script to `/bin/sh` if pefleet did nothing about it.
+#[test]
+fn script_without_an_interpreter_line_that_inherits_a_file() {
+    let t = Temp::new();
+    let out = t.join("out");
+    let file = fs::File::create(t.join("file")).unwrap();
+    let run = |program: &Program| {
+        let mut run = Run::new(program, &[], &out);
+        run.pass = Some(file.as_fd());
+        run.run()
+    };
+    let text = "shopt -qo posix && exit 1; [[ -n $BASH_VERSION ]] && exit 20";
+    let program = script(&t.join("plain"), text);
+    assert_eq!(run(&program), End::Exited(20), "{}", read(&out));
+    // One that is not executable stays so.
+    fs::write(t.join("data"), "exit 20").unwrap();
+    assert_eq!(run(&Program::new(t.join("data"))), End::Exited(126));
 }
 
 #[test]

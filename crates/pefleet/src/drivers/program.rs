@@ -4,6 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -149,18 +150,40 @@ fn apart(command: &mut Command) -> &mut Command {
 
 /// Let the program inherit an open file. Everything that pefleet opens is closed in other programs. This is
 /// changed in the child, because in this process every program that another thread starts would get the file too.
+///
+/// The program gets it under a high number. Scripts use the low ones for themselves: `exec 3>&1` would close a
+/// file that has the number 3, without a word.
 fn pass_on(command: &mut Command, file: BorrowedFd) {
     let file = file.as_raw_fd();
     let keep = move || {
         // SAFETY: fcntl touches no memory with these arguments. The file is open in the child if it is here, and
         // `Run` borrows it until the program has been started.
-        match unsafe { libc::fcntl(file, libc::F_SETFD, 0) } {
-            -1 => Err(io::Error::last_os_error()),
-            _ => Ok(()),
+        let copied = unsafe { libc::fcntl(file, libc::F_DUPFD, 100) } != -1;
+        // So few files may be open that there is no such number. Then it keeps the one that it has.
+        // SAFETY: as above
+        if copied || unsafe { libc::fcntl(file, libc::F_SETFD, 0) } != -1 {
+            return Ok(());
         }
+        Err(io::Error::last_os_error())
     };
     // SAFETY: fcntl is one of the functions that are safe between fork and exec, as in `apart`.
     unsafe { command.pre_exec(keep) };
+}
+
+/// Would the system refuse to run this file because it is a script without a "#!" line? [`Program::start`] gives
+/// those to bash. But with a `pre_exec` the system does not say so: the C library hands the file to `/bin/sh`.
+fn lacks_interpreter(path: &Path) -> bool {
+    let executable = |file: &File| {
+        let about = file.metadata();
+        about.is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0)
+    };
+    let Some(file) = File::open(path).ok().filter(executable) else {
+        return false;
+    };
+    let mut start = Vec::new();
+    let read = file.take(128).read_to_end(&mut start);
+    // Every format of a binary has a zero byte near its beginning.
+    read.is_ok() && !start.starts_with(b"#!") && !start.contains(&0)
 }
 
 /// What a program printed, without the line breaks at the end.
@@ -288,6 +311,11 @@ impl<'a> Run<'a> {
                 command.current_dir(dir);
             }
             if let Some(file) = self.pass {
+                let path = Path::new(command.get_program());
+                // Without a slash it is a name to look up in PATH, such as `bash`.
+                if path.components().count() > 1 && lacks_interpreter(path) {
+                    return Err(io::Error::from_raw_os_error(libc::ENOEXEC));
+                }
                 pass_on(&mut command, file);
             }
             command

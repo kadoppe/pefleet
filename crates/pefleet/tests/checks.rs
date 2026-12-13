@@ -7,6 +7,7 @@ use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{self, Command};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -16,23 +17,20 @@ use pefleet::checks::Locks;
 use pefleet::drivers::program::{End, Program, Run};
 use pefleet::store::is_alive;
 
-#[test]
-fn an_unlocked_check_is_free_although_it_has_left_a_server_behind() {
-    let t = Temp::new();
-    let locks = Locks::new(&t);
+/// Run a check that leaves a server behind, and let its owner go. Is the lock still held then?
+fn is_held_by_the_server(locks: &Locks, dir: &Path) -> bool {
     let held = locks.hold("a").unwrap();
     assert!(locks.is_held("a").unwrap());
 
     // Job control gives the server a process group of its own, so it outlives the check.
     let server = "n=0; until [ -e end ] || [ $n -gt 300 ]; do sleep 0.1; n=$((n + 1)); done";
     let command = format!("set -m; {{ {server}; }} & echo $! > server");
-    let (bash, words, out) = (Program::new("bash"), args(&["-c", &command]), t.join("out"));
+    let (bash, words) = (Program::new("bash"), args(&["-c", &command]));
+    let out = dir.join("out");
     let share = held.share();
-    let note = |group| share.note_group(group);
     let end = Run {
-        dir: Some(&t),
+        dir: Some(dir),
         pass: Some(share.fd()),
-        started: Some(&note),
         ..Run::new(&bash, &words, &out)
     }
     .run();
@@ -44,19 +42,45 @@ fn an_unlocked_check_is_free_although_it_has_left_a_server_behind() {
 
     // The file goes away with the lock. A second name for it still tells whether it is locked.
     fs::hard_link(locks.dir.join("a.lock"), locks.dir.join("b.lock")).unwrap();
-    assert!(locks.is_held("b").unwrap());
     drop(held);
-    let server: i32 = read(&t.join("server")).trim().parse().unwrap();
-    assert!(is_alive(server));
-    assert!(!locks.is_held("b").unwrap());
-    assert!(!locks.is_held("a").unwrap());
     assert!(!locks.dir.join("a.lock").exists());
+    assert!(!locks.is_held("a").unwrap());
+    let still_held = locks.is_held("b").unwrap();
+    let server: i32 = read(&dir.join("server")).trim().parse().unwrap();
+    assert!(is_alive(server));
 
-    write(&t.join("end"), "");
+    write(&dir.join("end"), "");
     let start = Instant::now();
     while is_alive(server) && start.elapsed() < Duration::from_secs(20) {
         sleep(Duration::from_millis(20));
     }
+    still_held
+}
+
+#[test]
+fn an_unlocked_check_is_free_although_it_has_left_a_server_behind() {
+    let t = Temp::new();
+    assert!(!is_held_by_the_server(&Locks::new(&t), &t));
+}
+
+/// The counterpart: the server has really inherited the lock.
+#[test]
+fn closing_the_file_would_not_unlock_it() {
+    let t = Temp::new();
+    let locks = Locks {
+        flock: |file, operation| {
+            if operation == libc::LOCK_UN {
+                return Ok(());
+            }
+            // SAFETY: flock touches no memory, and the file is open.
+            match unsafe { libc::flock(file.as_raw_fd(), operation) } {
+                0 => Ok(()),
+                _ => Err(io::Error::last_os_error()),
+            }
+        },
+        ..Locks::new(&t)
+    };
+    assert!(is_held_by_the_server(&locks, &t));
 }
 
 #[test]

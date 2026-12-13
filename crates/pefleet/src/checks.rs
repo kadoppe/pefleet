@@ -52,12 +52,14 @@ impl Locks {
             path,
             flock: self.flock,
         };
-        match (self.flock)(&held.file, libc::LOCK_EX | libc::LOCK_NB) {
+        let locked = (self.flock)(&held.file, libc::LOCK_EX | libc::LOCK_NB);
+        let written = (&*held.file).write_all(format!("{}\n", process::id()).as_bytes());
+        match locked {
+            Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::WouldBlock => return Err(error),
             // The file system may have no such locks. Then the numbers in the file have to do.
-            _ => {}
+            Err(_) => written?,
         }
-        (&*held.file).write_all(format!("{}\n", process::id()).as_bytes())?;
         Ok(held)
     }
 

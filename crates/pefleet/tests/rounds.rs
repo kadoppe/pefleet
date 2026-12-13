@@ -458,8 +458,9 @@ fn runs(stage: &Stage) -> Vec<String> {
 fn a_check_that_has_lost_its_pefleet_holds_its_lock_until_it_ends() {
     let stage = Stage::new();
     let (pid, go) = (stage.dir.join("pid"), stage.dir.join("go"));
+    // Scripts often use the number 3 for a file of their own. The lock must not depend on it.
     let text = format!(
-        "echo $$ > '{}'; n=0; until [ -e '{}' ] || [ $n -gt 300 ]; do sleep 0.1; n=$((n + 1)); done",
+        "exec 3>&1; echo $$ > '{}'; n=0; until [ -e '{}' ] || [ $n -gt 300 ]; do sleep 0.1; n=$((n + 1)); done",
         pid.display(),
         go.display()
     );

@@ -185,7 +185,8 @@ impl Engine {
         Ok(())
     }
 
-    /// Run a check under its lock. The caller keeps the lock until the answer is written.
+    /// Run a check under its lock. `run_check` keeps the lock until the answer is written. `accept` does not: it
+    /// writes the answers of all its checks at once, after the last one.
     fn check(&self, goal: &Goal, name: &str) -> Chain<((Answer, String), Option<Held>)> {
         let held = match Locks::new(&self.settings.home).hold(&random_digits()?) {
             Ok(held) => held,
