@@ -1,5 +1,6 @@
 ### What you have to do
 
+- **Restart the daemon after the update** before you let a gate open by itself. An older one does not ask conditions.
 - **If a program of yours reads `pefleet gates`,** for example an adapter for a review tool, and you let gates open by themselves, let it leave out goals whose `conditions.state` is `due` or `asking`. `examples/verdict-adapter.sh` shows how. Without `approve_if` in a pipeline, nothing changes.
 
 ### Added

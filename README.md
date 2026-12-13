@@ -1042,7 +1042,7 @@ All of these are optional, and work like those in `$PEFLEET_HOME`. A check can u
 
 **The directory counts as it is committed on the base branch** (`PEFLEET_BASE`). Until you have allowed a version that names one, that is `HEAD` of the main checkout, unless you have set it yourself. And pefleet uses only a copy of it that you have allowed, because these files are programs that run on your machine, and instructions to agents that may run without permission checks. So a clone, a pull, another branch and the commit of a worker change nothing by themselves.
 
-**These files can also let gates open without you.** A pipeline of the project can have [`approve_if`](#gates-that-open-by-themselves), and the project can bring the conditions. Look for that before you agree. `PEFLEET_APPROVE_IF=0` in your own `pefleet.conf` switches it off, and a project cannot set that. Nor can it set what the [shipped conditions](#shipped-conditions) look for, so everybody says for themselves what is protected.
+**These files can also let gates open without you.** A pipeline of the project can have [`approve_if`](#gates-that-open-by-themselves), and the project can bring the conditions. Look for that before you agree. `PEFLEET_APPROVE_IF=0` in your own `pefleet.conf` switches it off, and a project cannot set that. Nor can it set what the [shipped conditions](#shipped-conditions) count as a document, as small or as protected, so everybody says that for themselves. But it can set `PEFLEET_BASE`, and with it a branch that they compare with.
 
 ```bash
 pefleet allow
