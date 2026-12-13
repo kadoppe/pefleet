@@ -1056,6 +1056,9 @@ spec/                        the rules as data, for any implementation
 extensions/                  checks and watchers that come with pefleet
 pipelines/, prompts/         pipelines and their requests
 docs/PATTERN.md              the design and its reasons
+docs/ARCHITECTURE.md         the layers of the program, and where something new goes
+CONTRIBUTING.md              how to build and test, and what a change needs
+CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
 CHANGELOG.md                 what is new in each version
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
@@ -1068,34 +1071,9 @@ tests/fake-ps                stand-in for ps
 tests/fake-notify            stand-in for the notification program
 ```
 
-## Running the tests
+## Changing pefleet
 
-```bash
-# The parts of the program
-cargo test
-
-# The whole program from outside, on the Herdr stand-in
-cargo build --release
-tests/run.sh
-
-# The same suite on the Rex stand-in
-TEST_BACKEND=rex tests/run.sh
-
-# Only tests with "park" or "adopt" in their name
-tests/run.sh park adopt
-
-# All tests, with a list of the ten slowest at the end
-tests/run.sh --slowest 10
-
-# One at a time instead of as many as there are cores, if a slow machine makes tests fail
-TEST_JOBS=1 tests/run.sh
-```
-
-`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`.
-
-The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
-
-GitHub Actions runs all of this on macOS and Linux, for every pull request and every push to `main`.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test it, and what a change needs. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how the program is layered.
 
 ## License
 
