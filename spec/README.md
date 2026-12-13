@@ -72,8 +72,8 @@ leave it out: there, the test removes `times` from the goals before it compares 
 In the record, `steps` has the sums up to `at`, and `step` and `state` say what has been counted since then. Both are missing if nothing is being counted.
 `partial` is `true` if a part of the time is not known. `visits` says how often the goal came to the step.
 
-The cases also have `moves`, one entry for each goal that has come to another step or state, or whose check has asked for a fix. `Move` in `src/times.rs` of the crate describes the keys
-and the events. `was` is the step and the state before. `state` is `null`, and `was` too, if the goal is not under way.
+Most cases also have `moves`, one entry for each goal that has come to another step or state, or whose check has asked for a fix. `Move` in `src/times.rs` of the crate describes the keys
+and the events. `was` is the step and the state before, and `since` when that began. `state` is `null`, and `was` too, if the goal is not under way.
 
 ## Refusals
 

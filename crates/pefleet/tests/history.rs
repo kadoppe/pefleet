@@ -9,10 +9,10 @@ use pefleet::history::{self, Past, Run, Stay};
 use pefleet_kernel::times::State;
 use serde_json::{Value, json};
 
-/// A line about goal `a`, whose steps are `one` and the gate `look`
-fn line(at: i64, event: &str, was: Option<&str>, step: &str, state: Option<&str>) -> Value {
+/// A line about goal `a`, whose steps are `one` and the gate `look`. `was` is where it was, and since when
+fn line(at: i64, event: &str, was: Option<(&str, i64)>, step: &str, state: Option<&str>) -> Value {
     let gate = step == "look";
-    json!({"at": at, "event": event, "goal": "a", "was": was, "step": step, "index": usize::from(gate), "of": 2, "gate": gate, "resources": ["db"], "state": state})
+    json!({"at": at, "event": event, "goal": "a", "was": was.map(|was| was.0), "since": was.map(|was| was.1), "step": step, "index": usize::from(gate), "of": 2, "gate": gate, "resources": ["db"], "state": state})
 }
 
 fn stay(step: &str, state: State, from: i64, to: Option<i64>) -> Stay {
@@ -40,9 +40,21 @@ fn past(lines: &[Value], start: i64) -> Past {
 fn a_line_ends_what_the_one_before_began() {
     let lines = [
         line(100, "launch", None, "one", Some("starting")),
-        line(105, "start", Some("one/starting"), "one", Some("working")),
-        line(300, "arrive", Some("one/working"), "look", Some("gate")),
-        line(400, "done", Some("look/gate"), "look", None),
+        line(
+            105,
+            "start",
+            Some(("one/starting", 100)),
+            "one",
+            Some("working"),
+        ),
+        line(
+            300,
+            "arrive",
+            Some(("one/working", 105)),
+            "look",
+            Some("gate"),
+        ),
+        line(400, "done", Some(("look/gate", 300)), "look", None),
         line(500, "remove", None, "look", None),
     ];
     let all = past(&lines, 0);
@@ -65,8 +77,20 @@ fn a_hole_stays_a_hole() {
     let found = past(
         &[
             line(100, "start", None, "one", Some("working")),
-            line(400, "reject", Some("look/gate"), "one", Some("waiting")),
-            line(500, "launch", Some("one/waiting"), "one", Some("starting")),
+            line(
+                400,
+                "reject",
+                Some(("look/gate", 300)),
+                "one",
+                Some("waiting"),
+            ),
+            line(
+                500,
+                "launch",
+                Some(("one/waiting", 400)),
+                "one",
+                Some("starting"),
+            ),
         ],
         0,
     );
@@ -78,11 +102,38 @@ fn a_hole_stays_a_hole() {
 }
 
 #[test]
+fn a_hole_shows_also_if_the_goal_came_back() {
+    // An older pefleet took the goal away from the gate and back.
+    let lines = [
+        line(100, "arrive", None, "look", Some("gate")),
+        line(900, "done", Some(("look/gate", 800)), "look", None),
+    ];
+    assert_eq!(past(&lines, 0).stays, []);
+}
+
+#[test]
+fn a_fix_ends_nothing() {
+    let lines = [
+        line(100, "start", None, "one", Some("working")),
+        line(
+            200,
+            "fix",
+            Some(("one/working", 100)),
+            "one",
+            Some("working"),
+        ),
+        line(300, "done", Some(("one/working", 100)), "one", None),
+    ];
+    let whole = [stay("one", State::Working, 100, Some(300))];
+    assert_eq!(past(&lines, 0).stays, whole);
+}
+
+#[test]
 fn what_cannot_be_read_costs_only_its_own_line() {
     let home = Temp::new();
     assert_eq!(history::since(&home, 0), Ok(Past::default()));
     let first = line(100, "start", None, "one", Some("working"));
-    let last = line(200, "done", Some("one/working"), "one", None);
+    let last = line(200, "done", Some(("one/working", 100)), "one", None);
     // A later version, and a write that has failed halfway
     let new = r#"{"at": 150, "event": "moon", "phase": 3}"#;
     write(
@@ -97,13 +148,15 @@ fn what_cannot_be_read_costs_only_its_own_line() {
 }
 
 #[test]
-fn a_daemon_that_was_killed_ran_until_the_last_line_at_least() {
+fn a_daemon_that_was_killed_ran_until_a_goal_last_went_on_by_itself() {
     let found = past(
         &[
             history::run(100, 1, "0.7.0", 2),
             history::stop(200, 1),
             history::run(300, 2, "0.7.0", 3),
             line(350, "launch", None, "one", Some("starting")),
+            // A person
+            line(450, "done", Some(("one/starting", 350)), "one", None),
             history::run(500, 3, "0.7.0", 6),
             history::stop(600, 2),
         ],
@@ -172,8 +225,9 @@ fn every_move_and_every_daemon_gets_a_line() {
     assert_eq!(found, expected, "{text}");
     assert_eq!(lines[0]["limit"], 2);
     let at = &lines[2]["at"];
+    let since = &lines[1]["at"];
     let start = format!(
-        r#"{{"at":{at},"event":"start","goal":"a","was":"one/starting","step":"one","index":0,"of":2,"gate":false,"resources":["db"],"state":"working","commit":null,"ready":0}}"#
+        r#"{{"at":{at},"event":"start","goal":"a","was":"one/starting","since":{since},"step":"one","index":0,"of":2,"gate":false,"resources":["db"],"state":"working","commit":null,"ready":0}}"#
     );
     assert_eq!(text.lines().nth(2), Some(&start[..]));
 }

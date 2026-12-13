@@ -237,8 +237,8 @@ pub(crate) fn record(before: &Queue, after: &mut Queue, sent_back: bool, now: Ti
     }
 }
 
-/// A goal has come to another step or state, or a check has sent its worker back to work. This is a line of `history.jsonl`, which other programs and later
-/// versions read, so keys and events must keep their meaning.
+/// What has happened to a goal: it has come to another step or state, or a check has asked for a fix. This is a line of
+/// `history.jsonl`. Such a file outlasts many versions, so a key or an event keeps its meaning.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Move {
     pub at: Time,
@@ -247,21 +247,24 @@ pub struct Move {
     /// - `launch`: the goal got its slot. `start`: the worker has its request. `wait`: for a slot or a resource.
     ///   `arrive`: at a gate.
     /// - `park`, `done`: whoever did it. So an approval of the last gate is `done`.
-    /// - `approve`, `reject`, `continue`, `accept`: a person did this. `state` says what it led to.
+    /// - `approve`, `reject`, `continue`, `accept`: a person did this, or a verdict from outside. `state` says what it led to.
     /// - `errand`: an errand begins. `return`: it is over, and the goal is where it was.
     /// - `reset`: the goal has to start anew. `remove`: it is gone from the queue.
     /// - `fix`: a check has asked for a fix. The goal stays where it is.
     pub event: String,
     pub goal: String,
-    /// The step and the state until now, as in `land/waiting`. None if the goal was not under way. If this is not
-    /// what the line before says, nobody knows what happened in between.
+    /// The step and the state until now, as in `land/waiting`. None if the goal was not under way
     pub was: Option<String>,
+    /// Since when it was there. None if it was not under way, or if nobody knows. If `was` and this are not what the
+    /// line before says, something in between is missing.
+    pub since: Option<Time>,
     /// The step, its position and the number of steps. The goal may be gone when somebody reads this.
     pub step: String,
     pub index: usize,
     pub of: usize,
     pub gate: bool,
-    /// What the goal needs for this step, or for its errand. Whether it has that depends on the state.
+    /// What the goal needs for this step or for its errand, or keeps at a gate with `hold`. Whether a goal that is
+    /// parked or waits has it is not said here.
     pub resources: Vec<String>,
     /// None if the goal is not under way any more
     pub state: Option<State>,
@@ -277,6 +280,7 @@ pub struct Move {
 
 impl Move {
     fn new(event: &str, was: Option<&Goal>, goal: &Goal, to: Option<Place>, now: Time) -> Move {
+        let place = was.and_then(Place::of);
         let on_errand = to.as_ref().is_some_and(|to| to.state == State::Errand);
         // The errand of a done goal counts for its last gate.
         let gate = to.as_ref().filter(|_| on_errand);
@@ -286,14 +290,15 @@ impl Move {
             at: now,
             event: event.into(),
             goal: goal.id().into(),
-            was: was.and_then(Place::of).map(|was| was.state.at(&was.step)),
+            since: place.as_ref().and_then(|_| up_to(was, now).start),
+            was: place.map(|was| was.state.at(&was.step)),
             step: to
                 .as_ref()
                 .map_or_else(|| goal.step_name(), |to| to.step.clone()),
             index,
             of: goal.step_count(),
             gate: goal.step(index).is_some_and(|step| step.is_gate()),
-            resources: match on_errand {
+            resources: match on_errand || goal.keeps_at_gate() {
                 true => goal.needs_after_work(),
                 false => goal.needs(),
             },

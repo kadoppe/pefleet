@@ -1,7 +1,6 @@
-//! `history.jsonl`: one line for each move of a goal, for each fix that a check asks for, and for each
-//! start and end of a daemon. It is only for looking
-//! back, also at goals that are gone from the queue. No decision depends on it, and the queue is right if the two
-//! differ.
+//! `history.jsonl`: a line whenever a goal moves, a check asks for a fix, or a daemon starts or ends. It is only for
+//! looking back, also at goals that are gone from the queue. No decision depends on it, and the queue is right if the
+//! two differ.
 //!
 //! Lines are only ever added. Programs that do not know the file leave it alone, and a person may shorten it or
 //! remove it. So anything can be missing, and what is missing stays unknown.
@@ -90,8 +89,8 @@ pub struct Run {
     pub pid: u64,
     pub limit: u64,
     pub from: Time,
-    /// None if nothing tells of its end. It runs, or was killed. If another one has started since, this is the time of
-    /// the last line before that.
+    /// None if nothing tells of its end. It runs, or was killed. If another one has started since, this is the last time
+    /// at which a goal went on without a person.
     pub to: Option<Time>,
 }
 
@@ -115,10 +114,10 @@ pub fn since(home: &Path, start: Time) -> Result<Past, String> {
 
 fn read(lines: impl Iterator<Item = Value>) -> Past {
     let mut past = Past::default();
-    let mut last = 0;
-    // What each goal is doing, and the running daemon
+    // What each goal is doing, the running daemon, and the last sign of it
     let mut open: HashMap<String, Stay> = HashMap::new();
     let mut running: Option<Run> = None;
+    let mut sign = 0;
     for line in lines {
         let number = |key| get(&line, key).as_u64();
         let Some(at) = get(&line, "at").as_i64() else {
@@ -132,7 +131,7 @@ fn read(lines: impl Iterator<Item = Value>) -> Past {
         };
         match get(&line, "event").as_str() {
             Some("run") => {
-                past.runs.extend(running.take().map(|run| end(run, last)));
+                past.runs.extend(running.take().map(|run| end(run, sign)));
                 running = number("pid").zip(number("limit")).map(|(pid, limit)| Run {
                     pid,
                     limit,
@@ -144,14 +143,18 @@ fn read(lines: impl Iterator<Item = Value>) -> Past {
                 let ended = running.take_if(|run| Some(run.pid) == number("pid"));
                 past.runs.extend(ended.map(|run| end(run, at)));
             }
-            _ => {
+            // The goal stays where it is.
+            Some("fix") => sign = at,
+            event => {
+                if let Some("launch" | "start" | "wait" | "arrive" | "errand" | "return") = event {
+                    sign = at;
+                }
                 if let Ok(line) = serde_json::from_value(line) {
                     let ended = change(&mut open, line);
                     past.stays.extend(ended);
                 }
             }
         }
-        last = at;
     }
     past.stays.extend(open.into_values());
     past.stays
@@ -164,7 +167,9 @@ fn read(lines: impl Iterator<Item = Value>) -> Past {
 /// is missing, and nobody knows when that ended.
 fn change(open: &mut HashMap<String, Stay>, line: Move) -> Option<Stay> {
     let before = open.remove(&line.goal);
-    let before = before.filter(|stay| line.was == Some(stay.state.at(&stay.step)));
+    let before = before.filter(|stay| {
+        line.was == Some(stay.state.at(&stay.step)) && line.since == Some(stay.from)
+    });
     if let Some(state) = line.state {
         let stay = Stay {
             goal: line.goal.clone(),

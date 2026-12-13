@@ -487,9 +487,17 @@ impl Witness {
     fn note_lines(&mut self, lines: Vec<times::Move>) {
         for line in lines {
             *self.seen.entry(format!("line {}", line.event)).or_default() += 1;
-            let before = self.lines.remove(&line.goal);
+            let before = match &*line.event {
+                "fix" => self.lines.get(&line.goal).cloned(),
+                _ => self.lines.remove(&line.goal),
+            };
             let place = |line: &times::Move| line.state.map(|state| state.at(&line.step));
             assert_eq!(line.was, before.as_ref().and_then(place), "{line:?}");
+            assert_eq!(line.since, before.as_ref().map(|before| before.at));
+            if line.event == "fix" {
+                assert_eq!(before.unwrap().state, line.state);
+                continue;
+            }
             if let Some(before) = before {
                 let state = json!(before.state).as_str().unwrap().to_string();
                 let told = self.told.entry((line.goal.clone(), state)).or_default();
