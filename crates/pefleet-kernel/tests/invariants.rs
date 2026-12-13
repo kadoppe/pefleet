@@ -104,7 +104,7 @@ fn invariants_hold_while_goals_land() {
     }
 }
 
-/// 10. If nothing goes wrong any more and people approve, accept and continue, every goal gets done. Whenever
+/// Rule 10: if nothing goes wrong any more and people approve, accept and continue, every goal gets done. Whenever
 /// nothing is left to do without a person, nobody is in line any more. So goals that block each other cannot hide.
 fn everything_gets_done(player: &mut Player, witness: &mut Witness, who: &str) {
     let is_done = |g: &Goal| matches!(g.status(), Status::Done { .. });
