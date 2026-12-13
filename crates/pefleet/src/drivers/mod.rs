@@ -6,12 +6,15 @@
 
 pub mod claude;
 pub mod delivery;
+pub mod desktop;
 pub mod git;
 pub mod github;
 pub mod herdr;
 pub mod processes;
 pub mod program;
+pub mod reports;
 pub mod rex;
+pub mod tmux;
 pub mod worktree;
 
 use std::fmt;
@@ -34,14 +37,14 @@ impl Place {
     }
 }
 
-/// Herdr finds a worker by its name, Rex by its place.
+/// Herdr finds a worker by its name, Rex by its place, and tmux by both.
 #[derive(Clone, Copy, Debug)]
 pub struct Worker<'a> {
     pub name: &'a str,
     pub place: &'a Place,
 }
 
-/// How to start the agent. Herdr wants its kind, Rex runs the kind as a command.
+/// How to start the agent. Herdr wants its kind, Rex and tmux run the kind as a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
     pub kind: String,
@@ -173,6 +176,14 @@ pub enum SendAnswer {
     Unknown,
     /// The command succeeded, and the terminal says no more than that.
     Accepted,
+    /// The agent itself has reported that it got the text. `alone` is false if there was other text with it,
+    /// such as a draft of a person.
+    Arrived { alone: bool },
+    /// The terminal has waited for such a report by itself, and there was none. The text may have been typed, so
+    /// it must not be sent again. Its status is no sign either: a dialog may have opened before the Enter.
+    NoSign,
+    /// Nothing was typed, and another attempt would fail in the same way.
+    CannotType,
 }
 
 impl SendAnswer {
@@ -228,6 +239,11 @@ pub trait Terminal: Send + Sync {
     /// Is it there, and does it answer from here? Opens nothing and starts nothing.
     fn look(&self, probe: &Probe) -> Look;
 
+    /// Why this agent cannot run here, if that is known without trying.
+    fn refuses(&self, _launch: &LaunchSpec) -> Option<String> {
+        None
+    }
+
     /// Open a place without taking the focus.
     fn open(&self, opening: &Opening) -> Result<Place, String>;
 
@@ -241,7 +257,7 @@ pub trait Terminal: Send + Sync {
 
     fn state(&self, worker: &Worker) -> Presence;
 
-    /// Type a text and press Enter. None of the answers says whether the agent received it.
+    /// Type a text and press Enter. Only [`SendAnswer::Arrived`] says that the agent received it.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
     /// The recent output with wrapped lines joined. Empty if it cannot be read.
@@ -254,6 +270,11 @@ pub trait Terminal: Send + Sync {
     fn close(&self, workspace: &str) -> bool;
 
     fn notify(&self, title: &str, body: &str);
+
+    /// The command with which a person gets to see a worker, if the terminal does not show it by itself.
+    fn how_to_look(&self, _place: &Place) -> Option<String> {
+        None
+    }
 
     /// Name the tab that a process with these variables runs in. `None` if it does not run in this terminal.
     fn name_tab(
@@ -355,6 +376,13 @@ pub trait Harness: Send + Sync {
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
 
+    /// The tokens that were used for each of these requests, in the same order, with those of subagents. All
+    /// requests of a goal have to be there, because each one ends where the next one in its session begins. An
+    /// agent that does not record this cannot tell.
+    fn usage(&self, requests: &[Request]) -> Vec<Found> {
+        vec![Found::Unknown; requests.len()]
+    }
+
     /// The sessions that run now, wherever on this machine.
     fn running(&self) -> Result<Vec<Running>, String>;
 
@@ -383,6 +411,36 @@ pub struct Conversation<'a> {
     pub resume: Option<&'a str>,
     /// Arguments from the person
     pub words: &'a [&'a str],
+}
+
+/// A request that a worker was given
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    /// Where the worker was started
+    pub dir: &'a Path,
+    pub token: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    Used(Usage),
+    /// There are records, and this request is not in them.
+    NotThere,
+    /// Nobody can tell.
+    Unknown,
+}
+
+/// Tokens by the name of the model
+pub type Usage = std::collections::BTreeMap<String, Tokens>;
+
+/// The kinds are never added up, because their prices differ a lot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tokens {
+    /// Without what was written to the cache or came from it
+    pub input: u64,
+    pub cache_write: u64,
+    pub cache_read: u64,
+    pub output: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -526,6 +584,17 @@ fn found(value: &serde_json::Value, pointer: &str) -> Option<String> {
 fn beginning(answer: &str) -> String {
     let bytes = &answer.as_bytes()[..answer.len().min(200)];
     String::from_utf8_lossy(bytes).trim_end_matches('\n').into()
+}
+
+/// The last lines of a worker that has ended, for a message.
+fn last_lines(output: &str) -> String {
+    let lines: Vec<&str> = output
+        .lines()
+        .filter(|line| !line.trim().is_empty())
+        .collect();
+    let last = &lines[lines.len().saturating_sub(3)..];
+    let text: String = last.iter().map(|line| format!("{line} ")).collect();
+    text.chars().take(200).collect()
 }
 
 const AT_A_DIALOG: &str = "the agent stopped at a dialog right after it started";

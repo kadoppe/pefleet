@@ -8,6 +8,7 @@
 //! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
 
 mod conversation;
+mod usage;
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -19,8 +20,8 @@ use serde_json::Value;
 
 use super::program::{End, Program};
 use super::{
-    Background, Conversation, Harness, LaunchSpec, Look, Probe, Running, last_words, not_found,
-    version_in,
+    Background, Conversation, Found, Harness, LaunchSpec, Look, Probe, Request, Running,
+    last_words, not_found, version_in,
 };
 
 pub struct ClaudeCode {
@@ -230,6 +231,13 @@ impl Harness for ClaudeCode {
             open.agents.extend(text_of(&result["resumedAgentId"]));
         }
         open
+    }
+
+    fn usage(&self, requests: &[Request]) -> Vec<Found> {
+        match &self.projects {
+            Some(projects) => usage::usage(projects, requests),
+            None => vec![Found::Unknown; requests.len()],
+        }
     }
 
     fn running(&self) -> Result<Vec<Running>, String> {

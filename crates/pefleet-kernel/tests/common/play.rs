@@ -1,7 +1,7 @@
 //! Random sequences of events. This plays the part of the caller: it keeps the things to do, answers them in any
 //! order, with facts that are good or bad, and lets people act in between.
 
-use super::{NOW, Rng, pending_queue};
+use super::{NOW, Rng, gated_queue, landing_queue, pending_queue};
 use pefleet_kernel::event::{Asked, CheckResult, Stop};
 use pefleet_kernel::*;
 use serde_json::{Value, json};
@@ -12,9 +12,15 @@ pub struct Player {
     pub config: Config,
     pub now: i64,
     todo: Vec<(Effect, Stamp)>,
+    /// The answers of conditions that run, still without what they say
+    asking: Vec<Event>,
     /// Answers that were given, to give them once more later
     old: Vec<Event>,
     tokens: u32,
+    /// People and bad luck leave the goals alone for the most part, so that they get to their gates.
+    calm: bool,
+    /// Does everything work out from now on?
+    good: bool,
 }
 
 /// One event, and what came of it
@@ -26,13 +32,27 @@ pub struct Turn {
 
 impl Player {
     pub fn new(seed: u64) -> Player {
+        // Some are about gates, because the others seldom get that far.
+        match seed % 3 {
+            0 => Player::with(gated_queue, seed, true),
+            _ => Player::with(pending_queue, seed, false),
+        }
+    }
+
+    /// With goals that compete for the resources of their last steps
+    pub fn landing(seed: u64) -> Player {
+        Player::with(landing_queue, seed, false)
+    }
+
+    fn with(queue: fn(&mut Rng) -> Value, seed: u64, calm: bool) -> Player {
         let mut rng = Rng(seed);
-        let queue = Queue::from_json(pending_queue(&mut rng)).unwrap();
+        let queue = Queue::from_json(queue(&mut rng)).unwrap();
         let config = Config {
             max_parallel: 1 + rng.below(3),
             park_holds: rng.chance(60),
             watch_secs: 50,
             max_errands: 1 + rng.below(2),
+            approve_if: rng.chance(90),
             ..Config::default()
         };
         let todo = Vec::new();
@@ -42,9 +62,17 @@ impl Player {
             config,
             now: NOW,
             todo,
+            asking: Vec::new(),
             old: Vec::new(),
             tokens: 0,
+            calm,
+            good: false,
         }
+    }
+
+    /// Does something go wrong?
+    fn mishap(&mut self, percent: usize) -> bool {
+        !self.good && self.rng.chance(percent)
     }
 
     fn token(&mut self) -> String {
@@ -55,7 +83,11 @@ impl Player {
     /// Let something happen, and look facts up for as long as the kernel asks for them.
     pub fn turn(&mut self) -> Turn {
         self.now += self.rng.below(90) as i64;
-        let mut event = self.event();
+        let event = self.event();
+        self.play(event)
+    }
+
+    fn play(&mut self, mut event: Event) -> Turn {
         let mut result = decide(&self.queue, &event, &self.config, self.now);
         for _ in 0..20 {
             let Err(Refusal {
@@ -72,13 +104,23 @@ impl Player {
         if let Ok(decision) = &result {
             self.queue = decision.queue.clone();
             for effect in &decision.effects {
+                if let Effect::RunConditions { goal, names } = effect {
+                    self.asking.push(self.unanswered(goal, names));
+                    continue;
+                }
                 if let Some(stamp) = goal_of(effect).and_then(|id| self.queue.stamp(id)) {
                     self.todo.push((effect.clone(), stamp));
                 }
             }
         }
         let has_stamp = serde_json::to_value(&event).unwrap().get("seen").is_some();
-        if has_stamp || matches!(event, Event::CheckAnswered { .. } | Event::CheckOver { .. }) {
+        let has_run = matches!(
+            event,
+            Event::CheckAnswered { .. }
+                | Event::CheckOver { .. }
+                | Event::ConditionsAnswered { .. }
+        );
+        if has_stamp || has_run {
             self.old.push(event.clone());
         }
         Turn {
@@ -93,6 +135,7 @@ impl Player {
             let event = match self.rng.below(100) {
                 0..45 => self.answer(),
                 45..80 => self.round(),
+                80..93 if self.calm && self.rng.chance(60) => self.conditions(),
                 80..93 => self.person(),
                 _ if self.old.is_empty() => None,
                 _ => Some(self.rng.pick(&self.old).clone()),
@@ -103,8 +146,69 @@ impl Player {
         }
     }
 
+    /// The answer for the record that the goal has now. All of them agree.
+    fn unanswered(&self, goal: &str, names: &[String]) -> Event {
+        let record = self.queue.goal(goal).unwrap().get("conditions");
+        let good = |name: &String| CheckResult {
+            name: name.clone(),
+            answer: Answer::Fine,
+            message: String::new(),
+            commit: String::new(),
+            head: String::new(),
+        };
+        Event::ConditionsAnswered {
+            goal: goal.into(),
+            gate: record["gate"].as_str().unwrap().into(),
+            since: record["since"].clone(),
+            sender: record["sender"].as_u64().unwrap() as u32,
+            answers: names.iter().map(good).collect(),
+            commit: "c0ffee".into(),
+            head: "c0ffee".into(),
+            uncommitted: Some(0),
+        }
+    }
+
+    /// Answer conditions, not always well
+    fn conditions(&mut self) -> Option<Event> {
+        if self.asking.is_empty() {
+            return None;
+        }
+        let at = self.rng.below(self.asking.len());
+        let mut event = self.asking.swap_remove(at);
+        let moved = self.commit();
+        if let Event::ConditionsAnswered {
+            answers,
+            commit,
+            head,
+            uncommitted,
+            ..
+        } = &mut event
+        {
+            match self.rng.below(10) {
+                0 => {
+                    let at = self.rng.below(answers.len());
+                    answers[at].answer = *self.rng.pick(&[
+                        Answer::Fix,
+                        Answer::Person,
+                        Answer::Later,
+                        Answer::Broken,
+                    ]);
+                }
+                1 => drop(answers.pop()),
+                2 => *uncommitted = *self.rng.pick(&[None, Some(1)]),
+                3 => *head = "moved".into(),
+                4 => answers.reverse(),
+                _ => *commit = moved,
+            }
+        }
+        Some(event)
+    }
+
     /// Answer one of the things to do
     fn answer(&mut self) -> Option<Event> {
+        if !self.good && self.rng.chance(25) {
+            return self.conditions();
+        }
         if self.todo.is_empty() {
             return None;
         }
@@ -115,19 +219,34 @@ impl Player {
         } else {
             5
         };
-        if self.rng.chance(lost) {
+        if self.mishap(lost) {
             // The process has ended in the middle of it. Only a check leaves something that has to be noticed.
             let Effect::RunCheck { goal, run, .. } = effect else {
                 return None;
             };
-            let why = self.rng.pick(&[Over::Crashed, Over::Stopped]).clone();
+            let why = self
+                .rng
+                .pick(&[Over::Crashed, Over::Stopped, Over::Stuck(Some(7))])
+                .clone();
             return Some(Event::CheckOver { goal, run, why });
         }
         let token = self.token();
         Some(match effect {
             Effect::Launch { ref goal } => {
                 let goal = goal.clone();
-                if self.rng.chance(40) {
+                // A launch that works out makes a worktree first.
+                let place = self.queue.goal(&goal).map(|g| g.get("worktree").is_null());
+                if self.good && place == Some(true) {
+                    self.todo.push((effect, seen));
+                    let fact = Fact::Worktree {
+                        worktree: format!("/w/{goal}"),
+                        branch: format!("pefleet/{goal}"),
+                        repo: "/repo".into(),
+                        fresh: true,
+                    };
+                    return Some(Event::Learned { goal, fact });
+                }
+                if self.mishap(40) {
                     // The launch goes on after this, with the stamp from its beginning.
                     self.todo.push((effect, seen));
                     let fact = match self.rng.below(3) {
@@ -148,7 +267,10 @@ impl Player {
                     };
                     return Some(Event::Learned { goal, fact });
                 }
-                match self.rng.chance(85) {
+                if self.mishap(5) {
+                    return Some(Event::LaunchPutOff { goal, seen });
+                }
+                match !self.mishap(15) {
                     true => Event::Launched { goal, seen, token },
                     false => Event::LaunchFailed {
                         goal,
@@ -157,7 +279,7 @@ impl Player {
                     },
                 }
             }
-            Effect::Send { goal, what, .. } => match self.rng.chance(85) {
+            Effect::Send { goal, what, .. } => match !self.mishap(15) {
                 true => Event::Delivered {
                     goal,
                     seen,
@@ -190,7 +312,7 @@ impl Player {
                     token,
                     commit: self.commit(),
                     head: "c0ffee".into(),
-                    uncommitted: self.rng.chance(5).into(),
+                    uncommitted: self.mishap(5).into(),
                     facts: Facts::default(),
                 }
             }
@@ -224,11 +346,170 @@ impl Player {
                 goal,
                 removed: self.rng.chance(70),
             },
-            Effect::Notify { .. }
+            Effect::RunConditions { .. }
+            | Effect::Notify { .. }
             | Effect::Log(_)
             | Effect::Reply(_)
             | Effect::RemoveState { .. } => return None,
         })
+    }
+
+    /// From now on, nothing goes wrong and nothing is added.
+    pub fn end_well(&mut self) {
+        self.good = true;
+        // Watchers would only give more work to goals that a person is about to approve.
+        self.todo
+            .retain(|(effect, _)| !matches!(effect, Effect::RunWatcher { .. }));
+        // `remove` can leave a dependency on a goal that is gone. Rounds stop then, until a person repairs that.
+        let mut queue = self.queue.to_json();
+        let ids: Vec<String> = self.queue.goals().iter().map(|g| g.id().into()).collect();
+        for goal in queue["goals"].as_array_mut().unwrap() {
+            if let Some(after) = goal.get_mut("after").and_then(Value::as_array_mut) {
+                after.retain(|dep| {
+                    let target = dep.as_str().unwrap().split('@').next();
+                    ids.iter().any(|id| Some(&**id) == target)
+                });
+            }
+        }
+        self.queue = Queue::from_json(queue).unwrap();
+    }
+
+    /// One of the things that can happen without a person. `None` if there is nothing left.
+    pub fn turn_alone(&mut self) -> Option<Turn> {
+        self.now += 10;
+        if !self.todo.is_empty() && self.rng.chance(50) {
+            return self.answer().map(|event| self.play(event));
+        }
+        let mut can = Vec::new();
+        let start = Event::Start {};
+        let started = decide(&self.queue, &start, &self.config, self.now).unwrap();
+        if !started.effects.is_empty() {
+            can.push(start);
+        }
+        for goal in self.queue.goals() {
+            let id = goal.id().to_string();
+            if self
+                .todo
+                .iter()
+                .any(|(effect, _)| goal_of(effect) == Some(&id))
+            {
+                continue; // its answer comes first
+            }
+            let (seen, facts) = (goal.stamp(), Facts::default());
+            let token = format!("{:08x}", self.tokens + 1);
+            let (check, next) = (goal.check_run(), self.queue.next_check());
+            let due = next.is_some_and(|next| next.id() == id);
+            let unsent = goal.has_errand() && !goal.errand_sent();
+            match goal.conditions() {
+                Some(Conditions::Due) => can.push(Event::AskConditions {
+                    goal: id.clone(),
+                    seen: seen.clone(),
+                    sender: 1,
+                    facts: facts.clone(),
+                }),
+                Some(Conditions::Asking { .. }) => {
+                    can.push(self.unanswered(&id, &goal.approve_if()));
+                }
+                _ => {}
+            }
+            if let Some(check) = check.filter(|check| check.phase == Phase::Running) {
+                if check.stuck {
+                    continue; // until a person ends it
+                }
+                let (run, why) = (check.run, Over::Crashed);
+                can.push(Event::CheckOver { goal: id, run, why });
+            } else if due {
+                let (run, accept) = (token, None);
+                can.push(Event::StartCheck {
+                    goal: id,
+                    run,
+                    accept,
+                    facts,
+                });
+            } else if goal.status() == Status::Launching || unsent {
+                let (sender_alive, arrived) = (false, Some(true));
+                can.push(Event::Recovered {
+                    goal: id,
+                    seen,
+                    sender_alive,
+                    arrived,
+                });
+            } else if goal.is_busy() {
+                can.push(Event::Observed {
+                    goal: id,
+                    seen,
+                    facts,
+                    token,
+                });
+            }
+        }
+        if can.is_empty() {
+            // Only an answer can be left.
+            let event = self.answer()?;
+            return Some(self.play(event));
+        }
+        self.tokens += 1;
+        let event = self.rng.pick(&can).clone();
+        Some(self.play(event))
+    }
+
+    /// A person approves a gate, accepts or continues what is parked, or ends the program of a stuck check. `None` if
+    /// there is no such goal.
+    pub fn turn_of_a_person(&mut self) -> Option<Turn> {
+        let stopped = |g: &&Goal| {
+            let stopped = matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
+            stopped || stuck_run(g).is_some()
+        };
+        let stopped: Vec<Goal> = self.queue.goals().iter().filter(stopped).cloned().collect();
+        if stopped.is_empty() {
+            return None;
+        }
+        let goal = self.rng.pick(&stopped).clone();
+        let (id, seen, token) = (goal.id().to_string(), Some(goal.stamp()), self.token());
+        let ended = stuck_run(&goal).filter(|_| self.rng.chance(50));
+        let event = match goal.status() {
+            _ if ended.is_some() => {
+                let (run, why) = (ended.unwrap(), Over::Crashed);
+                Event::CheckOver { goal: id, run, why }
+            }
+            Status::Gate { .. } => {
+                let (source, via) = ("human".into(), "cli".into());
+                let (by, commit) = (Origin { source, via }, String::new());
+                Event::Approve {
+                    goal: id,
+                    seen,
+                    by,
+                    stop: None,
+                    commit,
+                }
+            }
+            Status::Park { .. } if self.rng.chance(50) => {
+                let (facts, checks) = (Facts::default(), Vec::new());
+                Event::Accept {
+                    goal: id,
+                    seen,
+                    facts,
+                    checks,
+                }
+            }
+            _ => {
+                let (text, alive) = (String::new(), self.rng.chance(50));
+                Event::Continue {
+                    goal: id,
+                    text,
+                    alive,
+                    token,
+                }
+            }
+        };
+        Some(self.play(event))
+    }
+
+    /// A person puts a goal first, or takes that back.
+    pub fn turn_about_urgency(&mut self) -> Option<Turn> {
+        let goal = self.any_goal()?.id().to_string();
+        let on = self.rng.chance(75);
+        Some(self.play(Event::Urgent { goal, on }))
     }
 
     fn any_goal(&mut self) -> Option<Goal> {
@@ -282,6 +563,29 @@ impl Player {
                     arrived: None,
                 }
             }
+            Status::Gate { .. } if self.rng.chance(80) && goal.asks_conditions() => {
+                match goal.conditions()? {
+                    Conditions::Asking { .. } if self.rng.chance(90) => return None,
+                    Conditions::Asking { .. } => {
+                        // Another round finds that their process is gone.
+                        let mut event = self.unanswered(&id, &[]);
+                        if let Event::ConditionsAnswered { commit, head, .. } = &mut event {
+                            (*commit, *head) = Default::default();
+                        }
+                        event
+                    }
+                    _ => Event::AskConditions {
+                        goal: id,
+                        seen,
+                        sender: 1 + self.rng.below(3) as u32,
+                        facts,
+                    },
+                }
+            }
+            _ if goal.wants_count() && self.rng.chance(50) => Event::Counted {
+                goal: id,
+                answers: self.count(&goal),
+            },
             Status::Gate { .. } | Status::Done { .. } => Event::Look {
                 goal: id,
                 seen,
@@ -291,14 +595,44 @@ impl Player {
         })
     }
 
+    fn count(&mut self, goal: &Goal) -> usage::Answers {
+        let asked = goal.asked().into_iter();
+        let mut answers: usage::Answers = asked
+            .map(|request| {
+                let tokens = usage::Tokens {
+                    output: 1,
+                    ..Default::default()
+                };
+                let found = match self.rng.below(4) {
+                    0 => usage::Found::NotThere,
+                    1 => usage::Found::Unknown,
+                    _ => usage::Found::Used([("model-a".into(), tokens)].into()),
+                };
+                (request.token, found)
+            })
+            .collect();
+        // As if the goal got a request after somebody has looked
+        if self.rng.chance(10) {
+            answers.pop_last();
+        }
+        answers
+    }
+
     fn person(&mut self) -> Option<Event> {
         let goal = self.any_goal()?;
         let id = goal.id().to_string();
+        if self.rng.chance(10) {
+            let on = self.rng.chance(75);
+            return Some(Event::Urgent { goal: id, on });
+        }
         let by = Origin {
             source: "human".into(),
             via: "cli".into(),
         };
         let token = self.token();
+        if self.rng.chance(8) {
+            return Some(Event::AskPerson { goal: id });
+        }
         Some(match goal.status() {
             Status::Gate { .. } if self.rng.chance(80) => match self.rng.below(5) {
                 0 => {
@@ -309,37 +643,91 @@ impl Player {
                     Event::Approve {
                         goal: id,
                         seen: None,
-                        by: Origin { source: "tool".into(), via },
+                        by: Origin {
+                            source: "tool".into(),
+                            via,
+                        },
                         stop: Some(Stop { gate, since }),
                         commit: "c0ffee".into(),
                     }
                 }
-                1 => Event::Reject { goal: id, text: "again".into(), to: None, by, stop: None },
-                _ => Event::Approve { goal: id, seen: Some(goal.stamp()), by, stop: None, commit: String::new() },
+                1 => Event::Reject {
+                    goal: id,
+                    text: "again".into(),
+                    to: None,
+                    by,
+                    stop: None,
+                },
+                _ => Event::Approve {
+                    goal: id,
+                    seen: Some(goal.stamp()),
+                    by,
+                    stop: None,
+                    commit: String::new(),
+                },
             },
             Status::Park { .. } if self.rng.chance(80) => match self.rng.below(7) {
-                6 => Event::StartCheck { goal: id, run: token, accept: Some(0), facts: Facts::default() },
+                6 => Event::StartCheck {
+                    goal: id,
+                    run: token,
+                    accept: Some(0),
+                    facts: Facts::default(),
+                },
                 0 => {
                     let to = goal.step(0)?.name();
-                    Event::Reject { goal: id, text: "no".into(), to: Some(to), by, stop: None }
+                    Event::Reject {
+                        goal: id,
+                        text: "no".into(),
+                        to: Some(to),
+                        by,
+                        stop: None,
+                    }
                 }
-                1..4 => Event::Accept { goal: id, seen: Some(goal.stamp()), facts: Facts::default(), checks: Vec::new() },
-                _ => Event::Continue { goal: id, text: String::new(), alive: self.rng.chance(70), token },
+                1..4 => Event::Accept {
+                    goal: id,
+                    seen: Some(goal.stamp()),
+                    facts: Facts::default(),
+                    checks: Vec::new(),
+                },
+                _ => Event::Continue {
+                    goal: id,
+                    text: String::new(),
+                    alive: self.rng.chance(70),
+                    token,
+                },
             },
             Status::Done { .. } => match self.rng.below(6) {
-                0 => Event::Remove { goal: id, seen: Some(goal.stamp()) },
+                0 => Event::Remove {
+                    goal: id,
+                    seen: Some(goal.stamp()),
+                },
                 1 => Event::Reset { goal: id },
                 2 => self.adopt(),
                 _ => Event::Clean { goal: id },
             },
+            _ if self.calm && self.rng.chance(90) => return None,
             _ => match self.rng.below(8) {
                 0 => Event::Finish { goal: id },
                 1 => Event::Reset { goal: id },
-                2 => Event::Remove { goal: id, seen: Some(goal.stamp()) },
-                3 => Event::Add { goal: json!({"id": format!("n{}", self.tokens), "prompt": "new", "status": "pending", "resources": ["db"]}).as_object()?.clone() },
+                2 => Event::Remove {
+                    goal: id,
+                    seen: Some(goal.stamp()),
+                },
+                3 => self.add(),
                 _ => return None,
             },
         })
+    }
+
+    fn add(&mut self) -> Event {
+        let id = format!("n{}", self.tokens);
+        let mut goal = json!({"id": id, "prompt": "new", "status": "pending", "resources": ["db"]});
+        if self.rng.chance(50) {
+            goal["steps"] =
+                json!([{"name": "land", "prompt": "p", "resources": ["port"], "past_limit": true}]);
+        }
+        let goal = goal.as_object().unwrap().clone();
+        Event::Add { goal }
     }
 
     pub fn adopt(&mut self) -> Event {
@@ -347,8 +735,8 @@ impl Player {
         let goal = json!({
             "id": id, "prompt": "taken over", "cwd": "/repo", "resources": ["db"], "branch": id,
             "steps": [{"name": "impl", "prompt": "p"},
-                      {"name": "review", "type": "gate", "hold": self.rng.chance(50), "watch": ["w/one"]},
-                      {"name": "land", "prompt": "p", "resources": ["port"]}],
+                      {"name": "review", "type": "gate", "hold": self.rng.chance(50), "watch": ["w/one"], "approve_if": ["gate/one"]},
+                      {"name": "land", "prompt": "p", "resources": ["port"], "past_limit": true}],
         });
         Event::Adopt {
             goal: goal.as_object().unwrap().clone(),
@@ -369,6 +757,9 @@ impl Player {
     }
 
     fn check_answer(&mut self) -> Answer {
+        if self.good {
+            return Answer::Fine;
+        }
         match self.rng.below(100) {
             0..70 => Answer::Fine,
             70..85 => Answer::Fix,
@@ -380,7 +771,7 @@ impl Player {
 
     /// The branch moves now and then while a check runs.
     fn commit(&mut self) -> String {
-        match self.rng.chance(10) {
+        match self.mishap(10) {
             true => "moved".into(),
             false => "c0ffee".into(),
         }
@@ -408,18 +799,27 @@ impl Player {
             *arrived = Some(self.rng.chance(50));
             return;
         }
+        let event_kind = value(event, "type");
+        let event_kind = event_kind.as_str().unwrap();
+        let moved = self.commit();
         let (Event::Observed { facts, .. }
         | Event::Look { facts, .. }
         | Event::WatchAnswered { facts, .. }
         | Event::StartCheck { facts, .. }
+        | Event::AskConditions { facts, .. }
         | Event::CheckAnswered { facts, .. }
         | Event::Accept { facts, .. }) = event
         else {
             panic!("{need:?} has no place in {event:?}");
         };
         match need {
+            Need::Worker if self.good => facts.worker = Some(Worker::Idle),
+            Need::Record if self.good => facts.record = Some(Record::None),
+            Need::Screen if self.good => facts.screen = Some(Screen::Done),
+            Need::Unmet if self.good => facts.unmet = Some(Vec::new()),
             Need::Worker => {
-                facts.worker = Some(match self.rng.below(20) {
+                let from = if self.calm { 8 } else { 0 };
+                facts.worker = Some(match from + self.rng.below(20 - from) {
                     0 => Worker::Gone,
                     1 => Worker::Blocked,
                     2 => Worker::Other("unknown".into()),
@@ -442,7 +842,8 @@ impl Player {
                 })
             }
             Need::Screen => {
-                facts.screen = Some(match self.rng.below(10) {
+                let from = if self.calm { 3 } else { 0 };
+                facts.screen = Some(match from + self.rng.below(10 - from) {
                     0 => Screen::Human {
                         human: "which one?".into(),
                         after_done: self.rng.chance(50),
@@ -459,11 +860,20 @@ impl Player {
                 facts.unmet = Some(unmet.into_iter().collect());
             }
             Need::Commands => facts.commands = Some(self.rng.chance(50)),
-            Need::Commit => facts.commit = Some("c0ffee".into()),
+            Need::Commit => {
+                let asks = matches!(event_kind, "ask_conditions");
+                facts.commit = Some(if asks { moved } else { "c0ffee".into() });
+            }
             Need::Head => facts.head = Some("c0ffee".into()),
             Need::Check(_) | Need::Arrival => panic!("{need:?} has no place in {event:?}"),
         }
     }
+}
+
+/// The run of a check that only a person can end
+fn stuck_run(goal: &Goal) -> Option<String> {
+    let check = goal.running_check().filter(|check| check.stuck);
+    check.map(|check| check.run)
 }
 
 /// A field of an event
@@ -478,8 +888,10 @@ fn goal_of(effect: &Effect) -> Option<&str> {
         | Effect::RunCheck { goal, .. }
         | Effect::RunWatcher { goal, .. }
         | Effect::RemoveWorktree { goal, .. } => Some(goal),
-        Effect::Notify { .. } | Effect::Log(_) | Effect::Reply(_) | Effect::RemoveState { .. } => {
-            None
-        }
+        Effect::RunConditions { .. }
+        | Effect::Notify { .. }
+        | Effect::Log(_)
+        | Effect::Reply(_)
+        | Effect::RemoveState { .. } => None,
     }
 }

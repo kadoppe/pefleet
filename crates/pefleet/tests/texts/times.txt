@@ -27,11 +27,11 @@ $ pefleet times nobody
 ! pefleet: no such goal: nobody
 (exit code 1)
 $ pefleet times search new
-! pefleet: usage: times [id] [--json]
+! pefleet: usage: times [id] [--tokens] [--json]
 (exit code 1)
 $ pefleet times --yaml
-! pefleet: usage: times [id] [--json]
+! pefleet: usage: times [id] [--tokens] [--json]
 (exit code 1)
 $ pefleet times 
-! pefleet: usage: times [id] [--json]
+! pefleet: usage: times [id] [--tokens] [--json]
 (exit code 1)
