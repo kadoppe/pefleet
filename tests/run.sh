@@ -3778,6 +3778,36 @@ test_land_needs_a_trunk_that_is_merged_and_tested() {
   tested; trunk; answers 0; landed; trunk trunk/merged; answers 0
 }
 
+# Whatever the script asks git for, the test does first: $1 runs before each call whose arguments contain $2
+meddle() {
+  mkdir -p "$T/bin"; printf '%s\n' "$1" > "$T/meddle"
+  printf '#!/bin/bash\ncase " $* " in *" %s "*) PATH="%s" bash "%s" >/dev/null 2>&1 ;; esac\nPATH="%s" exec git "$@"\n' "$2" "$PATH" "$T/meddle" "$PATH" > "$T/bin/git"
+  chmod +x "$T/bin/git"
+}
+test_land_never_moves_a_trunk_that_has_just_moved() {
+  work_to_land; local before; meddle "cd '$T/repo' && git commit --allow-empty -m mine" merge
+  before=$(tip main); PATH="$T/bin:$PATH" trunk; answers 10 "main has moved"; eq "$before" "$(tip main~1)"; eq mine "$(git log -1 --format=%s main)"
+  in_a 'git merge -q --no-edit main'; git switch -qc other
+  meddle "cd '$T/repo' && git update-ref refs/heads/main \$(git commit-tree -p main -m again main^{tree})" update-ref
+  before=$(tip main); PATH="$T/bin:$PATH" trunk; answers 10 "main has moved"; eq "$before" "$(tip main~1)"; eq again "$(git log -1 --format=%s main)"
+}
+
+test_land_says_if_the_trunk_was_checked_out_at_the_same_moment() {
+  work_to_land; git switch -qc other; meddle "git -C '$T/repo' switch main" update-ref
+  PATH="$T/bin:$PATH" trunk; answers 20 "somebody checked it out in $T/repo"
+}
+
+test_land_stops_at_another_name_for_the_trunk() {
+  work_to_land; git branch -m main master; git symbolic-ref refs/heads/main refs/heads/master; stays 20 "main is only another name for master"
+  git symbolic-ref --delete refs/heads/main; TARGET=master; git config core.ignorecase true; git symbolic-ref HEAD refs/heads/MASTER
+  trunk; answers 20 "has it checked out as MASTER"
+}
+
+test_land_notices_a_submodule_that_git_is_told_to_ignore() {
+  work_to_land; git config diff.ignoreSubmodules all
+  in_a 'git update-index --add --cacheinfo "160000,$APPROVED,lib"; git commit -qm bump'; tested; stays 20 "more than the conflicts: lib."
+}
+
 test_suite_ran_compares_the_files() {
   work_to_land; trunk suite/ran; answers 0
   in_a 'git commit -q --allow-empty -m empty'; trunk suite/ran; answers 0
@@ -3812,9 +3842,9 @@ test_land_without_an_approved_commit_asks_once() {
 test_land_does_not_bring_the_work_of_another_goal() {
   work_to_land
   in_a 'git switch -qc stranger main; echo s > s.txt; git add s.txt; git commit -qm "the work of a stranger"; git switch -q pefleet/a; git merge -q --no-edit stranger'
-  # The worker has merged it after the approval, or the goal has started from it
   tested; stays 20 "not from this goal and not on main"; has "$OUT" "the work of a stranger"
-  APPROVED=$(tip pefleet/a); trunk; answers 0; landed
+  # The person who approved it afterwards may not have noticed
+  APPROVED=$(tip pefleet/a); stays 20 "Look again, then use accept to land it, or reject. It would also bring"; GOAL_STATUS=park; trunk; answers 0; landed
 }
 
 test_land_of_a_goal_that_builds_on_another() {
@@ -3840,7 +3870,7 @@ test_quick_trunk_lands_after_the_approval_and_never_pushes() {
   local before; before=$(tip main); quiet p tick; eq "$before" "$(tip main)" "nobody has approved it yet"
   quiet p add next "N" --after a; behave next working
   quiet p approve a; quiet p tick; eq "4/4 land" "$(step a)"; eq "$before" "$(tip main)"
-  has "$(last_request a)" 'git merge --no-edit "refs/heads/main"'; has "$(last_request a)" "Do not push"; eq pending "$(status next)"
+  has "$(last_request a)" 'git merge --ff --no-edit "refs/heads/main"'; has "$(last_request a)" "Do not push"; eq pending "$(status next)"
   finish a; quiet p tick; eq "done" "$(status a)"; eq "$(tip pefleet/a)" "$(tip main)"; ok test -f a.txt
   has "$(cat "$PEFLEET_HOME/pefleet.log")" "CHECK a: trunk/land: main moved from"; eq "" "$(git -C "$T/remote.git" for-each-ref)"
   quiet p tick; eq running "$(status next)"; eq "$(tip main)" "$(field next .base_commit)" "it starts from what has landed"; eq main "$(field next .target)"
@@ -3854,6 +3884,13 @@ test_approved_goals_land_one_after_the_other() {
   finish b; quiet p tick; has "$(last_request b)" "does not contain the latest commits of main"
   ( cd "$WT/b" && git merge -q --no-edit main ); finish b; quiet p tick; has "$(last_request b)" "no record that all tests passed"
   record b; finish b; quiet p tick; eq "done" "$(status b)"; eq "$(tip pefleet/b)" "$(tip main)"; ok test -f a.txt; ok test -f b.txt
+}
+
+test_trunk_that_moves_again_and_again_ends_with_a_person() {
+  at_trunk_gate a; quiet p approve a; quiet p tick; git commit -q --allow-empty -m one; finish a; quiet p tick
+  has "$(last_request a)" "does not contain the latest commits"; ( cd "$WT/a" && git merge -q --no-edit main ); git commit -q --allow-empty -m two
+  finish a; quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "trunk/merged still fails"
+  ( cd "$WT/a" && git merge -q --no-edit main ); quiet p continue a; finish a; quiet p tick; eq "done" "$(status a)"; eq "$(tip pefleet/a)" "$(tip main)"
 }
 
 test_parked_landing_goes_on_with_accept() {
