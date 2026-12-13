@@ -2,6 +2,7 @@
 //! it has everything that they need, and asks no terminal, starts no program and takes no lock. The README says what
 //! the keys mean, and promises that this stays so.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -243,11 +244,9 @@ fn doing(goal: &Goal, work: &Work) -> Option<Value> {
     let calls = work.acts.iter().filter(|act| act.at >= asked);
     let calls = calls.flat_map(|act| act.calls.iter().map(|call| (act.at, call)));
     let calls: Vec<(Time, &Call)> = calls.collect();
-    let is_open = |call: &Call| {
-        let mut results = work.acts.iter().flat_map(|act| &act.results);
-        !results.any(|id| *id == call.id)
-    };
-    let open = calls.iter().rev().find(|(_, call)| is_open(call));
+    let ended: HashSet<&String> = work.acts.iter().flat_map(|act| &act.results).collect();
+    let mut latest = calls.iter().rev();
+    let open = latest.find(|(_, call)| !ended.contains(&call.id));
     let (at, call) = open.or(calls.last())?;
     Some(json!({"tool": call.tool, "at": at, "open": open.is_some(), "text": call.text}))
 }
@@ -273,7 +272,11 @@ fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value
         {
             ("watch", None)
         }
-        _ => return None,
+        _ => ("check", None),
+    };
+    let text = match why {
+        "check" => Some(stuck_check(goal)?),
+        _ => list::for_a_person(settings, queue, goal),
     };
     let gate = goal.cur_step().filter(|_| why == "gate");
     let gate = gate.map(|gate| gate.name());
@@ -281,10 +284,18 @@ fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value
         let reached = get(goal.get("reached"), gate);
         alt(get(reached, "commit"), &Value::Null)
     });
-    Some(
-        json!({"why": why, "since": since, "text": list::for_a_person(settings, queue, goal),
-        "gate": gate, "commit": commit}),
-    )
+    Some(json!({"why": why, "since": since, "text": text,
+        "gate": gate, "commit": commit}))
+}
+
+/// A check that does not end, although nobody waits for its answer any more. It keeps its resources. A goal that still
+/// needs the answer is parked for that.
+fn stuck_check(goal: &Goal) -> Option<String> {
+    let check = goal.check_run().filter(|check| check.stuck)?;
+    Some(format!(
+        "the check {} has lost its pefleet and does not end. End by hand whatever still uses check-runs/{}.lock",
+        check.name, check.run
+    ))
 }
 
 /// Everything that somebody holds, or that an open goal names

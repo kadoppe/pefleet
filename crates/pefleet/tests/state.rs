@@ -281,6 +281,40 @@ fn the_span_is_only_about_the_past() {
 }
 
 #[test]
+fn a_check_that_does_not_end_needs_a_person() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let check = json!({"phase": "running", "index": 0, "name": "c/a", "since": 1, "token": "t1", "run": "r1",
+        "started_at": 1, "holds": ["suite"], "stuck": true, "cancelled": true});
+    let goals = json!([goal(
+        "a",
+        "done",
+        3,
+        None,
+        json!({"done_at": DAY, "check_run": check})
+    )]);
+    let found = object(&settings, &goals, &Past::default(), &Ask::default());
+    let text = "the check c/a has lost its pefleet and does not end. End by hand whatever still uses check-runs/r1.lock";
+    let expected =
+        json!({"why": "check", "since": null, "text": text, "gate": null, "commit": null});
+    assert_eq!(find(&found, "a")["needs_person"], expected);
+    assert_eq!(find(&found, "a")["holds"], json!(["suite"]));
+}
+
+#[test]
+fn transcripts_are_not_read_if_they_must_not() {
+    let stage = Stage::new();
+    fs::create_dir(stage.home()).unwrap();
+    let (goals, past) = scene(&stage);
+    let settings = stage.settings(&[("PEFLEET_TRANSCRIPT", "0")]);
+    let found = object(&settings, &goals, &past, &ask(3600, true));
+    let counts = found["pulse"]["counts"].as_array().unwrap();
+    assert!(counts.iter().all(|count| *count == 0));
+    let wire = found["wire"].as_array().unwrap();
+    assert!(wire.iter().all(|event| event["event"] != "tool"));
+}
+
+#[test]
 fn a_goal_that_starts_anew_is_not_done() {
     let stage = Stage::new();
     let settings = stage.settings(&[]);

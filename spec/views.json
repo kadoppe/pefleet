@@ -1027,5 +1027,55 @@
     "holds_up": {"a": ["b", "d"], "b": ["a", "d"], "d": []},
     "order": [],
     "bottleneck": null
+  },
+  {
+    "name": "whoever waits for a goal with a check that is cancelled and still runs waits for what that goal has",
+    "config": {"max_parallel": 5},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9000, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"], "token": "t2", "check_run": {"phase": "running", "index": 0, "name": "c/a", "since": 8000, "token": "t1", "run": "r1", "started_at": 8000, "holds": ["db"], "cancelled": true},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9100, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9100, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9100, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "waits": {
+      "a": [{"kind": "check", "resource": null, "goals": [], "step": null}],
+      "b": [{"kind": "resource", "resource": "db", "goals": ["a"], "step": null}]
+    },
+    "bottleneck": {"kind": "resource", "name": "db", "goals": ["b", "c", "d"], "since": 9100}
   }
 ]

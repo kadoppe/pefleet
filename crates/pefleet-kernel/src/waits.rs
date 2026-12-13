@@ -4,6 +4,7 @@
 //! People also look at a queue that `check` refuses, for example with a cycle in it. So nothing here relies on a sound
 //! one.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::config::Config;
@@ -96,6 +97,8 @@ pub struct Waits<'a> {
     queue: &'a Queue,
     /// For each goal, in the order of the queue. Nothing for those that do not wait for their turn
     on: Vec<Vec<Wait>>,
+    /// For each goal that others wait for, where those are in the queue
+    behind: HashMap<String, Vec<usize>>,
 }
 
 /// What most goals in line wait for
@@ -125,9 +128,17 @@ impl Queue {
             Status::Pending | Status::Waiting { .. } => self.waits_for(goal, &next_round, config),
             _ => Vec::new(),
         };
+        let on: Vec<Vec<Wait>> = self.goals().iter().map(on).collect();
+        let mut behind: HashMap<String, Vec<usize>> = HashMap::new();
+        for (place, waits) in on.iter().enumerate() {
+            for id in waits.iter().flat_map(Wait::goals) {
+                behind.entry(id.into()).or_default().push(place);
+            }
+        }
         Waits {
             queue: self,
-            on: self.goals().iter().map(on).collect(),
+            on,
+            behind,
         }
     }
 }
@@ -147,24 +158,20 @@ impl<'a> Waits<'a> {
 
     /// The goals that cannot go on before this one does, also because of others in between. Slots do not count.
     pub fn holds_up<'b>(&'b self, id: &'b str) -> Vec<&'b str> {
-        let mut found = vec![id];
-        loop {
-            let known = found.len();
-            for (goal, on) in self.all() {
-                let mut before = on.iter().flat_map(Wait::goals);
-                if !found.contains(&goal.id()) && before.any(|before| found.contains(&before)) {
-                    found.push(goal.id());
+        let mut seen = HashSet::from([id]);
+        let mut found = Vec::new();
+        let mut next = vec![id];
+        while let Some(id) = next.pop() {
+            for &place in self.behind.get(id).into_iter().flatten() {
+                let goal = self.queue.goals()[place].id();
+                if seen.insert(goal) {
+                    found.push((place, goal));
+                    next.push(goal);
                 }
             }
-            if found.len() == known {
-                break;
-            }
         }
-        // In the order of the queue, and each once
-        found.remove(0);
-        let place = |id: &&str| self.queue.goals().iter().position(|goal| goal.id() == *id);
-        found.sort_by_key(place);
-        found
+        found.sort_unstable();
+        found.into_iter().map(|(_, goal)| goal).collect()
     }
 
     /// Follow what a goal waits for from holder to holder, up to one that does not wait. None if the goal does not wait,
@@ -220,7 +227,10 @@ impl<'a> Waits<'a> {
     fn behind<'b>(&'b self, id: &str, name: &'b str, seen: &mut Vec<String>) -> Option<Root<'b>> {
         match self.of(id)? {
             (goal, _) if goal.needs_a_person() => Some(Root::Person(goal.id())),
-            (_, []) => Some(Root::Resources(vec![name])),
+            // Its own check ends without anybody else.
+            (_, on) if on.iter().all(|wait| *wait == Wait::Check) => {
+                Some(Root::Resources(vec![name]))
+            }
             _ => self.root_past(id, seen),
         }
     }

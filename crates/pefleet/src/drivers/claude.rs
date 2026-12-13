@@ -166,7 +166,10 @@ impl Harness for ClaudeCode {
     }
 
     fn activity(&self, session: &Path, from: Mark, texts: bool) -> (Vec<Act>, Mark) {
-        activity::since(session, from, texts)
+        match self.projects {
+            Some(_) => activity::since(session, from, texts),
+            None => (Vec::new(), from),
+        }
     }
 
     /// The call that starts something in the background returns at once, with an id. A notification
