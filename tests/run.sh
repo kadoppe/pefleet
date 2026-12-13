@@ -6,6 +6,7 @@
 #   PEFLEET_UNDER_TEST   path of the executable to test (default: target/release/pefleet of this repository)
 #   TEST_BACKEND         herdr (default) or rex
 #   TEST_JOBS            how many tests run at the same time (default: the number of cores)
+#   TEST_SLOW_SECS       name the tests that took longer at the end, which is no failure (default: 15)
 # Requires bash, jq and git
 #
 # The tests see pefleet from outside: its commands, its files and its environment. The executable has to
@@ -2340,6 +2341,12 @@ news() { p wait --json --timeout-min 0 | jq -r '"\(.event) \(.goal // "-")"' | p
 start_wait() { "$PEFLEET" wait --json > "$T/news.$1" & WAIT_PID=$!; WAITERS="${WAITERS:-} $WAIT_PID"; trap stop_started EXIT; }
 # Three rounds without a daemon are reported. For tests about something else, this is far away
 no_daemon_needed() { export PEFLEET_TICK_SECS=60; }
+# As if the daemon had been gone for <seconds> more when the last call of wait ended. It fails if that call saw a daemon
+gone_longer() {
+  jq --argjson secs "$1" '.gone_since -= $secs' "$PEFLEET_HOME/wait.json" > "$T/w.tmp" || fail "wait has not seen that the daemon is gone"
+  mv "$T/w.tmp" "$PEFLEET_HOME/wait.json"
+}
+daemons_started() { [ "$(grep -c "RUN started" "$PEFLEET_HOME/pefleet.log")" = "$1" ]; }
 
 test_wait_tells_what_happened_between_two_calls() {
   no_daemon_needed; add_gated a; quiet p add b "B"; behave b human; eq "timeout -" "$(news)"
@@ -2387,18 +2394,21 @@ test_wait_loses_nothing_if_nobody_reads_it_or_the_log_is_new() {
 }
 
 test_wait_reports_a_daemon_that_is_gone_but_no_restart() {
-  export PEFLEET_WAIT_HUMAN=1 PEFLEET_TICK_SECS=2; quiet p add a "A"; behave a working
-  start_run; ok wait_until grep -q "RUN started" "$PEFLEET_HOME/pefleet.log"; start_wait 1
-  sleep 1; quiet p stop; wait "$RUN_PID"; sleep 2; start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"
-  sleep 5; ok kill -0 "$WAIT_PID"; eq "" "$(cat "$T/news.1")" "a restart is not worth a message"
-  quiet p stop; wait "$WAIT_PID"; eq no_daemon "$(jq -r .event "$T/news.1")"
-  start_wait 2; sleep 7; eq "" "$(cat "$T/news.2")" "it is told once"
-  start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"; sleep 2
-  quiet p stop; wait "$WAIT_PID"; eq no_daemon "$(jq -r .event "$T/news.2")" "the next daemon counts again"
+  # Three rounds are a minute, which passes only with gone_longer. So a slow machine changes nothing
+  export PEFLEET_WAIT_HUMAN=1 PEFLEET_TICK_SECS=20; quiet p add a "A"; behave a working; eq "timeout -" "$(news)"
+  gone_longer 30; eq "timeout -" "$(news)" "a restart is not worth a message"
+  gone_longer 40; start_run; ok wait_until daemons_started 1; eq "timeout -" "$(news)" "it is back"
+  quiet p stop; wait "$RUN_PID"; eq "timeout -" "$(news)" "only the time since the last daemon counts"
+  gone_longer 30; eq "timeout -" "$(news)"; gone_longer 40; eq "no_daemon -" "$(news)" "short calls add up"
+  gone_longer 70; eq "timeout -" "$(news)" "it is told once"
+  start_run; ok wait_until daemons_started 2; quiet p stop; wait "$RUN_PID"; eq "timeout -" "$(news)"
+  gone_longer 70; eq "no_daemon -" "$(news)" "the next daemon counts again, also if nobody has seen it"
 }
 
-test_wait_reports_a_daemon_that_is_gone_also_in_short_calls() {
-  eq "timeout -" "$(news)"; sleep 4; eq "no_daemon -" "$(news)"; eq "timeout -" "$(news)"
+test_wait_ends_when_the_daemon_is_gone() {
+  export PEFLEET_WAIT_HUMAN=1; quiet p add a "A"; behave a working
+  start_run; ok wait_until daemons_started 1; start_wait 1; ok wait_until test -e "$PEFLEET_HOME/wait.json"
+  quiet p stop; ok wait_until test -s "$T/news.1"; wait "$WAIT_PID"; eq 0 "$?"; eq no_daemon "$(jq -r .event "$T/news.1")"
 }
 
 test_wait_reports_goals_that_were_adopted_at_a_stop() {
@@ -2408,8 +2418,8 @@ test_wait_reports_goals_that_were_adopted_at_a_stop() {
 
 test_wait_tells_the_end_of_run_once() {
   quiet p add a "A"; eq "timeout -" "$(news)"; quiet p run
-  eq "done a,run_finished -" "$(news)"; start_wait 1; sleep 5
-  ok kill -0 "$WAIT_PID"; eq "" "$(cat "$T/news.1")" "that the daemon is gone follows from its end"
+  eq "done a,run_finished -" "$(news)"; gone_longer 60
+  eq "timeout -" "$(news)" "that the daemon is gone follows from its end"
 }
 
 # --- Gate verdicts from outside -----------------------------------------------
@@ -4779,6 +4789,14 @@ test_suite_lists_the_slowest() {
   suite "$PEFLEET" --slowest 0; answers 2 "usage: "
 }
 
+test_suite_names_tests_that_take_long() {
+  # The test sleeps for a second
+  export TEST_SLOW_SECS=1; suite "$PEFLEET" timeout_parks_working; answers 0 "longer than 1 s"
+  has "$OUT" " test_timeout_parks_working_agent ("
+  export TEST_SLOW_SECS=1000; suite "$PEFLEET" timeout_parks_working; answers 0 "1 passed, 0 failed"
+  ng grep -q "longer than" <<<"$OUT"
+}
+
 # --- The place of the queue ---------------------------------------------------
 # A repository with a linked worktree $T/linked, and pefleet without PEFLEET_HOME. Only the helpers above use that
 # variable. The queue that every test begins with is above the repository, so it must never be used here.
@@ -4906,5 +4924,9 @@ echo "$n_passed passed, $n_failed failed"
 times > "$TMPDIR/cpu"
 cpu=$(awk -F '[ms ]+' 'NR == 2 { printf "%d", ($1 + $3) * 60 + $2 + $4 }' "$TMPDIR/cpu")
 echo "$SECONDS s elapsed, $cpu s of CPU time, $jobs at a time"
+# One long test can hold up all the others. On a quiet machine none takes as long as the default
+limit="${TEST_SLOW_SECS:-15}"
+slow=$(sort -rn "$TMPDIR/times" | awk -v limit="$limit" '$1 > limit + 0 { printf " %s (%.1f s)", $2, $1 }')
+[ -z "$slow" ] || echo "longer than $limit s, so shorten them unless the machine is busy:$slow"
 [ "$slowest" -eq 0 ] || sort -rn "$TMPDIR/times" | head -n "$slowest" | awk '{ printf "%6.1f s  %s\n", $1, $2 }'
 [ "$n_failed" -eq 0 ] && [ "$n_lost" -eq 0 ]

@@ -1127,6 +1127,8 @@ TEST_JOBS=1 tests/run.sh
 
 `tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`.
 
+At the end, `tests/run.sh` names the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
+
 The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
 
 GitHub Actions runs all of this on macOS and Linux, for every pull request and every push to `main`.
