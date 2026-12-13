@@ -4,7 +4,9 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
 
-use super::{Fact, Level, Opening, Place, Presence, StartError, Status, Tell, Terminal, Worker};
+use super::{
+    Fact, Level, Opening, Place, Presence, SendAnswer, StartError, Status, Tell, Terminal, Worker,
+};
 
 pub struct Pace {
     /// How many rounds to wait for a sign that a prompt arrived.
@@ -70,6 +72,8 @@ pub enum Delivery {
     Blocked,
     /// No sign of the prompt after the last attempt.
     Unconfirmed,
+    /// No sign of the prompt, but it was typed or may have been, so there was no other attempt.
+    NotRepeated,
     /// The caller did not want another attempt.
     Overtaken,
 }
@@ -82,13 +86,18 @@ impl Delivery {
                 Some("the agent is waiting for an approval or an answer (prompt not sent)")
             }
             Delivery::Unconfirmed => Some("cannot confirm that the prompt arrived (sent twice)"),
+            Delivery::NotRepeated => Some(
+                "cannot confirm that the prompt arrived (not sent again, because it may have been typed)",
+            ),
             Delivery::Arrived { .. } | Delivery::Overtaken => None,
         }
     }
 }
 
-/// Send a prompt, at most twice. "It did not arrive" and "it arrived but we missed it" look the same,
-/// and beyond two attempts the risk of giving the same work twice outweighs the benefit.
+/// Send a prompt, at most twice. A terminal that knows more than "the command succeeded" decides
+/// whether there may be a second attempt: only if nothing was typed. With any other terminal, "it did
+/// not arrive" and "it arrived but we missed it" look the same, and beyond two attempts the risk of
+/// giving the same work twice outweighs the benefit.
 ///
 /// `go_on` is asked before each attempt, because a person may have acted on the goal meanwhile.
 pub fn deliver(
@@ -106,10 +115,15 @@ pub fn deliver(
         match send_once(terminal, worker, text, pace) {
             Sent::Arrived => return Delivery::Arrived { sends: attempt },
             Sent::Blocked => return Delivery::Blocked,
-            Sent::NoSign => tell(Fact::Log(
-                Level::Warn,
-                format!("cannot confirm that the prompt arrived (attempt {attempt})"),
-            )),
+            Sent::NoSign { again } => {
+                tell(Fact::Log(
+                    Level::Warn,
+                    format!("cannot confirm that the prompt arrived (attempt {attempt})"),
+                ));
+                if !again {
+                    return Delivery::NotRepeated;
+                }
+            }
         }
     }
     Delivery::Unconfirmed
@@ -117,23 +131,29 @@ pub fn deliver(
 
 enum Sent {
     Arrived,
-    NoSign,
+    NoSign {
+        /// May it be sent again?
+        again: bool,
+    },
     Blocked,
 }
 
 /// Send a prompt and confirm from a change of the status that it arrived.
 fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) -> Sent {
     let before = match terminal.state(worker) {
-        Presence::Gone => return Sent::NoSign,
+        Presence::Gone => return Sent::NoSign { again: true },
         Presence::Alive {
             status: Status::Blocked,
             ..
         } => return Sent::Blocked,
         Presence::Alive { marker, .. } => marker,
     };
-    if !terminal.send(worker, text) {
-        return Sent::NoSign;
-    }
+    let again = match terminal.send(worker, text) {
+        SendAnswer::NotTyped => return Sent::NoSign { again: true },
+        SendAnswer::AtDialog => return Sent::Blocked,
+        SendAnswer::Typed | SendAnswer::Unknown => false,
+        SendAnswer::Accepted => true,
+    };
     for _ in 0..pace.verify_secs {
         if let Presence::Alive { status, marker } = terminal.state(worker) {
             // A short turn can finish before we see "working". A new marker means the prompt arrived.
@@ -143,5 +163,5 @@ fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) 
         }
         sleep(pace.second);
     }
-    Sent::NoSign
+    Sent::NoSign { again }
 }

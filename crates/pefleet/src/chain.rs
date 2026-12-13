@@ -421,7 +421,7 @@ impl Engine {
                 sends,
             }),
             Delivery::Overtaken => Err(overtaken(id)),
-            Delivery::Blocked | Delivery::Unconfirmed => {
+            Delivery::Blocked | Delivery::Unconfirmed | Delivery::NotRepeated => {
                 let why = delivery.failure().unwrap_or_default();
                 self.answer(queue, id, &|_| failed(why))
             }

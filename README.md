@@ -557,7 +557,7 @@ Look at the worker in its terminal, then choose:
 
 The last three can free resources that a busy worker is still using. They warn you then, see [How long resources are held](#how-long-resources-are-held).
 
-If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, `continue` sends all of it again, with any feedback. If the worker is gone, the next round starts a new one.
+If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
 
 A parked worker may still finish. pefleet sends it nothing, but keeps watching. When the conditions are met, `list` says so:
 
@@ -830,8 +830,8 @@ Options of `add`:
 
 | Option | Meaning |
 |---|---|
-| `--after a,b@STEP` | Dependencies, separated by commas |
-| `--resources r,s` | Resources, separated by commas |
+| `--after a,b@STEP` | Dependencies, separated by commas. Repeatable |
+| `--resources r,s` | Resources, separated by commas. Repeatable |
 | `--steps-file JSON` | File with the steps |
 | `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
@@ -843,6 +843,8 @@ Options of `add`:
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex` | Terminal for this goal |
+
+The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
 
 ### queue.json
 

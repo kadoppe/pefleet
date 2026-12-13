@@ -11,6 +11,8 @@ Usage: pefleet <command> [arguments]
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend herdr|rex
                              --branch NAME       --agent-args ARGS
+                           --after, --resources, --artifact and --copy add up when they are repeated.
+                           Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
                            take over existing work at a later step. Options:
                              --pipeline NAME, --steps-file JSON (one of them is required)
