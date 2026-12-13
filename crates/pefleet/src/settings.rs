@@ -143,6 +143,8 @@ pub enum Stop {
 /// directory belongs to the whole process.
 pub fn load(given: &Given) -> Result<Loaded, Stop> {
     let place = place::find(given).map_err(Stop::Failure)?;
+    // Before anything in there is used
+    place.refuse_tracked(given).map_err(Stop::Failure)?;
     let home = place.home.clone();
     let moved = !is_same(&place.cwd, &given.dir);
     // Resolved now, because the executable may be replaced while this process runs. A PEFLEET_DIR from

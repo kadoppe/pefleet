@@ -309,6 +309,11 @@ repository, in the main checkout, and every command finds it from everywhere.
 - **The repository cannot say where its queue is.** The settings next to the queue are a script. A tracked
   file that names the place would let a clone or a pull choose which script runs. The configuration
   of git is local, so it can name one. Files that it includes do not count, because they can be tracked.
+- **The repository cannot bring the queue with it.** The directory contains programs: the settings and the
+  checks. If git tracks anything in it, everybody who can change the repository could choose what runs, so
+  the orchestrator stops before it uses any of it. It compares what the file system finds, not names, because
+  two spellings that git tells apart can be the same directory. If git cannot answer, it stops too. A person
+  can still name such a directory in the environment, because then somebody has decided it.
 - **Where git cannot name the main checkout, it does not guess.** This is so for a bare repository. The
   place has to be set once.
 

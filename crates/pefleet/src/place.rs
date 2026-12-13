@@ -30,6 +30,9 @@ pub struct Place {
     pub linked: Option<PathBuf>,
     /// Is `cwd` a main checkout?
     main: bool,
+    /// The working tree that `home` may be a part of, as git knows it: the main checkout, or else the one that the
+    /// person is in
+    checkout: Option<PathBuf>,
     /// `PEFLEET_HOME` as it was given, but absolute
     pub given: Option<PathBuf>,
     /// Was the place found through the repository? Then another queue may have been the one in use before.
@@ -45,6 +48,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
         top: None,
         linked: None,
         main: false,
+        checkout: None,
         given: None,
         found: false,
     };
@@ -67,6 +71,7 @@ pub fn find(given: &Given) -> Result<Place, String> {
     }
     let named = |path: &Path| name(&place.here, path);
     place.top = repository.top.as_deref().map(named);
+    place.checkout = repository.main.clone().or(repository.top);
     let wish = wish(&git, &place.here)?;
     let Some(main) = repository.main else {
         place.home = without_main(&place.here, wish)?;
@@ -91,13 +96,20 @@ struct Repository {
 }
 
 /// The environment is the given one, because tests do this inside their own process. Variables that tell git about
-/// a repository, as in a hook, would make it answer for that one. And the texts are compared, so no translation.
+/// a repository or its index, as in a hook, would make it answer for that one. And the texts are compared, so no
+/// translation.
 fn git(given: &Given) -> Program {
     let all = given.environment.iter();
     let mut env: Vec<(OsString, Option<OsString>)> = all
         .map(|(name, value)| (name.clone(), Some(value.clone())))
         .collect();
-    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"] {
+    let about_another = [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_INDEX_FILE",
+    ];
+    for name in about_another {
         env.push((name.into(), None));
     }
     env.push(("LC_ALL".into(), Some("C".into())));
@@ -203,6 +215,43 @@ fn without_main(here: &Path, wish: Option<PathBuf>) -> Result<PathBuf, String> {
 }
 
 impl Place {
+    /// Fails if the repository brings the directory of the queue with it, or anything in there. `pefleet.conf` and
+    /// the extensions are programs, and a clone or a pull must not choose what runs here. Nobody is asked about a
+    /// directory that a person has named with `PEFLEET_HOME`.
+    pub fn refuse_tracked(&self, given: &Given) -> Result<(), String> {
+        let Some(checkout) = self.checkout.as_ref().filter(|_| self.found) else {
+            return Ok(());
+        };
+        // With links resolved as well: the own link of a person can lead to a tracked directory.
+        let ways = [Some(self.home.clone()), self.home.canonicalize().ok()];
+        let ways = ways.into_iter().flatten();
+        let ways: Vec<_> = ways.filter_map(|path| way(checkout, &path)).collect();
+        if ways.is_empty() {
+            return Ok(());
+        }
+        let home = self.home.display();
+        let anyway = format!("PEFLEET_HOME={} pefleet ...", quoted(&self.home));
+        let (git, dir) = (&git(given), &**checkout);
+        let files = Repo { git, dir }.tracked().map_err(|why| {
+            format!(
+                "git cannot tell whether {home} is part of the repository:\n{why}\nTo use it without asking git: {anyway}"
+            )
+        })?;
+        let Some(file) = ways.iter().find_map(|way| first_on(way, checkout, &files)) else {
+            return Ok(());
+        };
+        // The repository has chosen this name, and it could contain something that changes what a terminal shows.
+        let file = file.to_string_lossy();
+        let file = file.escape_debug();
+        Err(format!(
+            "{home} is part of the repository, because git tracks {file}. pefleet runs programs from this directory, so everybody who can change the repository could run programs on your machine.\n\
+             If you have added it yourself: take it out of git with `git rm -r --cached {}`, and put it into .gitignore.\n\
+             If it came with the repository, keep your queue elsewhere: git config pefleet.home DIR\n\
+             To use it anyway, read what is in it first: {anyway}",
+            quoted(&self.home)
+        ))
+    }
+
     /// Another queue, the nearest from here up to the top of the working tree, or else the one at the usual place.
     /// It may be a copy for a worker, or the one that the person used before pefleet looked in the main checkout, or
     /// before they set another place. Nothing here can tell.
@@ -255,8 +304,8 @@ impl Place {
     }
 }
 
-/// `pefleet.conf` alone does not make one. A team may track that file, and then every worktree has it. But it can
-/// give the queue another name. Then there is at least the log.
+/// `pefleet.conf` alone does not make one. If the repository has that file, every worktree does. But it can give the
+/// queue another name. Then there is at least the log.
 fn has_queue(state: &Path) -> bool {
     let has = |name| state.join(name).is_file();
     has("queue.json") || has("pefleet.log")
@@ -266,6 +315,47 @@ fn has_queue(state: &Path) -> bool {
 fn name(here: &Path, dir: &Path) -> PathBuf {
     let mut above = here.ancestors();
     above.find(|name| is_same(name, dir)).unwrap_or(dir).into()
+}
+
+/// What a path stands for at each step from the top of the working tree down to its end, without following a link
+/// there. `None` if it does not lead into the working tree. What does not exist is `None` too.
+type Way = Vec<Option<(u64, u64)>>;
+
+fn way(top: &Path, path: &Path) -> Option<Way> {
+    let steps: Vec<&Path> = path.ancestors().collect();
+    let first = steps.iter().position(|dir| is_same(dir, top))?;
+    Some(
+        steps[..=first]
+            .iter()
+            .rev()
+            .map(|dir| itself(dir))
+            .collect(),
+    )
+}
+
+/// The first file that is at the end of the way or below, or that is itself a step of it, as a link or a submodule
+/// is. Names are not compared, because the file system can take two different ones for the same: `.Pefleet` and
+/// `.pefleet`, and on macOS many others that git tells apart.
+fn first_on<'a>(way: &Way, top: &Path, files: &'a [PathBuf]) -> Option<&'a Path> {
+    let mut before = None;
+    files.iter().map(PathBuf::as_path).find(|file| {
+        let names: Vec<_> = file.components().take(way.len() - 1).collect();
+        let depth = names.len();
+        let start: PathBuf = names.into_iter().collect();
+        // Files are sorted, so those of one directory come one after the other.
+        if before.as_ref() == Some(&start) {
+            return false;
+        }
+        let there = itself(&top.join(&start));
+        before = Some(start);
+        there.is_some() && there == way[depth]
+    })
+}
+
+/// What has this name. For a link, that is the link.
+fn itself(path: &Path) -> Option<(u64, u64)> {
+    let about = fs::symlink_metadata(path).ok()?;
+    Some((about.dev(), about.ino()))
 }
 
 /// Are these the same directory?

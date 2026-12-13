@@ -1,7 +1,8 @@
 //! Questions to git about a repository. Nothing here changes one.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use super::program::Program;
@@ -177,5 +178,18 @@ impl Repo<'_> {
     pub fn status(&self) -> Vec<String> {
         let status = self.git.stdout(&self.args(&["status", "--porcelain"]));
         status.lines().map(String::from).collect()
+    }
+
+    /// The files that git tracks in this directory and below it, as paths from here. Staged ones count, and a link
+    /// or a submodule is one entry. Fails if git cannot tell, because no files would mean something else.
+    pub fn tracked(&self) -> Result<Vec<PathBuf>, String> {
+        let args = self.args(&["ls-files", "-z"]);
+        let (known, files) = self.git.bytes(&args);
+        if !known {
+            return Err(self.git.merged(&args).1);
+        }
+        let files = files.split(|byte| *byte == 0);
+        let files = files.filter(|file| !file.is_empty());
+        Ok(files.map(|file| OsStr::from_bytes(file).into()).collect())
     }
 }
