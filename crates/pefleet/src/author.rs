@@ -65,6 +65,10 @@ impl<'a> Wish<'a> {
         if wish.name.is_empty() {
             return told(USAGE);
         }
+        // `trunk/land` would take commits of another goal for those of this one.
+        if wish.goal.is_some() && wish.base.is_some() {
+            return told("a goal has its own base, so --base does not go with --goal");
+        }
         Ok(wish)
     }
 }
@@ -84,6 +88,8 @@ struct Trial {
     origin: String,
     /// Why something else may be at work in the same place
     company: Option<String>,
+    /// What is different from a run in the goal
+    notes: Vec<String>,
 }
 
 fn try_out(engine: &Engine, wish: &Wish) -> Done {
@@ -91,7 +97,7 @@ fn try_out(engine: &Engine, wish: &Wish) -> Done {
     let name = wish.name;
     let path = find(settings, name)?;
     let trial = match wish.goal {
-        Some(id) => of_goal(engine, wish, id)?,
+        Some(id) => of_goal(engine, wish, id, &path)?,
         None => made_up(settings, wish)?,
     };
     let changes = files::declared(&path, "changes")
@@ -162,7 +168,7 @@ fn try_out(engine: &Engine, wish: &Wish) -> Done {
         commits: [&before.head, &after.head],
     };
     say(&format!("\n{}", report.ending()));
-    for line in changed(&before, &after, &trial) {
+    for line in changed(&repo, &before, &after, &trial) {
         say(&line);
     }
     let (next, broken) = report.next()?;
@@ -274,6 +280,7 @@ fn made_up(settings: &Settings, wish: &Wish) -> Result<Trial, Failure> {
         about: "a goal made up for this run".into(),
         origin,
         company: None,
+        notes: Vec::new(),
     })
 }
 
@@ -341,7 +348,7 @@ impl Start {
 }
 
 /// A goal of the queue, as a check or a watcher would see it now
-fn of_goal(engine: &Engine, wish: &Wish, id: &str) -> Result<Trial, Failure> {
+fn of_goal(engine: &Engine, wish: &Wish, id: &str, path: &Path) -> Result<Trial, Failure> {
     let settings = &engine.settings;
     need_queue(engine)?;
     let queue = engine.store.read()?;
@@ -361,7 +368,10 @@ fn of_goal(engine: &Engine, wish: &Wish, id: &str) -> Result<Trial, Failure> {
         return told(format!("the directory of {id} is gone: {}", dir.display()));
     }
 
-    let uses = uses(goal, wish.name);
+    // A path can lead to an extension that the goal knows by its name.
+    let uses = uses(goal, &|name| {
+        name == wish.name || files::find(settings, "extensions", name).is_some_and(|it| it == path)
+    });
     let watch = wish.watch || !uses.watched.is_empty() && uses.checks.is_empty();
     let last = goal.step_count() - 1;
     let here = goal.step_idx().min(last);
@@ -383,17 +393,6 @@ fn of_goal(engine: &Engine, wish: &Wish, id: &str) -> Result<Trial, Failure> {
     for key in ["errand", "check_run"] {
         seen.shift_remove(key);
     }
-    let mut origin = goal.text("target").unwrap_or_default().to_string();
-    if let Some(base) = wish.base {
-        let git = settings.git();
-        let repo = Repo {
-            git: &git,
-            dir: &dir,
-        };
-        let start = Start::of(settings, &repo, &dir, Some(base))?;
-        seen.insert("base_commit".into(), start.commit.into());
-        origin = start.name;
-    }
     let company = if let Some(check) = goal.running_check() {
         let name = check.name;
         Some(format!(
@@ -410,46 +409,76 @@ fn of_goal(engine: &Engine, wish: &Wish, id: &str) -> Result<Trial, Failure> {
     let step = text(&goal.duty().name);
     Ok(Trial {
         watch,
-        warns: uses.checks.first().copied().unwrap_or(false),
+        warns: uses.checks.first().is_some_and(|it| it.warns),
         errands: goal.get("errands").clone(),
         about: format!("{id}, at {step}"),
-        origin,
+        origin: "its base".into(),
         company,
+        notes: uses.notes(goal.step_idx(), &step, watch),
         goal,
     })
 }
 
-/// How the steps of a goal use an extension
+/// How the steps of a goal use an extension. The current step comes first.
 struct Uses {
-    /// For each check with this name, whether the goal goes on if it fails. The one of the current step comes first.
-    checks: Vec<bool>,
+    checks: Vec<Check>,
     /// The positions of the gates that name it as a watcher
     watched: Vec<usize>,
 }
 
-fn uses(goal: &Goal, name: &str) -> Uses {
+struct Check {
+    /// The position of the step
+    at: usize,
+    /// Does the goal go on if it fails?
+    warns: bool,
+    /// Is it one of those that run after an errand?
+    errand: bool,
+}
+
+impl Uses {
+    /// What a trial at this step cannot show
+    fn notes(&self, at: usize, step: &str, watch: bool) -> Vec<String> {
+        if watch || self.checks.is_empty() {
+            return Vec::new();
+        }
+        let mut notes = Vec::new();
+        if self.checks.iter().all(|it| it.errand) {
+            notes.push(
+                "The goal has this check for its errands (`watch_checks`). Here it runs as a check of a step, so PEFLEET_ERRAND_KEY is empty. After an errand, pefleet would not park the goal: the errand would fail"
+                    .into(),
+            );
+        } else if !self.checks.iter().any(|it| it.at == at) {
+            notes.push(format!(
+                "The step {step} does not have this check, but another one does. What the check learns about its step is about {step}"
+            ));
+        }
+        notes
+    }
+}
+
+fn uses(goal: &Goal, is_it: &dyn Fn(&str) -> bool) -> Uses {
     let here = goal.step_idx();
-    let positions = [here]
-        .into_iter()
-        .chain((0..goal.step_count()).filter(|at| *at != here));
+    let others = (0..goal.step_count()).filter(|at| *at != here);
     let mut uses = Uses {
         checks: Vec::new(),
         watched: Vec::new(),
     };
-    for at in positions {
+    for at in [here].into_iter().chain(others) {
         let Some(step) = goal.step(at) else { continue };
-        for check in ["checks", "watch_checks"]
-            .iter()
-            .flat_map(|key| items(step.get(key)))
-        {
-            if check == name || get(check, "run") == name {
-                uses.checks.push(get(check, "on_fail") == "warn");
+        for key in ["checks", "watch_checks"] {
+            for check in items(step.get(key)) {
+                let name = check.as_str().or_else(|| get(check, "run").as_str());
+                if name.is_some_and(is_it) {
+                    uses.checks.push(Check {
+                        at,
+                        warns: get(check, "on_fail") == "warn",
+                        errand: key == "watch_checks",
+                    });
+                }
             }
         }
-        if items(step.get("watch"))
-            .iter()
-            .any(|watcher| watcher == name)
-        {
+        let mut watchers = items(step.get("watch")).iter().filter_map(Value::as_str);
+        if watchers.any(is_it) {
             uses.watched.push(at);
         }
     }
@@ -514,17 +543,28 @@ fn compared(trial: &Trial, repo: &Repo, sight: &Sight) -> Vec<String> {
                     "" => String::new(),
                     origin => format!("{origin} at "),
                 };
-                let commits = repo.commits_since(base);
+                let Some(commits) = repo.commits_since(base) else {
+                    let base = short(base);
+                    lines.push(format!(
+                        "{branch}, but git cannot compare it with {name}{base}"
+                    ));
+                    return lines;
+                };
                 lines.push(format!(
                     "{branch}, compared with {name}{}: {}, {files} not committed",
                     short(base),
                     count(commits, "commit")
                 ));
+                let itself = repo.current_branch().is_some_and(|it| it == trial.origin);
+                let other = "To compare with something else: --base REF";
                 if commits == 0 && sight.status.is_empty() {
-                    lines.push(
-                        "There is no difference at all, and most checks pass then. To compare with something else: --base REF"
-                            .into(),
-                    );
+                    lines.push(format!(
+                        "There is no difference at all, and most checks pass then. {other}"
+                    ));
+                } else if commits == 0 && itself {
+                    lines.push(format!(
+                        "This is the branch itself, so a check sees nothing of what is committed. {other}"
+                    ));
                 }
             }
             None => lines.push(format!("{branch}, without a base: {files} not committed")),
@@ -538,11 +578,12 @@ fn compared(trial: &Trial, repo: &Repo, sight: &Sight) -> Vec<String> {
         ));
     }
     lines.extend(trial.company.clone());
+    lines.extend(trial.notes.iter().cloned());
     lines
 }
 
 /// What is different in the working tree afterwards, one line each
-fn changed(before: &Sight, after: &Sight, trial: &Trial) -> Vec<String> {
+fn changed(repo: &Repo, before: &Sight, after: &Sight, trial: &Trial) -> Vec<String> {
     let mut lines = Vec::new();
     let who = match trial.company {
         Some(_) => "It, or the worker,",
@@ -553,7 +594,11 @@ fn changed(before: &Sight, after: &Sight, trial: &Trial) -> Vec<String> {
             true => "",
             false => " A check must not do that: pefleet would begin again.",
         };
-        lines.push(format!("{who} made a commit.{rule}"));
+        let did = match repo.is_ancestor(&before.head, &after.head) {
+            true => "made a commit",
+            false => "checked out another commit",
+        };
+        lines.push(format!("{who} {did}.{rule}"));
     }
     let is_new = |line: &&String| !before.status.contains(line);
     let new = after.status.iter().filter(is_new);
@@ -637,7 +682,20 @@ impl Report<'_> {
             _ => outcome.message.clone(),
         };
         if !said.is_empty() {
-            lines.push(said);
+            lines.push(said.clone());
+        }
+        if matches!(outcome.answer, Answer::Fix | Answer::Person)
+            && said.len() < extension::written(&self.places.out).len()
+        {
+            lines.push(
+                "(The rest is cut off. Nobody gets more than the first 4000 characters.)".into(),
+            );
+        }
+        let state = self.places.state.display().to_string();
+        if said.contains(&state) {
+            lines.push(format!(
+                "({state} is only for this run. In a goal, this is the state directory of the goal.)"
+            ));
         }
         let errors = extension::written(&self.places.err);
         if !errors.is_empty() {
@@ -674,10 +732,10 @@ impl Report<'_> {
         // After a commit, the answer does not matter.
         if let Some((before, when)) = again.filter(|_| self.commits[0] == self.commits[1]) {
             let then = match ask(before)? {
-                AfterCheck::Park { .. } => "park the goal".into(),
+                AfterCheck::Park { .. } => "park the goal.".into(),
                 next => in_words(&next),
             };
-            text += &format!("\n{when}: {then}.");
+            text += &format!("\n{when}: {then}");
         }
         Ok((text, false))
     }
@@ -698,6 +756,9 @@ impl Report<'_> {
                 "send the worker this errand, and the ground rules{}\nIts key is: {key}\nA goal never gets an errand for this key twice.",
                 quoted(&request)
             ),
+            AfterWatcher::Wait if self.settings.kernel.max_errands == 0 => {
+                "nothing, because errands are switched off (PEFLEET_MAX_ERRANDS is 0).".into()
+            }
             AfterWatcher::Wait => {
                 "wait with the errand until there is room for it (PEFLEET_MAX_ERRANDS).".into()
             }
@@ -728,7 +789,7 @@ impl Report<'_> {
 fn in_words(next: &AfterCheck) -> String {
     match next {
         AfterCheck::GoOn { warned: false } => "go on.".into(),
-        AfterCheck::GoOn { warned: true } => "go on, with a warning".into(),
+        AfterCheck::GoOn { warned: true } => "go on, with a warning.".into(),
         AfterCheck::Send(text) => {
             format!("send the worker this, and the ground rules{}", quoted(text))
         }

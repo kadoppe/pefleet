@@ -51,7 +51,7 @@ Usage: pefleet <command> [arguments]
                            Ends with its answer: 0, 10, 20 or 30, or 1 if it is broken. Options:
                              --watch             it is a watcher and not a check
                              --goal ID           try it on this goal, with a copy of its state directory
-                             --base REF          compare with this, not with where the branch has begun
+                             --base REF          compare with this, not with PEFLEET_BASE. Not with --goal
                              --for-real          let it change what it says it changes
   help                     show this text
   --version                print the version

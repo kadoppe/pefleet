@@ -282,6 +282,53 @@ fn what_it_is_compared_with() {
     assert!(tried.out.contains("git knows no commit here"));
 }
 
+/// The usual setting is the branch of the main checkout, and that can be the one with the work.
+#[test]
+fn a_branch_is_not_compared_with_itself_in_silence() {
+    let stage = scene();
+    write(&stage.dir.join("repo/new.txt"), "new");
+    extension(&stage, "mine", "exit 0");
+    let mut command = command(&stage, &["mine"]);
+    command.env_remove("PEFLEET_BASE");
+    let tried = outcome(&stage, command, "");
+    let part = "  This is the branch itself, so a check sees nothing of what is committed. To compare with something else: --base REF\n";
+    assert!(tried.out.contains(part), "{}{}", tried.out, tried.err);
+}
+
+#[test]
+fn what_an_author_could_misread() {
+    let stage = scene();
+    for (text, part) in [
+        (
+            "git checkout -q --detach HEAD~1",
+            "\nIt checked out another commit. A check",
+        ),
+        (
+            "printf 'x%.0s' {1..4100}; exit 10",
+            "\n(The rest is cut off. Nobody gets more than the first 4000 characters.)\n",
+        ),
+        (
+            "echo \"Write to $PEFLEET_GOAL_STATE/tested\"; exit 10",
+            "/state is only for this run. In a goal, this is the state directory of the goal.)\n",
+        ),
+    ] {
+        extension(&stage, "mine", text);
+        let tried = run(&stage, &["mine"]);
+        assert!(tried.out.contains(part), "{text}: {}", tried.out);
+    }
+    extension(&stage, "mine", "echo key; echo do it; exit 10");
+    let mut command = command(&stage, &["mine", "--watch"]);
+    command.env("PEFLEET_MAX_ERRANDS", "0");
+    let tried = outcome(&stage, command, "");
+    assert!(
+        tried
+            .out
+            .contains("nothing, because errands are switched off"),
+        "{}",
+        tried.out
+    );
+}
+
 #[test]
 fn a_check_that_changes_the_working_tree() {
     let stage = scene();
@@ -384,7 +431,7 @@ fn nothing_of_pefleet_changes() {
     assert_eq!(content(&stage.home()), before, "{}", tried.out);
     assert_eq!((tried.code, &*tried.err), (Some(10), ""), "{}", tried.out);
     for part in [
-        "in DIR/a, as a check of a, at impl\n  branch pefleet/a, compared with main at ",
+        "in DIR/a, as a check of a, at impl\n  branch pefleet/a, compared with its base at ",
         // Never `park`, although it is.
         "\na running impl DIR/a before\n",
         "If the next answer is 10 again: go on, with a warning.\n",
@@ -476,6 +523,46 @@ fn goals_that_have_no_directory() {
     let says = |id: &str| run(&stage, &["suite/ran", "--goal", id]).err;
     assert!(says("a").starts_with("pefleet: a has no directory to work in."));
     assert_eq!(says("b"), "pefleet: no such goal: b\n");
+}
+
+/// What a trial cannot show has to be said.
+#[test]
+fn a_check_that_is_not_one_of_the_current_step() {
+    let steps = json!([
+        {"name": "impl", "prompt": "x", "checks": ["mine"]},
+        {"name": "look", "type": "gate", "watch": ["seen"], "watch_checks": ["after"]},
+    ]);
+    let stage = with_goal(json!({"status": "gate", "step": 1, "steps": steps}));
+    extension(&stage, "mine", "exit 0");
+    extension(&stage, "after", "exit 20");
+    extension(&stage, "seen", "exit 0");
+    let elsewhere = run(&stage, &["mine", "--goal", "a"]).out;
+    assert!(
+        elsewhere.contains("  The step look does not have this check, but another one does."),
+        "{elsewhere}"
+    );
+    let errand = run(&stage, &["after", "--goal", "a"]).out;
+    assert!(
+        errand.contains("so PEFLEET_ERRAND_KEY is empty. After an errand, pefleet would not park"),
+        "{errand}"
+    );
+    // A path can lead to what the goal knows by its name.
+    let path = stage.home().join("extensions/seen");
+    let watcher = run(&stage, &[path.to_str().unwrap(), "--goal", "a"]).out;
+    assert!(
+        watcher.contains("as a watcher of a, at look\n"),
+        "{watcher}"
+    );
+}
+
+/// Otherwise `trunk/land` would take the commits of another goal for those of this one.
+#[test]
+fn a_goal_keeps_its_base() {
+    let stage = with_goal(json!({}));
+    let words = ["trunk/land", "--goal", "a", "--base", "main", "--for-real"];
+    let tried = run(&stage, &words);
+    let why = "pefleet: a goal has its own base, so --base does not go with --goal\n";
+    assert_eq!((tried.code, &*tried.err), (Some(1), why));
 }
 
 // --- Extensions that change something -------------------------------------------------
