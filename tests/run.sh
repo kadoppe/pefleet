@@ -40,6 +40,8 @@ setup() {
   # Settings from outside, or from a check in which this suite runs, must not count
   # shellcheck disable=SC2086
   unset ${!PEFLEET_@}
+  # git finds no repository above this directory, wherever TMPDIR is. One at its top would be found
+  export GIT_CEILING_DIRECTORIES="${T%/*}"
   export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex"
   export PEFLEET_BACKEND="${TEST_BACKEND:-herdr}" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   # Every backend reports through the stub, so that no test raises a real desktop notification

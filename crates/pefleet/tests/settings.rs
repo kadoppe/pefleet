@@ -28,6 +28,9 @@ impl Start {
             arguments: vec!["list".into()],
             dir: dir.to_path_buf(),
         };
+        for (name, value) in common::git_env() {
+            given.environment.extend(value.map(|value| (name, value)));
+        }
         for (name, value) in environment {
             given.environment.insert(name.into(), value.into());
         }

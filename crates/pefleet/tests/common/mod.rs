@@ -276,10 +276,12 @@ pub fn warn(text: &str) -> Fact {
 
 /// What git gets in tests. The settings of the user, such as signing and hooks, must not interfere.
 /// And when the tests run inside a hook or a rebase, git has told its children about the repository
-/// that this is about. With GIT_DIR, the tests would commit to that one.
+/// that this is about. With GIT_DIR, the tests would commit to that one. Nor is there a repository above the
+/// directory of a test, wherever that is: pefleet would look there for a queue.
 pub fn git_env() -> Vec<(OsString, Option<OsString>)> {
     let inherited = std::env::vars_os().map(|(name, _)| name);
     let inherited = inherited.filter(|name| name.to_string_lossy().starts_with("GIT_"));
+    let ceiling = std::env::temp_dir().canonicalize().unwrap();
     let own = [
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -289,6 +291,8 @@ pub fn git_env() -> Vec<(OsString, Option<OsString>)> {
         ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
     ]
     .map(|(name, value)| (name.into(), Some(value.into())));
+    let own = own.into_iter();
+    let own = own.chain([("GIT_CEILING_DIRECTORIES".into(), Some(ceiling.into()))]);
     inherited.map(|name| (name, None)).chain(own).collect()
 }
 
