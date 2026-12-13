@@ -89,6 +89,25 @@ fn defaults_are_those_of_pefleet_sh() {
     assert_eq!(settings.values().len(), count + 2);
 }
 
+/// The defaults that `texts/environment.txt` does not show, because a stage sets them. From the table in README.md,
+/// and the names of the programs.
+#[test]
+fn defaults_that_a_stage_replaces() {
+    let loaded = Start::new(&[]).load();
+    for (name, default) in [
+        ("PEFLEET_BACKEND", "herdr"),
+        ("PEFLEET_HERDR", "herdr"),
+        ("PEFLEET_REX", "rex"),
+        ("PEFLEET_PS", "ps"),
+        ("PEFLEET_NOTIFY", ""),
+        ("PEFLEET_AGENT_ARGS", ""),
+        ("PEFLEET_REX_ENTER_DELAY", "1"),
+        ("PEFLEET_TRANSCRIPT_ROOT", "/somebody/.claude/projects"),
+    ] {
+        assert_eq!(value(&loaded, name), default, "{name}");
+    }
+}
+
 #[test]
 fn the_file_wins_over_the_environment_unless_it_gives_way() {
     let conf = r#"

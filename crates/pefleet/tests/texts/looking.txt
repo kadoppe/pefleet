@@ -1,0 +1,65 @@
+=== an empty queue
+$ pefleet list
+ID  STATUS  STEP  QUIET  WAITING-ON  NOTE
+$ pefleet next
+$ pefleet gates
+$ pefleet check
+OK
+
+=== goals that wait
+$ pefleet list
+ID  STATUS     STEP     QUIET  WAITING-ON        NOTE
+a   done       -        -      -                 -
+b   launching  -        -      -                 -
+c   pending    -        -      after:b,res:ＤＢ  -
+d   pending    -        -      (ready)           -
+e   waiting    2/2 two  -      (ready)           -
+f   pending    -        -      res:y             -
+g   waiting    -        -      (ready)           has feedback to address
+h   park       -        -      -                 why\nnot
+i   park       -        -      -                 meets its completion conditions (check, then accept or done). Parked because: why
+j   park       -        -      -                 -
+k   pending    -        -      res:r             -
+$ pefleet next
+e
+g
+d
+$ pefleet gates
+$ pefleet check
+OK
+
+=== gates
+$ pefleet list
+ID       STATUS  STEP        QUIET  WAITING-ON  NOTE
+plain    gate    2/2 review  -      -           waiting for review
+held     gate    2/2 review  -      -           waiting for review (holding resources): look at\tthe \\ and\nthe rest (warnings from a/b, b)
+there    gate    2/2 review  -      -           waiting for review; github/ci: cannot tell ; other: null
+gone     done    2/2 review  -      -           warnings from a; not watched, because its worker is gone
+errand   gate    2/2 review  ?      -           waiting for review; working on an errand from github/ci: long long long long long long long long long long long long long long long long long long long long 
+sending  gate    2/2 review  ?      -           waiting for review; working on an errand from github/ci: fix
+queued   gate    2/2 review  -      -           waiting for review; an errand waits for limit,res:r
+cleaned  done    2/2 review  -      -           -
+$ pefleet next
+$ pefleet gates
+{"goal":"plain","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/plain","worktree":null,"commit":null,"errand":false}
+{"goal":"held","gate":"review","since":1700000000,"note":"look at\tthe \\ and\nthe rest","hold":true,"branch":"pefleet/held","worktree":"/w","commit":"abc","errand":false}
+{"goal":"there","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/there","worktree":null,"commit":null,"errand":false}
+{"goal":"errand","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/errand","worktree":null,"commit":null,"errand":true}
+{"goal":"sending","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/sending","worktree":null,"commit":null,"errand":true}
+{"goal":"queued","gate":"review","since":1700000000,"note":null,"hold":false,"branch":"pefleet/queued","worktree":null,"commit":null,"errand":false}
+$ pefleet check
+OK
+
+=== running goals
+$ pefleet list
+ID    STATUS   STEP  QUIET  WAITING-ON  NOTE
+a     running  -     2h30m  -           -
+b     running  -     2h30m  -           waiting for a command (Bash)
+c     running  -     1h30m  -           -
+d     running  -     1h30m  -           waiting for a command (in the background)
+none  running  -     ?      -           -
+$ pefleet next
+$ pefleet gates
+$ pefleet check
+OK
+

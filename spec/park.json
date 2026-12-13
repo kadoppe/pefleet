@@ -811,6 +811,13 @@
     "refuse": {"kind": "stale", "text": "a changed in the meantime, so nothing was done"}
   },
   {
+    "name": "it was not parked when the person asked, and has moved on since",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "token": "t1"}]},
+    "event": {"type": "accept", "goal": "a", "facts": {}, "seen": ["running", "t1", null, null, null, false]},
+    "refuse": {"kind": "no", "text": "a is not parked"}
+  },
+  {
     "name": "the declaration of the step before does not count for a step that was never sent",
     "now": 10000,
     "queue": {

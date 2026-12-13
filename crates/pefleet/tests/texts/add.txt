@@ -1,0 +1,124 @@
+$ pefleet add a x
+! pefleet: no queue at DIR/home/queue.json (create it with: pefleet.sh init)
+(exit code 1)
+$ pefleet init
+Created DIR/home/queue.json
+$ pefleet init
+! pefleet: already exists: DIR/home/queue.json
+(exit code 1)
+$ pefleet add a Do it\nwell & "fully" é\n
+Added a
+$ pefleet add b x --resources db,,x --after a, --timeout-min 45 --cwd sub --base main --backend rex --branch topic/b --agent-args --model opus --artifact {{state}}/x --artifact y --copy .env --setup make --steps-file DIR/steps.json
+Added b
+$ pefleet add c x --pipeline mine --setup  --after b
+Added c
+$ pefleet add d x --steps-file DIR/null.json --timeout-min null --base 
+Added d
+$ pefleet add a x
+! duplicate ID: a
+! several goals use the branch pefleet/a: a, a
+(exit code 1)
+$ pefleet add e x --after nobody --backend tmux
+! e: invalid backend: tmux
+! e: unknown goal in after: nobody
+! dependencies form a cycle or cannot be resolved: e
+(exit code 1)
+$ pefleet add f x --branch topic/b --cwd sub
+! several goals use the branch topic/b: b, f
+(exit code 1)
+$ pefleet add g x --pipeline lost
+! g: no such file in prompts: lost.md
+(exit code 1)
+$ pefleet add g x --pipeline nothing
+! pefleet: no such pipeline: nothing
+(exit code 1)
+$ pefleet add g x --pipeline ../x
+! pefleet: malformed pipeline name: ../x
+(exit code 1)
+$ pefleet add g x --steps-file DIR/broken.json
+! pefleet: cannot read the step definitions: DIR/broken.json
+(exit code 1)
+$ pefleet add g x --steps-file DIR/steps.json --pipeline mine
+! pefleet: use either --pipeline or --steps-file
+(exit code 1)
+$ pefleet add g x --nope
+! pefleet: unknown option: --nope
+(exit code 1)
+$ pefleet add g 
+! pefleet: usage: add <id> <prompt> [--after a,b@STEP] [--resources r,s] [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]
+(exit code 1)
+
+=== queue.json
+{
+  "version": 1,
+  "goals": [
+    {
+      "id": "a",
+      "prompt": "Do it\nwell & \"fully\" é\n",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "pending"
+    },
+    {
+      "id": "b",
+      "prompt": "x",
+      "cwd": "sub",
+      "after": [
+        "a"
+      ],
+      "resources": [
+        "db",
+        "x"
+      ],
+      "status": "pending",
+      "timeout_min": 45,
+      "base": "main",
+      "backend": "rex",
+      "branch": "topic/b",
+      "agent_args": "--model opus",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "x"
+        }
+      ],
+      "copy": [
+        ".env"
+      ],
+      "setup": "make",
+      "done_when": {
+        "artifacts": [
+          "{{state}}/x",
+          "y"
+        ]
+      }
+    },
+    {
+      "id": "c",
+      "prompt": "x",
+      "cwd": "DIR",
+      "after": [
+        "b"
+      ],
+      "resources": [],
+      "status": "pending",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "é é",
+          "timeout_min": 1.5
+        }
+      ],
+      "setup": ""
+    },
+    {
+      "id": "d",
+      "prompt": "x",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "pending"
+    }
+  ]
+}

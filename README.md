@@ -846,7 +846,7 @@ To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLE
 
 The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
 
-GitHub Actions runs this suite and the Rust tests on macOS and Linux, for every pull request and every push to `main`.
+GitHub Actions runs this suite on macOS and Linux, for `pefleet.sh` and for the Rust version in `crates/`, and also the Rust tests. It does so for every pull request and every push to `main`.
 
 ## License
 

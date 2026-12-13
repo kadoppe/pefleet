@@ -1,0 +1,20 @@
+$ pefleet init
+Created DIR/home/queue.json
+$ pefleet add a Do it
+Added a
+$ pefleet tick
+! TIME INFO a: created the worktree DIR/repo.worktrees/a (branch pefleet/a, from HEAD)
+! TIME START a: pf-a
+$ pefleet tick
+! TIME DONE a
+
+=== calls.log
+agent get pf-a
+workspace create --cwd DIR/repo.worktrees/a --label pefleet:a --no-focus
+worktree open --cwd DIR/repo --path DIR/repo.worktrees/a --label pefleet:a --no-focus
+agent start pf-a --kind claude --pane w1:p1 -- --model opus
+agent get pf-a
+agent prompt pf-a Do it
+agent get pf-a
+agent get pf-a
+agent read pf-a --source recent-unwrapped --lines 400

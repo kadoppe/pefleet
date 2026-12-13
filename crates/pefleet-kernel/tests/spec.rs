@@ -1,6 +1,7 @@
 //! Runs the rule data in `spec/`. `spec/README.md` describes the format.
 
 use pefleet_kernel::json::same;
+use pefleet_kernel::problems::{branch_clashes, problems};
 use pefleet_kernel::*;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -74,6 +75,17 @@ struct View {
     outlook: Option<Value>,
 }
 
+/// `problems.json`: what is wrong with a queue
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Unsound {
+    name: String,
+    queue: Value,
+    problems: Option<Vec<String>>,
+    branch_clashes: Option<Vec<String>>,
+    unreadable: Option<String>,
+}
+
 #[test]
 fn rule_data() {
     let mut wrong = Vec::new();
@@ -87,7 +99,7 @@ fn rule_data() {
     files.sort();
     for file in files {
         let name = file.file_name().unwrap().to_str().unwrap().to_string();
-        if name == "views.json" {
+        if name == "views.json" || name == "problems.json" {
             continue; // these have a test of their own
         }
         let text = std::fs::read_to_string(&file).unwrap();
@@ -162,6 +174,27 @@ fn wrong_views(case: &View) -> Vec<String> {
         format!("{name}: {what}\nexpected: {expected}\nactual:   {actual}")
     };
     answers.into_iter().map(report).collect()
+}
+
+#[test]
+fn problem_data() {
+    let text = std::fs::read_to_string(format!("{SPEC}/problems.json")).unwrap();
+    let cases: Vec<Unsound> = serde_json::from_str(&text).expect("problems.json");
+    assert!(!cases.is_empty(), "problems.json is empty");
+    for case in cases {
+        let name = &case.name;
+        assert_eq!(problems(&case.queue).ok(), case.problems, "{name}");
+        if let Some(clashes) = &case.branch_clashes {
+            let prefix = Config::default().branch_prefix;
+            assert_eq!(&branch_clashes(&case.queue, &prefix), clashes, "{name}");
+        }
+        let queue = Queue::from_json(case.queue);
+        let read = queue.and_then(|queue| queue.check_types());
+        // A queue with problems may also be unreadable without the case saying so.
+        if case.unreadable.is_some() || case.problems.is_some_and(|found| found.is_empty()) {
+            assert_eq!(read.err(), case.unreadable, "{name}");
+        }
+    }
 }
 
 fn expand(states: States) -> Vec<Case> {

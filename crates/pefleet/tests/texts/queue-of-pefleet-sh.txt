@@ -1,0 +1,307 @@
+{
+  "version": 1,
+  "goals": [
+    {
+      "id": "gate",
+      "prompt": "do it",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "gate",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "ONE"
+        },
+        {
+          "name": "look",
+          "type": "gate"
+        },
+        {
+          "name": "two",
+          "prompt": "TWO"
+        }
+      ],
+      "claimed_at": NOW,
+      "workdir": "DIR",
+      "backend": "herdr",
+      "pane": "w1:p1",
+      "workspace": "w1",
+      "token": "70600de5",
+      "agent": "pf-gate",
+      "nudges": 0,
+      "attempts": {
+        "one": 1
+      },
+      "prompt_sends": 1,
+      "started_at": NOW,
+      "step_started_at": NOW,
+      "prompted_step": 0,
+      "step": 1,
+      "gate_since": NOW
+    },
+    {
+      "id": "sent-back",
+      "prompt": "do it",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "waiting",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "ONE"
+        },
+        {
+          "name": "look",
+          "type": "gate"
+        }
+      ],
+      "claimed_at": NOW,
+      "workdir": "DIR",
+      "backend": "herdr",
+      "pane": "w2:p1",
+      "workspace": "w2",
+      "token": "39cc6aaa",
+      "agent": "pf-sent-back",
+      "nudges": 0,
+      "attempts": {
+        "one": 1
+      },
+      "prompt_sends": 1,
+      "started_at": NOW,
+      "step_started_at": NOW,
+      "step": 0,
+      "feedback": [
+        {
+          "step": "one",
+          "from": "look",
+          "text": "once more",
+          "at": NOW,
+          "source": "human",
+          "via": "cli"
+        }
+      ],
+      "reserved": false
+    },
+    {
+      "id": "parked",
+      "prompt": "do it",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "park",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "ONE"
+        },
+        {
+          "name": "two",
+          "prompt": "TWO"
+        }
+      ],
+      "claimed_at": NOW,
+      "workdir": "DIR",
+      "backend": "herdr",
+      "pane": "w3:p1",
+      "workspace": "w3",
+      "token": "34332088",
+      "agent": "pf-parked",
+      "nudges": 0,
+      "attempts": {
+        "one": 1
+      },
+      "prompt_sends": 1,
+      "started_at": NOW,
+      "step_started_at": NOW,
+      "prompted_step": 0,
+      "park_reason": "needs a human decision: please choose an approach",
+      "parked_at": NOW
+    },
+    {
+      "id": "errand",
+      "prompt": "do it",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "gate",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "ONE"
+        },
+        {
+          "name": "look",
+          "type": "gate",
+          "watch": [
+            "ci"
+          ]
+        }
+      ],
+      "claimed_at": NOW,
+      "workdir": "DIR",
+      "backend": "herdr",
+      "pane": "w4:p1",
+      "workspace": "w4",
+      "token": "79a127f8",
+      "agent": "pf-errand",
+      "nudges": 0,
+      "attempts": {
+        "one": 1
+      },
+      "prompt_sends": 1,
+      "started_at": NOW,
+      "step_started_at": NOW,
+      "prompted_step": 0,
+      "step": 1,
+      "gate_since": NOW,
+      "watched_at": NOW,
+      "errand": {
+        "watcher": "ci",
+        "key": "ci:1",
+        "text": "The build fails",
+        "at": NOW,
+        "sender": 20619,
+        "sent_at": NOW
+      },
+      "errands": [
+        {
+          "key": "ci:1",
+          "watcher": "ci",
+          "gate": "look",
+          "at": NOW
+        }
+      ]
+    },
+    {
+      "id": "watched",
+      "prompt": "do it",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "done",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "ONE"
+        },
+        {
+          "name": "look",
+          "type": "gate",
+          "watch": [
+            "ci"
+          ]
+        }
+      ],
+      "claimed_at": NOW,
+      "workdir": "DIR",
+      "backend": "herdr",
+      "pane": "w5:p1",
+      "workspace": "w5",
+      "token": "6a34533f",
+      "agent": "pf-watched",
+      "nudges": 0,
+      "attempts": {
+        "one": 1
+      },
+      "prompt_sends": 1,
+      "started_at": NOW,
+      "step_started_at": NOW,
+      "prompted_step": 0,
+      "step": 1,
+      "watched_at": NOW,
+      "approvals": [
+        {
+          "gate": "look",
+          "at": NOW,
+          "source": "human",
+          "via": "cli"
+        }
+      ],
+      "done_at": NOW
+    },
+    {
+      "id": "declared",
+      "prompt": "do it",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "running",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "ONE"
+        },
+        {
+          "name": "two",
+          "prompt": "TWO"
+        }
+      ],
+      "claimed_at": NOW,
+      "workdir": "DIR",
+      "backend": "herdr",
+      "pane": "w6:p1",
+      "workspace": "w6",
+      "token": "6525673d",
+      "agent": "pf-declared",
+      "nudges": 0,
+      "attempts": {
+        "one": 1
+      },
+      "prompt_sends": 1,
+      "started_at": NOW,
+      "step_started_at": NOW,
+      "prompted_step": 0
+    },
+    {
+      "id": "busy",
+      "prompt": "do it",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "running",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "ONE"
+        },
+        {
+          "name": "two",
+          "prompt": "TWO"
+        }
+      ],
+      "claimed_at": NOW,
+      "workdir": "DIR",
+      "backend": "herdr",
+      "pane": "w7:p1",
+      "workspace": "w7",
+      "token": "3ad15f3c",
+      "agent": "pf-busy",
+      "nudges": 0,
+      "attempts": {
+        "one": 1
+      },
+      "prompt_sends": 1,
+      "started_at": NOW,
+      "step_started_at": NOW,
+      "prompted_step": 0
+    },
+    {
+      "id": "behind",
+      "prompt": "do it",
+      "cwd": "DIR",
+      "after": [
+        "declared"
+      ],
+      "resources": [],
+      "status": "pending",
+      "steps": [
+        {
+          "name": "one",
+          "prompt": "ONE"
+        }
+      ]
+    }
+  ]
+}

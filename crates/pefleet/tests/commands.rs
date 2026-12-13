@@ -3,109 +3,14 @@
 
 mod common;
 
-use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::symlink;
-use std::path::Path;
-use std::process::{Command, Stdio};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::Command;
 
-use common::{Stage, Version, read, repository, run_git, write};
+use common::{Stage, Version, now, outcome, put, read, repository, run, run_git, worker, write};
 use serde_json::{Value, json};
 
 const BACKENDS: [&str; 2] = ["herdr", "rex"];
-
-fn now() -> i64 {
-    let since = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-    since.as_secs() as i64
-}
-
-/// Write the directory of the stage as DIR, times of the last minutes as NOW, and commits as COMMIT.
-fn plain(stage: &Stage, text: &str) -> String {
-    let text = text.replace(&*stage.dir.to_string_lossy(), "DIR");
-    let mut plain = String::new();
-    for word in text.split_inclusive(|c: char| !c.is_ascii_alphanumeric()) {
-        let end = word.trim_end_matches(|c: char| !c.is_ascii_alphanumeric());
-        let recent = |time: i64| (now() - 300..=now()).contains(&time);
-        if end.len() == 40 && end.bytes().all(|b| b.is_ascii_hexdigit()) {
-            plain += &word.replace(end, "COMMIT");
-        } else if end.parse().is_ok_and(recent) {
-            plain += &word.replace(end, "NOW");
-        } else {
-            plain += word;
-        }
-    }
-    let lines = plain.split_inclusive('\n').map(|line| {
-        let shape: String = line.chars().take(20).map(digit_as_0).collect();
-        if shape == "0000-00-00 00:00:00 " {
-            format!("TIME {}", &line[20..])
-        } else {
-            line.into()
-        }
-    });
-    lines.collect()
-}
-
-fn digit_as_0(c: char) -> char {
-    if c.is_ascii_digit() { '0' } else { c }
-}
-
-/// Every file below a directory, with its content
-fn files(stage: &Stage, dir: &Path, found: &mut BTreeMap<String, String>) {
-    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            found.insert(plain(stage, &format!("{}/", path.display())), String::new());
-            files(stage, &path, found);
-        } else {
-            found.insert(
-                plain(stage, &path.to_string_lossy()),
-                plain(stage, &read(&path)),
-            );
-        }
-    }
-}
-
-#[derive(Debug, PartialEq)]
-struct Outcome {
-    code: Option<i32>,
-    out: String,
-    err: String,
-    files: BTreeMap<String, String>,
-    notes: String,
-}
-
-/// Run a command in `repo`, or in the top of the stage without one.
-fn run(stage: &Stage, version: Version, backend: &str, words: &[&str], input: &str) -> Outcome {
-    let mut command = stage.command(version.path(), backend);
-    let repo = stage.dir.join("repo");
-    if repo.exists() {
-        command.current_dir(&repo).env("PWD", &repo);
-    }
-    let words: Vec<String> = words
-        .iter()
-        .map(|word| word.replace("DIR", &stage.dir.to_string_lossy()))
-        .collect();
-    command.args(&words);
-    outcome(stage, command, input)
-}
-
-fn outcome(stage: &Stage, mut command: Command, input: &str) -> Outcome {
-    let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
-    let mut child = command.stderr(Stdio::piped()).spawn().unwrap();
-    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
-    let output = child.wait_with_output().unwrap();
-    let mut found = BTreeMap::new();
-    files(stage, &stage.home(), &mut found);
-    Outcome {
-        code: output.status.code(),
-        out: plain(stage, &String::from_utf8(output.stdout).unwrap()),
-        err: plain(stage, &String::from_utf8(output.stderr).unwrap()),
-        files: found,
-        notes: plain(stage, &read(&stage.stub.join("notify.log"))),
-    }
-}
 
 /// Prepare two stages alike, and run the commands on both, one after the other. Returns what the last one
 /// printed, so that a test can make sure that it compares the right thing.
@@ -138,19 +43,6 @@ fn same_except(
         last = rust.out + &rust.err;
     }
     last
-}
-
-fn put(stage: &Stage, goals: &Value) {
-    let queue = json!({"version": 1, "goals": goals});
-    let text = serde_json::to_string_pretty(&queue).unwrap() + "\n";
-    write(&stage.queue(), &text);
-}
-
-/// An agent that the terminal knows, whatever the terminal is
-fn worker(stage: &Stage, name: &str, pane: &str) {
-    stage.agent(name, "idle 1");
-    write(&stage.stub.join("blocks").join(pane), name);
-    write(&stage.stub.join("pane").join(name), pane);
 }
 
 // --- Looking at queues ------------------------------------------------------------

@@ -1,0 +1,18 @@
+$ pefleet check
+! pefleet: several goals use the branch same: a, b
+! b: no such file in prompts: none.md
+! b: no such file in extensions: no/check
+! b: no such file in extensions: mine
+! b: no such file in extensions: no/such
+(exit code 1)
+$ pefleet check
+! dependencies form a cycle or cannot be resolved: a
+(exit code 1)
+$ pefleet list
+ID  STATUS  STEP  QUIET  WAITING-ON  NOTE
+a   -       -     -      -
+b   odd     -     -      -           -
+$ pefleet tick
+! dependencies form a cycle or cannot be resolved: a
+! pefleet: queue.json has problems
+(exit code 1)

@@ -1,0 +1,101 @@
+$ pefleet approve a
+! TIME APPROVE a: approved 3/6 first
+! TIME GATE a: waiting for a person at 4/6 second
+$ pefleet approve a
+a: the next round starts step 5/6 three (use run or tick if no daemon is running)
+! TIME APPROVE a: approved 4/6 second
+$ pefleet approve a
+! pefleet: a is not waiting at a gate
+(exit code 1)
+$ pefleet approve b
+! TIME APPROVE b: approved 6/6 last
+! TIME DONE b
+$ pefleet approve c
+! pefleet: the worker of c is on an errand from w, which may still change the result. Approve when it has ended (see list), or reject to cancel it
+(exit code 1)
+$ pefleet approve nobody
+! pefleet: nobody is not waiting at a gate
+(exit code 1)
+$ pefleet rm c
+! pefleet: the worker of c is on an errand. Cancel it first (reject, done or reset)
+(exit code 1)
+$ pefleet reject c Not yet\n --to one
+c: the next round resumes it with your feedback (use run or tick if no daemon is running)
+! TIME REJECT c: sent back to step 1/6 one
+$ pefleet reject d -
+d: the next round resumes it with your feedback (use run or tick if no daemon is running)
+! TIME REJECT d: sent back to step 2/6 two
+$ pefleet reject g x --to three
+! pefleet: three is not a work step at or before the current one
+(exit code 1)
+$ pefleet reject g x --to first
+! pefleet: first is not a work step at or before the current one
+(exit code 1)
+$ pefleet reject g x --to 
+g: the next round resumes it with your feedback (use run or tick if no daemon is running)
+! TIME REJECT g: sent back to step 2/6 two
+$ pefleet reject e x
+! pefleet: e has no work step before the current one (use continue to resume the same step)
+(exit code 1)
+$ pefleet reject f x
+! pefleet: f is neither at a gate nor parked (status: running)
+(exit code 1)
+$ pefleet reject nobody x
+! pefleet: nobody is neither at a gate nor parked (status: none)
+(exit code 1)
+$ pefleet reject g x --nope
+! pefleet: unknown option: --nope
+(exit code 1)
+$ pefleet reject g
+! pefleet: usage: reject <id> <feedback, or - to read standard input> [--to STEP]
+(exit code 1)
+$ pefleet continue nobody
+! pefleet: nobody is not parked
+(exit code 1)
+$ pefleet continue a go on
+! pefleet: a is not parked
+(exit code 1)
+$ pefleet accept nobody
+! pefleet: nobody is not parked
+(exit code 1)
+$ pefleet accept a
+! pefleet: a is not parked
+(exit code 1)
+$ pefleet accept e
+! pefleet: e does not meet its completion conditions: the worker has not been given this step (use done to finish it anyway, or continue to resume the work)
+(exit code 1)
+$ pefleet rm f
+! pefleet: f is running. Stop it first (done or reset)
+(exit code 1)
+$ pefleet rm nobody
+! pefleet: no such goal: nobody
+(exit code 1)
+$ pefleet done f
+! TIME MARK f: set to done by a person
+$ pefleet rm f
+Removed f
+$ pefleet reset g
+! TIME MARK g: set to pending by a person
+$ pefleet reset nobody
+! pefleet: no such goal: nobody
+(exit code 1)
+
+=== pefleet.log
+TIME APPROVE a: approved 3/6 first
+TIME GATE a: waiting for a person at 4/6 second
+TIME APPROVE a: approved 4/6 second
+TIME APPROVE b: approved 6/6 last
+TIME DONE b
+TIME REJECT c: sent back to step 1/6 one
+TIME REJECT d: sent back to step 2/6 two
+TIME REJECT g: sent back to step 2/6 two
+TIME MARK f: set to done by a person
+TIME MARK g: set to pending by a person
+
+=== the goals, without their steps
+{"id":"a","prompt":"x","status":"waiting","step":4,"branch":"pefleet/a","repo":"DIR/repo","warnings":[{"step":"two","check":"c"}],"approvals":[{"gate":"first","at":NOW,"source":"human","via":"cli"},{"gate":"second","at":NOW,"source":"human","via":"cli"}],"reached":{"second":{"at":NOW,"commit":"COMMIT"},"three":{"at":NOW,"commit":"COMMIT"}},"reserved":false}
+{"id":"b","prompt":"x","status":"done","step":5,"branch":"pefleet/none","repo":"DIR/repo","watching":{"w":{"note":"n"}},"approvals":[{"gate":"last","at":NOW,"source":"human","via":"cli"}],"done_at":NOW}
+{"id":"c","prompt":"x","status":"waiting","step":0,"branch":"pefleet/a","repo":"DIR/repo","errands":[{"key":"k","result":"cancelled","ended_at":NOW}],"feedback":[{"step":"one","from":"first","text":"Not yet\n","at":NOW,"source":"human","via":"cli"}],"reserved":false,"nudges":0}
+{"id":"d","prompt":"x","status":"waiting","step":1,"branch":"pefleet/a","repo":"DIR/repo","feedback":[{"step":"two","from":"three","text":"Fix it\n- and this","at":NOW,"source":"human","via":"cli"}],"reserved":false,"nudges":0}
+{"id":"e","prompt":"x","status":"park","step":0,"gate_since":5,"branch":"pefleet/a","repo":"DIR/repo","watching":{"w":{"note":"n"}}}
+{"id":"g","prompt":"x","status":"pending","branch":"pefleet/a","repo":"DIR/repo","worktree":"/w","feedback":[{"step":"two","from":"second","text":"x","at":NOW,"source":"human","via":"cli"}],"reserved":false,"nudges":0,"marked_by_human_at":NOW}
