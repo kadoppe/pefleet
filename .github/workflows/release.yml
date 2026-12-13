@@ -108,7 +108,7 @@ jobs:
 
   # The suite tests the executable out of the archive that the release gets, so what is published is what was
   # tested. The archive keeps the executable bit, which an artifact loses. download-artifact fails if the
-  # checksum is not that of the upload. Unlike CI, this runs every test on each of the terminals.
+  # checksum is not that of the upload. Unlike CI, this runs every test on each terminal in the list.
   suite:
     name: Suite on ${{ matrix.backend }} (${{ matrix.platform.target }})
     needs: [version, build]

@@ -8,7 +8,8 @@
 #     terminal_test_*   the subject is what pefleet asks of the terminal, or what that answers. On every terminal
 #     herdr_test_*, rex_test_*, tmux_test_*   only this terminal can do it, or the test needs it. Only there
 #   --group GROUP        only what belongs to general, herdr, rex or tmux
-#   --all-on TERMINAL    every test there is, on herdr, rex or tmux. The release does this
+#   --all-on TERMINAL    every test there is, on herdr, rex or tmux, for a release. Only a test that needs another
+#                        terminal still uses that
 #   --slowest N          list the N slowest ones at the end
 #   PEFLEET_UNDER_TEST   path of the executable to test (default: target/release/pefleet of this repository)
 #   TEST_JOBS            how many tests run at the same time (default: the number of cores)
@@ -40,9 +41,10 @@ PEFLEET="$(cd "$(dirname "$PEFLEET")" && pwd)/$(basename "$PEFLEET")"
 unset PEFLEET_UNDER_TEST
 TERMINALS="herdr rex tmux"
 GENERAL_ON=herdr
-# How many tests have a name that begins with test_. A new one in this file changes the number, and then nothing runs:
-# so nobody forgets to think about which terminals it needs.
-GENERAL_TESTS=371
+# How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
+# and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
+# get a conflict here.
+GENERAL_TESTS=369-633553235
 
 # --- The environment of each test ---------------------------------------------
 # Each test runs in a subshell with a temporary directory of its own as the working directory.
@@ -2034,7 +2036,7 @@ test_run_exits_when_nothing_can_progress() {
   ng test -e "$PEFLEET_HOME/daemon.pid"
 }
 
-test_run_survives_an_update() {
+terminal_test_run_survives_an_update() {
   # Replace the executable under a running daemon, which must not notice
   local real="$PEFLEET"; cp "$PEFLEET" "$T/installed"; PEFLEET="$T/installed"
   quiet p add a "A"; quiet p add b "B" --after a
@@ -3733,7 +3735,7 @@ test_daemon_that_stops_during_an_errand() {
   ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
 }
 
-test_errand_that_was_being_sent_when_the_daemon_stopped() {
+terminal_test_errand_that_was_being_sent_when_the_daemon_stopped() {
   on_errand a; echo 'exit 0' | ci; set_queue ".goals[0].errand |= (.sent_at = null | .sender = $$)"
   quiet p tick; eq null "$(field a .errand.sent_at)" "another process is still sending it"
   set_queue '.goals[0].errand.at -= 100000'; quiet p tick; ok has_field a .errand.sent_at
@@ -4795,9 +4797,10 @@ test_suite_runs_each_test_where_its_name_says() {
 
 test_suite_wants_to_know_where_a_new_test_runs() {
   local name why
-  for name in test_new:"set GENERAL_TESTS to" terminl_test_new:"says no group"; do
+  for name in test_new:"set GENERAL_TESTS to" terminl_test_new:"says no group" swapped:"set GENERAL_TESTS to"; do
     why="${name#*:}"; name="${name%%:*}"; mkdir "$T/$name"
-    awk -v new="$name() { :; }" '/^# --- Running the tests/ { print new } { print }' "$ROOT/tests/run.sh" > "$T/$name/run.sh"
+    if [ "$name" = swapped ]; then sed 's/^test_stale_lock_is/test_old_lock_is/' "$ROOT/tests/run.sh" > "$T/$name/run.sh"
+    else awk -v new="$name() { :; }" '/^# --- Running the tests/ { print new } { print }' "$ROOT/tests/run.sh" > "$T/$name/run.sh"; fi
     OUT=$(PEFLEET_UNDER_TEST="$PEFLEET" "$BASH" "$T/$name/run.sh" stale_lock_is 2>&1); RC=$?; answers 2 "$why"
   done
 }
@@ -4958,11 +4961,12 @@ trap 'rm -rf "${TMPDIR:?}"' EXIT
 declare -F | awk '$3 ~ /test_/ {print $3}' > "$TMPDIR/names"
 stray=$(grep -vE "^((terminal|${TERMINALS// /|})_)?test_" "$TMPDIR/names" | paste -s -d ' ' -)
 [ -z "$stray" ] || { echo "the beginning of these names says no group, see the top of this file: $stray" >&2; exit 2; }
-found=$(grep -c '^test_' "$TMPDIR/names")
-[ "$found" -eq "$GENERAL_TESTS" ] || { cat >&2 <<END
-$found tests have a name that begins with test_, and GENERAL_TESTS is $GENERAL_TESTS.
+general=$(grep '^test_' "$TMPDIR/names" | LC_ALL=C sort)
+found="$(grep -c . <<< "$general")-$(cksum <<< "$general" | cut -d ' ' -f 1)"
+[ "$found" = "$GENERAL_TESTS" ] || { cat >&2 <<END
+The tests whose names begin with test_ are no longer those that GENERAL_TESTS stands for ($GENERAL_TESTS).
 Such a test runs on one terminal only. If a new one is about what the terminal is asked or answers, call it
-terminal_test_... instead. If not, or if you have removed one, set GENERAL_TESTS to $found.
+terminal_test_... instead. If not, or if you have removed or renamed one, set GENERAL_TESTS to $found.
 END
   exit 2; }
 # One line for each run of a test: its name and the terminal

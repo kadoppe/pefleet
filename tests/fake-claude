@@ -25,7 +25,9 @@ case "$*" in
     printf '[{"pid": 1, "sessionId": "other", "name": "secret", "status": "busy"}'
     for pane in "$STUB"/tmux/*; do
       [ -d "$pane" ] && [ ! -f "$STUB/unlisted" ] || continue
-      read -r name < "$pane/session"; pane="${pane##*/}"
+      # It may have been closed just now, or its session may not be written yet
+      name=""; { read -r name < "$pane/session"; } 2>/dev/null || continue
+      pane="${pane##*/}"
       [ -f "$STUB/agents/${name%%_*}" ] || continue
       read -r state _ < "$STUB/agents/${name%%_*}"
       # "done" is a word of Herdr: the turn is over, and nobody has looked yet. Claude Code says idle.

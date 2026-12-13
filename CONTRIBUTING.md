@@ -63,7 +63,7 @@ cargo test --workspace --locked
 shellcheck path/to/script    # every script that you changed. tests/run.sh needs -S warning
 ```
 
-GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each of its terminals, so if you change how pefleet talks to one, try `--all-on` with it yourself.
+GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
 ## What a change needs
 
@@ -127,9 +127,9 @@ Some things to know:
 | `test_` | once, like `play_on_one_terminal`. This group is called "general". It runs on the stand-in for Herdr, but nothing in it is a test of Herdr |
 | `herdr_test_`, `rex_test_`, `tmux_test_` | only on this terminal, because only that one can do it or the test needs it |
 
-The script counts the general tests and runs nothing if the number is not the one in `GENERAL_TESTS`. Before you change that number, ask yourself whether the new test is about the terminal.
+If a general test is added, removed or renamed, the script runs nothing until `GENERAL_TESTS` is changed too, and says to what. Before you do that, ask yourself whether the new test is about the terminal.
 
-**Moving a test from `tests/run.sh`:** do it when you have to change that test anyway. Delete the old one in the same commit, after you have seen the new one fail without the behavior. If a test of a part notices the same fault, only delete the old one. If it was a general one, lower `GENERAL_TESTS`.
+**Moving a test from `tests/run.sh`:** do it when you have to change that test anyway. Delete the old one in the same commit, after you have seen the new one fail without the behavior. If a test of a part notices the same fault, only delete the old one. If it was a general one, `GENERAL_TESTS` changes too.
 
 ## Commits
 
