@@ -94,8 +94,12 @@ fn give_in_silence(
     let tell = &mut |fact| facts.push(fact);
     let delivery = deliver(&terminal, &worker, "Do it", &pace(), go_on, tell);
     for (n, fact) in facts.iter().enumerate() {
-        let line = format!("cannot confirm that the prompt arrived (attempt {})", n + 1);
-        assert_eq!(*fact, warn(&line));
+        // Silence before the prompt is not the same as a prompt without a sign.
+        let what = match silent.contains(&(n + 1)) {
+            true => "the terminal does not answer",
+            false => "cannot confirm that the prompt arrived",
+        };
+        assert_eq!(*fact, warn(&format!("{what} (attempt {})", n + 1)));
     }
     let calls = terminal.calls.lock().unwrap().join(" ");
     (delivery, calls, facts.len())
@@ -197,10 +201,7 @@ fn nothing_is_typed_as_long_as_the_terminal_does_not_answer() {
     let arrived = Delivery::Arrived { sends: 2 };
     assert_eq!(found, (arrived, "ask look ask look send look".into(), 1));
     let found = give_in_silence(typed, true, &[1, 2]);
-    assert_eq!(
-        found,
-        (Delivery::Unconfirmed, "ask look ask look".into(), 2)
-    );
+    assert_eq!(found, (Delivery::NoAnswer, "ask look ask look".into(), 2));
 }
 
 #[test]

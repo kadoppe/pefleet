@@ -577,7 +577,7 @@ instruction twice, and the agent does the work twice. If two attempts cannot be 
 is probably not one that more attempts would solve, and the goal is parked.
 
 The drivers for Herdr and Rex only use whether the command succeeded. If it failed, that counts as
-"not typed", and the prompt is sent again at once. A terminal may know more, and then its answer
+"not typed", and the prompt is sent again at once. If it was cut off at its time limit, nobody knows. A terminal may know more, and then its answer
 decides. If nothing was typed, the prompt is sent again at once. If it was typed, or if the terminal
 does not know, the orchestrator waits for a change as above, but never sends again: a goal that
 waits for a person is better than the same work done twice. If the terminal refused because the

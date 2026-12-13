@@ -167,9 +167,12 @@ impl Terminal for Herdr {
         let args = ["agent", "read", worker.name, "--source"];
         let args = [&args[..], &["recent-unwrapped", "--lines", &lines]].concat();
         let said = self.program.outputs(&args, &self.limits.question());
-        // An error of Herdr itself, such as a server that is not there. Without the agent there is nothing to read.
-        let failed = error_code(&text(&said.err)).is_some() && !is_unknown(&said.err);
-        (said.end.is_answer() && !failed).then(|| text(&said.out))
+        if said.end == End::Exited(0) {
+            return Some(text(&said.out));
+        }
+        // Without the agent there is nothing to read.
+        let unknown = is_unknown(&said.err) || is_unknown(&said.out);
+        unknown.then(String::new)
     }
 
     fn process_group(&self, worker: &Worker) -> Option<u32> {

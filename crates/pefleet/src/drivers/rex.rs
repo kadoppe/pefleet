@@ -36,28 +36,42 @@ pub struct Rex {
 }
 
 impl Rex {
-    /// What the block of the worker says. `Null` if there is no such block.
-    fn call(&self, worker: &Worker, method: &str) -> Result<Value, NoAnswer> {
+    /// What the block of the worker says. `None` if Rex refuses, which it does for a block that does not exist. Its
+    /// words for that are not known here, so every other error with this exit code counts as the same.
+    fn call(&self, worker: &Worker, method: &str) -> Result<Option<Value>, NoAnswer> {
         let Some(block) = worker.place.pane() else {
-            return Ok(Value::Null);
+            return Ok(None);
         };
         let args = ["block", "call", "-s", block, "-b", block, method];
         let said = self.program.outputs(&args, &self.limits.question());
-        if !said.end.is_answer() || said.end == NO_SERVER {
-            return Err(NoAnswer);
+        match said.end {
+            End::Exited(0) => Ok(Some(json(&text(&said.out), ""))),
+            NO_SERVER | UNKNOWN_WORDS => Err(NoAnswer),
+            end if end.is_answer() => Ok(None),
+            _ => Err(NoAnswer),
         }
-        Ok(json(&text(&said.out), ""))
+    }
+
+    /// `None` if there is no block.
+    fn lives(&self, worker: &Worker) -> Result<Option<bool>, NoAnswer> {
+        let Some(answer) = self.call(worker, "process")? else {
+            return Ok(None);
+        };
+        let null = |field| answer.get(field).is_none_or(Value::is_null);
+        match answer.as_object() {
+            Some(fields) if !fields.is_empty() => Ok(Some(!null("child") && null("last_exit"))),
+            _ => Err(NoAnswer),
+        }
     }
 
     fn alive(&self, worker: &Worker) -> Result<bool, NoAnswer> {
-        let null = |answer: &Value, field| answer.get(field).is_none_or(Value::is_null);
-        let answer = self.call(worker, "process")?;
-        Ok(!null(&answer, "child") && null(&answer, "last_exit"))
+        Ok(self.lives(worker)? == Some(true))
     }
 }
 
 /// The server could not be reached. That says nothing about a worker.
 const NO_SERVER: End = End::Exited(4);
+const UNKNOWN_WORDS: End = End::Exited(2);
 const SILENT: &str = "Rex does not answer";
 
 /// Every command of Rex starts a missing server, unless it is told not to.
@@ -78,8 +92,7 @@ impl Terminal for Rex {
                 "{} (no server is running; Rex starts one with the first goal, unless its autostart is switched off)",
                 rex()
             )),
-            // It does not know the words.
-            (End::Exited(2), _) => Look::Unclear("this version of Rex cannot be asked without starting its server. See whether `rex ls` works in this terminal".into()),
+            (UNKNOWN_WORDS, _) => Look::Unclear("this version of Rex cannot be asked without starting its server. See whether `rex ls` works in this terminal".into()),
             (End::TimedOut, _) => Look::obstacle(
                 format!("Rex did not answer within {}s", probe.limit.as_secs()),
                 repair,
@@ -90,10 +103,10 @@ impl Terminal for Rex {
 
     fn open(&self, opening: &Opening) -> Result<Place, String> {
         // --keep-open leaves the session of an agent that has exited. Nobody needs it once a new one
-        // starts.
+        // starts. Only an agent that Rex says has ended is closed, never one that it just does not find.
         if let Some(old) = &opening.old.place.workspace
             && old.starts_with("session:")
-            && !self.alive(&opening.old).map_err(|NoAnswer| SILENT)?
+            && self.lives(&opening.old).map_err(|NoAnswer| SILENT)? == Some(false)
         {
             self.program.finish(&["kill", old], &self.limits.question());
         }
@@ -123,6 +136,7 @@ impl Terminal for Rex {
         let silent = |NoAnswer| StartError::Final(format!("cannot start the agent: {SILENT}"));
         for round in 0..self.ready_secs {
             let answer = self.call(worker, "program_status").map_err(silent)?;
+            let answer = answer.unwrap_or_default();
             match found(&answer, "/records/0/state").as_deref() {
                 Some("idle" | "done") => return Ok(()),
                 Some("blocked") => return Err(StartError::Final(AT_A_DIALOG.into())),
@@ -150,9 +164,9 @@ impl Terminal for Rex {
             return Presence::NoAnswer;
         };
         let record = answer
-            .pointer("/records/0")
-            .filter(|record| record.is_object());
-        if let Some(record) = record {
+            .as_ref()
+            .and_then(|answer| answer.pointer("/records/0"));
+        if let Some(record) = record.filter(|record| record.is_object()) {
             return Presence::Alive {
                 status: Status::from_word(&raw(&record["state"])),
                 marker: raw(&record["updated_at"]),
@@ -203,7 +217,7 @@ impl Terminal for Rex {
     }
 
     fn process_group(&self, worker: &Worker) -> Option<u32> {
-        let answer = self.call(worker, "process").ok()?;
+        let answer = self.call(worker, "process").ok()??;
         let pid = found(&answer, "/foreground/pid")?.parse().ok()?;
         Processes::list(&self.ps)?.group_of(pid)
     }

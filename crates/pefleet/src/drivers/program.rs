@@ -127,7 +127,7 @@ impl Program {
     /// longer than the limit.
     ///
     /// What it has left running lives on, here and in the three calls below: the first call of a terminal may start
-    /// its server. Like the short calls above, it does not notice Ctrl-C.
+    /// its server. As with the short calls above, Ctrl-C does not reach it.
     pub fn limited<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> (End, String) {
         let Ok(out) = Scratch::new(probe.scratch) else {
             return (End::NoDirectory, NO_SCRATCH.into());
@@ -349,7 +349,7 @@ pub struct Run<'a> {
     pub grace: Duration,
     /// Let children live on when the program ends by itself. A setup may start a server.
     pub keep_children: bool,
-    /// A text for its standard input. A program that ends well without reading it counts as failed.
+    /// A text for its standard input. A program that ends well before all of it is written counts as failed.
     pub input: Option<&'a str>,
     /// Give it a session of its own, as [`apart`] does.
     pub apart: bool,

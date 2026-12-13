@@ -419,6 +419,15 @@ fn herdr_with_another_error_does_not_say_that_the_worker_is_gone() {
     let t = troubled(Kind::Herdr, &stage, "*", warns);
     assert_eq!(t.state(&at(&NOWHERE)), Presence::Gone);
     assert_eq!(t.read(&at(&NOWHERE)).as_deref(), Some(""));
+    let t = troubled(
+        Kind::Herdr,
+        &stage,
+        "*",
+        &format!("echo careful >&2; {down}"),
+    );
+    assert_eq!(t.read(&at(&NOWHERE)), None);
+    let t = troubled(Kind::Herdr, &stage, "*", "echo broken >&2; exit 1");
+    assert_eq!(t.read(&at(&NOWHERE)), None);
     let t = troubled(Kind::Herdr, &stage, "*", "echo '{}'; exit 0");
     assert_eq!(t.state(&at(&NOWHERE)), Presence::NoAnswer);
 }
@@ -589,6 +598,35 @@ fn rex_without_its_server_does_not_say_that_the_worker_is_gone() {
     let t = troubled(Kind::Rex, &stage, "*", "exit 4");
     assert_eq!(t.state(&at(&place)), Presence::NoAnswer);
     assert_eq!(t.read(&at(&place)), None);
+}
+
+#[test]
+fn rex_that_says_nothing_readable_does_not_say_that_the_worker_is_gone() {
+    let stage = Stage::new();
+    let first = start(&stage.rex(), &stage, &NOWHERE).0.unwrap();
+    for trouble in [
+        "exit 0",
+        "echo garbage; exit 0",
+        "echo '{}'; exit 0",
+        "exit 2",
+    ] {
+        let t = troubled(Kind::Rex, &stage, "'block call'*", trouble);
+        assert_eq!(t.state(&at(&first)), Presence::NoAnswer, "{trouble}");
+        assert_eq!(
+            start(&*t, &stage, &first).0,
+            Err("Rex does not answer".into())
+        );
+    }
+    // It may mean that there is no such block, but nobody closes a session for that.
+    let t = troubled(
+        Kind::Rex,
+        &stage,
+        "'block call'*",
+        "echo 'rex: error' >&2; exit 1",
+    );
+    assert_eq!(t.state(&at(&first)), Presence::Gone);
+    let _ = start(&*t, &stage, &first);
+    assert_eq!(stage.count("rex-calls.log", "kill"), 0);
 }
 
 #[test]
@@ -928,6 +966,7 @@ fn tmux_says_in_two_ways_that_there_is_no_server() {
             Presence::NoAnswer,
         ),
         ("server exited unexpectedly", Presence::NoAnswer),
+        ("", Presence::NoAnswer),
     ] {
         let t = troubled(
             Kind::Tmux,

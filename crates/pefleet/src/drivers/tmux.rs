@@ -182,6 +182,10 @@ impl Tmux {
             return if none { Ok(None) } else { Err(NoAnswer) };
         }
         let panes = text(&said.out);
+        if panes.is_empty() {
+            // A server without any pane ends. So the answer has been lost, for example because the disk is full.
+            return Err(NoAnswer);
+        }
         Ok(panes.lines().find_map(|line| {
             let mut fields = line.splitn(4, '|').map(String::from);
             let pane = Pane {
