@@ -66,6 +66,7 @@ fn invariants_hold_in_random_sequences() {
         "accept",
         "finish",
         "reset",
+        "urgent",
         "add",
         "adopt",
         "remove",
@@ -82,13 +83,14 @@ fn invariants_hold_in_random_sequences() {
 #[test]
 fn invariants_hold_while_goals_land() {
     let mut witness = Witness::default();
-    for seed in 0..60 {
+    for seed in 0..66 {
         let mut player = Player::landing(seed);
         witness.begin(&player);
         for i in 0..100 {
             let turn = match player.rng.below(10) {
                 0 => Some(player.turn()),
                 1..3 => player.turn_of_a_person(),
+                3 if player.rng.chance(40) => player.turn_about_urgency(),
                 _ => player.turn_alone(),
             };
             if let Some(turn) = turn {
@@ -98,7 +100,13 @@ fn invariants_hold_while_goals_land() {
         player.end_well();
         everything_gets_done(&mut player, &mut witness, &format!("landing {seed}"));
     }
-    for event in ["BEYOND THE LIMIT", "LETS ANOTHER PASS", "STUCK"] {
+    for event in [
+        "BEYOND THE LIMIT",
+        "URGENT BEYOND THE LIMIT",
+        "URGENT WITHOUT A SLOT",
+        "LETS ANOTHER PASS",
+        "STUCK",
+    ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }
@@ -132,21 +140,29 @@ fn everything_gets_done(player: &mut Player, witness: &mut Witness, who: &str) {
     panic!("{who}: no end: {}", player.queue.to_json());
 }
 
-/// Where a goal stands among those that wait, as docs/PATTERN.md says it: landings first, then goals that are under
-/// way, then new ones, and then the order of the queue. Written once more, and not taken from the kernel. `at` is
+/// Where a goal stands among those that wait, as docs/PATTERN.md says it: urgent goals first, then landings, then goals
+/// that are under way, then new ones, and then the order of the queue. Written once more, and not taken from the kernel. `at` is
 /// the goal with its step, `queue` has its status.
 fn place(queue: &Queue, at: &Goal) -> (u8, usize) {
     let goals = queue.goals().iter();
     let index = goals.clone().position(|g| g.id() == at.id()).unwrap();
-    let step = at.get("step").as_u64().unwrap_or(0) as usize;
-    let lands = at.get("steps")[step]["past_limit"] == true;
     let new = queue.goals()[index].get("status") == "pending";
-    let class = match (lands, new) {
-        (true, _) => 1,
-        (false, false) => 2,
-        (false, true) => 3,
+    let class = match (urgent(at), lands(at), new) {
+        (true, _, _) => 0,
+        (_, true, _) => 1,
+        (_, false, false) => 2,
+        (_, false, true) => 3,
     };
     (class, index)
+}
+
+fn lands(at: &Goal) -> bool {
+    let step = at.get("step").as_u64().unwrap_or(0) as usize;
+    at.get("steps")[step]["past_limit"] == true
+}
+
+fn urgent(goal: &Goal) -> bool {
+    !goal.get("urgent_at").is_null()
 }
 
 /// Does the program of its check run on until a person ends it?
@@ -198,7 +214,7 @@ impl Witness {
     }
 
     /// 8. Nobody takes what a goal ahead in line needs, apart from what a person continues, gates and errands.
-    /// 9. Only landings start beyond the limit.
+    /// 9. Only landings and one urgent goal at a time start beyond the limit.
     fn check_line(&mut self, event: &Event, before: &Queue, after: &Queue, config: &Config) {
         let ph = config.park_holds;
         let bound = matches!(
@@ -237,10 +253,13 @@ impl Witness {
                 let active =
                     |g: &&Goal| *g.get("status") == "launching" || *g.get("status") == "running";
                 let full = before.goals().iter().filter(active).count() >= config.max_parallel;
-                let (class, _) = place(before, goal);
-                assert!(!full || class == 1, "{} goes beyond the limit", goal.id());
+                let other = before.goals().iter().filter(active).any(urgent);
+                let may = lands(goal) || urgent(goal) && !other;
+                assert!(!full || may, "{} goes beyond the limit", goal.id());
                 if full {
-                    *self.seen.entry("BEYOND THE LIMIT".into()).or_default() += 1;
+                    let kind = if lands(goal) { "" } else { "URGENT " };
+                    let kind = format!("{kind}BEYOND THE LIMIT");
+                    *self.seen.entry(kind).or_default() += 1;
                 }
             }
         }
@@ -252,6 +271,12 @@ impl Witness {
             }
         ) {
             *self.seen.entry("STUCK".into()).or_default() += 1;
+        }
+        let active = |g: &&Goal| *g.get("status") == "launching" || *g.get("status") == "running";
+        let full = after.goals().iter().filter(active).count() >= config.max_parallel;
+        if full && after.goals().iter().filter(active).any(urgent) {
+            let ready = after.claimable(ph).into_iter().any(urgent);
+            *self.seen.entry("URGENT WITHOUT A SLOT".into()).or_default() += usize::from(ready);
         }
         // The first in line starts, or waits for something that ends without a person.
         assert!(line(after, "", ph).is_empty() || after.outlook(config).busy > 0);
@@ -306,6 +331,16 @@ impl Witness {
             self.check_done(event, before, goal);
 
             self.check_times(goal, player.now);
+
+            // 11. Only a person puts a goal first, and that ends when it is done.
+            let was = before.is_some_and(urgent);
+            match event {
+                Event::Urgent { goal: marked, on } if goal.id() == marked => {
+                    assert_eq!(urgent(goal), *on);
+                }
+                _ if goal.get("status") == "done" => assert!(!urgent(goal), "urgent and done"),
+                _ => assert_eq!(urgent(goal), was, "the mark of {}", goal.id()),
+            }
 
             // 3. One request at a time, and a token is never used again
             let stopped = matches!(goal.status(), Status::Gate { .. } | Status::Done { .. });

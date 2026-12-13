@@ -6,6 +6,7 @@ use crate::effect::{Kind, Need, Refusal, What};
 use crate::event::{Answer, CheckResult, Facts, Origin, Stop};
 use crate::json::{self, get};
 use crate::queue::{Check, Goal, Stamp};
+use crate::rules::dependency;
 use crate::status::Status;
 use crate::text;
 
@@ -291,6 +292,111 @@ impl Work<'_> {
         Ok(())
     }
 
+    /// Put a goal first in line, or take that back. Nothing is interrupted, and `after` stays in force.
+    pub fn urgent(&mut self, id: &str, on: bool) -> Done {
+        let Some(goal) = self.queue.goal(id) else {
+            return Err(Refusal::no(format!("no such goal: {id}")));
+        };
+        if matches!(goal.status(), Status::Done { .. }) {
+            return Err(Refusal::no(format!("{id} is done")));
+        }
+        let was = goal.is_urgent();
+        let now = self.now;
+        match on {
+            // Saying it again only asks what the goal waits for.
+            true if was => {}
+            true => {
+                self.update(id, |g| g.set("urgent_at", now));
+                self.log(format!("URGENT {id}: marked by a person"));
+            }
+            false if was => {
+                self.update(id, |g| g.del(&["urgent_at"]));
+                self.log(format!("URGENT {id}: no longer urgent"));
+            }
+            false => {}
+        }
+        self.reply(match on {
+            true => format!("{id} is urgent. {}", self.prospects(self.goal(id))),
+            false => format!("{id} is not urgent"),
+        });
+        Ok(())
+    }
+
+    /// When an urgent goal goes on, for the person who has put it first
+    fn prospects(&self, goal: &Goal) -> String {
+        match goal.status() {
+            Status::Pending | Status::Waiting { .. } => {}
+            Status::Launching | Status::Running { .. } => {
+                return "It is running, and its next steps come first".into();
+            }
+            _ => return "It waits for a person, and its next steps come first after that".into(),
+        }
+        let next_round = self.queue.next_round(self.config);
+        let on = self.queue.waits_for(goal, &next_round, self.config);
+        let named = |kind: &str| -> Vec<&str> {
+            on.iter().filter_map(|on| on.strip_prefix(kind)).collect()
+        };
+        let mut says = Vec::new();
+        let after = named("after:").into_iter().map(|dep| {
+            let urgent = self
+                .queue
+                .goal(dependency(dep).0)
+                .is_some_and(Goal::is_urgent);
+            let urgent = if urgent { "urgent" } else { "not urgent" };
+            format!("after:{dep} ({urgent})")
+        });
+        let after: Vec<String> = after.collect();
+        if !after.is_empty() {
+            let list = after.join(", ");
+            says.push(format!("It starts as soon as these are done: {list}"));
+        }
+        if on.iter().any(|on| on == "check") {
+            says.push("Its check has to end first".into());
+        }
+        let held = named("res:").into_iter().map(|name| {
+            let park_holds = self.config.park_holds;
+            let mut others = self.queue.goals().iter().filter(|g| g.id() != goal.id());
+            let holder = others.find(|g| g.holds(park_holds).iter().any(|r| r == name));
+            let by = holder.map_or("another goal", Goal::id);
+            let person =
+                holder.is_some_and(|g| g.holds_for_a_person(park_holds).iter().any(|r| r == name));
+            let person = if person {
+                ", which waits for a person"
+            } else {
+                ""
+            };
+            format!("res:{name} (held by {by}{person})")
+        });
+        let held: Vec<String> = held.collect();
+        if !held.is_empty() {
+            let behind = |name: &&str| {
+                let ahead = self.queue.turn_before(goal, name, self.config.park_holds);
+                ahead.is_some()
+            };
+            let next = after.is_empty() && !named("res:").iter().any(behind);
+            let how = if next { "is next for" } else { "also needs" };
+            says.push(format!("It {how}: {}", held.join(", ")));
+        }
+        // Only urgent goals can be ahead of it.
+        let ahead = named("turn:");
+        if !ahead.is_empty() {
+            let ahead = ahead.join(", ");
+            says.push(format!(
+                "These urgent goals are ahead of it and need the same resources: {ahead}"
+            ));
+        }
+        if on.iter().any(|on| on == "slot") {
+            says.push(match self.config.max_parallel {
+                0 => "No goal starts, because the limit on goals at a time is 0".into(),
+                _ => "It waits for a slot, because only one urgent goal at a time goes beyond the limit".into(),
+            });
+        }
+        if says.is_empty() {
+            return "The next round starts it (use run or tick if no daemon is running)".into();
+        }
+        says.join(". ")
+    }
+
     /// A person sets the state directly. The last resort when the code has nothing to decide by.
     pub fn mark(&mut self, id: &str, status: &str) -> Done {
         if self.queue.goal(id).is_none() {
@@ -303,6 +409,9 @@ impl Work<'_> {
             g.set("status", status);
             g.set("marked_by_human_at", now);
             g.del(&["idle_since", "park_reason", "done_ready_at", "released"]);
+            if status == "done" {
+                g.del(&["urgent_at"]);
+            }
             if status == "pending" {
                 g.leave_stop();
                 g.del(&[

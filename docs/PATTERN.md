@@ -906,10 +906,10 @@ that needs little passes one that needs more again and again. A running goal has
 completes a step and takes what the next one needs in the same write, before anybody who waits gets a
 look. Approved goals, which only had to be landed, lost as much time to this as to a lack of slots.
 
-So all goals that could go on stand in one line: first those that only have to land, then those under way,
-then new ones, and within each group in the order of the queue. Nobody takes a resource that somebody
-further ahead needs, whether a goal starts, moves on or is approved. Landings come first because they are
-short and a person has already looked. Goals under way come before new ones because finishing them
+So all goals that could go on stand in one line: first those that a person has marked as urgent, then those that
+only have to land, then those under way, then new ones, and within each group in the order of the queue. Nobody
+takes a resource that somebody further ahead needs, whether a goal starts, moves on or is approved. Landings come
+early because they are short and a person has already looked. Goals under way come before new ones because finishing them
 shortens the time that a working tree and a worker are kept around.
 
 Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
@@ -930,6 +930,18 @@ of that, so it does not wait for a slot. The pipeline marks such a step, because
 cannot tell a short last step from a long one. Two conditions keep the mark harmless. It has to be the last
 step, or the surplus would stay. And it has to have resources of its own, or all approved goals could
 land at once. The step still counts once it runs, so no other goal starts until the surplus is gone.
+
+A person can put a goal first. This is a mark and no number, because numbers have to be compared and kept up to
+date, and what people need to say is "this one now". An urgent goal comes before a landing: a person has named this
+goal, and the pipeline only names a kind of step. It does not wait for a slot either, but only one at a time, or the
+limit would mean nothing after a few marks. The others are first in line for the next slot. All may be marked,
+because otherwise a second mark would have to be refused, or would silently move the first.
+
+The mark changes the order and nothing else. Nobody is interrupted, no reservation is broken, and `after` stays in
+force. The goals in `after` do not become urgent by themselves. The command names them, and the person decides. There
+is no option for the mark when a goal is added, so that an agent that adds goals does not set it in passing.
+No rule sets it either. That only a person uses the command is an agreement, as with approving a gate: the
+orchestrator cannot tell a worker with a shell from a person.
 
 ### What happened between steps
 

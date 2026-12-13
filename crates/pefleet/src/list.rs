@@ -46,7 +46,11 @@ fn row(
     } else {
         "-".into()
     };
-    let note = note(settings, queue, goal, quiet.long, now);
+    let mut note = note(settings, queue, goal, quiet.long, now);
+    if goal.is_urgent() {
+        let rest = note.map_or(String::new(), |note| format!("; {note}"));
+        note = Some(format!("urgent{rest}"));
+    }
     [
         goal.id().into(),
         if status.is_null() {

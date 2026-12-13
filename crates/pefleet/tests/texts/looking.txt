@@ -11,12 +11,12 @@ $ pefleet list
 ID  STATUS     STEP     QUIET  WAITING-ON        NOTE
 a   done       -        -      -                 -
 b   launching  -        -      -                 -
-c   pending    -        -      after:b,res:ＤＢ  -
+c   pending    -        -      after:b,res:ＤＢ  urgent
 d   pending    -        -      slot              -
 e   waiting    2/2 two  -      (ready)           -
 f   pending    -        -      res:y             -
 g   waiting    -        -      slot              has feedback to address
-h   park       -        -      -                 why\nnot
+h   park       -        -      -                 urgent; why\nnot
 i   park       -        -      -                 meets its completion conditions (check, then accept or done). Parked because: why
 j   park       -        -      -                 -
 k   pending    -        -      res:r             -

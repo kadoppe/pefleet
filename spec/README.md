@@ -63,6 +63,8 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 `start_check`. If the goal has no running `check_run` with that name, the answer is `stale`. If the record has `cancelled`, or a `token` that is not the one of the goal,
 the record goes away, and the log says so. Nothing else happens.
 
+`urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
+
 ## `times.json`
 
 This file is about the record of times, the key `times` of a goal. Nearly every event that moves a goal changes it, so the cases in all other files

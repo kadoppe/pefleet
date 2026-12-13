@@ -1,0 +1,87 @@
+$ pefleet urgent search
+search is urgent. It starts as soon as these are done: after:tags-api (not urgent)
+! TIME URGENT search: marked by a person
+$ pefleet urgent export
+export is urgent. It is next for: res:suite (held by tags-api)
+! TIME URGENT export: marked by a person
+$ pefleet urgent next
+next is urgent. The next round starts it (use run or tick if no daemon is running)
+! TIME URGENT next: marked by a person
+$ pefleet urgent tags-api
+tags-api is urgent. It is running, and its next steps come first
+! TIME URGENT tags-api: marked by a person
+$ pefleet urgent search
+search is urgent. It starts as soon as these are done: after:tags-api (urgent)
+$ pefleet urgent next
+next is urgent. The next round starts it (use run or tick if no daemon is running)
+$ pefleet urgent tags-api --off
+tags-api is not urgent
+! TIME URGENT tags-api: no longer urgent
+$ pefleet urgent tags-api --off
+tags-api is not urgent
+$ pefleet urgent old
+! pefleet: old is done
+(exit code 1)
+$ pefleet urgent nobody
+! pefleet: no such goal: nobody
+(exit code 1)
+$ pefleet urgent
+! pefleet: usage: urgent <id> [--off]
+(exit code 1)
+$ pefleet urgent search export
+! pefleet: usage: urgent <id> [--off]
+(exit code 1)
+$ pefleet urgent --off
+! pefleet: usage: urgent <id> [--off]
+(exit code 1)
+
+=== pefleet.log
+TIME URGENT search: marked by a person
+TIME URGENT export: marked by a person
+TIME URGENT next: marked by a person
+TIME URGENT tags-api: marked by a person
+TIME URGENT tags-api: no longer urgent
+
+=== queue.json
+{
+  "version": 1,
+  "goals": [
+    {
+      "id": "tags-api",
+      "prompt": "x",
+      "status": "running",
+      "resources": [
+        "suite"
+      ]
+    },
+    {
+      "id": "search",
+      "prompt": "x",
+      "status": "pending",
+      "after": [
+        "tags-api"
+      ],
+      "urgent_at": NOW
+    },
+    {
+      "id": "export",
+      "prompt": "x",
+      "status": "pending",
+      "resources": [
+        "suite"
+      ],
+      "urgent_at": NOW
+    },
+    {
+      "id": "next",
+      "prompt": "x",
+      "status": "pending",
+      "urgent_at": NOW
+    },
+    {
+      "id": "old",
+      "prompt": "x",
+      "status": "done"
+    }
+  ]
+}

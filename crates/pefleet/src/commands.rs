@@ -25,6 +25,7 @@ pub const USAGE: &str = include_str!("usage.txt");
 
 const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
+const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 
 pub type Done = Result<(), Failure>;
 
@@ -64,6 +65,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "reject" => reject(&engine, rest),
         "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
         "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
+        "urgent" => urgent(&engine, rest),
         "rm" => remove(&engine, rest),
         "stop" => stop_daemon(&engine),
         "tick" => tick(&engine),
@@ -533,6 +535,21 @@ fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Don
     need_queue(engine)?;
     let id = first(words, "an ID is required")?;
     change_and_warn(engine, &id, &event(id.clone()))
+}
+
+/// Put a goal first, or no longer. Nothing but this command leads to the event: it is up to a person.
+fn urgent(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let (id, on) = match words {
+        [id] => (id, true),
+        [id, "--off"] | ["--off", id] => (id, false),
+        _ => return told(URGENT_USAGE),
+    };
+    if id.is_empty() || id.starts_with('-') {
+        return told(URGENT_USAGE);
+    }
+    let goal = id.to_string();
+    change(engine, &Event::Urgent { goal, on })
 }
 
 /// How long to wait for the terminal before a warning is left out

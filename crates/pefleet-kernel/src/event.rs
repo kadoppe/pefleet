@@ -177,6 +177,12 @@ pub enum Event {
     Reset {
         goal: String,
     },
+    /// Put a goal first in line, or no longer. Only a command of a person leads to this. It is about no state of the
+    /// goal, so it has no stamp, and it makes no answer stale that is under way.
+    Urgent {
+        goal: String,
+        on: bool,
+    },
 
     // --- The queue ---
     Add {

@@ -4167,6 +4167,17 @@ test_landing_goes_beyond_the_limit() {
   finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status more)"
 }
 
+test_one_urgent_goal_goes_beyond_the_limit() {
+  export PEFLEET_MAX_PARALLEL=1
+  quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working
+  quiet p add u "U" --after busy; quiet p add v "V"; behave v working; quiet p add w "W"; behave w working
+  has "$(p urgent u 2>/dev/null)" "u is urgent. It starts as soon as these are done: after:busy (not urgent)"
+  has "$(p urgent v 2>/dev/null)" "The next round starts it"; has "$(p urgent w 2>/dev/null)" "It waits for a slot"
+  has "$(p list | grep '^w ')" "slot"; has "$(p list | grep '^w ')" "urgent"
+  quiet p tick; eq running "$(status v)"; eq running "$(status busy)"; eq "pending pending pending" "$(status more) $(status u) $(status w)" "only one goes beyond the limit, and after stays in force"
+  finish v; quiet p tick; eq "done" "$(status v)"; eq null "$(field v .urgent_at)"; eq running "$(status w)"; eq pending "$(status more)" "the other urgent one comes first"
+}
+
 test_goal_under_way_lets_a_landing_pass() {
   at_trunk_gate a; quiet p add b "B" --pipeline quick-trunk; behave b "commit:b.txt"; quiet p tick; quiet p approve a
   # In one round, b would be the first to take suite, because the landing starts only at the end

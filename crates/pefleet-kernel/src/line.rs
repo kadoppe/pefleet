@@ -11,6 +11,8 @@ type Rank = (Class, usize);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Class {
+    /// A person has put it first.
+    Urgent,
     /// Its step may begin beyond the limit, so it is the last one.
     Landing,
     UnderWay,
@@ -25,6 +27,7 @@ impl Goal {
 
     fn class(&self) -> Class {
         match self.status() {
+            _ if self.is_urgent() => Class::Urgent,
             _ if self.passes_limit() => Class::Landing,
             Status::Pending => Class::New,
             _ => Class::UnderWay,
@@ -33,7 +36,7 @@ impl Goal {
 
     /// What is taken until a person acts: what a goal holds at a gate or parked. If its check does not end without
     /// its pefleet, the goal cannot go on either, so that is everything it holds.
-    fn holds_for_a_person(&self, park_holds: bool) -> Vec<String> {
+    pub(crate) fn holds_for_a_person(&self, park_holds: bool) -> Vec<String> {
         if self.running_check().is_some_and(|check| check.stuck) {
             return self.holds(park_holds);
         }
@@ -114,9 +117,15 @@ impl Queue {
         ready
     }
 
-    /// Is there a slot for the goal, or does it not need a free one? It counts all the same once it runs.
+    /// Is there a slot for the goal, or does it not need a free one? It counts all the same once it runs. Of the
+    /// urgent goals, only one at a time goes beyond the limit, or that would mean nothing after a few marks.
     fn has_room(&self, goal: &Goal, config: &Config) -> bool {
-        config.max_parallel > 0 && (self.active() < config.max_parallel || goal.passes_limit())
+        let first_urgent = || {
+            let mut active = self.goals().iter().filter(|g| g.is_active());
+            goal.is_urgent() && !active.any(Goal::is_urgent)
+        };
+        config.max_parallel > 0
+            && (self.active() < config.max_parallel || goal.passes_limit() || first_urgent())
     }
 
     pub(crate) fn next_start(&self, config: &Config) -> Option<&Goal> {

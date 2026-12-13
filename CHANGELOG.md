@@ -12,6 +12,7 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ### Added
 
+- `pefleet urgent ID` puts a goal first. It comes before all others in line, and one such goal at a time also starts although `PEFLEET_MAX_PARALLEL` goals run already. The command says what the goal still waits for. `--off` takes the mark back, and it ends when the goal is done. Restart the daemon after the update, because an older one ignores the mark.
 - The last step of a pipeline can have `past_limit`. It then begins although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. `land` in `full-trunk` and `quick-trunk` has it, so an approved goal lands as soon as `suite` and `land` are free.
 
 ## 0.6.0 - 2026-12-13

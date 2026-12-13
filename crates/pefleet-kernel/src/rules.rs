@@ -319,6 +319,7 @@ impl Goal {
     fn enter_done(&mut self, now: Time) {
         self.set("status", "done");
         self.set("done_at", now);
+        self.del(&["urgent_at"]);
     }
 
     /// What the watchers found is about one stop.
@@ -619,7 +620,7 @@ impl Goal {
         matches!(self.status(), Status::Running { .. }) || self.errand_sent()
     }
     /// Does it take one of the slots for goals?
-    fn is_active(&self) -> bool {
+    pub(crate) fn is_active(&self) -> bool {
         matches!(self.status(), Status::Launching | Status::Running { .. })
     }
     pub(crate) fn status_text(&self) -> String {

@@ -40,6 +40,8 @@ Usage: pefleet <command> [arguments]
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on
+  urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
+                           an agent uses it only when its person asks for it
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)

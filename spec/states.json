@@ -941,6 +941,52 @@
         "kind": "no",
         "text": "the worker of a is on an errand from w/x, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
       }
+    },
+    {
+      "event": {"type": "urgent", "on": true},
+      "states": ["pending", "waiting"],
+      "change": {"a": {"set": {"urgent_at": 10000}}},
+      "do": [
+        {"log": "URGENT a: marked by a person"},
+        {"reply": "a is urgent. The next round starts it (use run or tick if no daemon is running)"}
+      ]
+    },
+    {
+      "event": {"type": "urgent", "on": true},
+      "states": ["waiting, check cancelled"],
+      "change": {"a": {"set": {"urgent_at": 10000}}},
+      "do": [
+        {"log": "URGENT a: marked by a person"},
+        {"reply": "a is urgent. Its check has to end first"}
+      ]
+    },
+    {
+      "event": {"type": "urgent", "on": true},
+      "states": ["launching", "running", "running, check queued", "running, check later", "running, check running"],
+      "change": {"a": {"set": {"urgent_at": 10000}}},
+      "do": [
+        {"log": "URGENT a: marked by a person"},
+        {"reply": "a is urgent. It is running, and its next steps come first"}
+      ]
+    },
+    {
+      "event": {"type": "urgent", "on": true},
+      "states": ["gate", "gate+errand", "park", "gate, check cancelled", "park, check of accept"],
+      "change": {"a": {"set": {"urgent_at": 10000}}},
+      "do": [
+        {"log": "URGENT a: marked by a person"},
+        {"reply": "a is urgent. It waits for a person, and its next steps come first after that"}
+      ]
+    },
+    {
+      "event": {"type": "urgent", "on": true},
+      "states": ["done", "done+errand", "done, check cancelled"],
+      "refuse": {"kind": "no", "text": "a is done"}
+    },
+    {
+      "event": {"type": "urgent", "on": false},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park"],
+      "do": [{"reply": "a is not urgent"}]
     }
   ]
 }

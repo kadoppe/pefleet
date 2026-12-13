@@ -263,6 +263,7 @@ fn run(case: &Case, times: bool) -> Result<(), String> {
         "continue",
         "finish",
         "reset",
+        "urgent",
         "add",
         "adopt",
         "clean",
@@ -361,7 +362,7 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 21] = [
+const EVENTS: [&str; 22] = [
     "learned",
     "launched",
     "launch_failed",
@@ -380,14 +381,15 @@ const EVENTS: [&str; 21] = [
     "accept",
     "finish",
     "reset",
+    "urgent",
     "remove",
     "clean",
     "cleaned",
 ];
 
 /// What a person can do, and where the check of the goal can be then
-const COMMANDS: [&str; 8] = [
-    "approve", "reject", "continue", "accept", "finish", "reset", "remove", "clean",
+const COMMANDS: [&str; 9] = [
+    "approve", "reject", "continue", "accept", "finish", "reset", "urgent", "remove", "clean",
 ];
 const CHECKS: [&str; 4] = [
     "a check that is queued",

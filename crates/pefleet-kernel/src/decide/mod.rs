@@ -153,6 +153,7 @@ pub fn decide(
         } => work.accept(goal, seen.as_ref(), facts, checks)?,
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal } => work.mark(goal, "pending")?,
+        Event::Urgent { goal, on } => work.urgent(goal, *on)?,
         Event::Add { goal } => work.add(goal)?,
         Event::Adopt {
             goal,
