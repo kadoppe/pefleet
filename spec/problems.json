@@ -34,7 +34,7 @@
           ]
         },
         {"id": "b", "after": ["a", "a@look", "a@two"], "backend": "rex", "steps": null},
-        {"id": "c", "repo": "/r", "branch": "+odd, but git has accepted it"}
+        {"id": "c", "repo": "/r", "branch": "+odd, but git has accepted it", "backend": "tmux"}
       ]
     },
     "problems": []
@@ -52,7 +52,7 @@
         {"id": "branch-3", "branch": 5},
         {"id": "args", "agent_args": ["--model", "opus"]},
         {"id": "copy", "copy": ["", "/etc/x", "..", "a/../b", ".git", ".git/config", "fine"]},
-        {"id": "backend-1", "backend": "tmux"},
+        {"id": "backend-1", "backend": "zellij"},
         {"id": "backend-2", "backend": null},
         {"id": "setup", "setup": ["make"]}
       ]
@@ -71,7 +71,7 @@
       "copy: copy accepts only relative paths inside the repository: a/../b",
       "copy: copy accepts only relative paths inside the repository: .git",
       "copy: copy accepts only relative paths inside the repository: .git/config",
-      "backend-1: invalid backend: tmux",
+      "backend-1: invalid backend: zellij",
       "backend-2: invalid backend: null",
       "setup: setup must be a string (a shell command)"
     ]
@@ -161,6 +161,49 @@
     ]
   },
   {
+    "name": "which step may begin beyond the limit",
+    "queue": {
+      "goals": [
+        {
+          "id": "fine",
+          "steps": [
+            {"name": "one", "prompt": "x", "past_limit": false},
+            {"name": "look", "type": "gate", "past_limit": null},
+            {"name": "land", "prompt": "x", "resources": ["land"], "past_limit": true}
+          ]
+        },
+        {"id": "value", "steps": [{"name": "land", "prompt": "x", "resources": ["land"], "past_limit": "yes"}]},
+        {
+          "id": "gate",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate", "resources": ["land"], "past_limit": true}
+          ]
+        },
+        {
+          "id": "not-last",
+          "steps": [
+            {"name": "land", "prompt": "x", "resources": ["land"], "past_limit": true},
+            {"name": "more", "prompt": "x"}
+          ]
+        },
+        {"id": "none", "steps": [{"name": "land", "prompt": "x", "past_limit": true}]},
+        {
+          "id": "empty",
+          "resources": ["land"],
+          "steps": [{"name": "land", "prompt": "x", "resources": [], "past_limit": true}]
+        }
+      ]
+    },
+    "problems": [
+      "value: step land: past_limit must be true or false",
+      "gate: step look: past_limit is only for a work step that is the last step",
+      "not-last: step land: past_limit is only for a work step that is the last step",
+      "none: step land: past_limit needs resources of the step, which keep such steps apart",
+      "empty: step land: past_limit needs resources of the step, which keep such steps apart"
+    ]
+  },
+  {
     "name": "checks and watchers",
     "queue": {
       "goals": [
@@ -212,6 +255,36 @@
       "watch: step g-4 has an invalid watcher: 5",
       "watch: step g-4 has an invalid check: \"Upper\"",
       "watch: step g-4 has an invalid check: {\"run\":\"c\",\"on_fail\":\"no\"}"
+    ]
+  },
+  {
+    "name": "the conditions of a gate",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "steps": [
+            {"name": "one", "prompt": "x", "approve_if": ["gate/a"]},
+            {"name": "g-1", "type": "gate", "approve_if": "gate/a"},
+            {"name": "g-2", "type": "gate", "approve_if": []},
+            {"name": "g-3", "type": "gate", "approve_if": ["gate/a", "trunk/land", "gate", "gate/", "gatekeeper/a", "gate/../trunk/land", "/gate/a", 5]},
+            {"name": "g-4", "type": "gate", "approve_if": ["gate/a", "gate/mine/b"]},
+            {"name": "g-5", "type": "gate", "approve_if": null}
+          ]
+        }
+      ]
+    },
+    "problems": [
+      "a: one is not a gate and cannot have approve_if",
+      "a: step g-1: approve_if must be an array of names",
+      "a: step g-2: approve_if names no condition",
+      "a: step g-3 has an invalid condition: \"trunk/land\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"gate\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"gate/\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"gatekeeper/a\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"gate/../trunk/land\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: \"/gate/a\" (its name has to begin with gate/)",
+      "a: step g-3 has an invalid condition: 5 (its name has to begin with gate/)"
     ]
   },
   {
@@ -277,5 +350,13 @@
     },
     "problems": [],
     "unreadable": "cannot read queue.json: a: check_state: waits: not a number"
+  },
+  {
+    "name": "a mark for an urgent goal that is no time",
+    "queue": {
+      "goals": [{"id": "a", "urgent_at": "now"}]
+    },
+    "problems": [],
+    "unreadable": "cannot read queue.json: a: urgent_at: not a number"
   }
 ]

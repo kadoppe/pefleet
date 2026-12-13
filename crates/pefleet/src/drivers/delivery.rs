@@ -74,6 +74,8 @@ pub enum Delivery {
     Unconfirmed,
     /// No sign of the prompt, but it was typed or may have been, so there was no other attempt.
     NotRepeated,
+    /// Nothing was typed, and another attempt would not have helped.
+    NotSent,
     /// The caller did not want another attempt.
     Overtaken,
 }
@@ -89,6 +91,9 @@ impl Delivery {
             Delivery::NotRepeated => Some(
                 "cannot confirm that the prompt arrived (not sent again, because it may have been typed)",
             ),
+            Delivery::NotSent => {
+                Some("cannot type the prompt into the terminal of the worker (nothing was sent)")
+            }
             Delivery::Arrived { .. } | Delivery::Overtaken => None,
         }
     }
@@ -113,8 +118,15 @@ pub fn deliver(
             return Delivery::Overtaken;
         }
         match send_once(terminal, worker, text, pace) {
-            Sent::Arrived => return Delivery::Arrived { sends: attempt },
+            Sent::Arrived { alone } => {
+                if !alone {
+                    let text = "the prompt arrived together with other text, maybe a draft from the input line";
+                    tell(Fact::Log(Level::Warn, text.into()));
+                }
+                return Delivery::Arrived { sends: attempt };
+            }
             Sent::Blocked => return Delivery::Blocked,
+            Sent::Impossible => return Delivery::NotSent,
             Sent::NoSign { again } => {
                 tell(Fact::Log(
                     Level::Warn,
@@ -130,15 +142,19 @@ pub fn deliver(
 }
 
 enum Sent {
-    Arrived,
+    Arrived {
+        /// Was there no other text with it, as far as anybody knows?
+        alone: bool,
+    },
     NoSign {
         /// May it be sent again?
         again: bool,
     },
     Blocked,
+    Impossible,
 }
 
-/// Send a prompt and confirm from a change of the status that it arrived.
+/// Send a prompt and confirm from a change of the status that it arrived, unless the terminal knows better.
 fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) -> Sent {
     let before = match terminal.state(worker) {
         Presence::Gone => return Sent::NoSign { again: true },
@@ -153,12 +169,15 @@ fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) 
         SendAnswer::AtDialog => return Sent::Blocked,
         SendAnswer::Typed | SendAnswer::Unknown => false,
         SendAnswer::Accepted => true,
+        SendAnswer::Arrived { alone } => return Sent::Arrived { alone },
+        SendAnswer::NoSign => return Sent::NoSign { again: false },
+        SendAnswer::CannotType => return Sent::Impossible,
     };
     for _ in 0..pace.verify_secs {
         if let Presence::Alive { status, marker } = terminal.state(worker) {
             // A short turn can finish before we see "working". A new marker means the prompt arrived.
             if matches!(status, Status::Working | Status::Blocked) || marker != before {
-                return Sent::Arrived;
+                return Sent::Arrived { alone: true };
             }
         }
         sleep(pace.second);

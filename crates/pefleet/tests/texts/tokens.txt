@@ -1,0 +1,23 @@
+$ pefleet times --tokens
+GOAL     WORKING  ERRANDS  INPUT  CACHE-WRITE  CACHE-READ  OUTPUT  NOTE
+search   10m00s   -        310k   168k         2.3M        65.6k   now at impl: parked; model-a, model-b
+gone     31m40s   -        ?      ?            ?           ?       tokens unknown
+partial  31m40s   -        310k   150k         2.0M        61.5k   model-a, model-b; tokens incomplete
+old      -        -        -      -            -           -       tokens not recorded; time not recorded
+new      -        -        -      -            -           -       not started
+$ pefleet times search --tokens
+STEP    WORKING  ERRANDS  INPUT  CACHE-WRITE  CACHE-READ  OUTPUT  NOTE
+design  -        -        310k   150k         2.0M        61.5k   model-a, model-b
+review  -        -        12     18.0k        310k        4.1k    model-a
+impl    10m00s   -        7      999          1.0k        1       now: parked; model-a
+total   10m00s   -        310k   168k         2.3M        65.6k   models added up, see --json
+$ pefleet times --tokens gone
+STEP   WORKING  ERRANDS  INPUT  CACHE-WRITE  CACHE-READ  OUTPUT  NOTE
+main   31m40s   -        ?      ?            ?           ?       tokens unknown
+total  31m40s   -        ?      ?            ?           ?       tokens unknown
+$ pefleet times new --tokens
+STEP   WORKING  ERRANDS  INPUT  CACHE-WRITE  CACHE-READ  OUTPUT  NOTE
+total  -        -        -      -            -           -       not started
+$ pefleet times --tokens nobody
+! pefleet: no such goal: nobody
+(exit code 1)
