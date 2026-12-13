@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Automated tests for pefleet. herdr and rex are replaced by stubs (tests/fake-*), so neither they nor an agent is needed.
 #
-# Usage: tests/run.sh [part of a test name]
+# Usage: tests/run.sh [--slowest N] [part of a test name]...
+#   Runs the tests whose names contain any of the parts, or all tests. --slowest lists the N slowest ones at the end
 #   PEFLEET_UNDER_TEST   path of the executable to test (default: pefleet.sh of this repository)
+#   TEST_BACKEND         herdr (default) or rex
+#   TEST_JOBS            how many tests run at the same time (default: the number of cores)
 # Requires bash, jq and git
 #
 # The tests see pefleet from outside: its commands, its files and its environment. The executable has to
@@ -27,7 +30,6 @@ PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/pefleet.sh}"   # an empty path is an error, 
 PEFLEET="$(cd "$(dirname "$PEFLEET")" && pwd)/$(basename "$PEFLEET")"
 unset PEFLEET_UNDER_TEST
 SKIPPED=77   # exit code of a test that does not apply
-FILTER="${1:-}"
 
 # --- The environment of each test ---------------------------------------------
 # Each test runs in a subshell with a temporary directory of its own as the working directory.
@@ -3558,25 +3560,29 @@ test_goal_is_not_watched_without_a_free_worker() {
   has "$(p list)" "not watched, because its worker is gone"
 }
 
-test_errand_that_fails_leaves_the_goal_at_its_gate() {
-  local how
-  for how in gone blocked human silent nodeliver timeout; do
-    at_watched_gate a; broken_build; behave a working
-    case "$how" in human|silent|nodeliver) behave a "$how" ;; esac
-    quiet p tick
-    case "$how" in
-      gone) rm "$STUB/agents/pf-a" ;;
-      blocked) echo "blocked 70" > "$STUB/agents/pf-a" ;;
-      timeout) set_queue '.goals[0].started_at -= 100000' ;;
-      silent) quiet p tick; sleep 1; quiet p tick; age_nudge a; sleep 1; quiet p tick; sleep 1 ;;
-    esac
-    quiet p tick
-    eq failed "$(field a '.errands[0].result')" "$how"; eq gate "$(status a)" "$how"; eq null "$(field a .park_reason)"
-    eq 1 "$(notices 'errand of a failed')" "$how"; has "$(p list)" "its errand failed" "$how"
-    echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
-    quiet p rm a; rm -f "$STUB/agents/pf-a" "$STUB/notify.log"; behave a "done"
-  done
+# Usage: errand_fails <gone|blocked|human|silent|nodeliver|timeout>
+errand_fails() {
+  local how="$1"
+  at_watched_gate a; broken_build; behave a working
+  case "$how" in human|silent|nodeliver) behave a "$how" ;; esac
+  quiet p tick
+  case "$how" in
+    gone) rm "$STUB/agents/pf-a" ;;
+    blocked) echo "blocked 70" > "$STUB/agents/pf-a" ;;
+    timeout) set_queue '.goals[0].started_at -= 100000' ;;
+    silent) quiet p tick; sleep 1; quiet p tick; age_nudge a; sleep 1; quiet p tick; sleep 1 ;;
+  esac
+  quiet p tick
+  eq failed "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq null "$(field a .park_reason)"
+  eq 1 "$(notices 'errand of a failed')"; has "$(p list)" "its errand failed"
+  echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
 }
+test_errand_that_fails_leaves_the_goal_at_its_gate_gone() { errand_fails gone; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_blocked() { errand_fails blocked; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_human() { errand_fails human; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_silent() { errand_fails silent; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_nodeliver() { errand_fails nodeliver; }
+test_errand_that_fails_leaves_the_goal_at_its_gate_timeout() { errand_fails timeout; }
 
 test_watcher_that_never_knows_bothers_nobody() {
   local i; at_watched_gate a; echo 'echo "GitHub does not answer"; exit 30' | ci; i=$(looks a)
@@ -3584,16 +3590,17 @@ test_watcher_that_never_knows_bothers_nobody() {
   eq $((i + 15)) "$(looks a)"; eq 1 "$(notices)"; eq null "$(field a .watching)"; eq 1 "$(prompts a)"
 }
 
-test_person_is_notified_once_until_the_watcher_is_content() {
-  local end
-  for end in 'echo "decide this"; exit 20' 'exit 1' 'echo "only a key"; exit 10' 'printf "\nno key\n"; exit 10'; do
-    rm -f "$STUB/notify.log"; at_watched_gate a; echo "$end" | ci
-    quiet p tick; quiet p tick; quiet p tick
-    eq 1 "$(notices 'needs a person')" "$end"; has "$(p list)" "; ci: "; eq 1 "$(prompts a)" "$end"
-    echo 'exit 0' | ci; quiet p tick; echo "$end" | ci; quiet p tick; eq 2 "$(notices 'needs a person')" "$end"
-    quiet p rm a; rm "$STUB/agents/pf-a" "$STUB/calls.log"
-  done
+# Usage: notified_once <what the watcher does>
+notified_once() {
+  at_watched_gate a; echo "$1" | ci
+  quiet p tick; quiet p tick; quiet p tick
+  eq 1 "$(notices 'needs a person')"; has "$(p list)" "; ci: "; eq 1 "$(prompts a)"
+  echo 'exit 0' | ci; quiet p tick; echo "$1" | ci; quiet p tick; eq 2 "$(notices 'needs a person')"
 }
+test_person_is_notified_once_until_the_watcher_is_content_asking() { notified_once 'echo "decide this"; exit 20'; }
+test_person_is_notified_once_until_the_watcher_is_content_crashing() { notified_once 'exit 1'; }
+test_person_is_notified_once_until_the_watcher_is_content_without_text() { notified_once 'echo "only a key"; exit 10'; }
+test_person_is_notified_once_until_the_watcher_is_content_without_key() { notified_once 'printf "\nno key\n"; exit 10'; }
 
 test_person_is_notified_again_after_an_errand_and_at_another_stop() {
   at_watched_gate a; echo 'echo "look"; exit 20' | ci; quiet p tick; eq 1 "$(notices 'needs a person')"
@@ -4251,8 +4258,9 @@ test_custom_notifier_receives_title_and_body() {
 }
 
 # --- The suite itself -------------------------------------------------------------
-# Run the tests whose names contain $2 against the executable $1. Sets OUT and RC
-suite() { OUT=$(PEFLEET_UNDER_TEST="$1" "$BASH" "$ROOT/tests/run.sh" "$2" 2>&1); RC=$?; }
+# Run the suite against the executable $1 with the other arguments. Sets OUT and RC.
+# The parts must not match the test that calls this, or the suite runs itself without end
+suite() { local exe="$1"; shift; OUT=$(PEFLEET_UNDER_TEST="$exe" "$BASH" "$ROOT/tests/run.sh" "$@" 2>&1); RC=$?; }
 
 test_suite_runs_against_another_executable() {
   mkdir "$T/other"; cd "$T/other" || exit 1
@@ -4266,24 +4274,60 @@ test_suite_runs_against_another_executable() {
   suite "" test_need_human_parks; answers 2 "not an executable file"
 }
 
+test_suite_takes_several_parts() {
+  suite "$PEFLEET" need_human_par stale_lock_is human_parks; answers 0 "2 passed, 0 failed"
+  has "$OUT" "ok    test_need_human_parks"; has "$OUT" "ok    test_stale_lock_is_recovered"
+  has "$OUT" " s elapsed, "
+  suite "$PEFLEET" need_human_par no_such_name; answers 2 "no test matches: no_such_name"
+  ng grep -q "^ok " <<<"$OUT"
+}
+
+test_suite_lists_the_slowest() {
+  # One of them sleeps for a second, and the other takes a few commands
+  suite "$PEFLEET" --slowest 1 timeout_parks_working stale_lock_is; answers 0 "2 passed, 0 failed"
+  eq test_timeout_parks_working_agent "$(sed -n 's/^ *[0-9][0-9.]* s  //p' <<<"$OUT")"
+  suite "$PEFLEET" --slowest need_human_par; answers 2 "usage: "
+  suite "$PEFLEET" --slowest 0; answers 2 "usage: "
+}
+
 # --- Running the tests --------------------------------------------------------
 # A round survives a crash while it handles one goal, and only the log tells. Every executable has to write this word then.
 no_crash() { if grep crashed "$PEFLEET_HOME/pefleet.log" 2>/dev/null; then fail "pefleet crashed"; fi; }
 
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 # Each test runs in a process of its own (--one NAME), so that several can run at the same time.
-if [ "$FILTER" = --one ]; then
-  out=$( ( setup; "$2"; no_crash ) 2>&1 ); rc=$?
+if [ "${1:-}" = --one ]; then
+  # "time" writes one line, and everything the test prints is in $out
+  TIMEFORMAT="%R $2"
+  { time out=$( ( setup; "$2"; no_crash ) 2>&1 ); rc=$?; } 2>> "${TMPDIR:-/tmp}/times"
   if [ "$rc" -eq 0 ]; then printf 'ok    %s\n' "$2"
   elif [ "$rc" -eq "$SKIPPED" ]; then printf 'skip  %s: %s\n' "$2" "$(tail -1 <<<"$out")"
   else printf 'FAIL  %s\n%s\n' "$2" "$(sed 's/^/      /' <<<"$out")"; fi
   exit 0
 fi
+slowest=0
+if [ "${1:-}" = --slowest ]; then
+  case "${2:-}" in ""|0*|*[!0-9]*) echo "usage: tests/run.sh [--slowest N] [part of a test name]..." >&2; exit 2 ;; esac
+  slowest="$2"; shift 2
+fi
+[ $# -gt 0 ] || set -- ""   # every name contains the empty part
 export TMPDIR; TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-tests.XXXXXX") || exit 1
-trap 'rm -rf "$TMPDIR"' EXIT
-declare -F | awk '{print $3}' | grep '^test_' | grep -F -- "$FILTER" > "$TMPDIR/selected" \
-  || { echo "no test matches: $FILTER" >&2; exit 2; }
-< "$TMPDIR/selected" PEFLEET_UNDER_TEST="$PEFLEET" xargs -P "${TEST_JOBS:-8}" -n 1 "$BASH" "$0" --one | tee "$TMPDIR/results"
+trap 'rm -rf "${TMPDIR:?}"' EXIT
+declare -F | awk '{print $3}' | grep '^test_' > "$TMPDIR/names"
+parts=()
+for part in "$@"; do
+  grep -q -F -- "$part" "$TMPDIR/names" || { echo "no test matches: $part" >&2; exit 2; }
+  parts+=(-e "$part")
+done
+grep -F "${parts[@]}" "$TMPDIR/names" > "$TMPDIR/selected"
+# On macOS, /usr/bin/git only looks up the real one and starts it. That doubles the cost of every call.
+# A link to the real one would not do: git finds its other files from the path by which it was started
+if [ "$(command -v git)" = /usr/bin/git ] && real=$(xcrun -f git 2>/dev/null) && [ -x "$real" ]; then
+  PATH="$(dirname "$real"):$PATH"
+fi
+cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null); case "$cores" in ""|0*|*[!0-9]*) cores=8 ;; esac
+jobs="${TEST_JOBS:-$cores}"
+< "$TMPDIR/selected" PEFLEET_UNDER_TEST="$PEFLEET" xargs -P "$jobs" -n 1 "$BASH" "$0" --one | tee "$TMPDIR/results"
 n_failed=$(grep -c '^FAIL  ' "$TMPDIR/results"); n_passed=$(grep -c '^ok    ' "$TMPDIR/results")
 n_skipped=$(grep -c '^skip  ' "$TMPDIR/results")
 n_lost=$(( $(wc -l < "$TMPDIR/selected") - n_passed - n_failed - n_skipped ))
@@ -4291,4 +4335,9 @@ echo "---"
 skipped=""; [ "$n_skipped" -eq 0 ] || skipped=", $n_skipped skipped (they only make sense for pefleet.sh)"
 echo "$n_passed passed, $n_failed failed$skipped"
 [ "$n_lost" -eq 0 ] || echo "$n_lost ended without a result"
+# Not in a pipe or $( ), where times would tell about the subshell. Its second line is about the finished children
+times > "$TMPDIR/cpu"
+cpu=$(awk -F '[ms ]+' 'NR == 2 { printf "%d", ($1 + $3) * 60 + $2 + $4 }' "$TMPDIR/cpu")
+echo "$SECONDS s elapsed, $cpu s of CPU time, $jobs at a time"
+[ "$slowest" -eq 0 ] || sort -rn "$TMPDIR/times" | head -n "$slowest" | awk '{ printf "%6.1f s  %s\n", $1, $2 }'
 [ "$n_failed" -eq 0 ] && [ "$n_lost" -eq 0 ]

@@ -1,4 +1,4 @@
-#!/usr/bin/env bash
+#!/bin/bash
 # A stand-in for ps. Prints the table in $STUB/ps (pid ppid pgid stat) as it is, or fails without one.
 # pefleet has to get its processes from here. A test cannot stage those of the system.
 set -u
