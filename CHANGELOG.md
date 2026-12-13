@@ -32,7 +32,7 @@ Also look at these:
 - A queue that cannot be read, or that has a value of the wrong type, stops nearly every command with a message that names the place. `check` reports it too.
 - A missing argument or value is explained, in place of an error message of bash.
 - `*` in the arguments for the agent is no longer replaced by file names.
-- `stop` and Ctrl-C end a setup that is running. The next `run` parks the goal, and `continue` runs the setup again. Before, the daemon finished the setup and the launch first.
+- `stop` and Ctrl-C end a setup that is running. The next `run` parks the goal, and `continue` runs the setup again. Before, `stop` took effect only after the setup and the launch.
 - The first Ctrl-C lets a prompt that is being sent arrive. A second one ends pefleet at once.
 - The lines with "crashed" in the log name the reason.
 
@@ -42,7 +42,7 @@ Also look at these:
 - `add` no longer says `Added` if the queue could not be written.
 - Two processes that find the lock of a dead one at the same moment no longer take it from each other.
 - A verdict stays where it is while the queue cannot be read or written. It used to end up in `verdicts/ignored/`.
-- A check or watcher that was cut off because pefleet was told to stop no longer counts as failed.
+- A check, watcher or setup that was cut off because pefleet was told to stop no longer counts as failed.
 - The log no longer reports a crash if a goal was only parked because its next step could not begin.
 
 ## 0.3.0 - 2026-12-13
