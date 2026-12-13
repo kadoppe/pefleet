@@ -21,7 +21,7 @@ commands  ──▶  orchestrator  ──▶  kernel
 | Kernel | `crates/pefleet-kernel` | The rules: what an event does to the queue, and what has to be done then | Files, clocks, processes, the environment, any tool |
 | Orchestrator | `crates/pefleet/src`, see below | How to carry out a decision of the kernel and come back with the answer | Which terminal or agent it deals with. The rules belong to the kernel |
 | Drivers | `crates/pefleet/src/drivers` | One tool each. `mod.rs` has the traits and the types that they share | The queue, what a goal is in the middle of, and environment variables |
-| Commands | `main.rs`, `commands.rs`, `adopt.rs`, `list.rs`, `times.rs`, `wait.rs` | What a person types and reads | Nothing is further out, so no module of another layer may use these |
+| Commands | `main.rs`, `commands.rs`, `adopt.rs`, `doctor.rs`, `list.rs`, `orchestrate.rs`, `times.rs`, `wait.rs` | What a person types and reads | Nothing is further out, so no module of another layer may use these |
 
 Two files in `drivers/` are no drivers but helpers that the orchestrator may use as well: `program.rs`
 runs any program, and `delivery.rs` starts a worker and gives it a request through any `Terminal`.
@@ -61,6 +61,7 @@ This is what keeps it free of input and output:
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, so it has to know the terminals and agents by name |
+| `queue_check.rs` | Whether the queue is valid and the files it names exist |
 | `stop.rs` | Being told to end |
 
 Three things hold for all of them:
