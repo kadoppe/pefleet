@@ -116,6 +116,7 @@ pub fn references(step: &Value) -> Vec<(&'static str, String)> {
     });
     let extensions = watchers
         .chain(checks)
+        .chain(items(get(step, "approve_if")))
         .map(|name| ("extensions", text(name)));
     prompts.into_iter().chain(extensions).collect()
 }

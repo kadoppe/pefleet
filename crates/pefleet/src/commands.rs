@@ -23,7 +23,8 @@ use crate::{
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex] [--ask-person] [--steps-file JSON | --pipeline NAME]";
+const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 
 pub type Done = Result<(), Failure>;
@@ -62,6 +63,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "wait" => wait_for_news(&engine, rest),
         "approve" => approve(&engine, rest),
         "reject" => reject(&engine, rest),
+        "ask-person" => ask_person(&engine, rest),
         "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
         "reset" => mark(&engine, rest, |goal| Event::Reset { goal }),
         "rm" => remove(&engine, rest),
@@ -104,7 +106,7 @@ fn first(words: &[&str], why: &str) -> Result<String, Failure> {
 /// The options that add up when they are given more than once
 const REPEATABLE: [&str; 5] = ["--after", "--resources", "--artifact", "--copy", "--asked"];
 
-/// The options of a command. Each has a value.
+/// The options of a command. Each has a value, except for those that are read with [`Options::flag`].
 pub struct Options<'a> {
     words: VecDeque<&'a str>,
     given: Vec<&'a str>,
@@ -119,6 +121,15 @@ impl<'a> Options<'a> {
 
     pub fn pop(&mut self) -> Option<&'a str> {
         self.words.pop_front()
+    }
+
+    /// An option without a value. Giving it twice is refused as for any other.
+    pub fn flag(&mut self, option: &'a str) -> Result<bool, Failure> {
+        if self.given.contains(&option) {
+            return told(format!("option given twice: {option}"));
+        }
+        self.given.push(option);
+        Ok(true)
     }
 
     /// The value after an option. A second one must not silently replace the first.
@@ -243,6 +254,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     let (mut branch, mut agent_args) = ("", "");
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
+    let mut ask_person = false;
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
         let simple = match option {
@@ -266,6 +278,10 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
             }
             "--copy" => {
                 copy.push(options.value_of(option)?);
+                continue;
+            }
+            "--ask-person" => {
+                ask_person = options.flag(option)?;
                 continue;
             }
             "--setup" => {
@@ -326,6 +342,9 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     }
     if !artifacts.is_empty() {
         set("done_when", json!({"artifacts": artifacts}));
+    }
+    if ask_person {
+        set("ask_person", json!(true));
     }
     Ok(goal)
 }
@@ -400,6 +419,9 @@ fn gates(engine: &Engine) -> Done {
             "worktree": or_null(goal.get("worktree")),
             "commit": or_null(get(reached, "commit")),
             "errand": goal.has_errand(),
+            // Also why the gate is up to a person. A record of another stop says nothing about this one.
+            "conditions": goal.conditions().map_or(&Value::Null, |_| goal.get("conditions")),
+            "ask_person": goal.asks_person(),
         });
         say(&line.to_string());
     }
@@ -533,6 +555,39 @@ fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Don
     need_queue(engine)?;
     let id = first(words, "an ID is required")?;
     change_and_warn(engine, &id, &event(id.clone()))
+}
+
+/// From now on, no gate of these goals opens by itself.
+fn ask_person(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let ids: Vec<String> = match words {
+        ["--all"] => {
+            let queue = engine.store.read()?;
+            queue.goals().iter().map(|goal| goal.id().into()).collect()
+        }
+        [] => return told(ASK_PERSON_USAGE),
+        ids if ids.iter().any(|id| id.is_empty() || id.starts_with('-')) => {
+            return told(ASK_PERSON_USAGE);
+        }
+        ids => ids.iter().map(|id| id.to_string()).collect(),
+    };
+    // Whoever wants to stop all of it needs the rest to be stopped, even if one goal is gone.
+    let mut failed = false;
+    for goal in ids {
+        match change(engine, &Event::AskPerson { goal }) {
+            Ok(()) => {}
+            Err(Failure::Told(why) | Failure::Lines(why)) => {
+                complain(&why);
+                failed = true;
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+    if failed {
+        Err(Failure::Exit(1))
+    } else {
+        Ok(())
+    }
 }
 
 /// How long to wait for the terminal before a warning is left out

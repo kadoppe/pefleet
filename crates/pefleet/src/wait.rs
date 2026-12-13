@@ -257,6 +257,7 @@ impl Event {
         };
         let event = match kind {
             "GATE" => "gate",
+            "OPEN" => "opened",
             "PARK" => "park",
             "READY" => "ready",
             "DONE" => "done",
@@ -313,6 +314,8 @@ fn print(events: &[Event], json: bool) -> Result<(), String> {
 fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
     let event = |goal: &Goal| {
         let (event, since, text) = match goal.status() {
+            // Not yet, or not at all
+            Status::Gate { .. } if goal.asks_conditions() => return None,
             Status::Gate { .. } => {
                 let text = format!("waiting for a person at {}", goal.step_label());
                 ("gate", "gate_since", text)
@@ -394,6 +397,12 @@ mod tests {
                 "park",
                 Some("a"),
                 "at 1/3 one (park), branch x, agent p1 is now pf-a",
+            ),
+            (
+                "OPEN a: 2/3 look without a person at 3f2a9c1 (gate/small)",
+                "opened",
+                Some("a"),
+                "2/3 look without a person at 3f2a9c1 (gate/small)",
             ),
             ("WARN a: careful", "warning", Some("a"), "careful"),
             (

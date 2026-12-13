@@ -165,7 +165,7 @@ impl Work<'_> {
         else {
             return Err(stale(id));
         };
-        let ours = sender == Some(answered.sender)
+        let ours = sender == answered.sender
             && goal.step_name() == answered.gate
             && same(goal.get("gate_since"), answered.since);
         if !ours {

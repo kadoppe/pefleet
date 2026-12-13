@@ -11,6 +11,7 @@ Usage: pefleet <command> [arguments]
                              --timeout-min N     --cwd DIR      --base REF
                              --copy PATH         --setup CMD    --backend herdr|rex
                              --branch NAME       --agent-args ARGS
+                             --ask-person        no gate opens without a person, whatever its conditions say
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
@@ -22,7 +23,7 @@ Usage: pefleet <command> [arguments]
                              --base-commit SHA   where the branch started
                              --asked WATCHER=KEY an errand that was tried before (repeatable)
                              and from add: --resources --timeout-min --cwd --base --copy --setup
-                             --backend --agent-args
+                             --backend --agent-args --ask-person
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.
@@ -33,6 +34,8 @@ Usage: pefleet <command> [arguments]
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
+  ask-person <id>... | --all
+                           from now on, no gate of these goals opens without a person
   gates                    print the goals waiting at a gate as JSON (for review tools)
   times [id] [--json]      show how long goals spent working and waiting, per step with an ID
   wait [--json] [--timeout-min N]

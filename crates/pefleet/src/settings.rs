@@ -30,7 +30,7 @@ use crate::place::{self, Place, is_same, logical, quoted};
 const BACKENDS: [&str; 2] = ["herdr", "rex"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 36] = [
+const DEFAULTS: [(&str, &str); 37] = [
     ("PEFLEET_BACKEND", "herdr"),
     ("PEFLEET_HERDR", "herdr"),
     ("PEFLEET_REX", "rex"),
@@ -67,6 +67,7 @@ const DEFAULTS: [(&str, &str); 36] = [
     ("PEFLEET_EXTENSION_TIMEOUT_SECS", "60"),
     ("PEFLEET_WATCH_SECS", "300"),
     ("PEFLEET_MAX_ERRANDS", "2"),
+    ("PEFLEET_APPROVE_IF", "1"),
 ];
 
 /// Runs `pefleet.conf` and prints the settings (`set`), what other programs get (`env`), and `end`. It
@@ -434,6 +435,7 @@ impl Settings {
                 watch_secs: read.number("PEFLEET_WATCH_SECS")?,
                 max_errands: read.count("PEFLEET_MAX_ERRANDS")?,
                 verify_secs: read.number("PEFLEET_VERIFY_SECS")?,
+                approve_if: read.on("PEFLEET_APPROVE_IF"),
             },
             base: read.text("PEFLEET_BASE"),
             require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),

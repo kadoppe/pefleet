@@ -295,8 +295,8 @@ impl Engine {
         }
     }
 
-    /// Run a check or a watcher here and now. One that was cut off has no answer.
-    fn wait_for(&self, job: &Job) -> Chain<(Answer, String)> {
+    /// Run a check, a watcher or a condition here and now. One that was cut off has no answer.
+    pub(crate) fn wait_for(&self, job: &Job) -> Chain<(Answer, String)> {
         static NEVER: AtomicBool = AtomicBool::new(false);
         let answer = job.run(self.settings.stop.unwrap_or(&NEVER));
         if self.settings.stopped() {
@@ -332,6 +332,9 @@ impl Engine {
                 // `begin_check` takes it out, because it has the lock file.
                 Effect::RunCheck { name, .. } => {
                     return Err(Halt::Crash(format!("the check {name} has no lock file")));
+                }
+                Effect::RunConditions { goal, names } => {
+                    self.run_conditions(queue, &goal, &names)?
                 }
                 Effect::RunWatcher {
                     goal,

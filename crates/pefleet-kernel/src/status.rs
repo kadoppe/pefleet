@@ -108,8 +108,8 @@ pub enum Conditions {
         /// The branch of the goal and the HEAD of its worktree. This is what the answers stand for.
         commit: String,
         head: String,
-        /// The process that runs them, and since when
-        sender: Option<u32>,
+        /// The process that runs them, and since when. 0 if nobody knows which one
+        sender: u32,
         at: Time,
     },
     /// They do not open the gate. If one of them said so, this has its name.

@@ -66,12 +66,15 @@ impl Engine {
         if errands {
             verdicts::apply(self);
         }
+        // After the verdicts, which need no program, and before the goals start, so that one whose gate opens goes on
+        // in the same round.
+        self.ask_conditions();
         self.start_goals();
         self.watch_goals();
     }
 
     /// The queue, or nothing to do if it cannot be read. The next step of the round tries again.
-    fn look(&self) -> Option<Queue> {
+    pub(crate) fn look(&self) -> Option<Queue> {
         let queue = self.store.read();
         queue
             .map_err(|why| complain(&format!("pefleet: {why}")))
@@ -79,7 +82,12 @@ impl Engine {
     }
 
     /// Handle every goal that is like this now. Tells whether there was one.
-    fn each(&self, like: fn(&Goal) -> bool, what: &str, work: impl Fn(&str) -> Chain<()>) -> bool {
+    pub(crate) fn each(
+        &self,
+        like: fn(&Goal) -> bool,
+        what: &str,
+        work: impl Fn(&str) -> Chain<()>,
+    ) -> bool {
         let Some(queue) = self.look() else {
             return false;
         };

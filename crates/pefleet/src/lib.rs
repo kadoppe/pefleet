@@ -4,6 +4,7 @@ mod adopt;
 pub mod chain;
 pub mod checks;
 pub mod commands;
+mod conditions;
 pub mod doctor;
 pub mod drivers;
 pub mod engine;

@@ -428,7 +428,8 @@ impl Goal {
                 head: text("head"),
                 sender: get(record, "sender")
                     .as_u64()
-                    .and_then(|n| n.try_into().ok()),
+                    .and_then(|n| n.try_into().ok())
+                    .unwrap_or_default(),
                 at: int(get(record, "at")),
             }),
             "person" => Some(Conditions::Person {
@@ -500,7 +501,7 @@ impl Goal {
         self.step(self.step_idx())
     }
     /// The name of the current step, for a text or as a key
-    pub(crate) fn step_name(&self) -> String {
+    pub fn step_name(&self) -> String {
         self.cur_step().map_or("null".into(), |s| s.name())
     }
     /// The steps from the first to the current one

@@ -188,6 +188,19 @@ impl Repo<'_> {
         status.lines().map(String::from).collect()
     }
 
+    /// How many uncommitted changes and untracked files there are, whatever the settings of the repository hide.
+    /// `None` if git cannot tell.
+    pub fn changes(&self) -> Option<usize> {
+        let args = [
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ];
+        let (known, status) = self.git.output(&self.args(&args));
+        known.then(|| status.lines().count())
+    }
+
     /// The files that git tracks, as paths from the top of the working tree, which this directory has to be. Staged
     /// ones count, and a link or a submodule is one entry. Fails if git cannot tell, because no files would mean
     /// something else.
