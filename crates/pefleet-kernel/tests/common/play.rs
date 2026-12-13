@@ -51,6 +51,7 @@ impl Player {
             max_parallel: 1 + rng.below(3),
             park_holds: rng.chance(60),
             watch_secs: 50,
+            dialog_secs: [0, 60, 180][rng.below(3)],
             max_errands: 1 + rng.below(2),
             approve_if: rng.chance(90),
             ..Config::default()

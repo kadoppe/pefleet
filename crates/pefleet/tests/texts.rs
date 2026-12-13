@@ -136,7 +136,7 @@ fn gates() -> Value {
         ),
         gate_watched(
             "errand",
-            json!({"token": "0a1b", "started_at": now() - 5430, "errand": errand(&request, json!(6))})
+            json!({"token": "0a1b", "started_at": now() - 5430, "dialog_since": now() - 7530, "errand": errand(&request, json!(6))})
         ),
         gate_watched("sending", json!({"errand": errand("fix", Value::Null)})),
         gate_watched("queued", json!({"errand_wait": true})),
@@ -163,7 +163,11 @@ fn running() -> Value {
             json!({"command_wait": "in the background", "nudged_at": nudged})
         ),
         goal("e", json!({"command_wait": "the model"})),
-        goal("none", json!({"cwd": "/elsewhere"}))
+        goal("none", json!({"cwd": "/elsewhere"})),
+        goal(
+            "asks",
+            json!({"command_wait": "Bash", "dialog_since": now() - 7530})
+        )
     ])
 }
 

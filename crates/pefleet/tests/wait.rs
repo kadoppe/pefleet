@@ -43,3 +43,18 @@ fn a_first_call_that_shows_no_goals_says_nothing_about_it() {
     assert!(first.out.contains("timeout"), "{}", first.out);
     assert_eq!(first.err, "");
 }
+
+#[test]
+fn a_goal_at_a_dialog_waits_for_a_person() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "status": "running", "started_at": 4, "dialog_since": 5}]),
+    );
+    let first = wait(&stage, &["--json"]);
+    let why = "the agent is waiting for an approval or an answer";
+    let event = json!({"event": "dialog", "goal": "a", "at": 5, "text": why});
+    assert_eq!(first.out, format!("{event}\n"));
+    let second = wait(&stage, &[]);
+    assert!(second.out.contains("a (dialog for "), "{}", second.out);
+}

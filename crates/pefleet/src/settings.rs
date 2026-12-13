@@ -35,7 +35,7 @@ use crate::project::{self, Allowed, InUse, Standing};
 const BACKENDS: [&str; 3] = ["herdr", "rex", "tmux"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 43] = [
+const DEFAULTS: [(&str, &str); 44] = [
     ("PEFLEET_BACKEND", "herdr"),
     ("PEFLEET_HERDR", "herdr"),
     ("PEFLEET_REX", "rex"),
@@ -57,6 +57,7 @@ const DEFAULTS: [(&str, &str); 43] = [
     ("PEFLEET_TIMEOUT_MIN", "60"),
     ("PEFLEET_IDLE_GRACE_SECS", "120"),
     ("PEFLEET_STALL_SECS", "300"),
+    ("PEFLEET_DIALOG_SECS", "180"),
     ("PEFLEET_COMMAND_WAIT", "1"),
     ("PEFLEET_STALL_COMMAND_SECS", "1800"),
     ("PEFLEET_PS", "ps"),
@@ -583,6 +584,7 @@ impl Settings {
                 idle_grace_secs: read.number("PEFLEET_IDLE_GRACE_SECS")?,
                 stall_secs: read.number("PEFLEET_STALL_SECS")?,
                 command_wait: read.on("PEFLEET_COMMAND_WAIT"),
+                dialog_secs: read.number("PEFLEET_DIALOG_SECS")?,
                 stall_command_secs: read.number("PEFLEET_STALL_COMMAND_SECS")?,
                 worktree: read.on("PEFLEET_WORKTREE"),
                 branch_prefix: read.text("PEFLEET_BRANCH_PREFIX"),

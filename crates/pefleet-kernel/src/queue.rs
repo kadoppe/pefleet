@@ -191,6 +191,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("nudged_at", Type::Number),
     ("nudges", Type::Number),
     ("idle_since", Type::Number),
+    ("dialog_since", Type::Number),
     ("watched_at", Type::Number),
     ("done_ready_at", Type::Number),
     ("prompted_step", Type::Number),

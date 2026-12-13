@@ -12,6 +12,8 @@ pub struct Config {
     /// 0 turns the check of workers that look busy off.
     pub stall_secs: i64,
     pub command_wait: bool,
+    /// How long a worker may sit at a dialog before its goal is parked. 0 parks at once.
+    pub dialog_secs: i64,
     /// 0 means no limit.
     pub stall_command_secs: i64,
     pub worktree: bool,
@@ -32,6 +34,8 @@ impl Default for Config {
             idle_grace_secs: 120,
             stall_secs: 300,
             command_wait: true,
+            // Claude Code refuses some by itself after 120. The rest is for a terminal that notices late.
+            dialog_secs: 180,
             stall_command_secs: 1800,
             worktree: true,
             branch_prefix: "pefleet/".into(),
