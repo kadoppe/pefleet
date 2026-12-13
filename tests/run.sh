@@ -40,6 +40,8 @@ setup() {
   # Settings from outside, or from a check in which this suite runs, must not count
   # shellcheck disable=SC2086
   unset ${!PEFLEET_@}
+  # git finds no repository above this directory, wherever TMPDIR is. One at its top would be found
+  export GIT_CEILING_DIRECTORIES="${T%/*}"
   export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex"
   export PEFLEET_BACKEND="${TEST_BACKEND:-herdr}" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   # Every backend reports through the stub, so that no test raises a real desktop notification
@@ -1117,6 +1119,24 @@ test_clean_keeps_worktree_with_uncommitted_changes() {
   eq "$WT/a" "$(field a .worktree)"
 }
 
+test_clean_keeps_commits_that_are_on_no_branch() {
+  setup_repo; quiet p add a "A"; behave a commit:from-a.txt; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  git -C "$WT/a" switch -q --detach; git -C "$WT/a" commit -q --allow-empty -m "on no branch"
+  has "$(p clean a 2>&1)" "a: worktree kept (its HEAD is detached at $(git -C "$WT/a" rev-parse --short=7 HEAD)"
+  ok test -e "$WT/a/from-a.txt"; eq "$WT/a" "$(field a .worktree)"; ok has_field a .workdir; eq 0 "$(closed)"
+  git -C "$WT/a" branch saved; ok quiet p clean a
+  ng test -e "$WT/a"; eq null "$(field a .worktree)"; eq 1 "$(closed)"
+}
+
+# What a crash leaves after git has removed the worktree
+test_clean_finishes_a_removal_that_was_cut_off() {
+  setup_repo; quiet p add a "A"; behave a commit:from-a.txt; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  set_queue '.goals[0] |= (.cleaning = .workdir | del(.workdir))'; git worktree remove "$WT/a"
+  has "$(p clean 2>&1)" "CLEAN a: removed the worktree $WT/a"
+  eq null "$(field a .worktree)"; eq null "$(field a .cleaning)"; ok has_field a .cleaned_at; eq 1 "$(closed)"
+  ok quiet git rev-parse --verify refs/heads/pefleet/a
+}
+
 test_rm_keeps_worktree_and_branch() {
   setup_repo
   quiet p add a "A"
@@ -1601,7 +1621,7 @@ test_run_stays_at_gate_and_picks_up_approve() {
   ok wait_until is_status a gate
   sleep 2; ok kill -0 "$RUN_PID"
   eq gate "$(status a)" "the daemon keeps running while a goal waits at a gate"
-  has "$(cat "$PEFLEET_HOME/pefleet.log")" "RUN waiting"; has "$(cat "$PEFLEET_HOME/pefleet.log")" "Stop with: pefleet stop"
+  has "$(cat "$PEFLEET_HOME/pefleet.log")" "RUN waiting"; has "$(cat "$PEFLEET_HOME/pefleet.log")" "Stop with: PEFLEET_HOME=$PEFLEET_HOME pefleet stop"
   eq 1 "$(grep -c 'RUN waiting' "$PEFLEET_HOME/pefleet.log")" "the start of the wait is logged only once"
   quiet p approve a
   ok wait_until is_status b "done"
@@ -4303,7 +4323,7 @@ test_agent_of_a_cleaned_goal_gets_nothing_more() {
 test_adopted_agent_goes_on_after_approve() {
   with_agent; export PEFLEET_WORKTREE_SETUP="touch ran-setup"
   local out; out=$(adopt review --worktree "$OLD" --agent searcher 2>/dev/null)
-  has "$out" "Adopted x at 2/5 review (gate)"; has "$out" "To go back: pefleet rm x, then: herdr agent rename pf-x searcher"
+  has "$out" "Adopted x at 2/5 review (gate)"; has "$out" "To go back: PEFLEET_HOME=$PEFLEET_HOME pefleet rm x, then: herdr agent rename pf-x searcher"
   eq 0 "$(prompts x)"; ng test -e "$STUB/agents/searcher"
   eq "w90:p1 pf-x herdr $OLD null searcher" "$(field x '"\(.pane) \(.agent) \(.backend) \(.workdir) \(.workspace) \(.adopted.agent.name)"')"
   eq "$TIP" "$(p gates | jq -r .commit)"
@@ -4671,6 +4691,75 @@ test_suite_lists_the_slowest() {
   eq test_timeout_parks_working_agent "$(sed -n 's/^ *[0-9][0-9.]* s  //p' <<<"$OUT")"
   suite "$PEFLEET" --slowest need_human_par; answers 2 "usage: "
   suite "$PEFLEET" --slowest 0; answers 2 "usage: "
+}
+
+# --- The place of the queue ---------------------------------------------------
+# A repository with a linked worktree $T/linked, and pefleet without PEFLEET_HOME. Only the helpers above use that
+# variable. The queue that every test begins with is above the repository, so it must never be used here.
+setup_unwrapped() {
+  setup_repo; echo .pefleet/ > .gitignore; git add .gitignore; git commit -qm ignore
+  git worktree add -q -b linked "$T/linked"; PEFLEET_HOME="$T/repo/.pefleet"
+}
+# Call pefleet in a directory below $T.
+in_dir() { local dir="$1"; shift; ( cd "$T/$dir" && exec env -u PEFLEET_HOME "$PEFLEET" "$@" ); }
+
+test_one_queue_for_the_whole_repository() {
+  setup_unwrapped
+  eq "Created $T/repo/.pefleet/queue.json" "$(in_dir repo/sub init)"
+  has "$(in_dir linked init 2>&1)" "already exists: $T/repo/.pefleet/queue.json"
+  quiet in_dir repo add a "A"; quiet in_dir repo/sub add b "B"; quiet in_dir linked/sub add c "C"; quiet in_dir linked add d "D" --cwd sub
+  for id in a b c; do eq "$T/repo" "$(field "$id" .cwd)" "$id means the same as from the top"; done
+  eq "$T/repo/sub" "$(field d .cwd)"
+  # What a copy of the state in a worktree says does not count
+  cp -R "$T/repo/.pefleet" "$T/linked/.pefleet"; jq '.goals = []' "$PEFLEET_HOME/queue.json" > "$T/linked/.pefleet/queue.json"
+  has "$(in_dir linked list 2>/dev/null)" "c   pending"
+  has "$(in_dir linked list 2>&1 >/dev/null)" "There is another queue in $T/linked/.pefleet"
+  in_dir linked rm d >/dev/null 2>&1; eq null "$(field d .id | grep . || echo null)"
+}
+
+test_a_goal_runs_without_a_wrapper() {
+  setup_unwrapped; quiet in_dir repo init; mkdir "$PEFLEET_HOME/extensions"
+  printf '%s\n' 'PEFLEET_LOG=a.log' 'PEFLEET_WORKTREE_ROOT=../places' "PEFLEET_WORKTREE_SETUP='echo \"\$PEFLEET_HOME\" > \"$T/setup\"'" > "$PEFLEET_HOME/pefleet.conf"
+  # shellcheck disable=SC2016  # expanded inside the check
+  printf '#!/bin/sh\necho "$PEFLEET_HOME" > "%s"\n' "$T/check" > "$PEFLEET_HOME/extensions/mine"; chmod +x "$PEFLEET_HOME/extensions/mine"
+  steps_file '[{"name": "one", "prompt": "x", "checks": ["mine"]}]' >/dev/null
+  mv "$T/steps.json" "$T/linked/sub/steps.json"
+  quiet in_dir linked/sub add a "A" --steps-file steps.json; behave a commit:made.txt
+  quiet in_dir linked/sub tick; quiet in_dir repo/sub tick
+  eq "done" "$(status a)"; eq "$T/places/a" "$(field a .worktree)" "a relative path in the settings starts at the main checkout"
+  eq "$PEFLEET_HOME" "$(cat "$T/setup")"; eq "$PEFLEET_HOME" "$(cat "$T/check")"
+  ok test -s "$T/repo/a.log"; ng test -e "$T/linked/sub/a.log"; ng test -e "$T/repo/sub/a.log"
+}
+
+test_daemon_is_stopped_from_another_worktree() {
+  setup_unwrapped; quiet in_dir repo init; export PEFLEET_WAIT_HUMAN=1
+  quiet in_dir repo add a "A"; behave a human
+  cd "$T/repo/sub" || exit 1
+  env -u PEFLEET_HOME "$PEFLEET" run >/dev/null 2>&1 & RUN_PID=$!; trap 'kill "$RUN_PID" 2>/dev/null' EXIT
+  ok wait_until grep -q "RUN waiting" "$PEFLEET_HOME/pefleet.log"
+  ok grep -q "Stop with: pefleet stop$" "$PEFLEET_HOME/pefleet.log"
+  has "$(in_dir linked stop)" "Stopped the daemon (PID $RUN_PID)"; wait "$RUN_PID"
+  ng test -e "$PEFLEET_HOME/daemon.pid"
+}
+
+test_old_queue_in_a_subdirectory_is_not_lost() {
+  setup_unwrapped; quiet env PEFLEET_HOME="$T/repo/sub/.pefleet" "$PEFLEET" init
+  local command out
+  for command in list init stop run; do
+    if out=$(in_dir repo/sub "$command" 2>&1); then fail "$command should fail: $out"; fi
+    has "$out" "there is one in $T/repo/sub/.pefleet"
+  done
+  ng test -e "$PEFLEET_HOME"
+  command=$(sed -n 's/^To use that one in the whole repository: //p' <<< "$out"); ( cd "$T/repo/sub" && ok eval "$command" )
+  eq "OK: $T/repo/sub/.pefleet" "$(in_dir linked check 2>&1)"
+}
+
+test_adopt_from_inside_the_worktree() {
+  existing_work; PEFLEET_HOME="$T/repo/.pefleet"; quiet in_dir repo init; echo 'exit 0' | ci
+  mkdir "$OLD/below"
+  local out; out=$(in_dir elsewhere/below adopt x "X" --steps-file ../../steps.json --branch feature/x --at impl --worktree .. 2>&1)
+  has "$out" "worktree  $OLD"; has "$out" "To go back: pefleet rm x"
+  eq "$T/repo" "$(field x .cwd)"; eq "$OLD" "$(field x .worktree)"
 }
 
 # --- Running the tests --------------------------------------------------------

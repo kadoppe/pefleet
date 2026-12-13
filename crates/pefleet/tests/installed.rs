@@ -13,7 +13,7 @@ use common::{Stage, executable, read, script, write};
 use serde_json::{Value, json};
 
 #[test]
-fn the_version_does_not_need_the_settings() {
+fn the_version_and_the_help_do_not_need_the_settings() {
     let stage = Stage::new();
     write(&stage.home().join("pefleet.conf"), "exit 3");
     let mut command = stage.command(executable(), "herdr");
@@ -21,6 +21,9 @@ fn the_version_does_not_need_the_settings() {
     assert!(output.status.success(), "{output:?}");
     let expected = format!("pefleet {}\n", env!("CARGO_PKG_VERSION"));
     assert_eq!(String::from_utf8_lossy(&output.stdout), expected);
+    let mut command = stage.command(executable(), "herdr");
+    let output = command.arg("help").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
 }
 
 /// A stage with versions of pefleet, installed as Homebrew does it

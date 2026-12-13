@@ -140,5 +140,5 @@ fn check_reports_what_stops_the_other_commands() {
 fn a_byte_order_mark_is_ignored() {
     let stage = Stage::new();
     write(&stage.queue(), "\u{feff}{\"goals\": []}");
-    assert_eq!(ask(&stage, &["check"]), (Some(0), "OK\n".into()));
+    assert_eq!(ask(&stage, &["check"]), (Some(0), "OK: DIR/home\n".into()));
 }

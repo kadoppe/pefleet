@@ -494,7 +494,7 @@ impl Engine {
         })
     }
 
-    /// git refuses to remove what would be lost. Then everything stays as it is.
+    /// A worktree is not removed if something would be lost. Then everything stays as it is.
     fn remove_worktree(
         &self,
         queue: Queue,

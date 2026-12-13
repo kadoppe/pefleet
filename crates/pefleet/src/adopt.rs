@@ -2,9 +2,7 @@
 //! it there. The branch exists, and so may the worktree and even the agent.
 
 use std::collections::VecDeque;
-use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use pefleet_kernel::event::{AdoptedAgent, Asked};
 use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
@@ -20,6 +18,7 @@ use crate::drivers::program::Program;
 use crate::drivers::{FoundAgent, Handover, Status as AgentStatus};
 use crate::engine::{Engine, Failure, now, say};
 use crate::files;
+use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
@@ -71,7 +70,7 @@ fn wish<'a>(settings: &Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure>
             }
             "--pipeline" => wish.steps = read_pipeline(settings, value)?,
             "--steps-file" => {
-                wish.steps = read_steps(&settings.cwd.join(value), "step definitions", value)?;
+                wish.steps = read_steps(&settings.here.join(value), "step definitions", value)?;
             }
             "--branch" => wish.branch = value,
             "--at" => wish.at = value,
@@ -184,7 +183,7 @@ struct Found {
 fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
     let git = settings.git();
     let repo = |dir: &'_ Path| -> RepoAt { RepoAt(git.clone(), dir.into()) };
-    let cwd = logical(&settings.cwd.join(wish.cwd));
+    let cwd = logical(&settings.goal_dir(wish.cwd)?);
     if !cwd.is_dir() {
         return told("the working directory does not exist");
     }
@@ -209,7 +208,7 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
     let mut outlives = cwd.clone();
     let mut worktree = None;
     if let Some(given) = wish.worktree {
-        let top_of_it = repo(&settings.cwd.join(given)).at().toplevel();
+        let top_of_it = repo(&settings.here.join(given)).at().toplevel();
         let Some(wt) = top_of_it.filter(|wt| is_listed(wt)) else {
             return told(format!("not a worktree of {}: {given}", main.display()));
         };
@@ -345,21 +344,6 @@ impl RepoAt {
     }
 }
 
-/// The path as a shell sees it after `cd`: links stay, and `..` goes back along the path.
-fn logical(path: &Path) -> PathBuf {
-    let mut logical = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                logical.pop();
-            }
-            part => logical.push(part),
-        }
-    }
-    logical
-}
-
 fn below(dir: &Path, prefix: &str) -> PathBuf {
     // Joining nothing would add a slash.
     if prefix.is_empty() {
@@ -373,12 +357,6 @@ fn below(dir: &Path, prefix: &str) -> PathBuf {
 fn future_place(settings: &Settings, main: &Path, id: &str) -> PathBuf {
     let root = settings.worktrees().root_of(main);
     root.canonicalize().unwrap_or(root).join(id)
-}
-
-/// Are these the same directory?
-fn is_same(one: &Path, other: &Path) -> bool {
-    let place = |path: &Path| fs::metadata(path).ok().map(|m| (m.dev(), m.ino()));
-    place(one).is_some() && place(one) == place(other)
 }
 
 fn new_goal(wish: &Wish, found: &Found) -> Result<Map, Failure> {
@@ -668,7 +646,7 @@ fn tell(
         };
         say(&format!("  worktree  {}{changes}", worktree.display()));
     }
-    let mut back = format!("To go back: pefleet rm {id}");
+    let mut back = format!("To go back: {}", settings.command(&format!("rm {id}")));
     if let Some(agent) = agent {
         let name = agent_name(id);
         let old = agent.old_name.as_deref();
