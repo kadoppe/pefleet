@@ -1545,7 +1545,8 @@ claude-plugin/               the skills for Claude Code
 .claude-plugin/              makes this repository a place to install them from
 docs/PATTERN.md              the design and its reasons
 docs/ARCHITECTURE.md         the layers of the program, and where something new goes
-CONTRIBUTING.md              how to build and test, and what a change needs
+CONTRIBUTING.md              how to report a problem, how to build and test, and what a change needs
+SECURITY.md                  how to report a vulnerability, and what counts as one
 CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
 CHANGELOG.md                 what is new in each version
 changelog.d/                 what is new since the last one, one file per change
@@ -1564,7 +1565,7 @@ tests/fake-notify            stand-in for the notification program
 
 ## Changing pefleet
 
-[CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test it, and what a change needs. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how the program is layered.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to report a problem, how to build and test pefleet, and what a change needs. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how the program is layered.
 
 ## The name
 

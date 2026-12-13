@@ -1,0 +1,16 @@
+name: Idea
+description: Something that pefleet could do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do, and what is in the way today?
+      description: This is public, so leave out names of private projects.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What could pefleet do about it?
+      description: Leave this empty if you have no idea yet.
