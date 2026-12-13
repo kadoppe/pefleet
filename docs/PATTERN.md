@@ -584,8 +584,9 @@ arrive" from "it arrived, but we missed it". In the second case, sending again g
 instruction twice, and the agent does the work twice. If two attempts cannot be confirmed, the cause
 is probably not one that more attempts would solve, and the goal is parked.
 
-The drivers for Herdr and Rex only use whether the command succeeded. If it failed, that counts as
-"not typed", and the prompt is sent again at once. If it was cut off at its time limit, nobody knows. A terminal may know more, and then its answer
+The drivers for Herdr and Rex mostly use only whether the command succeeded. If it failed, that counts as
+"not typed", and the prompt is sent again at once. But if Herdr says that it has typed nothing because the
+agent is not there or sits at a dialog, that counts. If it was cut off at its time limit, nobody knows. A terminal may know more, and then its answer
 decides. If nothing was typed, the prompt is sent again at once. If it was typed, or if the terminal
 does not know, the orchestrator waits for a change as above, but never sends again: a goal that
 waits for a person is better than the same work done twice. If the terminal refused because the
@@ -601,6 +602,22 @@ If the agent is already blocked by an approval or a question, nothing is sent. T
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
 right after starting is not started again. On Herdr, in a directory that was not trusted yet, the
 agent stopped at the question whether to trust the folder, and the goal was parked this way.
+
+**A request is typed only if the agent itself will read it.** Under Herdr, a worker runs in a shell, and that
+shell comes back when the agent ends. It would run each line of a request as a command. Two questions are
+needed. Is the agent in the foreground, and not the shell? And does it read yet? What is typed while a
+program starts stays in the terminal, and the shell gets it if the program ends first. That happened: an
+agent took 5 seconds to end with an error about its arguments, Herdr called it ready after 3, and the shell
+ran the request. So the driver asks for the mode of the terminal. While a program starts, the terminal hands
+over whole lines, and an agent that draws its own input line switches that off. As long as it has not, the
+driver waits. If nobody can tell, nothing is typed.
+
+The agent can still end between the question and the typing. The driver asks right before it calls Herdr,
+which takes some hundredths of a second, and Herdr looks at the foreground once more itself before it types.
+What is left is an agent that ends in that moment, or after it without having read the text. Under Rex and in
+tmux, the agent is the command of its place. No shell comes back when it ends, so there is nothing to ask.
+
+If the agent is gone, the goal is parked at once, with the last words of the agent in the reason.
 
 ## Keeping the terminal replaceable
 
@@ -653,7 +670,8 @@ The differences between the terminals stay inside the backend functions.
   separately, with a moment in between. The agent needs time to take in a long paste, and an Enter
   that arrives too early is lost.
 - **Starting.** Under Herdr, the agent is started from a shell in the new place. That shell may not
-  be ready yet, so a failed start is worth retrying. Under Rex, the agent is the block's own
+  be ready yet, so a failed start is worth retrying. Herdr calls an agent ready if it shows nothing unusual
+  for 3 seconds, so the driver also waits until the agent reads its terminal. Under Rex, the agent is the block's own
   command. If it exits at startup, there is nothing left to retry in, and the failure is final.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves

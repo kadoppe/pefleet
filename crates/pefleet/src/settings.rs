@@ -35,7 +35,7 @@ use crate::project::{self, Allowed, InUse, Standing};
 const BACKENDS: [&str; 3] = ["herdr", "rex", "tmux"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 43] = [
+const DEFAULTS: [(&str, &str); 44] = [
     ("PEFLEET_BACKEND", "herdr"),
     ("PEFLEET_HERDR", "herdr"),
     ("PEFLEET_REX", "rex"),
@@ -60,6 +60,7 @@ const DEFAULTS: [(&str, &str); 43] = [
     ("PEFLEET_COMMAND_WAIT", "1"),
     ("PEFLEET_STALL_COMMAND_SECS", "1800"),
     ("PEFLEET_PS", "ps"),
+    ("PEFLEET_STTY", "stty"),
     ("PEFLEET_TRANSCRIPT", "1"),
     ("PEFLEET_TRANSCRIPT_TAIL", "200"),
     ("PEFLEET_VERIFY_SECS", "15"),
@@ -799,6 +800,10 @@ impl Settings {
                 handover_limit: Duration::from_secs(10),
                 stop: self.stop,
                 inside: self.inside_herdr,
+                ps: self.ps(),
+                stty: self.program("PEFLEET_STTY"),
+                ready_secs: 60,
+                second: Duration::from_secs(1),
             })),
             "rex" => Some(Box::new(Rex {
                 program: self.program("PEFLEET_REX"),

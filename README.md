@@ -1424,6 +1424,7 @@ tests/fake-tmux              stand-in for tmux
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
+tests/fake-stty              stand-in for stty
 tests/fake-notify            stand-in for the notification program
 ```
 

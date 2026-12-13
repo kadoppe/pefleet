@@ -44,6 +44,7 @@ fn defaults_that_a_stage_replaces() {
         ("PEFLEET_HERDR", "herdr"),
         ("PEFLEET_REX", "rex"),
         ("PEFLEET_PS", "ps"),
+        ("PEFLEET_STTY", "stty"),
         ("PEFLEET_NOTIFY", ""),
         ("PEFLEET_AGENT_ARGS", ""),
         ("PEFLEET_REX_ENTER_DELAY", "1"),

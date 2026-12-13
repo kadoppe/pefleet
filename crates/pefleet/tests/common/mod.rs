@@ -106,7 +106,7 @@ impl Stage {
         Stage { dir, stub }
     }
 
-    /// The stand-in for a program: herdr, rex, ps or notify
+    /// The stand-in for a program: herdr, rex, ps, stty or notify
     pub fn fake(&self, program: &str) -> Program {
         self.on_stage(Program::new(
             root().join("tests").join(format!("fake-{program}")),
@@ -134,6 +134,10 @@ impl Stage {
             handover_limit: Duration::from_secs(10),
             stop: None,
             inside: true,
+            ps: self.fake("ps"),
+            stty: self.fake("stty"),
+            ready_secs: 3,
+            second: Duration::from_millis(5),
         }
     }
 
@@ -223,6 +227,7 @@ impl Stage {
             ("PEFLEET_TMUX_ENTER_DELAY", "0".into()),
             ("PEFLEET_CLAUDE", fake("fake-claude")),
             ("PEFLEET_PS", fake("fake-ps")),
+            ("PEFLEET_STTY", fake("fake-stty")),
             ("PEFLEET_NOTIFY", fake("fake-notify")),
             ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
             ("PEFLEET_REX_ENTER_DELAY", "0".into()),
@@ -248,7 +253,7 @@ impl Stage {
     /// Settings with stand-ins that know this stage by themselves. The others find it through the environment,
     /// which a test cannot set for its own process.
     pub fn settings_for_rounds(&self, more: &[(&str, &str)]) -> Settings {
-        let fakes = ["HERDR", "REX", "PS", "NOTIFY"].map(|name| {
+        let fakes = ["HERDR", "REX", "PS", "STTY", "NOTIFY"].map(|name| {
             let program = format!("fake-{}", name.to_lowercase());
             let path = self.dir.join(&program);
             if !path.exists() {

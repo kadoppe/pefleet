@@ -2,13 +2,16 @@
 
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
+use std::thread::sleep;
 use std::time::Duration;
 
-use super::program::{End, Program};
+use serde_json::Value;
+
+use super::program::{End, Outputs, Program};
 use super::{
-    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, Opening, Place, Presence, Probe,
-    SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json, not_found,
-    program::text, too_late, with_version,
+    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, NoAnswer, Opening, Place,
+    Presence, Probe, SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json,
+    last_lines, not_found, program::text, too_late, with_version,
 };
 
 pub struct Herdr {
@@ -23,9 +26,125 @@ pub struct Herdr {
     pub stop: Option<&'static AtomicBool>,
     /// Was pefleet started in one of its panes?
     pub inside: bool,
+    pub ps: Program,
+    pub stty: Program,
+    /// How many rounds to wait for an agent to read its terminal
+    pub ready_secs: u32,
+    /// How long such a round is. Only tests want another value than a second.
+    pub second: Duration,
 }
 
+/// Who would get what is typed into the pane of a worker
+#[derive(Clone, Copy)]
+enum Reader {
+    Agent,
+    /// The agent is in the foreground, but it does not read yet. The terminal keeps what is typed now, and the shell
+    /// gets it if the agent ends before that.
+    NobodyYet,
+    /// There is no agent, or the shell of the pane is in the foreground.
+    Shell,
+    Unknown,
+}
+
+const READS_NOTHING: &str = "the agent does not read its terminal (prompt not sent)";
+const WHO_READS: &str = "cannot tell whether the agent reads its terminal, see whether `ps` and `stty` work (prompt not sent)";
+const SILENT: &str = "Herdr does not answer";
+
 impl Herdr {
+    /// What Herdr knows about the agent. `None` if it says that there is none.
+    fn agent(&self, worker: &Worker) -> Result<Option<Value>, NoAnswer> {
+        let args = ["agent", "get", worker.name];
+        let said = self.program.outputs(&args, &self.limits.question());
+        let answer = json(&text(&said.out), "/result/agent");
+        match found(&answer, "/result/agent") {
+            Some(_) => Ok(Some(answer)),
+            None if is_unknown(&said) => Ok(None),
+            None => Err(NoAnswer),
+        }
+    }
+
+    /// Herdr calls an agent idle and ready if its process has been there for 3 seconds and the screen shows nothing
+    /// that Herdr knows. An agent that is slow to start looks like that too, and it can still end with an error. So
+    /// the terminal is asked whether it hands over single keys. Whoever draws an input line of their own wants that,
+    /// and it is off while a program starts. A shell at its prompt wants it too, so the foreground counts as well.
+    fn reader(&self, worker: &Worker) -> Result<Reader, NoAnswer> {
+        let Some(agent) = self.agent(worker)? else {
+            return Ok(Reader::Shell);
+        };
+        // A person may have moved it.
+        let pane = found(&agent, "/result/agent/pane_id").filter(|pane| !pane.is_empty());
+        let Some(pane) = pane.as_deref().or(worker.place.pane()) else {
+            return Err(NoAnswer);
+        };
+        let info = self.process_info(pane);
+        let of = |field| found(&info, &format!("/result/process_info/{field}"));
+        let (Some(shell), Some(group)) = (of("shell_pid"), of("foreground_process_group_id"))
+        else {
+            return Err(NoAnswer);
+        };
+        if shell == group {
+            return Ok(Reader::Shell);
+        }
+        let question = &self.limits.question();
+        let (end, tty) = self.ps.limited(&["-o", "tty=", "-p", &shell], question);
+        let tty = tty.trim();
+        if end != End::Exited(0) || tty.is_empty() || tty.starts_with('?') {
+            return Ok(Reader::Unknown);
+        }
+        let tty = format!("/dev/{tty}");
+        // The first is for macOS, the second for Linux, and for macOS if GNU's comes first in the PATH.
+        for option in ["-f", "-F"] {
+            let (end, modes) = self.stty.limited(&[option, &tty, "-a"], question);
+            if end != End::Exited(0) {
+                continue;
+            }
+            for mode in modes.split([' ', '\t', '\n', ';']) {
+                match mode {
+                    "-icanon" => return Ok(Reader::Agent),
+                    "icanon" => return Ok(Reader::NobodyYet),
+                    _ => {}
+                }
+            }
+        }
+        Ok(Reader::Unknown)
+    }
+
+    /// Wait as long as the agent is there and does not read yet.
+    fn wait_for_reader(&self, worker: &Worker) -> Result<Reader, NoAnswer> {
+        for _ in 0..self.ready_secs {
+            match self.reader(worker)? {
+                Reader::NobodyYet => sleep(self.second),
+                reader => return Ok(reader),
+            }
+        }
+        Ok(Reader::NobodyYet)
+    }
+
+    fn not_started(&self, why: &str, worker: &Worker) -> StartError {
+        StartError::Retry(match &*self.last_words(worker) {
+            "" => format!("cannot start the agent: {why}"),
+            words => format!("cannot start the agent: {why}: {words}"),
+        })
+    }
+
+    fn process_info(&self, pane: &str) -> Value {
+        let args = ["pane", "process-info", "--pane", pane];
+        let said = self.program.outputs(&args, &self.limits.question());
+        json(&text(&said.out), "/result/process_info")
+    }
+
+    /// The screen of a pane, whether there is an agent or not
+    fn screen(&self, pane: &str) -> String {
+        let lines = self.read_lines.to_string();
+        let args = ["pane", "read", pane, "--source"];
+        let args = [&args[..], &["recent-unwrapped", "--lines", &lines]].concat();
+        let said = self.program.outputs(&args, &self.limits.question());
+        match said.end {
+            End::Exited(0) => text(&said.out),
+            _ => String::new(),
+        }
+    }
+
     /// Both outputs, and whether the call succeeded within the limit.
     fn handover_call(&self, args: &[&str]) -> (bool, String) {
         let probe = Probe {
@@ -42,11 +161,39 @@ fn error_code(answer: &str) -> Option<String> {
     found(&json(answer, "/error/code"), "/error/code").filter(|code| !code.is_empty())
 }
 
-/// Herdr has no agent with this name. Any other error says nothing about the agent. There may be warnings before it.
-fn is_unknown(answer: &[u8]) -> bool {
-    let answer = text(answer);
-    let code = |text: &str| error_code(text).is_some_and(|code| code == "agent_not_found");
-    code(&answer) || answer.lines().any(code)
+/// The error in an answer. There may be warnings before it.
+fn error_in(said: &Outputs) -> Option<String> {
+    [&said.err, &said.out].into_iter().find_map(|answer| {
+        let answer = text(answer);
+        error_code(&answer).or_else(|| answer.lines().find_map(error_code))
+    })
+}
+
+/// Herdr has no agent with this name. Any other error says nothing about the agent.
+fn is_unknown(said: &Outputs) -> bool {
+    error_in(said).is_some_and(|code| code == "agent_not_found")
+}
+
+/// What the last command has printed, on the screen of a shell that shows its prompt again. `None` if no prompt is
+/// recognized: the last line has to be one, and the line of the command has to begin in the same way.
+fn printed_last(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen.trim().lines().map(str::trim).collect();
+    let (prompt, lines) = lines.split_last()?;
+    let is_command =
+        |line: &&str| !prompt.is_empty() && line.len() > prompt.len() && line.starts_with(prompt);
+    let command = lines.iter().rposition(is_command)?;
+    let (mut above, mut printed) = (&lines[..command], &lines[command + 1..]);
+    // A prompt can have more lines above that. After several attempts, the same error stands above those of the
+    // command too, so an empty line ends them, and one line always stays.
+    while let Some((line, rest)) = above.split_last()
+        && let Some((last, before)) = printed.split_last()
+        && !line.is_empty()
+        && !before.is_empty()
+        && last.starts_with(line)
+    {
+        (above, printed) = (rest, before);
+    }
+    Some(printed.join("\n").trim().into())
 }
 
 fn error_of(answer: &str) -> String {
@@ -123,7 +270,18 @@ impl Terminal for Herdr {
         }
         let (end, out) = self.program.limited(&args, &self.limits.change());
         if end == End::Exited(0) {
-            return Ok(());
+            return match self.wait_for_reader(worker) {
+                Ok(Reader::Agent) => Ok(()),
+                Ok(Reader::Shell) => Err(self.not_started("it has ended", worker)),
+                Ok(Reader::NobodyYet) => Err(StartError::Final(format!(
+                    "the agent did not accept input within {}s",
+                    self.ready_secs
+                ))),
+                Ok(Reader::Unknown) => Err(StartError::Final(WHO_READS.into())),
+                Err(NoAnswer) => Err(StartError::Final(format!(
+                    "cannot start the agent: {SILENT}"
+                ))),
+            };
         }
         if end == End::TimedOut {
             // The agent may be running, and another attempt would type into it.
@@ -135,21 +293,18 @@ impl Terminal for Herdr {
             Some(code) if code == "agent_not_ready" => StartError::Final(AT_A_DIALOG.into()),
             code => {
                 let why = code.unwrap_or_else(|| beginning(&out));
-                StartError::Retry(format!("cannot start the agent: {why}"))
+                // If it ended at once, Herdr only says that the time is over.
+                self.not_started(&why, worker)
             }
         })
     }
 
     fn state(&self, worker: &Worker) -> Presence {
-        let args = ["agent", "get", worker.name];
-        let said = self.program.outputs(&args, &self.limits.question());
-        let answer = json(&text(&said.out), "/result/agent");
-        if found(&answer, "/result/agent").is_none() {
-            return match is_unknown(&said.err) || is_unknown(&said.out) {
-                true => Presence::Gone,
-                false => Presence::NoAnswer,
-            };
-        }
+        let answer = match self.agent(worker) {
+            Ok(Some(answer)) => answer,
+            Ok(None) => return Presence::Gone,
+            Err(NoAnswer) => return Presence::NoAnswer,
+        };
         let status = found(&answer, "/result/agent/agent_status");
         Presence::Alive {
             status: Status::from_word(status.as_deref().unwrap_or("null")),
@@ -157,9 +312,25 @@ impl Terminal for Herdr {
         }
     }
 
+    /// Herdr looks once more at who is in the foreground, right before it types. So an agent that ends after the
+    /// question here does not get the request typed into its shell, unless it ends within the moment that follows.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
+        match self.wait_for_reader(worker) {
+            Ok(Reader::Agent) => {}
+            Ok(Reader::Shell) => return SendAnswer::NotInFront,
+            Ok(Reader::NobodyYet) => return SendAnswer::Refused(READS_NOTHING),
+            Ok(Reader::Unknown) => return SendAnswer::Refused(WHO_READS),
+            Err(NoAnswer) => return SendAnswer::NoAnswer,
+        }
         let args = ["agent", "prompt", worker.name, text];
-        SendAnswer::from_end(self.program.finish(&args, &self.limits.change()))
+        let said = self.program.outputs(&args, &self.limits.change());
+        match (said.end, error_in(&said).as_deref()) {
+            (End::Exited(0) | End::TimedOut, _) => SendAnswer::from_end(said.end),
+            // It has typed nothing in these cases.
+            (_, Some("agent_blocked")) => SendAnswer::AtDialog,
+            (_, Some("agent_not_ready" | "agent_not_found")) => SendAnswer::NotInFront,
+            _ => SendAnswer::from_end(said.end),
+        }
     }
 
     fn read(&self, worker: &Worker) -> Option<String> {
@@ -171,16 +342,30 @@ impl Terminal for Herdr {
             return Some(text(&said.out));
         }
         // Without the agent there is nothing to read.
-        let unknown = is_unknown(&said.err) || is_unknown(&said.out);
-        unknown.then(String::new)
+        is_unknown(&said).then(String::new)
+    }
+
+    /// The name of an agent goes away with it, so this reads the pane. `read` must not do that: in the shell, a
+    /// request that was typed there would look like one that has arrived.
+    fn last_words(&self, worker: &Worker) -> String {
+        let Some(pane) = worker.place.pane() else {
+            return String::new();
+        };
+        let mut screen = self.screen(pane);
+        if !screen.is_empty() && printed_last(&screen).is_none() {
+            // The shell may be about to show its prompt.
+            sleep(self.second);
+            screen = self.screen(pane);
+        }
+        last_lines(&printed_last(&screen).unwrap_or(screen))
+            .trim_end()
+            .into()
     }
 
     fn process_group(&self, worker: &Worker) -> Option<u32> {
         let pane = worker.place.pane()?;
-        let args = ["pane", "process-info", "--pane", pane];
-        let said = self.program.outputs(&args, &self.limits.question());
         let group = "/result/process_info/foreground_process_group_id";
-        found(&json(&text(&said.out), group), group)?.parse().ok()
+        found(&self.process_info(pane), group)?.parse().ok()
     }
 
     fn close(&self, workspace: &str) -> bool {
@@ -234,5 +419,28 @@ impl Handover for Herdr {
             (true, _) => Ok(()),
             (false, out) => Err(error_of(&out)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ERROR: &str = "error: argument 'auto' is invalid.";
+
+    #[test]
+    fn last_command_is_found_by_the_prompt() {
+        let two_lines = format!(
+            "repo on main\n❯ claude --x auto\n{ERROR}\n\nrepo on main\n❯ claude --x auto\n{ERROR}\n\nrepo on main took 5s\n❯\n"
+        );
+        assert_eq!(printed_last(&two_lines).as_deref(), Some(ERROR));
+        let one_line = format!("welcome\nme@here $ claude --x auto\none\n{ERROR}\nme@here $ ");
+        assert_eq!(printed_last(&one_line), Some(format!("one\n{ERROR}")));
+    }
+
+    #[test]
+    fn without_a_prompt_nothing_is_known() {
+        assert_eq!(printed_last(&format!("$ claude --x auto\n{ERROR}")), None);
+        assert_eq!(printed_last(""), None);
     }
 }
