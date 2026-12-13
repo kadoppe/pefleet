@@ -1,0 +1,45 @@
+//! What `wait` says besides the events. `tests/run.sh` has which events it tells, and when.
+
+mod common;
+
+use common::{Outcome, Stage, put, run};
+use serde_json::json;
+
+const FIRST: &str = "This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.\n";
+
+fn wait(stage: &Stage, more: &[&str]) -> Outcome {
+    let words = [&["wait", "--timeout-min", "0"], more].concat();
+    let outcome = run(stage, "herdr", &words, "");
+    assert_eq!(outcome.code, Some(0), "{}", outcome.err);
+    outcome
+}
+
+#[test]
+fn the_first_call_says_that_the_next_one_waits_for_news() {
+    for more in [&[][..], &["--json"]] {
+        let stage = Stage::new();
+        put(
+            &stage,
+            &json!([{"id": "a", "prompt": "x", "status": "park", "park_reason": "why", "parked_at": 5}]),
+        );
+        let first = wait(&stage, more);
+        assert_eq!(first.err, FIRST, "{more:?}");
+        assert_eq!(first.out.lines().count(), 1, "{}", first.out);
+        assert!(first.out.contains("park"), "{}", first.out);
+        let second = wait(&stage, more);
+        assert_eq!(second.err, "", "{more:?}");
+        assert!(second.out.contains("timeout"), "{}", second.out);
+    }
+}
+
+#[test]
+fn a_first_call_that_shows_no_goals_says_nothing_about_it() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "status": "pending"}]),
+    );
+    let first = wait(&stage, &[]);
+    assert!(first.out.contains("timeout"), "{}", first.out);
+    assert_eq!(first.err, "");
+}
