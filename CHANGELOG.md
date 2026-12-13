@@ -8,9 +8,16 @@ What users notice, newest version first. The version is that of the program. Bef
 
 - **The pipelines have new names.** `overnight` is now `full-pr`, and `quick` is now `quick-pr`. The old names no longer work, so change scripts and aliases that use them. Goals that are already in the queue are not affected. Restart the daemon after the update: while an old one runs, `add` still sees the old names.
 - **`quick-pr` ends with a gate.** Its pull request is watched for conflicts and failed checks like those of `full-pr`, and the goal is done only when you approve it. Goals that wait for it with `--after` wait for that too, and the daemon keeps running until then.
+- **A `.pefleet` in a subdirectory or in another worktree is no longer used by itself.** If you run pefleet at the top of the main checkout, or with `PEFLEET_HOME`, your queue stays where it is. Otherwise pefleet uses the one in the main checkout, and says so if there is another in the current directory or above it. If there is none in the main checkout, every command then stops and names the ways to go on: `git config pefleet.home sub/.pefleet` for the whole repository, or `PEFLEET_HOME`.
+- **In a bare repository, and in a linked worktree of one with `--separate-git-dir`,** set `git config pefleet.home` to an absolute path.
+- **A goal that you add without `--cwd` starts at the top of the main checkout,** and from what is checked out there, also if you are in a subdirectory or another worktree. For a subdirectory, use `--cwd .`. With `PEFLEET_WORKTREE=0`, the worker changes the files of the main checkout.
+- **Relative paths in settings and in the `cwd` of old goals** start at the main checkout, which matters if your `.pefleet` is in a subdirectory.
+- **`check` prints `OK: ` and the directory with the state,** no longer only `OK`.
 
 ### Added
 
+- One queue for the whole repository, from every subdirectory and worktree. Another place can be set with `git config pefleet.home`. A wrapper script that only finds the place is no longer needed, and one that sets `PEFLEET_HOME` goes on working.
+- A setup command gets `PEFLEET_HOME`, also if it is not set in the environment.
 - The pipelines `full-trunk` and `quick-trunk`, for work without pull requests. They run all tests before you review, and after your approval they put the work on your local branch. They never push. The README says what happens to your checkout.
 - The checks `suite/ran`, `trunk/merged` and `trunk/land`, which these pipelines use.
 - Checks get `PEFLEET_GOAL_TARGET`, `PEFLEET_GOAL_STATUS` and `PEFLEET_STEP_COMMIT`.
@@ -26,10 +33,15 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ### Fixed
 
+- Commands in messages, such as `Stop with: pefleet stop`, begin with `PEFLEET_HOME=...` if that is set. They work when you copy them.
+- What a relative `--cwd` of `add` means no longer depends on where the daemon was started.
+- `help` works with a broken `pefleet.conf`.
 - A goal that moves on to a gate with `hold` no longer takes resources that another goal has by now. This could happen after a gate without `hold`, or after `accept` with `PEFLEET_PARK_HOLDS=0`. It now stops at the gate without them, and the log, the notification and `list` say so.
 - A goal with `after: ["a@step"]` no longer starts from a commit from before a rejection, if `a` was sent back and then marked as `done` before it reached the step again. It starts from the end of the branch of `a`.
 - A goal that has no branch to aim at when its worktree is created, for example because of a detached HEAD, no longer gets one at a later step from whatever is checked out by then.
 - `--after` and `--resources` add up when they are repeated. Until now the last one silently replaced the others, so `add c "…" --after a --after b` waited only for `b`. Any other option of `add`, `adopt` and `reject` that takes one value is refused if it is given twice.
+- `clean` no longer removes a worktree whose `HEAD` is detached at a commit that no branch, remote-tracking branch or tag contains. That commit was lost before.
+- `clean` finishes its work if pefleet ended in the middle of an earlier one. Before, it refused every time, because the worktree was already gone, and the worker's place was never closed.
 
 ## 0.4.0 - 2026-12-13
 

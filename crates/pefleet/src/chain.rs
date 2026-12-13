@@ -324,7 +324,7 @@ impl Engine {
                 sends,
             }),
             Delivery::Overtaken => Err(overtaken(id)),
-            Delivery::Blocked | Delivery::Unconfirmed => {
+            Delivery::Blocked | Delivery::Unconfirmed | Delivery::NotRepeated => {
                 let why = delivery.failure().unwrap_or_default();
                 self.answer(queue, id, &|_| failed(why))
             }
@@ -418,7 +418,7 @@ impl Engine {
         })
     }
 
-    /// git refuses to remove what would be lost. Then everything stays as it is.
+    /// A worktree is not removed if something would be lost. Then everything stays as it is.
     fn remove_worktree(
         &self,
         queue: Queue,

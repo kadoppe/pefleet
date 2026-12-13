@@ -8,7 +8,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
@@ -24,6 +24,7 @@ use crate::drivers::program::Program;
 use crate::drivers::rex::Rex;
 use crate::drivers::worktree::Worktrees;
 use crate::files;
+use crate::place::{self, Place, is_same, logical, quoted};
 
 const BACKENDS: [&str; 2] = ["herdr", "rex"];
 
@@ -107,18 +108,15 @@ impl Given {
         })
     }
 
-    fn variable(&self, name: &str) -> Option<&OsString> {
+    pub(crate) fn variable(&self, name: &str) -> Option<&OsString> {
         let value = self.environment.get(OsStr::new(name));
         value.filter(|value| !value.is_empty())
     }
 
     /// The current directory as the shell calls it. With links in it, `$PWD` is another path than the one
     /// that the system knows, and goals are added with the former.
-    fn logical_dir(&self) -> PathBuf {
-        let same = |path: &PathBuf| {
-            let place = |path: &Path| fs::metadata(path).ok().map(|m| (m.dev(), m.ino()));
-            path.is_absolute() && place(path).is_some() && place(path) == place(&self.dir)
-        };
+    pub(crate) fn logical_dir(&self) -> PathBuf {
+        let same = |path: &PathBuf| path.is_absolute() && is_same(path, &self.dir);
         let shell = self.variable("PWD").map(PathBuf::from).filter(same);
         shell.unwrap_or_else(|| self.dir.clone())
     }
@@ -129,6 +127,8 @@ pub struct Loaded {
     /// How the environment of other programs differs from the one that was given. A variable without a
     /// value is taken away.
     pub environment: Vec<(OsString, Option<OsString>)>,
+    /// What the person has to know about the place of the queue
+    pub note: Option<String>,
 }
 
 /// Why there are no settings
@@ -139,17 +139,19 @@ pub enum Stop {
     Exit(i32),
 }
 
+/// The settings are those for the directory in [`Settings::cwd`]. It is up to the caller to go there, because the
+/// directory belongs to the whole process.
 pub fn load(given: &Given) -> Result<Loaded, Stop> {
-    let cwd = given.logical_dir();
-    let home = given.variable("PEFLEET_HOME").map(PathBuf::from);
-    let home = cwd.join(home.unwrap_or_else(|| ".pefleet".into()));
+    let place = place::find(given).map_err(Stop::Failure)?;
+    let home = place.home.clone();
+    let moved = !is_same(&place.cwd, &given.dir);
     // Resolved now, because the executable may be replaced while this process runs. A PEFLEET_DIR from
     // outside does not count: an extension gets the one of the pefleet that started it.
     let dir = files::shipped(&given.executable);
 
     let conf = home.join("pefleet.conf");
     let (mut set, env) = if conf.is_file() {
-        let printed = run_conf(given, &conf, &home, &dir)?;
+        let printed = run_conf(given, &conf, &place.cwd, &home, &dir)?;
         (printed.set, Some(printed.env))
     } else {
         let names = |(name, value): (&OsString, &OsString)| {
@@ -163,7 +165,7 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
             set.insert(name.into(), path.into());
         }
     }
-    let environment = match env {
+    let mut environment = match env {
         Some(env) => differences(&given.environment, &env),
         // Like the shell: what was exported stays so, with the new value.
         None => [("PEFLEET_HOME", home), ("PEFLEET_DIR", dir)]
@@ -172,10 +174,24 @@ pub fn load(given: &Given) -> Result<Loaded, Stop> {
             .map(|(name, path)| (name.into(), Some(path.into())))
             .collect(),
     };
-    let settings = Settings::from_values(cwd, set).map_err(Stop::Failure)?;
+    if moved {
+        environment.push(("PWD".into(), Some(place.cwd.clone().into())));
+    }
+    let mut settings = Settings::from_values(place.cwd.clone(), set).map_err(Stop::Failure)?;
+    let other = place.other(&settings.home);
+    let note = other.as_ref().map(|it| Place::note(&settings.home, it));
+    if let Some(other) = other
+        && !settings.queue.is_file()
+    {
+        return Err(Stop::Failure(place.refusal(&settings.home, &other)));
+    }
+    settings.here = place.here;
+    settings.linked = place.linked;
+    settings.given_home = place.given;
     Ok(Loaded {
         settings,
         environment,
+        note,
     })
 }
 
@@ -184,7 +200,13 @@ struct Printed {
     env: Environment,
 }
 
-fn run_conf(given: &Given, conf: &Path, home: &Path, dir: &Path) -> Result<Printed, Stop> {
+fn run_conf(
+    given: &Given,
+    conf: &Path,
+    cwd: &Path,
+    home: &Path,
+    dir: &Path,
+) -> Result<Printed, Stop> {
     let failed =
         |error: io::Error| Stop::Failure(format!("cannot read {}: {error}", conf.display()));
     let mut out = scratch_file(home)?;
@@ -195,7 +217,8 @@ fn run_conf(given: &Given, conf: &Path, home: &Path, dir: &Path) -> Result<Print
         .args(&given.arguments)
         .env_clear()
         .envs(&given.environment)
-        .current_dir(&given.dir)
+        .env("PWD", cwd)
+        .current_dir(cwd)
         .stdin(Stdio::inherit())
         .stdout(out.try_clone().map_err(failed)?)
         .status()
@@ -295,8 +318,15 @@ pub struct Settings {
     pub home: PathBuf,
     /// `PEFLEET_DIR`, where the files are that come with pefleet
     pub dir: PathBuf,
-    /// The directory in which pefleet was started
+    /// The directory in which pefleet works: the main checkout of the repository. Outside of one, or with
+    /// `PEFLEET_HOME`, it is the one in which pefleet was started.
     pub cwd: PathBuf,
+    /// The directory in which pefleet was started. Paths that a person types start there.
+    pub here: PathBuf,
+    /// The top of the linked worktree that this is in, if `cwd` is its main checkout
+    linked: Option<PathBuf>,
+    /// `PEFLEET_HOME` from the environment, absolute
+    given_home: Option<PathBuf>,
     pub queue: PathBuf,
     pub log: PathBuf,
     pub verdicts: PathBuf,
@@ -365,8 +395,12 @@ impl Settings {
         }
         Ok(Settings {
             dir: read.path("PEFLEET_DIR"),
+            // Absolute, because messages name it, and the person may be in another directory.
+            queue: cwd.join(read.path("PEFLEET_QUEUE")),
+            here: cwd.clone(),
+            linked: None,
+            given_home: None,
             cwd,
-            queue: read.path("PEFLEET_QUEUE"),
             log: read.path("PEFLEET_LOG"),
             verdicts: read.path("PEFLEET_VERDICT_DIR"),
             backend,
@@ -404,6 +438,40 @@ impl Settings {
             home,
             values,
         })
+    }
+
+    /// A command that a person can copy from a message. Without `PEFLEET_HOME`, it finds the same queue from
+    /// everywhere in the repository.
+    pub fn command(&self, words: &str) -> String {
+        match &self.given_home {
+            Some(home) => format!("PEFLEET_HOME={} pefleet {words}", quoted(home)),
+            None => format!("pefleet {words}"),
+        }
+    }
+
+    /// The directory for a goal, from what a person has typed. A goal means the same wherever it is added, so a
+    /// path inside a linked worktree stands for the one in the main checkout. Otherwise the goal would start from
+    /// what that worktree has checked out, and lose its directory with it. But if workers get no worktree, they
+    /// work in this very directory.
+    pub fn goal_dir(&self, typed: &str) -> Result<PathBuf, String> {
+        if typed.is_empty() {
+            return Ok(self.cwd.clone());
+        }
+        if Path::new(typed).is_absolute() {
+            return Ok(typed.into());
+        }
+        let dir = logical(&self.here.join(typed));
+        let linked = self.linked.as_ref().filter(|_| self.kernel.worktree);
+        let Some(inside) = linked.and_then(|linked| dir.strip_prefix(linked).ok()) else {
+            return Ok(dir);
+        };
+        // Joining nothing would add a slash.
+        let in_main = logical(&self.cwd.join(inside));
+        if !in_main.is_dir() {
+            let inside = inside.display();
+            return Err(format!("there is no {inside} in the main checkout"));
+        }
+        Ok(in_main)
     }
 
     /// Take the files that come with pefleet from another directory.

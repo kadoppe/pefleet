@@ -63,7 +63,17 @@ impl Program {
         self.output(args).1
     }
 
-    /// The same, and whether the program ended with 0.
+    /// The standard output and the exit code, for a program that says something with the code. `None` if a signal
+    /// has ended it, or if it cannot be started.
+    pub fn answer<S: AsRef<OsStr>>(&self, args: &[S]) -> (Option<i32>, String) {
+        let run = |mut command: Command| apart(&mut command).stderr(Stdio::null()).output();
+        match self.start(args, run) {
+            Ok(output) => (output.status.code(), text(&output.stdout)),
+            Err(_) => (None, String::new()),
+        }
+    }
+
+    /// The standard output, and whether the program ended with 0.
     pub fn output<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, String) {
         let (succeeded, bytes) = self.bytes(args);
         (succeeded, text(&bytes))

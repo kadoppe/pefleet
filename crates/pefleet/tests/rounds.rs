@@ -14,26 +14,28 @@ use pefleet::chain::Halt;
 use pefleet::checks::Locks;
 use pefleet::commands;
 use pefleet::drivers::{
-    Handover, LaunchSpec, Opening, Place, Presence, StartError, Terminal, Worker,
+    Handover, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Terminal, Worker,
 };
 use pefleet::engine::Engine;
 use pefleet::settings::Settings;
 use pefleet_kernel::{Event, Facts};
 use serde_json::{Value, json};
 
-/// Herdr, with something that happens before a text is sent to the worker pf-a
+/// Herdr, with something that happens before a text is sent to the worker pf-a. With an answer of its own it
+/// sends nothing.
 struct Trap {
     inner: Box<dyn Terminal>,
     home: PathBuf,
     spring: fn(&Path),
+    answer: Option<SendAnswer>,
 }
 
 impl Terminal for Trap {
-    fn send(&self, worker: &Worker, text: &str) -> bool {
+    fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
         if worker.name == "pf-a" {
             (self.spring)(&self.home);
         }
-        self.inner.send(worker, text)
+        self.answer.unwrap_or_else(|| self.inner.send(worker, text))
     }
     fn open(&self, opening: &Opening) -> Result<Place, String> {
         self.inner.open(opening)
@@ -68,6 +70,20 @@ fn trap(settings: &Settings, backend: &str, spring: fn(&Path)) -> Option<Box<dyn
         inner,
         home,
         spring,
+        answer: None,
+    }))
+}
+
+fn that_answers(
+    settings: &Settings,
+    backend: &str,
+    answer: SendAnswer,
+) -> Option<Box<dyn Terminal>> {
+    Some(Box::new(Trap {
+        inner: settings.real_terminal(backend)?,
+        home: settings.home.clone(),
+        spring: |_| {},
+        answer: Some(answer),
     }))
 }
 
@@ -119,6 +135,35 @@ fn goal(stage: &Stage, id: &str) -> Value {
 
 fn log(stage: &Stage) -> String {
     read(&stage.home().join("pefleet.log"))
+}
+
+// --- Requests that do not arrive ---------------------------------------------------
+
+#[test]
+fn a_goal_is_parked_with_what_the_terminal_knows() {
+    type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
+    let cases: [(Terminals, &str); 2] = [
+        (
+            |settings, backend| that_answers(settings, backend, SendAnswer::AtDialog),
+            "the agent is waiting for an approval or an answer (prompt not sent)",
+        ),
+        (
+            |settings, backend| that_answers(settings, backend, SendAnswer::Unknown),
+            "cannot confirm that the prompt arrived (not sent again, because it may have been typed)",
+        ),
+    ];
+    for (terminals, why) in cases {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let mut engine = engine(&stage);
+        engine.settings.terminals = terminals;
+        engine.tick();
+        let a = goal(&stage, "a");
+        assert_eq!(
+            (&a["status"], &a["park_reason"]),
+            (&json!("park"), &json!(why))
+        );
+    }
 }
 
 // --- Crashes ----------------------------------------------------------------------

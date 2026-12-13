@@ -1,5 +1,5 @@
 $ pefleet add a x
-! pefleet: no queue at DIR/home/queue.json (create it with: pefleet init)
+! pefleet: no queue at DIR/home/queue.json (create it with: PEFLEET_HOME=DIR/home pefleet init)
 (exit code 1)
 $ pefleet init
 Created DIR/home/queue.json
@@ -63,7 +63,7 @@ $ pefleet add g
     {
       "id": "b",
       "prompt": "x",
-      "cwd": "sub",
+      "cwd": "DIR/sub",
       "after": [
         "a"
       ],

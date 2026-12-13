@@ -268,6 +268,27 @@ the main checkout.
 The location is a setting. If the directory cannot be created, for example because the parent is not
 writable, the goal is parked.
 
+### One queue per repository
+
+With many worktrees, "the current directory" says little. A person looks into the worktree of a goal and
+wants to approve it from there, and a worker in it may ask for the list. If the queue belonged to the
+current directory, each of them would find another one, or an empty one. So there is one queue per
+repository, in the main checkout, and every command finds it from everywhere.
+
+- **A copy in a worktree is never used.** Untracked files are copied into worktrees, and the state can be
+  among them. A copy looks exactly like a queue that somebody made there on purpose, so the orchestrator
+  does not try to tell them apart. It uses the one in the main checkout and says that there is another.
+- **It does not begin an empty queue beside another one that it can see.** To a person that would look
+  as if all goals were gone. It stops and names the command for each of the two wishes.
+- **A goal means the same wherever it is added.** Its starting point and its directory come from the main
+  checkout. If they came from the worktree in which the person happens to be, the goal would start from
+  another commit, and lose its directory when that worktree is cleaned up.
+- **The repository cannot say where its queue is.** The settings next to the queue are a script. A tracked
+  file that names the place would let a clone or a pull choose which script runs. The configuration
+  of git is local, so it can name one. Files that it includes do not count, because they can be tracked.
+- **Where git cannot name the main checkout, it does not guess.** This is so for a bare repository. The
+  place has to be set once.
+
 ### The starting point of the branch
 
 The branch of a goal is `pefleet/<goal ID>`. Its starting commit is decided in this order.
@@ -487,9 +508,12 @@ examine.
 
 Cleaning up is a separate command, `clean`, that a person runs. It only handles finished goals,
 leaves the removal to git, and never forces it. If there are uncommitted changes or untracked files
-that are not ignored, git refuses and the worktree stays. Branches are never deleted, so the results
-remain on them. The worker's place in the terminal loses its working directory, so it is closed, but
-only if the worktree was removed.
+that are not ignored, git refuses and the worktree stays. git does not refuse if `HEAD`
+is detached at a commit that no branch or tag contains, so pefleet looks for that itself and keeps such
+a worktree too. Branches are never deleted, so the results remain on them. The worker's place in the
+terminal loses its working directory, so it is closed, but only if the worktree was removed. A worktree
+that does not exist any more, and that git does not list either, counts as removed: pefleet may have
+died before it wrote that down, and the rest still has to be done.
 
 ## Confirming that a prompt arrived
 
@@ -507,6 +531,13 @@ If no change is seen, the prompt is sent again once. The orchestrator cannot tel
 arrive" from "it arrived, but we missed it". In the second case, sending again gives the same
 instruction twice, and the agent does the work twice. If two attempts cannot be confirmed, the cause
 is probably not one that more attempts would solve, and the goal is parked.
+
+The drivers for Herdr and Rex only use whether the command succeeded. If it failed, that counts as
+"not typed", and the prompt is sent again at once. A terminal may know more, and then its answer
+decides. If nothing was typed, the prompt is sent again at once. If it was typed, or if the terminal
+does not know, the orchestrator waits for a change as above, but never sends again: a goal that
+waits for a person is better than the same work done twice. If the terminal refused because the
+agent sits at a dialog, the goal is parked at once.
 
 If the agent is already blocked by an approval or a question, nothing is sent. Text typed into a
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog

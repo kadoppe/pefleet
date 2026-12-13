@@ -31,11 +31,11 @@ a   done    -     -      -           -
 TIME MARK a: set to done by a person
 
 === another backend
-$ pefleet help
+$ pefleet next
 ! pefleet: invalid PEFLEET_BACKEND: tmux (use one of: herdr rex)
 (exit code 1)
 
 === a file that ends pefleet
-$ pefleet help
+$ pefleet next
 ! no
 (exit code 3)
