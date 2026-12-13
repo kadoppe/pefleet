@@ -141,7 +141,10 @@ impl Player {
             let Effect::RunCheck { goal, run, .. } = effect else {
                 return None;
             };
-            let why = self.rng.pick(&[Over::Crashed, Over::Stopped]).clone();
+            let why = self
+                .rng
+                .pick(&[Over::Crashed, Over::Stopped, Over::Stuck(Some(7))])
+                .clone();
             return Some(Event::CheckOver { goal, run, why });
         }
         let token = self.token();
@@ -311,6 +314,9 @@ impl Player {
             let due = next.is_some_and(|next| next.id() == id);
             let unsent = goal.has_errand() && !goal.errand_sent();
             if let Some(check) = check.filter(|check| check.phase == Phase::Running) {
+                if check.stuck {
+                    continue; // until a person ends it
+                }
                 let (run, why) = (check.run, Over::Crashed);
                 can.push(Event::CheckOver { goal: id, run, why });
             } else if due {
@@ -348,16 +354,25 @@ impl Player {
         Some(self.play(event))
     }
 
-    /// A person approves a gate, or accepts or continues what is parked. `None` if there is no such goal.
+    /// A person approves a gate, accepts or continues what is parked, or ends the program of a stuck check. `None` if
+    /// there is no such goal.
     pub fn turn_of_a_person(&mut self) -> Option<Turn> {
-        let stopped = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
+        let stopped = |g: &&Goal| {
+            let stopped = matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
+            stopped || stuck_run(g).is_some()
+        };
         let stopped: Vec<Goal> = self.queue.goals().iter().filter(stopped).cloned().collect();
         if stopped.is_empty() {
             return None;
         }
         let goal = self.rng.pick(&stopped).clone();
         let (id, seen, token) = (goal.id().to_string(), Some(goal.stamp()), self.token());
+        let ended = stuck_run(&goal).filter(|_| self.rng.chance(50));
         let event = match goal.status() {
+            _ if ended.is_some() => {
+                let (run, why) = (ended.unwrap(), Over::Crashed);
+                Event::CheckOver { goal: id, run, why }
+            }
             Status::Gate { .. } => {
                 let (source, via) = ("human".into(), "cli".into());
                 let (by, commit) = (Origin { source, via }, String::new());
@@ -369,7 +384,7 @@ impl Player {
                     commit,
                 }
             }
-            _ if self.rng.chance(50) => {
+            Status::Park { .. } if self.rng.chance(50) => {
                 let (facts, checks) = (Facts::default(), Vec::new());
                 Event::Accept {
                     goal: id,
@@ -683,6 +698,12 @@ impl Player {
             Need::Check(_) | Need::Arrival => panic!("{need:?} has no place in {event:?}"),
         }
     }
+}
+
+/// The run of a check that only a person can end
+fn stuck_run(goal: &Goal) -> Option<String> {
+    let check = goal.running_check().filter(|check| check.stuck);
+    check.map(|check| check.run)
 }
 
 /// A field of an event

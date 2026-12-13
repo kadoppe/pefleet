@@ -411,6 +411,37 @@
     "do": [{"launch": {"goal": "c"}}]
   },
   {
+    "name": "the same with what the goal of that check has reserved, because it cannot go on either",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "token": "t1",
+          "reserved": true,
+          "resources": ["api"],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "run": "r1",
+            "token": "t1",
+            "holds": ["port"],
+            "cancelled": true,
+            "stuck": true
+          }
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["api", "db"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"c": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "c"}}]
+  },
+  {
     "name": "a goal whose own check still runs is not in line",
     "now": 10000,
     "queue": {

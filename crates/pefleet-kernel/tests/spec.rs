@@ -189,7 +189,8 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push(("claimable".into(), json!(claimable), json!(found)));
     }
     for (id, reasons) in &case.waits_for {
-        let answer = json!(queue.waits_for(goal(id), &case.config));
+        let next_round = queue.next_round(&case.config);
+        let answer = json!(queue.waits_for(goal(id), &next_round, &case.config));
         answers.push((format!("waits_for of {id}"), json!(reasons), answer));
     }
     for (id, times) in &case.times {

@@ -217,7 +217,7 @@ WAITING-ON can show:
 | `turn:ID` | The resource is free, but this goal needs it and is ahead in line. See [Who goes first](#who-goes-first) |
 | `check` | A [check](#checks) of the goal itself has not ended yet |
 | `slot` | Only a slot is missing |
-| `(ready)` | The next round starts it |
+| `(ready)` | The next round starts it, unless something changes before that |
 
 For a goal at a gate, NOTE says how long ago it got there: `waiting for review for 3h12m`. This includes [errands](#watching-goals-that-wait).
 
@@ -317,7 +317,8 @@ Within each group, the order is that of the queue.
 Some things are outside of this order:
 
 - A goal that waits for something that another goal holds at a gate or parked is not in line. Only you can end that, so nobody keeps clear for it.
-- `continue` and errands take what is free.
+- `continue`, errands and a gate with `hold` that gets its resources back take what is free.
+- A goal that has reserved its resources keeps them until it resumes, also if a landing needs them.
 - A new goal can be passed by goals that are under way. If you keep adding goals, one that needs a busy resource can wait for long. `list` shows `turn:` then.
 
 ### How long resources are held

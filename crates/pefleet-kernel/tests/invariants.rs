@@ -82,7 +82,7 @@ fn invariants_hold_in_random_sequences() {
 #[test]
 fn invariants_hold_while_goals_land() {
     let mut witness = Witness::default();
-    for seed in 0..40 {
+    for seed in 0..60 {
         let mut player = Player::landing(seed);
         witness.begin(&player);
         for i in 0..100 {
@@ -98,7 +98,7 @@ fn invariants_hold_while_goals_land() {
         player.end_well();
         everything_gets_done(&mut player, &mut witness, &format!("landing {seed}"));
     }
-    for event in ["BEYOND THE LIMIT", "LETS ANOTHER PASS"] {
+    for event in ["BEYOND THE LIMIT", "LETS ANOTHER PASS", "STUCK"] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }
@@ -115,9 +115,10 @@ fn everything_gets_done(player: &mut Player, witness: &mut Witness, who: &str) {
         let turn = turn.or_else(|| {
             let queue = &player.queue;
             let left = || format!("{who}, event {i} of the end: {}", queue.to_json());
-            let left_in_line = line(queue, player.config.park_holds);
+            let left_in_line = line(queue, "", player.config.park_holds);
             assert!(left_in_line.is_empty(), "nobody goes on. {}", left());
-            assert_eq!(queue.outlook(&player.config).busy, 0, "{}", left());
+            let stuck = queue.goals().iter().filter(|g| is_stuck(g)).count();
+            assert_eq!(queue.outlook(&player.config).busy, stuck, "{}", left());
             player.turn_of_a_person()
         });
         let Some(turn) = turn else {
@@ -148,14 +149,24 @@ fn place(queue: &Queue, at: &Goal) -> (u8, usize) {
     (class, index)
 }
 
-/// The goals that wait and need no person to go on
-fn line(queue: &Queue, park_holds: bool) -> Vec<&Goal> {
+/// Does the program of its check run on until a person ends it?
+fn is_stuck(goal: &Goal) -> bool {
+    goal.running_check().is_some_and(|check| check.stuck)
+}
+
+/// The goals that wait and need no person to go on. A person has just acted on `moving`, or it goes on by itself.
+fn line<'a>(queue: &'a Queue, moving: &str, park_holds: bool) -> Vec<&'a Goal> {
     let goals = queue.goals().iter();
     let person = goals.clone().filter(|g| {
         let stopped = *g.get("status") == "gate" || *g.get("status") == "park";
-        stopped && g.get("errand").is_null()
+        g.id() != moving && (is_stuck(g) || stopped && g.get("errand").is_null())
     });
-    let blocked: Vec<String> = person.flat_map(|g| g.holds_by_status(park_holds)).collect();
+    let blocked: Vec<String> = person
+        .flat_map(|g| match is_stuck(g) {
+            true => g.holds(park_holds),
+            false => g.holds_by_status(park_holds),
+        })
+        .collect();
     let waits = |g: &&Goal| {
         let new = *g.get("status") == "pending" && queue.unmet_after(g).is_empty();
         new || *g.get("status") == "waiting"
@@ -204,7 +215,7 @@ impl Witness {
                 continue;
             };
             let had = old.holds(ph);
-            let ahead = line(before, ph).into_iter().filter(|other| {
+            let ahead = line(before, goal.id(), ph).into_iter().filter(|other| {
                 other.id() != goal.id() && place(before, other) < place(before, goal)
             });
             let claimed: Vec<String> = ahead.flat_map(Goal::needs).collect();
@@ -233,8 +244,17 @@ impl Witness {
                 }
             }
         }
+        if matches!(
+            event,
+            Event::CheckOver {
+                why: Over::Stuck(_),
+                ..
+            }
+        ) {
+            *self.seen.entry("STUCK".into()).or_default() += 1;
+        }
         // The first in line starts, or waits for something that ends without a person.
-        assert!(line(after, ph).is_empty() || after.outlook(config).busy > 0);
+        assert!(line(after, "", ph).is_empty() || after.outlook(config).busy > 0);
     }
 
     fn check(&mut self, player: &Player, turn: &Turn) {

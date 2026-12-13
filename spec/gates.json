@@ -205,6 +205,49 @@
     ]
   },
   {
+    "name": "a goal ahead that waits for this very gate is in line again once it is approved, so nothing new is taken in front of it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["suite"]},
+            {"name": "look", "type": "gate", "hold": true},
+            {"name": "two", "prompt": "do two", "resources": ["suite", "db"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "resources": ["db"],
+          "steps": [{"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
     "name": "a landing reserves what a goal that is not landing needs",
     "now": 10000,
     "queue": {

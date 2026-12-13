@@ -6,7 +6,9 @@ use crate::json::unique;
 use crate::queue::{Goal, Queue};
 use crate::status::Status;
 
-/// Within a class, the place in the queue decides.
+/// The place of a goal in the line. The lowest comes first, and within a class, the place in the queue decides.
+type Rank = (Class, usize);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Class {
     /// Its step may begin beyond the limit, so it is the last one.
@@ -21,60 +23,62 @@ impl Goal {
         self.cur_step().is_some_and(|s| s.flag("past_limit"))
     }
 
-    /// What is taken until a person acts: what a goal holds at a gate or parked, and the resources of a check that
-    /// does not end without its pefleet
+    fn class(&self) -> Class {
+        match self.status() {
+            _ if self.passes_limit() => Class::Landing,
+            Status::Pending => Class::New,
+            _ => Class::UnderWay,
+        }
+    }
+
+    /// What is taken until a person acts: what a goal holds at a gate or parked. If its check does not end without
+    /// its pefleet, the goal cannot go on either, so that is everything it holds.
     fn holds_for_a_person(&self, park_holds: bool) -> Vec<String> {
-        let mut names = match self.status() {
+        if self.running_check().is_some_and(|check| check.stuck) {
+            return self.holds(park_holds);
+        }
+        match self.status() {
             Status::Gate { errand: None, .. } | Status::Park { .. } => {
                 self.holds_by_status(park_holds)
             }
             _ => Vec::new(),
-        };
-        let stuck = self.running_check().filter(|check| check.stuck);
-        names.extend(stuck.into_iter().flat_map(|check| check.holds));
-        names
+        }
     }
 }
 
 impl Queue {
-    /// The place of a goal in the line. The lowest comes first. `goal` can be a copy that is at another step
-    /// already.
-    fn rank(&self, goal: &Goal) -> (Class, usize) {
-        let class = match goal.status() {
-            _ if goal.passes_limit() => Class::Landing,
-            Status::Pending => Class::New,
-            _ => Class::UnderWay,
-        };
-        let mut ids = self.goals().iter().map(Goal::id);
-        let place = ids.position(|id| id == goal.id());
-        (class, place.unwrap_or(usize::MAX))
-    }
-
     /// The goals that wait for their turn, in this order. If a goal needs something that only a person can free, it
-    /// is not in line: nobody knows when that will be, so the others do not keep clear for it.
-    fn in_line(&self, park_holds: bool) -> Vec<&Goal> {
+    /// is not in line: nobody knows when that will be, so the others do not keep clear for it. What `moving` holds
+    /// does not count there, because it is about to go on.
+    fn in_line(&self, moving: Option<&Goal>, park_holds: bool) -> Vec<(Rank, &Goal)> {
         let goals = self.goals().iter();
-        let blocked: Vec<String> = goals
-            .clone()
+        let stay = |g: &&Goal| moving.is_none_or(|moving| moving.id() != g.id());
+        let stay = goals.clone().filter(stay);
+        let blocked: Vec<String> = stay
             .flat_map(|g| g.holds_for_a_person(park_holds))
             .collect();
-        let mut line: Vec<&Goal> = goals
-            .filter(|g| match g.status() {
+        let mut line: Vec<(Rank, &Goal)> = goals
+            .enumerate()
+            .filter(|(_, g)| match g.status() {
                 Status::Waiting { .. } => true,
                 Status::Pending => self.unmet_after(g).is_empty(),
                 _ => false,
             })
-            .filter(|g| g.running_check().is_none() && g.can_have(&blocked))
+            .filter(|(_, g)| g.running_check().is_none() && g.can_have(&blocked))
+            .map(|(place, g)| ((g.class(), place), g))
             .collect();
-        line.sort_by_key(|g| self.rank(g));
+        line.sort_by_key(|(rank, _)| *rank);
         line
     }
 
+    /// `goal` can be a copy that is at another step already. Its place in line depends on that.
     fn ahead_of(&self, goal: &Goal, park_holds: bool) -> Vec<&Goal> {
-        let rank = self.rank(goal);
-        let mut line = self.in_line(park_holds);
-        line.retain(|g| g.id() != goal.id() && self.rank(g) < rank);
-        line
+        let place = self.goals().iter().position(|g| g.id() == goal.id());
+        let rank = (goal.class(), place.unwrap_or(usize::MAX));
+        let line = self.in_line(Some(goal), park_holds).into_iter();
+        line.filter(|(other, g)| g.id() != goal.id() && *other < rank)
+            .map(|(_, g)| g)
+            .collect()
     }
 
     /// The first goal ahead in line that needs this resource
@@ -94,12 +98,20 @@ impl Queue {
 
     /// Goals that can start or resume as far as resources go, in the order of the line. This ignores the limit.
     pub fn claimable(&self, park_holds: bool) -> Vec<&Goal> {
-        let can_go = |g: &&Goal| {
-            let kept = g.holds(park_holds);
-            g.can_have(&self.taken_for(g, &kept, park_holds))
-        };
-        let line = self.in_line(park_holds).into_iter();
-        line.filter(can_go).collect()
+        let mut claimed: Vec<String> = Vec::new();
+        let mut ready = Vec::new();
+        for (_, goal) in self.in_line(None, park_holds) {
+            let kept = goal.holds(park_holds);
+            let needs = goal.needs();
+            let passes = needs
+                .iter()
+                .all(|n| kept.contains(n) || !claimed.contains(n));
+            if passes && goal.can_have(&self.held_except(goal.id(), park_holds)) {
+                ready.push(goal);
+            }
+            claimed.extend(needs);
+        }
+        ready
     }
 
     /// Is there a slot for the goal, or does it not need a free one? It counts all the same once it runs.
@@ -112,25 +124,24 @@ impl Queue {
         ready.into_iter().find(|g| self.has_room(g, config))
     }
 
-    /// What a goal waits for that has not started or waits for its turn. If this is empty, the next round starts it.
-    /// Besides what `waiting_on` says, this can be a slot.
-    pub fn waits_for(&self, goal: &Goal, config: &Config) -> Vec<String> {
+    /// The goals that a round starts if nothing else happens. Found by doing on a copy what a round does.
+    pub fn next_round(&self, config: &Config) -> Vec<String> {
+        let mut queue = self.clone();
+        let mut ids = Vec::new();
+        while let Some(id) = queue.next_start(config).map(|g| g.id().to_string()) {
+            queue.update(&id, |g| g.set("status", "launching"));
+            ids.push(id);
+        }
+        ids
+    }
+
+    /// What a goal waits for that has not started or waits for its turn. Besides what `waiting_on` says, this can be
+    /// a slot. It is empty for the goals in `next_round`, which the caller asks for once.
+    pub fn waits_for(&self, goal: &Goal, next_round: &[String], config: &Config) -> Vec<String> {
         let mut on = self.waiting_on(goal, config.park_holds);
-        if on.is_empty() && !self.starts_in_round(goal.id(), config) {
+        if on.is_empty() && !next_round.iter().any(|id| id == goal.id()) {
             on.push("slot".into());
         }
         on
-    }
-
-    /// Does a round start this goal, if nothing else happens? Found by doing on a copy what a round does.
-    fn starts_in_round(&self, id: &str, config: &Config) -> bool {
-        let mut queue = self.clone();
-        while let Some(next) = queue.next_start(config).map(|g| g.id().to_string()) {
-            if next == id {
-                return true;
-            }
-            queue.update(&next, |g| g.set("status", "launching"));
-        }
-        false
     }
 }

@@ -919,6 +919,7 @@ The price is that a resource can be idle while the goal ahead waits for a second
 reserve the first one, because holding one resource while waiting for another leads to deadlocks. Keeping clear
 holds nothing. It is also worth it only if the wait ends by itself. If a goal waits for something that another
 goal holds at a gate or parked, only a person can end that, so it is not in line and nobody keeps clear for it.
+The moment the person does, it is in line again, and the goal that goes on takes nothing new in front of it.
 
 Nobody can take what the first in line needs, and those who hold it get on by themselves, so the first in
 line always gets its turn. One gap remains: goals under way can pass a new goal for as long as somebody

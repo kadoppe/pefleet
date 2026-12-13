@@ -166,6 +166,11 @@ pub fn landing_queue(rng: &mut Rng) -> Value {
         if rng.chance(80) {
             steps.push(json!({"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}));
         }
+        for step in steps.iter_mut().filter(|s| s["type"] != "gate") {
+            if rng.chance(60) {
+                step["checks"] = json!(["c/one"]);
+            }
+        }
         let resources = rng.some(&["db", "land"], 25);
         let goal = json!({"id": id, "prompt": "x", "cwd": "/repo", "status": "pending", "resources": resources, "steps": steps});
         goals.push(goal);
