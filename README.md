@@ -34,11 +34,13 @@ You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
 - git, and bash 3.2 or later. The bash that comes with macOS is enough.
-- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/) for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The two pipelines that land on the trunk do not use the GitHub CLI.
+- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The two pipelines that land on the trunk do not use the GitHub CLI.
 - git 2.38 or later, if you use these two.
 - macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 
 Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
+
+[`pefleet doctor`](#check-or-doctor) says whether the terminal, the agent and git are there, and jq and the GitHub CLI if a goal needs them. It prints versions, but compares none.
 
 ## Install
 
@@ -69,7 +71,7 @@ The same goes for the prompts, pipelines, checks and watchers that come with pef
 
 ## Quick start
 
-This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking.
+This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking. Run all of it inside a Herdr pane, or in any terminal if you use Rex.
 
 ```bash
 mkdir pefleet-demo && cd pefleet-demo && git init
@@ -80,14 +82,24 @@ echo '.pefleet/' > .gitignore
 git add -A && git commit -m "Initial commit"
 
 pefleet init
-pefleet add hello "Write a short greeting in hello.txt and commit it" --artifact hello.txt
 ```
+
+If git asks who you are, tell it with `git config --global user.name "Your Name"` and the same with `user.email`, and commit again. The worker needs this too.
 
 If you use Rex, say so in the settings file:
 
 ```bash
 echo 'PEFLEET_BACKEND=rex' >> .pefleet/pefleet.conf
 ```
+
+Add a goal, and see whether anything is missing for it:
+
+```bash
+pefleet add hello "Write a short greeting in hello.txt and commit it" --artifact hello.txt
+pefleet doctor
+```
+
+`doctor` changes nothing. Repair what it lists under "Stops every goal" and "Stops only some goals", and run it again until the last line is `Nothing found that would stop a goal.` It cannot see whether Claude Code is logged in and trusts the new folder. So run `claude` once in this directory, answer what it asks, and leave it again.
 
 Start the daemon. It stays in the foreground and exits when every goal is done.
 
@@ -101,7 +113,7 @@ From a second terminal, anywhere in the repository, see how it is going:
 pefleet list
 ```
 
-Claude Code may ask whether you trust the new folder. The goal is then parked. Answer the dialog in the worker's terminal and resume the goal:
+If Claude Code asks something after all, such as whether you trust the folder, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
 
 ```bash
 pefleet continue hello
@@ -121,6 +133,8 @@ pefleet add greeting "Greet people by their name" --pipeline quick-trunk
 ```
 
 Its worker needs more permissions than the settings above give, such as running the tests and `git merge`, and writing to `.pefleet/goals`.
+
+In a repository of your own, you need only `pefleet init`, `.pefleet/` in `.gitignore`, and `pefleet doctor` before the first `run`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
 
 The state lives in `.pefleet` at the top of the main checkout. You can run every command from any directory of the repository, also from a subdirectory or another worktree. See [Where the state is](#where-the-state-is).
 
@@ -383,6 +397,8 @@ While a check runs:
 - The worker may still notice a problem and ask for a human decision. pefleet sees that when the check has ended, and parks the goal whatever the answer is. An errand ends.
 - `rm`, `clean`, `continue` and `accept` refuse the goal. Try again when the check has ended.
 - `stop` and Ctrl-C end the check, and the next `run` starts it again. If pefleet is killed, the check goes on by itself. The rounds of the next `run` leave the goal alone until the check has ended, and then run the check again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that another process has started. This can also be a program that the check has left in the background. The reason names the process group and a file in `$PEFLEET_HOME/check-runs/`, and `lsof` shows who uses that file. End that program, or delete the file if it does no harm. Then pefleet takes the check as ended. A check that `accept` has started is not run again by itself. The goal stays parked, so use `accept` once more.
+
+If your check needs programs that not everybody has, name them in a line of their own among the first lines: `# pefleet-needs: jq gh`. `pefleet doctor` then says if one is missing, and for `gh` also if it is not logged in. Nothing else reads this line. It works for [watchers](#watching-goals-that-wait) as well.
 
 Checks get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
 
@@ -880,6 +896,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](#taking-over-existing-work) |
 | `list` | Show all goals |
 | `check` | Validate `queue.json`, and print the directory with the state |
+| `doctor` | Say what is missing here for a goal to run, and how to repair it. See [`check` or `doctor`?](#check-or-doctor) |
 | `next` | Print the goals that could start or resume now, without starting them |
 | `run` | Run rounds until every goal is done |
 | `tick` | Run a single round |
@@ -918,6 +935,23 @@ Options of `add`:
 | `--backend herdr\|rex` | Terminal for this goal |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
+
+#### `check` or `doctor`?
+
+| | `check` | `doctor` |
+|---|---|---|
+| The question | Is the queue valid, and do the files it names exist? | Can a goal run here and now? |
+| It looks at | `queue.json`, pipelines, prompts, checks and watchers | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
+| Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `run`, where you will start it |
+
+`doctor` changes nothing and starts no agent and no server. It ends with 1 if something would stop a goal, and with 0 otherwise.
+
+- What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. One that nothing here needs is never mentioned.
+- It looks at what the unfinished goals use. Without any, it looks at what the first one would get from the settings.
+- It cannot know whether the agent is logged in, trusts the directory and has enough permissions. It says where to look.
+- The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several.
+- It calls `gh auth status` if a goal or a pipeline of your own needs the GitHub CLI. That asks GitHub, and it fails if the account in use has trouble on any host.
+- If a setting is invalid, it prints only that, like every other command. Repair it first.
 
 ### queue.json
 
@@ -1084,11 +1118,14 @@ The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
 
 ```text
 crates/pefleet-kernel/       the rules: what happens to a queue of goals
-crates/pefleet/              the program around them
+crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which
 spec/                        the rules as data, for any implementation
 extensions/                  checks and watchers that come with pefleet
 pipelines/, prompts/         pipelines and their requests
 docs/PATTERN.md              the design and its reasons
+docs/ARCHITECTURE.md         the layers of the program, and where something new goes
+CONTRIBUTING.md              how to build and test, and what a change needs
+CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
 CHANGELOG.md                 what is new in each version
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
@@ -1102,36 +1139,9 @@ tests/fake-ps                stand-in for ps
 tests/fake-notify            stand-in for the notification program
 ```
 
-## Running the tests
+## Changing pefleet
 
-```bash
-# The parts of the program
-cargo test
-
-# The whole program from outside, on the Herdr stand-in
-cargo build --release
-tests/run.sh
-
-# The same suite on the Rex stand-in
-TEST_BACKEND=rex tests/run.sh
-
-# Only tests with "park" or "adopt" in their name
-tests/run.sh park adopt
-
-# All tests, with a list of the ten slowest at the end
-tests/run.sh --slowest 10
-
-# One at a time instead of as many as there are cores, if a slow machine makes tests fail
-TEST_JOBS=1 tests/run.sh
-```
-
-`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`.
-
-At the end, `tests/run.sh` names the tests that took longer than 15 seconds, because one long test can hold up the whole suite. This is no failure, since a busy machine is slow. `TEST_SLOW_SECS` sets another limit.
-
-The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
-
-GitHub Actions runs all of this on macOS and Linux, for every pull request and every push to `main`.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test it, and what a change needs. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says how the program is layered.
 
 ## License
 

@@ -266,6 +266,11 @@ times a person has to look.
 A check that cannot tell yet is asked again alone. Those before it have already answered for the same
 commit.
 
+A check can need programs that are not there. It names them in a comment, and the command that looks
+for obstacles before the first goal reads it. Nobody else knows: a table in the orchestrator would be
+wrong as soon as somebody copies and changes a check, and a check that is asked could do its work
+instead of answering.
+
 ## A separate working directory for each goal
 
 Parallel workers in one checkout read each other's half-edited files and overwrite the same ones.

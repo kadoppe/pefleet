@@ -17,8 +17,11 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-use super::program::Program;
-use super::{Background, Conversation, Harness, LaunchSpec, Running};
+use super::program::{End, Program};
+use super::{
+    Background, Conversation, Harness, LaunchSpec, Look, Probe, Running, last_words, not_found,
+    version_in,
+};
 
 pub struct ClaudeCode {
     /// How to call it for a person. Workers are started with `kind`.
@@ -37,7 +40,68 @@ pub struct ClaudeCode {
     pub tail: usize,
 }
 
+/// The name of the command
+const COMMAND: &str = "claude";
+
+impl ClaudeCode {
+    /// The kind can stand for another agent, about which nothing is known here.
+    fn is_claude(&self) -> bool {
+        Path::new(&self.kind)
+            .file_name()
+            .is_some_and(|name| name == COMMAND)
+    }
+}
+
 impl Harness for ClaudeCode {
+    /// Another agent is never run, because nobody knows what it would do. And for Herdr, its kind need not be
+    /// the name of a program.
+    fn look(&self, probe: &Probe) -> Look {
+        let (kind, program) = (&self.kind, Program::new(&self.kind));
+        let found = program.find();
+        if !self.is_claude() {
+            let place = match found {
+                Some(path) => format!("it is at {}", path.display()),
+                None => not_found(kind),
+            };
+            return Look::Unclear(format!(
+                "the agent {kind}: pefleet knows only Claude Code ({place}). See whether your terminal can start it"
+            ));
+        }
+        let Some(path) = found else {
+            let repair = "install Claude Code (https://claude.com/claude-code), so that `claude --version` works in this terminal. If it works only in a new one, its directory is missing in the PATH of this one";
+            return Look::obstacle(format!("the agent: {}", not_found(kind)), repair);
+        };
+        // The terminal has a PATH of its own, and may start another one.
+        let place = format!("{}, as pefleet finds it", path.display());
+        match program.limited(&["--version"], probe) {
+            (End::Exited(0), answer) => {
+                let version = version_in(&answer).map(|version| format!(" {version}"));
+                Look::Fine(format!(
+                    "Claude Code{} ({place})",
+                    version.unwrap_or_default()
+                ))
+            }
+            (End::Exited(_), answer) => Look::Unclear(format!(
+                "`{kind} --version` fails: {} ({place})",
+                last_words(&answer)
+            )),
+            _ => Look::Unclear(format!("`{kind} --version` does not answer ({place})")),
+        }
+    }
+
+    /// No file of the agent is read. Its settings come from several places, so a part of them proves nothing.
+    fn to_look_at(&self, dir: &Path) -> String {
+        let (kind, dir) = (&self.kind, dir.display());
+        if !self.is_claude() {
+            return format!(
+                "login, trust and permissions of the agent: start {kind} once by hand in {dir}, and see whether it asks anything"
+            );
+        }
+        format!(
+            "login, trust and permissions of the agent: run `{kind}` once in {dir}. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there"
+        )
+    }
+
     fn launch(&self, own_args: Option<&str>) -> LaunchSpec {
         let words = self.args.split_whitespace();
         let own = own_args.unwrap_or_default().split_whitespace();

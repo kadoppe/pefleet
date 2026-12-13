@@ -4809,7 +4809,7 @@ in_dir() { local dir="$1"; shift; ( cd "$T/$dir" && exec env -u PEFLEET_HOME "$P
 
 test_one_queue_for_the_whole_repository() {
   setup_unwrapped
-  eq "Created $T/repo/.pefleet/queue.json" "$(in_dir repo/sub init)"
+  eq "Created $T/repo/.pefleet/queue.json" "$(in_dir repo/sub init | head -1)"
   has "$(in_dir linked init 2>&1)" "already exists: $T/repo/.pefleet/queue.json"
   quiet in_dir repo add a "A"; quiet in_dir repo/sub add b "B"; quiet in_dir linked/sub add c "C"; quiet in_dir linked add d "D" --cwd sub
   for id in a b c; do eq "$T/repo" "$(field "$id" .cwd)" "$id means the same as from the top"; done
@@ -4856,6 +4856,27 @@ test_old_queue_in_a_subdirectory_is_not_lost() {
   ng test -e "$PEFLEET_HOME"
   command=$(sed -n 's/^To use that one in the whole repository: //p' <<< "$out"); ( cd "$T/repo/sub" && ok eval "$command" )
   eq "OK: $T/repo/sub/.pefleet" "$(in_dir linked check 2>&1)"
+}
+
+test_doctor() {
+  setup_repo; export HERDR_ENV=1
+  # There may be no agent on this machine, and a real one must not be called
+  mkdir "$T/bin"; printf '#!/bin/sh\necho "2.1.346 (Claude Code)"\n' > "$T/bin/claude"; chmod +x "$T/bin/claude"
+  PATH="$T/bin:$PATH"
+  local out before; before=$(find "$T" | grep -v "^$STUB" | sort)
+  out=$(p doctor) || fail "doctor fails although nothing is missing: $out"
+  has "$out" "Claude Code 2.1.346"; has "$out" "State: $PEFLEET_HOME"
+  eq "Nothing found that would stop a goal." "$(tail -1 <<< "$out")"
+  eq "$before" "$(find "$T" | grep -v "^$STUB" | sort)" "it leaves nothing behind"
+  # What stops every goal comes before what stops only some
+  p add a "A" --base gone >/dev/null; p add b "B" >/dev/null
+  rm "$T/bin/claude"
+  out=$(PEFLEET_AGENT_KIND="$T/bin/claude" p doctor); eq 1 $?
+  eq "Stops every goal:|Stops only some goals:|pefleet cannot tell whether this is fine, so look yourself:" \
+    "$(grep '^[^-].*:$' <<< "$out" | paste -s -d '|' -)"
+  has "$out" "- a: there is no gone in $T/repo to start from"
+  eq "2 things would stop a goal." "$(tail -1 <<< "$out")"
+  eq pending "$(status a)"; eq 0 "$(opened)"
 }
 
 test_adopt_from_inside_the_worktree() {
