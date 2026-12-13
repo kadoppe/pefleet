@@ -1771,6 +1771,63 @@ test_parked_goal_keeps_resources_across_rejection() {
   eq running "$(status a)"; eq waiting "$(status b)"
 }
 
+# Run a command that frees resources. It has to succeed. What it printed goes to OUT
+frees() { OUT=$(p "$@" 2>&1 >/dev/null); RC=$?; answers 0; }
+# How many warnings about a busy worker the log has
+busy_warnings() { grep -c 'WARN .* resources are free now' "$PEFLEET_HOME/pefleet.log"; }
+# A goal with resources of its own and of its second step, parked there while its worker is busy
+parked_and_busy() { # parked_and_busy <id>
+  quiet p add "$1" "A" --resources "$1-all" --steps-file "$(steps_file '[
+    {"name": "one", "prompt": "1"}, {"name": "two", "prompt": "2", "resources": ["'"$1"'-two"]}]')"
+  quiet p tick; behave "$1" human; quiet p tick; quiet p tick
+  eq park "$(status "$1")"; eq "2/2 two" "$(step "$1")"; echo "working 50" > "$STUB/agents/pf-$1"
+}
+
+test_done_and_reset_warn_about_a_busy_worker() {
+  local id command
+  for id in a b; do quiet p add "$id" "A" --resources "r$id,s$id"; behave "$id" working; done; quiet p tick
+  for command in "done a" "reset b"; do
+    id=${command#* }
+    # shellcheck disable=SC2086
+    frees $command
+    has "$OUT" "WARN $id: its worker pf-$id is still working, but these resources are free now: r$id,s$id. Stop the worker"
+    has "$(cat "$PEFLEET_HOME/pefleet.log")" "$OUT" "the log has the same"
+  done
+  eq "done" "$(status a)"; eq pending "$(status b)"; eq 2 "$(busy_warnings)"
+  frees reset a; eq 2 "$(busy_warnings)" "it holds nothing any more, although its worker is still busy"
+}
+
+test_reject_warns_about_the_resources_that_a_busy_worker_loses() {
+  parked_and_busy a; frees reject a "start over" --to one
+  has "$OUT" "worker pf-a is still working, but these resources are free now: a-two. Stop" "the goal keeps its own"
+  parked_and_busy b; frees reject b "again" --to two; eq 1 "$(busy_warnings)" "the same step needs the same resources"
+}
+
+test_only_a_worker_that_may_go_on_is_warned_about() {
+  local id
+  export PEFLEET_MAX_PARALLEL=4
+  for id in dialog idle finished gone; do quiet p add "$id" "A" --resources "$id"; behave "$id" working; done; quiet p tick
+  echo "blocked 50" > "$STUB/agents/pf-dialog"; echo "idle 50" > "$STUB/agents/pf-idle"
+  echo "done 50" > "$STUB/agents/pf-finished"; rm "${STUB:?}/agents/pf-gone"
+  for id in idle finished gone dialog; do eq running "$(status "$id")"; frees "done" "$id"; eq "done" "$(status "$id")"; done
+  has "$OUT" "worker pf-dialog is at a dialog and may still go on, but these resources are free now: dialog."
+  eq 1 "$(busy_warnings)" "the others do not work any more"
+}
+
+test_a_terminal_that_does_not_answer_prevents_nothing() {
+  local how began
+  quiet p add a "A" --resources db; behave a working; quiet p tick
+  for how in "exit 1" "touch '$T/asked'; exec sleep 20"; do
+    printf '#!/usr/bin/env bash\n%s\n' "$how" > "$T/terminal"; chmod +x "$T/terminal"
+    set_queue '.goals[0].status = "running"'; began=$SECONDS
+    PEFLEET_HERDR="$T/terminal" PEFLEET_REX="$T/terminal" frees "done" a
+    eq "done" "$(status a)"; eq 0 "$(busy_warnings)"; eq "" "$(grep -v 'MARK a' <<< "$OUT")" "nothing else is said"
+    [ $((SECONDS - began)) -lt 10 ] || fail "the command waits for the terminal"
+  done
+  ok test -e "$T/asked"
+  set_queue '.goals[0].status = "running"'; frees "done" a; eq 1 "$(busy_warnings)" "with an answer there is a warning"
+}
+
 test_continue_refuses_while_another_goal_has_the_resource() {
   export PEFLEET_PARK_HOLDS=0
   quiet p add a "A" --resources db

@@ -24,6 +24,7 @@ Also look at these:
 
 - Installation with Homebrew, and archives for macOS and Linux.
 - `pefleet --version`.
+- `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
 
 ### Changed
 

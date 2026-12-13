@@ -90,6 +90,13 @@ expected to take long, releasing fits better (see "Where to put gates"). When pa
 their resources, resuming one has to check that they are free again. If they are not, the command
 refuses and changes nothing.
 
+A person can get around this. Finishing or resetting a goal frees its resources at once, even if the
+worker is still writing, and so does rejecting a parked goal to a step that does not need them. The
+next goal may then start and use the same resource. A busy worker could keep the resources until it
+is idle, but one that is stuck would block them for good, and these commands are the way out for
+exactly that case. So the command does what it was told, then asks the terminal, and warns if the
+worker is still busy. If the terminal does not answer, the warning is left out.
+
 When a goal is added, the queue is checked for duplicate IDs, dependencies on unknown goals, and
 cycles. Goals in a cycle never become startable, and nothing reports an error. Once rounds are
 running, that is hard to notice.
