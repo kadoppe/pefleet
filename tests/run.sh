@@ -2926,6 +2926,18 @@ test_github_pr_check() {
   touch "$STUB/gh-down"; run_ext github/pr; answers 30 "error connecting"
 }
 
+test_github_pr_check_accepts_what_a_person_closed_during_an_errand() {
+  goal_with_work; git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a~1; git branch pefleet/a-3 pefleet/a
+  segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)" "$(segment three pefleet/a-3 pefleet/a-2)"
+  pull pefleet/a-1 1; pull pefleet/a-2 2 CLOSED; pull pefleet/a-3 3; change_pull 2 '.headRefOid = "old"'
+  run_ext github/pr; answers 10 "no pull request for the branch pefleet/a-2"
+  ERRAND=ci:1; run_ext github/pr; answers 0; eq "OPEN CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$S/prs.json")"
+  # An open or a merged one for the same branch counts more
+  pull pefleet/a-2 4 MERGED; run_ext github/pr; answers 0; eq 4 "$(jq -r '.[1].url | split("/") | last' "$S/prs.json")"
+  # The other demands are the same as in a step
+  change_pull 1 '.headRefOid = "old"'; run_ext github/pr; answers 10 "pull/1 are at different commits"
+}
+
 test_github_pr_closes_stale_drafts_only_if_asked() {
   goal_with_work; git branch pefleet/a-1 pefleet/a
   pull pefleet/a 1; run_ext github/pr; answers 0
