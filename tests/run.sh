@@ -2394,12 +2394,12 @@ test_wait_loses_nothing_if_nobody_reads_it_or_the_log_is_new() {
 }
 
 test_wait_reports_a_daemon_that_is_gone_but_no_restart() {
-  # Three rounds are a minute, which passes only with gone_longer. So a slow machine changes nothing
-  export PEFLEET_WAIT_HUMAN=1 PEFLEET_TICK_SECS=20; quiet p add a "A"; behave a working; eq "timeout -" "$(news)"
-  gone_longer 30; eq "timeout -" "$(news)" "a restart is not worth a message"
+  # Three rounds are 45 s, which pass only with gone_longer. So a slow machine has 10 s to spare
+  export PEFLEET_WAIT_HUMAN=1 PEFLEET_TICK_SECS=15; quiet p add a "A"; behave a working; eq "timeout -" "$(news)"
+  gone_longer 35; eq "timeout -" "$(news)" "a restart is not worth a message"
   gone_longer 40; start_run; ok wait_until daemons_started 1; eq "timeout -" "$(news)" "it is back"
   quiet p stop; wait "$RUN_PID"; eq "timeout -" "$(news)" "only the time since the last daemon counts"
-  gone_longer 30; eq "timeout -" "$(news)"; gone_longer 40; eq "no_daemon -" "$(news)" "short calls add up"
+  gone_longer 35; eq "timeout -" "$(news)"; gone_longer 15; eq "no_daemon -" "$(news)" "short calls add up"
   gone_longer 70; eq "timeout -" "$(news)" "it is told once"
   start_run; ok wait_until daemons_started 2; quiet p stop; wait "$RUN_PID"; eq "timeout -" "$(news)"
   gone_longer 70; eq "no_daemon -" "$(news)" "the next daemon counts again, also if nobody has seen it"
@@ -4926,7 +4926,7 @@ cpu=$(awk -F '[ms ]+' 'NR == 2 { printf "%d", ($1 + $3) * 60 + $2 + $4 }' "$TMPD
 echo "$SECONDS s elapsed, $cpu s of CPU time, $jobs at a time"
 # One long test can hold up all the others. On a quiet machine none takes as long as the default
 limit="${TEST_SLOW_SECS:-15}"
-slow=$(sort -rn "$TMPDIR/times" | awk -v limit="$limit" '$1 > limit + 0 { printf " %s (%.1f s)", $2, $1 }')
+slow=$(sort -rn "$TMPDIR/times" | awk -v limit="$limit" '$1 + 0 > limit + 0 { printf " %s (%.1f s)", $2, $1 }')
 [ -z "$slow" ] || echo "longer than $limit s, so shorten them unless the machine is busy:$slow"
 [ "$slowest" -eq 0 ] || sort -rn "$TMPDIR/times" | head -n "$slowest" | awk '{ printf "%6.1f s  %s\n", $1, $2 }'
 [ "$n_failed" -eq 0 ] && [ "$n_lost" -eq 0 ]
