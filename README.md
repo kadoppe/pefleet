@@ -832,8 +832,11 @@ tests/run.sh
 # The same suite on the Rex stand-in
 TEST_BACKEND=rex tests/run.sh
 
-# Only tests with "park" in their name
-tests/run.sh park
+# Only tests with "park" or "adopt" in their name
+tests/run.sh park adopt
+
+# All tests, with a list of the ten slowest at the end
+tests/run.sh --slowest 10
 
 # One at a time instead of eight, if a slow machine makes tests fail
 TEST_JOBS=1 tests/run.sh
