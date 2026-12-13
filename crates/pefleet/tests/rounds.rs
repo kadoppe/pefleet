@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use common::{Stage, executable, read, repository, script, write};
 use pefleet::chain::Halt;
+use pefleet::checks::Locks;
 use pefleet::commands;
 use pefleet::drivers::{
     Handover, LaunchSpec, Opening, Place, Presence, StartError, Terminal, Worker,
@@ -433,19 +434,99 @@ fn an_interrupt_does_not_hide_uncommitted_changes() {
     assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
 }
 
-#[test]
-fn a_signal_decides_nothing_about_a_check() {
-    let stage = Stage::new();
-    add_in_repository(&stage, &[]);
-    let pid = stage.dir.join("pid");
+/// A goal whose worker is done, so that the next round runs this check
+fn add_with_check(stage: &Stage, text: &str) {
+    add_in_repository(stage, &[]);
     let check = stage.home().join("extensions/slow");
     std::fs::create_dir_all(check.parent().unwrap()).unwrap();
-    let text = format!("#!/bin/bash\necho $$ > '{}'; sleep 30", pid.display());
-    script(&check, &text);
+    script(&check, &format!("#!/bin/bash\n{text}"));
     let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
     queue["goals"][0]["steps"] = json!([{"name": "one", "prompt": "x", "checks": ["slow"]}]);
     write(&stage.queue(), &queue.to_string());
+    assert!(round(stage).wait().unwrap().success());
+}
+
+/// The runs that have a lock file
+fn runs(stage: &Stage) -> Vec<String> {
+    let files = std::fs::read_dir(Locks::new(&stage.home()).dir).unwrap();
+    let names = files.map(|file| file.unwrap().file_name().into_string().unwrap());
+    let run = |name: String| name.strip_suffix(".lock").unwrap().to_string();
+    names.map(run).collect()
+}
+
+#[test]
+fn a_check_that_has_lost_its_pefleet_holds_its_lock_until_it_ends() {
+    let stage = Stage::new();
+    let (pid, go) = (stage.dir.join("pid"), stage.dir.join("go"));
+    // Scripts often use the number 3 for a file of their own. The lock must not depend on it.
+    let text = format!(
+        "exec 3>&1; echo $$ > '{}'; n=0; until [ -e '{}' ] || [ $n -gt 300 ]; do sleep 0.1; n=$((n + 1)); done",
+        pid.display(),
+        go.display()
+    );
+    add_with_check(&stage, &text);
+    let mut second = round(&stage);
+    wait_for(&pid);
+    let locks = Locks::new(&stage.home());
+    let found = runs(&stage);
+    let [run] = &found[..] else {
+        panic!("{found:?}")
+    };
+    // pefleet writes the second number when the check has already started, and the check its own meanwhile.
+    let file = locks.dir.join(format!("{run}.lock"));
+    let numbers = || format!("{}\n{}", second.id(), read(&pid));
+    let start = Instant::now();
+    while read(&file) != numbers() {
+        let passed = start.elapsed();
+        assert!(passed < Duration::from_secs(20), "{}", read(&file));
+        sleep(Duration::from_millis(20));
+    }
+    assert!(locks.is_held(run).unwrap());
+
+    second.kill().unwrap(); // with SIGKILL
+    second.wait().unwrap();
+    assert!(is_alive(&pid));
+    assert!(locks.is_held(run).unwrap());
+
+    write(&go, "");
+    let start = Instant::now();
+    while locks.is_held(run).unwrap() {
+        assert!(start.elapsed() < Duration::from_secs(20));
+        sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_check_that_has_answered_leaves_no_lock_file() {
+    let stage = Stage::new();
+    // Nobody else learns whether there was one.
+    add_with_check(&stage, "ls \"$PEFLEET_HOME/check-runs\"; exit 20");
     assert!(round(&stage).wait().unwrap().success());
+    let a = goal(&stage, "a");
+    assert_eq!(a["status"], "park", "{}", log(&stage));
+    let reason = a["park_reason"].as_str().unwrap();
+    assert!(reason.contains(".lock"), "{reason}");
+    assert!(runs(&stage).is_empty());
+}
+
+#[test]
+fn a_check_whose_lock_file_cannot_be_created_parks_the_goal() {
+    let stage = Stage::new();
+    add_with_check(&stage, "exit 0");
+    write(&stage.home().join("check-runs"), "");
+    assert!(round(&stage).wait().unwrap().success());
+    let log = log(&stage);
+    let a = goal(&stage, "a");
+    assert_eq!(a["status"], "park", "{log}");
+    let reason = a["park_reason"].as_str().unwrap();
+    assert!(reason.contains("cannot create its lock file"), "{reason}");
+}
+
+#[test]
+fn a_signal_decides_nothing_about_a_check() {
+    let stage = Stage::new();
+    let pid = stage.dir.join("pid");
+    add_with_check(&stage, &format!("echo $$ > '{}'; sleep 30", pid.display()));
     let before = goal(&stage, "a");
     let mut second = round(&stage);
     wait_for(&pid);
@@ -454,6 +535,7 @@ fn a_signal_decides_nothing_about_a_check() {
     assert!(!is_alive(&pid));
     assert_eq!(goal(&stage, "a"), before);
     assert!(!stage.home().join("queue.json.lock").exists());
+    assert!(runs(&stage).is_empty());
 }
 
 #[test]

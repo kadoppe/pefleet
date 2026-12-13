@@ -7,6 +7,8 @@ mod common;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::thread;
 
 use common::{
     Stage, executable, git, now, plain, put, read, repository, root, run, run_git, script,
@@ -15,7 +17,7 @@ use common::{outcome, worker, write};
 use pefleet::request::Requests;
 use pefleet::settings::Settings;
 use pefleet::{commands, extension};
-use pefleet_kernel::{Answer, Queue, What};
+use pefleet_kernel::{Answer, Goal, Queue, What};
 use serde_json::{Value, json};
 
 /// Compare a text with a file in `texts/`.
@@ -777,7 +779,14 @@ fn extend(stage: &Stage, goal: &Value, text: &str, more: &[(&str, &str)]) -> (An
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     script(&path, &format!("#!/bin/bash\n{text}"));
     let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
-    extension::run(&stage.settings(more), &queue.goals()[0], "team/mine", None)
+    answer(&stage.settings(more), &queue.goals()[0], "team/mine")
+}
+
+/// The run is prepared here and done by another thread, which can outlive the settings and the goal.
+fn answer(settings: &Settings, goal: &Goal, name: &str) -> (Answer, String) {
+    let job = extension::prepare(settings, goal, name, None);
+    let run = thread::spawn(move || job.run(&AtomicBool::new(false)));
+    run.join().unwrap()
 }
 
 #[test]
@@ -826,7 +835,7 @@ fn what_an_extension_says_is_read_like_this() {
     let nowhere = json!({"id": "a", "prompt": "x", "workdir": "/no/such/directory"});
     assert_eq!(extend(&stage, &nowhere, "exit 0", &[]).0, Answer::Broken);
     let queue = Queue::from_json(json!({"goals": [goal]})).unwrap();
-    let found = extension::run(&stage.settings(&[]), &queue.goals()[0], "none", None);
+    let found = answer(&stage.settings(&[]), &queue.goals()[0], "none");
     assert_eq!(found, (Answer::Broken, "there is no such extension".into()));
 }
 
