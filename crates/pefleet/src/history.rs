@@ -29,14 +29,14 @@ pub fn path(home: &Path) -> PathBuf {
     home.join("history.jsonl")
 }
 
-/// Add lines with one write, so that those of two processes do not mix.
+/// Add lines with one write, so that those of two processes do not mix. This does not create the home, because somebody
+/// may have moved or removed it while a daemon runs.
 pub fn append(home: &Path, lines: &[Value]) -> Result<(), String> {
     if lines.is_empty() {
         return Ok(());
     }
     let path = path(home);
     let add = || {
-        fs::create_dir_all(home)?;
         let mut options = OpenOptions::new();
         let mut file = options.create(true).read(true).append(true).open(&path)?;
         let mut text = String::new();

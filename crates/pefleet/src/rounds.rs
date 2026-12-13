@@ -290,7 +290,7 @@ impl Engine {
         let limit = self.settings.kernel.max_parallel;
         self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
         let ended = self.rounds(&post);
-        // Writing would create a home again that is gone.
+        // Another home in its place has a history of its own.
         if !post.is_lost() {
             self.remember(&[history::stop(now(), pid)]);
         }
@@ -312,7 +312,7 @@ impl Engine {
         let mut waiting = false;
         let mut told = BTreeSet::new();
         loop {
-            // Not an entry in the log, which would create the home again.
+            // Not an entry in the log, which has usually gone with the home, or belongs to another one now.
             if post.is_lost() {
                 let home = self.settings.home.display();
                 return Err(Failure::Told(format!(
@@ -466,7 +466,7 @@ fn next(outlook: &Outlook, wait_human: bool, watches_done: impl FnOnce() -> bool
 
 /// Let the log have each panic of this process, with the place in the program. Nobody may be looking at the standard
 /// error, and the entry that follows from a panic in a round has only its text.
-pub fn note_panics(log: PathBuf) {
+pub fn note_panics(home: PathBuf, log: PathBuf) {
     panic::set_hook(Box::new(move |info| {
         let place = info.location();
         let place = place.map_or_else(|| "an unknown place".into(), ToString::to_string);
@@ -477,7 +477,7 @@ pub fn note_panics(log: PathBuf) {
         if trace.status() == BacktraceStatus::Captured {
             text += &format!("\n{trace}");
         }
-        write_entry(&log, &text);
+        write_entry(&home, &log, &text);
     }));
 }
 
