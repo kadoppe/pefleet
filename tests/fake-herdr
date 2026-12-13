@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A stand-in for the herdr CLI. It covers only the subcommands pefleet.sh calls, with its state in files.
+# A stand-in for the herdr CLI. It covers only the subcommands pefleet calls, with its state in files.
 #
 # State, under $STUB:
 #   agents/<name>    "<agent_status> <state_change_seq>"
@@ -12,6 +12,7 @@
 #   on-rename        a script of the test that runs before each rename, with its arguments. If it fails, so does the rename
 #   after-rename     the same, but it runs after the rename. If it fails, the answer is an error although the agent has the name
 #   down             if this file exists, agent get fails
+# It finds the token of a request by the words "`<id>` and `<token>`", with a token of hexadecimal digits.
 # An agent without a name is stored under its pane ID.
 #
 # Behaviors:

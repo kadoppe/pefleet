@@ -1,12 +1,29 @@
 #!/usr/bin/env bash
-# Automated tests for pefleet.sh. herdr and rex are replaced by stubs (tests/fake-*), so neither they nor an agent is needed.
+# Automated tests for pefleet. herdr and rex are replaced by stubs (tests/fake-*), so neither they nor an agent is needed.
 #
 # Usage: tests/run.sh [part of a test name]
+#   PEFLEET_UNDER_TEST   path of the executable to test (default: pefleet.sh of this repository)
 # Requires bash, jq and git
+#
+# The tests see pefleet from outside: its commands, its files and its environment. The executable has to
+#   - be a single file that can be copied, linked and replaced by a rename
+#   - find pipelines/, prompts/ and extensions/ with the content of this repository
+#   - stay the process that was started, also for run. A wrapper has to use exec
+#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX and PEFLEET_PS instead of the real ones
+#   - read queue.json again for every decision, and replace it with a rename
+#   - share the queue with other versions of pefleet. The lock is the directory queue.json.lock with the PID of
+#     its owner in the file pid, and is stale only if that process is dead. daemon.pid has the PID of the daemon.
+#     Workers of another version go on, so names, labels, tokens and the lines of the declaration are the same too
+#   - write the lines of the log, the messages and the reasons for parking with the words that the tests look for
 set -uo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-PEFLEET="$ROOT/pefleet.sh"
+# pefleet passes every variable that starts with PEFLEET_ on to checks, so this one must not stay in the environment
+PEFLEET="${PEFLEET_UNDER_TEST:-$ROOT/pefleet.sh}"
+[ -f "$PEFLEET" ] && [ -x "$PEFLEET" ] || { echo "PEFLEET_UNDER_TEST is not an executable file: $PEFLEET" >&2; exit 2; }
+PEFLEET="$(cd "$(dirname "$PEFLEET")" && pwd)/$(basename "$PEFLEET")"
+unset PEFLEET_UNDER_TEST
+SKIPPED=77   # exit code of a test that does not apply
 FILTER="${1:-}"
 
 # --- The environment of each test ---------------------------------------------
@@ -15,6 +32,9 @@ setup() {
   T=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-test.XXXXXX") || exit 1
   T=$(cd "$T" && pwd -P)
   cd "$T" || exit 1
+  # Settings from outside, or from a check in which this suite runs, must not count
+  # shellcheck disable=SC2086
+  unset ${!PEFLEET_@}
   export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex"
   export PEFLEET_BACKEND="${TEST_BACKEND:-herdr}" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   # Every backend reports through the stub, so that no test raises a real desktop notification
@@ -23,10 +43,6 @@ setup() {
   export PEFLEET_MAX_PARALLEL=2 PEFLEET_TIMEOUT_MIN=60 PEFLEET_PARK_HOLDS=1
   # Tests work without worktrees by default. Only the worktree tests turn them on, through setup_repo
   export PEFLEET_WORKTREE=0 PEFLEET_REQUIRE_COMMIT=1
-  unset PEFLEET_QUEUE PEFLEET_LOG PEFLEET_AGENT_KIND PEFLEET_AGENT_ARGS PEFLEET_SNAPSHOT
-  unset PEFLEET_MERGE_AFTER PEFLEET_WORKTREE_COPY PEFLEET_VERDICT_DIR PEFLEET_WORKTREE_SETUP PEFLEET_SETUP_TIMEOUT_SECS
-  unset PEFLEET_GITHUB_CI_IGNORE PEFLEET_GITHUB_CLOSE_STALE PEFLEET_ERRAND_KEY
-  unset PEFLEET_WORKTREE_ROOT PEFLEET_BASE PEFLEET_BRANCH_PREFIX PEFLEET_STALL_SECS PEFLEET_TRANSCRIPT PEFLEET_TRANSCRIPT_TAIL
   # By default run ends once no goal can progress on its own, so that a test can wait for it to finish.
   # Staying up while goals wait for a person is the real default. Dedicated tests check it with PEFLEET_WAIT_HUMAN=1
   export PEFLEET_WAIT_HUMAN=0
@@ -34,9 +50,9 @@ setup() {
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"
   # The process list also comes only from a table the test writes
   export PEFLEET_PS="$ROOT/tests/fake-ps"
-  unset PEFLEET_COMMAND_WAIT PEFLEET_STALL_COMMAND_SECS PEFLEET_EXTENSION_TIMEOUT_SECS PEFLEET_WATCH_SECS PEFLEET_MAX_ERRANDS
   mkdir -p "$STUB/behavior"
-  p init >/dev/null
+  # Without this, tests that expect nothing but refusals would pass with an executable that can do nothing
+  p init >/dev/null && [ -s "$PEFLEET_HOME/queue.json" ] || fail "init does not create a queue, so nothing can be tested"
 }
 
 # For the worktree tests: create a git repository $T/repo with one commit and move into it.
@@ -126,8 +142,11 @@ is_status() { [ "$(status "$1")" = "$2" ]; }
 has_field() { [ "$(field "$1" "$2")" != "null" ]; }
 prompts_at_least() { [ "$(calls "^agent prompt pf-$1")" -ge "$2" ]; }
 # Start the daemon in the background. Its PID goes to RUN_PID. It is stopped even if the test fails.
-# Call the script directly: through the function p, the PID would be that of a subshell and the daemon could not be stopped
+# Call the executable directly: through the function p, the PID would be that of a subshell and the daemon could not be stopped
 start_run() { "$PEFLEET" run >/dev/null 2>&1 & RUN_PID=$!; trap 'kill "$RUN_PID" 2>/dev/null' EXIT; }
+
+# Skip a test that can only make sense for pefleet.sh. $1: the reason
+only_for_bash() { [ "$PEFLEET" -ef "$ROOT/pefleet.sh" ] || { echo "$1"; exit "$SKIPPED"; }; }
 
 fail() { echo "  NG: $*"; exit 1; }
 eq() { [ "$1" = "$2" ] || fail "${3:-wrong value}: expected '$1', got '$2'"; }
@@ -137,12 +156,13 @@ has() { case "$1" in *"$2"*) ;; *) fail "${3:-missing text}: '$2' is not in '$1'
 
 # --- Static checks ------------------------------------------------------------
 test_no_bare_variable_before_multibyte_char() {
+  only_for_bash "it reads the source"
   # When a multibyte character directly follows "$VAR", bash 3.2 takes its first byte as part of the name.
   # Search all scripts for expansions without braces that touch such a character.
   command -v perl >/dev/null || { echo "  (skipped, perl is missing)"; return 0; }
   local hits
   hits=$(perl -ne 'print "$ARGV:$.\n" if /\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]/; close ARGV if eof' \
-    "$PEFLEET" "$ROOT/tests/fake-herdr" "$ROOT/tests/run.sh" "$ROOT/examples/verdict-adapter.sh")
+    "$ROOT/pefleet.sh" "$ROOT/tests/fake-herdr" "$ROOT/tests/run.sh" "$ROOT/examples/verdict-adapter.sh")
   eq "" "$hits" "a variable without braces touches a multibyte character"
 }
 
@@ -1482,6 +1502,7 @@ test_run_stays_at_gate_and_picks_up_approve() {
 }
 
 test_goal_handed_back_while_the_daemon_decides_whether_to_stop() {
+  only_for_bash "it gets between two reads of the queue with a stand-in for jq"
   export PEFLEET_WAIT_HUMAN=1
   local jq; jq=$(command -v jq); mkdir -p "$T/shim"
   # Hand the goal back right after the daemon has looked whether anything is left to do
@@ -1858,6 +1879,7 @@ test_run_exits_when_nothing_can_progress() {
 }
 
 test_run_survives_script_rewrite() {
+  only_for_bash "a running binary cannot be overwritten in place"
   # The daemon runs a copy of itself, so rewriting the script meanwhile does not affect it
   cp "$PEFLEET" "$T/pefleet.sh"
   quiet "$T/pefleet.sh" add a "A"
@@ -3365,6 +3387,7 @@ killed_while_sending() {
 }
 
 test_round_that_crashes_while_sending_an_errand() {
+  only_for_bash "it kills the subshell that handles one goal, while the round goes on"
   killed_while_sending '$PPID'
   has "$(cat "$PEFLEET_HOME/pefleet.log")" "ERROR a: watching the goal crashed"; rm "$PEFLEET_HOME/pefleet.log"
   eq failed "$(field a '.errands[0].result')"; eq 1 "$(notices 'errand of a failed')"; ok quiet p approve a
@@ -4096,13 +4119,15 @@ test_custom_notifier_receives_title_and_body() {
 }
 
 # --- Running the tests --------------------------------------------------------
-# A round survives a crash while it handles one goal, and only the log tells.
+# A round survives a crash while it handles one goal, and only the log tells. Every executable has to write this word then.
 no_crash() { if grep crashed "$PEFLEET_HOME/pefleet.log" 2>/dev/null; then fail "pefleet crashed"; fi; }
 
 command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
 # Each test runs in a process of its own (--one NAME), so that several can run at the same time.
 if [ "$FILTER" = --one ]; then
-  if out=$( ( setup; "$2"; no_crash ) 2>&1 ); then printf 'ok    %s\n' "$2"
+  out=$( ( setup; "$2"; no_crash ) 2>&1 ); rc=$?
+  if [ "$rc" -eq 0 ]; then printf 'ok    %s\n' "$2"
+  elif [ "$rc" -eq "$SKIPPED" ]; then printf 'skip  %s: %s\n' "$2" "$(tail -1 <<<"$out")"
   else printf 'FAIL  %s\n%s\n' "$2" "$(sed 's/^/      /' <<<"$out")"; fi
   exit 0
 fi
@@ -4110,10 +4135,12 @@ export TMPDIR; TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-tests.XXXXXX") || exi
 trap 'rm -rf "$TMPDIR"' EXIT
 declare -F | awk '{print $3}' | grep '^test_' | grep -F -- "$FILTER" > "$TMPDIR/selected" \
   || { echo "no test matches: $FILTER" >&2; exit 2; }
-< "$TMPDIR/selected" xargs -P "${TEST_JOBS:-8}" -n 1 "$BASH" "$0" --one | tee "$TMPDIR/results"
+< "$TMPDIR/selected" PEFLEET_UNDER_TEST="$PEFLEET" xargs -P "${TEST_JOBS:-8}" -n 1 "$BASH" "$0" --one | tee "$TMPDIR/results"
 n_failed=$(grep -c '^FAIL  ' "$TMPDIR/results"); n_passed=$(grep -c '^ok    ' "$TMPDIR/results")
-n_lost=$(( $(wc -l < "$TMPDIR/selected") - n_passed - n_failed ))
+n_skipped=$(grep -c '^skip  ' "$TMPDIR/results")
+n_lost=$(( $(wc -l < "$TMPDIR/selected") - n_passed - n_failed - n_skipped ))
 echo "---"
-echo "$n_passed passed, $n_failed failed"
+skipped=""; [ "$n_skipped" -eq 0 ] || skipped=", $n_skipped skipped (they only make sense for pefleet.sh)"
+echo "$n_passed passed, $n_failed failed$skipped"
 [ "$n_lost" -eq 0 ] || echo "$n_lost ended without a result"
 [ "$n_failed" -eq 0 ] && [ "$n_lost" -eq 0 ]
