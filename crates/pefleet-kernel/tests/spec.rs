@@ -28,6 +28,8 @@ struct Expected {
     change: BTreeMap<String, Change>,
     added: Vec<Value>,
     removed: Vec<String>,
+    /// The IDs of all goals, if the order is another one afterwards
+    order: Option<Vec<String>>,
     #[serde(rename = "do")]
     effects: Vec<Value>,
     refuse: Option<Value>,
@@ -283,6 +285,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         "reset",
         "urgent",
         "add",
+        "change",
         "adopt",
         "clean",
         "cleaned",
@@ -339,6 +342,13 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         goal.extend(change.set.clone());
     }
     goals.extend(expected.added.iter().cloned());
+    if let Some(order) = &expected.order {
+        let place = |goal: &Value| order.iter().position(|id| goal["id"] == **id);
+        if goals.len() != order.len() || goals.iter().any(|goal| place(goal).is_none()) {
+            return Err(format!("the order has other goals: {order:?}"));
+        }
+        goals.sort_by_key(place);
+    }
     let mut actual = decision.queue.to_json();
     let records = ["times", "usage"];
     for record in records.iter().filter(|r| file != format!("{r}.json")) {
@@ -384,7 +394,7 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 27] = [
+const EVENTS: [&str; 28] = [
     "learned",
     "launched",
     "launch_failed",
@@ -408,6 +418,7 @@ const EVENTS: [&str; 27] = [
     "finish",
     "reset",
     "urgent",
+    "change",
     "remove",
     "clean",
     "cleaned",
@@ -415,7 +426,7 @@ const EVENTS: [&str; 27] = [
 ];
 
 /// What a person can do, and where the check of the goal can be then
-const COMMANDS: [&str; 10] = [
+const COMMANDS: [&str; 11] = [
     "approve",
     "reject",
     "continue",
@@ -423,6 +434,7 @@ const COMMANDS: [&str; 10] = [
     "finish",
     "reset",
     "urgent",
+    "change",
     "remove",
     "clean",
     "ask_person",

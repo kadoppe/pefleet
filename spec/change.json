@@ -1,0 +1,916 @@
+[
+  {
+    "name": "a goal waits for more. New entries go to the end, because the branch starts from the first one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "c", "prompt": "do c", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["c"]},
+    "change": {"a": {"set": {"after": ["b", "c"]}}},
+    "do": [
+      {"log": "CHANGE a: waits for b, c (before: b)"},
+      {"reply": "a waits for b, c"},
+      {"reply": "Waiting for: after:b, after:c"}
+    ]
+  },
+  {
+    "name": "a goal without the key gets its first dependency",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "b", "prompt": "do b", "status": "running"}, {"id": "a", "prompt": "do a", "status": "pending"}]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"]},
+    "change": {"a": {"set": {"after": ["b"]}}},
+    "do": [{"log": "CHANGE a: waits for b (before: nothing)"}, {"reply": "a waits for b"}, {"reply": "Waiting for: after:b"}]
+  },
+  {
+    "name": "another step of a goal that is there already takes the place of that entry, and of all for this goal. Waiting can become shorter",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}],
+          "step": 1
+        },
+        {"id": "c", "prompt": "do c", "status": "running"},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b", "c", "b@two"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b@two"]},
+    "change": {"a": {"set": {"after": ["b@two", "c"]}}},
+    "do": [
+      {"log": "CHANGE a: waits for b@two, c (before: b, c, b@two)"},
+      {"reply": "a waits for b@two, c"},
+      {"reply": "a waits for b@two already"},
+      {"reply": "Waiting for: after:c"}
+    ]
+  },
+  {
+    "name": "a goal no longer waits for another. All entries for it go",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        },
+        {"id": "c", "prompt": "do c", "status": "running"},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b", "c", "b@two"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "not_after": ["b"]},
+    "change": {"a": {"set": {"after": ["c"]}}},
+    "do": [
+      {"log": "CHANGE a: waits for c (before: b, c, b@two)"},
+      {"reply": "a waits for c"},
+      {"reply": "Waiting for: after:c"}
+    ]
+  },
+  {
+    "name": "the last one goes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "not_after": ["b"]},
+    "change": {"a": {"set": {"after": []}}},
+    "do": [
+      {"log": "CHANGE a: waits for no other goal (before: b)"},
+      {"reply": "a waits for no other goal any more"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "one goes and one comes in the same change",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "c", "prompt": "do c", "status": "running"},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["c"], "not_after": ["b"]},
+    "change": {"a": {"set": {"after": ["c"]}}},
+    "do": [{"log": "CHANGE a: waits for c (before: b)"}, {"reply": "a waits for c"}, {"reply": "Waiting for: after:c"}]
+  },
+  {
+    "name": "what is like that already is no change, and nothing is logged",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "c", "prompt": "do c", "status": "running"},
+        {"id": "d", "prompt": "do d", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b", "c"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["c"], "not_after": ["d"]},
+    "do": [{"reply": "a waits for c already"}, {"reply": "a does not wait for d. It waits for b, c"}]
+  },
+  {
+    "name": "the other part is done all the same",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "c", "prompt": "do c", "status": "running"},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b", "c"], "not_after": ["d"]},
+    "change": {"a": {"set": {"after": ["b", "c"]}}},
+    "do": [
+      {"log": "CHANGE a: waits for b, c (before: b)"},
+      {"reply": "a waits for b, c"},
+      {"reply": "a waits for b already"},
+      {"reply": "a does not wait for d"},
+      {"reply": "Waiting for: after:b, after:c"}
+    ]
+  },
+  {
+    "name": "who waits for the goal has to wait longer too, also through others. Goals that have started do not",
+    "config": {"max_parallel": 9},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "c", "prompt": "do c", "status": "pending", "after": ["a"]},
+        {"id": "d", "prompt": "do d", "status": "pending", "after": ["c"]},
+        {"id": "e", "prompt": "do e", "status": "running", "after": ["a"]},
+        {"id": "f", "prompt": "do f", "status": "pending", "after": ["e"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"]},
+    "change": {"a": {"set": {"after": ["b"]}}},
+    "do": [
+      {"log": "CHANGE a: waits for b (before: nothing)"},
+      {"reply": "a waits for b"},
+      {"reply": "These wait for it in turn: c, d"},
+      {"reply": "Waiting for: after:b"}
+    ]
+  },
+  {
+    "name": "a goal that waits for itself, through others",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "after": ["c@two"]},
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "pending",
+          "after": ["a"],
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"]},
+    "refuse": {"kind": "no", "text": "a would wait for itself: a -> b -> c -> a"}
+  },
+  {
+    "name": "or directly",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {"type": "change", "goal": "a", "after": ["a"]},
+    "refuse": {"kind": "no", "text": "a would wait for itself: a -> a"}
+  },
+  {
+    "name": "the way back leads through a goal that is done. check would complain about that as well",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "done", "after": ["a"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"]},
+    "refuse": {"kind": "no", "text": "a would wait for itself: a -> b -> a"}
+  },
+  {
+    "name": "a circle that is there already does not stand in the way, and looking for a new one comes to an end",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending", "after": ["c"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "after": ["b"]},
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"]},
+    "change": {"a": {"set": {"after": ["b"]}}},
+    "do": [
+      {"log": "CHANGE a: waits for b (before: nothing)"},
+      {"reply": "a waits for b"},
+      {"reply": "Waiting for: after:b"},
+      {
+        "reply": "The queue still has problems, so run and tick refuse it:\ndependencies form a cycle or cannot be resolved: b, c, a"
+      }
+    ]
+  },
+  {
+    "name": "an unknown goal, with the text of add",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {"type": "change", "goal": "a", "after": ["nobody"]},
+    "refuse": {"kind": "no", "text": "a: unknown goal in after: nobody"}
+  },
+  {
+    "name": "an unknown step and the first one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "pending",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "status": "pending",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        },
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b@three", "c@one"]},
+    "refuse": {
+      "kind": "no",
+      "text": "a: unknown step in after: b@three\na: after cannot name the first step (it counts as reached before the goal starts): c@one"
+    }
+  },
+  {
+    "name": "an entry that is none",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "b", "prompt": "do b", "status": "pending"}, {"id": "a", "prompt": "do a", "status": "pending"}]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b@"]},
+    "refuse": {"kind": "no", "text": "a: malformed entry in after: b@\na: unknown step in after: b@"}
+  },
+  {
+    "name": "the repair after rm: one of two goals that wait for a goal that is gone. The other one can stay for now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["gone"]},
+        {"id": "b", "prompt": "do b", "status": "pending", "after": ["gone@two"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "not_after": ["gone"]},
+    "change": {"a": {"set": {"after": []}}},
+    "do": [
+      {"log": "CHANGE a: waits for no other goal (before: gone)"},
+      {"reply": "a waits for no other goal any more"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"},
+      {
+        "reply": "The queue still has problems, so run and tick refuse it:\nb: unknown goal in after: gone@two\ndependencies form a cycle or cannot be resolved: b"
+      }
+    ]
+  },
+  {
+    "name": "a goal has no step when it no longer is waited for",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "pending",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        },
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b@two"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "not_after": ["b@two"]},
+    "refuse": {"kind": "no", "text": "--not-after takes goals without a step: b"}
+  },
+  {
+    "name": "the same goal twice: one of the two would win without a word",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "pending",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        },
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b", "b@two"]},
+    "refuse": {"kind": "no", "text": "b is named twice"}
+  },
+  {
+    "name": "also in both lists",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"], "not_after": ["b"]},
+    "refuse": {"kind": "no", "text": "b is named twice"}
+  },
+  {
+    "name": "a goal that has started: the entry goes, so that the queue is in order",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "running", "after": ["gone", "b"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "not_after": ["gone"]},
+    "change": {"a": {"set": {"after": ["b"]}}},
+    "do": [
+      {"log": "CHANGE a: waits for b (before: gone, b)"},
+      {"reply": "a waits for b"},
+      {"reply": "a has started, so this changes nothing for its work"}
+    ]
+  },
+  {
+    "name": "one that is done",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "after": ["gone"]}]},
+    "event": {"type": "change", "goal": "a", "not_after": ["gone"]},
+    "change": {"a": {"set": {"after": []}}},
+    "do": [
+      {"log": "CHANGE a: waits for no other goal (before: gone)"},
+      {"reply": "a waits for no other goal any more"},
+      {"reply": "a is done, so this changes nothing for its work"}
+    ]
+  },
+  {
+    "name": "parked before its first launch got a directory: it has not started, and continue reads this",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "done"},
+        {"id": "c", "prompt": "do c", "status": "done"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "after": ["b", "c"],
+          "park_reason": "cannot merge",
+          "parked_at": 9000,
+          "claimed_at": 8990
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "not_after": ["c"], "prompt": "do it"},
+    "change": {"a": {"set": {"after": ["b"], "prompt": "do it"}}},
+    "do": [
+      {"log": "CHANGE a: waits for b (before: b, c)"},
+      {"reply": "a waits for b"},
+      {"log": "CHANGE a: another prompt"},
+      {"reply": "a has another prompt. The old one was:\ndo a"},
+      {"reply": "It is parked, so this counts after continue"}
+    ]
+  },
+  {
+    "name": "parked at the first step with a workdir: it has started",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "park_reason": "cannot merge",
+          "parked_at": 9000,
+          "claimed_at": 8990,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"]},
+    "refuse": {"kind": "no", "text": "a has started (park), so it waits for no other goal any more"}
+  },
+  {
+    "name": "parked at the first step with a worktree: it has started",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "park_reason": "cannot merge",
+          "parked_at": 9000,
+          "claimed_at": 8990,
+          "worktree": "/w"
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"]},
+    "refuse": {"kind": "no", "text": "a has started (park), so it waits for no other goal any more"}
+  },
+  {
+    "name": "parked at the first step with a token: it has started",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "park_reason": "cannot merge",
+          "parked_at": 9000,
+          "claimed_at": 8990,
+          "token": "/w"
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"]},
+    "refuse": {"kind": "no", "text": "a has started (park), so it waits for no other goal any more"}
+  },
+  {
+    "name": "parked at a later step",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}],
+          "step": 1,
+          "park_reason": "cannot merge",
+          "parked_at": 9000,
+          "claimed_at": 8990
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"]},
+    "refuse": {"kind": "no", "text": "a has started (park), so it waits for no other goal any more"}
+  },
+  {
+    "name": "taken over and parked: its work was there before",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "adopted": {"at": 5},
+          "park_reason": "cannot merge",
+          "parked_at": 9000,
+          "claimed_at": 8990
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "prompt": "x"},
+    "refuse": {"kind": "no", "text": "a has started (park), so its prompt cannot change. Use continue with a text"}
+  },
+  {
+    "name": "another prompt. The reply has the old one, because the log does not keep it",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {"type": "change", "goal": "a", "prompt": "do it\nwell"},
+    "change": {"a": {"set": {"prompt": "do it\nwell"}}},
+    "do": [{"log": "CHANGE a: another prompt"}, {"reply": "a has another prompt. The old one was:\ndo a"}]
+  },
+  {
+    "name": "the same prompt",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {"type": "change", "goal": "a", "prompt": "do a"},
+    "do": [{"reply": "a has this prompt already"}]
+  },
+  {
+    "name": "first: ahead of all that are not done, whose order stays. Those that have not started count it",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "z", "prompt": "do z", "status": "done"},
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "c", "prompt": "do c", "status": "pending"},
+        {"id": "y", "prompt": "do y", "status": "done"},
+        {"id": "d", "prompt": "do d", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "e", "prompt": "do e", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["z", "a", "b", "c", "y", "d", "e"],
+    "change": {"c": {"set": {"passed": 1}}, "d": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of b, c, d"},
+      {"reply": "a is now ahead of b, c, d"},
+      {"reply": "Waiting for: slot"}
+    ]
+  },
+  {
+    "name": "ahead of one goal, and not of those before it",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "c", "prompt": "do c", "status": "pending"},
+        {"id": "d", "prompt": "do d", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": {"ahead_of": "c"}},
+    "order": ["b", "a", "c", "d"],
+    "change": {"c": {"set": {"passed": 1}}, "d": {"set": {"passed": 1}}},
+    "do": [{"log": "CHANGE a: moved ahead of c, d"}, {"reply": "a is now ahead of c, d"}, {"reply": "Waiting for: slot"}]
+  },
+  {
+    "name": "passed again and again: the reply says how often, from the second time on",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending", "passed": 2},
+        {"id": "c", "prompt": "do c", "status": "pending", "passed": 1},
+        {"id": "d", "prompt": "do d", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b", "c", "d"],
+    "change": {"b": {"set": {"passed": 3}}, "c": {"set": {"passed": 2}}, "d": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of b, c, d"},
+      {"reply": "a is now ahead of b (passed 3 times now), c (passed 2 times now), d"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the count of the goal that moves stays, and one that has started has none, whatever an older version has left there",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running", "passed": 4},
+        {"id": "c", "prompt": "do c", "status": "park", "park_reason": "cannot merge", "parked_at": 9000, "claimed_at": 8990},
+        {"id": "a", "prompt": "do a", "status": "pending", "passed": 2}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b", "c"],
+    "change": {"c": {"set": {"passed": 1}}},
+    "do": [{"log": "CHANGE a: moved ahead of b, c"}, {"reply": "a is now ahead of b, c"}, {"reply": "Waiting for: slot"}]
+  },
+  {
+    "name": "a damaged count stands in nobody's way",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending", "passed": "often"},
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "change": {"b": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the count ends when the goal starts",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending", "passed": 3}]},
+    "event": {"type": "start"},
+    "change": {"a": {"set": {"status": "launching", "claimed_at": 10000}, "unset": ["passed"]}},
+    "do": [{"launch": {"goal": "a"}}]
+  },
+  {
+    "name": "some go first wherever they are. One that stops at a gate, is parked or runs is not in line",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "u", "prompt": "do u", "status": "pending", "urgent_at": 5},
+        {
+          "id": "w",
+          "prompt": "do w",
+          "status": "waiting",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}],
+          "step": 1
+        },
+        {
+          "id": "l",
+          "prompt": "do l",
+          "status": "waiting",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "land", "prompt": "x", "resources": ["land"], "past_limit": true}
+          ],
+          "step": 1
+        },
+        {
+          "id": "k",
+          "prompt": "do k",
+          "status": "gate",
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate"}],
+          "step": 1,
+          "gate_since": 5
+        },
+        {"id": "r", "prompt": "do r", "status": "running"},
+        {"id": "n", "prompt": "do n", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "u", "w", "l", "k", "r", "n"],
+    "change": {"u": {"set": {"passed": 1}}, "n": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of u, w, l, k, r, n"},
+      {"reply": "a is now ahead of u, w, l, k, r, n"},
+      {"reply": "These go first all the same, because they are urgent: u"},
+      {"reply": "These go first all the same, because they are further on: w, l"},
+      {"reply": "Waiting for: slot"}
+    ]
+  },
+  {
+    "name": "first already, also if goals that are done are ahead",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "z", "prompt": "do z", "status": "done"},
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "do": [{"reply": "a is first already"}]
+  },
+  {
+    "name": "ahead of the other one already",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "c", "prompt": "do c", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": {"ahead_of": "b"}},
+    "do": [{"reply": "a is ahead of b already"}]
+  },
+  {
+    "name": "a goal can be ahead of one that it waits for. Until that is met, it is not in line",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b"]}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "do": [{"log": "CHANGE a: moved ahead of b"}, {"reply": "a is now ahead of b"}, {"reply": "Waiting for: after:b"}]
+  },
+  {
+    "name": "ahead of an unknown goal",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {"type": "change", "goal": "a", "place": {"ahead_of": "nobody"}},
+    "refuse": {"kind": "no", "text": "no such goal: nobody"}
+  },
+  {
+    "name": "ahead of itself",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {"type": "change", "goal": "a", "place": {"ahead_of": "a"}},
+    "refuse": {"kind": "no", "text": "a cannot be ahead of itself"}
+  },
+  {
+    "name": "ahead of one that is done",
+    "now": 10000,
+    "queue": {"goals": [{"id": "b", "prompt": "do b", "status": "done"}, {"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {"type": "change", "goal": "a", "place": {"ahead_of": "b"}},
+    "refuse": {"kind": "no", "text": "b is done"}
+  },
+  {
+    "name": "all of it or nothing: the dependency would be fine",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "b", "prompt": "do b", "status": "pending"}, {"id": "a", "prompt": "do a", "status": "pending"}]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["b"], "place": {"ahead_of": "nobody"}},
+    "refuse": {"kind": "no", "text": "no such goal: nobody"}
+  },
+  {
+    "name": "dependency, prompt and place in one change",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {"id": "c", "prompt": "do c", "status": "pending"},
+        {"id": "a", "prompt": "do a", "status": "pending"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "after": ["c"], "prompt": "do it", "place": {"ahead_of": "b"}},
+    "order": ["a", "b", "c"],
+    "change": {"a": {"set": {"after": ["c"], "prompt": "do it"}}, "b": {"set": {"passed": 1}}, "c": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: waits for c (before: nothing)"},
+      {"reply": "a waits for c"},
+      {"log": "CHANGE a: another prompt"},
+      {"reply": "a has another prompt. The old one was:\ndo a"},
+      {"log": "CHANGE a: moved ahead of b, c"},
+      {"reply": "a is now ahead of b, c"},
+      {"reply": "Waiting for: after:c"}
+    ]
+  },
+  {
+    "name": "a running goal at its last step",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "b", "prompt": "do b", "status": "pending"}, {"id": "a", "prompt": "do a", "status": "running"}]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "change": {"b": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "It is running, at its last step, so its place makes no difference any more"}
+    ]
+  },
+  {
+    "name": "an unknown goal",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}]},
+    "event": {"type": "change", "goal": "b", "place": "first"},
+    "refuse": {"kind": "no", "text": "no such goal: b"}
+  },
+  {
+    "name": "a queue that cannot be read",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending"},
+        {"id": "b", "prompt": "do b", "status": "pending", "after": "a"}
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "refuse": {"kind": "no", "text": "cannot read queue.json: b: after: not an array of strings"}
+  },
+  {
+    "name": "a goal that is launching gets another place, and nothing else of it changes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x"}, {"name": "three", "prompt": "x"}],
+          "step": 1,
+          "token": "t1",
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "change": {"b": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "It is running. Its place counts for its next steps"}
+    ]
+  },
+  {
+    "name": "a goal that is running gets another place, and nothing else of it changes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x"}, {"name": "three", "prompt": "x"}],
+          "step": 1,
+          "token": "t1",
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "change": {"b": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "It is running. Its place counts for its next steps"}
+    ]
+  },
+  {
+    "name": "a goal that is gate gets another place, and nothing else of it changes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "two", "type": "gate"}, {"name": "three", "prompt": "x"}],
+          "step": 1,
+          "token": "t1",
+          "workdir": "/w",
+          "gate_since": 5
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "change": {"b": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "It is at a gate. Its place counts when it goes on"}
+    ]
+  },
+  {
+    "name": "a goal that is park gets another place, and nothing else of it changes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x"}, {"name": "three", "prompt": "x"}],
+          "step": 1,
+          "token": "t1",
+          "workdir": "/w",
+          "park_reason": "cannot merge",
+          "parked_at": 9000,
+          "claimed_at": 8990
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "change": {"b": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "It is parked. Its place counts when it goes on"}
+    ]
+  },
+  {
+    "name": "a goal that is waiting gets another place, and nothing else of it changes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x"}, {"name": "three", "prompt": "x"}],
+          "step": 1,
+          "token": "t1",
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "change": {"b": {"set": {"passed": 1}}},
+    "do": [
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  }
+]

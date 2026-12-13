@@ -361,9 +361,10 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
 fn add(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let goal = new_goal(&engine.settings, words)?;
+    let id = text(get(&Value::Object(goal.clone()), "id"));
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
-        let goal = queue.goals().last();
+        let goal = queue.goal(&id);
         let mut missing = files::missing(&engine.settings, goal);
         missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
         if missing.is_empty() {
@@ -371,7 +372,7 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         }
         Err(Failure::Lines(missing.join("\n")))
     };
-    let added = engine.settle(&Event::Add { goal }, &mut files_exist);
+    let added = engine.settle(&Event::Add { goal, place: None }, &mut files_exist);
     let added = added.map_err(|refused| match refused {
         Refused::Failure(failure) => failure,
         refused => failure(refused),

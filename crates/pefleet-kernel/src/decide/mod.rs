@@ -1,5 +1,6 @@
 //! What each event does to the queue, and what has to be done after that.
 
+mod change;
 mod check;
 mod conditions;
 mod goals;
@@ -182,7 +183,20 @@ pub fn decide(
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal } => work.mark(goal, "pending")?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
-        Event::Add { goal } => work.add(goal)?,
+        Event::Add { goal, place } => work.add(goal, place.as_ref())?,
+        Event::Change {
+            goal,
+            after,
+            not_after,
+            prompt,
+            place,
+        } => work.change(&change::Wish {
+            id: goal,
+            after,
+            not_after,
+            prompt: prompt.as_deref(),
+            place: place.as_ref(),
+        })?,
         Event::Adopt {
             goal,
             at,
@@ -392,6 +406,7 @@ impl Work<'_> {
                 "nudged_at",
                 "command_wait",
                 "check_state",
+                "passed",
             ]);
         });
         self.send(id, what, extra);

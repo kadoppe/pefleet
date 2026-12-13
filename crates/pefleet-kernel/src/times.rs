@@ -188,12 +188,11 @@ fn up_to(goal: Option<&Goal>, now: Time) -> Counted {
     Counted { record, start }
 }
 
-/// Record what a decision has changed. Goals keep their order, and new ones are at the end. `sent_back` says that
-/// the event was a rejection, which can lead to the same step again.
+/// Record what a decision has changed. `sent_back` says that the event was a rejection, which can lead to the same step
+/// again.
 pub(crate) fn record(before: &Queue, after: &mut Queue, sent_back: bool, now: Time) {
-    let mut old = before.goals().iter();
-    for goal in &mut after.goals {
-        let was = old.find(|was| was.id() == goal.id());
+    let old = after.pairs(before);
+    for (goal, was) in after.goals.iter_mut().zip(old) {
         let (from, to) = (was.and_then(Place::of), Place::of(goal));
         // A goal can be parked again at once. Its new time must not look like the work of an older pefleet.
         let moved = last_move(goal) > was.and_then(last_move);

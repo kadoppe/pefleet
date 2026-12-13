@@ -227,6 +227,23 @@ pub enum Event {
     // --- The queue ---
     Add {
         goal: Map,
+        #[serde(default)]
+        place: Option<Spot>,
+    },
+    /// A person changes a goal that is in the queue, all of it or nothing. It has no stamp: whoever gets the lock first
+    /// wins, so a goal that is being launched by then refuses what comes too late.
+    Change {
+        goal: String,
+        /// Entries for `after`. One for a goal that is there already takes the place of that entry.
+        #[serde(default)]
+        after: Vec<String>,
+        /// Goals without a step. All entries for them go.
+        #[serde(default)]
+        not_after: Vec<String>,
+        #[serde(default)]
+        prompt: Option<String>,
+        #[serde(default)]
+        place: Option<Spot>,
     },
     Adopt {
         /// Without the keys that say where the goal is
@@ -271,6 +288,15 @@ pub enum Event {
         goal: String,
         answers: Answers,
     },
+}
+
+/// Where a goal is put in the queue. The order of all others stays. In JSON: `"first"` or `{"ahead_of": "b"}`
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Spot {
+    /// Directly in front of the first one that is not done
+    First,
+    AheadOf(String),
 }
 
 /// What has become of the program of a check

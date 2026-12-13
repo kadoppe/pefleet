@@ -52,6 +52,29 @@ impl Goal {
         (0..i).filter(work).collect()
     }
 
+    /// Has no launch got as far as a place to work in? Dependencies and the prompt count until then. A goal can be parked
+    /// like this, for example if the results of two others cannot be merged.
+    pub fn not_started(&self) -> bool {
+        match self.status() {
+            Status::Pending => true,
+            Status::Park { .. } => {
+                // An agent of an earlier goal with the same ID is used where it is. Only the token shows that.
+                let traces = ["workdir", "worktree", "token", "adopted"];
+                self.step_idx() == 0 && traces.iter().all(|key| self.get(key).is_null())
+            }
+            _ => false,
+        }
+    }
+
+    /// How often a person has put another goal ahead of this one since it came into the queue. The count ends when the
+    /// goal starts. It is only for people who look at it: no rule depends on it, and a damaged one counts as none.
+    pub fn passed(&self) -> i64 {
+        match self.not_started() {
+            true => self.int("passed").max(0),
+            false => 0,
+        }
+    }
+
     /// The gate whose watchers look after the goal now. A done goal has the last gate it passed.
     /// `clean` takes the workdir away.
     pub fn watch_gate(&self) -> Option<Step<'_>> {
@@ -435,6 +458,35 @@ impl Queue {
     pub fn unmet_after(&self, goal: &Goal) -> Vec<String> {
         let after = strings(goal.get("after"));
         after.filter(|dep| !self.dep_met(dep)).collect()
+    }
+
+    /// The way along `after` from one goal to another, with both ends. Goes on only from goals that `through` agrees to.
+    pub(crate) fn chain(
+        &self,
+        from: &str,
+        to: &str,
+        through: &dyn Fn(&Goal) -> bool,
+    ) -> Option<Vec<String>> {
+        let mut ways = vec![vec![from.to_string()]];
+        let mut seen: Vec<String> = Vec::new();
+        while let Some(way) = ways.pop() {
+            let last = way.last().cloned().unwrap_or_default();
+            if last == to {
+                return Some(way);
+            }
+            // The queue can have a cycle already.
+            if seen.contains(&last) {
+                continue;
+            }
+            let goal = self.goal(&last).filter(|g| through(g));
+            let after = goal.map_or(&Value::Null, |g| g.get("after"));
+            ways.extend(items(after).iter().rev().map(|dep| {
+                let next = dependency(dep.as_str().unwrap_or_default()).0.to_string();
+                way.iter().cloned().chain([next]).collect()
+            }));
+            seen.push(last);
+        }
+        None
     }
 
     pub fn held_except(&self, id: &str, park_holds: bool) -> Vec<String> {

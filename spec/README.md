@@ -34,8 +34,9 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 | `queue` | `queue.json` before the event |
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
+| `order` | The IDs of all goals afterwards, if they are in another order. Without it the order has to stay |
 | `do` | What has to be done after the queue was written, in this order |
-| `refuse` | In place of the four keys above: the event is refused, and the queue stays as it is |
+| `refuse` | In place of the five keys above: the event is refused, and the queue stays as it is |
 
 Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
 
@@ -64,6 +65,8 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 the record goes away, and the log says so. Nothing else happens.
 
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
+
+`change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.
 
 `conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
 that sender, or is not `asking` any more, the answer is `stale`.

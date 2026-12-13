@@ -20,7 +20,7 @@ impl Work<'_> {
         self.update(&id, |g| {
             g.set("status", "launching");
             g.set("claimed_at", now);
-            g.del(&["reserved"]);
+            g.del(&["reserved", "passed"]);
         });
         self.effects.push(Effect::Launch { goal: id });
     }
