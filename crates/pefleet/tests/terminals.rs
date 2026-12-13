@@ -966,7 +966,6 @@ fn tmux_says_in_two_ways_that_there_is_no_server() {
             Presence::NoAnswer,
         ),
         ("server exited unexpectedly", Presence::NoAnswer),
-        ("", Presence::NoAnswer),
     ] {
         let t = troubled(
             Kind::Tmux,
@@ -976,6 +975,9 @@ fn tmux_says_in_two_ways_that_there_is_no_server() {
         );
         assert_eq!(t.state(&at(&place)), expected, "{says}");
     }
+    // A server without a pane ends, so this is an answer that was lost.
+    let t = troubled(Kind::Tmux, &stage, "*", "exit 0");
+    assert_eq!(t.state(&at(&place)), Presence::NoAnswer);
 }
 
 /// A new server numbers its panes from the beginning. And a person can give a session any name.
