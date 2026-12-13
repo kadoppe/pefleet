@@ -267,17 +267,25 @@ fn a_daemon_ends_when_its_home_is_gone() {
     s.fine(&["start"]);
     let (home, moved) = (s.0.home(), Moved(s.0.dir.join("moved")));
     fs::rename(&home, &moved.0).unwrap();
-    s.wait_until("it has ended", || daemon::running(&moved.0).is_none());
+    // It says so after it has given up its place.
+    let log = moved.0.join("pefleet.log");
+    s.wait_until("it says why it ends", || {
+        read(&log).contains("has been removed, moved or replaced")
+    });
+    assert_eq!(daemon::running(&moved.0), None);
     assert!(!home.exists());
-    let log = read(&moved.0.join("pefleet.log"));
-    assert!(log.contains("has been removed, moved or replaced"), "{log}");
 }
 
 /// The first of two launches that it recovers keeps it busy with a notification while the home goes. What it has to say
 /// about the second one must not create the home again, wherever the log is in there.
 #[test]
 fn a_home_that_goes_while_the_daemon_is_busy_is_not_created_again() {
-    for log in ["pefleet.log", "logs/pefleet.log"] {
+    // The last one is relative to the directory of the project.
+    for (log, set) in [
+        ("pefleet.log", "DIR/home/pefleet.log"),
+        ("logs/pefleet.log", "DIR/home/logs/pefleet.log"),
+        ("logs/pefleet.log", "home/logs/pefleet.log"),
+    ] {
         let s = Scene::new();
         let goal = |id| json!({"id": id, "prompt": "x", "status": "launching"});
         put(&s.0, &json!([goal("a"), goal("b")]));
@@ -292,18 +300,19 @@ fn a_home_that_goes_while_the_daemon_is_busy_is_not_created_again() {
         let (home, moved) = (s.0.home(), Moved(s.0.dir.join("moved")));
         let mut command = s.command(&["start"]);
         command.env("PEFLEET_NOTIFY", &notify);
-        command.env("PEFLEET_LOG", home.join(log));
+        command.env("PEFLEET_LOG", set.replace("DIR", s.0.dir.to_str().unwrap()));
         assert_eq!(outcome(&s.0, command, "").code, Some(0));
         s.wait_until("it notifies", || asked.exists());
         fs::rename(&home, &moved.0).unwrap();
         write(&go_on, "");
-        s.wait_until("it has ended", || daemon::running(&moved.0).is_none());
-        assert!(!home.exists(), "{log}");
         // Its standard error is still the file that has been moved.
-        let log = read(&moved.0.join(log));
-        for entry in [" ERROR b: ", "has been removed, moved or replaced"] {
-            assert!(log.contains(entry), "{entry}: {log}");
-        }
+        let log = moved.0.join(log);
+        s.wait_until("it says why it ends", || {
+            read(&log).contains("has been removed, moved or replaced")
+        });
+        assert!(read(&log).contains(" ERROR b: "), "{}", read(&log));
+        assert_eq!(daemon::running(&moved.0), None);
+        assert!(!home.exists(), "{set}");
     }
 }
 

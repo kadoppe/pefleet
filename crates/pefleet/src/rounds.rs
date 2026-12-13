@@ -312,7 +312,7 @@ impl Engine {
         let mut waiting = false;
         let mut told = BTreeSet::new();
         loop {
-            // Not an entry in the log, which is gone too, or belongs to another home.
+            // Not an entry in the log, which has usually gone with the home, or belongs to another one now.
             if post.is_lost() {
                 let home = self.settings.home.display();
                 return Err(Failure::Told(format!(
