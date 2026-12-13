@@ -153,12 +153,15 @@ impl Witness {
                 }));
             }
 
-            // 7. No goal has a record of reaching a step that comes after its current one.
+            // 7. A done goal has no record of reaching a step that comes after the one where it ended.
             let reached = goal.get("reached").as_object();
             for step in reached.into_iter().flat_map(|steps| steps.keys()) {
                 let at = goal.step_pos(step).expect("a step of the goal");
-                assert!(at <= goal.step_idx(), "{} is not at {step}", goal.id());
+                let done = matches!(goal.status(), Status::Done { .. });
+                assert!(!done || at <= goal.step_idx(), "{step} of {}", goal.id());
             }
+            let at_gate = matches!(goal.status(), Status::Gate { .. });
+            assert!(at_gate || goal.get("released").is_null(), "a stale key");
 
             // Nothing that the kernel does not know gets lost.
             if let Some(before) = before {

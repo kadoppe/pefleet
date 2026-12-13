@@ -281,14 +281,16 @@ then the other goal may be in a later step, with half-finished commits at the ti
 says "start from the results at this step", so that is the starting point, even if the other goal is
 already done. A goal that should start from the final results waits for completion instead.
 
-A rejection takes back the records of all steps after the one the goal returns to, and each new
-arrival makes a new one. Goals that start afterwards use the new commit. The starting point of goals
-that were already running does not change.
+If the other goal is rejected and arrives at the same step again, the record is overwritten. Goals
+that start afterwards use the new commit. The starting point of goals that were already running does
+not change.
 
-A person can mark the other goal as done before it arrives again. The dependency is then met although
-there is no record, and the starting point is the tip of the branch, which has the rework. If the
-record from before the rejection were still there, the new goal would start without the rework, and
-nothing would say so. The same holds for a goal marked as done before it reached the step at all.
+A person can mark the other goal as done before it arrives again. The dependency is then met, but the
+record is from before the rejection, and a goal that used it would start without the rework. Marking
+a goal as done therefore removes the records of all steps after the current one. Without a record,
+the starting point is the tip of the branch, which has the rework. The same holds for a goal marked
+as done before it reached the step at all. The rejection itself removes nothing: during the rework,
+the tip is half-finished.
 
 ### Several predecessors
 
@@ -886,7 +888,8 @@ because the stop before was a gate that released them, or because it was accepte
 did. If everything it would keep is free, it takes that. Otherwise it stops at the gate and holds
 nothing, and the person is told which resources are missing, since they may want to try the result
 out. It does not wait for the resources first, because the person can look at the results without
-them. It does not take them later either, because the person would not notice the difference.
+them. It does not take them later either, because the person would not notice the difference. Only an
+errand holds them for as long as it lasts, like at any gate, and it starts only if they are free.
 After the verdict, it waits for what the next step needs, like any other goal. The queue records
 that the goal arrived this way, so what a goal holds still follows from its own entry alone.
 

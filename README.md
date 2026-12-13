@@ -189,7 +189,7 @@ The work you build on may still change. Use this form only where that is accepta
 - A goal's `resources` are held while it runs. A step's `resources` are held only during that step.
 - If another goal holds what the next step needs, the goal becomes `waiting` and releases everything, including its own `resources`. This avoids deadlocks.
 - At a gate, everything is released. A gate with `"hold": true` keeps the goal's resources and those of the work step before it.
-- A goal can reach a gate with `hold` after it released its resources: when the step before is a gate without `hold`, or when you `accept` it with `PEFLEET_PARK_HOLDS=0`. It gets them back if all of them are free. If another goal has one of them, it stops at the gate without any, and the log, the notification and `list` say so. It does not get them later at that gate. The next work step waits until what it needs is free.
+- A goal can reach a gate with `hold` after it released its resources: when the step before is a gate without `hold`, or when you `accept` it with `PEFLEET_PARK_HOLDS=0`. It gets them back if all of them are free. If another goal has one of them, it stops at the gate without any, and the log, the notification and `list` say so. It does not get them later at that gate, except for an [errand](#watching-goals-that-wait). The next work step waits until what it needs is free.
 - A parked goal keeps its resources, unless `PEFLEET_PARK_HOLDS=0`. With that setting, `continue` refuses while another goal has them.
 - When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, it releases everything and waits.
 
@@ -742,7 +742,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason |
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
-| `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. A rejection removes the steps after the one it goes back to |
+| `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
 | `released` | `true` at a gate with `hold` that the goal reached without its resources |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |

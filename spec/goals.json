@@ -580,7 +580,7 @@
     "do": [{"log": "MARK a: set to done by a person"}]
   },
   {
-    "name": "a person says that a goal is done that an earlier version sent back: it is not known when it reached the later steps",
+    "name": "done after a rejection: the records of the steps that it did not get back to go, because they are from before the rework",
     "now": 10000,
     "queue": {
       "goals": [
@@ -628,6 +628,7 @@
           "watched_at": 1,
           "errand_wait": true,
           "gate_since": 1,
+          "released": true,
           "feedback": [{"step": "one"}],
           "token": "t"
         }
@@ -646,7 +647,8 @@
           "warnings",
           "watching",
           "watched_at",
-          "errand_wait"
+          "errand_wait",
+          "released"
         ]
       }
     },

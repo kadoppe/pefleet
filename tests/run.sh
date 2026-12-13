@@ -2542,9 +2542,10 @@ test_step_dependency_base_after_rewind_and_done_has_the_rework() {
   quiet p tick; quiet p tick
   eq gate "$(status a)"
   behave a human; quiet p reject a "fix it"; quiet p tick; quiet p tick
-  eq park "$(status a)"; eq "null" "$(field a .reached.review)" "a rejection takes back the arrival at later steps"
+  eq park "$(status a)"
   ( cd "$WT/a" && echo 2 > rework.txt && git add . && git commit -qm rework )
   quiet p "done" a
+  eq "null" "$(field a .reached.review)" "the arrival from before the rejection does not count"
   quiet p add b "B" --after a@review; behave b working; quiet p tick
   ok test -e "$WT/b/rework.txt"   # the goal never got back to the review, so the tip of its branch counts
   eq "pefleet/a" "$(field b .base_ref)"

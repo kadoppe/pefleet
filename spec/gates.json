@@ -305,7 +305,7 @@
     ]
   },
   {
-    "name": "a rejection forgets when the goal reached the steps after the one it goes back to",
+    "name": "a rejection keeps the records of the later steps: a goal that starts during the rework must not get half of it",
     "now": 10000,
     "queue": {
       "goals": [
@@ -337,7 +337,6 @@
           "reserved": false,
           "step": 1,
           "nudges": 0,
-          "reached": {"two": {"at": 1, "commit": "c1"}},
           "feedback": [{"step": "two", "from": "try", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
         },
         "unset": ["gate_since"]
@@ -346,6 +345,44 @@
     "do": [
       {"log": "REJECT a: sent back to step 2/4 two"},
       {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "back at a step without a commit: the one from before the rejection does not count any more",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1,
+          "reached": {"look": {"at": 1, "commit": "c1"}, "try": {"at": 2, "commit": "c2"}},
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "try", "type": "gate"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": ""},
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"look": {"at": 1, "commit": "c1"}}
+        }
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"log": "GATE a: waiting for a person at 3/3 try"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/3 try"}}
     ]
   },
   {

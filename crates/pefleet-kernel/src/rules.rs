@@ -294,7 +294,6 @@ impl Goal {
     fn enter_gate(&mut self, now: Time, others: &[String]) {
         self.set("status", "gate");
         self.set("gate_since", now);
-        self.del(&["released"]);
         if self.holds(false).iter().any(|r| others.contains(r)) {
             self.set("released", true);
         }
@@ -319,18 +318,22 @@ impl Goal {
     }
 
     /// Record the commit at which the goal arrived at a new step. Goals released by that arrival start from
-    /// this commit. Does nothing without a commit (no worktree).
+    /// this commit. Without one (no worktree, or git did not answer), no record of an earlier arrival stays.
     pub(crate) fn mark_reached(&mut self, commit: &str, now: Time) {
-        if !matches!(self.status(), Status::Done { .. }) && !commit.is_empty() {
-            let name = self.step_name();
-            let arrival = json!({"at": now, "commit": commit});
-            self.object("reached").insert(name, arrival);
+        if matches!(self.status(), Status::Done { .. }) {
+            return;
         }
+        let name = self.step_name();
+        if commit.is_empty() {
+            return self.del_in("reached", &name);
+        }
+        let arrival = json!({"at": now, "commit": commit});
+        self.object("reached").insert(name, arrival);
     }
 
-    /// Forget the arrivals at the steps after the current one. After a rejection they come from before the
-    /// rework. A goal that waits for such a step starts from the next arrival, or without one (a person said
-    /// `done`) from the tip of the branch.
+    /// Forget the arrivals at the steps after the current one. They come from before a rejection. A person has said
+    /// `done`, so there is no other arrival, and goals that build on such a step start from the tip of the branch.
+    /// Until then the records stay: a goal that starts during the rework must not start from a half-finished tip.
     pub(crate) fn forget_later_arrivals(&mut self) {
         let names = (self.step_idx() + 1..self.step_count()).filter_map(|i| self.step(i));
         let names: Vec<String> = names.map(|s| s.name()).collect();
@@ -530,7 +533,6 @@ impl Queue {
             g.end_errand("cancelled", None, now);
             g.leave_stop();
             g.set("step", to);
-            g.forget_later_arrivals();
             g.wait_turn(&kept, &held);
             g.set("nudges", 0);
             g.del(&[
