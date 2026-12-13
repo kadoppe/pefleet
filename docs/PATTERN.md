@@ -934,8 +934,9 @@ land at once. The step still counts once it runs, so no other goal starts until 
 A person can put a goal first. This is a mark and no number, because numbers have to be compared and kept up to
 date, and what people need to say is "this one now". An urgent goal comes before a landing: a person has named this
 goal, and the pipeline only names a kind of step. It does not wait for a slot either, but only one at a time, or the
-limit would mean nothing after a few marks. The others are first in line for the next slot. All may be marked,
-because otherwise a second mark would have to be refused, or would silently move the first.
+limit would mean nothing after a few marks. The others are first in line for the next slot. Until they get it,
+everybody keeps clear of what they need, landings too, so a second mark can hold up more than it helps. Any number
+may be marked, because otherwise a second mark would have to be refused, or would silently move the first.
 
 The mark changes the order and nothing else. Nobody is interrupted, no reservation is broken, and `after` stays in
 force. The goals in `after` do not become urgent by themselves. The command names them, and the person decides. There

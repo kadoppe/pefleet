@@ -90,6 +90,21 @@ impl Queue {
         ahead.find(|g| g.needs().iter().any(|n| n == name))
     }
 
+    /// The urgent goals that get a resource before this urgent one, also if a person has to free it first. Those are
+    /// not in line until then.
+    pub(crate) fn urgent_before(&self, goal: &Goal) -> Vec<&Goal> {
+        let needs = goal.needs();
+        let before = self.goals().iter().take_while(|g| g.id() != goal.id());
+        let waits = before.filter(|g| match g.status() {
+            Status::Waiting { .. } => true,
+            Status::Pending => self.unmet_after(g).is_empty(),
+            _ => false,
+        });
+        waits
+            .filter(|g| g.is_urgent() && g.needs().iter().any(|n| needs.contains(n)))
+            .collect()
+    }
+
     /// What the goal cannot have: what others hold, and what goals ahead of it in line need. `kept` is what it
     /// holds already. Keeping is not taking, so nobody ahead has a claim to that.
     pub(crate) fn taken_for(&self, goal: &Goal, kept: &[String], park_holds: bool) -> Vec<String> {
@@ -119,7 +134,7 @@ impl Queue {
 
     /// Is there a slot for the goal, or does it not need a free one? It counts all the same once it runs. Of the
     /// urgent goals, only one at a time goes beyond the limit, or that would mean nothing after a few marks.
-    fn has_room(&self, goal: &Goal, config: &Config) -> bool {
+    pub(crate) fn has_room(&self, goal: &Goal, config: &Config) -> bool {
         let first_urgent = || {
             let mut active = self.goals().iter().filter(|g| g.is_active());
             goal.is_urgent() && !active.any(Goal::is_urgent)

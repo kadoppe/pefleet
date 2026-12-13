@@ -83,7 +83,7 @@ fn invariants_hold_in_random_sequences() {
 #[test]
 fn invariants_hold_while_goals_land() {
     let mut witness = Witness::default();
-    for seed in 0..66 {
+    for seed in 0..72 {
         let mut player = Player::landing(seed);
         witness.begin(&player);
         for i in 0..100 {

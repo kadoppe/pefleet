@@ -957,7 +957,7 @@
       "change": {"a": {"set": {"urgent_at": 10000}}},
       "do": [
         {"log": "URGENT a: marked by a person"},
-        {"reply": "a is urgent. Its check has to end first"}
+        {"reply": "a is urgent. It waits for: check (its own, which has not ended yet)"}
       ]
     },
     {
@@ -975,7 +975,7 @@
       "change": {"a": {"set": {"urgent_at": 10000}}},
       "do": [
         {"log": "URGENT a: marked by a person"},
-        {"reply": "a is urgent. It waits for a person, and its next steps come first after that"}
+        {"reply": "a is urgent. It waits for a person, and comes first when it goes on"}
       ]
     },
     {

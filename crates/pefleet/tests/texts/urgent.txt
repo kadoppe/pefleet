@@ -8,7 +8,7 @@ $ pefleet urgent next
 next is urgent. The next round starts it (use run or tick if no daemon is running)
 ! TIME URGENT next: marked by a person
 $ pefleet urgent tags-api
-tags-api is urgent. It is running, and its next steps come first
+tags-api is urgent. It is running, at its last step
 ! TIME URGENT tags-api: marked by a person
 $ pefleet urgent search
 search is urgent. It starts as soon as these are done: after:tags-api (urgent)

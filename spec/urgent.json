@@ -18,6 +18,7 @@
   },
   {
     "name": "after stays in force, and the reply says which of the goals that come first are urgent",
+    "config": {"max_parallel": 3},
     "now": 10000,
     "queue": {
       "goals": [
@@ -52,9 +53,7 @@
     "change": {"a": {"set": {"urgent_at": 10000}}},
     "do": [
       {"log": "URGENT a: marked by a person"},
-      {
-        "reply": "a is urgent. It starts as soon as these are done: after:b (not urgent). It also needs: res:db (held by b)"
-      }
+      {"reply": "a is urgent. It waits for: after:b (not urgent), res:db (held by b)"}
     ]
   },
   {
@@ -101,10 +100,75 @@
     "change": {"a": {"set": {"urgent_at": 10000}}},
     "do": [
       {"log": "URGENT a: marked by a person"},
+      {"reply": "a is urgent. It waits for: res:db (held by b), turn:c (urgent too, and ahead of it)"}
+    ]
+  },
+  {
+    "name": "the same if that is the only resource",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"], "urgent_at": 5},
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [
+      {"log": "URGENT a: marked by a person"},
+      {"reply": "a is urgent. It waits for: res:db (held by b), turn:c (urgent too, and ahead of it)"}
+    ]
+  },
+  {
+    "name": "the same if a person has to free it first, so that nobody is in line",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["db"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["db"], "urgent_at": 5},
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [
+      {"log": "URGENT a: marked by a person"},
       {
-        "reply": "a is urgent. It also needs: res:db (held by b). These urgent goals are ahead of it and need the same resources: c"
+        "reply": "a is urgent. It waits for: res:db (held by b, which waits for a person), turn:c (urgent too, and ahead of it)"
       }
     ]
+  },
+  {
+    "name": "urgent goals that come later, need something else or cannot start yet are not ahead of it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["port"], "urgent_at": 5},
+        {"id": "d", "prompt": "do d", "status": "pending", "resources": ["db"], "after": ["b"], "urgent_at": 5},
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["db"]},
+        {"id": "e", "prompt": "do e", "status": "pending", "resources": ["db"], "urgent_at": 5}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [{"log": "URGENT a: marked by a person"}, {"reply": "a is urgent. It is next for: res:db (held by b)"}]
+  },
+  {
+    "name": "another urgent goal is at work, so it may not start as soon as the goals before it are done",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "c", "prompt": "do c", "status": "running", "urgent_at": 5},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b"]}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [{"log": "URGENT a: marked by a person"}, {"reply": "a is urgent. It waits for: after:b (not urgent)"}]
   },
   {
     "name": "another urgent goal is at work, so this one waits for a slot",
@@ -120,7 +184,7 @@
     "change": {"a": {"set": {"urgent_at": 10000}}},
     "do": [
       {"log": "URGENT a: marked by a person"},
-      {"reply": "a is urgent. It waits for a slot, because only one urgent goal at a time goes beyond the limit"}
+      {"reply": "a is urgent. It waits for: slot (only one urgent goal at a time goes beyond the limit)"}
     ]
   },
   {
@@ -136,8 +200,62 @@
     "change": {"a": {"set": {"urgent_at": 10000}}},
     "do": [
       {"log": "URGENT a: marked by a person"},
-      {"reply": "a is urgent. No goal starts, because the limit on goals at a time is 0"}
+      {"reply": "a is urgent. It waits for: slot (no goal starts with a limit of 0)"}
     ]
+  },
+  {
+    "name": "that is also so if it waits for something else",
+    "config": {"max_parallel": 0},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]},
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [
+      {"log": "URGENT a: marked by a person"},
+      {"reply": "a is urgent. It waits for: res:db (held by b), slot (no goal starts with a limit of 0)"}
+    ]
+  },
+  {
+    "name": "a running goal with more steps",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}]
+        }
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [
+      {"log": "URGENT a: marked by a person"},
+      {"reply": "a is urgent. It is running, and its next steps come first"}
+    ]
+  },
+  {
+    "name": "a mark makes no answer stale that is under way",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "launching", "token": "t1", "urgent_at": 5}
+      ]
+    },
+    "event": {
+      "type": "launch_failed",
+      "goal": "a",
+      "seen": ["launching", "t1", null, null, null, false],
+      "reason": "x"
+    },
+    "change": {"a": {"set": {"status": "park", "park_reason": "x", "parked_at": 10000}}},
+    "do": [{"log": "PARK a: x"}, {"notify": {"title": "pefleet: a is parked", "body": "x"}}]
   },
   {
     "name": "a goal that is urgent already keeps its time, and the reply says again what it waits for",

@@ -327,74 +327,70 @@ impl Work<'_> {
         match goal.status() {
             Status::Pending | Status::Waiting { .. } => {}
             Status::Launching | Status::Running { .. } => {
-                return "It is running, and its next steps come first".into();
+                let last = goal.step_idx() + 1 >= goal.step_count();
+                return match last {
+                    true => "It is running, at its last step",
+                    false => "It is running, and its next steps come first",
+                }
+                .into();
             }
-            _ => return "It waits for a person, and its next steps come first after that".into(),
+            _ => return "It waits for a person, and comes first when it goes on".into(),
         }
-        let next_round = self.queue.next_round(self.config);
-        let on = self.queue.waits_for(goal, &next_round, self.config);
-        let named = |kind: &str| -> Vec<&str> {
-            on.iter().filter_map(|on| on.strip_prefix(kind)).collect()
+        let waits = self.urgent_waits(goal);
+        let only = |kind: &str| waits.iter().all(|on| on.starts_with(kind));
+        let how = match () {
+            _ if waits.is_empty() => {
+                return "The next round starts it (use run or tick if no daemon is running)".into();
+            }
+            _ if only("after:") && self.queue.has_room(goal, self.config) => {
+                "It starts as soon as these are done"
+            }
+            _ if only("res:") => "It is next for",
+            _ => "It waits for",
         };
-        let mut says = Vec::new();
-        let after = named("after:").into_iter().map(|dep| {
-            let urgent = self
-                .queue
-                .goal(dependency(dep).0)
-                .is_some_and(Goal::is_urgent);
-            let urgent = if urgent { "urgent" } else { "not urgent" };
-            format!("after:{dep} ({urgent})")
-        });
-        let after: Vec<String> = after.collect();
-        if !after.is_empty() {
-            let list = after.join(", ");
-            says.push(format!("It starts as soon as these are done: {list}"));
-        }
-        if on.iter().any(|on| on == "check") {
-            says.push("Its check has to end first".into());
-        }
-        let held = named("res:").into_iter().map(|name| {
-            let park_holds = self.config.park_holds;
-            let mut others = self.queue.goals().iter().filter(|g| g.id() != goal.id());
-            let holder = others.find(|g| g.holds(park_holds).iter().any(|r| r == name));
-            let by = holder.map_or("another goal", Goal::id);
-            let person =
-                holder.is_some_and(|g| g.holds_for_a_person(park_holds).iter().any(|r| r == name));
-            let person = if person {
-                ", which waits for a person"
+        format!("{how}: {}", waits.join(", "))
+    }
+
+    /// What an urgent goal waits for, as `list` names it, with more about each
+    fn urgent_waits(&self, goal: &Goal) -> Vec<String> {
+        let (queue, park_holds) = (&self.queue, self.config.park_holds);
+        let next_round = queue.next_round(self.config);
+        let mut waits = Vec::new();
+        for on in queue.waits_for(goal, &next_round, self.config) {
+            let more = if let Some(dep) = on.strip_prefix("after:") {
+                let first = queue.goal(dependency(dep).0);
+                let urgent = first.is_some_and(Goal::is_urgent);
+                if urgent { "urgent" } else { "not urgent" }.to_string()
+            } else if let Some(name) = on.strip_prefix("res:") {
+                let has = |names: Vec<String>| names.iter().any(|n| n == name);
+                let mut others = queue.goals().iter().filter(|g| g.id() != goal.id());
+                let holder = others.find(|g| has(g.holds(park_holds)));
+                let person = holder.is_some_and(|g| has(g.holds_for_a_person(park_holds)));
+                let person = if person {
+                    ", which waits for a person"
+                } else {
+                    ""
+                };
+                format!(
+                    "held by {}{person}",
+                    holder.map_or("another goal", Goal::id)
+                )
+            } else if on == "check" {
+                "its own, which has not ended yet".into()
+            } else if on == "slot" && self.config.max_parallel > 0 {
+                "only one urgent goal at a time goes beyond the limit".into()
             } else {
-                ""
+                continue; // `turn` and a limit of 0 follow
             };
-            format!("res:{name} (held by {by}{person})")
-        });
-        let held: Vec<String> = held.collect();
-        if !held.is_empty() {
-            let behind = |name: &&str| {
-                let ahead = self.queue.turn_before(goal, name, self.config.park_holds);
-                ahead.is_some()
-            };
-            let next = after.is_empty() && !named("res:").iter().any(behind);
-            let how = if next { "is next for" } else { "also needs" };
-            says.push(format!("It {how}: {}", held.join(", ")));
+            waits.push(format!("{on} ({more})"));
         }
-        // Only urgent goals can be ahead of it.
-        let ahead = named("turn:");
-        if !ahead.is_empty() {
-            let ahead = ahead.join(", ");
-            says.push(format!(
-                "These urgent goals are ahead of it and need the same resources: {ahead}"
-            ));
+        for ahead in queue.urgent_before(goal) {
+            waits.push(format!("turn:{} (urgent too, and ahead of it)", ahead.id()));
         }
-        if on.iter().any(|on| on == "slot") {
-            says.push(match self.config.max_parallel {
-                0 => "No goal starts, because the limit on goals at a time is 0".into(),
-                _ => "It waits for a slot, because only one urgent goal at a time goes beyond the limit".into(),
-            });
+        if self.config.max_parallel == 0 {
+            waits.push("slot (no goal starts with a limit of 0)".into());
         }
-        if says.is_empty() {
-            return "The next round starts it (use run or tick if no daemon is running)".into();
-        }
-        says.join(". ")
+        waits
     }
 
     /// A person sets the state directly. The last resort when the code has nothing to decide by.

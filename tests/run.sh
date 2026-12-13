@@ -4172,7 +4172,7 @@ test_one_urgent_goal_goes_beyond_the_limit() {
   quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working
   quiet p add u "U" --after busy; quiet p add v "V"; behave v working; quiet p add w "W"; behave w working
   has "$(p urgent u 2>/dev/null)" "u is urgent. It starts as soon as these are done: after:busy (not urgent)"
-  has "$(p urgent v 2>/dev/null)" "The next round starts it"; has "$(p urgent w 2>/dev/null)" "It waits for a slot"
+  has "$(p urgent v 2>/dev/null)" "The next round starts it"; has "$(p urgent w 2>/dev/null)" "It waits for: slot"
   has "$(p list | grep '^w ')" "slot"; has "$(p list | grep '^w ')" "urgent"
   quiet p tick; eq running "$(status v)"; eq running "$(status busy)"; eq "pending pending pending" "$(status more) $(status u) $(status w)" "only one goes beyond the limit, and after stays in force"
   finish v; quiet p tick; eq "done" "$(status v)"; eq null "$(field v .urgent_at)"; eq running "$(status w)"; eq pending "$(status more)" "the other urgent one comes first"
