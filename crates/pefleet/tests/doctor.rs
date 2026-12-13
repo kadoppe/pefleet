@@ -774,7 +774,10 @@ fn tools_are_named_only_if_something_here_needs_them() {
         "{chmod}- a: no-such-tool is not in the PATH (needed by mine)\n  Repair: install no-such-tool\n- a: pefleet 999.1 or later is needed, and this is {ours} (needed by mine)\n  Repair: update pefleet, and restart the daemon"
     );
     assert_eq!(some(&text), expected);
-    assert!(text.contains(&format!("; pefleet {ours}; login\n")), "{text}");
+    assert!(
+        text.contains(&format!("; pefleet {ours}; login\n")),
+        "{text}"
+    );
     script(&mine, needs);
     assert!(!says(&stage, 1, &gh).contains("executable"));
 }
