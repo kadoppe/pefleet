@@ -260,22 +260,20 @@ fn look_at_terminals(engine: &Engine, probe: &Probe, goals: &[&Goal], report: &m
         users.insert(&settings.backend, Vec::new());
     }
     for (backend, goals) in users {
-        let look = match settings.terminal(backend) {
-            Some(terminal) => match terminal.look(probe) {
-                Look::Obstacle(Obstacle { why, repair }) => {
-                    let other = match backend == settings.backend {
-                        true => "Or choose another terminal with PEFLEET_BACKEND",
-                        false => "Or give the goal another backend",
-                    };
-                    let repair = format!("{repair}. {other}");
-                    Look::Obstacle(Obstacle { why, repair })
-                }
-                look => look,
-            },
-            None => Look::Obstacle(Obstacle {
-                why: format!("there is no terminal called {backend}"),
-                repair: "change the backend of the goal in queue.json".into(),
-            }),
+        // If there is no such terminal, that is a problem of the queue, and has been said with the others.
+        let Some(terminal) = settings.terminal(backend) else {
+            continue;
+        };
+        let look = match terminal.look(probe) {
+            Look::Obstacle(Obstacle { why, repair }) => {
+                let other = match backend == settings.backend {
+                    true => "Or choose another terminal with PEFLEET_BACKEND",
+                    false => "Or give the goal another backend",
+                };
+                let repair = format!("{repair}. {other}");
+                Look::Obstacle(Obstacle { why, repair })
+            }
+            look => look,
         };
         let scope = if backend == settings.backend {
             Scope::Every

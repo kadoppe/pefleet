@@ -232,6 +232,15 @@ impl Scene {
         self.stage.home().join("goals").join(id)
     }
 
+    /// Change a goal as a person does who edits the queue by hand.
+    #[track_caller]
+    pub fn edit(&self, id: &str, key: &str, value: Value) {
+        let mut queue: Value = serde_json::from_str(&read(&self.stage.queue())).unwrap();
+        let mut goals = queue["goals"].as_array_mut().unwrap().iter_mut();
+        goals.find(|goal| goal["id"] == id).unwrap()[key] = value;
+        write(&self.stage.queue(), &queue.to_string());
+    }
+
     // --- The workers ---
 
     /// What the worker of a goal does with its next request: `done`, `working`, `human`, `commit:FILE`, ...

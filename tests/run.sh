@@ -4767,12 +4767,6 @@ test_backend_is_fixed_at_launch() {
   eq "done" "$(status a)" "a worker is still found after the default backend changes"
 }
 
-test_unknown_backend_is_rejected() {
-  ng quiet p add a "A" --backend zellij
-  eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
-  PEFLEET_BACKEND=zellij ng quiet p list
-}
-
 test_tmux_takes_only_claude_code() {
   local out; export PEFLEET_BACKEND=herdr PEFLEET_AGENT_KIND=codex
   out=$(p add a "A" --backend tmux 2>&1); has "$out" "a: workers in tmux need Claude Code (PEFLEET_AGENT_KIND=claude), not codex"

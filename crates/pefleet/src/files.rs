@@ -9,7 +9,7 @@ use pefleet_kernel::{Goal, Status};
 use serde_json::Value;
 
 use crate::project;
-use crate::settings::{Settings, Setup};
+use crate::settings::{BACKENDS, Settings, Setup};
 use crate::store;
 
 pub const KINDS: [&str; 3] = ["pipelines", "prompts", "extensions"];
@@ -286,7 +286,7 @@ pub fn pipelines(settings: &Settings) -> Vec<String> {
     names
 }
 
-/// The files that goals refer to and that do not exist, one line each. This is checked when a goal is
+/// The files and terminals that goals refer to and that do not exist, one line each. This is checked when a goal is
 /// added, because otherwise it would come up hours later.
 pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal>) -> Vec<String> {
     let mut missing = Vec::new();
@@ -299,6 +299,14 @@ pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal
                 let id = goal.id();
                 missing.push(format!("{id}: no such file in {kind}: {name}"));
             }
+        }
+        if let Some(name) = goal.text("backend")
+            && settings.terminal(name).is_none()
+        {
+            let (id, all) = (goal.id(), BACKENDS.join(" "));
+            missing.push(format!(
+                "{id}: there is no terminal called {name} (use one of: {all})"
+            ));
         }
     }
     missing

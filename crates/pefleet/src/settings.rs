@@ -32,7 +32,7 @@ use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
 
-const BACKENDS: [&str; 3] = ["herdr", "rex", "tmux"];
+pub const BACKENDS: [&str; 3] = ["herdr", "rex", "tmux"];
 
 /// README.md explains them. Those that depend on other settings are in [`Settings::from_values`].
 const DEFAULTS: [(&str, &str); 43] = [

@@ -75,7 +75,6 @@ const PRINTING: &[&str] = &["dbg!", "eprint!", "eprintln!", "print!", "println!"
 
 /// How many lines outside of the drivers have one of the [`NAMES`]. All other files have none.
 const NAMED: &[(&str, usize)] = &[
-    ("crates/pefleet-kernel/src/problems.rs", 1), // refuses a terminal that it has not heard of
     ("crates/pefleet/src/adopt.rs", 23),
     ("crates/pefleet/src/commands.rs", 3),
     ("crates/pefleet/src/drivers/mod.rs", 4), // one `pub mod` for each driver

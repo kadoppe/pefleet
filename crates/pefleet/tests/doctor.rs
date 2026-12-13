@@ -273,6 +273,21 @@ fn a_queue_with_problems() {
         "{text}"
     );
     assert_eq!(every(&text), "");
+
+    put(
+        &stage,
+        &json!([
+            goal("a", json!({"backend": "zellij"})),
+            goal("b", json!({}))
+        ]),
+    );
+    let text = says(&stage, 1, &[]);
+    let why = "- a: there is no terminal called zellij (use one of: herdr rex tmux)\n";
+    assert!(some(&text).starts_with(why), "{text}");
+    assert!(
+        text.ends_with("\n1 thing would stop a goal.\n"),
+        "said once: {text}"
+    );
 }
 
 #[test]

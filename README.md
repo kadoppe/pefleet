@@ -1207,7 +1207,7 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 | | `check` | `doctor` |
 |---|---|---|
-| The question | Is the queue valid, and do the files it names exist? | Can a goal run here and now? |
+| The question | Is the queue valid, and do the files and terminals it names exist? | Can a goal run here and now? |
 | It looks at | `queue.json`, pipelines, prompts, checks and watchers | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
 | Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `start`, where you will start it |
 

@@ -93,3 +93,23 @@ fn a_failed_check_sends_the_reason_and_passes_after_the_fix() {
         assert!(!s.log().contains("ERROR"));
     });
 }
+
+#[test]
+fn a_terminal_that_does_not_exist_stops_only_its_own_goal() {
+    play_on_one_terminal(|s| {
+        let why = "a: there is no terminal called nosuch (use one of: herdr rex tmux)";
+        assert_eq!(s.refused("add a A --backend nosuch").trim_end(), why);
+        s.run("add a A");
+        s.run("add b B");
+        s.edit("a", "backend", json!("nosuch"));
+        assert_eq!(s.refused("check").trim_end(), format!("pefleet: {why}"));
+
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = &s.goal("a")["park_reason"];
+        assert_eq!(*reason, "there is no terminal called nosuch");
+        assert_eq!(s.status("b"), "running");
+        s.run("tick");
+        assert_eq!(s.status("b"), "done");
+    });
+}
