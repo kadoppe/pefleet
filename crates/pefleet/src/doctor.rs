@@ -366,6 +366,7 @@ fn look_at_places(
         let elsewhere = spec.cwd != settings.cwd;
         let Foresight {
             start,
+            own,
             target,
             cannot_commit,
             merges,
@@ -374,7 +375,7 @@ fn look_at_places(
             Look::Fine(text) => found = Some(text),
             trouble => {
                 all_found = false;
-                let scope = only(elsewhere || spec.base.is_some() || spec.adopted);
+                let scope = only(own || elsewhere || spec.base.is_some());
                 report.look(scope, trouble);
             }
         }

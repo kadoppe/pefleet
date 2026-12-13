@@ -344,6 +344,8 @@ pub trait Workspace: Send + Sync {
 pub struct Foresight {
     /// What the work starts from.
     pub start: Look,
+    /// Is `start` about the branch or the worktree of this goal, so that it says nothing about others?
+    pub own: bool,
     /// The branch that the work is meant for, or why there is none. `None` if that is unknown or does not matter.
     pub target: Option<Result<String, String>>,
     /// Why the worker could not commit.
@@ -356,6 +358,7 @@ impl From<Look> for Foresight {
     fn from(start: Look) -> Self {
         Foresight {
             start,
+            own: false,
             target: None,
             cannot_commit: None,
             merges: false,

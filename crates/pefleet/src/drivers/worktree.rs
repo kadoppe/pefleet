@@ -201,8 +201,9 @@ impl Worktrees {
         own_base(spec).is_none() && spec.after.len() > 1 && self.merge_after
     }
 
-    /// Is there something to start from? This goes the way of `prepare`, but makes nothing and does not fetch.
-    fn foresee_start(&self, spec: &WorkspaceSpec, top: &Path, main: &Path) -> Look {
+    /// Is there something to start from, and is that about the branch or the worktree of this goal? This goes the way of
+    /// `prepare`, but makes nothing and does not fetch.
+    fn foresee_start(&self, spec: &WorkspaceSpec, top: &Path, main: &Path) -> (Look, bool) {
         let repo = self.repo(top);
         let worktrees = repo.worktrees();
         let listed: Vec<PathBuf> = worktrees.iter().map(|known| known.path.clone()).collect();
@@ -216,25 +217,32 @@ impl Worktrees {
             false => self.way(spec, &repo, &place, &listed),
         };
         match way {
-            Err(obstacle) => return Look::Obstacle(obstacle),
-            Ok(Way::Reuse) => return Look::Fine(START.into()),
+            Err(obstacle) => return (Look::Obstacle(obstacle), true),
+            Ok(Way::Reuse) => return (Look::Fine(START.into()), true),
             Ok(Way::Continue) => {
                 let branch = &spec.branch;
                 let holds = |known: &&Listed| known.branch.as_ref() == Some(branch);
                 let holder = worktrees.iter().find(holds);
                 if holder.is_none() && !repo.rebasing().contains(branch) {
-                    return Look::Fine(START.into());
+                    return (Look::Fine(START.into()), true);
                 }
                 let place = holder.map_or(top, |known| &known.path).display();
-                return Look::obstacle(
+                let look = Look::obstacle(
                     format!(
                         "the branch {branch} is in use in {place}, and git gives it to only one worktree"
                     ),
                     "switch to another branch there",
                 );
+                return (look, true);
             }
             Ok(Way::Create) => {}
         }
+        (self.foresee_base(spec, top), false)
+    }
+
+    /// Is there something to make a new branch from? This follows `plan`.
+    fn foresee_base(&self, spec: &WorkspaceSpec, top: &Path) -> Look {
+        let repo = self.repo(top);
         let merging = spec.after.len() <= 1 || self.merge_after;
         if own_base(spec).is_none() && !spec.after.is_empty() && merging {
             return Look::Fine(START.into());
@@ -457,7 +465,7 @@ impl Workspace for Worktrees {
             )
             .into();
         };
-        let start = self.foresee_start(spec, &top, &main);
+        let (start, own) = self.foresee_start(spec, &top, &main);
         let target = self
             .target_of(spec)
             .ok_or_else(|| match self.base_of(spec) {
@@ -476,6 +484,7 @@ impl Workspace for Worktrees {
         Foresight {
             target: matches!(start, Look::Fine(_)).then_some(target),
             start,
+            own,
             cannot_commit,
             merges: self.merges(spec),
         }

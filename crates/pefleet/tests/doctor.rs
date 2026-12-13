@@ -468,6 +468,14 @@ fn a_launch_agrees() {
         settings.push(("PEFLEET_GH", &gh));
         let text = says(&stage, i32::from(!why.is_empty()), &settings);
         assert!(text.contains(why), "{name}: {text}");
+        if name != "merge by nobody" && !why.is_empty() {
+            // Another goal could start, so this is about the one goal only.
+            assert!(
+                some(&text).contains(&format!("- a: {why}")),
+                "{name}: {text}"
+            );
+            assert_eq!(every(&text), "", "{name}");
+        }
         let mut tick = stage.command(executable(), "herdr");
         tick.current_dir(&repo).envs(settings).arg("tick");
         outcome(&stage, tick, "");
