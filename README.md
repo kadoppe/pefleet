@@ -1,9 +1,10 @@
 # pefleet
 
-pefleet runs several coding agents in parallel from a queue of goals. You write down the work, what depends on what, and which goals must never run together. pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
+pefleet runs several coding agents in parallel from a queue of goals. You write down the work. pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
 
 Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose.
 
+- **Work can build on other work.** A goal can wait for another one, or only for a certain step of it, and start from its result before you have merged that. Goals that name the same resource take turns.
 - **Agents do not grade themselves.** A goal is done when the agent has declared it, the files you named exist, and everything is committed.
 - **You decide where to look.** A goal can have steps, with gates between them where it waits for your approval.
 - **Trouble comes to you.** When a goal times out, stalls or needs an answer, pefleet parks it and sends a notification.
