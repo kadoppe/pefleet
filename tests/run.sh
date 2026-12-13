@@ -4052,17 +4052,6 @@ at_trunk_gate() {
 }
 record() { local s="$PEFLEET_HOME/goals/$1"; echo "make test" > "$s/suite.md"; tip "pefleet/$1" > "$s/tested"; }
 
-test_quick_trunk_lands_after_the_approval_and_never_pushes() {
-  git init -q --bare "$T/remote.git"; at_trunk_gate a; git remote add origin "$T/remote.git"
-  local before; before=$(tip main); quiet p tick; eq "$before" "$(tip main)" "nobody has approved it yet"
-  quiet p add next "N" --after a; behave next working
-  quiet p approve a; quiet p tick; eq "4/4 land" "$(step a)"; eq "$before" "$(tip main)"
-  has "$(last_request a)" 'git merge --ff --no-edit "refs/heads/main"'; has "$(last_request a)" "Do not push"; eq pending "$(status next)"
-  finish a; quiet p tick; eq "done" "$(status a)"; eq "$(tip pefleet/a)" "$(tip main)"; ok test -f a.txt
-  has "$(cat "$PEFLEET_HOME/pefleet.log")" "CHECK a: trunk/land: main moved from"; eq "" "$(git -C "$T/remote.git" for-each-ref)"
-  quiet p tick; eq running "$(status next)"; eq "$(tip main)" "$(field next .base_commit)" "it starts from what has landed"; eq main "$(field next .target)"
-}
-
 test_approved_goals_land_one_after_the_other() {
   at_trunk_gate a b; quiet p approve a; quiet p approve b; quiet p tick
   eq running "$(status a)"; eq waiting "$(status b)"; has "$(p list)" "res:suite"
