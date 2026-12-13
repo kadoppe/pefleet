@@ -29,6 +29,10 @@ struct Witness {
     seen: HashMap<String, usize>,
     /// Seconds that goals were seen to spend, by goal and state. The states have the names that the record uses.
     spent: HashMap<(String, &'static str), i64>,
+    /// The last line of the history about each goal, if it was under way then
+    lines: HashMap<String, times::Move>,
+    /// The same seconds by the lines of the history, up to the last one
+    told: HashMap<(String, String), i64>,
     last: i64,
 }
 
@@ -93,6 +97,20 @@ fn invariants_hold_in_random_sequences() {
         "cleaned",
         "counted",
         "DONE",
+        "line launch",
+        "line start",
+        "line wait",
+        "line arrive",
+        "line park",
+        "line done",
+        "line approve",
+        "line reject",
+        "line continue",
+        "line accept",
+        "line errand",
+        "line return",
+        "line reset",
+        "line remove",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
@@ -130,6 +148,7 @@ fn invariants_hold_while_goals_land() {
         "URGENT WITHOUT A SLOT",
         "LETS ANOTHER PASS",
         "STUCK",
+        "line fix",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
@@ -224,6 +243,8 @@ impl Witness {
         self.tokens.clear();
         self.passed.clear();
         self.spent.clear();
+        self.lines.clear();
+        self.told.clear();
         self.last = player.now;
     }
 
@@ -356,6 +377,7 @@ impl Witness {
         *self.seen.entry(kind).or_default() += 1;
         let queue = &decision.queue;
 
+        self.note_lines(times::moves(&turn.before, queue, event, player.now));
         self.note_evidence(event, &id, &turn.before);
         for goal in queue.goals() {
             let before = turn.before.goal(goal.id());
@@ -464,6 +486,7 @@ impl Witness {
         }
         check_resources(queue, config);
         self.check_line(event, &turn.before, queue, config);
+        check_openings(&turn.before, queue);
         assert_eq!(queue.to_json()["later"], json!([1, null]));
         assert_eq!(Queue::from_json(queue.to_json()).unwrap(), *queue);
     }
@@ -518,8 +541,40 @@ impl Witness {
         ] {
             let spent = self.spent.get(&(goal.id().to_string(), state));
             assert_eq!(sum, spent.copied().unwrap_or(0), "{}: {state}", goal.id());
+            // The history accounts for the same seconds.
+            let told = self.told.get(&(goal.id().to_string(), state.to_string()));
+            let line = self.lines.get(goal.id());
+            let open = line.filter(|line| json!(line.state) == state);
+            let told = told.copied().unwrap_or(0) + open.map_or(0, |line| now - line.at);
+            assert_eq!(sum, told, "the history of {}: {state}", goal.id());
         }
         assert_eq!(times.now.is_some(), counts_as(goal).is_some());
+    }
+
+    /// Follow the history. Each line goes on where the one before has ended.
+    fn note_lines(&mut self, lines: Vec<times::Move>) {
+        for line in lines {
+            *self.seen.entry(format!("line {}", line.event)).or_default() += 1;
+            let before = match &*line.event {
+                "fix" => self.lines.get(&line.goal).cloned(),
+                _ => self.lines.remove(&line.goal),
+            };
+            let place = |line: &times::Move| line.state.map(|state| state.at(&line.step));
+            assert_eq!(line.was, before.as_ref().and_then(place), "{line:?}");
+            assert_eq!(line.since, before.as_ref().map(|before| before.at));
+            if line.event == "fix" {
+                assert_eq!(before.unwrap().state, line.state);
+                continue;
+            }
+            if let Some(before) = before {
+                let state = json!(before.state).as_str().unwrap().to_string();
+                let told = self.told.entry((line.goal.clone(), state)).or_default();
+                *told += line.at - before.at;
+            }
+            if line.state.is_some() {
+                self.lines.insert(line.goal.clone(), line);
+            }
+        }
     }
 
     /// 11. A goal leaves a gate only through a person, a verdict, or the agreement of every condition for exactly the
@@ -701,6 +756,20 @@ fn state(goal: &Value) -> String {
 
 fn approvals(goal: &Value) -> &[Value] {
     goal["approvals"].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// 12. What has opened without a person stays on record, whatever happens to the goal.
+fn check_openings(before: &Queue, after: &Queue) {
+    let all = |queue: &Queue| -> Vec<Value> {
+        let openings = queue.openings().unwrap();
+        let about = |o: &Opening| json!([o.goal, o.record["gate"], o.at(), o.record["commit"]]);
+        openings.iter().map(about).collect()
+    };
+    let mut now = all(after);
+    for opening in all(before) {
+        let kept = now.iter().position(|o| *o == opening);
+        now.swap_remove(kept.unwrap_or_else(|| panic!("forgotten: {opening}")));
+    }
 }
 
 /// 8. Each request is in the record of usage once, and what has been stored stays.

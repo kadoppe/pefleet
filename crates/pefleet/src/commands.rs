@@ -19,14 +19,15 @@ use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, allow, author, daemon, doctor, facts, files, launch, list, orchestrate, queue_check,
-    rounds, stop, times, tokens, wait,
+    adopt, allow, author, daemon, doctor, facts, files, launch, list, opened, orchestrate,
+    queue_check, rounds, stop, times, tokens, wait,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
 
 const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--steps-file JSON | --pipeline NAME]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
+const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 
@@ -70,6 +71,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "doctor" => doctor::run(engine),
         "next" => next(engine),
         "gates" => gates(engine),
+        "opened" => show_opened(engine, rest),
         "times" => show_times(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
@@ -445,6 +447,42 @@ fn gates(engine: &Engine) -> Done {
             "ask_person": goal.asks_person(),
         });
         say(&line.to_string());
+    }
+    Ok(())
+}
+
+/// Print which gates have opened without a person, the newest last: that is what a terminal shows after a long
+/// output. With --json, one object per line, for outside
+/// programs.
+fn show_opened(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let (mut json, mut since) = (false, None);
+    let mut words = Options::of(words);
+    while let Some(word) = words.pop() {
+        match word {
+            "--json" => json = words.flag(word)?,
+            "--since" => {
+                let time = opened::since(words.value_of(word)?, now());
+                since = Some(time.ok_or(Failure::Told(OPENED_USAGE.into()))?);
+            }
+            _ => return told(OPENED_USAGE),
+        }
+    }
+    let queue = engine.store.read()?;
+    let mut openings = queue.openings()?;
+    openings.retain(|opening| since.is_none_or(|since| opening.at() >= since));
+    if json {
+        for opening in &openings {
+            say(&opened::json(opening).to_string());
+        }
+    } else if openings.is_empty() {
+        let since = since.map(|since| format!(" since {}", opened::minute(since)));
+        say(&format!(
+            "No gate has opened without a person{}",
+            since.unwrap_or_default()
+        ));
+    } else {
+        say(opened::in_words(&openings).trim_end_matches('\n'));
     }
     Ok(())
 }
