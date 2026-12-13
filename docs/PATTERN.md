@@ -1297,6 +1297,35 @@ next request.
 Commands can still work on the same queue with a different version of the code than the daemon. Stop
 the daemon before a change to the format of the queue.
 
+## Files that a project brings
+
+A team wants the same rules and checks on every machine, so they belong into the repository. But a check is a
+program that runs with the permissions of the person, and a rule is an instruction to an agent that may
+run without permission checks. The same push that shares them could run anything on every machine.
+
+- **The base branch counts, and not a checkout.** What is in a checkout depends on the branch that
+  happens to be there, and a worker can edit it. What is in a worktree is the work itself: a worker would
+  change its own checks with a commit.
+- **pefleet uses a copy that the person has allowed.** The base branch moves without them, because
+  pefleet fetches it. So the files are copied at the moment of the permission, and the version is the ID
+  of the git tree, which changes with every byte. A tool that has only the new file has to stop at every
+  change. With the copy, a new version stops nobody: the work goes on with the old one until
+  somebody has looked.
+- **Before the first permission, work stops.** Going on without the checks of the team would be worse, because
+  nobody would notice.
+- **What is shown is what runs.** The files are shown from the copy and not with `git diff`, because attributes in
+  the repository can hide a file from that, or change its lines. Characters that a terminal does not show are written
+  out. Links, and names that lead out of the directory, are refused.
+- **Settings are data, and only a few are allowed.** A script could set anything, depending on the machine, and
+  nobody could show its values. The list has what a project may set, not what it may not. So a new setting that
+  names a program is refused until somebody decides otherwise.
+- **The person wins over the project.** A tool on somebody's own machine cannot enforce anything, and people would
+  switch off a project that gets in their way. Rules are the exception: they add up, because a person usually
+  wants to add one and not to copy all.
+
+This is no protection against a worker that wants to get around it. Without a sandbox, it could change the copy, or
+give the permission itself.
+
 ## What the minimal implementation does not do
 
 pefleet implements what is needed to carry goals through their steps and hand them to a person at

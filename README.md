@@ -342,7 +342,7 @@ A prompt file is read when the step starts, so an edit of your own files applies
 | `{{target}}` | The branch the work is meant for, for example as the base of a pull request: the goal's `base` or `PEFLEET_BASE`, without the name of the remote. With `HEAD`, the branch that is checked out in `cwd` when the worktree is created. Tags and commits are not branches, so the goal has none then |
 | `{{state}}` | `$PEFLEET_HOME/goals/<goal ID>`, a directory for files that do not belong in the repository |
 
-Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders.
+Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](#sharing-with-a-team).
 
 ### Checks
 
@@ -711,6 +711,8 @@ pefleet add tags-notes "Write a design note about tags" --setup ""
 
 `prepare-worktree.sh` stands for a script in your own repository.
 
+A project can bring a [setup for everybody](#sharing-with-a-team).
+
 - **How it runs:** with `bash -c`, at the top of the worktree, without standard input. It runs after merges and copies, and before the worker starts.
 - **Permissions:** it runs with the same permissions as pefleet. The agent's permission settings do not apply.
 - **Failure:** a nonzero exit code, or running longer than `PEFLEET_SETUP_TIMEOUT_SECS`, parks the goal before the worker starts. The time limit also stops the processes the command started. The full output is in `$PEFLEET_HOME/setup/<goal ID>.log`.
@@ -730,6 +732,80 @@ The command gets these variables:
 | `PEFLEET_GOAL_BRANCH` | The goal's branch |
 | `PEFLEET_GOAL_REPO` | The main checkout of the repository |
 | `PEFLEET_HOME` | [Where the state is](#where-the-state-is) |
+
+## Sharing with a team
+
+A repository can bring rules, checks and settings for everybody who works on it with pefleet. Put them into `.pefleet-project` at its top, and commit them:
+
+```
+.pefleet-project/
+  settings.conf      NAME=value
+  setup              an executable that prepares a new worktree
+  rules/             all.md, <step>.md
+  prompts/  pipelines/  extensions/
+```
+
+All of these are optional, and work like those in `$PEFLEET_HOME`. A check can use other files in the directory through `$(dirname "$0")`.
+
+**The directory counts as it is on the base branch** (`PEFLEET_BASE`), not in a checkout. And pefleet uses only a copy of it that you have allowed, because these files are programs that run on your machine, and instructions to agents that may run without permission checks. So a clone, a pull, another branch and the commit of a worker change nothing by themselves.
+
+```bash
+pefleet allow
+```
+
+This shows all files the first time, and what is new later, with a summary at the end. Then it asks. If you agree, pefleet keeps a copy in `$PEFLEET_HOME/project`.
+
+- **Nothing allowed yet:** `add`, `adopt`, `run`, `tick`, `continue` and `accept` stop and say so. The other commands only mention it.
+- **A new version on the base branch:** pefleet goes on with the one that you have allowed, and mentions the new one. A running daemon sends one notification for it.
+- **A running daemon keeps the version with which it was started.** After `allow`, use `stop` and then `run`. The workers stay.
+- **To work without all this,** set `PEFLEET_PROJECT=0` in your `pefleet.conf`.
+- **Without a terminal,** `allow` only shows the files and prints the command that allows exactly this version, such as `pefleet allow 5fe98feb313d4a91c1bff658c4fb284115b3bf43`. An agent that looks after your queue can ask you and then run it. Nothing can prove that it asked.
+- **To try something that is not merged yet,** put it into your own `.pefleet`.
+
+### What wins
+
+Yours comes first, then what the project brings, then what comes with pefleet.
+
+| | |
+|---|---|
+| Prompts, pipelines, checks and watchers | The first file with the name counts |
+| Rules | All are sent: those of the project, then yours. If both have some, the request says that yours count where they contradict |
+| Setup | `add --setup`, then your `PEFLEET_WORKTREE_SETUP`, also if it is empty, then the file `setup` |
+| Settings | `pefleet.conf` and the environment, then the project, then the default. A setting that you have left empty leads to the default |
+
+So everybody can replace a check of the team on their own machine. What has to hold for everybody belongs into CI. `pefleet check` lists what of yours takes the place of something of the project.
+
+### Settings of a project
+
+`settings.conf` is not a script. Each line is `NAME=value`, and the value is taken as it is, without quotes, variables or commands. A comment needs a line of its own that begins with `#`.
+
+```
+# Where goals start from
+PEFLEET_BASE=origin/main
+PEFLEET_TIMEOUT_MIN=120
+PEFLEET_GITHUB_CI_IGNORE=^(preview|nightly)
+```
+
+A project can set only these:
+
+- `PEFLEET_BASE`, `PEFLEET_TIMEOUT_MIN`, `PEFLEET_SETUP_TIMEOUT_SECS`, `PEFLEET_EXTENSION_TIMEOUT_SECS`
+- for the [checks and watchers that come with pefleet](#shipped-pipelines-and-checks): `PEFLEET_REVIEW_AGENT`, `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`, `PEFLEET_GITHUB_CI_IGNORE`, `PEFLEET_GITHUB_CLOSE_STALE`
+
+It cannot choose the agent or its arguments, the terminal, or the programs that pefleet calls. A version that sets anything else cannot be allowed.
+
+### What `allow` does not cover
+
+- **What a check or the setup calls in the worktree.** If a check runs `make test`, the worker can change the Makefile. What a worker must not change belongs into `.pefleet-project`.
+- **A worker that wants to get around it.** There is no sandbox. A worker without permission checks can write to `$PEFLEET_HOME`, or run `pefleet allow`. This only keeps its normal work, such as edits, commits and merges, from changing its own checks.
+- **Other files of the repository that programs read by themselves,** such as `.claude/`.
+
+### Moving over
+
+1. Copy what everybody needs from your `.pefleet` to `.pefleet-project`: rules, prompts, pipelines and `extensions/`. Save the setup as an executable file `setup`, and write the shared settings to `settings.conf`. Take out what is only true on your machine. Make sure that `.pefleet/` is in `.gitignore`, and merge this like any other change.
+2. Fetch, then use `pefleet stop` and `pefleet allow`.
+3. Delete your own copies of what is shared now. Otherwise they go on winning. `pefleet check` lists them. Then use `pefleet run`.
+
+Goals in the queue go on, as long as the names of the files stay the same. Everybody needs a version of pefleet that knows `.pefleet-project`. An older one ignores it without a word.
 
 ## Taking over existing work
 
@@ -879,7 +955,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `add <id> <prompt> [options]` | Add a goal |
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](#taking-over-existing-work) |
 | `list` | Show all goals |
-| `check` | Validate `queue.json`, and print the directory with the state |
+| `check` | Validate `queue.json`, and print the directory with the state and what of yours [takes the place](#what-wins) of something of the project |
 | `next` | Print the goals that could start or resume now, without starting them |
 | `run` | Run rounds until every goal is done |
 | `tick` | Run a single round |
@@ -887,6 +963,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `gates` | Print the goals waiting at a gate as JSON |
 | `times [id] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](#where-the-time-goes) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](#letting-an-agent-look-after-the-queue) |
+| `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](#sharing-with-a-team) |
 | `approve <id>` | Approve a gate. Refused during an errand |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. `-` reads the feedback from standard input |
 | `continue <id> [text]` | Resume a parked goal |
@@ -906,7 +983,7 @@ Options of `add`:
 | `--after a,b@STEP` | Dependencies, separated by commas. Repeatable |
 | `--resources r,s` | Resources, separated by commas. Repeatable |
 | `--steps-file JSON` | File with the steps |
-| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
+| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
 | `--timeout-min N` | Timeout in minutes |
 | `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0` |
@@ -980,7 +1057,7 @@ git config pefleet.home ../notes/pefleet
 - A `.pefleet` with a queue in a subdirectory or in another worktree is not used, because it could be a copy. If you are in that directory or below it, pefleet mentions it. If there is no other queue, pefleet stops and says how to go on with that one.
 - A bare repository has no main checkout, so set `pefleet.home` to an absolute path there, and call pefleet from one of its worktrees. The same goes for the other worktrees of a repository that was made with `--separate-git-dir`. A submodule is a repository of its own.
 - If `pefleet.conf` names files of the state, such as the queue, begin their paths with `$PEFLEET_HOME`. Another relative path starts somewhere else when that variable is set, as it is for checks and setup commands that call pefleet.
-- pefleet runs programs from this directory: `pefleet.conf` is a script, and checks are in `extensions/`. So it must not be part of the repository. If git tracks anything in it, or the directory itself as a link or a submodule, every command stops. The message says how to take it out of git, or how to keep your queue elsewhere. If you have read what is in the directory and want to use it, set `PEFLEET_HOME` to it. Then pefleet does not ask git.
+- pefleet runs programs from this directory: `pefleet.conf` is a script, and checks are in `extensions/`. So it must not be part of the repository. Files for a team belong into [`.pefleet-project`](#sharing-with-a-team). If git tracks anything in it, or the directory itself as a link or a submodule, every command stops. The message says how to take it out of git, or how to keep your queue elsewhere. If you have read what is in the directory and want to use it, set `PEFLEET_HOME` to it. Then pefleet does not ask git.
 - pefleet asks git once, when a command starts, and git does not know where every file comes from. Before you take in work from somebody you do not trust, stop the daemon. Look into `.pefleet` before you start it again.
 - Outside of a repository, pefleet cannot tell where `./.pefleet` comes from. If you have unpacked an archive that contains one, read it first.
 
@@ -988,7 +1065,7 @@ git config pefleet.home ../notes/pefleet
 
 Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That file is a bash script that pefleet runs at startup, so restart the daemon after a change.
 
-A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment. Relative paths start at the top of the main checkout.
+A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment. A project can bring [values for some of them](#settings-of-a-project), which count where you have set nothing. Relative paths start at the top of the main checkout.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -997,6 +1074,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_QUEUE` | `$PEFLEET_HOME/queue.json` | The queue |
 | `PEFLEET_LOG` | `$PEFLEET_HOME/pefleet.log` | The log |
 | `PEFLEET_VERDICT_DIR` | `$PEFLEET_HOME/verdicts` | Where other tools put gate verdicts |
+| `PEFLEET_PROJECT` | `1` | Use what the [project brings for pefleet](#sharing-with-a-team), once you have allowed it. With `0`, it is ignored |
 | `PEFLEET_MAX_PARALLEL` | `2` | How many goals run at the same time |
 | `PEFLEET_MAX_ERRANDS` | `2` | How many errands are open at the same time. With `0`, watchers still run, but no worker gets an errand |
 | `PEFLEET_TICK_SECS` | `20` | Seconds between rounds |
