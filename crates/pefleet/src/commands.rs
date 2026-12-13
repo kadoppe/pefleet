@@ -18,7 +18,7 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
-use crate::{adopt, facts, files, list, rounds, stop, store};
+use crate::{adopt, facts, files, list, rounds, stop, store, times};
 
 pub const USAGE: &str = include_str!("usage.txt");
 
@@ -56,6 +56,7 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "check" => check(&engine),
         "next" => next(&engine),
         "gates" => gates(&engine),
+        "times" => show_times(&engine, rest),
         "approve" => approve(&engine, rest),
         "reject" => reject(&engine, rest),
         "done" => mark(&engine, rest, |goal| Event::Finish { goal }),
@@ -174,13 +175,15 @@ pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure
 }
 
 pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
-    let good = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
-    if name.is_empty() || !name.bytes().all(good) {
+    if !files::is_pipeline_name(name) {
         return told(format!("malformed pipeline name: {name}"));
     }
     match files::find(settings, "pipelines", &format!("{name}.json")) {
         Some(file) => read_steps(&file, "pipeline", &file.to_string_lossy()),
-        None => told(format!("no such pipeline: {name}")),
+        None => {
+            let there = files::pipelines(settings).join(", ");
+            told(format!("no such pipeline: {name} (there are: {there})"))
+        }
     }
 }
 
@@ -362,6 +365,38 @@ fn gates(engine: &Engine) -> Done {
         });
         say(&line.to_string());
     }
+    Ok(())
+}
+
+/// Print how long goals have spent where: a row for each goal, or for each step of one goal. With --json, one
+/// object per line, for outside programs.
+fn show_times(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let ids: Vec<&str> = words.iter().copied().filter(|w| *w != "--json").collect();
+    let json = ids.len() < words.len();
+    let id = match ids[..] {
+        [] => None,
+        [id] if !id.is_empty() && !id.starts_with('-') => Some(id),
+        _ => return told("usage: times [id] [--json]"),
+    };
+    let queue = engine.store.read()?;
+    let one = match id.map(|id| queue.goal(id).ok_or(id)).transpose() {
+        Ok(one) => one,
+        Err(id) => return told(format!("no such goal: {id}")),
+    };
+    let goals = one.map_or(queue.goals(), std::slice::from_ref);
+    let now = now();
+    if json {
+        for goal in goals {
+            say(&times::json(goal, now).to_string());
+        }
+        return Ok(());
+    }
+    let table = one.map_or_else(
+        || times::of_goals(goals, now),
+        |goal| times::of_steps(goal, now),
+    );
+    say(table.trim_end_matches('\n'));
     Ok(())
 }
 

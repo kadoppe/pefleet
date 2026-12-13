@@ -794,7 +794,7 @@
       "type": "accept",
       "goal": "a",
       "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
-      "checks": [{"name": "c/a", "answer": "fine"}, {"name": "c/b", "answer": "fix", "message": "hm"}]
+      "checks": [{"name": "c/a", "answer": "fine", "message": "moved it"}, {"name": "c/b", "answer": "fix", "message": "hm"}]
     },
     "change": {
       "a": {
@@ -808,6 +808,7 @@
       }
     },
     "do": [
+      {"log": "CHECK a: c/a: moved it"},
       {"log": "WARN a: going on although the check c/b fails: hm"},
       {"log": "ACCEPT a: a person accepted the completion reached while parked"},
       {"log": "DONE a"}

@@ -58,6 +58,14 @@ If one of them differs now, the answer is `stale`. There are two exceptions: `wo
 was not parked in the first place is `no`.
 A case gives `seen` only if it is about an old answer. Otherwise the test fills in the values of the goal in `queue`. `"seen": null` stands for an event without it.
 
+## `times.json`
+
+This file is about the record of times, the key `times` of a goal. Nearly every event that moves a goal changes it, so the cases in all other files
+leave it out: there, the test removes `times` from the goals before it compares them.
+
+In the record, `steps` has the sums up to `at`, and `step` and `state` say what has been counted since then. Both are missing if nothing is being counted.
+`partial` is `true` if a part of the time is not known. `visits` says how often the goal came to the step.
+
 ## Refusals
 
 | `kind` | Meaning | Also given |
@@ -84,6 +92,7 @@ and at least one of these:
 | `duty` | For each goal named: what its current request demands of the worker. `push` and `any_branch` say what the worker may do. `name` is the step, or the gate during an errand. `timeout_min` is `null` if the default setting applies |
 | `may_stray` | For each goal named: may its worktree be on another branch than that of the goal by now? |
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |
+| `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. The main README explains the keys |
 | `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## `problems.json`

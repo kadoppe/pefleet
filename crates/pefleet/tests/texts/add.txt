@@ -30,7 +30,7 @@ $ pefleet add g x --pipeline lost
 ! g: no such file in prompts: lost.md
 (exit code 1)
 $ pefleet add g x --pipeline nothing
-! pefleet: no such pipeline: nothing
+! pefleet: no such pipeline: nothing (there are: full-pr, full-trunk, lost, mine, quick-pr, quick-trunk)
 (exit code 1)
 $ pefleet add g x --pipeline ../x
 ! pefleet: malformed pipeline name: ../x

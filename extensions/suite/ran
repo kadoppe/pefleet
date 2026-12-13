@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Check that all tests have passed on what the goal has now. Whoever runs them writes the commit to the file
+# "tested" in the state directory. The files are compared and not the commits, so a merge that changes nothing
+# needs no new run.
+set -uo pipefail
+hash='^[0-9a-f]{40,64}$'
+branch=HEAD; [ -z "${PEFLEET_GOAL_BRANCH:-}" ] || branch="refs/heads/$PEFLEET_GOAL_BRANCH"
+now=$(git rev-parse -q --verify "$branch^{tree}") || { echo "cannot read $branch" >&2; exit 1; }
+tested=$(cat "$PEFLEET_GOAL_STATE/tested" 2>/dev/null)
+if [[ "$tested" =~ $hash ]] && [ "$(git rev-parse -q --verify "$tested^{tree}")" = "$now" ]; then exit 0; fi
+echo "There is no record that all tests passed on your last commit. Run all of them on it, until they pass. Then record it: git rev-parse HEAD > \"$PEFLEET_GOAL_STATE/tested\""
+exit 10

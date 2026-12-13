@@ -142,6 +142,12 @@ age_nudge() { jq --arg id "$1" '(.goals[] | select(.id == $id)).nudged_at -= 100
 # Move the time of the request back by 50 minutes, so that the timestamps in the transcript decide and
 # not the time since the request. This stays below the default timeout of 60 minutes
 age_start() { jq --arg id "$1" '(.goals[] | select(.id == $id)).started_at -= 3000' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
+# Let time pass for a goal: move everything that says since when it is where it is. Usage: let_pass <id> <seconds>
+let_pass() {
+  jq --arg id "$1" --argjson secs "$2" '(.goals[] | select(.id == $id)) |= (
+      (.claimed_at, .step_started_at, .parked_at, .gate_since, .times.since, .times.at, .errands[]?.at, .errands[]?.ended_at | numbers) -= $secs
+      | if .errand then .errand.at -= $secs else . end)' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"
+}
 
 # Wait until a condition holds (about 15 seconds at most). Usage: wait_until <command...>
 wait_until() { local i=0; until "$@" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 300 ] || return 1; sleep 0.1; done; }
@@ -1111,6 +1117,24 @@ test_clean_keeps_worktree_with_uncommitted_changes() {
   ng quiet p clean a
   ok test -e "$WT/a/left.txt"
   eq "$WT/a" "$(field a .worktree)"
+}
+
+test_clean_keeps_commits_that_are_on_no_branch() {
+  setup_repo; quiet p add a "A"; behave a commit:from-a.txt; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  git -C "$WT/a" switch -q --detach; git -C "$WT/a" commit -q --allow-empty -m "on no branch"
+  has "$(p clean a 2>&1)" "a: worktree kept (its HEAD is detached at $(git -C "$WT/a" rev-parse --short=7 HEAD)"
+  ok test -e "$WT/a/from-a.txt"; eq "$WT/a" "$(field a .worktree)"; ok has_field a .workdir; eq 0 "$(closed)"
+  git -C "$WT/a" branch saved; ok quiet p clean a
+  ng test -e "$WT/a"; eq null "$(field a .worktree)"; eq 1 "$(closed)"
+}
+
+# What a crash leaves after git has removed the worktree
+test_clean_finishes_a_removal_that_was_cut_off() {
+  setup_repo; quiet p add a "A"; behave a commit:from-a.txt; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  set_queue '.goals[0] |= (.cleaning = .workdir | del(.workdir))'; git worktree remove "$WT/a"
+  has "$(p clean 2>&1)" "CLEAN a: removed the worktree $WT/a"
+  eq null "$(field a .worktree)"; eq null "$(field a .cleaning)"; ok has_field a .cleaned_at; eq 1 "$(closed)"
+  ok quiet git rev-parse --verify refs/heads/pefleet/a
 }
 
 test_rm_keeps_worktree_and_branch() {
@@ -2262,6 +2286,46 @@ test_list_shows_quiet_time() {
   has "$(grep '^a ' <<<"$out")" "2m0"
   eq "?" "$(grep '^b ' <<<"$out" | awk '{print $4}')" "a running goal without a transcript"
   eq "-" "$(grep '^c ' <<<"$out" | awk '{print $4}')" "a goal that is not running"
+}
+
+# --- Where the time goes ---------------------------------------------------------
+# The row of a step, or of the total. The seconds of a short time depend on the machine, so they are cut off
+times_of() { p times "$1" | awk -v step="$2" '$1 == step { print $2, $3, $4, $5, $6, $7 }' | sed -E 's/m0[0-9]s/m/g'; }
+
+test_times_show_where_the_time_of_a_goal_went() {
+  add_gated a; quiet p add b "B"
+  has "$(p times | grep '^a ')" "not started"
+  quiet p tick; eq running "$(status a)"; let_pass a 3600; has "$(p times | grep '^a ')" "now at design: working"
+  quiet p tick; eq gate "$(status a)"; let_pass a 7200
+  quiet p reject a "again"; eq waiting "$(status a)"; let_pass a 600; has "$(p times a | grep '^design ')" "now: waiting"
+  quiet p tick; eq running "$(status a)"; let_pass a 1800; quiet p tick; eq gate "$(status a)"
+  eq "2 1h30m 10m - - -" "$(times_of a design)" "both visits to the step are added up"
+  has "$(times_of a review)" "2 - - - 2h00m"; has "$(p times a | grep '^review ')" "now: at the gate"
+  has "$(times_of a total)" "- 1h30m 10m - 2h00m"; ng grep -q incomplete <<<"$(p times)"
+  quiet p approve a; let_pass a 60; quiet p tick; behave a need_human; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  eq 1 "$(p times a --json | wc -l | tr -d ' ')"; eq 2 "$(p times --json | wc -l | tr -d ' ')"
+  eq "true null design,review,impl 2,2,1" "$(p times a --json | jq -r '"\(.complete) \(.now) \(.steps | map(.step) | join(",")) \(.steps | map(.visits | tostring) | join(","))"')"
+  ok jq -e '.steps[0] | .working >= 5400 and .waiting >= 600 and .parked == 0' <<<"$(p times a --json)"
+  ng p times nobody 2>/dev/null
+}
+
+test_times_of_a_parked_goal_and_of_one_that_an_older_version_moved() {
+  quiet p add a "A"; behave a need_human; quiet p tick; quiet p tick; eq park "$(status a)"; let_pass a 5400
+  has "$(p times | grep '^a ')" "now at main: parked"
+  behave a working; quiet p continue a; eq running "$(status a)"; has "$(times_of a main)" "1 "; has "$(times_of a main)" "1h30m - -"
+  # An older version does not know the record: it keeps it, and moves the goal without it
+  let_pass a 7300; set_queue '.goals[0] |= (.status = "gate" | .gate_since = now - 7230)'
+  has "$(p times a)" "incomplete, recorded since"; has "$(p times a)" "2h00m"
+}
+
+test_list_shows_how_long_a_goal_has_waited_at_a_gate() {
+  on_errand a; let_pass a 10800
+  has "$(p list)" "waiting for review for 3h00m; working on an errand from ci"
+  eq "?" "$(p list | awk 'NR == 2 { print $5 }')" "QUIET is about the worker on its errand, and there is no transcript"
+  has "$(times_of a review)" "3h00m"; has "$(p times a)" "now: on an errand"
+  finish a; quiet p tick; eq null "$(field a .errand)"
+  has "$(p list)" "waiting for review for 3h00m"; eq "-" "$(p list | awk 'NR == 2 { print $5 }')" "QUIET stays empty at a gate"
+  ng grep -q incomplete <<<"$(p times)"; has "$(p times a)" "now: at the gate"
 }
 
 # --- Gate verdicts from outside -----------------------------------------------
@@ -3731,9 +3795,9 @@ test_reset_and_rm_during_an_errand() {
   finish a; behave a silent; quiet p tick; quiet p tick; eq running "$(status a)"; has "$(cat "$STUB/out/pf-a")" "It no longer counts"
 }
 
-test_overnight_gate_watches_the_pull_requests() {
+test_full_pr_gate_watches_the_pull_requests() {
   setup_repo; export PEFLEET_WATCH_SECS=0 PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GITHUB_RETRY_SECS=0; S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
-  quiet p add a "A" --steps-file "$(steps_file "$(jq '[{name: "pr", prompt: "P", push: true, any_branch: true}, .[-1]]' "$ROOT/pipelines/overnight.json")")"
+  quiet p add a "A" --steps-file "$(steps_file "$(jq '[{name: "pr", prompt: "P", push: true, any_branch: true}, .[-1]]' "$ROOT/pipelines/full-pr.json")")"
   behave a commit:one.txt; quiet p tick
   segments "$(segment all pefleet/a main)"; pull pefleet/a 1; write_prs; quiet p tick; quiet p tick
   eq gate "$(status a)"; eq null "$(field a .errands)" "there is nothing to fix"
@@ -3751,6 +3815,222 @@ test_overnight_gate_watches_the_pull_requests() {
 
   set_checks 1 "$(check_run lint FAILURE)"; behave a human; quiet p tick; has "$(last_request a)" "> - lint: https://ci.invalid/lint"; quiet p tick
   eq "failed ci:${head:0:12}" "$(field a '.errands[1] | "\(.result) \(.key)"')"; eq 1 "$(notices 'errand of a failed')"; quiet p tick; eq 5 "$(prompts a)"
+}
+
+# --- Landing on the trunk ---------------------------------------------------------
+# The goal a with one commit, approved and tested, and main where it started
+work_to_land() {
+  setup_repo; echo '*.ign' > .gitignore; printf '1\n2\n3\n' > both.txt; git add .gitignore both.txt; git commit -qm files
+  quiet p add a "A"; behave a working; quiet p tick; S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
+  in_a 'echo new > new.txt; echo goal >> README.txt; git add new.txt README.txt; git commit -qm work'
+  APPROVED=$(tip pefleet/a); GOAL_STATUS=running; TARGET=main; tested
+}
+in_a() { ( cd "$WT/a" && eval "$1" ); }
+tip() { git -C "$T/repo" rev-parse "$1"; }
+tested() { tip pefleet/a > "$S/tested"; }
+trunk() { OUT=$(cd "$WT/a" && PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_WORKTREE="$WT/a" PEFLEET_GOAL_BRANCH=pefleet/a \
+    PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TARGET="$TARGET" PEFLEET_GOAL_STATUS="$GOAL_STATUS" PEFLEET_STEP_COMMIT="$APPROVED" \
+    "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
+landed() { eq "$(tip pefleet/a)" "$(tip main)" "main is not at the work ($OUT)"; }
+# The check has to stop without changing the branch, the index or a file. $1: the exit code, $2: what it says
+stays() {
+  local before; before="$(tip main) $(git status --porcelain --ignored) $(cat README.txt new.txt f.ign both.txt 2>/dev/null)"
+  trunk; answers "$1" "$2"; eq "$before" "$(tip main) $(git status --porcelain --ignored) $(cat README.txt new.txt f.ign both.txt 2>/dev/null)" "something changed"
+}
+
+test_land_updates_the_checkout_and_keeps_what_it_does_not_touch() {
+  work_to_land; echo mine >> both.txt; echo mine > sub/keep.txt; git add sub/keep.txt; echo mine > loose.txt; echo mine > f.ign
+  trunk; answers 0 "main moved from"; landed; eq goal "$(tail -1 README.txt)"; eq new "$(cat new.txt)"
+  eq " M both.txt|M  sub/keep.txt|?? loose.txt" "$(git status --porcelain | tr '\n' '|' | sed 's/|$//')"; eq mine "$(cat f.ign)"
+  has "$(git reflog main)" "pefleet: land a"
+  # Once more, also after somebody has gone on
+  trunk; answers 0 "already contains"; git commit -qm later; local now; now=$(tip main); trunk; answers 0 "already contains"; eq "$now" "$(tip main)"
+}
+
+test_land_stops_when_a_file_is_in_the_way() {
+  work_to_land; git config merge.autoStash true
+  echo mine >> README.txt; stays 20 "README.txt"; git add README.txt; stays 20 "README.txt"; git restore -S -W README.txt
+  echo mine > new.txt; stays 20 "new.txt"; mv new.txt "$T/aside"
+  in_a 'echo tracked > f.ign; git add -f f.ign; git commit -qm ignored'; APPROVED=$(tip pefleet/a); tested
+  echo mine > f.ign; stays 20 "f.ign"; mv f.ign "$T/aside"; trunk; answers 0; landed
+}
+
+test_land_stops_while_git_is_in_the_middle_of_something() {
+  work_to_land; git switch -qc other; echo other > both.txt; git commit -qam other; git switch -q main
+  touch .git/index.lock; stays 30 "another git command"; rm .git/index.lock
+  git merge -q --no-ff --no-commit other; stays 20 MERGE_HEAD; git merge --abort
+  git revert --no-commit HEAD; stays 20 REVERT_HEAD; git revert --abort
+  git bisect start -q 2>/dev/null; stays 20 "rebase or bisect"; git checkout -q --detach; stays 20 "rebase or bisect"; git bisect reset -q 2>/dev/null
+  git switch -q main; echo main > both.txt; git commit -qam main; in_a 'git merge -q --no-edit main'; tested
+  quiet git rebase other; stays 20 "rebase or bisect of main"; git rebase --abort
+  git switch -q other; git worktree add -q "$T/linked" main; stays 20 "$T/linked"
+}
+
+test_land_moves_a_trunk_that_is_checked_out_nowhere() {
+  work_to_land; git switch -qc other; trunk; answers 0 "main moved from"; landed
+  eq base "$(cat README.txt)" "the files of another branch stay"; has "$(git reflog main)" "pefleet: land a"
+}
+
+test_land_needs_a_trunk_that_is_merged_and_tested() {
+  work_to_land; TARGET=""; stays 20 "no branch to land on"; trunk trunk/merged; answers 20 "no branch to land on"
+  TARGET=none; stays 20 "no local branch none"; trunk trunk/merged; answers 20 "no local branch none"; TARGET=main
+  trunk trunk/merged; answers 0; echo more > more.txt; git add more.txt; git commit -qm more
+  stays 10 "main has moved"; trunk trunk/merged; answers 10 "does not contain the latest commits of main"
+  in_a 'git merge -q --no-edit main'; trunk trunk/merged; answers 0; stays 10 "no record"
+  tested; trunk; answers 0; landed; trunk trunk/merged; answers 0
+}
+
+# Whatever the script asks git for, the test does first: $1 runs before each call whose arguments contain $2
+meddle() {
+  mkdir -p "$T/bin"; printf '%s\n' "$1" > "$T/meddle"
+  printf '#!/bin/bash\ncase " $* " in *" %s "*) PATH="%s" bash "%s" >/dev/null 2>&1 ;; esac\nPATH="%s" exec git "$@"\n' "$2" "$PATH" "$T/meddle" "$PATH" > "$T/bin/git"
+  chmod +x "$T/bin/git"
+}
+test_land_never_moves_a_trunk_that_has_just_moved() {
+  work_to_land; local before; meddle "cd '$T/repo' && git commit --allow-empty -m mine" merge
+  before=$(tip main); PATH="$T/bin:$PATH" trunk; answers 10 "main has moved"; eq "$before" "$(tip main~1)"; eq mine "$(git log -1 --format=%s main)"
+  in_a 'git merge -q --no-edit main'; git switch -qc other
+  meddle "cd '$T/repo' && git update-ref refs/heads/main \$(git commit-tree -p main -m again main^{tree})" update-ref
+  before=$(tip main); PATH="$T/bin:$PATH" trunk; answers 10 "main has moved"; eq "$before" "$(tip main~1)"; eq again "$(git log -1 --format=%s main)"
+}
+
+test_land_says_if_the_trunk_was_checked_out_at_the_same_moment() {
+  work_to_land; git switch -qc other; meddle "git -C '$T/repo' switch main" update-ref
+  PATH="$T/bin:$PATH" trunk; answers 20 "somebody checked it out in $T/repo"
+}
+
+test_land_stops_at_another_name_for_the_trunk() {
+  work_to_land; git branch -m main master; git symbolic-ref refs/heads/main refs/heads/master; stays 20 "main is only another name for master"
+  git symbolic-ref --delete refs/heads/main; TARGET=master; git config core.ignorecase true; git symbolic-ref HEAD refs/heads/MASTER
+  trunk; answers 20 "has it checked out as MASTER"
+}
+
+test_land_notices_a_submodule_that_git_is_told_to_ignore() {
+  work_to_land; git config diff.ignoreSubmodules all
+  in_a 'git update-index --add --cacheinfo "160000,$APPROVED,lib"; git commit -qm bump'; tested; stays 20 "more than the conflicts: lib."
+}
+
+test_suite_ran_compares_the_files() {
+  work_to_land; trunk suite/ran; answers 0
+  in_a 'git commit -q --allow-empty -m empty'; trunk suite/ran; answers 0
+  in_a 'echo x > x.txt; git add x.txt; git commit -qm x'; trunk suite/ran; answers 10 "no record"
+  echo nonsense > "$S/tested"; trunk suite/ran; answers 10; mv "$S/tested" "$T/aside"; trunk suite/ran; answers 10
+}
+
+# main and the goal both change the end of both.txt, and the worker puts them together
+conflict() {
+  in_a 'echo goal >> both.txt; git commit -qam "change both"'; APPROVED=$(tip pefleet/a); echo trunk >> both.txt; git commit -qam trunk
+  in_a 'git merge -q --no-edit main >/dev/null; printf "1\n2\n3\ntrunk\ngoal\n" > both.txt; git add both.txt; git commit -qm resolved'; tested
+}
+
+test_land_takes_resolved_conflicts_and_names_them() {
+  work_to_land; conflict; trunk; answers 0 "Conflicts were resolved in both.txt"; landed
+}
+
+test_land_wants_another_look_at_other_changes() {
+  work_to_land; conflict; in_a 'echo fix > "ä b.txt"; git add .; git commit -qm fix'; tested
+  # A goal that was parked for another reason: the person has not seen it yet
+  GOAL_STATUS=park; stays 20 "more than the conflicts: ä b.txt."; has "$(cat "$S/landing.diff")" "+fix"
+  # A daemon that died after the question asks it again
+  GOAL_STATUS=running; stays 20 "Look again"
+  GOAL_STATUS=park; in_a 'echo 2 >> "ä b.txt"; git commit -qam again'; tested; stays 20 "Look again"
+  trunk; answers 0; landed
+}
+
+test_land_without_an_approved_commit_asks_once() {
+  work_to_land; APPROVED=""; stays 20 "not known which commit"; GOAL_STATUS=park; trunk; answers 0; landed
+}
+
+test_land_does_not_bring_the_work_of_another_goal() {
+  work_to_land
+  in_a 'git switch -qc stranger main; echo s > s.txt; git add s.txt; git commit -qm "the work of a stranger"; git switch -q pefleet/a; git merge -q --no-edit stranger'
+  tested; stays 20 "not from this goal and not on main"; has "$OUT" "the work of a stranger"
+  # The person who approved it afterwards may not have noticed
+  APPROVED=$(tip pefleet/a); stays 20 "Look again, then use accept to land it, or reject. It would also bring"; GOAL_STATUS=park; trunk; answers 0; landed
+}
+
+test_land_of_a_goal_that_builds_on_another() {
+  work_to_land; in_a 'git switch -qc first; git switch -q pefleet/a; echo a > a.txt; git add a.txt; git commit -qm own'
+  set_queue ".goals[0].base_commit = \"$APPROVED\""; APPROVED=$(tip pefleet/a); tested
+  stays 20 "not from this goal and not on main: "
+  # A remote that is ahead has it already
+  git remote add origin "$T/none"; git update-ref refs/remotes/origin/main first; git switch -q --detach; trunk; answers 0; landed
+}
+
+# A pipeline with the steps of quick-trunk, whose worker does what the test says. $1...: the goals, all at the gate at the end
+at_trunk_gate() {
+  local g; setup_repo; echo 'exit 0' | ext review/ran
+  for g in "$@"; do
+    quiet p add "$g" "goal $g" --pipeline quick-trunk; behave "$g" "commit:$g.txt"; quiet p tick; behave "$g" working; quiet p tick
+    eq "2/4 suite" "$(step "$g")"; has "$(last_request "$g")" "Run all tests"; record "$g"; finish "$g"; quiet p tick; eq "3/4 await-review" "$(step "$g")"
+  done
+}
+record() { local s="$PEFLEET_HOME/goals/$1"; echo "make test" > "$s/suite.md"; tip "pefleet/$1" > "$s/tested"; }
+
+test_quick_trunk_lands_after_the_approval_and_never_pushes() {
+  git init -q --bare "$T/remote.git"; at_trunk_gate a; git remote add origin "$T/remote.git"
+  local before; before=$(tip main); quiet p tick; eq "$before" "$(tip main)" "nobody has approved it yet"
+  quiet p add next "N" --after a; behave next working
+  quiet p approve a; quiet p tick; eq "4/4 land" "$(step a)"; eq "$before" "$(tip main)"
+  has "$(last_request a)" 'git merge --ff --no-edit "refs/heads/main"'; has "$(last_request a)" "Do not push"; eq pending "$(status next)"
+  finish a; quiet p tick; eq "done" "$(status a)"; eq "$(tip pefleet/a)" "$(tip main)"; ok test -f a.txt
+  has "$(cat "$PEFLEET_HOME/pefleet.log")" "CHECK a: trunk/land: main moved from"; eq "" "$(git -C "$T/remote.git" for-each-ref)"
+  quiet p tick; eq running "$(status next)"; eq "$(tip main)" "$(field next .base_commit)" "it starts from what has landed"; eq main "$(field next .target)"
+}
+
+test_approved_goals_land_one_after_the_other() {
+  at_trunk_gate a b; quiet p approve a; quiet p approve b; quiet p tick
+  eq running "$(status a)"; eq waiting "$(status b)"; has "$(p list)" "res:suite"
+  finish a; quiet p tick; eq "done" "$(status a)"; quiet p tick; eq running "$(status b)"
+  # The worker has not seen that main has moved. That does not use up its fix for the tests
+  finish b; quiet p tick; has "$(last_request b)" "does not contain the latest commits of main"
+  ( cd "$WT/b" && git merge -q --no-edit main ); finish b; quiet p tick; has "$(last_request b)" "no record that all tests passed"
+  record b; finish b; quiet p tick; eq "done" "$(status b)"; eq "$(tip pefleet/b)" "$(tip main)"; ok test -f a.txt; ok test -f b.txt
+}
+
+test_trunk_that_moves_again_and_again_ends_with_a_person() {
+  at_trunk_gate a; quiet p approve a; quiet p tick; git commit -q --allow-empty -m one; finish a; quiet p tick
+  has "$(last_request a)" "does not contain the latest commits"; ( cd "$WT/a" && git merge -q --no-edit main ); git commit -q --allow-empty -m two
+  finish a; quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "trunk/merged still fails"
+  ( cd "$WT/a" && git merge -q --no-edit main ); quiet p continue a; finish a; quiet p tick; eq "done" "$(status a)"; eq "$(tip pefleet/a)" "$(tip main)"
+}
+
+test_parked_landing_goes_on_with_accept() {
+  at_trunk_gate a; quiet p approve a; quiet p tick; echo mine > a.txt; finish a; quiet p tick
+  eq park "$(status a)"; has "$(field a .park_reason)" "Move or stash"; ng quiet p accept a; eq mine "$(cat a.txt)"
+  mv a.txt "$T/aside"; ok quiet p accept a; eq "done" "$(status a)"; eq "$(tip pefleet/a)" "$(tip main)"
+  has "$(cat "$PEFLEET_HOME/pefleet.log")" "CHECK a: trunk/land: main moved from"
+}
+
+test_accept_lands_what_a_person_has_looked_at() {
+  at_trunk_gate a; quiet p approve a; quiet p tick; ( cd "$WT/a" && echo late > late.txt && git add late.txt && git commit -qm late ); record a
+  finish a; quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "late.txt"; ng test -f late.txt
+  ok quiet p accept a; eq "done" "$(status a)"; ok test -f late.txt
+}
+
+test_done_at_the_gate_lands_nothing() {
+  at_trunk_gate a; local before; before=$(tip main); quiet p "done" a; quiet p tick; eq "done" "$(status a)"; eq "$before" "$(tip main)"
+}
+
+test_goal_without_a_branch_to_land_on_asks_a_person() {
+  setup_repo; echo 'exit 0' | ext review/ran; git checkout -q --detach
+  quiet p add a "A" --steps-file "$(steps_file "$(jq '[.[0], .[-1]]' "$ROOT/pipelines/quick-trunk.json")")"
+  behave a commit:a.txt; quiet p tick; eq "" "$(field a .target)"
+  # A branch that is checked out later is not what the goal is meant for
+  git switch -qc unrelated; local before; before=$(tip unrelated); quiet p tick
+  eq park "$(status a)"; has "$(field a .park_reason)" "land.md uses {{target}}, but the goal has none"; eq "$before" "$(tip unrelated)"
+  set_queue '.goals[0].target = "main"'; behave a working; quiet p continue a; has "$(last_request a)" "refs/heads/main"
+}
+
+test_quick_pr_waits_at_a_watched_gate() {
+  quiet p add a "A" --pipeline quick-pr
+  eq "await-review github/conflicts github/ci github/pr" "$(field a '.steps[-1] | [.name, .watch[], .watch_checks[]] | join(" ")')"
+}
+
+test_old_pipeline_names_are_explained() {
+  echo '[{"name": "x", "prompt": "p"}]' | home_file pipelines/mine.json
+  has "$(p add a "A" --pipeline overnight 2>&1)" "no such pipeline: overnight (there are: full-pr, full-trunk, mine, quick-pr, quick-trunk)"
+  ng quiet p add a "A" --pipeline quick
 }
 
 # --- Taking over existing work ----------------------------------------------------

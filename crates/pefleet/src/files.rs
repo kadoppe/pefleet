@@ -98,6 +98,27 @@ pub fn find(settings: &Settings, kind: &str, name: &str) -> Option<PathBuf> {
     [own, ours].into_iter().find(|path| path.is_file())
 }
 
+pub fn is_pipeline_name(name: &str) -> bool {
+    let good = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+    !name.is_empty() && name.bytes().all(good)
+}
+
+/// The names of all pipelines, the user's own and those that come with pefleet
+pub fn pipelines(settings: &Settings) -> Vec<String> {
+    let places = [&settings.home, &settings.dir].map(|place| place.join("pipelines"));
+    let files = places.iter().filter_map(|place| fs::read_dir(place).ok());
+    let mut names: Vec<String> = files
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| Some(entry.file_name().to_str()?.strip_suffix(".json")?.into()))
+        .filter(|name: &String| is_pipeline_name(name))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// The files that goals refer to and that do not exist, one line each. This is checked when a goal is
 /// added, because otherwise it would come up hours later.
 pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal>) -> Vec<String> {
