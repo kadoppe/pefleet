@@ -3,10 +3,11 @@
 
 use crate::config::Config;
 use crate::event::{By, Origin};
-use crate::json::{Map, alt, get, items, same, text, truthy, unique};
+use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, object_at};
 use crate::status::{Phase, Status, Time};
 use serde_json::{Value, json};
+use std::cmp::Reverse;
 
 /// Split a dependency: `ID` or `ID@STEP`
 pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
@@ -16,6 +17,22 @@ pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
 
 fn strings(value: &Value) -> impl Iterator<Item = String> {
     items(value).iter().map(text)
+}
+
+/// A gate that has opened without a person
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opening<'a> {
+    pub goal: String,
+    /// The status that the goal has now, or `None` if it has been removed
+    pub status: Option<String>,
+    /// The entry in `approvals`
+    pub record: &'a Value,
+}
+
+impl Opening<'_> {
+    pub fn at(&self) -> Time {
+        int(get(self.record, "at"))
+    }
 }
 
 // --- A goal by itself ---
@@ -107,6 +124,13 @@ impl Goal {
                 (by == By::Conditions).then(|| (gate.name(), text(get(last, "source"))))
             })
             .collect()
+    }
+
+    /// Every approval that conditions have given, the oldest first. Unlike [`Goal::opened`], this is a history: it
+    /// also has those of gates that the goal has to pass again.
+    pub(crate) fn openings(&self) -> impl Iterator<Item = &Value> {
+        let approvals = items(self.get("approvals")).iter();
+        approvals.filter(|a| By::of(get(a, "via").as_str().unwrap_or_default()) == By::Conditions)
     }
 
     /// What the current request demands of the worker. An errand may do what an earlier step was allowed to.
@@ -549,6 +573,27 @@ impl Queue {
                 g.set("status", "waiting");
             }
         });
+    }
+
+    /// Every gate that has opened without a person, the newest first, also those of goals that have been removed
+    pub fn openings(&self) -> Vec<Opening<'_>> {
+        let removed = self.opened_before().iter().map(|record| Opening {
+            goal: text(get(record, "goal")),
+            status: None,
+            record,
+        });
+        let there = self.goals.iter().flat_map(|goal| {
+            goal.openings().map(|record| Opening {
+                goal: goal.id().into(),
+                status: Some(goal.status_text()),
+                record,
+            })
+        });
+        let mut all: Vec<Opening> = removed.chain(there).collect();
+        // Two gates in a row can open in the same second. The later one is further back in the list.
+        all.reverse();
+        all.sort_by_key(|opening| Reverse(opening.at()));
+        all
     }
 
     /// Approve a gate. If a work step follows, the goal becomes waiting and the normal selection gives it

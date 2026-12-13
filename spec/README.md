@@ -34,8 +34,9 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 | `queue` | `queue.json` before the event |
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
+| `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened` |
 | `do` | What has to be done after the queue was written, in this order |
-| `refuse` | In place of the four keys above: the event is refused, and the queue stays as it is |
+| `refuse` | In place of the five keys above: the event is refused, and the queue stays as it is |
 
 Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
 
@@ -126,6 +127,7 @@ and at least one of these:
 | `next_check` | The goal whose check begins next, or `null` |
 | `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. The main README explains the keys |
 | `usage` | For each goal named: with these `answers` about its requests, is its record `complete`, and what have its `steps` used? `null` stands for unknown |
+| `openings` | The gates that have opened without a person, the newest first: the goal, the gate, the time, and the status that the goal has now, or `null` if it has been removed |
 | `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done and a gate whose conditions have not answered yet, `waiting_for_a_person` the other goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## `problems.json`

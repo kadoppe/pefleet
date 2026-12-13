@@ -70,6 +70,25 @@ impl Queue {
         }
     }
 
+    /// The gates that had opened without a person in goals that have been removed since: entries of `approvals`, each
+    /// with the ID of its goal in `goal`, the oldest removal first
+    pub(crate) fn opened_before(&self) -> &[Value] {
+        self.top.get("opened").map_or(&[], items)
+    }
+
+    /// Keep such entries beyond their goal. Without any, the queue gets no key for them.
+    pub(crate) fn keep_opened(&mut self, entries: Vec<Value>) {
+        if entries.is_empty() {
+            return;
+        }
+        match self.top.get_mut("opened") {
+            Some(Value::Array(kept)) => kept.extend(entries),
+            _ => {
+                self.top.insert("opened".into(), entries.into());
+            }
+        }
+    }
+
     /// Change a goal. If several have the id, this changes all of them.
     pub(crate) fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
         self.goals

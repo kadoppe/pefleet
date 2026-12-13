@@ -530,6 +530,43 @@
     "outlook": {"busy": 2, "waiting_for_a_person": 2, "summary": "gate=4"}
   },
   {
+    "name": "openings: each one counts, also before a reset, of a removed goal, and of one that has its ID now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "approvals": [
+            {"gate": "one", "at": 20, "source": "gate/x", "via": "conditions"},
+            {"gate": "two", "at": 20, "source": "gate/x", "via": "conditions"},
+            {"gate": "three", "at": 50, "source": "human", "via": "cli"}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "park", "approvals": [{"gate": "one", "at": 30, "source": "gate/x", "via": "conditions"}]},
+        {"id": "c", "prompt": "do c", "status": "done", "approvals": "?"}
+      ],
+      "opened": [
+        {"goal": "a", "gate": "one", "at": 40, "source": "gate/x", "via": "conditions"},
+        {"goal": "z", "gate": "one", "at": 10, "source": "gate/x", "via": "conditions"}
+      ]
+    },
+    "openings": [
+      ["a", "one", 40, null],
+      ["b", "one", 30, "park"],
+      ["a", "two", 20, "pending"],
+      ["a", "one", 20, "pending"],
+      ["z", "one", 10, null]
+    ]
+  },
+  {
+    "name": "openings: none",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},
+    "openings": []
+  },
+  {
     "name": "usage: the requests of a step are added up by model, and one that is unknown makes its step unknown",
     "now": 10000,
     "queue": {

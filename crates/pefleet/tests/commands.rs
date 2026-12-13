@@ -42,6 +42,14 @@ fn mistakes_in_the_arguments_are_explained() {
         ),
         (&["reject", "a", "-"], "the feedback is empty"),
         (
+            &["opened", "--since", "yesterday"],
+            "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]",
+        ),
+        (
+            &["opened", "--since", "1d", "--since", "2d"],
+            "option given twice: --since",
+        ),
+        (
             &["add", "b", "x", "--base", "main", "--base", "next"],
             "option given twice: --base",
         ),
@@ -107,6 +115,7 @@ fn a_queue_that_cannot_be_read_stops_every_command() {
             &["next"],
             &["gates"],
             &["times"],
+            &["opened"],
             &["wait"],
             &["add", "a", "x"],
             &["approve", "a"],

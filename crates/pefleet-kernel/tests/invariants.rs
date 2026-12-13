@@ -429,6 +429,7 @@ impl Witness {
         }
         check_resources(queue, config);
         self.check_line(event, &turn.before, queue, config);
+        check_openings(&turn.before, queue);
         assert_eq!(queue.to_json()["later"], json!([1, null]));
         assert_eq!(Queue::from_json(queue.to_json()).unwrap(), *queue);
     }
@@ -666,6 +667,20 @@ fn state(goal: &Value) -> String {
 
 fn approvals(goal: &Value) -> &[Value] {
     goal["approvals"].as_array().map_or(&[], Vec::as_slice)
+}
+
+/// 12. What has opened without a person stays on record, whatever happens to the goal.
+fn check_openings(before: &Queue, after: &Queue) {
+    let all = |queue: &Queue| -> Vec<Value> {
+        let openings = queue.openings();
+        let about = |o: &Opening| json!([o.goal, o.record["gate"], o.at(), o.record["commit"]]);
+        openings.iter().map(about).collect()
+    };
+    let now = all(after);
+    let lost = all(before)
+        .into_iter()
+        .find(|opening| !now.contains(opening));
+    assert!(lost.is_none(), "forgotten: {lost:?}");
 }
 
 /// 8. Each request is in the record of usage once, and what has been stored stays.

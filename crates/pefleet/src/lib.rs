@@ -16,6 +16,7 @@ pub mod files;
 pub mod flock;
 mod launch;
 mod list;
+mod opened;
 mod orchestrate;
 mod own;
 mod place;

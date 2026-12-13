@@ -198,6 +198,61 @@ fn what_people_see_of_a_queue() {
     expect("looking.txt", &text);
 }
 
+/// The times are local ones, so this is the same everywhere.
+#[test]
+fn what_has_opened_without_a_person() {
+    let stage = Stage::new();
+    let at = |time: &str| pefleet::engine::seconds(&format!("{time}:00")).unwrap();
+    let opening = |gate: &str, time: &str, more: Value| {
+        let mut opening =
+            json!({"gate": gate, "at": at(time), "source": "gate/small", "via": "conditions"});
+        let keys = opening.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        opening
+    };
+    let (base, commit) = ("1a2b3c4d5e6f7a8b9c0d", "3f2a9c1d7e6f5a4b3c2d");
+    let small = json!({"base": base, "commit": commit, "said": "gate/small: 12 lines in 2 files"});
+    let odd = json!({"base": null, "commit": commit, "said": "gate/small: \u{1b}[2J"});
+    put(
+        &stage,
+        &json!([
+            {"id": "typo-in-help", "prompt": "x", "status": "done", "approvals": [
+                opening("design-review", "2026-12-13 22:05", odd),
+                {"gate": "other", "at": at("2026-12-14 06:00"), "source": "human", "via": "cli"},
+                opening("await-review", "2026-12-14 03:12", small.clone())]},
+            {"id": "waits", "prompt": "x", "status": "gate"}
+        ]),
+    );
+    let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let mut gone = opening("await-review", "2026-12-14 04:40", small);
+    gone["goal"] = json!("slow-list");
+    let mut bare = opening("await-review", "2026-12-12 23:59", json!({}));
+    bare["goal"] = json!("slow-list");
+    queue["opened"] = json!([bare, gone]);
+    write(&stage.queue(), &queue.to_string());
+    let before = read(&stage.queue());
+
+    let commands: &[&[&str]] = &[
+        &["opened"],
+        &["opened", "--since", "2026-12-14 03:12"],
+        &["opened", "--since", "2026-12-14 04:41"],
+        &["opened", "--since", "2026-12-14 04:41", "--json"],
+        &["opened", "--json"],
+        &["opened", "a"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    for (time, name) in [
+        ("2026-12-14 04:40", "AT-4"),
+        ("2026-12-14 03:12", "AT-3"),
+        ("2026-12-13 22:05", "AT-2"),
+        ("2026-12-12 23:59", "AT-1"),
+    ] {
+        text = text.replace(&at(time).to_string(), name);
+    }
+    expect("opened.txt", &text);
+    assert_eq!(read(&stage.queue()), before);
+}
+
 /// What `times` prints about goals in all kinds of situations. Times that go on have room for some seconds.
 #[test]
 fn what_times_says() {

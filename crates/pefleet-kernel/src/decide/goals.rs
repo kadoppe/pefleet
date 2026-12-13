@@ -143,6 +143,15 @@ impl Work<'_> {
         }
         self.not_checked(goal)?;
         let worktree = goal.text("worktree").map(str::to_string);
+        // What has passed a gate unseen stays on record. Another goal can have the same ID, and goes too.
+        let gone = self.queue.goals().iter().filter(|g| g.id() == id);
+        let opened = gone.flat_map(Goal::openings).map(|approval| {
+            let mut kept = approval.clone();
+            kept["goal"] = id.into();
+            kept
+        });
+        let opened = opened.collect();
+        self.queue.keep_opened(opened);
         self.queue.goals.retain(|g| g.id() != id);
         self.effects.push(Effect::RemoveState { goal: id.into() });
         self.reply(format!("Removed {id}"));
