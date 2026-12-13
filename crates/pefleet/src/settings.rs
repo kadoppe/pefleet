@@ -539,6 +539,7 @@ impl Settings {
             dir: read.path("PEFLEET_DIR"),
             // Absolute, because messages name it, and the person may be in another directory.
             queue: cwd.join(read.path("PEFLEET_QUEUE")),
+            log: cwd.join(read.path("PEFLEET_LOG")),
             here: cwd.clone(),
             linked: None,
             given_home: None,
@@ -550,7 +551,6 @@ impl Settings {
             own,
             names_of_checks,
             cwd,
-            log: read.path("PEFLEET_LOG"),
             verdicts: read.path("PEFLEET_VERDICT_DIR"),
             backend,
             kernel: Config {
