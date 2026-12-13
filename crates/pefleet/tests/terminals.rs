@@ -1409,12 +1409,20 @@ fn orca_request_does_not_go_with_a_draft() {
     assert_eq!(typed_in_orca(&stage), 0);
     // The person sends it meanwhile.
     orca.reports.pause = Duration::from_secs(2);
-    let gone = std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(300));
-        fs::remove_file(draft).unwrap();
+    let looks = || stage.count("orca-calls.log", "terminal read");
+    let before = looks();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let begin = Instant::now();
+            while looks() == before && begin.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // The stand-in writes down a call before it answers.
+            std::thread::sleep(Duration::from_millis(500));
+            fs::remove_file(&draft).unwrap();
+        });
+        assert_eq!(give(&orca, &place), (SENT_ONCE, vec![]));
     });
-    assert_eq!(give(&orca, &place), (SENT_ONCE, vec![]));
-    gone.join().unwrap();
 }
 
 /// In the first case a shell would run the request, and in the second one too.
@@ -1677,7 +1685,8 @@ fn orca_tells_how_to_get_to_a_worker() {
         command.ends_with("/fake-orca terminal switch --terminal term_1"),
         "{command}"
     );
-    for workspace in ["", "a:b", "a::c", ":b:c", "a:../b:c"] {
+    // The launch is a part of a path that is removed.
+    for workspace in ["", "a:b", "a::c", ":b:c", "term_1:..:c", "term_1:x/y:c"] {
         let place = Place {
             pane: None,
             workspace: Some(workspace.into()),
@@ -1685,6 +1694,7 @@ fn orca_tells_how_to_get_to_a_worker() {
         assert_eq!(orca.state(&at(&place)), Presence::Gone, "{workspace}");
         assert!(!orca.close(workspace));
     }
+    assert_eq!(status(&orca, &place), Some(Status::Idle));
 }
 
 /// Not the one of this process, which may have another tab, or none.
