@@ -543,7 +543,8 @@ fn a_check_that_is_not_one_of_the_current_step() {
     );
     let errand = run(&stage, &["after", "--goal", "a"]).out;
     assert!(
-        errand.contains("so PEFLEET_ERRAND_KEY is empty. After an errand, pefleet would not park"),
+        errand
+            .contains("so PEFLEET_ERRAND_KEY is empty. What follows after an errand is different"),
         "{errand}"
     );
     // A path can lead to what the goal knows by its name.

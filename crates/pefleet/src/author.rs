@@ -444,7 +444,7 @@ impl Uses {
         let mut notes = Vec::new();
         if self.checks.iter().all(|it| it.errand) {
             notes.push(
-                "The goal has this check for its errands (`watch_checks`). Here it runs as a check of a step, so PEFLEET_ERRAND_KEY is empty. After an errand, pefleet would not park the goal: the errand would fail"
+                "The goal has this check for its errands (`watch_checks`). Here it runs as a check of a step, so PEFLEET_ERRAND_KEY is empty. What follows after an errand is different, and this trial does not show it"
                     .into(),
             );
         } else if !self.checks.iter().any(|it| it.at == at) {
