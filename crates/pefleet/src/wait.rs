@@ -1,8 +1,8 @@
 //! `pefleet wait`: end as soon as there is something that a person or their agent has to know.
 //!
 //! This reads the log and not the queue. Crashes, warnings, refused verdicts and the end of `run` are nowhere
-//! else, and a goal that has left its gate again is not at it any more in the queue. Only the start of a line counts,
-//! which names the kind and the goal. The rest is passed on as it is. docs/PATTERN.md has more on this.
+//! else, and a goal that has left its gate again is not at it any more in the queue. Only the kind,
+//! the goal and a few fixed words after them count. The rest is passed on as it is. docs/PATTERN.md has more on this.
 //!
 //! It changes neither the queue nor the log, and takes no lock. Its own file says how far it has read.
 

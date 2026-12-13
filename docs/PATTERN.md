@@ -1167,8 +1167,8 @@ looks at it miss what came and went in between: a goal that was approved and is 
 looks as if it had never moved. The command would need a copy of the queue to compare with, and the log
 for the rest. The log has everything in its order, and how far it has been read is a single number.
 
-The price is that a program reads the log, which is written for people. Only the first words of a line
-count, which name the kind and the goal, and they are written by the same program. What outside programs
+The price is that a program reads the log, which is written for people. Only the
+kind, the goal and a few fixed words after them count, and they are written by the same program. What outside programs
 get is another form, with a promise.
 An event whose line was never written, because the orchestrator was killed right after the change, is
 missed. The notification about it is lost in the same way.
