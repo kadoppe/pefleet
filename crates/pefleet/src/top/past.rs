@@ -4,7 +4,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
-use super::fire::half_blocks;
 use super::full::{
     Area, BG, BLUE, DIM, GRAY, GREEN, INK, LINE, Look, MID, PINK, RED, SPANS, color, panel,
 };
@@ -346,5 +345,16 @@ fn flow(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: Area,
             free = column;
         }
         hour -= 3600;
+    }
+}
+
+/// Two pixels in one cell, the upper one first
+fn half_blocks(grid: &mut Grid, (x, y): (usize, usize), up: Option<Color>, down: Option<Color>) {
+    match (up, down) {
+        (None, None) => {}
+        // The background has the color too, so that no font leaves a gap.
+        (Some(up), Some(down)) if up == down => grid.set(x, y, '█', up, Some(up), false),
+        (Some(up), _) => grid.set(x, y, '▀', up, down, false),
+        (None, Some(down)) => grid.set(x, y, '▄', down, None, false),
     }
 }

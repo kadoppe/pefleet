@@ -3,11 +3,11 @@
 //!
 //! Of pefleet, this uses nothing but the screen. Whoever wants another view can build it from the same object.
 
-mod fire;
 mod full;
 mod object;
 mod panels;
 mod past;
+mod pulse;
 
 use std::collections::BTreeMap;
 use std::fs;

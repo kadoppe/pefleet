@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::object::{Kind, Steps, at_work, done, goals, list, number, text, under_way};
-use super::{fire, panels, past};
+use super::{panels, past, pulse};
 use crate::screen::{Color, Grid, Style, columns, mix};
 
 pub const BG: Color = [0x03, 0x08, 0x05];
@@ -178,13 +178,13 @@ pub fn draw(object: &Value, look: &Look) -> Grid {
     }
     let steps = Steps::of(object);
     let Layout {
-        fire,
+        pulse,
         upper,
         worker,
     } = layout(object, height);
     head(&mut grid, object, look);
-    fire::draw(&mut grid, object, look, 1, fire);
-    let y = 1 + fire;
+    pulse::draw(&mut grid, object, look, 1, pulse);
+    let y = 1 + pulse;
     let line = Area {
         x: 0,
         y,
@@ -247,8 +247,8 @@ fn too_small(grid: &mut Grid) {
 }
 
 struct Layout {
-    /// Lines of the fire
-    fire: usize,
+    /// Lines of the graph at the top
+    pulse: usize,
     /// Lines of the workers and of what is next to them
     upper: usize,
     /// Lines for each worker
@@ -256,36 +256,36 @@ struct Layout {
 }
 
 /// What gets smaller first when there is not enough room: the line between two workers, their second line, the past,
-/// the fire. After that, some workers are only a number.
+/// the graph at the top. After that, some workers are only a number.
 fn layout(object: &Value, height: usize) -> Layout {
     let limit = number(&object["slots"], "limit").unwrap_or(0);
     let limit = usize::try_from(limit).unwrap_or(0).min(8);
     let workers = at_work(object).len();
     let places = workers.max(limit).max(4);
     // Without the first line, the line of steps, and the last one
-    let rest = |fire: usize| height - fire - 7;
-    for (fire, worker, least) in [
+    let rest = |pulse: usize| height - pulse - 7;
+    for (pulse, worker, least) in [
         (5, 3, rest(5) * 45 / 100),
         (5, 2, rest(5) * 45 / 100),
         (5, 1, rest(5) * 45 / 100),
         (5, 1, 10),
         (3, 1, 10),
     ] {
-        let room = rest(fire) - least;
+        let room = rest(pulse) - least;
         // The places of workers that may still come have no claim when it gets tight.
         let wanted = 2 + worker * if worker == 3 { places } else { workers.max(4) };
         if wanted <= room {
             // What is next to the workers may need more than they do.
-            let upper = wanted.max(panels::right_height(object).min(rest(fire) * 55 / 100));
+            let upper = wanted.max(panels::right_height(object).min(rest(pulse) * 55 / 100));
             return Layout {
-                fire,
+                pulse,
                 upper,
                 worker,
             };
         }
     }
     Layout {
-        fire: 3,
+        pulse: 3,
         upper: rest(3) - 10,
         worker: 1,
     }

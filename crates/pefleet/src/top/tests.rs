@@ -2,7 +2,6 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use super::fire::FIRE;
 use super::full::{self, AMBER, BG, BLUE, CYAN, EMBER, GREEN, INK, Look, PINK, RED, SPANS};
 use super::object::Steps;
 use super::{parse, turn};
@@ -123,29 +122,68 @@ fn a_color_means_the_same_everywhere() {
     }
 }
 
-/// How many cells of the fire have the red of a flame in them
-fn orange(grid: &Grid) -> usize {
-    let cells = (1..6).flat_map(|y| (FIRE..SIZE.0).map(move |x| (x, y)));
-    cells
-        .filter_map(|(x, y)| grid.cell(x, y))
-        .filter(|cell| [cell.fg, cell.bg].iter().any(|[r, g, _]| *r > 60 && r > g))
-        .count()
+/// The columns where a goal got done, below the graph
+fn marks(grid: &Grid) -> Vec<usize> {
+    let mark = |x: &usize| grid.cell(*x, 5).is_some_and(|cell| cell.ch == '▴');
+    let marks: Vec<usize> = (0..SIZE.0).filter(mark).collect();
+    assert!(marks.iter().all(|x| grid.cell(*x, 5).unwrap().fg == EMBER));
+    marks
 }
 
 #[test]
-fn the_fire_is_orange_only_where_a_goal_got_done() {
+fn a_goal_that_got_done_is_one_mark_at_its_time() {
     let mut object = object();
-    let one = orange(&draw(&object));
-    assert!((10..45).contains(&one), "{one}");
-    // The same goal is in three places of the object, and that is one flame.
+    let now = object["as_of"].as_i64().unwrap();
+    // 900 seconds ago. The same goal is in three places of the object.
+    let grid = draw(&object);
+    assert_eq!(marks(&grid), [SIZE.0 - 2 - 90]);
+    let graph = |grid: &Grid| -> Vec<_> {
+        let all = (1..5).flat_map(|y| (0..SIZE.0).map(move |x| (x, y)));
+        all.map(|(x, y)| *grid.cell(x, y).unwrap()).collect()
+    };
     object["done"] = json!([]);
     object["wire"] = json!([]);
-    assert_eq!(orange(&draw(&object)), one);
+    assert_eq!(marks(&draw(&object)), marks(&grid));
     object["goals"][0]["done_at"] = json!(1);
-    assert_eq!(orange(&draw(&object)), 0);
+    let without = draw(&object);
+    assert!(marks(&without).is_empty());
+    // The graph only shows how much the workers did.
+    assert_eq!(graph(&without), graph(&grid));
+    assert!(graph(&grid).iter().any(|cell| cell.ch == '█'));
+    find(&without, "now");
+    // Also if it got done just after the object was begun
+    for at in [now, now + 20] {
+        object["wire"] = json!([{"at": at, "goal": "login", "event": "done"}]);
+        assert_eq!(marks(&draw(&object)), [SIZE.0 - 2]);
+    }
+}
+
+#[test]
+fn a_single_record_is_seen_next_to_many() {
+    let mut object = object();
+    let mut counts = vec![0; 720];
+    counts[600] = 500;
+    counts[719] = 1;
+    object["pulse"]["counts"] = json!(counts);
+    let grid = draw(&object);
+    assert_eq!(grid.cell(SIZE.0 - 2, 4).unwrap().ch, '▁');
+    find(&grid, " 500 ");
+    // Of another length, the values do not fit into the columns.
+    object["pulse"]["every"] = json!(300);
+    assert!(!draw(&object).text().contains("a minute"));
+}
+
+#[test]
+fn the_graph_says_how_far_back_it_goes() {
+    let mut object = object();
     let now = object["as_of"].as_i64().unwrap();
-    object["wire"] = json!([{"at": now, "goal": "login", "event": "done"}]);
-    assert!(orange(&draw(&object)) > 0);
+    let (start, y) = find(&draw(&object), "20m ago");
+    assert_eq!((start, y), (25, 5));
+    // A mark at the same place moves the words, and they are right there too.
+    object["done"] = json!([{"goal": "a", "at": now - 1180}]);
+    let grid = draw(&object);
+    assert_eq!(marks(&grid)[0], 30);
+    assert_eq!(find(&grid, "19m ago"), (32, 5));
 }
 
 #[test]
@@ -159,18 +197,17 @@ fn the_mark_is_there_where_it_has_room() {
     assert_eq!([3, 7, 11].map(lowest), [INK, EMBER, INK].map(|c| ('█', c)));
     assert_eq!([6, 10, 14, 15].map(|x| lowest(x).0), [' '; 4]);
 
-    // With many workers on few lines, the fire has three of them, and they are all for the fire.
+    // With many workers on few lines, the graph has three of them, and all columns.
     let worker = object["goals"][1].clone();
     object["goals"] = (0..20).map(|_| worker.clone()).collect();
-    object["pulse"] = Value::Null;
     let low = Look {
         size: (150, 38),
         ..look(&object)
     };
     let grid = full::draw(&object, &low);
     assert_eq!(find(&grid, " LINE ").1, 4);
-    let start = |y: usize| -> String { (0..6).map(|x| grid.cell(x, y).unwrap().ch).collect() };
-    assert_eq!([1, 2, 3].map(start), ["      ", "      ", " ·····"]);
+    assert_eq!(find(&grid, " 0 ·"), (7, 2));
+    assert_eq!(find(&grid, "rec/min"), (2, 3));
 }
 
 #[test]
@@ -190,7 +227,10 @@ fn only_decoration_moves_by_itself() {
     };
     assert_eq!(cells(&at(0.0, true)), cells(&at(1.7, true)));
     assert_ne!(cells(&at(0.0, false)), cells(&at(1.7, false)));
-    // No word changes: without the fire, the arrows and the block at the end of WIRE, the texts are the same.
+    // The graph at the top changes only with the data.
+    let top = 6 * SIZE.0;
+    assert_eq!(cells(&at(0.0, false))[..top], cells(&at(1.7, false))[..top]);
+    // No word changes: without the arrows and the block at the end of WIRE, the texts are the same.
     let words = |grid: &Grid| -> Vec<String> {
         let text = grid.text().replace(['▸', '█'], "╌").replace('╌', " ");
         // Nor is the last line of interest, which names what the key `m` does.
