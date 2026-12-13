@@ -164,6 +164,24 @@ impl Terminal for Rex {
         self.program.succeeds(&["kill", workspace])
     }
 
+    /// A tab is a window here. Rex takes the one that contains the block of this variable. Without it, it would
+    /// take one that somebody may be looking at.
+    fn name_tab(
+        &self,
+        variable: &dyn Fn(&str) -> Option<String>,
+        name: &str,
+    ) -> Option<Result<(), String>> {
+        let block = variable("REX_BLOCK").filter(|block| !block.is_empty())?;
+        let mut program = self.program.clone();
+        program.env.push(("REX_BLOCK".into(), Some(block.into())));
+        let (renamed, out) = program.merged(&["window", "rename", name]);
+        Some(if renamed {
+            Ok(())
+        } else {
+            Err(beginning(&out))
+        })
+    }
+
     fn notify(&self, title: &str, body: &str) {
         let script = [
             "-e",

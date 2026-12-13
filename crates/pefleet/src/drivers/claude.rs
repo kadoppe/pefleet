@@ -7,6 +7,8 @@
 //!
 //! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
 
+mod conversation;
+
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -15,9 +17,12 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use super::{Background, Harness, LaunchSpec};
+use super::program::Program;
+use super::{Background, Conversation, Harness, LaunchSpec, Running};
 
 pub struct ClaudeCode {
+    /// How to call it for a person. Workers are started with `kind`.
+    pub program: Program,
     /// The kind for Herdr, and the command for Rex.
     pub kind: String,
     /// Arguments for every agent, separated by blanks.
@@ -48,25 +53,17 @@ impl Harness for ClaudeCode {
         if let Some(known) = known.filter(|known| known.is_file()) {
             return Some(known.into());
         }
-        // The directory has the name of the working directory as the agent saw it, which may be the
-        // path with links resolved or the path as given.
-        let mut dirs: Vec<PathBuf> = dir.canonicalize().into_iter().collect();
-        if !dirs.iter().any(|resolved| resolved == dir) {
-            dirs.push(dir.into());
-        }
         let needle = format!("`{token}`");
         let mut newest: Option<(SystemTime, PathBuf)> = None;
-        for dir in dirs {
-            for file in sessions_in(&projects.join(project_name(&dir))) {
-                if !contains(&file, &needle) {
-                    continue;
-                }
-                let Ok(time) = fs::metadata(&file).and_then(|data| data.modified()) else {
-                    continue;
-                };
-                if newest.as_ref().is_none_or(|(best, _)| time > *best) {
-                    newest = Some((time, file));
-                }
+        for file in sessions_of(projects, dir) {
+            if !contains(&file, &needle) {
+                continue;
+            }
+            let Ok(time) = fs::metadata(&file).and_then(|data| data.modified()) else {
+                continue;
+            };
+            if newest.as_ref().is_none_or(|(best, _)| time > *best) {
+                newest = Some((time, file));
             }
         }
         newest.map(|(_, file)| file)
@@ -139,6 +136,36 @@ impl Harness for ClaudeCode {
         }
         open
     }
+
+    fn running(&self) -> Result<Vec<Running>, String> {
+        conversation::running(&self.program)
+    }
+
+    /// One without a message may have left a title and nothing to go on with, so it does not count.
+    fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String> {
+        let files = sessions_of(self.projects.as_ref()?, dir).into_iter();
+        let files = files.filter(|file| title(file).as_deref() == Some(name));
+        let ids = files.filter_map(|file| {
+            let id = file.file_stem()?.to_str()?.to_string();
+            let runs = running.iter().any(|session| session.id == id);
+            (!runs).then_some((self.last_record(&file)?, id))
+        });
+        ids.max().map(|(_, id)| id)
+    }
+
+    fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>) {
+        (self.program.clone(), conversation::arguments(conversation))
+    }
+}
+
+/// The name that a person has given to a session. It is recorded again and again, and the last one counts.
+fn title(session: &Path) -> Option<String> {
+    let lines = all_lines(session).filter(|line| find(line, "\"custom-title\""));
+    let records = lines.filter_map(|line| record(&line));
+    let titles = records.filter(|record| record["type"] == "custom-title");
+    titles
+        .last()
+        .and_then(|title| text_of(&title["customTitle"]))
 }
 
 fn text_of(value: &Value) -> Option<String> {
@@ -150,6 +177,17 @@ fn project_name(dir: &Path) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
+}
+
+/// The files of the sessions that were started in a directory. They are in one with the name of the working
+/// directory as the agent saw it, which may be the path with links resolved or the path as given.
+fn sessions_of(projects: &Path, dir: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = dir.canonicalize().into_iter().collect();
+    if !dirs.iter().any(|resolved| resolved == dir) {
+        dirs.push(dir.into());
+    }
+    let files = dirs.iter().map(|dir| projects.join(project_name(dir)));
+    files.flat_map(|dir| sessions_in(&dir)).collect()
 }
 
 /// The files of sessions in a directory, sorted by name.

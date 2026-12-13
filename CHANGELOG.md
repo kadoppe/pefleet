@@ -15,6 +15,7 @@ pefleet now finds its state from anywhere in a repository. If you run it at the 
 ### Added
 
 - One queue for the whole repository, from every subdirectory and worktree. Another place can be set with `git config pefleet.home`. A wrapper script that only finds the place is no longer needed, and one that sets `PEFLEET_HOME` goes on working.
+- `pefleet orchestrate` starts the session of Claude Code in which you talk about the queue, or resumes it. The session and its tab have a name that you can find, such as `pefleet: my-project`, and there is one for each queue.
 - A setup command gets `PEFLEET_HOME`, also if it is not set in the environment.
 - `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
 

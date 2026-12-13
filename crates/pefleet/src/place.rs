@@ -203,6 +203,18 @@ fn without_main(here: &Path, wish: Option<PathBuf>) -> Result<PathBuf, String> {
 }
 
 impl Place {
+    /// What a person calls the project of this queue. It is the same from everywhere in a repository.
+    pub fn project(&self) -> String {
+        if self.main {
+            return project_in(&self.cwd);
+        }
+        let home = logical(&self.home);
+        match home.parent() {
+            Some(above) if home.ends_with(STATE) => project_in(above),
+            _ => project_in(&home),
+        }
+    }
+
     /// Another queue, the nearest from here up to the top of the working tree, or else the one at the usual place.
     /// It may be a copy for a worker, or the one that the person used before pefleet looked in the main checkout, or
     /// before they set another place. Nothing here can tell.
@@ -266,6 +278,13 @@ fn has_queue(state: &Path) -> bool {
 fn name(here: &Path, dir: &Path) -> PathBuf {
     let mut above = here.ancestors();
     above.find(|name| is_same(name, dir)).unwrap_or(dir).into()
+}
+
+/// The name of a directory, whichever links lead there
+pub fn project_in(dir: &Path) -> String {
+    let real = fs::canonicalize(dir).unwrap_or_else(|_| dir.into());
+    let name = real.file_name().unwrap_or(real.as_os_str());
+    name.to_string_lossy().into_owned()
 }
 
 /// Are these the same directory?

@@ -115,6 +115,30 @@ pefleet clean
 
 The state lives in `.pefleet` at the top of the main checkout. You can run every command from any directory of the repository, also from a subdirectory or another worktree. See [Where the state is](#where-the-state-is).
 
+## Talking to an agent about the queue
+
+You can let an agent add goals, report how they are going, and ask you for decisions. Start a session of Claude Code for that in the terminal you are in, from anywhere in the repository:
+
+```bash
+pefleet orchestrate
+```
+
+- **It has a name that you can find:** `pefleet: ` and the directory of the project, such as `pefleet: my-project`. It is in the list of sessions, and in Herdr and Rex the tab gets it too. `PEFLEET_ORCHESTRATE_NAME` sets another one. The tab keeps the name after the session has ended.
+- **There is one for each queue.** If a session with this name is running, pefleet says where and starts nothing. If one has ended, it goes on. For an empty conversation, type `/clear` in the session. It keeps the name.
+- **Anything else you type goes to Claude Code,** for example `pefleet orchestrate --model opus "How is it going?"`. The settings for the workers, such as `PEFLEET_AGENT_ARGS`, do not count here.
+- **It starts in the main checkout,** and knows where the queue is and that `pefleet help` lists the commands. What it may do without asking is up to your settings for Claude Code.
+
+If a conversation cannot be resumed, begin another one: `pefleet orchestrate --session-id "$(uuidgen)"`. pefleet does not resume anything when you choose a conversation yourself, with this option or with `--resume` or `--continue`.
+
+A session that is running already can get the name by hand. Type `/rename pefleet: my-project` in it, and one of these for the tab. The `!` runs them inside the session:
+
+```text
+! herdr tab rename "$HERDR_TAB_ID" "pefleet: my-project"
+! rex window rename "pefleet: my-project"
+```
+
+From then on, `pefleet orchestrate` finds it. Tell the agent about `pefleet help` yourself.
+
 ## How it works
 
 A **goal** is a piece of work with a prompt. The **daemon** (`run`) repeats a **round** every 20 seconds. In each round it:
@@ -696,6 +720,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand |
 | `rm <id>` | Remove a goal that is not running and has no errand. Its directory under `goals/` is deleted |
 | `clean [id...]` | Remove the worktrees of finished goals |
+| `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
 | `help` | Show the usage |
 | `--version` | Print the version |
 
@@ -803,6 +828,8 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr` or `rex` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](#terminals-and-agents) |
 | `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces |
+| `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
+| `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
 | `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change after sending a prompt |
 | `PEFLEET_READ_LINES` | `400` | Lines of output to search for the declaration |
@@ -841,7 +868,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real run of watchers and errands, on Herdr on macOS:** one goal, with a watcher that looked for conflicts with a local branch. The worker resolved a conflict and then did what a `watch_checks` entry asked for. An errand went on after the daemon was killed, another was cancelled by a rejection, and a done goal got one too. `approve`, `rm` and `clean` were refused during an errand.
 - **Real run of `github/conflicts` and `github/ci`, on Herdr on macOS:** one goal with two stacked pull requests. The remote was local, and a script took the place of the GitHub CLI. The worker asked for a decision about one conflict, carried the solution of the next one up the stack, and fixed a check that failed because of somebody else's commit. Each watcher has also been run on its own for public pull requests on GitHub, without changing them.
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
-- **Never tried for real:** `adopt` without an agent, watchers and errands on Rex, errands with pull requests on GitHub, `quick`, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **Never tried for real:** `orchestrate` in a terminal, `adopt` without an agent, watchers and errands on Rex, errands with pull requests on GitHub, `quick`, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
 
@@ -860,6 +887,8 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
 - A command that never ends looks the same as a slow one.
+- `orchestrate` knows a session by its name alone. Two projects in directories of the same name need a setting, and two calls at the same moment can start two sessions.
+- With `PEFLEET_TRANSCRIPT=0`, `orchestrate` does not find a session that has ended, and starts a new one.
 
 The end of [docs/PATTERN.md](docs/PATTERN.md) has more on these.
 
@@ -879,6 +908,7 @@ packaging/                   what a release needs, with the Homebrew formula
 tests/run.sh                 the test suite for the whole program
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
+tests/fake-claude            stand-in for Claude Code as a person starts it
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
 tests/fake-notify            stand-in for the notification program

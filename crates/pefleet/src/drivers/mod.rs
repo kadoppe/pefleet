@@ -134,6 +134,15 @@ pub trait Terminal: Send + Sync {
 
     fn notify(&self, title: &str, body: &str);
 
+    /// Name the tab that a process with these variables runs in. `None` if it does not run in this terminal.
+    fn name_tab(
+        &self,
+        _variable: &dyn Fn(&str) -> Option<String>,
+        _name: &str,
+    ) -> Option<Result<(), String>> {
+        None
+    }
+
     /// Taking over an agent that somebody else has started, if the terminal can do that.
     fn handover(&self) -> Option<&dyn Handover> {
         None
@@ -213,6 +222,35 @@ pub trait Harness: Send + Sync {
 
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
+
+    /// The sessions that run now, wherever on this machine.
+    fn running(&self) -> Result<Vec<Running>, String>;
+
+    /// The latest session with this name that was started in this directory and is none of the running ones.
+    fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String>;
+
+    /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
+    fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Running {
+    pub id: String,
+    pub name: String,
+    pub dir: PathBuf,
+    /// How a person gets there, in the words of the agent
+    pub how: String,
+}
+
+/// A session in which a person talks to the agent.
+pub struct Conversation<'a> {
+    pub name: &'a str,
+    /// What the agent has to know from the beginning
+    pub briefing: &'a str,
+    /// The id of a session to go on with, unless the words choose one
+    pub resume: Option<&'a str>,
+    /// Arguments from the person
+    pub words: &'a [&'a str],
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

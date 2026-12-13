@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 
 use common::{DAY, Session, Temp, write};
 use pefleet::drivers::claude::ClaudeCode;
+use pefleet::drivers::program::Program;
 use pefleet::drivers::{Background, Harness, LaunchSpec};
 use serde_json::json;
 
 fn claude(projects: &Path) -> ClaudeCode {
     ClaudeCode {
+        program: Program::new("no-claude"),
         kind: "claude".into(),
         args: "--verbose".into(),
         projects: Some(projects.into()),

@@ -12,7 +12,7 @@
 #   - be a single file that can be copied, linked and replaced by a rename
 #   - find pipelines/, prompts/ and extensions/ with the content of this repository
 #   - stay the process that was started, also for run. A wrapper has to use exec
-#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_PS and PEFLEET_NOTIFY instead of the real ones
+#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_CLAUDE, PEFLEET_PS and PEFLEET_NOTIFY instead of the real ones
 #   - read queue.json again for every decision, and replace it with a rename
 #   - share the queue with other versions of pefleet. The lock is the directory queue.json.lock with the PID of
 #     its owner in the file pid, and is stale only if that process is dead. The file comes a moment after the
@@ -40,9 +40,12 @@ setup() {
   # Settings from outside, or from a check in which this suite runs, must not count
   # shellcheck disable=SC2086
   unset ${!PEFLEET_@}
+  # Nor must the terminal in which this suite runs. pefleet would give its tab another name
+  # shellcheck disable=SC2086
+  unset ${!HERDR_@} ${!REX_@}
   # git finds no repository above this directory, wherever TMPDIR is. One at its top would be found
   export GIT_CEILING_DIRECTORIES="${T%/*}"
-  export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex"
+  export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex" PEFLEET_CLAUDE="$ROOT/tests/fake-claude"
   export PEFLEET_BACKEND="${TEST_BACKEND:-herdr}" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   # Every backend reports through the stub, so that no test raises a real desktop notification
   export PEFLEET_NOTIFY="$ROOT/tests/fake-notify"
@@ -4403,6 +4406,18 @@ test_adopt_from_inside_the_worktree() {
   local out; out=$(in_dir elsewhere/below adopt x "X" --steps-file ../../steps.json --branch feature/x --at impl --worktree .. 2>&1)
   has "$out" "worktree  $OLD"; has "$out" "To go back: pefleet rm x"
   eq "$T/repo" "$(field x .cwd)"; eq "$OLD" "$(field x .worktree)"
+}
+
+# --- The session for a person ---------------------------------------------------
+
+test_orchestrate_starts_one_session() {
+  setup_unwrapped; quiet in_dir repo init
+  in_dir linked/sub orchestrate "How is it going?" </dev/null; eq 7 $? "the exit code is that of the agent"
+  has "$(cat "$STUB/claude-started")" "pefleet: repo"; has "$(cat "$STUB/claude-started")" "How is it going?"
+  mv "$STUB/claude-started" "$STUB/before"
+  echo '[{"name": "pefleet: repo", "cwd": "/somewhere", "pid": 23, "sessionId": "0a1b"}]' > "$STUB/claude-sessions.json"
+  has "$(in_dir repo orchestrate 2>&1 </dev/null)" "running already, in /somewhere (process 23)"
+  ng test -e "$STUB/claude-started"
 }
 
 # --- Running the tests --------------------------------------------------------
