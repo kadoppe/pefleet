@@ -1,4 +1,4 @@
-# pefleet
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><source media="(prefers-color-scheme: light)" srcset="docs/logo.svg"><img src="docs/logo.svg" width="36" height="39" alt="Logo: three lanes side by side whose tops sweep up like flames, the middle one orange"></picture> pefleet
 
 pefleet runs several coding agents in parallel from a queue of goals. You write down the work, and pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
 
