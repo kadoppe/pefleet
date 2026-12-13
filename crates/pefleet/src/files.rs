@@ -10,6 +10,7 @@ use pefleet_kernel::{Goal, Status};
 use serde_json::Value;
 
 use crate::drivers::program::Program;
+use crate::drivers::terminals;
 use crate::place::quoted;
 use crate::project;
 use crate::settings::{Settings, Setup};
@@ -73,6 +74,9 @@ pub fn keep(settings: &Settings) -> Result<PathBuf, String> {
         let copies = project::copies(&unfinished);
         fs::create_dir(&copies).map_err(|error| failed(&copies, error))?;
         copy_dir(dir, &copies.join(version))?;
+        if let Some(repo) = &settings.project.repo {
+            project::keep_repo(&unfinished, repo).map_err(|error| failed(&copies, error))?;
+        }
     }
     fs::rename(&unfinished, &copy).map_err(|error| failed(&copy, error))?;
     Ok(copy)
@@ -307,11 +311,21 @@ impl fmt::Display for Flaw {
     }
 }
 
-/// The files that goals refer to and that do not exist or cannot be executed. This is checked when a goal is
-/// added, because otherwise it would come up hours later.
+/// The files and terminals that goals refer to and that do not exist, and extensions that cannot be executed. This is
+/// checked when a goal is added, because otherwise it would come up hours later.
 pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal>) -> Vec<Flaw> {
     let mut missing = Vec::new();
     for goal in goals {
+        // Also if it is done: its worker may still be there for its watchers.
+        if let Some(name) = goal.text("backend")
+            && terminals::find(name).is_none()
+        {
+            let (id, all) = (goal.id(), terminals::names(" "));
+            missing.push(Flaw {
+                why: format!("{id}: there is no terminal called {name} (use one of: {all})"),
+                repair: None,
+            });
+        }
         if matches!(goal.status(), Status::Done { .. }) {
             continue;
         }

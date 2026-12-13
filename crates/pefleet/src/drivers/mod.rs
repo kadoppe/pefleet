@@ -2,7 +2,7 @@
 //!
 //! The drivers report facts and do what they are told. They know neither the queue nor what a goal
 //! is in the middle of, and they read no environment variables: programs and settings come in as
-//! values. What follows from a fact is decided elsewhere.
+//! values, for a terminal through [`terminals::Needs`]. What follows from a fact is decided elsewhere.
 
 pub mod claude;
 pub mod delivery;
@@ -10,10 +10,12 @@ pub mod desktop;
 pub mod git;
 pub mod github;
 pub mod herdr;
+pub mod include;
 pub mod processes;
 pub mod program;
 pub mod reports;
 pub mod rex;
+pub mod terminals;
 pub mod tmux;
 pub mod worktree;
 
@@ -96,8 +98,11 @@ impl fmt::Display for Status {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Presence {
-    /// There is no worker, or the terminal did not answer.
+    /// There is no worker, and the terminal says so.
     Gone,
+    /// The terminal did not say whether there is one. Whoever takes that for [`Presence::Gone`] can start a second
+    /// agent in the same worktree.
+    NoAnswer,
     /// The marker changes whenever the status is reported again.
     Alive { status: Status, marker: String },
 }
@@ -120,6 +125,59 @@ pub struct Probe<'a> {
     pub limit: Duration,
     /// Set when pefleet is told to end, to end the call as well. It does not get the signals of pefleet.
     pub stop: Option<&'static AtomicBool>,
+}
+
+/// The terminal did not answer, or not in a way that says anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NoAnswer;
+
+/// How long a terminal may take for a call. Rounds look at one goal after the other, so one call that hangs would
+/// hold up all of them.
+#[derive(Clone, Debug)]
+pub struct Limits {
+    /// A directory for short-lived files
+    pub scratch: PathBuf,
+    /// For a question, and for everything that nobody waits for
+    pub question: Duration,
+    /// For what changes something that pefleet goes by. Only a safety net, because a start can be slow.
+    pub change: Duration,
+}
+
+impl Limits {
+    pub fn new(scratch: PathBuf) -> Self {
+        Limits {
+            scratch,
+            question: Duration::from_secs(5),
+            change: Duration::from_secs(120),
+        }
+    }
+
+    // Being told to end cuts neither of them off: nobody would know what has become of the call.
+
+    fn question(&self) -> Probe<'_> {
+        Probe {
+            scratch: &self.scratch,
+            limit: self.question,
+            stop: None,
+        }
+    }
+
+    fn change(&self) -> Probe<'_> {
+        Probe {
+            limit: self.change,
+            ..self.question()
+        }
+    }
+}
+
+fn too_late(name: &str, limit: Duration) -> String {
+    format!("{name} did not answer within {}s", limit.as_secs())
+}
+
+/// The same for a call that also starts the agent. Its place is not known then, so the next launch would not find it.
+fn too_late_to_tell(name: &str, limit: Duration) -> String {
+    let late = too_late(name, limit);
+    format!("{late}. The agent may be running all the same, so look before you use continue")
 }
 
 /// What keeps a tool from doing its work, and what a person can do about it.
@@ -293,10 +351,11 @@ pub enum SendAnswer {
 impl SendAnswer {
     /// The answer of a terminal whose command only succeeds or fails. A failure counts as "not typed",
     /// although such a terminal does not promise that.
-    fn from_success(succeeded: bool) -> Self {
-        match succeeded {
-            true => SendAnswer::Accepted,
-            false => SendAnswer::NotTyped,
+    fn from_end(end: End) -> Self {
+        match end {
+            End::Exited(0) => SendAnswer::Accepted,
+            End::TimedOut => SendAnswer::Unknown,
+            _ => SendAnswer::NotTyped,
         }
     }
 }
@@ -364,8 +423,9 @@ pub trait Terminal: Send + Sync {
     /// Type a text and press Enter. Only [`SendAnswer::Arrived`] says that the agent received it.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
-    /// The recent output with wrapped lines joined. Empty if it cannot be read.
-    fn read(&self, worker: &Worker) -> String;
+    /// The recent output with wrapped lines joined. Empty if there is none, and `None` if the terminal did not
+    /// answer.
+    fn read(&self, worker: &Worker) -> Option<String>;
 
     /// The process group of the agent itself.
     fn process_group(&self, worker: &Worker) -> Option<u32>;
@@ -397,10 +457,16 @@ pub trait Terminal: Send + Sync {
 
 /// A target is the name or the pane of an agent.
 pub trait Handover {
+    /// What people call the terminal
+    fn title(&self) -> &'static str;
+
     fn find(&self, target: &str) -> Result<FoundAgent, String>;
 
     /// Without a name, take the present one away.
     fn rename(&self, target: &str, name: Option<&str>) -> Result<(), String>;
+
+    /// The command with which a person does the same as `rename`, to undo what pefleet has done.
+    fn undo(&self, target: &str, name: Option<&str>) -> String;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -412,11 +478,18 @@ pub struct FoundAgent {
 }
 
 /// Show a notification with the user's own command, or else with the terminal of the setting, which
-/// need not be the one a goal runs in. Nobody learns whether it worked.
-pub fn notify(custom: Option<&Program>, terminal: &dyn Terminal, title: &str, body: &str) {
+/// need not be the one a goal runs in. Nobody learns whether it worked. The command may take as long as a question
+/// to a terminal.
+pub fn notify(
+    custom: Option<&Program>,
+    terminal: &dyn Terminal,
+    limits: &Limits,
+    title: &str,
+    body: &str,
+) {
     match custom {
         Some(program) => {
-            program.succeeds(&[title, body]);
+            program.finish(&[title, body], &limits.question());
         }
         None => terminal.notify(title, body),
     }
@@ -472,6 +545,10 @@ pub trait Harness: Send + Sync {
 
     /// The names of the tools that were called and have no result yet, sorted.
     fn open_calls(&self, session: &Path) -> Vec<String>;
+
+    /// Is the last thing in the record a request of the agent itself to its model, without an answer? No if that
+    /// is unclear. What a subagent waits for does not count.
+    fn awaits_model(&self, session: &Path) -> bool;
 
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;

@@ -181,6 +181,7 @@ pub fn decide(
         Event::AskPerson { goal } => work.ask_person(goal)?,
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal } => work.mark(goal, "pending")?,
+        Event::Urgent { goal, on } => work.urgent(goal, *on)?,
         Event::Add { goal } => work.add(goal)?,
         Event::Adopt {
             goal,

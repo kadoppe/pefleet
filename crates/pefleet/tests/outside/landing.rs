@@ -44,6 +44,9 @@ fn quick_trunk_lands_after_the_approval_and_never_pushes() {
         let request = s.last_request("a");
         assert!(request.contains("git merge --ff --no-edit \"refs/heads/main\""));
         assert!(request.contains("Do not push"));
+        assert!(request.contains("What was approved needs no further review"));
+        assert!(request.contains("after the tests have passed goes into `"));
+        assert!(request.contains("/goals/a/notes.md`"));
         assert_eq!(s.status("next"), "pending");
 
         s.finish("a");

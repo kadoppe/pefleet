@@ -11,12 +11,12 @@ $ pefleet list
 ID  STATUS     STEP     QUIET  WAITING-ON        NOTE
 a   done       -        -      -                 -
 b   launching  -        -      -                 -
-c   pending    -        -      after:b,res:ＤＢ  -
+c   pending    -        -      after:b,res:ＤＢ  urgent
 d   pending    -        -      slot              -
 e   waiting    2/2 two  -      (ready)           -
 f   pending    -        -      res:y             -
 g   waiting    -        -      slot              has feedback to address
-h   park       -        -      -                 why\nnot
+h   park       -        -      -                 urgent; why\nnot
 i   park       -        -      -                 meets its completion conditions (check, then accept or done). Parked because: why
 j   park       -        -      -                 -
 k   pending    -        -      res:r             -
@@ -63,6 +63,7 @@ a     running  -     2h30m  -           -
 b     running  -     2h30m  -           waiting for a command (Bash)
 c     running  -     1h30m  -           -
 d     running  -     1h30m  -           waiting for a command (in the background)
+e     running  -     2h30m  -           waiting for the model
 none  running  -     ?      -           -
 ! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next

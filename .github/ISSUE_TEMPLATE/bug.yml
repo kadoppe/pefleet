@@ -1,0 +1,31 @@
+name: Bug
+description: Something does not work as the README says
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Everything here is public.** The output of pefleet, its log and its queue can contain private things, such as paths, names of accounts, projects and branches, and what you have asked an agent to do. Read what you paste, and replace what nobody should see.
+
+        Do not report a vulnerability here. [SECURITY.md](https://github.com/kadoppe/pefleet/blob/main/SECURITY.md) says where.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: With the commands you typed, if you still know them.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `pefleet --version` and `pefleet doctor`
+      description: Run `doctor` where the problem is. It changes nothing. If one of them does not work, paste what it says.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Lines of the log
+      description: Those from around that time, in `pefleet.log` in the directory that `doctor` prints after `State:`. A few are enough. Please do not attach the whole log or the queue.
+      render: text

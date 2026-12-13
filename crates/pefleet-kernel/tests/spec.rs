@@ -28,9 +28,12 @@ struct Expected {
     change: BTreeMap<String, Change>,
     added: Vec<Value>,
     removed: Vec<String>,
+    /// Keys beside `goals` that have another value after the event
+    top: Map<String, Value>,
     #[serde(rename = "do")]
     effects: Vec<Value>,
     refuse: Option<Value>,
+    moves: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -76,6 +79,7 @@ struct View {
     #[serde(default, deserialize_with = "given")]
     next_check: Option<Value>,
     outlook: Option<Value>,
+    openings: Option<Vec<Value>>,
     claimable: Option<Vec<String>>,
     #[serde(default)]
     waits_for: BTreeMap<String, Vec<String>>,
@@ -195,6 +199,14 @@ fn wrong_views(case: &View) -> Vec<String> {
         });
         answers.push(("outlook".into(), outlook.clone(), answer));
     }
+    if let Some(openings) = &case.openings {
+        let found = queue.openings().expect(&case.name);
+        let found = found.iter().map(|opening| {
+            let gate = opening.record["gate"].clone();
+            json!([opening.goal, gate, opening.at(), opening.status])
+        });
+        answers.push(("openings".into(), json!(openings), found.collect()));
+    }
     if let Some(claimable) = &case.claimable {
         let found = queue.claimable(case.config.park_holds);
         let found: Vec<&str> = found.into_iter().map(Goal::id).collect();
@@ -281,6 +293,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         "continue",
         "finish",
         "reset",
+        "urgent",
         "add",
         "adopt",
         "clean",
@@ -338,6 +351,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         goal.extend(change.set.clone());
     }
     goals.extend(expected.added.iter().cloned());
+    after.as_object_mut().unwrap().extend(expected.top.clone());
     let mut actual = decision.queue.to_json();
     let records = ["times", "usage"];
     for record in records.iter().filter(|r| file != format!("{r}.json")) {
@@ -352,6 +366,12 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
     let wanted = Value::from(expected.effects.clone());
     if !same(&effects, &wanted) {
         return Err(format!("expected: {wanted}\nactual:   {effects}"));
+    }
+    if let Some(wanted) = &expected.moves {
+        let moves = json!(times::moves(&queue, &decision.queue, &event, case.now));
+        if !same(&moves, wanted) {
+            return Err(format!("expected moves: {wanted}\nactual:         {moves}"));
+        }
     }
     Ok(())
 }
@@ -383,7 +403,7 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 26] = [
+const EVENTS: [&str; 27] = [
     "learned",
     "launched",
     "launch_failed",
@@ -406,6 +426,7 @@ const EVENTS: [&str; 26] = [
     "accept",
     "finish",
     "reset",
+    "urgent",
     "remove",
     "clean",
     "cleaned",
@@ -413,13 +434,14 @@ const EVENTS: [&str; 26] = [
 ];
 
 /// What a person can do, and where the check of the goal can be then
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 10] = [
     "approve",
     "reject",
     "continue",
     "accept",
     "finish",
     "reset",
+    "urgent",
     "remove",
     "clean",
     "ask_person",

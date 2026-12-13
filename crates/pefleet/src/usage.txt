@@ -9,7 +9,7 @@ Usage: pefleet <command> [arguments]
                              --pipeline NAME     steps from pipelines/NAME.json
                              --artifact PATH     a file that must exist at the end (repeatable)
                              --timeout-min N     --cwd DIR      --base REF
-                             --copy PATH         --setup CMD    --backend herdr|rex|tmux
+                             --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
                              --ask-person        no gate opens without a person, whatever its conditions say
                            --after, --resources, --artifact and --copy add up when they are repeated.
@@ -38,6 +38,9 @@ Usage: pefleet <command> [arguments]
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   ask-person <id>... | --all
                            from now on, no gate of these goals opens without a person
+  opened [--since 12h|2d|"YYYY-MM-DD HH:MM"] [--json]
+                           show which gates opened without a person, the newest last, also those of goals that
+                           were removed
   gates                    print the goals waiting at a gate as JSON (for review tools)
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
@@ -48,6 +51,8 @@ Usage: pefleet <command> [arguments]
   reject <id> <feedback> [--to STEP]
                            send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
   accept <id>              accept a parked goal that has met its conditions since, and move on
+  urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
+                           an agent uses it only when its person asks for it
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)

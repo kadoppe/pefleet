@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
 use super::program::Program;
@@ -13,6 +13,14 @@ pub const ABOUT_ANOTHER: [&str; 4] = [
     "GIT_WORK_TREE",
     "GIT_COMMON_DIR",
     "GIT_INDEX_FILE",
+];
+
+/// Variables that change how git reads the paths in its arguments
+const ABOUT_PATHS: [&str; 4] = [
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
 ];
 
 /// The repository that a directory is in. The directory may also be a linked worktree.
@@ -71,6 +79,12 @@ impl Repo<'_> {
     pub fn toplevel(&self) -> Option<PathBuf> {
         self.ask(&["rev-parse", "--show-toplevel"])
             .map(PathBuf::from)
+    }
+
+    /// The directory that all working trees of the repository share, with links resolved
+    pub fn common(&self) -> Option<PathBuf> {
+        let common = self.ask(&["rev-parse", "--git-common-dir"])?;
+        self.dir.join(common).canonicalize().ok()
     }
 
     /// The path from the top to the directory, without a slash at the end.
@@ -252,15 +266,106 @@ impl Repo<'_> {
         Some(self.dir.join(lock))
     }
 
-    fn paths(&self, args: &[&str]) -> Result<Vec<PathBuf>, String> {
-        let args = self.args(args);
-        let (known, files) = self.git.bytes(&args);
-        if !known {
-            return Err(self.git.merged(&args).1);
+    /// What git ignores and does not track, as it prints it: from the top of the working tree, which this directory has
+    /// to be, and a directory with a slash at its end. One that is ignored as a whole stands for what is in it.
+    pub(super) fn ignored(&self) -> Result<Vec<Vec<u8>>, String> {
+        self.names(&self.args(&[
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ]))
+    }
+
+    /// What git does not track and what matches the patterns in a file, in the same form, also if git does not ignore
+    /// it. Git does not look into the `closed` directories. If one of them matches itself, it is there.
+    pub(super) fn matching(
+        &self,
+        patterns: &Path,
+        closed: &[&Vec<u8>],
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let mut args = self.args(&["ls-files", "-z", "--others", "--ignored", "--directory"]);
+        let mut from = OsString::from("--exclude-from=");
+        from.push(patterns);
+        args.extend([from, "--".into(), ":(top)".into()]);
+        args.extend(closed.iter().map(|dir| {
+            let mut exclusion = b":(exclude,top,glob)".to_vec();
+            for byte in dir.iter() {
+                if b"*?[\\".contains(byte) {
+                    exclusion.push(b'\\');
+                }
+                exclusion.push(*byte);
+            }
+            exclusion.extend(b"**");
+            OsString::from_vec(exclusion)
+        }));
+        self.names(&args)
+    }
+
+    /// The same for what is in these directories, with these patterns
+    pub(super) fn matching_in(
+        &self,
+        patterns: &[&[u8]],
+        dirs: &[&Vec<u8>],
+    ) -> Result<Vec<Vec<u8>>, String> {
+        let mut args = self.args(&["ls-files", "-z", "--others", "--ignored", "--directory"]);
+        args.extend(patterns.iter().map(|pattern| {
+            let mut exclude = b"--exclude=".to_vec();
+            exclude.extend(*pattern);
+            OsString::from_vec(exclude)
+        }));
+        args.push("--".into());
+        args.extend(dirs.iter().map(|dir| exact_path(dir)));
+        self.names(&args)
+    }
+
+    /// Those of these paths that git would ignore here. They need not exist. A directory needs a slash at its end.
+    pub(super) fn ignores(&self, paths: &[&Path]) -> Vec<PathBuf> {
+        let mut input = Vec::new();
+        for path in paths {
+            // Otherwise a colon at the beginning would mean something.
+            input.extend(b"./");
+            input.extend(path.as_os_str().as_bytes());
+            input.push(0);
         }
-        let files = files.split(|byte| *byte == 0);
-        let files = files.filter(|file| !file.is_empty());
-        Ok(files.map(|file| OsStr::from_bytes(file).into()).collect())
+        let args = self.args(&["check-ignore", "-z", "--stdin"]);
+        let names = self.git.made_of(&args, &input);
+        let names = names.split(|byte| *byte == 0);
+        let names = names.filter_map(|name| name.strip_prefix(b"./"));
+        names.map(|name| OsStr::from_bytes(name).into()).collect()
+    }
+
+    /// All files in these directories that git does not track. Another repository in there is one name with a slash at
+    /// its end.
+    pub(super) fn untracked_in(&self, dirs: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, String> {
+        let mut args = self.args(&["ls-files", "-z", "--others", "--"]);
+        args.extend(dirs.iter().map(|dir| exact_path(dir)));
+        self.names(&args)
+    }
+
+    fn paths(&self, args: &[&str]) -> Result<Vec<PathBuf>, String> {
+        let files = self.names(&self.args(args))?;
+        Ok(files
+            .into_iter()
+            .map(|file| OsString::from_vec(file).into())
+            .collect())
+    }
+
+    /// The answer of a command that puts a zero after each name
+    fn names(&self, args: &[OsString]) -> Result<Vec<Vec<u8>>, String> {
+        let mut git = self.git.clone();
+        git.env.extend(ABOUT_PATHS.map(|name| (name.into(), None)));
+        let (known, names) = git.bytes(args);
+        if !known {
+            return Err(git.merged(args).1);
+        }
+        let names = names.split(|byte| *byte == 0);
+        Ok(names
+            .filter(|name| !name.is_empty())
+            .map(Vec::from)
+            .collect())
     }
 
     /// Arguments for what has to be exact. Somebody can put another object in the place of one with `git replace`, and
@@ -307,10 +412,12 @@ impl Repo<'_> {
         Ok(Some(Lead { common, commit }))
     }
 
-    /// What has this name at the top of a commit. Fails if git cannot tell, because nothing would mean something else.
-    pub fn entry(&self, commit: &str, name: &str) -> Result<Option<Entry>, String> {
-        let list = self.exactly(&["ls-tree", "-z", "--full-tree", commit, name])?;
-        Ok(entries(&list)?.pop())
+    /// What has one of these names at the top of a commit. Fails if git cannot tell, because nothing would mean
+    /// something else.
+    pub fn at_top(&self, commit: &str, names: &[&str]) -> Result<Vec<Entry>, String> {
+        let mut args = vec!["ls-tree", "-z", "--full-tree", commit];
+        args.extend(names);
+        entries(&self.exactly(&args)?)
     }
 
     /// All files of a tree, also links and submodules
@@ -331,6 +438,13 @@ impl Repo<'_> {
         let (_, message) = commit.split_once("\n\n")?;
         message.lines().next().map(String::from)
     }
+}
+
+/// An argument for a path from the top, in which no character means anything else
+fn exact_path(path: &[u8]) -> OsString {
+    let mut exact = b":(top,literal)".to_vec();
+    exact.extend(path);
+    OsString::from_vec(exact)
 }
 
 /// What `git ls-tree -z` prints: `MODE TYPE ID<tab>PATH`, each with a zero at the end
