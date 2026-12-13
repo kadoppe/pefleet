@@ -74,12 +74,12 @@
       "index": 1,
       "name": "c/b",
       "answer": "fine",
-      "message": "",
+      "message": "moved it\nand more",
       "token": "t2",
       "commit": "abc"
     },
     "change": {"a": {"set": {"status": "done", "done_at": 10000, "check_state": {"c/b": {"sent": true}}}}},
-    "do": [{"log": "DONE a"}]
+    "do": [{"log": "CHECK a: c/b: moved it"}, {"log": "DONE a"}]
   },
   {
     "name": "a check sends the worker back",

@@ -234,7 +234,7 @@ impl Work<'_> {
             let answer = answer.ok_or(Refusal::need(Need::Check(i)))?;
             let message = &answer.message;
             match answer.answer {
-                Answer::Fine => {}
+                Answer::Fine => self.log_passed(id, name, message),
                 Answer::Fix if warns => {
                     self.update(id, |g| g.warn(name, message, now));
                     let first = text::first_line(message);

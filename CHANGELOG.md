@@ -4,8 +4,18 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+### What you have to do
+
+- **The pipelines have new names.** `overnight` is now `full-pr`, and `quick` is now `quick-pr`. The old names no longer work, so change scripts and aliases that use them. Goals that are already in the queue are not affected. Restart the daemon after the update: while an old one runs, `add` still sees the old names.
+- **`quick-pr` ends with a gate.** Its pull request is watched for conflicts and failed checks like those of `full-pr`, and the goal is done only when you approve it. Goals that wait for it with `--after` wait for that too, and the daemon keeps running until then.
+
 ### Added
 
+- The pipelines `full-trunk` and `quick-trunk`, for work without pull requests. They run all tests before you review, and after your approval they put the work on your local branch. They never push. The README says what happens to your checkout.
+- The checks `suite/ran`, `trunk/merged` and `trunk/land`, which these pipelines use.
+- Checks get `PEFLEET_GOAL_TARGET`, `PEFLEET_GOAL_STATUS` and `PEFLEET_STEP_COMMIT`.
+- If a check passes and prints something, the first line goes to the log.
+- `add` and `adopt` name the pipelines that exist if they do not know the one you asked for.
 - `done`, `reset` and `reject` warn when they free resources while the worker of the goal is still busy.
 - `pefleet times` shows how long goals have spent working, waiting for their turn, parked, at gates and on errands. With an ID, it does so for each step. `--json` is for other programs. Restart the daemon after the update: the times of goals that an older one moves are incomplete, and so are those of goals that are under way now.
 - `list` says how long a goal has been waiting at a gate.
@@ -18,6 +28,7 @@ What users notice, newest version first. The version is that of the program. Bef
 
 - A goal that moves on to a gate with `hold` no longer takes resources that another goal has by now. This could happen after a gate without `hold`, or after `accept` with `PEFLEET_PARK_HOLDS=0`. It now stops at the gate without them, and the log, the notification and `list` say so.
 - A goal with `after: ["a@step"]` no longer starts from a commit from before a rejection, if `a` was sent back and then marked as `done` before it reached the step again. It starts from the end of the branch of `a`.
+- A goal that has no branch to aim at when its worktree is created, for example because of a detached HEAD, no longer gets one at a later step from whatever is checked out by then.
 
 ## 0.4.0 - 2026-12-13
 

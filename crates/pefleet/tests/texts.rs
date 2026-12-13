@@ -863,6 +863,15 @@ fn a_request_with_a_gap_is_not_sent() {
             ),
         ),
         (
+            // Settled as none when the worktree was made, whatever is checked out by now
+            json!({"step": 1, "target": ""}),
+            What::Step,
+            format!(
+                "{}/prompts/all.md uses {{{{target}}}}, but the goal has none",
+                home.display()
+            ),
+        ),
+        (
             errand,
             What::Errand,
             format!(
@@ -952,6 +961,7 @@ fn what_an_extension_learns_about_its_goal() {
     let work = json!({"id": "a", "prompt": "x", "status": "running", "cwd": *stage.dir, "steps": steps,
         "worktree": *stage.dir, "branch": "b", "repo": "/r", "base_commit": "abc", "token": "0a1b",
         "transcript": stage.dir.join("projects/-w/s.jsonl"), "transcript_token": "0a1b",
+        "target": "main", "reached": {"one": {"at": 5, "commit": "def"}},
         "workdir": stage.dir.join("sub"), "attempts": {"one": 3}, "step_started_at": 77});
     let errand = json!({"id": "a", "prompt": "x", "status": "gate", "cwd": *stage.dir, "steps": steps, "step": 1,
         "errand": {"key": "conflict:1 2", "watcher": "w", "at": 88}, "step_started_at": 77});
