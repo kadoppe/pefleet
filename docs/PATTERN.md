@@ -1,6 +1,6 @@
 # Running parallel coding agents from a queue of goals
 
-This document explains the design decisions behind `pefleet.sh`, the minimal implementation in this
+This document explains the design decisions behind pefleet, the minimal implementation in this
 repository, and the reasons for them. The two are meant to be read together.
 
 To run one coding agent, it is enough for a person to watch its terminal. With three or five side by
@@ -79,7 +79,7 @@ time. It says nothing about which one goes first.
 
 Which goals can start should be a function of the queue and nothing else. A goal can start when its
 state is `pending`, every entry in `after` is met, and no other goal holds a resource it declares.
-The minimal implementation puts this in one jq filter, `claimable`. Because it is a function, the
+The minimal implementation puts this in one function, `claimable`. Because it is a function, the
 same calculation can also show why a goal has not started (the WAITING-ON column of `list`).
 
 Which states hold resources is a design choice. Running goals obviously do. The open question is
@@ -155,22 +155,21 @@ contains the process ID of its owner, and is removed if the owner is dead.
 
 **Choosing and claiming under the same lock.** If the lock were released between choosing a goal and
 marking it as launching, two processes could choose the same goal. Exclusion would break in the same
-place. `claim_next` chooses and marks one goal under one lock, and a round repeats this until no
-goal can start or the limit on parallel goals is reached.
+place. So both happen under one lock, for one goal at a time, and a round repeats this until no goal
+can start or the limit on parallel goals is reached.
 
 **A limit on time.** Work has a timeout, and exceeding it parks the goal. The clock starts again
 with each step, and a step can have a timeout of its own. An agent can go on believing that it is
 almost finished. A clock cannot.
 
-**Isolation of failures.** Each goal is processed in a subshell. If collecting the result of one
-goal crashes, the round continues with the others. One warning for shell scripts: errexit is off on
-the left side of `( work ) || cleanup`. The minimal implementation does not use errexit and checks
-failures explicitly.
+**Isolation of failures.** Each goal is processed on its own. If collecting the result of one goal
+crashes, the round continues with the others. This holds for errors that nobody expected too: a panic
+is caught where the work on the goal began. Nothing in memory is used after that, because the queue
+is read again for every decision.
 
-A goal that was parked because its next step could not begin has not crashed. The functions that start
-a step therefore end with an exit status of their own once they have parked the goal and the reason is
-in the queue. The round takes any other failure status for a crash. That includes a goal that could not
-be parked because the queue could not be written.
+A goal that was parked because its next step could not begin has not crashed. Parking is an ordinary
+decision with its reason in the queue. The round takes everything that ended without a decision for a
+crash. That includes a goal that could not be parked because the queue could not be written.
 
 ## How completion is decided
 
@@ -507,7 +506,7 @@ little from a terminal:
 - name the process group of the agent
 - close the place, and show a notification
 
-Each of these is one function per backend. No other part of the script knows which terminal a goal
+Each of these is one function per backend. No other part of the code knows which terminal a goal
 uses.
 
 State is a status plus an opaque marker that changes when the status is reported again. The rest of
@@ -1091,39 +1090,32 @@ was taken over is not created again after it is gone, because a new one under th
 pull request would look like the old one. Setup does not run in a worktree that somebody else has
 prepared.
 
-## Snapshot self-exec: protection against edits while running
+## The files that a daemon started with
 
-An orchestrator runs for a long time, and people want to improve it in the meantime. In a shell
-script, this causes a peculiar accident. bash reads a script bit by bit while it runs it. If the
-file changes, bash continues from the middle of the changed file. With the lines shifted, it fails
-with a syntax error or runs lines nobody intended.
+An orchestrator runs for a long time, and people update or improve it in the meantime. The running
+program itself is safe: the system keeps its file for as long as it runs, also when a new one takes its
+place. But pipelines, prompts and checks are files of their own, and some are read hours after the
+start. An upgrade can remove them, and goals would then be parked for no reason of their own. Or it can
+replace them, and a goal would get the checks of another version in the middle of its work. The same
+happens when agents work on the orchestrator itself and edit its prompts while the daemon runs.
 
-This is likely when agents work on the orchestrator itself. While the daemon runs, an agent in
-another terminal edits the same file.
+The remedy is that the daemon copies these files next to the queue when it starts, and uses the copy
+until it ends. An update or an edit takes effect at the next start. The name of the copy contains the
+process ID of the daemon, and the copy appears as a whole or not at all. So no one takes an old or
+unfinished copy for the right one. The next daemon removes what others have left behind.
 
-The remedy is that the script copies itself when the daemon starts, and then executes the copy.
+Short commands such as `add` and `accept` look whether a daemon is running, and then use its copy. A
+goal therefore gets the same checks, whether the daemon runs them or a person does. The files that
+people write themselves are not copied. They are read where they are, so that an edit applies to the
+next request.
 
-```bash
-if [ -z "${PEFLEET_SNAPSHOT:-}" ] && [ "${1:-}" = "run" ]; then
-  mkdir -p "$PEFLEET_HOME/snapshots" || exit 1
-  snap="$PEFLEET_HOME/snapshots/pefleet.$$.sh"
-  cp "$0" "$snap" || exit 1
-  PEFLEET_SNAPSHOT="$snap" exec bash "$snap" "$@"
-fi
-```
-
-The copy is what runs, so edits to the original do not affect it. They take effect at the next
-start. The environment variable marks the copy, so that it does not copy itself again forever. The
-copy is deleted when the daemon ends.
-
-Short commands such as `add` and `list` do not make a copy, because an edit is unlikely to hit them
-before they have been read. They can, however, work on the same queue with a different version of
-the code than the daemon. Stop the daemon before a change to the format of the queue.
+Commands can still work on the same queue with a different version of the code than the daemon. Stop
+the daemon before a change to the format of the queue.
 
 ## What the minimal implementation does not do
 
-`pefleet.sh` implements what is needed to carry goals through their steps and hand them to a person
-at gates. It does not do the following.
+pefleet implements what is needed to carry goals through their steps and hand them to a person at
+gates. It does not do the following.
 
 - **Adapters for real review tools.** The directory for verdicts exists, but no adapter reads the
   results of a real tool. There is only an example for a fictional one.

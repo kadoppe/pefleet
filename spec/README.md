@@ -3,12 +3,12 @@
 Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller.
 The cases belong to no programming language, so that another implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
-The behaviour is that of `pefleet.sh`, with these exceptions:
+Three rules that are easy to miss:
 
 - The result of a launch is dropped if a person has used `done` or `reset` in the meantime.
-- A refused `accept` changes nothing. `pefleet.sh` keeps the warnings of the checks that had already run.
+- A refused `accept` changes nothing, not even the warnings of the checks that had already run.
 - If a key of any goal has a value of the wrong type, or two goals have the same ID, most events are refused. `finish`, `reset` and `remove` always work,
-  and what a launch or `clean` reports needs only its own goal to be readable. `pefleet.sh` fails where it reads such a key.
+  and what a launch or `clean` reports needs only its own goal to be readable.
 
 ## A case
 
@@ -28,7 +28,7 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 
 | Key | Meaning |
 |---|---|
-| `config` | Settings that differ from the defaults of `pefleet.sh`. Can be missing |
+| `config` | Settings that differ from the defaults. Can be missing |
 | `now` | The time, in seconds since 1970 |
 | `queue` | `queue.json` before the event |
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
