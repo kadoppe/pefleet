@@ -63,6 +63,8 @@ cargo test --workspace --locked
 shellcheck path/to/script    # every script that you changed. tests/run.sh needs -S warning
 ```
 
+The tests of the package for Ubuntu and Debian need `dpkg-deb`, and say so and test nothing where it is missing, as on most Macs. CI has it on Linux. `packaging/try-deb.sh` installs and removes a package in a container, as the release workflow does. Its first lines say how to start it.
+
 GitHub Actions runs all of this except for `shellcheck` on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
 ## What a change needs
@@ -185,8 +187,8 @@ This is for the maintainer. **A version is one commit.** That commit is pushed a
 
    If this fails, see what GitHub has before you go on: `git fetch origin && git merge-base --is-ancestor "$commit" origin/main && echo there`. If it says `there`, only the tag is missing, so go on with `git tag`, or with the last push if the tag exists here. If it does not, and the reason is that `main` has moved on at GitHub, undo the release with `git revert "$commit"`, which also brings the files back. Then pull and begin again.
 
-6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, a version without a section in the changelog, and a commit that still has files in `changelog.d/`. Otherwise it builds and tests, and creates a draft. Read the draft when the run is green.
-7. Publish the draft. Before that, nobody can download the archives without an account.
+6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, a version without a section in the changelog, and a commit that still has files in `changelog.d/`. Otherwise it builds and tests, installs the packages for Ubuntu and Debian once, and creates a draft. Read the draft when the run is green.
+7. Publish the draft. Before that, nobody can download the archives and packages without an account.
 8. Update the formula in the tap, the repository `homebrew-tap` of the same owner. From the top of this repository, with the path of your clone of the tap:
 
    ```bash
