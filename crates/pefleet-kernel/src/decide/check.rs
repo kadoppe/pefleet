@@ -24,7 +24,7 @@ pub(super) struct Checked<'a> {
     pub facts: &'a Facts,
 }
 
-const GIT_IS_SILENT: &str = "git does not say at which commit the work is";
+pub(super) const GIT_IS_SILENT: &str = "git does not say at which commit the work is";
 
 /// There was a commit, and now git names none. So nobody knows whether the work has changed.
 fn is_silent(record: &CheckRun, commit: &str, head: &str) -> bool {

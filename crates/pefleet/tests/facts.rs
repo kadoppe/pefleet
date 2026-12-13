@@ -154,6 +154,14 @@ fn the_record_tells_what_is_still_open() {
                 ..Transcript::default()
             },
         ),
+        (
+            Session::new(1000, TOKEN).asks(1001),
+            Transcript {
+                last: DAY + 1001,
+                model: true,
+                ..Transcript::default()
+            },
+        ),
     ];
     for (session, mut expected) in cases {
         expected.path = s.records(&session);

@@ -91,7 +91,7 @@ impl Look<'_> {
         })
     }
 
-    /// Is the silence short enough to be explained by a command or an agent?
+    /// Is the silence short enough to be explained by a command, an agent or the model?
     fn within_command_limit(&self, quiet: i64) -> bool {
         self.config.stall_command_secs <= 0 || quiet <= self.config.stall_command_secs
     }
@@ -106,10 +106,14 @@ impl Look<'_> {
         Ok(silence.is_some_and(|(t, quiet)| t.agents && self.within_command_limit(quiet)))
     }
 
-    /// What the worker waits for, if it waits for a command. Nothing if that is unclear.
-    fn waiting_on_command(&self, transcript: &Transcript) -> Result<Option<String>, Refusal> {
+    /// What the worker waits for, if it waits for its model or a command. Nothing if that is unclear.
+    fn waiting_on(&self, transcript: &Transcript) -> Result<Option<String>, Refusal> {
         if !self.config.command_wait {
             return Ok(None);
+        }
+        // An idle worker waits for no answer, whatever its record says. A person may have interrupted it.
+        if transcript.model && *self.worker()? == Worker::Working {
+            return Ok(Some(text::MODEL.into()));
         }
         // An agent in the background is part of the worker's process, so there is no process to look for.
         if transcript.agents {
@@ -291,7 +295,7 @@ impl Work<'_> {
         match look.worker()? {
             Worker::Idle | Worker::Done => {
                 if quiet <= self.config.idle_grace_secs
-                    || self.excused_by_command(id, look, transcript, quiet)?
+                    || self.excused(id, look, transcript, quiet)?
                 {
                     return Ok(());
                 }
@@ -308,12 +312,12 @@ impl Work<'_> {
                     }
                     return Ok(());
                 }
-                if self.excused_by_command(id, look, transcript, quiet)? {
+                if self.excused(id, look, transcript, quiet)? {
                     return Ok(());
                 }
                 let quiet = fmt_secs(quiet);
                 let why = match self.goal(id).text("command_wait") {
-                    Some(tools) => format!("stalled: waiting for a command ({tools}) for {quiet}"),
+                    Some(wait) => format!("stalled: {} for {quiet}", text::waiting_for(wait)),
                     None => format!(
                         "stalled: looks busy, but the transcript has been silent for {quiet}"
                     ),
@@ -324,9 +328,9 @@ impl Work<'_> {
         }
     }
 
-    /// Does a command explain the silence of a worker? Keeps `command_wait` up to date, which holds what the
-    /// worker waits for. False if it waits for nothing or for longer than the limit.
-    fn excused_by_command(
+    /// Does a command or the model explain the silence of a worker? Keeps `command_wait` up to date, which
+    /// holds what the worker waits for. False if it waits for nothing or for longer than the limit.
+    fn excused(
         &mut self,
         id: &str,
         look: &Look,
@@ -334,17 +338,18 @@ impl Work<'_> {
         quiet: i64,
     ) -> Result<bool, Refusal> {
         let known = look.goal.text("command_wait");
-        let Some(tools) = look.waiting_on_command(transcript)? else {
+        let Some(wait) = look.waiting_on(transcript)? else {
             if known.is_some() {
                 self.update(id, |g| g.del(&["command_wait"]));
             }
             return Ok(false);
         };
-        if known != Some(&tools) {
-            self.update(id, |g| g.set("command_wait", tools.as_str()));
+        if known != Some(&wait) {
+            self.update(id, |g| g.set("command_wait", wait.as_str()));
             let quiet = fmt_secs(quiet);
             self.log(format!(
-                "INFO {id}: the transcript has been silent for {quiet}, but the worker is waiting for a command ({tools})"
+                "INFO {id}: the transcript has been silent for {quiet}, but the worker is {}",
+                text::waiting_for(&wait)
             ));
         }
         Ok(look.within_command_limit(quiet))
