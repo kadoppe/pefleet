@@ -29,10 +29,14 @@
 #     Workers of another version go on, so names, labels, tokens and the lines of the declaration are the same too
 #   - write the lines of the log, the messages and the reasons for parking with the words that the tests look for.
 #     If a failure inside a round does not end the round, the log says "crashed"
+#
+# The assertions and what runs the tests are in tests/lib.sh
 set -uo pipefail
 unset CDPATH   # with it, cd can print the directory
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
 # pefleet passes every variable that starts with PEFLEET_ on to checks, so this one must not stay in the environment
 PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/target/release/pefleet}"   # an empty path is an error, not the default
 [ -n "${PEFLEET_UNDER_TEST+x}" ] || [ -e "$PEFLEET" ] || { echo "there is no $PEFLEET (build it with: cargo build --release)" >&2; exit 2; }
@@ -47,20 +51,12 @@ GENERAL_ON=herdr
 GENERAL_TESTS=382-3259443123
 
 # --- The environment of each test ---------------------------------------------
-# Each test runs in a subshell with a temporary directory of its own as the working directory.
 setup() {
-  T=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-test.XXXXXX") || exit 1
-  T=$(cd "$T" && pwd -P)
-  cd "$T" || exit 1
-  # Settings from outside, or from a check in which this suite runs, must not count
-  # shellcheck disable=SC2086
-  unset ${!PEFLEET_@}
-  # Nor must the terminal in which this suite runs. pefleet would give its tab another name
+  own_directory
+  # The terminal in which this suite runs must not count either. pefleet would give its tab another name
   # shellcheck disable=SC2086
   unset ${!HERDR_@} ${!REX_@}
-  # git finds no repository above this directory, wherever TMPDIR is. One at its top would be found
-  export GIT_CEILING_DIRECTORIES="${T%/*}"
-  export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex" PEFLEET_CLAUDE="$ROOT/tests/fake-claude"
+  export PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex" PEFLEET_CLAUDE="$ROOT/tests/fake-claude"
   export PEFLEET_BACKEND="$TERMINAL" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   export PEFLEET_TMUX="$ROOT/tests/fake-tmux" PEFLEET_TMUX_ENTER_DELAY=0 PEFLEET_TMUX_READY_SECS=3
   # Under tmux, pefleet also asks Claude Code itself. That must never be the real one
@@ -84,21 +80,10 @@ setup() {
   p init >/dev/null && [ -s "$PEFLEET_HOME/queue.json" ] || fail "init does not create a queue, so nothing can be tested"
 }
 
-# For the worktree tests: create a git repository $T/repo with one commit and move into it.
-# No git config files are read, so that the settings of the user (signing, hooks) cannot interfere.
-setup_repo() {
-  export PEFLEET_WORKTREE=1
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-  export GIT_AUTHOR_NAME=pefleet-test GIT_AUTHOR_EMAIL=test@example.invalid
-  export GIT_COMMITTER_NAME=pefleet-test GIT_COMMITTER_EMAIL=test@example.invalid
-  mkdir -p "$T/repo/sub" && cd "$T/repo" || exit 1
-  git init -q -b main . && echo base > README.txt && echo x > sub/keep.txt
-  git add -A && git commit -q -m "initial"
-  WT="$T/repo.worktrees"
-}
+# For the worktree tests
+setup_repo() { export PEFLEET_WORKTREE=1; repository; }
 
 p() { "$PEFLEET" "$@"; }
-quiet() { "$@" >/dev/null 2>&1; }
 field() { jq -r --arg id "$1" ".goals[] | select(.id == \$id) | $2" "$PEFLEET_HOME/queue.json"; }
 status() { field "$1" .status; }
 # The current step of a goal as list shows it, such as "2/3 review"
@@ -196,12 +181,6 @@ prompts_at_least() { [ "$(calls "^agent prompt pf-$1")" -ge "$2" ]; }
 start_run() { "$PEFLEET" run >/dev/null 2>&1 & RUN_PID=$!; trap stop_started EXIT; }
 # shellcheck disable=SC2086
 stop_started() { kill ${RUN_PID:-} ${WAITERS:-} 2>/dev/null; }
-
-fail() { echo "  NG: $*"; exit 1; }
-eq() { [ "$1" = "$2" ] || fail "${3:-wrong value}: expected '$1', got '$2'"; }
-ok() { "$@" || fail "should succeed: $*"; }
-ng() { if "$@"; then fail "should fail: $*"; fi; }
-has() { case "$1" in *"$2"*) ;; *) fail "${3:-missing text}: '$2' is not in '$1'" ;; esac; }
 
 # --- Static checks ------------------------------------------------------------
 test_no_bare_variable_before_multibyte_char() {
@@ -3265,7 +3244,6 @@ run_ext() {
     PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TRANSCRIPT="${TRANSCRIPT:-}" \
     PEFLEET_STEP_STARTED_AT="${STARTED:-0}" PEFLEET_ERRAND_KEY="${ERRAND:-}" PEFLEET_GITHUB_RETRY_SECS=0 "$ROOT/extensions/$1" 2>&1); RC=$?
 }
-answers() { eq "$1" "$RC" "exit code ($OUT)"; [ -z "${2:-}" ] || has "$OUT" "$2"; }
 # The goal a with two commits on its branch: one.txt and ui/two.txt
 goal_with_work() {
   setup_repo; quiet p add a "A"; behave a working; quiet p tick
@@ -3976,7 +3954,6 @@ work_to_land() {
   APPROVED=$(tip pefleet/a); GOAL_STATUS=running; TARGET=main; tested
 }
 in_a() { ( cd "$WT/a" && eval "$1" ); }
-tip() { git -C "$T/repo" rev-parse "$1"; }
 tested() { tip pefleet/a > "$S/tested"; }
 trunk() { OUT=$(cd "$WT/a" && PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_WORKTREE="$WT/a" PEFLEET_GOAL_BRANCH=pefleet/a \
     PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TARGET="$TARGET" PEFLEET_GOAL_STATUS="$GOAL_STATUS" PEFLEET_STEP_COMMIT="$APPROVED" \
@@ -4861,7 +4838,7 @@ test_suite_runs_against_another_executable() {
 }
 
 test_suite_says_how_to_build_what_it_tests() {
-  mkdir "$T/tests"; cp "$ROOT/tests/run.sh" "$T/tests/"
+  mkdir "$T/tests"; cp "$ROOT/tests/run.sh" "$ROOT/tests/lib.sh" "$T/tests/"
   OUT=$("$BASH" "$T/tests/run.sh" 2>&1); RC=$?; answers 2 "there is no $T/target/release/pefleet (build it with: cargo build --release)"
 }
 
@@ -4897,7 +4874,7 @@ test_suite_runs_each_test_where_its_name_says() {
 test_suite_wants_to_know_where_a_new_test_runs() {
   local name why
   for name in test_new:"set GENERAL_TESTS to" terminl_test_new:"says no group" swapped:"set GENERAL_TESTS to"; do
-    why="${name#*:}"; name="${name%%:*}"; mkdir "$T/$name"
+    why="${name#*:}"; name="${name%%:*}"; mkdir "$T/$name"; cp "$ROOT/tests/lib.sh" "$T/$name/"
     if [ "$name" = swapped ]; then sed 's/^test_stale_lock_is/test_old_lock_is/' "$ROOT/tests/run.sh" > "$T/$name/run.sh"
     else awk -v new="$name() { :; }" '/^# --- Running the tests/ { print new } { print }' "$ROOT/tests/run.sh" > "$T/$name/run.sh"; fi
     OUT=$(PEFLEET_UNDER_TEST="$PEFLEET" "$BASH" "$T/$name/run.sh" stale_lock_is 2>&1); RC=$?; answers 2 "$why"
@@ -5026,17 +5003,12 @@ test_orchestrate_starts_one_session() {
 # A round survives a crash while it handles one goal, and only the log tells. Every executable has to write this word then.
 no_crash() { if grep crashed "$PEFLEET_HOME/pefleet.log" 2>/dev/null; then fail "pefleet crashed"; fi; }
 
-command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
-# Each test runs in a process of its own (--one NAME TERMINAL), so that several can run at the same time.
+whole_test() { setup; "$1"; no_crash; }
+
 if [ "${1:-}" = --one ]; then
   TERMINAL="$3"
   case "$2" in test_*) title="$2" ;; *) title="$2 on $3" ;; esac
-  # "time" writes one line, and everything the test prints is in $out
-  TIMEFORMAT="%R $title"
-  { time out=$( ( setup; "$2"; no_crash ) 2>&1 ); rc=$?; } 2>> "${TMPDIR:-/tmp}/times"
-  if [ "$rc" -eq 0 ]; then printf 'ok    %s\n' "$title"
-  else printf 'FAIL  %s\n%s\n' "$title" "$(sed 's/^/      /' <<<"$out")"; fi
-  exit 0
+  one_test "$2" "$title"; exit 0
 fi
 usage() { echo "usage: tests/run.sh [--group general|herdr|rex|tmux | --all-on herdr|rex|tmux] [--slowest N] [part of a test name]..." >&2; exit 2; }
 one_of() { case " $2 " in *" $1 "*) [ -n "$1" ] ;; *) false ;; esac; }
@@ -5055,10 +5027,7 @@ while :; do
   shift 2
 done
 [ -z "$all_on" ] || [ "$groups" = "general $TERMINALS" ] || usage
-[ $# -gt 0 ] || set -- ""   # every name contains the empty part
-export TMPDIR; TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-tests.XXXXXX") || exit 1
-trap 'rm -rf "${TMPDIR:?}"' EXIT
-declare -F | awk '$3 ~ /test_/ {print $3}' > "$TMPDIR/names"
+collect_tests
 stray=$(grep -vE "^((terminal|${TERMINALS// /|})_)?test_" "$TMPDIR/names" | paste -s -d ' ' -)
 [ -z "$stray" ] || { echo "the beginning of these names says no group, see the top of this file: $stray" >&2; exit 2; }
 general=$(grep '^test_' "$TMPDIR/names" | LC_ALL=C sort)
@@ -5077,36 +5046,6 @@ for group in ${all_on:-$groups}; do
   terminal="$group"; [ "$group" != general ] || terminal="$GENERAL_ON"
   grep -E "$pattern" "$TMPDIR/names" | sed "s/\$/ $terminal/"
 done > "$TMPDIR/runs"
-parts=()
-for part in "$@"; do
-  grep -q -F -- "$part" "$TMPDIR/names" || { echo "no test matches: $part" >&2; exit 2; }
-  parts+=(-e "$part")
-done
-# Only the names count, and not the terminal behind them
-cut -d ' ' -f 1 "$TMPDIR/runs" | grep -n -F "${parts[@]}" | cut -d : -f 1 > "$TMPDIR/lines"
-awk 'NR == FNR { chosen[$1]; next } FNR in chosen' "$TMPDIR/lines" "$TMPDIR/runs" > "$TMPDIR/selected"
-[ -s "$TMPDIR/selected" ] || { echo "no test of this group matches: $*" >&2; exit 2; }
-# On macOS, /usr/bin/git only looks up the real one and starts it. That doubles the cost of every call.
-# A link to the real one would not do: git finds its other files from the path by which it was started
-if [ "$(command -v git)" = /usr/bin/git ] && real=$(xcrun -f git 2>/dev/null) && [ -x "$real" ]; then
-  PATH="$(dirname "$real"):$PATH"
-fi
-cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null); case "$cores" in ""|0*|*[!0-9]*) cores=8 ;; esac
-jobs="${TEST_JOBS:-$cores}"
-< "$TMPDIR/selected" PEFLEET_UNDER_TEST="$PEFLEET" xargs -P "$jobs" -n 2 "$BASH" "$0" --one | tee "$TMPDIR/results"
-n_failed=$(grep -c '^FAIL  ' "$TMPDIR/results"); n_passed=$(grep -c '^ok    ' "$TMPDIR/results")
-n_lost=$(( $(wc -l < "$TMPDIR/selected") - n_passed - n_failed ))
-echo "---"
+choose_tests "$@"
 [ -z "$all_on" ] || groups="all tests on $all_on"
-echo "$n_passed passed, $n_failed failed ($groups)"
-[ "$n_lost" -eq 0 ] || echo "$n_lost ended without a result"
-# Not in a pipe or $( ), where times would tell about the subshell. Its second line is about the finished children
-times > "$TMPDIR/cpu"
-cpu=$(awk -F '[ms ]+' 'NR == 2 { printf "%d", ($1 + $3) * 60 + $2 + $4 }' "$TMPDIR/cpu")
-echo "$SECONDS s elapsed, $cpu s of CPU time, $jobs at a time"
-# One long test can hold up all the others. On a quiet machine none takes as long as the default
-limit="${TEST_SLOW_SECS:-15}"
-slow=$(sort -rn "$TMPDIR/times" | awk -v limit="$limit" '$1 + 0 > limit + 0 { secs = $1; sub(/^[^ ]* /, ""); printf " %s (%.1f s)", $0, secs }')
-[ -z "$slow" ] || echo "longer than $limit s, so shorten them unless the machine is busy:$slow"
-[ "$slowest" -eq 0 ] || sort -rn "$TMPDIR/times" | head -n "$slowest" | awk '{ secs = $1; sub(/^[^ ]* /, ""); printf "%6.1f s  %s\n", secs, $0 }'
-[ "$n_failed" -eq 0 ] && [ "$n_lost" -eq 0 ]
+PEFLEET_UNDER_TEST="$PEFLEET" run_tests "$groups" "$slowest"
