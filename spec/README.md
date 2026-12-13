@@ -34,8 +34,10 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 | `queue` | `queue.json` before the event |
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
+| `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
-| `refuse` | In place of the four keys above: the event is refused, and the queue stays as it is |
+| `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
+| `refuse` | In place of the keys above, from `change` on: the event is refused, and the queue stays as it is |
 
 Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
 
@@ -89,6 +91,9 @@ leave it out: there, the test removes `times` from the goals before it compares 
 In the record, `steps` has the sums up to `at`, and `step` and `state` say what has been counted since then. Both are missing if nothing is being counted.
 `partial` is `true` if a part of the time is not known. `visits` says how often the goal came to the step.
 
+Most cases also have `moves`, one entry for each goal that has come to another step or state, or whose check has asked for a fix. `Move` in `src/times.rs` of the crate describes the keys
+and the events. `was` is the step and the state before, and `since` when that began. `state` is `null`, and `was` too, if the goal is not under way.
+
 ## `usage.json`
 
 This file is about the record of requests, the key `usage` of a goal. Each new `token` adds an entry, so the cases in all other files leave this key out too.
@@ -128,6 +133,7 @@ and at least one of these:
 | `next_check` | The goal whose check begins next, or `null` |
 | `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. The main README explains the keys |
 | `usage` | For each goal named: with these `answers` about its requests, is its record `complete`, and what have its `steps` used? `null` stands for unknown |
+| `openings` | The gates that have opened without a person, the newest last: the goal, the gate, the time, and the status that the goal has now, or `null` if it has been removed |
 | `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done and a gate whose conditions have not answered yet, `waiting_for_a_person` the other goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## `problems.json`

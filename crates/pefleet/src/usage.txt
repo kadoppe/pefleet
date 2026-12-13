@@ -38,6 +38,9 @@ Usage: pefleet <command> [arguments]
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   ask-person <id>... | --all
                            from now on, no gate of these goals opens without a person
+  opened [--since 12h|2d|"YYYY-MM-DD HH:MM"] [--json]
+                           show which gates opened without a person, the newest last, also those of goals that
+                           were removed
   gates                    print the goals waiting at a gate as JSON (for review tools)
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens

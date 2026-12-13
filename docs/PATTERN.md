@@ -39,7 +39,7 @@ A goal moves through these states:
 ```text
 pending ----> launching ----> running ----> done
                ^     |        |  |  |
-               |     |        |  |  +-----> gate ---> (a person approves or rejects)
+               |     |        |  |  +-----> gate ---> (a person approves or rejects, or conditions open it)
                |     |        |  +--------> waiting --+
                |     +--------+-----------> park ---> (a person resumes, accepts, finishes or rejects)
                |                                      |
@@ -665,9 +665,9 @@ The differences between the terminals stay inside the backend functions.
   keep them apart, but the configuration of the first queue would count for all, and ending the server
   of one would end the workers of the others.
 
-The same test suite runs against stubs of all three terminals. A test describes what the worker does, not
-how the terminal reports it, so the rules in this document are checked on each. Only where the
-backends differ on purpose, as with retries at startup, do the expectations differ.
+The tests about the terminal run against stubs of all three, and all others can. A test describes what the
+worker does, not how the terminal reports it, so the same one fits each. Only where the backends differ on
+purpose, as with retries at startup, do the expectations differ.
 
 ## Detecting stalls
 
@@ -983,7 +983,7 @@ look. Approved goals, which only had to be landed, lost as much time to this as 
 So all goals that could go on stand in one line: first those that a person has marked as urgent, then those that
 only have to land, then those under way, then new ones, and within each group in the order of the queue. Nobody
 takes a resource that somebody further ahead needs, whether a goal starts, moves on or is approved. Landings come
-early because they are short and a person has already looked. Goals under way come before new ones because finishing them
+early because they are short and the work has been approved. Goals under way come before new ones because finishing them
 shortens the time that a working tree and a worker are kept around.
 
 Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
@@ -994,6 +994,7 @@ reserve the first one, because holding one resource while waiting for another le
 holds nothing. It is also worth it only if the wait ends by itself. If a goal waits for something that another
 goal holds at a gate or parked, only a person can end that, so it is not in line and nobody keeps clear for it.
 The moment the person does, it is in line again, and the goal that goes on takes nothing new in front of it.
+A gate that is still asking its conditions is different: it answers by itself, so those who wait keep their place.
 
 Nobody can take what the first in line needs, and those who hold it get on by themselves, so the first in
 line always gets its turn. One gap remains: goals under way can pass a new goal for as long as somebody
@@ -1058,8 +1059,9 @@ typical places:
   goals are not the same, because mistakes have different consequences.
 
 Gates directly reduce what parallel work gains. Five goals with three gates each call a person 15
-times. Adding conditions that can be checked mechanically (tests, lint, the format of artifacts) is
-also a way to need fewer gates.
+times. Adding checks that a program can do (tests, lint, the format of artifacts) is
+also a way to need fewer gates. Another one is to let some of them open by themselves, see "Gates that open
+by themselves".
 
 The first step cannot be a gate. If work needs approval before it begins, that decision comes before
 the goal is queued, and is expressed by not queueing it.
@@ -1160,6 +1162,12 @@ depend on what the worker says. For the same reason, the commits of another goal
 need a look, even if they came in before the approval: the person who approved one goal may not know
 that it brings another one.
 
+**After conditions, nobody has looked.** The trust in how a worker resolves conflicts comes from a person who knows
+the work. If the gate opened by itself, the resolved files are compared too: each side must have kept its
+change, and nothing new may be there. Entries that both sides have added to a list still pass, or
+nearly every night would end with the second goal. The check learns from the orchestrator who opened the last gate.
+That is only true for the commit if the landing comes right after the gate.
+
 The person answers with `accept`. The check remembers what it has shown, and lets exactly that pass when
 a person runs it. The record alone would not be enough, because the orchestrator could stop after
 writing it and before anybody was asked.
@@ -1174,6 +1182,48 @@ lands at a time. The step holds a resource for that, and the one for running all
 may have to. Both are taken at once, so there is no deadlock. A goal that is parked while
 landing keeps them. That holds up the others, but it also means that the result is still up to date when
 the person has made room for it.
+
+### Gates that open by themselves
+
+A person who approves every correction of a document without reading it learns to approve without reading. And at
+night nobody approves anything. So a gate can name conditions: programs that look at the result first. If all of
+them agree on the commit with which the goal arrived, the gate opens for that commit. In every other case a person
+decides, as before.
+
+This does not contradict the criterion for a gate. A program still cannot tell whether the work is good. It can tell
+which paths have changed and how much, and a person has said beforehand that for such changes they do not need to
+look. That is a decision about risk, and it can be wrong: a small change can do great harm, and a document can be
+an instruction to agents. The two conditions that come with pefleet go no further than what git can prove. "All tests
+have passed" and "users have to do nothing" are not among them, because both are the word of the worker.
+
+- **Only the gate switches it on.** The person who adds the goal and the settings can only switch it off. Whoever reads
+  the pipeline sees which gates can open, and no setting can open a gate whose author wanted a person there. The most
+  careful one wins.
+- **One commit is approved.** The conditions are asked about the commit of the arrival. If the branch, the
+  worktree or the list of conditions is another one after that, a person decides.
+- **They are asked once.** After a no, the person has been told and may be reading. A gate that then opened under
+  their hands would be worse than one that waits. For the same reason, a goal that was ever rejected is not asked
+  about: the person has seen something in it that the conditions had not.
+- **Whatever is unclear leads to a person.** That goes for a condition that is broken or too slow, for a git that does
+  not answer, and for an orchestrator that ended in the middle. The record that the conditions are due is written
+  together with the arrival, so a crash cannot leave a goal at a gate of which nobody hears.
+- **A person is always faster.** An approval or a rejection counts also while the conditions run. Their late answer
+  finds another record and is dropped.
+- **They have names of their own.** A check says 0 also when it has nothing to look at, and the one that lands the work
+  does more than answer. So only programs below `gate/` can be conditions.
+- **The worker hears nothing of it.** A no is not a request to fix something. A worker that was told "more than 50
+  lines" would make the change smaller, not better.
+- **There is no notification when a gate opens,** because a notification means that somebody is needed. The history
+  of these openings can be looked at later, and it outlives the goal.
+
+The programs compare what git has stored, and not what the repository says about it. A worker can change
+attributes, settings and even the history that git shows, sometimes without meaning to, and then a diff
+leaves something out. What cannot be shown in lines goes to a person. They also compare with the branch that the work
+is meant for, and not with the start of the goal. A goal that started on the work of another one would
+otherwise look small, and bring that work along.
+
+None of this stops a worker that wants to get past the gate. Without a sandbox, it can approve itself. The conditions
+only have to hold against normal work.
 
 ### Receiving verdicts from outside
 
@@ -1209,7 +1259,8 @@ the time the goal arrived there. The time is needed because a goal can arrive at
 than once. After a rejection and the rework, it comes back. If an approval for the earlier visit
 arrives late, the goal and the gate alone do not distinguish it from one for the current visit, and
 results that nobody reviewed would be approved. The adapter gets the three values from the `gates`
-command, which lists the goals waiting at a gate, and copies them into the verdict.
+command, which lists the goals waiting at a gate, and copies them into the verdict. While a gate asks its own
+conditions, the command says so, because perhaps nobody is needed there.
 
 Nothing that arrives is trusted. The following are not applied. They are moved aside with the reason
 and logged.
@@ -1225,8 +1276,8 @@ by command between reading and writing, nothing changes. Each file is claimed by
 it is processed, so that a daemon and a manual round running at the same time do not process it
 twice.
 
-Approvals and rejections are recorded with their origin: a person's command, or the verdict of which
-tool in which file.
+Approvals and rejections are recorded with their origin: a person's command, the verdict of which
+tool in which file, or the conditions of the gate.
 
 A program that can write to this directory can pass gates. By default it is in the same place as the
 state of the orchestrator, and whoever can write there can already change the queue, so this does
@@ -1406,7 +1457,8 @@ began, and while both run, both tell the same. What the forgotten one tells whil
 nobody. That is why a new agent begins with the goals that wait now.
 
 Which events count follows from one rule: those for which a person gets a notification, and those that say
-that something went wrong or came to its end. A nudge is not among them, because the orchestrator deals
+that something went wrong or came to its end. A gate that opened without a person is there too, because no notification
+tells of it. A nudge is not among them, because the orchestrator deals
 with it by itself.
 
 ### Taking over work in progress
@@ -1482,6 +1534,8 @@ run without permission checks. The same push that shares them could run anything
 - **Settings are data, and only a few are allowed.** A script could set anything, depending on the machine, and
   nobody could show its values. The list has what a project may set, not what it may not. So a new setting that
   names a program is refused until somebody decides otherwise.
+- **A project can let gates open.** Its pipelines can name conditions, and it can bring these too. Both are among the files
+  that the person is shown. The setting that turns all conditions off belongs to the person alone.
 - **The person wins over the project.** A tool on somebody's own machine cannot enforce anything, and people would
   switch off a project that gets in their way. Rules are the exception: they add up, because a person usually
   wants to add one and not to copy all.
@@ -1507,6 +1561,8 @@ gates. It does not do the following.
 - **Judging the progress of a command.** A command that never ends is not told apart from a slow
   one. There is only the long limit on waiting for a command or the model. An agent that is stuck while its child
   command is alive also goes unnoticed until that limit or the timeout.
+- **Asking conditions again.** If a gate stays shut only because CI was still running, it does not open later. A check of
+  the step before can wait for CI.
 - **A limit on waiting for people.** A goal that waits for a person for a long time does not trigger
   another notification or end the daemon. The daemon waits until someone acts on the goal or stops
   it.
