@@ -9,7 +9,7 @@
 #     herdr_test_*, rex_test_*, tmux_test_*   only this terminal can do it, or the test needs it. Only there
 #   --group GROUP        only what belongs to general, herdr, rex or tmux
 #   --all-on TERMINAL    every test there is, on herdr, rex or tmux, for a release. Only a test that needs another
-#                        terminal still uses that
+#                        terminal still uses that. TEST_BACKEND=TERMINAL in the environment means the same
 #   --slowest N          list the N slowest ones at the end
 #   PEFLEET_UNDER_TEST   path of the executable to test (default: target/release/pefleet of this repository)
 #   TEST_JOBS            how many tests run at the same time (default: the number of cores)
@@ -4792,7 +4792,8 @@ test_suite_runs_each_test_where_its_name_says() {
     # shellcheck disable=SC2086
     suite "$PEFLEET" $all stale_lock_is; answers 2 "usage: "
   done
-  export TEST_BACKEND=tmux; suite "$PEFLEET" stale_lock_is; answers 2 "TEST_BACKEND is gone"
+  export TEST_BACKEND=tmux; suite "$PEFLEET" stale_lock_is lost_worker_par; answers 0 "2 passed, 0 failed (all tests on tmux)"
+  suite "$PEFLEET" --group rex lost_worker_par; answers 2 "usage: "
 }
 
 test_suite_wants_to_know_where_a_new_test_runs() {
@@ -4941,8 +4942,9 @@ if [ "${1:-}" = --one ]; then
 fi
 usage() { echo "usage: tests/run.sh [--group general|herdr|rex|tmux | --all-on herdr|rex|tmux] [--slowest N] [part of a test name]..." >&2; exit 2; }
 one_of() { case " $2 " in *" $1 "*) [ -n "$1" ] ;; *) false ;; esac; }
-# It used to choose the terminal for all tests. Whoever still sets it would miss the general ones, or run them for nothing.
-[ -z "${TEST_BACKEND+x}" ] || { echo "TEST_BACKEND is gone. Use --group or --all-on, or neither for all tests where they belong" >&2; usage; }
+# The older way to say --all-on. It must not come to mean a group: who still uses it would miss the general tests
+if [ -n "${TEST_BACKEND:-}" ]; then set -- --all-on "$TEST_BACKEND" "$@"; fi
+unset TEST_BACKEND   # some tests run this script again
 slowest=0; groups="general $TERMINALS"; all_on=""
 while :; do
   case "${1:-}" in
