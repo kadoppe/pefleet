@@ -1,6 +1,7 @@
 //! The files that goals refer to by name, and where pefleet keeps those of a goal.
 
 use std::fs;
+use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 
 use pefleet_kernel::json::{get, items, text};
@@ -24,6 +25,66 @@ pub fn shipped(executable: &Path) -> PathBuf {
     let above = place.ancestors().skip(1);
     let mut complete = above.filter(|dir| KINDS.iter().all(|kind| has(dir, kind)));
     complete.next().unwrap_or(place).into()
+}
+
+/// Where a daemon keeps its copy of the shipped files. The PID is part of it, so that nobody takes the copy of
+/// another daemon for that of the one that runs.
+pub fn kept(home: &Path, pid: i32) -> PathBuf {
+    home.join(KEPT).join(pid.to_string())
+}
+
+const KEPT: &str = "shipped";
+
+/// Copy the shipped files for this process, because an upgrade may remove them while it runs. The copy
+/// appears as a whole or not at all.
+pub fn keep(settings: &Settings) -> Result<PathBuf, String> {
+    let copy = kept(&settings.home, std::process::id().cast_signed());
+    let unfinished = copy.with_extension("new");
+    let copied = || {
+        fs::create_dir_all(&unfinished)?;
+        for kind in KINDS {
+            let from = settings.dir.join(kind);
+            // An executable without its files does what it can.
+            if from.is_dir() {
+                copy_dir(&from, &unfinished.join(kind))?;
+            }
+        }
+        fs::rename(&unfinished, &copy)
+    };
+    match copied() {
+        Ok(()) => Ok(copy),
+        Err(error) => Err(format!(
+            "cannot copy the files of pefleet to {}: {error}",
+            copy.display()
+        )),
+    }
+}
+
+/// The files can be read-only, as Homebrew makes them, and stay so. The directories are new ones, so that
+/// [`forget`] can remove it all.
+fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let (path, copy) = (entry.path(), to.join(entry.file_name()));
+        if path.is_dir() {
+            copy_dir(&path, &copy)?;
+        } else {
+            fs::copy(&path, &copy)?;
+        }
+    }
+    Ok(())
+}
+
+/// Remove the copies of daemons that are gone.
+pub fn forget(home: &Path) -> Result<(), String> {
+    let dir = home.join(KEPT);
+    match fs::remove_dir_all(&dir) {
+        Err(error) if error.kind() != ErrorKind::NotFound => {
+            Err(format!("cannot remove {}: {error}", dir.display()))
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Find a file by its name: first the user's own, then the one that comes with pefleet. An absolute path
