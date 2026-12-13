@@ -823,9 +823,22 @@ A worker that stopped at an approval or a settings dialog writes nothing to the 
 Silence alone cannot tell it from a stall, and a nudge would become input for the dialog.
 
 The status makes the difference. Stall detection applies only to a worker that is idle or working.
-If the worker is blocked, the goal is parked before the silence is even looked at, and nothing is
-sent. The status is read again right before a nudge. If it has become blocked by then, the goal is
-parked without sending.
+If the worker is blocked, nothing is sent, however long the silence is. The status is read again right
+before a nudge. If it has become blocked by then, the goal is parked without sending.
+
+**A dialog parks the goal only if it lasts.** At first, pefleet parked at once. But Claude Code refuses some
+commands by itself if nobody answers for two minutes, and then the worker finds another way. Three goals stayed
+parked although their workers went on, two of them for more than 40 minutes. So a person is told at once, and
+the goal is parked after three minutes. If a person answers before that, there is nothing to resume either.
+
+All dialogs get the same wait. Most never go away by themselves, but no terminal says which ones do, and
+the only sign is a text on the screen that nobody promises. For the others, the park comes three minutes
+later, and the person has known from the start.
+
+The goal keeps its slot meanwhile, and the timeout goes on. Between two rounds, one dialog can end and another
+one can open. So if the transcript has something new, the wait counts from there. And it applies only to a worker
+that has its request. One that asks at its start, or before the next request, has nothing that could go
+on, so the goal is parked at once.
 
 This depends on the terminal reporting dialogs as blocked. Herdr did so for the settings dialog that
 appeared right after a reply. Whether every kind of dialog is reported this way is not known.

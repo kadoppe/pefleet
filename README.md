@@ -20,7 +20,7 @@ pefleet itself never pushes or opens pull requests. It moves a branch of yours o
 
 **Agents run with whatever permissions you configure.** pefleet adds no sandbox. A worktree keeps goals out of each other's files, but it does not restrict what an agent can do on your machine.
 
-**pefleet never answers a permission dialog.** When an agent asks for an approval, a folder trust confirmation or an answer, pefleet parks the goal and leaves the dialog to you. Work that should run unattended has to be allowed in the agent's own settings beforehand.
+**pefleet never answers a permission dialog.** When an agent asks for an approval, a folder trust confirmation or an answer, pefleet notifies you and leaves the dialog to you. If nobody answers, the goal is [parked](#a-worker-at-a-dialog). Work that should run unattended has to be allowed in the agent's own settings beforehand.
 
 ## Requirements
 
@@ -117,7 +117,7 @@ From anywhere in the repository, see how it is going:
 pefleet list
 ```
 
-If Claude Code asks something after all, such as whether you trust the folder, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
+If Claude Code asks whether you trust the folder, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
 
 ```bash
 pefleet continue hello
@@ -852,9 +852,19 @@ If GitHub cannot be asked, or the answer is not as expected, the watchers look a
 
 ## When a goal waits for a person
 
-You get a notification when a goal waits for you at a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
+You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
 
 While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
+
+### A worker at a dialog
+
+When a worker asks for an approval or an answer in the middle of its work, you get a notification at once. The goal stays `running`, and `list` shows `at a dialog for 1m20s`. Answer the dialog in the worker's terminal, and the goal goes on. You do not need `continue`.
+
+If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal is parked. An errand fails then, and its goal stays where it is. `PEFLEET_DIALOG_SECS=0` parks at once.
+
+- **Some dialogs go away by themselves.** In auto mode and with `--dangerously-skip-permissions`, Claude Code 2.1.281 and later waits two minutes for an approval of a dangerous `rm`. Then it refuses the command, and the worker looks for another way. Other permission dialogs and questions stay until somebody answers.
+- Until then, the goal keeps its slot and its resources, and its time limit goes on.
+- A dialog that opens at the start of a worker, such as the one about trust, parks the goal at once. So does one that is in front when pefleet wants to send a request. In both cases, use `continue` after you have answered it.
 
 ### Dealing with a parked goal
 
@@ -895,7 +905,7 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 ```
 
 - **Between two calls**, nothing gets lost. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
-- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate or parked now, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
+- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate, parked or at a dialog now, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
 - **Two at the same time** both print what happens while they run. But there is only one memory: what one of them has printed does not come again in a later call, whoever makes it.
 - **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
 - **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.
@@ -920,6 +930,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `gate` | The goal waits at a gate for a person |
 | `opened` | A gate has [opened by itself](#gates-that-open-by-themselves) |
 | `park` | The goal is parked |
+| `dialog` | The worker is [at a dialog](#a-worker-at-a-dialog). If it stays there, the event `park` follows, or `errand_failed`. Nothing follows if it goes on |
 | `ready` | A parked goal now meets its completion conditions |
 | `done` | The goal is done, or a person has marked it as done |
 | `watch` | A [watcher](#watching-goals-that-wait) needs a person |
@@ -1176,7 +1187,7 @@ pefleet measures how long a running worker has been silent. It uses the newest t
 | Waits for a command, idle or busy | `PEFLEET_STALL_COMMAND_SECS` of silence |
 | Looks busy, and waits for an answer of the model | `PEFLEET_STALL_COMMAND_SECS` of silence |
 
-A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message and is parked at once.
+A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message. See [A worker at a dialog](#a-worker-at-a-dialog).
 
 - A worker counts as waiting for a command when the transcript has a tool call without a result, or a background command that has not ended, and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)`, or `(in the background)`, once the silence exceeds the limit that would otherwise apply.
 - pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
@@ -1202,13 +1213,13 @@ The timeout applies to each step, and starts again with each new request and wit
 
 None of them opens a new place in front of what you are looking at.
 
-Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, and its goal is parked. Claude Code is the only agent checked.
+Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, as if it were [at a dialog](#a-worker-at-a-dialog). Claude Code is the only agent checked.
 
 To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. It is cut off after 5 seconds, so let it do in the background what can take longer. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
 
 ### Workers in tmux
 
-tmux does not know what an agent does, so pefleet asks Claude Code. It starts the worker with `--settings` and a file with hooks, which report each request, the end of each turn and the last message. Your own settings and hooks stay in force. Whether the worker sits at a dialog comes from `claude agents --json`. pefleet never guesses from the text on the screen. If one of the two sources is missing, for example because hooks are switched off, the worker counts as blocked and its goal is parked.
+tmux does not know what an agent does, so pefleet asks Claude Code. It starts the worker with `--settings` and a file with hooks, which report each request, the end of each turn and the last message. Your own settings and hooks stay in force. Whether the worker sits at a dialog comes from `claude agents --json`. pefleet never guesses from the text on the screen. If one of the two sources is missing, for example because hooks are switched off, the worker counts as blocked, as if it were [at a dialog](#a-worker-at-a-dialog).
 
 pefleet checks both versions before it opens a session. Claude Code has to be 2.1.335 or later, because that is the first version with a hook for a turn that somebody interrupts. (`claude agents --json` exists since 2.1.145.) tmux has to be 3.2 or later. `PEFLEET_AGENT_ARGS` and `agent_args` cannot contain `--settings`.
 
@@ -1474,6 +1485,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | **Stall detection** | | |
 | `PEFLEET_IDLE_GRACE_SECS` | `120` | Seconds of silence before an idle worker counts as stalled |
 | `PEFLEET_STALL_SECS` | `300` | Seconds of silence before a busy worker counts as stalled. `0` turns this off |
+| `PEFLEET_DIALOG_SECS` | `180` | How long a worker may be [at a dialog](#a-worker-at-a-dialog) before its goal is parked. `0` parks at once |
 | `PEFLEET_COMMAND_WAIT` | `1` | Tell a worker that waits for a command or the model apart from a stalled one |
 | `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command or the model counts as a stall. `0` means no limit |
 | `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript, and read the [tokens](#tokens) from it |
@@ -1519,7 +1531,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
 - What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
-- In tmux, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
+- In tmux, a worker whose state nobody knows is treated as if it were waiting for an approval or an answer, even if there is no dialog. You are notified, and the goal is parked if that lasts.
 - In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.

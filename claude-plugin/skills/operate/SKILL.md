@@ -42,6 +42,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is the normal end.
+- `dialog`: a worker asks for an approval or an answer. Tell the person where it is, and never answer it. Then wait again. When the dialog is answered, or goes away by itself, the goal goes on without `continue`. If it stays, the goal is parked after some minutes, and `park` comes.
 - If the same `error` comes again, it lasts, and would end every call. Report it, and wait again only when its cause is gone.
 - "Letting an agent look after the queue" in the README has all events.
 - Not every event is worth a message. If a goal is done and nobody has to do anything, one line is enough.
