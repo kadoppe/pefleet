@@ -140,7 +140,7 @@ age_nudge() { jq --arg id "$1" '(.goals[] | select(.id == $id)).nudged_at -= 100
 age_start() { jq --arg id "$1" '(.goals[] | select(.id == $id)).started_at -= 3000' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
 
 # Wait until a condition holds (about 15 seconds at most). Usage: wait_until <command...>
-wait_until() { local i=0; until "$@" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 150 ] || return 1; sleep 0.2; done; }
+wait_until() { local i=0; until "$@" >/dev/null 2>&1; do i=$((i + 1)); [ "$i" -lt 300 ] || return 1; sleep 0.1; done; }
 is_status() { [ "$(status "$1")" = "$2" ]; }
 has_field() { [ "$(field "$1" "$2")" != "null" ]; }
 prompts_at_least() { [ "$(calls "^agent prompt pf-$1")" -ge "$2" ]; }
@@ -4177,7 +4177,7 @@ test_suite_runs_against_another_executable() {
   printf '#!/bin/sh\n[ -z "${PEFLEET_UNDER_TEST+x}" ] || touch "%s/leaked"\nexec "%s" "$@"\n' "$T" "$PEFLEET" > another-name
   echo '#!/bin/sh' > nothing; chmod +x another-name nothing
   suite ./another-name test_need_human_parks; answers 0 "1 passed, 0 failed"; ng test -e "$T/leaked"
-  suite ./another-name test_run_survives_; answers 0 "1 passed, 0 failed, 1 skipped"
+  suite ./another-name test_no_bare_variable; answers 0 "0 passed, 0 failed, 1 skipped"
   suite nothing test_need_human_parks; answers 1 "0 passed, 1 failed"
   suite ./absent test_need_human_parks; answers 2 "not an executable file: ./absent"
   suite "" test_need_human_parks; answers 2 "not an executable file"
