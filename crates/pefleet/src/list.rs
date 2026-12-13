@@ -37,7 +37,7 @@ fn row(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> [String; 6
     } else {
         "-".into()
     };
-    let note = note(settings, queue, goal, quiet.long);
+    let note = note(settings, queue, goal, quiet.long, now);
     [
         goal.id().into(),
         if status.is_null() {
@@ -78,7 +78,13 @@ fn quiet(settings: &Settings, goal: &Goal, now: Time) -> Quiet {
     }
 }
 
-fn note(settings: &Settings, queue: &Queue, goal: &Goal, long_quiet: bool) -> Option<String> {
+fn note(
+    settings: &Settings,
+    queue: &Queue,
+    goal: &Goal,
+    long_quiet: bool,
+    now: Time,
+) -> Option<String> {
     let reason = goal.get("park_reason");
     let status = goal.status();
     if matches!(status, Status::Park { .. })
@@ -94,9 +100,13 @@ fn note(settings: &Settings, queue: &Queue, goal: &Goal, long_quiet: bool) -> Op
         return Some(text(reason));
     }
     match status {
-        Status::Gate { .. } => {
+        Status::Gate { since, .. } => {
             let step = goal.cur_step();
             let mut note = "waiting for review".to_string();
+            // Here and not under QUIET, which is the silence of a worker, also during an errand
+            if let Some(since) = since {
+                note += &format!(" for {}", fmt_secs(now.saturating_sub(since).max(0)));
+            }
             if step.as_ref().is_some_and(|step| step.flag("hold")) {
                 note += " (holding resources)";
             }
@@ -162,7 +172,7 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
 }
 
 /// As `@tsv` of jq does it, so that a row stays on one line
-fn escape(cell: &str) -> String {
+pub(crate) fn escape(cell: &str) -> String {
     cell.replace('\\', "\\\\")
         .replace('\t', "\\t")
         .replace('\n', "\\n")
@@ -170,12 +180,12 @@ fn escape(cell: &str) -> String {
 }
 
 /// Line up the columns, as `column -t` does it: two blanks in between, and empty cells left out.
-fn align(rows: &[Vec<String>]) -> String {
+pub(crate) fn align(rows: &[Vec<String>]) -> String {
     let rows: Vec<Vec<&String>> = rows
         .iter()
         .map(|row| row.iter().filter(|cell| !cell.is_empty()).collect())
         .collect();
-    let mut widths = [0; HEAD.len()];
+    let mut widths = vec![0; rows.iter().map(Vec::len).max().unwrap_or(0)];
     for row in &rows {
         for (cell, width) in row.iter().zip(&mut widths) {
             *width = width_of(cell).max(*width);

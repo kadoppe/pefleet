@@ -4,6 +4,11 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+### Added
+
+- `pefleet times` shows how long goals have spent working, waiting for their turn, parked, at gates and on errands. With an ID, it does so for each step. `--json` is for other programs. Restart the daemon after the update: the times of goals that an older one moves are incomplete, and so are those of goals that are under way now.
+- `list` says how long a goal has been waiting at a gate.
+
 ## 0.4.0 - 2026-12-13
 
 pefleet is a program in Rust now, and the bash script `pefleet.sh` is gone. Commands, settings, `queue.json` and everything else in `.pefleet` work as before.

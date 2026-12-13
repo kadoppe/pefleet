@@ -73,6 +73,8 @@ struct View {
     may_stray: BTreeMap<String, bool>,
     watch_order: Option<Vec<String>>,
     outlook: Option<Value>,
+    #[serde(default)]
+    times: BTreeMap<String, Value>,
 }
 
 /// `problems.json`: what is wrong with a queue
@@ -113,7 +115,7 @@ fn rule_data() {
         for case in cases {
             count += 1;
             covered.extend(state_of(&case));
-            if let Err(why) = run(&case) {
+            if let Err(why) = run(&case, name == "times.json") {
                 wrong.push(format!("{name}: {}\n{why}", case.name));
             }
         }
@@ -166,6 +168,10 @@ fn wrong_views(case: &View) -> Vec<String> {
             "summary": found.summary,
         });
         answers.push(("outlook".into(), outlook.clone(), answer));
+    }
+    for (id, times) in &case.times {
+        let answer = json!(goal(id).times(case.now));
+        answers.push((format!("times of {id}"), times.clone(), answer));
     }
     assert!(!answers.is_empty(), "{}: nothing is asked", case.name);
     answers.retain(|(_, expected, actual)| !same(actual, expected));
@@ -220,7 +226,8 @@ fn expand(states: States) -> Vec<Case> {
     cases
 }
 
-fn run(case: &Case) -> Result<(), String> {
+/// `times` says whether the case is about the record of times. The other cases leave it out.
+fn run(case: &Case, times: bool) -> Result<(), String> {
     let queue = Queue::from_json(case.queue.clone())?;
     let mut event = case.event.clone();
     // An event without a stamp is about the present. null stands for a missing one.
@@ -275,7 +282,12 @@ fn run(case: &Case) -> Result<(), String> {
         goal.extend(change.set.clone());
     }
     goals.extend(expected.added.iter().cloned());
-    let actual = decision.queue.to_json();
+    let mut actual = decision.queue.to_json();
+    if !times {
+        for goal in actual["goals"].as_array_mut().unwrap() {
+            goal.as_object_mut().unwrap().shift_remove("times");
+        }
+    }
     if !same(&actual, &after) {
         return Err(format!("expected: {after}\nactual:   {actual}"));
     }

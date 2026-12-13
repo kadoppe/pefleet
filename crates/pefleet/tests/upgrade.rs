@@ -89,6 +89,14 @@ fn goals_that_pefleet_sh_began_go_on() {
     assert_eq!(screen.matches("once more").count(), 1);
     assert_eq!(goal(&stage, "errand")["errands"][0]["result"], "done");
     assert!(goal(&stage, "watched")["errand"]["sent_at"].is_number());
+    // What was before the update is not known.
+    let found = run(&stage, "herdr", &["times", "--json"], "");
+    let found = found.out.replace("NOW", "0");
+    for (id, complete) in [("gate", false), ("busy", false), ("behind", true)] {
+        let line = found.lines().map(serde_json::from_str::<Value>);
+        let mut line = line.map(Result::unwrap).filter(|line| line["goal"] == id);
+        assert_eq!(line.next().unwrap()["complete"], complete, "{id}");
+    }
     // Only the goal that had not begun got a worker.
     assert_eq!(stage.count("calls.log", "agent start"), 1);
 }

@@ -57,6 +57,7 @@ fn a_queue_that_cannot_be_read_stops_every_command() {
             &["check"],
             &["next"],
             &["gates"],
+            &["times"],
             &["add", "a", "x"],
             &["approve", "a"],
             &["reject", "a", "x"],
