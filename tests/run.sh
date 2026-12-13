@@ -1083,22 +1083,6 @@ test_relaunch_reuses_worktree_and_keeps_work() {
   eq 1 "$(git worktree list | grep -c "$WT/a")" "the worktree is not created again"
 }
 
-test_clean_removes_done_worktree_and_keeps_branch() {
-  setup_repo
-  quiet p add a "A"; quiet p add b "B"
-  behave a commit:from-a.txt; behave b working
-  quiet p tick; quiet p tick
-  eq "done" "$(status a)"
-  quiet p clean
-  ng test -e "$WT/a"
-  ok quiet git rev-parse --verify refs/heads/pefleet/a
-  eq "null" "$(field a .worktree)"; eq "pefleet/a" "$(field a .branch)"
-  ok test -d "$WT/b"
-  eq 1 "$(closed)" "only the workspace of the cleaned goal is closed"
-  ng quiet p clean b
-  ok test -d "$WT/b"
-}
-
 test_clean_keeps_worktree_with_uncommitted_changes() {
   setup_repo
   quiet p add a "A"

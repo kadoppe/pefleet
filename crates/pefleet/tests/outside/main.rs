@@ -7,3 +7,4 @@ mod common;
 mod scene;
 
 mod goals;
+mod worktrees;
