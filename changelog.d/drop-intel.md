@@ -1,3 +1,0 @@
-### What you have to do
-
-- **If you have an Intel Mac, build pefleet from source from now on.** There are no more archives for Intel Macs, and `brew install` ends there with a message that says so. `cargo build --release` should still work, but nobody tests it there. [The README](README.md#install) has the steps. An installed 0.6.0 goes on working, and a current Homebrew leaves it alone in `brew upgrade`. If you have an older version, you can still get the archive of 0.6.0 from the [releases](https://github.com/kadoppe/pefleet/releases/tag/v0.6.0). Nothing changes for Macs with Apple silicon and for Linux.

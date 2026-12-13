@@ -130,7 +130,7 @@ impl Engine {
 
     /// Write a line to the log and to the standard error.
     pub fn log(&self, text: &str) {
-        write_entry(&self.settings.log, text);
+        write_entry(&self.settings.home, &self.settings.log, text);
     }
 
     pub fn notify(&self, title: &str, body: &str) {
@@ -161,10 +161,10 @@ pub fn entry(text: &str) -> String {
 
 /// Write an entry to the log and to the standard error. For a daemon in the background, both are the same file, which
 /// then gets it once.
-pub fn write_entry(log: &Path, text: &str) {
+pub fn write_entry(home: &Path, log: &Path, text: &str) {
     let line = entry(text);
     if let Some(dir) = log.parent() {
-        let _ = fs::create_dir_all(dir);
+        create_log_dir(home, dir);
     }
     let file = OpenOptions::new().create(true).append(true).open(log);
     if !file.as_ref().is_ok_and(is_standard_error) {
@@ -174,6 +174,20 @@ pub fn write_entry(log: &Path, text: &str) {
     let written = file.and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
     if let Err(error) = written {
         complain(&format!("cannot write {}: {error}", log.display()));
+    }
+}
+
+/// Create the directory of the log, but never the home: somebody may have moved or removed that while a daemon runs.
+/// If this fails, so does opening the log, which says why.
+fn create_log_dir(home: &Path, dir: &Path) {
+    let Ok(below) = dir.strip_prefix(home) else {
+        let _ = fs::create_dir_all(dir);
+        return;
+    };
+    let mut path = home.to_path_buf();
+    for part in below {
+        path.push(part);
+        let _ = fs::create_dir(&path);
     }
 }
 
