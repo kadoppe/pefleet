@@ -34,7 +34,7 @@ You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
 - bash 3.2 or later, jq 1.6 or later, and git.
-- macOS. Linux has not been tried.
+- macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 
 Versions tried: herdr 0.9.5, Rex 1.0.1, Claude Code 2.1.346.
 
