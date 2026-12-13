@@ -19,8 +19,8 @@ use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, allow, daemon, doctor, facts, files, launch, list, opened, orchestrate, queue_check,
-    rounds, stop, times, tokens, wait,
+    adopt, allow, author, daemon, doctor, facts, files, launch, list, opened, orchestrate,
+    queue_check, rounds, stop, times, tokens, wait,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -29,13 +29,14 @@ const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resou
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
+const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 
 pub type Done = Result<(), Failure>;
 
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept", "doctor"];
+    let waits = ["tick", "run", "accept", "doctor", "extension"];
     if words
         .first()
         .is_some_and(|word| waits.contains(&word.as_str()))
@@ -78,6 +79,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "ask-person" => ask_person(engine, rest),
         "done" => mark(engine, rest, |goal| Event::Finish { goal }),
         "reset" => mark(engine, rest, |goal| Event::Reset { goal }),
+        "urgent" => urgent(engine, rest),
         "rm" => remove(engine, rest),
         "start" => start_daemon(engine),
         "stop" => stop_daemon(engine),
@@ -93,6 +95,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
         "orchestrate" => orchestrate::run(engine, rest),
+        "extension" => author::run(engine, rest),
         _ => Err(Failure::Usage),
     }
 }
@@ -620,6 +623,21 @@ fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Don
     change_and_warn(engine, &id, &event(id.clone()))
 }
 
+/// Put a goal first, or no longer. Nothing but this command leads to the event: it is up to a person.
+fn urgent(engine: &Engine, words: &[&str]) -> Done {
+    need_queue(engine)?;
+    let (id, on) = match words {
+        [id] => (id, true),
+        [id, "--off"] | ["--off", id] => (id, false),
+        _ => return told(URGENT_USAGE),
+    };
+    if id.is_empty() || id.starts_with('-') {
+        return told(URGENT_USAGE);
+    }
+    let goal = id.to_string();
+    change(engine, &Event::Urgent { goal, on })
+}
+
 /// From now on, no gate of these goals opens by itself.
 fn ask_person(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
@@ -703,7 +721,7 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
     thread::spawn(move || tell.send(terminal.state(&handle.worker())));
     match answer.recv_timeout(WARNING_LIMIT) {
         Ok(Presence::Alive { status, .. }) => Some(status),
-        Ok(Presence::Gone) | Err(_) => None,
+        Ok(Presence::Gone | Presence::NoAnswer) | Err(_) => None,
     }
 }
 
@@ -732,7 +750,17 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
     let goal = queue.goal(&id).filter(parked);
-    let alive = goal.is_some_and(|goal| facts::is_there(&engine.settings, goal));
+    let alive = match goal.map(|goal| facts::presence(&engine.settings, goal)) {
+        Some(Presence::Alive { .. }) => true,
+        Some(Presence::Gone) | None => false,
+        // If it is there, the goal must not get a second one.
+        Some(Presence::NoAnswer) => {
+            return told(format!(
+                "{id}: {}, so nobody knows whether its worker is still there. The goal stays parked. Try again when the terminal answers",
+                facts::NO_ANSWER
+            ));
+        }
+    };
     let asked = engine.ask(Some(&id), &|known| Event::Continue {
         goal: id.clone(),
         text: text.into(),
@@ -849,7 +877,11 @@ fn tick(engine: &Engine) -> Done {
 /// does not close it. A goal with a workspace has another worker by now, one that pefleet started.
 fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
     let agent = get(goal.get("adopted"), "agent");
-    if agent.is_null() || !goal.get("workspace").is_null() || !facts::is_there(settings, goal) {
+    if agent.is_null() || !goal.get("workspace").is_null() {
+        return None;
+    }
+    // Without an answer it may be there, and then the person has to know this.
+    if facts::presence(settings, goal) == Presence::Gone {
         return None;
     }
     let name = agent_name(goal.id());

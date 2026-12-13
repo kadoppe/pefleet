@@ -17,9 +17,11 @@ use pefleet_kernel::{Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::daemon;
-use crate::engine::{Engine, Failure, local_time, now, seconds};
+use crate::engine::{Engine, Failure, complain, local_time, now, seconds};
 
 const POSITION: &str = "wait.json";
+/// Without this, the first call looks as if `wait` always printed all of that and ended.
+const FIRST: &str = "This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.";
 const PAUSE: Duration = Duration::from_secs(1);
 /// So many rounds without a daemon are more than a restart, but at most this long
 const ROUNDS_GONE: u32 = 3;
@@ -43,7 +45,10 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         let events = waiting(&queue, now());
         if !events.is_empty() {
             print(&events, json)?;
-            return Ok(position.save(&file)?);
+            position.save(&file)?;
+            // Only now is it true. It is for whoever looks at the output, so it is not among the events.
+            complain(FIRST);
+            return Ok(());
         }
         // If this process is stopped before anything happens, the next one goes on from here.
         position.save(&file)?;
@@ -429,6 +434,7 @@ mod tests {
             "ERRAND a: done",
             "ADOPT a: at 3/3 two (waiting), branch x",
             "MARK a: set to pending by a person",
+            "URGENT a: marked by a person",
             "VERDICT a: approved gate review (by x, y)",
             "RUN started (up to 2 goals, every 20s)",
             "",

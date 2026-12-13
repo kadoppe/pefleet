@@ -36,7 +36,8 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
 | `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
-| `refuse` | In place of the five keys above: the event is refused, and the queue stays as it is |
+| `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
+| `refuse` | In place of the keys above, from `change` on: the event is refused, and the queue stays as it is |
 
 Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
 
@@ -64,6 +65,8 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 `start_check`. If the goal has no running `check_run` with that name, the answer is `stale`. If the record has `cancelled`, or a `token` that is not the one of the goal,
 the record goes away, and the log says so. Nothing else happens.
 
+`urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
+
 `conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
 that sender, or is not `asking` any more, the answer is `stale`.
 
@@ -87,6 +90,9 @@ leave it out: there, the test removes `times` from the goals before it compares 
 
 In the record, `steps` has the sums up to `at`, and `step` and `state` say what has been counted since then. Both are missing if nothing is being counted.
 `partial` is `true` if a part of the time is not known. `visits` says how often the goal came to the step.
+
+Most cases also have `moves`, one entry for each goal that has come to another step or state, or whose check has asked for a fix. `Move` in `src/times.rs` of the crate describes the keys
+and the events. `was` is the step and the state before, and `since` when that began. `state` is `null`, and `was` too, if the goal is not under way.
 
 ## `usage.json`
 

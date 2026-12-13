@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pefleet_kernel::json::{alt, get, text, truthy};
 use pefleet_kernel::{Answer, By, Goal};
@@ -34,53 +34,122 @@ struct Work {
     lock: Option<Share>,
 }
 
-/// Look up what the extension needs, and empty its logs. `lock` is for a check, which inherits it.
-pub fn prepare(settings: &Settings, goal: &Goal, name: &str, lock: Option<Share>) -> Job {
-    Job {
-        work: work(settings, goal, name, lock),
+/// Where an extension keeps its files, and where its two outputs go
+#[derive(Clone, Debug)]
+pub struct Places {
+    pub state: PathBuf,
+    pub out: PathBuf,
+    pub err: PathBuf,
+}
+
+impl Places {
+    /// Those of a goal in the queue. This creates nothing.
+    pub fn of(settings: &Settings, id: &str, name: &str) -> Result<Places, String> {
+        let dir = settings.home.join("extension-logs");
+        let file = |ending| dir.join(format!("{id}.{}.{ending}", name.replace('/', ".")));
+        Ok(Places {
+            state: files::goal_state_path(settings, id)?,
+            out: file("out"),
+            err: file("err"),
+        })
+    }
+
+    /// Create them, with both outputs empty.
+    fn create(&self) -> Result<(), String> {
+        files::create_dir(&self.state)?;
+        let empty = |path: &Path| {
+            path.parent().map_or(Ok(()), fs::create_dir_all)?;
+            File::create(path)
+        };
+        for path in [&self.out, &self.err] {
+            empty(path).map_err(|error| format!("cannot write its output: {error}"))?;
+        }
+        Ok(())
     }
 }
 
-fn work(settings: &Settings, goal: &Goal, name: &str, lock: Option<Share>) -> Result<Work, String> {
-    let path = files::find(settings, "extensions", name).ok_or("there is no such extension")?;
-    let state = files::goal_state(settings, goal.id())?;
-    let (out, err) = logs(settings, goal.id(), name)
-        .map_err(|error| format!("cannot write its output: {error}"))?;
-    let here = Value::from(".");
-    let dir = alt(goal.get("worktree"), goal.get("workdir"));
-    let dir = settings
-        .cwd
-        .join(text(alt(alt(dir, goal.get("cwd")), &here)));
+/// Look up what the extension needs, and empty its logs. `lock` is for a check, which inherits it.
+pub fn prepare(settings: &Settings, goal: &Goal, name: &str, lock: Option<Share>) -> Job {
+    let path = files::find(settings, "extensions", name).ok_or("there is no such extension");
+    let work = path.map_err(String::from).and_then(|path| {
+        let places = Places::of(settings, goal.id(), name)?;
+        work(settings, goal, path, places, lock)
+    });
+    Job { work }
+}
+
+/// The same for a file and for places that the caller has chosen. Nothing else is written.
+pub fn prepare_in(settings: &Settings, goal: &Goal, path: PathBuf, places: Places) -> Job {
+    Job {
+        work: work(settings, goal, path, places, None),
+    }
+}
+
+fn work(
+    settings: &Settings,
+    goal: &Goal,
+    path: PathBuf,
+    places: Places,
+    lock: Option<Share>,
+) -> Result<Work, String> {
+    places.create()?;
+    let dir = dir(settings, goal);
     Ok(Work {
         program: Program {
             path: path.into(),
-            env: environment(settings, goal, state, &dir),
+            env: environment(settings, goal, places.state, &dir),
         },
         dir,
-        out,
-        err,
+        out: places.out,
+        err: places.err,
         limit: settings.extension_limit,
         lock,
     })
 }
 
+/// Where the extensions of a goal run
+pub fn dir(settings: &Settings, goal: &Goal) -> PathBuf {
+    let here = Value::from(".");
+    let dir = alt(goal.get("worktree"), goal.get("workdir"));
+    settings
+        .cwd
+        .join(text(alt(alt(dir, goal.get("cwd")), &here)))
+}
+
+/// What has become of a run
+pub struct Outcome {
+    pub answer: Answer,
+    pub message: String,
+    pub end: End,
+    pub took: Duration,
+}
+
 impl Job {
     /// Run it and wait for its answer. If `stop` is set, it is cut off, and what this returns is no answer.
     pub fn run(&self, stop: &AtomicBool) -> (Answer, String) {
-        match &self.work {
-            Ok(work) => work.run(stop),
-            Err(why) => (Answer::Broken, why.clone()),
+        match self.outcome(stop) {
+            Ok(outcome) => (outcome.answer, outcome.message),
+            Err(why) => (Answer::Broken, why),
         }
+    }
+
+    /// The same, with how it ended. Fails if it could not be prepared.
+    pub fn outcome(&self, stop: &AtomicBool) -> Result<Outcome, String> {
+        self.work
+            .as_ref()
+            .map(|work| work.run(stop))
+            .map_err(String::clone)
     }
 }
 
 impl Work {
-    fn run(&self, stop: &AtomicBool) -> (Answer, String) {
+    fn run(&self, stop: &AtomicBool) -> Outcome {
         let started = |group| {
             if let Some(lock) = &self.lock {
                 lock.note_group(group);
             }
         };
+        let since = Instant::now();
         let end = Run {
             dir: Some(&self.dir),
             err: &self.err,
@@ -91,7 +160,17 @@ impl Work {
             ..Run::new(&self.program, &[], &self.out)
         }
         .run();
+        let took = since.elapsed();
+        let (answer, message) = self.answer(end);
+        Outcome {
+            answer,
+            message,
+            end,
+            took,
+        }
+    }
 
+    fn answer(&self, end: End) -> (Answer, String) {
         let broken = |why: String| (Answer::Broken, why);
         let message = message(&read(&self.out));
         match end {
@@ -115,19 +194,13 @@ impl Work {
     }
 }
 
-/// The files for its two outputs, both empty
-fn logs(settings: &Settings, id: &str, name: &str) -> std::io::Result<(PathBuf, PathBuf)> {
-    let dir = settings.home.join("extension-logs");
-    fs::create_dir_all(&dir)?;
-    let file = |ending| dir.join(format!("{id}.{}.{ending}", name.replace('/', ".")));
-    let logs = (file("out"), file("err"));
-    File::create(&logs.0)?;
-    File::create(&logs.1)?;
-    Ok(logs)
-}
-
 fn read(path: &Path) -> String {
     String::from_utf8_lossy(&fs::read(path).unwrap_or_default()).into_owned()
+}
+
+/// What an extension has written to one of its outputs, for a person to read
+pub fn written(path: &Path) -> String {
+    plain(&read(path)).trim_end().into()
 }
 
 /// All settings, and what an extension may want to know about the goal

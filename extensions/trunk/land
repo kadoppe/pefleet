@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# pefleet-changes: moves the trunk forward
 # Put the work of a goal on the branch it is meant for, the trunk. This check has a side effect: if all is well,
 # it moves the trunk forward to the last commit of the goal. It never forces, never pushes, and does nothing the
 # second time. Where the trunk is checked out, the files are updated with it.

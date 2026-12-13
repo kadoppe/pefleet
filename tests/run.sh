@@ -2862,6 +2862,23 @@ test_blocked_agent_is_parked_even_if_command_is_running() {
   has "$(field a .park_reason)" "an approval or an answer"
 }
 
+test_worker_that_waits_for_the_model_is_not_nudged() {
+  export PEFLEET_STALL_SECS=600
+  quiet p add a "A"; behave a working
+  quiet p tick; age_start a
+  transcript_tool a 700 resolved
+  local file; file="$(transcript_dir a)/session-a.jsonl"
+  jq -cn '{type: "api-request", timestamp: (now - 700 | floor | todate)}' >> "$file"
+  quiet p tick; quiet p tick
+  eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')" "no nudge while waiting for the model"
+  has "$(p list | grep '^a ')" "waiting for the model"
+  eq 1 "$(grep -c 'the worker is waiting for the model' "$PEFLEET_HOME/pefleet.log")" "logged only once"
+  jq -cn '{type: "assistant", timestamp: (now - 690 | floor | todate), message: {role: "assistant", content: [{type: "text", text: "ok"}]}}' >> "$file"
+  quiet p tick
+  eq 2 "$(calls '^agent prompt pf-a')" "a stall once the model has answered"
+  eq "null" "$(field a .command_wait)"
+}
+
 # Write a made-up transcript of a worker that started a command in the background and ended its turn.
 # Usage: transcript_background <id> <seconds> [notified|stopped]   With the third argument, the command has ended
 transcript_background() {
@@ -3771,6 +3788,15 @@ test_run_stays_for_a_watched_done_goal_while_its_worker_lives() {
   ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
 }
 
+# Moving the file away ends the silence: the worker is gone then, and only then the daemon ends
+test_run_stays_for_a_watched_done_goal_whose_terminal_does_not_answer() {
+  export PEFLEET_BACKEND=herdr
+  at_watched_gate a; quiet p approve a; export PEFLEET_WAIT_HUMAN=1
+  touch "$STUB/down"; rm "$STUB/agents/pf-a"; start_run; sleep 2.5; ok kill -0 "$RUN_PID"
+  has "$(p list)" "not watched, because its terminal does not answer"
+  mv "$STUB/down" "$T/down"; ok wait_until test ! -e "$PEFLEET_HOME/daemon.pid"
+}
+
 test_goal_is_not_watched_without_a_free_worker() {
   at_watched_gate a; local n st; n=$(looks a)
   for st in working blocked; do echo "$st 50" > "$STUB/agents/pf-a"; quiet p tick; eq "$n" "$(looks a)" "$st"; done
@@ -4157,6 +4183,17 @@ test_landing_goes_beyond_the_limit() {
   quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; eq running "$(status busy)"; eq pending "$(status more)" "only a landing goes beyond the limit"
   finish busy; quiet p tick; eq "done" "$(status busy)"; eq pending "$(status more)" "the landing has the only slot now"
   finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status more)"
+}
+
+test_one_urgent_goal_goes_beyond_the_limit() {
+  export PEFLEET_MAX_PARALLEL=1
+  quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working
+  quiet p add u "U" --after busy; quiet p add v "V"; behave v working; quiet p add w "W"; behave w working
+  has "$(p urgent u 2>/dev/null)" "u is urgent. It starts as soon as these are done: after:busy (not urgent)"
+  has "$(p urgent v 2>/dev/null)" "The next round starts it"; has "$(p urgent w 2>/dev/null)" "It waits for: slot"
+  has "$(p list | grep '^w ')" "slot"; has "$(p list | grep '^w ')" "urgent"
+  quiet p tick; eq running "$(status v)"; eq running "$(status busy)"; eq "pending pending pending" "$(status more) $(status u) $(status w)" "only one goes beyond the limit, and after stays in force"
+  finish v; quiet p tick; eq "done" "$(status v)"; eq null "$(field v .urgent_at)"; eq running "$(status w)"; eq pending "$(status more)" "the other urgent one comes first"
 }
 
 test_goal_under_way_lets_a_landing_pass() {

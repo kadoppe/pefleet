@@ -505,6 +505,13 @@ impl Player {
         Some(self.play(event))
     }
 
+    /// A person puts a goal first, or takes that back.
+    pub fn turn_about_urgency(&mut self) -> Option<Turn> {
+        let goal = self.any_goal()?.id().to_string();
+        let on = self.rng.chance(75);
+        Some(self.play(Event::Urgent { goal, on }))
+    }
+
     fn any_goal(&mut self) -> Option<Goal> {
         let goals = self.queue.goals();
         (!goals.is_empty()).then(|| self.rng.pick(goals).clone())
@@ -614,6 +621,10 @@ impl Player {
     fn person(&mut self) -> Option<Event> {
         let goal = self.any_goal()?;
         let id = goal.id().to_string();
+        if self.rng.chance(10) {
+            let on = self.rng.chance(75);
+            return Some(Event::Urgent { goal: id, on });
+        }
         let by = Origin {
             source: "human".into(),
             via: "cli".into(),
@@ -812,7 +823,8 @@ impl Player {
                     0 => Worker::Gone,
                     1 => Worker::Blocked,
                     2 => Worker::Other("unknown".into()),
-                    3..8 => Worker::Working,
+                    3 => Worker::NoAnswer,
+                    4..8 => Worker::Working,
                     8..12 => Worker::Done,
                     _ => Worker::Idle,
                 })
@@ -826,6 +838,7 @@ impl Player {
                         tools: ["", "", "Bash"][self.rng.below(3)].into(),
                         background: self.rng.chance(15),
                         agents: self.rng.chance(15),
+                        model: self.rng.chance(15),
                     }),
                 })
             }

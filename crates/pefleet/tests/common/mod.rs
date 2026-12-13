@@ -21,7 +21,7 @@ use pefleet::drivers::program::Program;
 use pefleet::drivers::reports::Reports;
 use pefleet::drivers::rex::Rex;
 use pefleet::drivers::tmux::{Tmux, server_for};
-use pefleet::drivers::{Fact, Level};
+use pefleet::drivers::{Fact, Level, Limits};
 use pefleet::settings::{Given, Loaded, Settings, Stop, load};
 use serde_json::{Value, json};
 
@@ -121,11 +121,16 @@ impl Stage {
         program
     }
 
+    /// Those of the real program. So a slow machine does not make a test fail.
+    pub fn limits(&self) -> Limits {
+        Limits::new(self.dir.to_path_buf())
+    }
+
     pub fn herdr(&self) -> Herdr {
         Herdr {
             program: self.fake("herdr"),
             read_lines: 400,
-            scratch: self.dir.to_path_buf(),
+            limits: self.limits(),
             handover_limit: Duration::from_secs(10),
             stop: None,
             inside: true,
@@ -136,6 +141,7 @@ impl Stage {
         Rex {
             program: self.fake("rex"),
             ps: self.fake("ps"),
+            limits: self.limits(),
             read_lines: 400,
             ready_secs: 3,
             enter_delay: Duration::ZERO,
@@ -171,6 +177,7 @@ impl Stage {
             },
             program,
             ps: self.fake("ps"),
+            limits: self.limits(),
             read_lines: 400,
             ready_secs: 3,
             enter_delay: Duration::ZERO,
@@ -490,6 +497,19 @@ impl Session {
         self.0.push(serde_json::json!({
             "type": "queue-operation", "timestamp": time(at), "content": text
         }));
+        self
+    }
+
+    /// A request to the model
+    pub fn asks(mut self, at: i64) -> Self {
+        self.0
+            .push(serde_json::json!({"type": "api-request", "timestamp": time(at)}));
+        self
+    }
+
+    /// A record of any kind
+    pub fn has(mut self, record: serde_json::Value) -> Self {
+        self.0.push(record);
         self
     }
 

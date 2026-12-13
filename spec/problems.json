@@ -350,5 +350,13 @@
     },
     "problems": [],
     "unreadable": "cannot read queue.json: a: check_state: waits: not a number"
+  },
+  {
+    "name": "a mark for an urgent goal that is no time",
+    "queue": {
+      "goals": [{"id": "a", "urgent_at": "now"}]
+    },
+    "problems": [],
+    "unreadable": "cannot read queue.json: a: urgent_at: not a number"
   }
 ]

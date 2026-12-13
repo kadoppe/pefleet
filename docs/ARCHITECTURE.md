@@ -62,14 +62,17 @@ This is what keeps it free of input and output:
 | `own.rs` | Asking again whether the files in the state are the person's own, before they are used |
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
+| `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
+| `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. Nothing is decided by it |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, so it has to know the terminals and agents by name |
 | `project.rs` | What a project brings in `.pefleet-project`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid and the files it names exist |
 | `stop.rs` | Being told to end |
+| `scratch.rs` | A directory for short-lived files outside of the state |
 
 Three things hold for all of them:
 

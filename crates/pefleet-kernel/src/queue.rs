@@ -211,6 +211,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("check_moves", Type::Number),
     ("conditions", Type::Keys(CONDITIONS_KEYS)),
     ("adopted", Type::Object),
+    ("urgent_at", Type::Number),
 ];
 
 /// A time limit
@@ -395,6 +396,11 @@ impl Goal {
             },
             other => Status::Other(other.into()),
         }
+    }
+
+    /// Has a person put it first?
+    pub fn is_urgent(&self) -> bool {
+        self.time("urgent_at").is_some()
     }
 
     pub fn has_errand(&self) -> bool {

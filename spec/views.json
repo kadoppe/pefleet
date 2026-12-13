@@ -236,6 +236,31 @@
     }
   },
   {
+    "name": "urgent goals are ahead of everybody, and one of them needs no free slot",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running"},
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"], "urgent_at": 5},
+        {"id": "d", "prompt": "do d", "status": "pending", "urgent_at": 4},
+        {"id": "e", "prompt": "do e", "status": "pending", "after": ["a"], "urgent_at": 3}
+      ]
+    },
+    "claimable": ["c", "d"],
+    "waits_for": {"b": ["turn:c"], "c": [], "d": ["slot"], "e": ["after:a"]}
+  },
+  {
     "name": "a landing needs no free slot, and takes one",
     "config": {"max_parallel": 1},
     "now": 10000,
