@@ -12,6 +12,7 @@ use crate::effect::{Decision, Effect, Kind, Refusal, What};
 use crate::event::Event;
 use crate::queue::{Goal, Queue, Stamp};
 use crate::status::Time;
+use crate::waits::in_words;
 use crate::{problems, text, times};
 
 /// Decide what follows from an event. Nothing has happened yet when this returns: the caller writes the queue,
@@ -395,10 +396,7 @@ impl Work<'_> {
             Launching => self.effects.push(Effect::Launch { goal: id.into() }),
             Waiting { .. } => {
                 let goal = self.goal(id);
-                let why = self
-                    .queue
-                    .waiting_on(goal, self.config.park_holds)
-                    .join(",");
+                let why = in_words(&self.queue.waiting_on(goal, self.config.park_holds));
                 let step = goal.step_label();
                 self.log(format!(
                     "WAIT {id}: step {step} waits for its resources ({why})"

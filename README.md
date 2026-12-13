@@ -275,7 +275,67 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 
 `working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
 
-`.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. No command shows it yet. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
+`.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. [`pefleet state`](#the-whole-queue-for-other-programs) shows it. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
+
+### The whole queue for other programs
+
+`pefleet state` prints one JSON object on one line, for programs that show the queue:
+
+```console
+$ pefleet state | jq -c '.goals[] | {goal, status, waits_for}'
+{"goal":"search","status":"running","waits_for":[]}
+{"goal":"filter","status":"pending","waits_for":[{"kind":"resource","resource":"db","goals":["search"],"step":null}]}
+```
+
+- It changes nothing, takes no lock and asks no terminal, so you can call it every few seconds. But it reads the transcripts of the workers that are at work, which takes longer if they are long.
+- `--span` is how far back `trace` goes: `30m`, `3h` or `7d`. The default is `3h`.
+- **`--work` adds what the workers use their tools for.** These texts can contain secrets, for example in a command. Without it, they are `null`. No prompts, feedback or screens are in there in any case. But the reasons for which goals are parked and the notes of watchers are, as in `list`, so do not publish the object without a look.
+- If the queue cannot be read, `queue.problem` says why, `goals` is empty, and the exit code is 1. The message is also on the standard error.
+
+All times are in seconds since 1970, and durations in seconds.
+
+| Key | Meaning |
+|---|---|
+| `as_of` | The time at which all of this is right |
+| `queue` | `name` of the project, `home` (the directory with the state) and `problem` |
+| `daemon` | `pid`, `version` and `since` of the daemon, or `null` if none runs. The last two are `null` if the history does not know it |
+| `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` |
+| `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if it is free |
+| `order` | The goals that wait for their turn, the next one first. See [Who goes first](#who-goes-first). Goals that need something that only a person can free are not in it |
+| `bottleneck` | What most goals in line wait for in the end, or `null`. See below |
+| `goals` | The goals, see below |
+| `pulse` | How busy the workers are: `counts` has the number of records that they wrote in each part of the last hour. A part has `every` seconds |
+| `quiet_from` | After so many seconds of silence, a worker is worth a look. It is half of `PEFLEET_STALL_SECS`, and `null` if that is 0 |
+| `history_since` | When the [history](#where-the-time-goes) begins, or `null` |
+| `span` | How many seconds `trace` goes back |
+| `trace` | Where goals were, also removed ones: `goal`, `step` with its `index` from 0, `of` how many, whether it is a `gate`, its `resources`, `state` as `now` in `times`, `from` and `to`, which is `null` for the present |
+| `done` | `goal` and `at` for everything that got done within `span`, and at least within the last 24 hours |
+| `wire` | The last 100 events, oldest first: `at`, `goal`, `event`, `step`, `tool` and `text`. `event` is `tool` for a call by a worker in the last hour. The others are those of the history |
+
+A goal has these keys:
+
+| Key | Meaning |
+|---|---|
+| `goal`, `status`, `step` | The ID, the [status](#goal-status) and the name of the current step |
+| `steps` | All steps, with `name`, `gate` and `resources` |
+| `since` | Since when the goal has been in its present state, or `null` if that is not known or it is not under way |
+| `done_at` | When it got done |
+| `needs_person` | What only a person can do, or `null`. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now) or `watch` (a watcher found something at a done goal). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, and `commit` the one that the goal had when it got there |
+| `waits_for` | What a goal waits for that has not started or waits for its turn. `kind` is `after` (the goal in `goals` has to be done, or to come to `step`), `resource` (the `goals` hold it), `turn` (it is free, but the one in `goals` goes first), `slot` or `check` (a check of the goal itself has to end). Empty if the next round starts the goal |
+| `holds` | The resources that it holds |
+| `holds_up` | The goals that cannot go on before this one does, also because of others in between |
+| `quiet`, `record_at` | How long the worker has been silent, as QUIET in `list`, and when it wrote its last record. `null` if it is not at work |
+| `doing` | The call of a tool that has not ended, with `open` as `true`, or else the last one since the request: `tool`, `at`, `open` and `text` |
+| `busy_with` | `check` while a check runs for the goal, `errand` while its worker is on one, otherwise `null` |
+| `activity` | The number of records that the worker wrote in each of the last 60 minutes |
+| `times` | The keys `since`, `complete`, `now` and `steps` of [`times --json`](#where-the-time-goes) |
+| `branch`, `worktree`, `target` | Where the work is and where it goes |
+| `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is always `null` in this version |
+| `commands`, `diff` | Always `[]` and `null` in this version |
+
+There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it.
+
+These keys keep their meaning, and all of them are always there, also if there is nothing to say. Later versions can add keys, and values of `kind`, `why`, `state`, `event` and `busy_with`, so ignore what you do not know. The wording of texts and the order of `goals` can change.
 
 ## Dependencies and resources
 
@@ -982,6 +1042,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
 | `times [id] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](#where-the-time-goes) |
+| `state [--span 3h] [--work]` | Print everything about the queue as one JSON object. See [The whole queue for other programs](#the-whole-queue-for-other-programs) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](#letting-an-agent-look-after-the-queue) |
 | `approve <id>` | Approve a gate. Refused during an errand |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. `-` reads the feedback from standard input |

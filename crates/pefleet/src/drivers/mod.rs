@@ -17,6 +17,7 @@ pub mod rex;
 pub mod tmux;
 pub mod worktree;
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -369,6 +370,10 @@ pub trait Harness: Send + Sync {
     /// The names of the tools that were called and have no result yet, sorted.
     fn open_calls(&self, session: &Path) -> Vec<String>;
 
+    /// What the agent and its subagents have recorded after the mark, by time. The texts of calls can contain secrets, so
+    /// they come only with `texts`.
+    fn activity(&self, session: &Path, from: Mark, texts: bool) -> (Vec<Act>, Mark);
+
     /// What was started in the background and has not ended.
     fn background(&self, session: &Path) -> Background;
 
@@ -381,6 +386,30 @@ pub trait Harness: Send + Sync {
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
 }
+
+/// A message, a call or a result in the records of an agent. One record can have several of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Act {
+    /// In seconds since 1970
+    pub at: i64,
+    pub calls: Vec<Call>,
+    /// The ids of calls that have a result now. Such a call can be from before the mark.
+    pub results: Vec<String>,
+}
+
+/// A tool that the agent uses
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub id: String,
+    /// In small letters
+    pub tool: String,
+    /// What for, on one line: the description of a command if there is one, otherwise the command, file or pattern
+    pub text: Option<String>,
+}
+
+/// How far the records of a session have been read. The default is the beginning.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Mark(BTreeMap<PathBuf, u64>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {

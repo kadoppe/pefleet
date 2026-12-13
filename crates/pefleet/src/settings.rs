@@ -529,6 +529,11 @@ impl Settings {
         }
     }
 
+    /// What a person calls the project of this queue
+    pub fn project(&self) -> &str {
+        &self.project
+    }
+
     /// The name of the session in which a person talks to an agent about this queue
     pub fn session_name(&self) -> String {
         let name = Values(&self.values).text("PEFLEET_ORCHESTRATE_NAME");

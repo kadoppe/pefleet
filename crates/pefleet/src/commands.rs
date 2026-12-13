@@ -19,8 +19,8 @@ use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, daemon, doctor, facts, files, launch, list, orchestrate, queue_check, rounds, stop,
-    store, times, wait,
+    adopt, daemon, doctor, facts, files, history, launch, list, orchestrate, queue_check, rounds,
+    state, stop, store, times, wait,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
@@ -72,6 +72,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "doctor" => doctor::run(engine),
         "next" => next(engine),
         "gates" => gates(engine),
+        "state" => show_state(engine, rest),
         "times" => show_times(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
@@ -461,6 +462,39 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
     );
     say(table.trim_end_matches('\n'));
     Ok(())
+}
+
+/// Print how things are in the queue, as one JSON object for programs. If the queue cannot be read, the object says so
+/// too, because a program that asks again and again has nothing else to show.
+fn show_state(engine: &Engine, words: &[&str]) -> Done {
+    const USAGE: &str = "usage: state [--span 3h] [--work]";
+    let mut ask = state::Ask::default();
+    let mut words = Options::of(words);
+    while let Some(word) = words.pop() {
+        match word {
+            "--work" => ask.texts = true,
+            "--span" => match state::span(words.value_of(word)?) {
+                Some(span) => ask.span = span,
+                None => return told("--span has to be a time such as 30m, 3h or 7d"),
+            },
+            _ => return told(USAGE),
+        }
+    }
+    let settings = &engine.settings;
+    let past = history::since(&settings.home, 0).unwrap_or_else(|why| {
+        complain(&format!("pefleet: {why}. The past is missing"));
+        history::Past::default()
+    });
+    // After the history, so that a goal that moves meanwhile shows where it is, and not where it was.
+    let queue = match need_queue(engine) {
+        Ok(()) => engine.store.read(),
+        Err(Failure::Told(why)) => Err(why),
+        Err(other) => return Err(other),
+    };
+    let daemon = daemon::running(&settings.home);
+    let found = state::object(settings, queue.as_ref(), &past, daemon, now(), &ask);
+    say(&found.to_string());
+    queue.map(drop).map_err(Failure::Told)
 }
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {

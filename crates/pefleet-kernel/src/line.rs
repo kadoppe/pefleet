@@ -5,6 +5,7 @@ use crate::config::Config;
 use crate::json::unique;
 use crate::queue::{Goal, Queue};
 use crate::status::Status;
+use crate::waits::Wait;
 
 /// The place of a goal in the line. The lowest comes first, and within a class, the place in the queue decides.
 type Rank = (Class, usize);
@@ -34,15 +35,25 @@ impl Goal {
     /// What is taken until a person acts: what a goal holds at a gate or parked. If its check does not end without
     /// its pefleet, the goal cannot go on either, so that is everything it holds.
     fn holds_for_a_person(&self, park_holds: bool) -> Vec<String> {
-        if self.running_check().is_some_and(|check| check.stuck) {
-            return self.holds(park_holds);
+        match self.needs_a_person() {
+            true if self.has_stuck_check() => self.holds(park_holds),
+            true => self.holds_by_status(park_holds),
+            false => Vec::new(),
         }
-        match self.status() {
-            Status::Gate { errand: None, .. } | Status::Park { .. } => {
-                self.holds_by_status(park_holds)
-            }
-            _ => Vec::new(),
-        }
+    }
+
+    fn has_stuck_check(&self) -> bool {
+        self.running_check().is_some_and(|check| check.stuck)
+    }
+
+    /// Does nothing happen to the goal until a person acts?
+    pub(crate) fn needs_a_person(&self) -> bool {
+        let status = self.status();
+        let stopped = matches!(
+            status,
+            Status::Gate { errand: None, .. } | Status::Park { .. }
+        );
+        stopped || self.has_stuck_check()
     }
 }
 
@@ -69,6 +80,12 @@ impl Queue {
             .collect();
         line.sort_by_key(|(rank, _)| *rank);
         line
+    }
+
+    /// The goals that wait for their turn, the next one first. Not those that need something that only a person can free
+    pub fn order(&self, park_holds: bool) -> Vec<&Goal> {
+        let line = self.in_line(None, park_holds).into_iter();
+        line.map(|(_, goal)| goal).collect()
     }
 
     /// `goal` can be a copy that is at another step already. Its place in line depends on that.
@@ -137,10 +154,10 @@ impl Queue {
 
     /// What a goal waits for that has not started or waits for its turn. Besides what `waiting_on` says, this can be
     /// a slot. It is empty for the goals in `next_round`, which the caller asks for once.
-    pub fn waits_for(&self, goal: &Goal, next_round: &[String], config: &Config) -> Vec<String> {
+    pub fn waits_for(&self, goal: &Goal, next_round: &[String], config: &Config) -> Vec<Wait> {
         let mut on = self.waiting_on(goal, config.park_holds);
         if on.is_empty() && !next_round.iter().any(|id| id == goal.id()) {
-            on.push("slot".into());
+            on.push(Wait::Slot);
         }
         on
     }

@@ -23,6 +23,7 @@ pub mod request;
 pub mod rounds;
 pub mod settings;
 mod setup;
+pub mod state;
 pub mod stop;
 pub mod store;
 mod times;

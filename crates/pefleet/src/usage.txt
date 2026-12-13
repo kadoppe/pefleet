@@ -37,6 +37,10 @@ Usage: pefleet <command> [arguments]
   approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
   gates                    print the goals waiting at a gate as JSON (for review tools)
   times [id] [--json]      show how long goals spent working and waiting, per step with an ID
+  state [--span 3h] [--work]
+                           print everything about the queue as one JSON object, for programs that show it. --span
+                           is how far back its history goes. --work adds what the workers use their tools for,
+                           which can contain secrets
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call
   reject <id> <feedback> [--to STEP]

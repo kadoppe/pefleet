@@ -89,6 +89,7 @@ Three things hold for all of them:
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check or a watcher | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The README says what one gets and answers, for [checks](../README.md#checks) and for [watchers](../README.md#watching-goals-that-wait) |
 | A command | `commands::run`, `usage.txt` and the README. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
+| Something that a program wants to show about the queue | A key in `state.rs`, with its meaning in the README. What follows from the queue alone is worked out in the kernel, like who waits for whom in `waits.rs` |
 | A setting | `DEFAULTS` and `Settings` in `settings.rs`, the README, and `crates/pefleet/tests/texts/environment.txt`. If a rule needs it, it also goes into the kernel's `Config` |
 | A pipeline or a request | `pipelines/` or `prompts/` |
 

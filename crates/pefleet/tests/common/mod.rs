@@ -485,6 +485,22 @@ impl Session {
 /// 2026-12-13, in seconds since 1970
 pub const DAY: i64 = 1_797_120_000;
 
+/// Any time, in the form of the records
+pub fn utc(at: i64) -> String {
+    let (days, rest) = (at.div_euclid(86_400), at.rem_euclid(86_400));
+    // Years begin in March here, so that a leap day is the last day of one.
+    let days = days + 719_468;
+    let (era, day) = (days / 146_097, days % 146_097);
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let day = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * day + 2) / 153;
+    let day = day - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = year + era * 400 + i64::from(month <= 2);
+    let (hour, minute, second) = (rest / 3600, rest / 60 % 60, rest % 60);
+    format!("{year}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.000Z")
+}
+
 fn time(at: i64) -> String {
     let (hour, minute, second) = (at / 3600, at / 60 % 60, at % 60);
     format!("2026-12-13T{hour:02}:{minute:02}:{second:02}.000Z")
@@ -559,6 +575,29 @@ pub fn outcome(stage: &Stage, mut command: Command, input: &str) -> Outcome {
         out: plain(stage, &String::from_utf8(output.stdout).unwrap()),
         err: plain(stage, &String::from_utf8(output.stderr).unwrap()),
     }
+}
+
+/// Compare a text with a file in `texts/`.
+pub fn expect(name: &str, actual: &str) {
+    let file = root().join("crates/pefleet/tests/texts").join(name);
+    let expected = read(&file);
+    if actual == expected {
+        return;
+    }
+    let new = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    write(&new, actual);
+    let differs = |(a, b): &(&str, &str)| a != b;
+    let (old, now) = (expected.lines(), actual.lines());
+    let same = old.zip(now).take_while(|pair| !differs(pair)).count();
+    let line = |text: &str| text.lines().nth(same).unwrap_or("(the end)").to_string();
+    panic!(
+        "texts/{name} differs at line {}. See: diff {} {}\nexpected: {}\nactual:   {}",
+        same + 1,
+        file.display(),
+        new.display(),
+        line(&expected),
+        line(actual)
+    );
 }
 
 pub fn put(stage: &Stage, goals: &Value) {

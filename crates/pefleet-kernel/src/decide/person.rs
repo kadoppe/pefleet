@@ -8,6 +8,7 @@ use crate::json::{self, get};
 use crate::queue::{Check, Goal, Stamp};
 use crate::status::Status;
 use crate::text;
+use crate::waits::in_words;
 
 const ANYWAY: &str = "(use done to finish it anyway, or continue to resume the work)";
 
@@ -155,7 +156,7 @@ impl Work<'_> {
         if goal.can_have(&self.queue.held_except(id, park_holds)) {
             return Ok(());
         }
-        let taken = self.queue.waiting_on(goal, park_holds).join(",");
+        let taken = in_words(&self.queue.waiting_on(goal, park_holds));
         Err(Refusal::no(format!(
             "{id} needs resources that another goal holds ({taken}). Try again when they are free"
         )))

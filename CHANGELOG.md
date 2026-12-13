@@ -14,7 +14,8 @@ What users notice, newest version first. The version is that of the program. Bef
 ### Added
 
 - The last step of a pipeline can have `past_limit`. It then begins although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals. `land` in `full-trunk` and `quick-trunk` has it, so an approved goal lands as soon as `suite` and `land` are free.
-- pefleet keeps a history of all goals, also of removed ones, in `.pefleet/history.jsonl`. No command shows it yet. It begins with this version, so restart the daemon after the update. What an older daemon does is missing there.
+- pefleet keeps a history of all goals, also of removed ones, in `.pefleet/history.jsonl`. `pefleet state` shows it. It begins with this version, so restart the daemon after the update. What an older daemon does is missing there.
+- `pefleet state` prints everything about the queue as one JSON object: the goals with what each waits for, which goals it holds up and what its worker is doing, what most goals wait for, and the last hours. It is for programs that show a queue. What the workers run is only in there with `--work`. See "The whole queue for other programs" in the README.
 - Workers can run in tmux 3.2 or later, with Claude Code 2.1.335 or later: `PEFLEET_BACKEND=tmux`, or `add --backend tmux` for one goal. Herdr stays the default. Restart the daemon after the update: an older one parks such goals.
 - `pefleet start` runs the daemon in the background, so it no longer needs a window. It goes on when you close the terminal. `run` still runs it in the foreground.
 - `list` says on the standard error if no daemon runs although there is something to do. The table stays the same.

@@ -498,5 +498,534 @@
         ]
       }
     }
+  },
+  {
+    "name": "a parked goal holds up most others, so the bottleneck is a person. Who waits for it is not in line. A goal that comes after one of these is held up too",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "park", "step": 3, "parked_at": 9000,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "running", "step": 0,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9100, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9300, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "e", "prompt": "do e", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9200, "step": "suite", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "f", "prompt": "do f", "status": "pending", "step": 0,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "h", "prompt": "do h", "status": "pending", "step": 0, "after": ["b@review", "d"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "waits": {
+      "a": [],
+      "b": [],
+      "c": [{"kind": "resource", "resource": "land", "goals": ["a"], "step": null}, {"kind": "resource", "resource": "suite", "goals": ["a"], "step": null}],
+      "e": [{"kind": "resource", "resource": "suite", "goals": ["a"], "step": null}],
+      "f": [{"kind": "slot", "resource": null, "goals": [], "step": null}],
+      "h": [{"kind": "after", "resource": null, "goals": ["b"], "step": "review"}, {"kind": "after", "resource": null, "goals": ["d"], "step": null}]
+    },
+    "holds_up": {"a": ["c", "d", "e", "h"], "b": ["h"], "c": [], "f": []},
+    "order": ["f"],
+    "bottleneck": {"kind": "person", "name": "a", "goals": ["c", "d", "e"], "since": 9300}
+  },
+  {
+    "name": "the resource is free now, and the first in line lacks a slot. The others are behind it, so all wait for a slot",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "done", "step": 3,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "running", "step": 0,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9100, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9300, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "e", "prompt": "do e", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9200, "step": "suite", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "f", "prompt": "do f", "status": "pending", "step": 0,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "waits_for": {"d": ["turn:c"]},
+    "waits": {
+      "c": [{"kind": "slot", "resource": null, "goals": [], "step": null}],
+      "d": [{"kind": "turn", "resource": "land", "goals": ["c"], "step": null}, {"kind": "turn", "resource": "suite", "goals": ["c"], "step": null}],
+      "e": [{"kind": "turn", "resource": "suite", "goals": ["c"], "step": null}],
+      "f": [{"kind": "slot", "resource": null, "goals": [], "step": null}]
+    },
+    "holds_up": {"a": [], "b": [], "c": ["d", "e"]},
+    "order": ["c", "d", "e", "f"],
+    "bottleneck": {"kind": "slot", "name": null, "goals": ["c", "d", "e", "f"], "since": 9300}
+  },
+  {
+    "name": "a goal at work has the resources. Of two that the same goals need, the bottleneck is the one that more steps need",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "running", "step": 3,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "gate", "step": 2, "gate_since": 9000,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9100, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9700, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "e", "prompt": "do e", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9200, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "f", "prompt": "do f", "status": "pending", "step": 0,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "waits": {
+      "c": [{"kind": "resource", "resource": "land", "goals": ["a"], "step": null}, {"kind": "resource", "resource": "suite", "goals": ["a"], "step": null}]
+    },
+    "holds_up": {"a": ["c", "d", "e"], "b": []},
+    "order": ["c", "d", "e", "f"],
+    "bottleneck": {"kind": "resource", "name": "suite", "goals": ["c", "d", "e"], "since": 9700}
+  },
+  {
+    "name": "no bottleneck: the third goal has waited for less than five minutes",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "running", "step": 3,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9100, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9701, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "e", "prompt": "do e", "status": "waiting", "step": 3, "times": {"since": 1, "at": 9200, "step": "land", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "bottleneck": null
+  },
+  {
+    "name": "no bottleneck: only half of those in line wait for the same. Goals that come after others do not count",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "running", "step": 3,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9100, "step": "suite", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9100, "step": "suite", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "e", "prompt": "do e", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9100, "step": "suite", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "f", "prompt": "do f", "status": "pending", "step": 0,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "g", "prompt": "do g", "status": "pending", "step": 0,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "h", "prompt": "do h", "status": "pending", "step": 0,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "i", "prompt": "do i", "status": "pending", "step": 0, "after": ["a"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "bottleneck": null
+  },
+  {
+    "name": "the bottleneck is at the end of the line: b waits for db, and the others for their turn behind b. Nobody knows since when f waits, because it has not started",
+    "config": {"max_parallel": 5},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "running", "step": 0, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9100, "step": "suite", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9200, "step": "suite", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9300, "step": "suite", "state": "waiting", "steps": {}},
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "f", "prompt": "do f", "status": "pending", "step": 1,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "waits": {
+      "b": [{"kind": "resource", "resource": "db", "goals": ["a"], "step": null}],
+      "c": [{"kind": "turn", "resource": "suite", "goals": ["b"], "step": null}]
+    },
+    "holds_up": {"a": ["b", "c", "d", "f"], "b": ["c", "d", "f"]},
+    "bottleneck": {"kind": "resource", "name": "db", "goals": ["b", "c", "d", "f"], "since": 9300}
+  },
+  {
+    "name": "a goal needs one resource from a goal at work and another from a person, so it waits for the person",
+    "config": {"max_parallel": 5},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "running", "step": 1,
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "gate", "step": 1, "gate_since": 9000, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "review", "type": "gate", "hold": true},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9100, "step": "suite", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9100, "step": "suite", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "e", "prompt": "do e", "status": "waiting", "step": 1, "times": {"since": 1, "at": 9100, "step": "suite", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "waits": {
+      "c": [{"kind": "resource", "resource": "db", "goals": ["b"], "step": null}, {"kind": "resource", "resource": "suite", "goals": ["a"], "step": null}]
+    },
+    "bottleneck": {"kind": "person", "name": "b", "goals": ["c", "d", "e"], "since": 9100}
+  },
+  {
+    "name": "a queue that no round would touch: a circle, a goal that is not there, and an ID that stands for two",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "pending", "step": 0, "after": ["b"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "pending", "step": 0, "after": ["a"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "pending", "step": 0, "after": ["nowhere"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "pending", "step": 0, "after": ["d"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "pending", "step": 0, "after": ["a"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "waits": {
+      "c": [{"kind": "after", "resource": null, "goals": ["nowhere"], "step": null}]
+    },
+    "holds_up": {"a": ["b", "d"], "b": ["a", "d"], "d": []},
+    "order": [],
+    "bottleneck": null
   }
 ]
