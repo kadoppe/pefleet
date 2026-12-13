@@ -342,7 +342,8 @@ fn a_launch_that_waits_for_git_can_be_stopped() {
         "true",
     );
     let mut daemon = scene.start(&[("PEFLEET_HERDR", &herdr)]);
-    wait_until("the start of the agent", || lock.exists());
+    // It gets the token right before the prompt is built.
+    wait_until("the request", || !scene.goal()["token"].is_null());
     sleep(Duration::from_millis(300));
     assert_eq!(scene.goal()["status"], "launching");
     assert_eq!(scene.run(&["stop"]).code, Some(0));

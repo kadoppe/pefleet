@@ -49,7 +49,8 @@ pending ----> launching ----> running ----> done
 `park` means that the goal does not move on by itself and waits for a person. See "Timeouts and
 park". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
 list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
-the goal goes straight from `running` back to `launching`.
+the goal goes straight from `running` back to `launching`. A launch that is put off before its prompt is
+sent goes back to `waiting`.
 
 ## Why dependencies and resources are declared separately
 
