@@ -46,8 +46,22 @@ $ pefleet add g x --nope
 ! pefleet: unknown option: --nope
 (exit code 1)
 $ pefleet add g 
-! pefleet: usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--steps-file JSON | --pipeline NAME]
+! pefleet: usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME]
 (exit code 1)
+$ pefleet add g x --first --pipeline lost
+! g: no such file in prompts: lost.md
+(exit code 1)
+$ pefleet add g x --first --ahead-of b
+! pefleet: usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME]
+(exit code 1)
+$ pefleet add g x --ahead-of nobody
+! pefleet: no such goal: nobody
+(exit code 1)
+$ pefleet add g x --ahead-of b
+Added g
+g is now ahead of b, c, d
+The next round starts it (use run or tick if no daemon is running)
+! TIME CHANGE g: added ahead of b, c, d
 
 === queue.json
 {
@@ -56,6 +70,14 @@ $ pefleet add g
     {
       "id": "a",
       "prompt": "Do it\nwell & \"fully\" é\n",
+      "cwd": "DIR",
+      "after": [],
+      "resources": [],
+      "status": "pending"
+    },
+    {
+      "id": "g",
+      "prompt": "x",
       "cwd": "DIR",
       "after": [],
       "resources": [],
@@ -93,7 +115,8 @@ $ pefleet add g
           "{{state}}/x",
           "y"
         ]
-      }
+      },
+      "passed": 1
     },
     {
       "id": "c",
@@ -111,7 +134,8 @@ $ pefleet add g
           "timeout_min": 1.5
         }
       ],
-      "setup": ""
+      "setup": "",
+      "passed": 1
     },
     {
       "id": "d",
@@ -119,7 +143,8 @@ $ pefleet add g
       "cwd": "DIR",
       "after": [],
       "resources": [],
-      "status": "pending"
+      "status": "pending",
+      "passed": 1
     }
   ]
 }

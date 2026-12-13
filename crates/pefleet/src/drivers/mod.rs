@@ -475,6 +475,21 @@ pub struct Foresight {
     pub cannot_commit: Option<Obstacle>,
     /// Is there a commit to make before the worker starts? Then nothing works without being able to.
     pub merges: bool,
+    /// What the branch starts from, as far as it is there now. `None` without branches, or if something is in the way.
+    pub from: Option<StartsFrom>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartsFrom {
+    /// The branch of the goal is there already.
+    Own,
+    /// The results of others: their positions in [`WorkspaceSpec::after`]. Those that are not there are left out.
+    Results(Vec<usize>),
+    Base {
+        base: String,
+        /// Is there more than one result, and merging them is switched off?
+        merging_off: bool,
+    },
 }
 
 impl From<Look> for Foresight {
@@ -485,6 +500,7 @@ impl From<Look> for Foresight {
             target: None,
             cannot_commit: None,
             merges: false,
+            from: None,
         }
     }
 }

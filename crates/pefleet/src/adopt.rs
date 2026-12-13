@@ -9,15 +9,15 @@ use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Event, Kind, Queue, Status, decide};
 use serde_json::{Value, json};
 
-use crate::commands::{
-    CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
-};
 use crate::drivers::git::Repo;
 use crate::drivers::program::Program;
 use crate::drivers::{FoundAgent, Handover, Status as AgentStatus};
 use crate::engine::{Engine, Failure, now, say};
 use crate::files;
 use crate::launch;
+use crate::options::{
+    CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
+};
 use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;

@@ -984,6 +984,28 @@ is no option for the mark when a goal is added, so that an agent that adds goals
 No rule sets it either. That only a person uses the command is an agreement, as with approving a gate: the
 orchestrator cannot tell a worker with a shell from a person.
 
+### Changing goals that are in the queue
+
+Plans change while a queue runs: a goal turns out to need another one first, or something new is more pressing.
+Stopping the daemon and editing the file works, but whatever another command writes in between is lost, and an edit of
+the order can look harmless and drop a goal. So a change is a decision like any other, under the same lock, and all
+parts of it are made together or not at all.
+
+Dependencies end with the start. They answer two questions: when a goal may start, and what its branch starts from.
+Once there is a branch, both are settled, and accepting another dependency would promise something that does not
+happen. The prompt ends there too, because the worker has it. Taking a dependency away is allowed at any time all the
+same. The entry of a started goal means nothing any more, but one that names a goal which is gone makes the whole queue
+invalid, so there has to be a way to repair that. For the same reason, a change is refused only for problems that it
+brings in, and not for those that are there already.
+
+A place does not end with the start, because it also decides who gets a slot or a resource next among goals under way.
+It is relative to other goals and no number, for the reason given for urgent goals: numbers have to be looked up, and
+they shift while the orchestrator adds and removes goals.
+
+Whoever keeps putting goals first can keep another one waiting for ever. Nothing prevents that, since the person decides,
+but nobody remembers who was passed last week. So the queue counts it for each goal and shows it where the next decision is
+made. Only what a person does counts. A goal that is passed because of the rules of the line has not lost its place.
+
 ### What happened between steps
 
 When running on Herdr, the first step completed unattended and the goal stopped at its gate, but the

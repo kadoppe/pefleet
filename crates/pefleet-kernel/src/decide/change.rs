@@ -53,17 +53,18 @@ impl Work<'_> {
         if let Some(spot) = wish.place {
             self.put_ahead(id, spot, false)?;
         }
-        if self.queue != before {
-            let only_prompt = wish.after.is_empty() && wish.not_after.is_empty();
-            if !only_prompt || wish.place.is_some() {
-                self.reply_what_now(id, wish.place.is_some());
-            }
-            if !problems.is_empty() {
-                self.reply(format!(
-                    "The queue still has problems, so run and tick refuse it:\n{}",
-                    problems.join("\n")
-                ));
-            }
+        if self.queue == before {
+            return Ok(());
+        }
+        let only_prompt =
+            wish.after.is_empty() && wish.not_after.is_empty() && wish.place.is_none();
+        if !problems.is_empty() {
+            let problems = problems.join("\n");
+            self.reply(format!(
+                "The queue still has problems, so run and tick refuse it:\n{problems}"
+            ));
+        } else if !only_prompt {
+            self.reply_what_now(id, wish.place.is_some());
         }
         Ok(())
     }

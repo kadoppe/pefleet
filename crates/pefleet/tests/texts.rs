@@ -491,6 +491,10 @@ fn what_add_says_and_writes() {
         ],
         &["add", "g", "x", "--nope"],
         &["add", "g", ""],
+        &["add", "g", "x", "--first", "--pipeline", "lost"],
+        &["add", "g", "x", "--first", "--ahead-of", "b"],
+        &["add", "g", "x", "--ahead-of", "nobody"],
+        &["add", "g", "x", "--ahead-of", "b"],
     ];
     let text = session(&stage, "herdr", commands);
     expect("add.txt", &(text + &left(&stage, "queue.json")));
@@ -624,6 +628,121 @@ fn what_urgent_says_and_writes() {
     text += &left(&stage, "pefleet.log");
     text += &left(&stage, "queue.json");
     expect("urgent.txt", &text);
+}
+
+#[test]
+fn what_change_says_and_writes() {
+    let stage = Stage::new();
+    let goal = |id: &str, status: &str| json!({"id": id, "prompt": "x", "status": status});
+    let with = |id: &str, after: Value| {
+        let mut goal = goal(id, "pending");
+        goal["after"] = after;
+        goal
+    };
+    let mut guide = with("guide", json!(["gone"]));
+    guide["passed"] = json!(1);
+    let goals = [
+        goal("old", "done"),
+        goal("line", "running"),
+        guide,
+        with("e2e", json!(["guide"])),
+        goal("tidy", "pending"),
+        goal("slow-test", "pending"),
+    ];
+    put(&stage, &json!(goals));
+    let commands: &[&[&str]] = &[
+        &["change", "tidy", "--after", "line,e2e", "--after", "guide"],
+        &[
+            "change",
+            "tidy",
+            "--after",
+            "e2e",
+            "--not-after",
+            "guide,old",
+        ],
+        &["change", "guide", "--after", "tidy"],
+        &["change", "guide", "--not-after", "gone"],
+        &["change", "slow-test", "--first"],
+        &["change", "slow-test", "--first"],
+        &["change", "tidy", "--ahead-of", "guide", "--prompt", "y"],
+        &["list"],
+        &["change", "line", "--after", "guide"],
+        &["change", "line", "--prompt", "y"],
+        &["change", "old", "--first"],
+        &["change", "nobody", "--first"],
+        &["change"],
+        &["change", "--first"],
+        &["change", "tidy"],
+        &["change", "tidy", "--after", ","],
+        &["change", "tidy", "--prompt", ""],
+        &["change", "tidy", "--first", "--ahead-of", "guide"],
+        &["change", "tidy", "--ahead-of"],
+        &["change", "tidy", "--before", "guide"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    text += &left(&stage, "pefleet.log");
+    text += &left(&stage, "queue.json");
+    expect("change.txt", &text);
+}
+
+/// The last line of `change` is about git, so this has a repository.
+#[test]
+fn what_change_says_about_the_branch() {
+    let stage = Stage::new();
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    for branch in ["pefleet/one", "pefleet/two", "pefleet/own"] {
+        run_git(&repo, &["branch", branch]);
+    }
+    let goal = |id: &str, status: &str, more: Value| {
+        let mut goal = json!({"id": id, "prompt": "x", "status": status, "cwd": repo});
+        let keys = goal.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        goal
+    };
+    let goals = [
+        goal("one", "done", json!({})),
+        goal("two", "done", json!({})),
+        goal("later", "pending", json!({})),
+        goal("without", "done", json!({})),
+        goal("elsewhere", "pending", json!({"cwd": repo.join("sub")})),
+        goal("own", "pending", json!({})),
+        goal("based", "pending", json!({"base": "pefleet/two"})),
+        goal("under-way", "running", json!({"after": ["one"]})),
+        goal("a", "pending", json!({})),
+    ];
+    put(&stage, &json!(goals));
+    let commands: &[&[&str]] = &[
+        &["change", "a", "--after", "one"],
+        &["change", "a", "--after", "two"],
+        &["change", "a", "--after", "later"],
+        &["change", "a", "--after", "without"],
+        &["change", "a", "--after", "elsewhere"],
+        &["change", "a", "--not-after", "one,two,later,elsewhere"],
+        &["change", "a", "--not-after", "without"],
+        &["change", "own", "--after", "one"],
+        &["change", "based", "--after", "one"],
+        &["change", "under-way", "--not-after", "one"],
+        &["change", "a", "--prompt", "y"],
+    ];
+    let text = session(&stage, "herdr", commands);
+    expect("change-branch.txt", &text);
+
+    let last = |setting: &str, more: &str| {
+        let mut command = stage.command(executable(), "herdr");
+        command.args(["change", "later", "--after", more]);
+        command.env(setting, "0");
+        let out = outcome(&stage, command, "").out;
+        out.lines().last().unwrap().to_string()
+    };
+    assert_eq!(
+        last("PEFLEET_WORKTREE", "one"),
+        "The next round starts it (use run or tick if no daemon is running)"
+    );
+    assert_eq!(
+        last("PEFLEET_MERGE_AFTER", "two"),
+        "Its branch will start from main, without the work of any of them, because PEFLEET_MERGE_AFTER is 0"
+    );
 }
 
 #[test]

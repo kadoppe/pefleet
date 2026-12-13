@@ -1,0 +1,135 @@
+$ pefleet change tidy --after line,e2e --after guide
+tidy waits for line, e2e, guide
+The queue still has problems, so run and tick refuse it:
+guide: unknown goal in after: gone
+dependencies form a cycle or cannot be resolved: guide, e2e, tidy
+! TIME CHANGE tidy: waits for line, e2e, guide (before: nothing)
+$ pefleet change tidy --after e2e --not-after guide,old
+tidy waits for line, e2e
+tidy waits for e2e already
+tidy does not wait for old
+The queue still has problems, so run and tick refuse it:
+guide: unknown goal in after: gone
+dependencies form a cycle or cannot be resolved: guide, e2e, tidy
+! TIME CHANGE tidy: waits for line, e2e (before: line, e2e, guide)
+$ pefleet change guide --after tidy
+! pefleet: guide would wait for itself: guide -> tidy -> e2e -> guide
+(exit code 1)
+$ pefleet change guide --not-after gone
+guide waits for no other goal any more
+The next round starts it (use run or tick if no daemon is running)
+! TIME CHANGE guide: waits for no other goal (before: gone)
+$ pefleet change slow-test --first
+slow-test is now ahead of line, guide (passed 2 times now), e2e, tidy
+The next round starts it (use run or tick if no daemon is running)
+! TIME CHANGE slow-test: moved ahead of line, guide, e2e, tidy
+$ pefleet change slow-test --first
+slow-test is first already
+$ pefleet change tidy --ahead-of guide --prompt y
+tidy has another prompt. The old one was:
+x
+tidy is now ahead of guide (passed 3 times now), e2e (passed 2 times now)
+Waiting for: after:e2e, after:line
+! TIME CHANGE tidy: another prompt
+! TIME CHANGE tidy: moved ahead of guide, e2e
+$ pefleet list
+ID         STATUS   STEP  QUIET  WAITING-ON            NOTE
+old        done     -     -      -                     -
+slow-test  pending  -     -      (ready)               -
+line       running  -     ?      -                     -
+tidy       pending  -     -      after:e2e,after:line  -
+guide      pending  -     -      slot                  passed 3 times
+e2e        pending  -     -      after:guide           passed 2 times
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
+$ pefleet change line --after guide
+! pefleet: line has started (running), so it waits for no other goal any more
+(exit code 1)
+$ pefleet change line --prompt y
+! pefleet: line has started (running), so its prompt cannot change
+(exit code 1)
+$ pefleet change old --first
+! pefleet: old is done
+(exit code 1)
+$ pefleet change nobody --first
+! pefleet: no such goal: nobody
+(exit code 1)
+$ pefleet change
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT]
+(exit code 1)
+$ pefleet change --first
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT]
+(exit code 1)
+$ pefleet change tidy
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT]
+(exit code 1)
+$ pefleet change tidy --after ,
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT]
+(exit code 1)
+$ pefleet change tidy --prompt 
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT]
+(exit code 1)
+$ pefleet change tidy --first --ahead-of guide
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT]
+(exit code 1)
+$ pefleet change tidy --ahead-of
+! pefleet: unknown option, or one without a value: --ahead-of
+(exit code 1)
+$ pefleet change tidy --before guide
+! pefleet: unknown option: --before
+(exit code 1)
+
+=== pefleet.log
+TIME CHANGE tidy: waits for line, e2e, guide (before: nothing)
+TIME CHANGE tidy: waits for line, e2e (before: line, e2e, guide)
+TIME CHANGE guide: waits for no other goal (before: gone)
+TIME CHANGE slow-test: moved ahead of line, guide, e2e, tidy
+TIME CHANGE tidy: another prompt
+TIME CHANGE tidy: moved ahead of guide, e2e
+
+=== queue.json
+{
+  "version": 1,
+  "goals": [
+    {
+      "id": "old",
+      "prompt": "x",
+      "status": "done"
+    },
+    {
+      "id": "slow-test",
+      "prompt": "x",
+      "status": "pending"
+    },
+    {
+      "id": "line",
+      "prompt": "x",
+      "status": "running"
+    },
+    {
+      "id": "tidy",
+      "prompt": "y",
+      "status": "pending",
+      "after": [
+        "line",
+        "e2e"
+      ],
+      "passed": 1
+    },
+    {
+      "id": "guide",
+      "prompt": "x",
+      "status": "pending",
+      "after": [],
+      "passed": 3
+    },
+    {
+      "id": "e2e",
+      "prompt": "x",
+      "status": "pending",
+      "after": [
+        "guide"
+      ],
+      "passed": 2
+    }
+  ]
+}

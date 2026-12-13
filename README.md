@@ -163,6 +163,19 @@ A session that is running already can get the name by hand. Type `/rename peflee
 
 From then on, `pefleet orchestrate` finds it while it is running, and also afterwards if it was started in the main checkout. Tell the agent about `pefleet help` yourself.
 
+### What an agent may change
+
+pefleet cannot tell an agent from a person, so this is an agreement and not a lock.
+
+**An agent may [change the goals](#changing-a-goal-in-the-queue) that it has added itself. For all others, it asks you first.**
+
+- A dependency is there for a reason that is not in the queue. Adding one costs time, and can change what the branch starts from. Taking one away can let a goal start without the work that it needs, so an agent should say what it was for before it uses `--not-after`.
+- `--first` and `--ahead-of` take the turn of somebody else's goal. An agent uses them, also with `add`, only if you have said what comes first.
+- It reads the answer of the command, and tells you which goals have been passed or wait longer.
+- Workers do not change the queue, unless their goal says so.
+
+If you want to be asked each time, have the settings of your agent ask for `pefleet change`. `pefleet.log` has every change.
+
 ### Skills for Claude Code
 
 This repository has a plugin for Claude Code with two skills. They tell the agent you talk to how to work with pefleet:
@@ -410,6 +423,38 @@ An urgent goal is ahead of all others in line, with every step until it is done.
 - **`after` stays in force.** The goals that come first do not become urgent too. If it has to be fast, mark them as well.
 - **The mark ends when the goal is done.** It survives `reset`, a gate, a rejection and a park. If you take it back while the goal runs, the goal is not interrupted, and keeps its slot like any other that is under way.
 - **This is for you to decide.** No pipeline, check, watcher, verdict or rule of pefleet marks a goal. pefleet cannot tell an agent from a person, though. An agent that looks after the queue must use `urgent` only when its person asks for it, and a worker never. `pefleet.log` says when a goal was marked.
+
+### Changing a goal in the queue
+
+```text
+$ pefleet change tidy --after checks-record,step-times
+tidy waits for clean-fixes, checks-record, step-times
+Waiting for: after:checks-record, after:clean-fixes, after:step-times
+Its branch will start from their work, in this order
+
+$ pefleet change slow-test --first
+slow-test is now ahead of line, guide (passed 2 times now), search
+These go first all the same, because they are further on: line
+Waiting for: slot
+```
+
+The daemon can go on meanwhile. All options of one call are done together, or none of them.
+
+| Option | What it does | Until when |
+|---|---|---|
+| `--after a,b@STEP` | The goal waits for these too. For a goal that is in `after` already, the new entry takes the place of the old one: `--after a@review` waits only until `a` is at `review` | It starts |
+| `--not-after a,b` | It no longer waits for these | Always. Once the goal has started, this only tidies `queue.json` |
+| `--prompt TEXT` | Another prompt. The answer has the old one, because the log does not | It starts |
+| `--first` | Ahead of all others that are not done | It is done |
+| `--ahead-of ID` | Directly ahead of this one, unless it is ahead already | It is done |
+
+`add` has `--first` and `--ahead-of` too.
+
+- **A place counts within a group** of [the order above](#who-goes-first). So `--first` puts a new goal ahead of other new ones, and goals under way still go first. It needs a free slot like any other. [`urgent`](#putting-a-goal-first) is for a goal that cannot wait for that.
+- **The order of `after` matters,** because the branch starts from the first one and the others are merged into it. New ones go to the end. The last line says what the branch will start from. Without a dependency, the goal starts without that work.
+- **A goal has started** as soon as a round launches it. From then on, its branch is there and its worker has the prompt, so use `reject` or `continue` with a text. One exception: if a goal was parked before it had a directory, for example because the results of two others cannot be merged, it can still be changed. That counts after `continue`.
+- **After `rm` of a goal that others wait for,** rounds do not run and nothing can be added. `--not-after` with the ID that is gone repairs it, for one goal after the other.
+- **pefleet counts how often a goal was passed** by others that you have put ahead of it. `list` shows `passed 2 times` under NOTE from the second time on, until the goal starts. It changes nothing about the order. Goals that go first because of the order above do not count.
 
 ### How long resources are held
 
@@ -1168,6 +1213,7 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `continue <id> [text]` | Resume a parked goal |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](#putting-a-goal-first) |
+| `change <id> [options]` | Change what a goal waits for, its prompt or its place in the queue. See [Changing a goal in the queue](#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
 | `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted |
@@ -1194,6 +1240,7 @@ Options of `add`:
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex\|tmux` | Terminal for this goal |
+| `--first`, `--ahead-of ID` | Put it ahead of all others, or of this one. See [Changing a goal in the queue](#changing-a-goal-in-the-queue) |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
 
@@ -1216,7 +1263,7 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 ### queue.json
 
-You can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](examples/queue.sample.json) shows a complete queue.
+To change what a goal waits for, its prompt or its place, use [`change`](#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](examples/queue.sample.json) shows a complete queue.
 
 | Key | Meaning |
 |---|---|
@@ -1250,6 +1297,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
 | `released` | `true` at a gate with `hold` that the goal reached without its resources |
 | `urgent_at` | When a person marked the goal as [urgent](#putting-a-goal-first). Absent if it is not |
+| `passed` | How often you have put another goal [ahead of this one](#changing-a-goal-in-the-queue). Absent once it has started |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
 | `times` | How long the goal has spent where. See [Where the time goes](#where-the-time-goes) |

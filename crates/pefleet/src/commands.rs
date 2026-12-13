@@ -1,6 +1,5 @@
 //! The commands, except for `adopt`.
 
-use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::Path;
@@ -8,29 +7,32 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use pefleet_kernel::event::Spot;
 use pefleet_kernel::json::{Map, alt, get, text, truthy};
 use pefleet_kernel::text::agent_name;
-use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
+use pefleet_kernel::{Effect, Event, Goal, Origin, Queue, Status};
 use serde_json::{Value, json};
 
-use crate::chain::{Chain, Halt};
+use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, now, say};
+use crate::options::{
+    CANNOT_PARSE, Done, Options, failure, finish, need_queue, read_pipeline, read_steps, separated,
+    told,
+};
 use crate::settings::Settings;
 use crate::{
-    adopt, allow, author, daemon, doctor, facts, files, launch, list, orchestrate, queue_check,
-    rounds, stop, times, tokens, wait,
+    adopt, allow, author, change, daemon, doctor, facts, files, launch, list, orchestrate,
+    queue_check, rounds, stop, times, tokens, wait,
 };
 
 pub const USAGE: &str = include_str!("usage.txt");
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
-
-pub type Done = Result<(), Failure>;
 
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
@@ -78,6 +80,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "done" => mark(engine, rest, |goal| Event::Finish { goal }),
         "reset" => mark(engine, rest, |goal| Event::Reset { goal }),
         "urgent" => urgent(engine, rest),
+        "change" => change::run(engine, rest),
         "rm" => remove(engine, rest),
         "start" => start_daemon(engine),
         "stop" => stop_daemon(engine),
@@ -98,66 +101,11 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
     }
 }
 
-pub fn told<T>(why: impl Into<String>) -> Result<T, Failure> {
-    Err(Failure::Told(why.into()))
-}
-
-pub fn need_queue(engine: &Engine) -> Done {
-    if engine.store.path.is_file() {
-        return Ok(());
-    }
-    let path = engine.store.path.display();
-    let init = engine.settings.command("init");
-    told(format!("no queue at {path} (create it with: {init})"))
-}
-
 /// The first argument, which must not be empty
 fn first(words: &[&str], why: &str) -> Result<String, Failure> {
     match words.first() {
         Some(word) if !word.is_empty() => Ok(word.to_string()),
         _ => told(why),
-    }
-}
-
-/// The options that add up when they are given more than once
-const REPEATABLE: [&str; 5] = ["--after", "--resources", "--artifact", "--copy", "--asked"];
-
-/// The options of a command. Each has a value, except for those that are read with [`Options::flag`].
-pub struct Options<'a> {
-    words: VecDeque<&'a str>,
-    given: Vec<&'a str>,
-}
-
-impl<'a> Options<'a> {
-    pub fn of(words: &[&'a str]) -> Self {
-        let words = words.iter().copied().collect();
-        let given = Vec::new();
-        Self { words, given }
-    }
-
-    pub fn pop(&mut self) -> Option<&'a str> {
-        self.words.pop_front()
-    }
-
-    /// An option without a value. Giving it twice is refused as for any other.
-    pub fn flag(&mut self, option: &'a str) -> Result<bool, Failure> {
-        if self.given.contains(&option) {
-            return told(format!("option given twice: {option}"));
-        }
-        self.given.push(option);
-        Ok(true)
-    }
-
-    /// The value after an option. A second one must not silently replace the first.
-    pub fn value_of(&mut self, option: &'a str) -> Result<&'a str, Failure> {
-        let Some(value) = self.pop() else {
-            return told(format!("unknown option, or one without a value: {option}"));
-        };
-        if self.given.contains(&option) && !REPEATABLE.contains(&option) {
-            return told(format!("option given twice: {option}"));
-        }
-        self.given.push(option);
-        Ok(value)
     }
 }
 
@@ -195,65 +143,9 @@ fn change(engine: &Engine, event: &Event) -> Done {
     finish(engine, engine.follow(settled)).map(drop)
 }
 
-/// Why the event of the command itself led to nothing
-pub fn failure(halt: impl Into<Halt>) -> Failure {
-    match halt.into() {
-        Halt::Refused(Refusal {
-            kind: Kind::Problems,
-            text,
-        }) => Failure::Lines(text),
-        Halt::Refused(Refusal { text: why, .. }) | Halt::Overtaken(why) | Halt::Crash(why) => {
-            Failure::Told(why)
-        }
-        Halt::Stopped => Failure::Exit(stop::exit_code()),
-    }
-}
-
-/// The end of what followed from a command. If a person has changed the goal meanwhile, that is no failure.
-fn finish(engine: &Engine, result: Chain<Queue>) -> Result<Option<Queue>, Failure> {
-    match result {
-        Ok(queue) => Ok(Some(queue)),
-        Err(Halt::Overtaken(line)) => {
-            engine.log(&line);
-            Ok(None)
-        }
-        Err(halt) => Err(failure(halt)),
-    }
-}
-
 // --- Adding -----------------------------------------------------------------------
 
-pub const CANNOT_PARSE: &str = "cannot parse the arguments";
-
-/// The steps in a file. `shown` is what the user calls it.
-pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure> {
-    let Some(mut documents) = files::documents(file) else {
-        return told(format!("cannot read the {what}: {shown}"));
-    };
-    match (documents.pop(), documents.is_empty()) {
-        (Some(steps), true) => Ok(steps),
-        _ => told(CANNOT_PARSE),
-    }
-}
-
-pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> {
-    if !files::is_pipeline_name(name) {
-        return told(format!("malformed pipeline name: {name}"));
-    }
-    match files::find(settings, "pipelines", &format!("{name}.json")) {
-        Some(file) => read_steps(&file, "pipeline", &file.to_string_lossy()),
-        None => {
-            let there = files::pipelines(settings).join(", ");
-            told(format!("no such pipeline: {name} (there are: {there})"))
-        }
-    }
-}
-
-pub fn separated(names: &str) -> Vec<&str> {
-    names.split(',').filter(|name| !name.is_empty()).collect()
-}
-
-fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
+fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), Failure> {
     let (id, prompt, options) = match words {
         [id, prompt, options @ ..] if !id.is_empty() && !prompt.is_empty() => (id, prompt, options),
         _ => return told(ADD_USAGE),
@@ -263,7 +155,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     let (mut branch, mut agent_args) = ("", "");
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
-    let mut ask_person = false;
+    let (mut ask_person, mut place) = (false, None);
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
         let simple = match option {
@@ -291,6 +183,11 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
             }
             "--ask-person" => {
                 ask_person = options.flag(option)?;
+                continue;
+            }
+            "--first" | "--ahead-of" if place.is_some() => return told(ADD_USAGE),
+            "--first" | "--ahead-of" => {
+                place = Some(options.spot(option)?);
                 continue;
             }
             "--setup" => {
@@ -355,12 +252,12 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     if ask_person {
         set("ask_person", json!(true));
     }
-    Ok(goal)
+    Ok((goal, place))
 }
 
 fn add(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let goal = new_goal(&engine.settings, words)?;
+    let (goal, place) = new_goal(&engine.settings, words)?;
     let id = text(get(&Value::Object(goal.clone()), "id"));
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
@@ -372,7 +269,7 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         }
         Err(Failure::Lines(missing.join("\n")))
     };
-    let added = engine.settle(&Event::Add { goal, place: None }, &mut files_exist);
+    let added = engine.settle(&Event::Add { goal, place }, &mut files_exist);
     let added = added.map_err(|refused| match refused {
         Refused::Failure(failure) => failure,
         refused => failure(refused),

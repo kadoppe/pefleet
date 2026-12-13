@@ -216,7 +216,6 @@
     "do": [
       {"log": "CHANGE a: waits for b (before: nothing)"},
       {"reply": "a waits for b"},
-      {"reply": "Waiting for: after:b"},
       {
         "reply": "The queue still has problems, so run and tick refuse it:\ndependencies form a cycle or cannot be resolved: b, c, a"
       }
@@ -278,7 +277,6 @@
     "do": [
       {"log": "CHANGE a: waits for no other goal (before: gone)"},
       {"reply": "a waits for no other goal any more"},
-      {"reply": "The next round starts it (use run or tick if no daemon is running)"},
       {
         "reply": "The queue still has problems, so run and tick refuse it:\nb: unknown goal in after: gone@two\ndependencies form a cycle or cannot be resolved: b"
       }

@@ -1,0 +1,52 @@
+$ pefleet change a --after one
+a waits for one
+Waiting for: slot
+Its branch will start from the work of one
+! TIME CHANGE a: waits for one (before: nothing)
+$ pefleet change a --after two
+a waits for one, two
+Waiting for: slot
+Its branch will start from their work, in this order
+! TIME CHANGE a: waits for one, two (before: one)
+$ pefleet change a --after later
+a waits for one, two, later
+Waiting for: after:later
+Its branch will start from their work, in this order
+! TIME CHANGE a: waits for one, two, later (before: one, two)
+$ pefleet change a --after without
+a waits for one, two, later, without
+Waiting for: after:later
+Its branch will start from the work of one, two, later
+! TIME CHANGE a: waits for one, two, later, without (before: one, two, later)
+$ pefleet change a --after elsewhere
+a waits for one, two, later, without, elsewhere
+Waiting for: after:elsewhere, after:later
+! TIME CHANGE a: waits for one, two, later, without, elsewhere (before: one, two, later, without)
+$ pefleet change a --not-after one,two,later,elsewhere
+a waits for without
+Waiting for: slot
+Its branch will start from main
+! TIME CHANGE a: waits for without (before: one, two, later, without, elsewhere)
+$ pefleet change a --not-after without
+a waits for no other goal any more
+Waiting for: slot
+Its branch will start from main
+! TIME CHANGE a: waits for no other goal (before: without)
+$ pefleet change own --after one
+own waits for one
+Waiting for: slot
+Its branch is there already and stays as it is
+! TIME CHANGE own: waits for one (before: nothing)
+$ pefleet change based --after one
+based waits for one
+Waiting for: slot
+Its branch will start from pefleet/two, whatever it waits for
+! TIME CHANGE based: waits for one (before: nothing)
+$ pefleet change under-way --not-after one
+under-way waits for no other goal any more
+under-way has started, so this changes nothing for its work
+! TIME CHANGE under-way: waits for no other goal (before: one)
+$ pefleet change a --prompt y
+a has another prompt. The old one was:
+x
+! TIME CHANGE a: another prompt
