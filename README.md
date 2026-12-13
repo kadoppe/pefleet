@@ -839,6 +839,8 @@ tests/run.sh park
 TEST_JOBS=1 tests/run.sh
 ```
 
+To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. A few tests that only make sense for `pefleet.sh` are then skipped.
+
 The tests need bash, jq and git. They need no terminal and no agent. Each test works in a temporary directory that is removed at the end.
 
 ## License

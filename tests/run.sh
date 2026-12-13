@@ -232,6 +232,35 @@ test_stale_lock_is_recovered() {
   eq pending "$(status a)"
 }
 
+# --- Several versions on one queue ------------------------------------------------
+# Start a process that stays. Its PID goes to OTHER
+other_process() { sleep 60 & OTHER=$!; trap 'kill "$OTHER" 2>/dev/null' EXIT; }
+
+test_lock_of_another_process_is_respected() {
+  local lock="${PEFLEET_HOME:?}/queue.json.lock" pid
+  other_process; mkdir "$lock"; echo "$OTHER" > "$lock/pid"
+  quiet p add a "A" & pid=$!
+  sleep 1; eq "" "$(status a)" "waits for the owner"; eq "$OTHER" "$(cat "$lock/pid")"
+  rm -r "$lock"; wait "$pid"; eq 0 "$?"; eq pending "$(status a)"; ng test -e "$lock"
+}
+
+test_lock_names_its_owner() {
+  # The agent is renamed under the lock. Another version would remove a lock without a live owner
+  with_agent; on_rename <<< "kill -0 \"\$(cat '$PEFLEET_HOME/queue.json.lock/pid')\" && touch '$T/alive'"
+  ok quiet adopt impl --worktree "$OLD" --agent searcher; ok test -e "$T/alive"
+}
+
+test_unknown_keys_in_the_queue_survive() {
+  add_gated a; set_queue '.later = {x: [1, null]} | .goals[0].later = {y: null} | .goals[0].steps[0].later = false'
+  to_gate a; quiet p approve a; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  eq '[{"x":[1,null]},{"y":null},false]' "$(jq -c '[.later, .goals[0].later, .goals[0].steps[0].later]' "$PEFLEET_HOME/queue.json")"
+}
+
+test_second_daemon_is_refused() {
+  other_process; echo "$OTHER" > "$PEFLEET_HOME/daemon.pid"; quiet p add a "A"
+  has "$(p run 2>&1)" "already running"; eq pending "$(status a)"; eq "$OTHER" "$(cat "$PEFLEET_HOME/daemon.pid")"
+}
+
 # --- Scheduling ---------------------------------------------------------------
 test_next_respects_after_and_resources() {
   quiet p add a "A" --resources db
@@ -4124,6 +4153,21 @@ test_custom_notifier_receives_title_and_body() {
   export PEFLEET_NOTIFY="$T/notify"
   quiet p add a "A"; behave a blocked; quiet p tick; quiet p tick
   has "$(cat "$STUB/custom")" "pefleet: a"; has "$(cat "$STUB/custom")" "|$(field a .park_reason)"
+}
+
+# --- The suite itself -------------------------------------------------------------
+# Run the tests whose names contain $2 against the executable $1. Sets OUT and RC
+suite() { OUT=$(PEFLEET_UNDER_TEST="$1" "$BASH" "$ROOT/tests/run.sh" "$2" 2>&1); RC=$?; }
+
+test_suite_runs_against_another_executable() {
+  mkdir "$T/other"; cd "$T/other" || exit 1
+  # shellcheck disable=SC2016  # expanded by the wrapper
+  printf '#!/bin/sh\n[ -z "${PEFLEET_UNDER_TEST+x}" ] || touch "%s/leaked"\nexec "%s" "$@"\n' "$T" "$PEFLEET" > another-name
+  echo '#!/bin/sh' > nothing; chmod +x another-name nothing
+  suite ./another-name test_need_human_parks; answers 0 "1 passed, 0 failed"; ng test -e "$T/leaked"
+  suite ./another-name test_run_survives_; answers 0 "1 passed, 0 failed, 1 skipped"
+  suite nothing test_need_human_parks; answers 1 "0 passed, 1 failed"
+  suite ./absent test_need_human_parks; answers 2 "not an executable file: ./absent"
 }
 
 # --- Running the tests --------------------------------------------------------
