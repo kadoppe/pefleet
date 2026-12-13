@@ -370,6 +370,12 @@ impl Scene {
             .env("PEFLEET_GOAL_STATE", self.goal_dir("a"))
             .env("PEFLEET_GOAL_BRANCH", goal["branch"].as_str().unwrap())
             .env("PEFLEET_GOAL_BASE", goal["base_commit"].as_str().unwrap())
+            .env("PEFLEET_GOAL_TARGET", goal["target"].as_str().unwrap())
+            .env(
+                "PEFLEET_STEP_COMMIT",
+                self.tip(goal["branch"].as_str().unwrap()).trim(),
+            )
+            .env("PEFLEET_DIR", root())
             .env("PEFLEET_GOAL_TRANSCRIPT", "")
             .env("PEFLEET_STEP_STARTED_AT", "0")
             .env("PEFLEET_ERRAND_KEY", "");
