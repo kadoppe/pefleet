@@ -1,5 +1,6 @@
 //! Rounds: look at every goal once, one after the other. And the daemon, which does that again and again.
 
+use std::backtrace::{Backtrace, BacktraceStatus};
 use std::panic;
 use std::path::PathBuf;
 use std::process;
@@ -283,6 +284,13 @@ impl Engine {
         ));
         let mut waiting = false;
         loop {
+            // Not an entry in the log, which would create the home again.
+            if post.is_lost() {
+                let home = self.settings.home.display();
+                return Err(Failure::Told(format!(
+                    "the daemon ends, because {home} has been removed, moved or replaced"
+                )));
+            }
             self.tick();
             if self.settings.stopped() {
                 return Err(self.interrupted());
@@ -388,7 +396,13 @@ pub fn note_panics(log: PathBuf) {
         let place = info.location();
         let place = place.map_or_else(|| "an unknown place".into(), ToString::to_string);
         let text = one_line(&said(info.payload()));
-        write_entry(&log, &format!("CRASH at {place}: {}", text.trim_end()));
+        let mut text = format!("CRASH at {place}: {}", text.trim_end());
+        // Only if the user wants one, with RUST_BACKTRACE
+        let trace = Backtrace::capture();
+        if trace.status() == BacktraceStatus::Captured {
+            text += &format!("\n{trace}");
+        }
+        write_entry(&log, &text);
     }));
 }
 

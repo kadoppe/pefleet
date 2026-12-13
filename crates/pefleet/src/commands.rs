@@ -791,8 +791,11 @@ fn stop_daemon(engine: &Engine) -> Done {
         Stopped::Ended(pid) => {
             format!("Stopped the daemon (PID {pid}). Workers and the queue are left as they are")
         }
+        Stopped::CutOff(pid) => format!(
+            "The daemon (PID {pid}) has ended in the middle of something. The next one deals with what it left, but a goal can end up parked"
+        ),
         Stopped::StillEnding(pid) => format!(
-            "Told the daemon (PID {pid}) to stop. It is still finishing something, such as a prompt that it is sending"
+            "Told the daemon (PID {pid}) to stop. It is still finishing something, such as a prompt that it is sending. If it never ends, another stop ends it at once"
         ),
     });
     Ok(())

@@ -6,12 +6,13 @@ mod common;
 use std::fs;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
-use std::thread::sleep;
+use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
-use common::{Outcome, Stage, executable, outcome, put, read, write};
-use pefleet::daemon;
+use common::{Outcome, Stage, executable, outcome, put, read, script, write};
+use pefleet::daemon::{self, Stopped};
 use serde_json::{Value, json};
 
 /// A stage that ends its daemon, whoever has started it. That is no child of the test, and it would go on for ever
@@ -87,12 +88,25 @@ fn signal(pid: i32, signal: i32) {
 
 impl Drop for Scene {
     fn drop(&mut self) {
-        let start = Instant::now();
-        while let Some(pid) = self.pid() {
-            let late = start.elapsed() > Duration::from_secs(5);
-            signal(pid, if late { libc::SIGKILL } else { libc::SIGTERM });
-            sleep(Duration::from_millis(50));
-        }
+        end_daemon_of(&self.0.home());
+    }
+}
+
+fn end_daemon_of(home: &Path) {
+    let start = Instant::now();
+    while let Some(pid) = daemon::running(home) {
+        let late = start.elapsed() > Duration::from_secs(5);
+        signal(pid, if late { libc::SIGKILL } else { libc::SIGTERM });
+        sleep(Duration::from_millis(50));
+    }
+}
+
+/// A home that has been moved, whose daemon the scene would not find if the test fails
+struct Moved(PathBuf);
+
+impl Drop for Moved {
+    fn drop(&mut self) {
+        end_daemon_of(&self.0);
     }
 }
 
@@ -173,7 +187,7 @@ fn a_daemon_holds_no_file_of_whoever_started_it() {
     let mut shell = Started(shell.stdout(Stdio::piped()).spawn().unwrap());
     let mut pipe = shell.0.stdout.take().unwrap();
     let (tell, told) = std::sync::mpsc::channel();
-    std::thread::spawn(move || tell.send(pipe.read_to_end(&mut Vec::new()).is_ok()));
+    thread::spawn(move || tell.send(pipe.read_to_end(&mut Vec::new()).is_ok()));
     let ended = told.recv_timeout(Duration::from_secs(30));
     assert_eq!(ended, Ok(true), "the daemon has the pipe");
     assert!(s.pid().is_some());
@@ -187,17 +201,17 @@ fn there_is_only_one_daemon() {
         assert!(outcome.err.contains(&expected), "{}", outcome.err);
     };
     let s = Scene::new();
-    let mut both = [0; 2].map(|_| {
-        let mut command = s.command(&["start"]);
-        command.stdout(Stdio::null()).stderr(Stdio::piped());
-        Started(command.spawn().unwrap())
+    let both = thread::scope(|scope| {
+        let both = [0; 2].map(|_| scope.spawn(|| s.run(&["start"])));
+        both.map(|start| start.join().unwrap())
     });
-    let codes = both.each_mut().map(|it| it.0.wait().unwrap().code());
-    assert!(
-        matches!(codes, [Some(0), Some(1)] | [Some(1), Some(0)]),
-        "{codes:?}"
-    );
     let pid = s.pid().unwrap();
+    let (fine, other): (Vec<_>, Vec<_>) = both.into_iter().partition(|it| it.code == Some(0));
+    assert_eq!((fine.len(), other.len()), (1, 1));
+    for outcome in other {
+        assert_eq!(outcome.err.lines().count(), 1, "{}", outcome.err);
+        refused(outcome, pid);
+    }
     refused(s.run(&["start"]), pid);
     refused(s.run(&["run"]), pid);
     assert_eq!(s.pid(), Some(pid));
@@ -228,6 +242,58 @@ fn a_dead_daemon_is_not_taken_for_one_that_runs() {
     s.fine(&["start"]);
 }
 
+/// The new process gets the number that a dead daemon has left behind, and fails. `pefleet.conf` runs in both, so it
+/// makes the files look like that, and ends only the second one.
+#[test]
+fn a_number_from_before_does_not_count_as_a_start() {
+    let s = Scene::new();
+    let conf = r#"if [ -e "$PEFLEET_HOME/first" ]; then
+  echo "$PPID" > "$PEFLEET_HOME/daemon.lock"; echo "$PPID" > "$PEFLEET_HOME/daemon.pid"
+  sleep 0.5; echo "no settings" >&2; exit 3
+fi
+touch "$PEFLEET_HOME/first""#;
+    write(&s.0.home().join("pefleet.conf"), conf);
+    let outcome = s.run(&["start"]);
+    assert_eq!(
+        (outcome.code, &*outcome.err),
+        (Some(1), "pefleet: the daemon did not start: no settings\n")
+    );
+}
+
+/// Nobody would find it there, and another one could start.
+#[test]
+fn a_daemon_ends_when_its_home_is_gone() {
+    let s = Scene::new();
+    s.fine(&["start"]);
+    let (home, moved) = (s.0.home(), Moved(s.0.dir.join("moved")));
+    fs::rename(&home, &moved.0).unwrap();
+    s.wait_until("it has ended", || daemon::running(&moved.0).is_none());
+    assert!(!home.exists());
+    let log = read(&moved.0.join("pefleet.log"));
+    assert!(log.contains("has been removed, moved or replaced"), "{log}");
+}
+
+/// A terminal that does not answer keeps it from its end.
+#[test]
+fn a_second_stop_ends_a_daemon_that_is_stuck() {
+    let s = Scene::new();
+    let herdr = s.0.dir.join("silent-herdr");
+    let asked = s.0.dir.join("asked");
+    let text = format!("#!/bin/bash\ntouch '{}'\nexec sleep 30", asked.display());
+    script(&herdr, &text);
+    s.fine(&["add", "a", "do it"]);
+    let mut command = s.command(&["start"]);
+    command.env("PEFLEET_HERDR", &herdr);
+    assert_eq!(outcome(&s.0, command, "").code, Some(0));
+    s.wait_until("it waits for the terminal", || asked.exists());
+    let home = s.0.home();
+    // Two commands would do the same, but the first one waits for 10 seconds.
+    let first = daemon::stop(&home, Duration::from_millis(500));
+    assert!(matches!(first, Ok(Stopped::StillEnding(_))));
+    let said = s.fine(&["stop"]);
+    assert!(said.contains("has ended in the middle"), "{said}");
+}
+
 /// One of 0.5.0 holds no lock. Its number in `daemon.pid` is all there is.
 #[test]
 fn a_daemon_of_an_old_version_counts() {
@@ -246,8 +312,10 @@ fn a_daemon_of_an_old_version_counts() {
         assert!(refused.err.contains("remove DIR/home/daemon.pid"));
     }
     assert_eq!(s.run(&["list"]).err, "");
-    let reaper = std::thread::spawn(move || old.0.wait().unwrap());
-    assert!(s.fine(&["stop"]).starts_with("Stopped the daemon"));
+    let reaper = thread::spawn(move || old.0.wait().unwrap());
+    // This one does not clean up.
+    let said = s.fine(&["stop"]);
+    assert!(said.contains("has ended in the middle"), "{said}");
     assert!(!reaper.join().unwrap().success());
 }
 

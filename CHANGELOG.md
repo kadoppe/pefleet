@@ -14,6 +14,7 @@ What users notice, newest version first. The version is that of the program. Bef
 
 - The README no longer asks you to run pefleet inside a Herdr pane. If you use a named session of Herdr and start the daemon elsewhere, set `HERDR_SESSION`.
 - `stop` waits until the daemon has ended, for up to 10 seconds. You can use `start` right after it.
+- The daemon ends before its next round if `.pefleet` has been removed, moved or replaced. Before, it went on where nobody could find it, next to a new one.
 - `wait` names `pefleet start` when no daemon runs.
 
 ### Fixed

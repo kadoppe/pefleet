@@ -11,6 +11,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -96,12 +97,11 @@ fn owner(home: &Path) -> Owner {
 }
 
 /// A daemon that holds no lock: one of version 0.5.0 or older, or one on a file system without locks. There is only
-/// its number to go by.
-fn without_lock(home: &Path) -> Option<i32> {
+/// its number to go by. `last` is the number in `daemon.lock`.
+fn without_lock(home: &Path, last: Option<i32>) -> Option<i32> {
     let pid = read_pid(&pid_file(home))?;
     // One that has used the lock would still hold it.
-    let is_dead = read_pid(&lock_file(home)) == Some(pid);
-    (!is_dead && pid != own_pid() && is_alive(pid)).then_some(pid)
+    (last != Some(pid) && pid != own_pid() && is_alive(pid)).then_some(pid)
 }
 
 /// The PID of the daemon, if one is running
@@ -109,24 +109,27 @@ pub fn running(home: &Path) -> Option<i32> {
     match owner(home) {
         Owner::Process(pid) => Some(pid),
         Owner::Elsewhere => read_pid(&pid_file(home)),
-        Owner::Nobody => without_lock(home),
+        Owner::Nobody => without_lock(home, read_pid(&lock_file(home))),
     }
+}
+
+const AGAIN: &str =
+    "If you have just stopped it, it is still finishing something: try again a little later";
+
+fn refusal_by_number(home: &Path, pid: i32) -> String {
+    let file = pid_file(home);
+    let file = file.display();
+    format!("already running (PID {pid}). {AGAIN}. If that is another program, remove {file}")
 }
 
 /// Why there cannot be another daemon now
 fn refusal(home: &Path) -> Option<String> {
-    let again =
-        "If you have just stopped it, it is still finishing something: try again a little later";
     match owner(home) {
-        Owner::Process(pid) => Some(format!("already running (PID {pid}). {again}")),
+        Owner::Process(pid) => Some(format!("already running (PID {pid}). {AGAIN}")),
         Owner::Elsewhere => Some("already running, in another container".into()),
-        Owner::Nobody => without_lock(home).map(|pid| {
-            let file = pid_file(home);
-            let file = file.display();
-            format!(
-                "already running (PID {pid}). {again}. If that is another program, remove {file}"
-            )
-        }),
+        Owner::Nobody => {
+            without_lock(home, read_pid(&lock_file(home))).map(|pid| refusal_by_number(home, pid))
+        }
     }
 }
 
@@ -135,7 +138,7 @@ fn refusal(home: &Path) -> Option<String> {
 pub struct Post {
     home: PathBuf,
     /// Open as long as the lock is needed
-    _lock: File,
+    lock: File,
 }
 
 /// Become the daemon of this home, or say why that cannot be.
@@ -163,6 +166,13 @@ pub fn take(home: &Path) -> Result<Post, String> {
         // The file system has no locks. Then the number in `daemon.pid` has to do.
         Err(_) => false,
     };
+    // An old version may have started since the first look. This reads the file that is open: closing another one
+    // would give up the lock.
+    let mut last = String::new();
+    file.read_to_string(&mut last).map_err(failed)?;
+    if let Some(pid) = without_lock(home, last.trim().parse().ok()) {
+        return Err(refusal_by_number(home, pid));
+    }
     // Before our number gets into the lock file. Next to another one there, what a dead daemon has left in
     // `daemon.pid` would look like an old version that runs.
     match fs::remove_file(pid_file(home)) {
@@ -175,6 +185,7 @@ pub fn take(home: &Path) -> Result<Post, String> {
         _ => {}
     }
     file.set_len(0).map_err(failed)?;
+    file.rewind().map_err(failed)?;
     if locked {
         file.write_all(format!("{}\n", process::id()).as_bytes())
             .map_err(failed)?;
@@ -182,11 +193,22 @@ pub fn take(home: &Path) -> Result<Post, String> {
     ours.push(home.into());
     Ok(Post {
         home: home.into(),
-        _lock: file,
+        lock: file,
     })
 }
 
 impl Post {
+    /// Has somebody removed, moved or replaced the home? Then nobody finds this daemon any more, and another one could
+    /// start. This does not open the file, which would cost the lock.
+    pub fn is_lost(&self) -> bool {
+        let id = |about: fs::Metadata| (about.dev(), about.ino());
+        match (fs::metadata(lock_file(&self.home)), self.lock.metadata()) {
+            (Ok(there), Ok(held)) => id(there) != id(held),
+            (Err(error), _) => error.kind() == ErrorKind::NotFound,
+            _ => false,
+        }
+    }
+
     /// Let `daemon.pid` name this process. [`start`] takes that as the sign that the daemon runs, so nothing may
     /// fail after it.
     pub fn announce(&self) -> Result<(), String> {
@@ -252,10 +274,17 @@ pub fn start(given: &Given, home: &Path, log: &Path) -> Result<Started, String> 
         match ended.map_err(|error| failed(error.to_string()))? {
             Some(status) if status.success() => return Ok(Started::HasEnded),
             Some(status) => {
+                // Of several at once, all write to the same log.
+                if let Some(why) = refusal(home) {
+                    return Err(why);
+                }
                 let log = log.display();
                 return Err(words(format!("it ended with {status}. See {log}")));
             }
-            None if read_pid(&pid_file(home)) == Some(child.id().cast_signed()) => {
+            // Both, because a dead daemon may have had the same number and left its file behind.
+            None if [read_pid(&pid_file(home)), running(home)]
+                == [Some(child.id().cast_signed()); 2] =>
+            {
                 return Ok(Started::Runs(child.id()));
             }
             None => sleep(PAUSE),
@@ -326,6 +355,8 @@ fn end(child: &mut Child) {
 pub enum Stopped {
     NoneRuns,
     Ended(i32),
+    /// It did not come to its own end. A second signal does that.
+    CutOff(i32),
     /// It knows, but is not done with something yet.
     StillEnding(i32),
 }
@@ -337,7 +368,7 @@ pub fn stop(home: &Path, patience: Duration) -> Result<Stopped, String> {
             return Err("the daemon runs in another container. Stop it there".into());
         }
         Owner::Process(pid) => pid,
-        Owner::Nobody => match without_lock(home) {
+        Owner::Nobody => match without_lock(home, read_pid(&lock_file(home))) {
             Some(pid) => pid,
             None => return Ok(Stopped::NoneRuns),
         },
@@ -356,6 +387,10 @@ pub fn stop(home: &Path, patience: Duration) -> Result<Stopped, String> {
             return Ok(Stopped::StillEnding(pid));
         }
         sleep(PAUSE);
+    }
+    // It removes this file at its end.
+    if read_pid(&pid_file(home)) == Some(pid) {
+        return Ok(Stopped::CutOff(pid));
     }
     Ok(Stopped::Ended(pid))
 }
