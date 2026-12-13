@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use super::program::{Program, Run};
+use super::program::{End, Program, Run};
 use super::{LaunchSpec, Status, beginning};
 use crate::flock::flock;
 
@@ -53,7 +53,7 @@ pub struct Reports {
     pub config_dir: Option<OsString>,
     /// How the environment of the agent differs from that of this process
     pub env: Vec<(OsString, Option<OsString>)>,
-    /// How long the list may take
+    /// How long an answer of the agent may take
     pub limit: Duration,
     /// The time before another look, if the first one said nothing
     pub pause: Duration,
@@ -81,17 +81,15 @@ pub fn is_of_session(name: &str, in_session: bool) -> bool {
 }
 
 impl Reports {
-    /// The path of the agent. It has to be new enough.
-    pub fn find_agent(&self, kind: &str) -> Result<PathBuf, String> {
-        let path = self
-            .search(kind)
-            .ok_or_else(|| format!("cannot find the agent in PATH: {kind}"))?;
-        let shown = path.display();
-        let answer = Program {
-            path: path.clone().into(),
+    /// Refuse an agent that is too old. `dir` is for its answer.
+    fn check_version(&self, agent: &Path, dir: &Path) -> Result<(), String> {
+        let shown = agent.display();
+        let program = Program {
+            path: agent.into(),
             env: self.env.clone(),
-        }
-        .stdout(&["--version"]);
+        };
+        let answer = self.call(&program, &["--version"], &dir.join("version")).1;
+        let answer = String::from_utf8_lossy(&answer);
         let version = version(&answer).ok_or_else(|| {
             let answer = beginning(&answer);
             format!("cannot tell the version of Claude Code: {shown} --version says \"{answer}\"")
@@ -103,7 +101,21 @@ impl Reports {
                 "Claude Code {found} is too old for workers in this terminal ({shown}). It has to be {oldest} or newer"
             ));
         }
-        Ok(path)
+        Ok(())
+    }
+
+    /// Call the agent for a question that it answers at once. `out` is a file for the answer, only for this call.
+    fn call(&self, program: &Program, args: &[&str], out: &Path) -> (End, Vec<u8>) {
+        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+        let end = Run {
+            err: Path::new("/dev/null"),
+            limit: self.limit,
+            ..Run::new(program, &args, out)
+        }
+        .run();
+        let answer = fs::read(out).unwrap_or_default();
+        let _ = fs::remove_file(out);
+        (end, answer)
     }
 
     fn search(&self, kind: &str) -> Option<PathBuf> {
@@ -119,8 +131,11 @@ impl Reports {
             })
     }
 
-    /// Make the directory for a new start of this agent.
-    pub fn prepare(&self, goal: &str, agent: &Path) -> Result<Launch, String> {
+    /// Find the agent, and make the directory for a new start of it.
+    pub fn prepare(&self, goal: &str, kind: &str) -> Result<(PathBuf, Launch), String> {
+        let agent = self
+            .search(kind)
+            .ok_or_else(|| format!("cannot find the agent in PATH: {kind}"))?;
         let failed = |error| format!("cannot prepare the reports of the agent: {error}");
         let dir = self.workers.join(goal);
         private(true).create(&dir).map_err(failed)?;
@@ -138,6 +153,13 @@ impl Reports {
             }
         };
         let launch = Launch { dir };
+        self.check_version(&agent, &launch.dir)
+            .and_then(|()| self.write_files(&launch, &agent).map_err(failed))
+            .inspect_err(|_| launch.remove())?;
+        Ok((agent, launch))
+    }
+
+    fn write_files(&self, launch: &Launch, agent: &Path) -> std::io::Result<()> {
         let hook = json!({
             "type": "command",
             "command": self.pefleet.to_string_lossy(),
@@ -151,14 +173,9 @@ impl Reports {
             "program": path(agent.as_os_str()),
             "config_dir": self.config_dir.as_deref().map(path),
         });
-        fs::write(launch.settings(), settings.to_string())
-            .and_then(|()| fs::write(launch.dir.join("agent.json"), about.to_string()))
-            .and_then(|()| fs::write(launch.events_file(), ""))
-            .map_err(|error| {
-                launch.remove();
-                failed(error)
-            })?;
-        Ok(launch)
+        fs::write(launch.settings(), settings.to_string())?;
+        fs::write(launch.dir.join("agent.json"), about.to_string())?;
+        fs::write(launch.events_file(), "")
     }
 
     /// One look at both sources. `pid` is the process of the agent.
@@ -194,15 +211,7 @@ impl Reports {
         };
         let call = CALLS.fetch_add(1, Ordering::Relaxed);
         let out = launch.dir.join(format!("list.{}.{call}", process::id()));
-        let args = ["agents".into(), "--json".into()];
-        let end = Run {
-            err: Path::new("/dev/null"),
-            limit: self.limit,
-            ..Run::new(&program, &args, &out)
-        }
-        .run();
-        let answer = fs::read(&out).unwrap_or_default();
-        let _ = fs::remove_file(&out);
+        let (end, answer) = self.call(&program, &["agents", "--json"], &out);
         let Ok(Value::Array(entries)) = serde_json::from_slice(&answer) else {
             return Listed::Unclear(format!("no list, exit code {}", end.code()));
         };

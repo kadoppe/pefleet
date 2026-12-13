@@ -91,7 +91,7 @@ rex_calls() { cat "$STUB/rex-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 tmux_calls() { cat "$STUB/tmux-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
 # Places opened and closed for workers, whatever the backend
 opened() { echo $(( $(calls '^workspace create') + $(rex_calls '^new ') + $(tmux_calls '^new-session ') )); }
-closed() { echo $(( $(calls '^workspace close') + $(rex_calls '^kill ') + $(tmux_calls '^kill-session ') )); }
+closed() { echo $(( $(calls '^workspace close') + $(rex_calls '^kill ') + $(tmux_calls '^kill-pane ') )); }
 
 # Write step definitions (a JSON array) to a file and print its path
 steps_file() { printf '%s\n' "$1" > "$T/steps.json"; echo "$T/steps.json"; }
@@ -4346,7 +4346,7 @@ test_tmux_worker_reports_by_itself() {
   export PEFLEET_BACKEND=tmux; local place
   quiet p add a "A"; quiet p tick
   place=$(field a .workspace); [[ "$place" =~ ^pefleet-[0-9a-f]{8}:pf-a:[0-9]+-[0-9]+$ ]] || fail "unexpected place: $place"
-  has "$(plog)" "INFO a: to look at the worker: $PEFLEET_TMUX -L ${place%%:*} attach -t '=pf-a'"
+  has "$(plog)" "INFO a: to look at the worker: $PEFLEET_TMUX -L ${place%%:*} -f /dev/null attach -t '=pf-a'"
   echo "nothing" > "$STUB/out/pf-a"   # The screen has lost the declaration
   quiet p tick; eq "done" "$(status a)"
   ok test -s "$PEFLEET_HOME/workers/a/${place##*:}/events.jsonl"

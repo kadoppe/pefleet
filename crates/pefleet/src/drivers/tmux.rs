@@ -75,7 +75,6 @@ impl<'a> Address<'a> {
 /// The pane of a worker
 struct Pane {
     id: String,
-    session: String,
     pid: String,
     dead: bool,
     launch: Launch,
@@ -91,6 +90,15 @@ fn argument(text: &str) -> String {
     match text.strip_suffix(';') {
         Some(start) => format!(r"{start}\;"),
         None => text.into(),
+    }
+}
+
+/// Text as one word for a shell
+fn word(text: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || "/._-+@%:,".contains(c);
+    match text.chars().all(plain) {
+        true => text.into(),
+        false => format!("'{}'", text.replace('\'', r"'\''")),
     }
 }
 
@@ -146,7 +154,7 @@ impl Tmux {
     /// The pane with the mark of a launch. The directory may have another beginning than now, if `PEFLEET_HOME` was
     /// moved.
     fn find(&self, address: &Address, goal: Option<&str>) -> Option<Pane> {
-        let format = "#{pane_id}|#{session_id}|#{pane_pid}|#{pane_dead}|#{@pefleet}";
+        let format = "#{pane_id}|#{pane_pid}|#{pane_dead}|#{@pefleet}";
         let args = self.args(address.server, &["list-panes", "-a", "-F", format]);
         let wanted = match goal {
             Some(goal) => Path::new("workers").join(goal).join(address.launch),
@@ -154,10 +162,9 @@ impl Tmux {
         };
         let panes = self.program.stdout(&args);
         panes.lines().find_map(|line| {
-            let mut fields = line.splitn(5, '|').map(String::from);
+            let mut fields = line.splitn(4, '|').map(String::from);
             let pane = Pane {
                 id: fields.next()?,
-                session: fields.next()?,
                 pid: fields.next()?,
                 dead: fields.next()? == "1",
                 launch: Launch {
@@ -244,7 +251,7 @@ impl Tmux {
             Some(pane) if opened => Ok(pane.into()),
             _ => {
                 if let Some(pane) = pane {
-                    self.succeeds(&self.server, &["kill-session", "-t", pane]);
+                    self.succeeds(&self.server, &["kill-pane", "-t", pane]);
                 }
                 Err(out)
             }
@@ -288,18 +295,19 @@ impl Terminal for Tmux {
             return Err(why);
         }
         self.check_version()?;
-        let agent = self.reports.find_agent(&opening.launch.kind)?;
         let name = opening.old.name;
+        let (agent, launch) = self
+            .reports
+            .prepare(goal(&opening.old), &opening.launch.kind)?;
         // The session of an agent that has ended is kept for its last words. Nobody needs it once a new one starts.
         if let Some(old) = Address::of(opening.old.place)
             && let Some(pane) = self
                 .find(&old, Some(goal(&opening.old)))
                 .filter(|pane| pane.dead)
         {
-            self.succeeds(old.server, &["kill-session", "-t", &pane.session]);
+            self.succeeds(old.server, &["kill-pane", "-t", &pane.id]);
             pane.launch.remove();
         }
-        let launch = self.reports.prepare(goal(&opening.old), &agent)?;
         let mut command = vec![
             agent.to_string_lossy().into_owned(),
             "--settings".into(),
@@ -382,7 +390,12 @@ impl Terminal for Tmux {
         // All queues with this server share its buffers.
         let buffer = pane.launch.name();
         let load = self.args(address.server, &["load-buffer", "-b", &buffer, "-"]);
+        // While a person scrolls back, the pane takes keys for itself, and what is pasted loses its marks, so that each
+        // line would be a request. That mode stays when the person leaves.
+        let leave = ["copy-mode", "-q", "-t", &pane.id, ";"];
         let paste = ["paste-buffer", "-p", "-d", "-b", &buffer, "-t", &pane.id];
+        let paste = [&leave[..], &paste].concat();
+        let enter = [&leave[..], &["send-keys", "-t", &pane.id, "Enter"]].concat();
         if !self.program.feed(&load, &text) || !self.succeeds(address.server, &paste) {
             self.succeeds(address.server, &["delete-buffer", "-b", &buffer]);
             return SendAnswer::CannotType;
@@ -390,9 +403,7 @@ impl Terminal for Tmux {
         sleep(self.enter_delay);
         // A dialog may have opened meanwhile, and an Enter would answer it.
         let now = self.look(worker).map(|(_, look)| look.status());
-        if matches!(now, None | Some(Status::Blocked))
-            || !self.succeeds(address.server, &["send-keys", "-t", &pane.id, "Enter"])
-        {
+        if matches!(now, None | Some(Status::Blocked)) || !self.succeeds(address.server, &enter) {
             return SendAnswer::NoSign;
         }
         self.wait_for(&pane.launch, look.events.len(), &text)
@@ -430,7 +441,9 @@ impl Terminal for Tmux {
         let Some(pane) = self.find(&address, None) else {
             return false;
         };
-        let closed = self.succeeds(address.server, &["kill-session", "-t", &pane.session]);
+        // Not the session: a person may have put the pane next to another worker, or opened a shell beside it. The
+        // session ends with its last pane.
+        let closed = self.succeeds(address.server, &["kill-pane", "-t", &pane.id]);
         if closed {
             pane.launch.remove();
         }
@@ -441,12 +454,16 @@ impl Terminal for Tmux {
         desktop::show(&self.osascript, &self.notify_send, title, body);
     }
 
-    /// In quotes, because zsh would take a word that begins with `=` for the name of a program.
+    /// With the configuration file, because this command starts the server if there is none. The session is in quotes
+    /// because zsh would take a word that begins with `=` for the name of a program.
     fn how_to_look(&self, place: &Place) -> Option<String> {
         let Address {
             server, session, ..
         } = Address::of(place)?;
-        let program = self.program.path.to_string_lossy();
-        Some(format!("{program} -L {server} attach -t '={session}'"))
+        let program = word(&self.program.path.to_string_lossy());
+        let conf = word(&self.conf.to_string_lossy());
+        Some(format!(
+            "{program} -L {server} -f {conf} attach -t '={session}'"
+        ))
     }
 }

@@ -12,7 +12,9 @@ use common::{Stage, info, pace, read, root, script, warn, write};
 use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch};
 use pefleet::drivers::reports;
 use pefleet::drivers::tmux::{Tmux, foreign_variables, server_for};
-use pefleet::drivers::{Fact, LaunchSpec, Opening, Place, Presence, Status, Terminal, Worker};
+use pefleet::drivers::{
+    Fact, LaunchSpec, Opening, Place, Presence, SendAnswer, Status, Terminal, Worker,
+};
 
 static STOP: AtomicBool = AtomicBool::new(true);
 const NAME: &str = "pf-a";
@@ -501,8 +503,23 @@ fn tmux_does_not_start_what_cannot_work() {
         let found = start(&stage.tmux(), &stage, &NOWHERE);
         assert_eq!(found, (Err(expected), vec![]));
         assert_eq!(stage.count("tmux-calls.log", ""), 0);
-        assert!(!stage.home().join("workers").exists());
+        let left = fs::read_dir(stage.home().join("workers/a"));
+        assert_eq!(left.map_or(0, Iterator::count), 0);
     }
+}
+
+#[test]
+fn tmux_does_not_wait_for_an_agent_that_gives_no_answer() {
+    let stage = Stage::new();
+    let mut tmux = stage.tmux();
+    fs::create_dir(stage.dir.join("slow")).unwrap();
+    script(&stage.dir.join("slow/claude"), "#!/bin/bash\nexec sleep 20");
+    tmux.reports.search_path = stage.dir.join("slow").into();
+    tmux.reports.limit = Duration::from_millis(200);
+    let begin = Instant::now();
+    let why = start(&tmux, &stage, &NOWHERE).0.unwrap_err();
+    assert!(why.starts_with("cannot tell the version"), "{why}");
+    assert!(begin.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
@@ -547,6 +564,44 @@ fn tmux_does_not_press_enter_at_a_dialog_that_opens_after_the_paste() {
     assert_eq!(stage.count("tmux-calls.log", "send-keys"), 0);
 }
 
+/// The driver looks by itself, because a dialog may have opened since the last look.
+#[test]
+fn tmux_does_not_paste_at_a_dialog() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    stage.agent(NAME, "blocked 5");
+    assert_eq!(tmux.send(&at(&place), "text"), SendAnswer::AtDialog);
+    assert_eq!(stage.count("tmux-calls.log", "paste-buffer"), 0);
+}
+
+/// A person has scrolled back, before the request or between its text and Enter.
+#[test]
+fn tmux_prompt_arrives_although_the_pane_is_in_copy_mode() {
+    let stage = Stage::new();
+    let (tmux, place) = in_tmux(&stage);
+    let mode = stage.stub.join("mode").join(place.pane.as_ref().unwrap());
+    write(&mode, "");
+    let scrolls = format!("touch '{}'", mode.display());
+    write(&stage.stub.join("after-paste"), &scrolls);
+    assert_eq!(give(&tmux, &place), (SENT_ONCE, vec![]));
+}
+
+#[test]
+fn tmux_servers_get_the_configuration_file_of_the_settings() {
+    let stage = Stage::new();
+    let mut tmux = stage.tmux();
+    tmux.conf = "/my own.conf".into();
+    let place = start(&tmux, &stage, &NOWHERE).0.unwrap();
+    let server = server_for(&stage.home());
+    let expected = format!("{server} /my own.conf");
+    let calls = stage.calls("tmux-servers.log");
+    assert!(calls.iter().all(|call| *call == expected), "{calls:?}");
+    // This starts a server too, if there is none.
+    let look = tmux.how_to_look(&place).unwrap();
+    let end = format!(" -L {server} -f '/my own.conf' attach -t '=pf-a'");
+    assert!(look.ends_with(&end), "{look}");
+}
+
 #[test]
 fn tmux_tells_that_a_draft_went_with_the_prompt() {
     let stage = Stage::new();
@@ -562,7 +617,7 @@ fn tmux_tells_that_a_draft_went_with_the_prompt() {
 #[test]
 fn tmux_prompt_that_somebody_stops_at_once_did_not_arrive() {
     let stage = Stage::new();
-    let (tmux, place) = in_tmux(&stage);
+    let (mut tmux, place) = in_tmux(&stage);
     stage.behave(NAME, "working");
     let stops = format!(
         "echo '{{\"hook_event_name\": \"Interrupt\"}}' | '{}' worker-event \"$1/events.jsonl\"",
@@ -571,6 +626,12 @@ fn tmux_prompt_that_somebody_stops_at_once_did_not_arrive() {
     write(&stage.stub.join("after-enter"), &stops);
     assert_eq!(give(&tmux, &place).0, Delivery::NotRepeated);
     assert_eq!(stage.count("calls.log", "agent prompt"), 1);
+
+    // The same a moment after the report
+    let later = format!("({{ sleep 0.3; {stops}; }} > /dev/null 2>&1) &");
+    write(&stage.stub.join("after-enter"), &later);
+    tmux.settle = Duration::from_secs(2);
+    assert_eq!(give(&tmux, &place).0, Delivery::NotRepeated);
 }
 
 #[test]

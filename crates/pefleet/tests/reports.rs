@@ -101,7 +101,7 @@ fn hook_says_nothing_and_brings_nothing_back() {
         write(&dir.join("input"), &named("Interrupt").to_string());
         std::fs::File::open(dir.join("input")).unwrap().into()
     };
-    let (there, gone) = (dir.join("events.jsonl"), dir.join("gone/events.jsonl"));
+    let (there, gone) = (dir.join("events.jsonl"), dir.join("gone.jsonl"));
     write(&there, "");
     for file in [&there, &gone] {
         let output = call(file, input());
@@ -110,7 +110,24 @@ fn hook_says_nothing_and_brings_nothing_back() {
     }
     assert!(call(&there, Stdio::null()).status.success());
     assert_eq!(read(&there).lines().count(), 1);
-    assert!(!dir.join("gone").exists());
+    assert!(!gone.exists());
+
+    // The worktree of the worker has been removed.
+    let script = r#"mkdir away && cd away && rmdir ../away && "$0" worker-event "$1" < "$2""#;
+    input();
+    let mut command = Command::new("bash");
+    let files = [executable(), there.clone(), dir.join("input")];
+    let output = command
+        .args(["-c", script])
+        .args(files)
+        .current_dir(&*dir)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && output.stderr.is_empty(),
+        "{output:?}"
+    );
+    assert_eq!(read(&there).lines().count(), 2);
 }
 
 #[test]
