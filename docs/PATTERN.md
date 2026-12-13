@@ -665,9 +665,9 @@ The differences between the terminals stay inside the backend functions.
   keep them apart, but the configuration of the first queue would count for all, and ending the server
   of one would end the workers of the others.
 
-The same test suite runs against stubs of all three terminals. A test describes what the worker does, not
-how the terminal reports it, so the rules in this document are checked on each. Only where the
-backends differ on purpose, as with retries at startup, do the expectations differ.
+The tests about the terminal run against stubs of all three, and all others can. A test describes what the
+worker does, not how the terminal reports it, so the same one fits each. Only where the backends differ on
+purpose, as with retries at startup, do the expectations differ.
 
 ## Detecting stalls
 
