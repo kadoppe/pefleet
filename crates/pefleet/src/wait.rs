@@ -48,19 +48,22 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         // If this process is stopped before anything happens, the next one goes on from here.
         position.save(&file)?;
     }
-    let patience = (engine.settings.tick * ROUNDS_GONE).min(GONE_AT_MOST);
-    let mut gone_since = None;
+    let patience = engine.settings.tick.saturating_mul(ROUNDS_GONE);
+    let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
         let mut events = position.news(log)?;
         let daemon = rounds::daemon(home).is_some();
         if daemon {
-            gone_since = None;
+            position.gone_since = None;
         } else {
-            let since = *gone_since.get_or_insert_with(Instant::now);
-            if events.is_empty() && !position.told_gone && since.elapsed() >= patience {
+            let now = now();
+            // After the clock was set back, the count begins again.
+            let since = position.gone_since.filter(|since| *since <= now);
+            let since = *position.gone_since.insert(since.unwrap_or(now));
+            if events.is_empty() && !position.told_gone && now - since >= patience {
                 position.told_gone = true;
                 let text = "no daemon is running (start it with: pefleet run)";
-                events.push(Event::new("no_daemon", None, now(), text));
+                events.push(Event::new("no_daemon", None, now, text));
             }
         }
         if events.is_empty() && limit.is_some_and(|limit| start.elapsed() >= limit) {
@@ -79,8 +82,12 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
 /// How far the log has been read, and what was said that is not in it
 #[derive(Default)]
 struct Position {
-    /// The number of bytes, up to the end of a line
-    read: u64,
+    /// The number of bytes before the last line that was read
+    before: u64,
+    /// That line with its end, or nothing if none was read. If it is not there any more, the log is another one.
+    last: String,
+    /// Since when no daemon was found. Also for calls that are too short to tell a restart from an end
+    gone_since: Option<Time>,
     /// The end of the daemon has been reported. This counts until the log has the start of another one.
     told_gone: bool,
 }
@@ -91,9 +98,13 @@ impl Position {
         match fs::read(file) {
             Ok(bytes) => {
                 let found = serde_json::from_slice::<Value>(&bytes).unwrap_or_default();
-                let read = found["read"].as_u64();
-                let told_gone = found["told_gone"] == true;
-                Ok(read.map(|read| Position { read, told_gone }))
+                let place = found["before"].as_u64().zip(found["last"].as_str());
+                Ok(place.map(|(before, last)| Position {
+                    before,
+                    last: last.into(),
+                    gone_since: found["gone_since"].as_i64(),
+                    told_gone: found["told_gone"] == true,
+                }))
             }
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(format!("cannot read {}: {error}", file.display())),
@@ -109,7 +120,8 @@ impl Position {
     /// The last of two that end at the same time wins. Readers never see half of it.
     fn save(&self, file: &Path) -> Result<(), String> {
         let new: PathBuf = file.with_extension(format!("json.tmp.{}", std::process::id()));
-        let text = json!({"read": self.read, "told_gone": self.told_gone});
+        let text = json!({"before": self.before, "last": self.last, "gone_since": self.gone_since,
+            "told_gone": self.told_gone});
         fs::write(&new, format!("{text}\n"))
             .and_then(|()| fs::rename(&new, file))
             .map_err(|error| {
@@ -121,26 +133,33 @@ impl Position {
     /// The complete lines after this position, which moves to their end. If the log is not the one that was read,
     /// because it was shortened or replaced, all of it is new.
     fn lines(&mut self, log: &Path) -> Result<String, String> {
-        let mut bytes = bytes_from(log, self.read.saturating_sub(1))?;
-        if self.read > 0 {
-            if bytes.first() == Some(&b'\n') {
-                bytes.remove(0);
-            } else {
-                self.read = 0;
+        let mut bytes = bytes_from(log, self.before)?;
+        let mut from = 0;
+        if !self.last.is_empty() {
+            from = line_ends(&bytes).next().unwrap_or(0);
+            if String::from_utf8_lossy(&bytes[..from]) != self.last {
+                // What is known about the daemon may be out of date too, because its start may be in the old log.
+                *self = Position::default();
                 bytes = bytes_from(log, 0)?;
+                from = 0;
             }
         }
-        // Somebody may be writing the last line.
-        let end = bytes.iter().rposition(|byte| *byte == b'\n');
-        bytes.truncate(end.map_or(0, |end| end + 1));
-        self.read += bytes.len() as u64;
-        Ok(String::from_utf8_lossy(&bytes).into_owned())
+        // Somebody may be writing what comes after the last end.
+        let end = line_ends(&bytes).next_back().unwrap_or(0);
+        if end <= from {
+            return Ok(String::new());
+        }
+        let start = line_ends(&bytes[..end - 1]).next_back().unwrap_or(0);
+        self.before += start as u64;
+        self.last = String::from_utf8_lossy(&bytes[start..end]).into_owned();
+        Ok(String::from_utf8_lossy(&bytes[from..end]).into_owned())
     }
 
     fn news(&mut self, log: &Path) -> Result<Vec<Event>, String> {
         let mut events = Vec::new();
         for (at, entry) in entries(&self.lines(log)?) {
             if entry.starts_with("RUN started") {
+                self.gone_since = None;
                 self.told_gone = false;
             }
             // The daemon ends right after this, which is no more news.
@@ -166,6 +185,14 @@ fn bytes_from(log: &Path, from: u64) -> Result<Vec<u8>, String> {
         ErrorKind::NotFound => Ok(Vec::new()),
         _ => Err(format!("cannot read {}: {error}", log.display())),
     })
+}
+
+/// Where the lines end that are complete
+fn line_ends(bytes: &[u8]) -> impl DoubleEndedIterator<Item = usize> {
+    let bytes = bytes.iter().enumerate();
+    bytes
+        .filter(|(_, byte)| **byte == b'\n')
+        .map(|(at, _)| at + 1)
 }
 
 /// The entries of the log with their times. A text with line breaks takes several lines, of which only the first
@@ -221,11 +248,20 @@ impl Event {
             Some(_) => (None, rest),
             None => (Some(rest), ""),
         };
+        let adopted = |status| {
+            text.split(", branch ")
+                .next()
+                .unwrap_or("")
+                .ends_with(status)
+        };
         let event = match kind {
             "GATE" => "gate",
             "PARK" => "park",
             "READY" => "ready",
             "DONE" => "done",
+            // A person has taken it over in this state.
+            "ADOPT" if adopted(" (gate)") => "gate",
+            "ADOPT" if adopted(" (park)") => "park",
             "MARK" if text.starts_with("set to done ") => "done",
             "WATCH" => "watch",
             "ERRAND" if text.starts_with("failed: ") => "errand_failed",
@@ -346,6 +382,18 @@ mod tests {
                 Some("a"),
                 "failed: gone",
             ),
+            (
+                "ADOPT a: at 2/3 look (gate), branch x",
+                "gate",
+                Some("a"),
+                "at 2/3 look (gate), branch x",
+            ),
+            (
+                "ADOPT a: at 1/3 one (park), branch x, agent p1 is now pf-a",
+                "park",
+                Some("a"),
+                "at 1/3 one (park), branch x, agent p1 is now pf-a",
+            ),
             ("WARN a: careful", "warning", Some("a"), "careful"),
             (
                 "ERROR a: watching the goal crashed: x",
@@ -369,6 +417,7 @@ mod tests {
             "CHECK a: tests: GATE b: x",
             "ERRAND a: from ci (k): failed: x",
             "ERRAND a: done",
+            "ADOPT a: at 3/3 two (waiting), branch x",
             "MARK a: set to pending by a person",
             "VERDICT a: approved gate review (by x, y)",
             "RUN started (up to 2 goals, every 20s)",

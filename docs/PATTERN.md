@@ -1179,8 +1179,9 @@ that wait for a person from the queue.
 
 The position is written after the output. If something fails in between, an event is told twice. The other
 order would lose it. Two of these commands at the same time do not exclude each other: one that was
-forgotten in the background would otherwise keep the next one from running, or take the events away from
-it. Each reads on from where it began, and both tell the same.
+forgotten in the background would otherwise keep the next one from running. Each reads on from where it
+began, and while both run, both tell the same. What the forgotten one tells while no other runs reaches
+nobody. That is why a new agent begins with the goals that wait now.
 
 Which events count follows from one rule: those for which a person gets a notification, and those that say
 that something went wrong or came to its end. A nudge is not among them, because the orchestrator deals

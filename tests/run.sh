@@ -154,7 +154,9 @@ has_field() { [ "$(field "$1" "$2")" != "null" ]; }
 prompts_at_least() { [ "$(calls "^agent prompt pf-$1")" -ge "$2" ]; }
 # Start the daemon in the background. Its PID goes to RUN_PID. It is stopped even if the test fails.
 # Call the executable directly: through the function p, the PID would be that of a subshell and the daemon could not be stopped
-start_run() { "$PEFLEET" run >/dev/null 2>&1 & RUN_PID=$!; trap 'kill "$RUN_PID" 2>/dev/null' EXIT; }
+start_run() { "$PEFLEET" run >/dev/null 2>&1 & RUN_PID=$!; trap stop_started EXIT; }
+# shellcheck disable=SC2086
+stop_started() { kill ${RUN_PID:-} ${WAITERS:-} 2>/dev/null; }
 
 fail() { echo "  NG: $*"; exit 1; }
 eq() { [ "$1" = "$2" ] || fail "${3:-wrong value}: expected '$1', got '$2'"; }
@@ -2312,10 +2314,12 @@ test_list_shows_how_long_a_goal_has_waited_at_a_gate() {
 # What is new now, without waiting for more: the events and their goals, separated by commas
 news() { p wait --json --timeout-min 0 | jq -r '"\(.event) \(.goal // "-")"' | paste -sd, -; }
 # Wait in the background. The output goes to $T/news.<name>, and the PID to WAIT_PID
-start_wait() { "$PEFLEET" wait --json > "$T/news.$1" & WAIT_PID=$!; WAITERS="${WAITERS:-} $WAIT_PID"; trap 'kill $WAITERS ${RUN_PID:-} 2>/dev/null' EXIT; }
+start_wait() { "$PEFLEET" wait --json > "$T/news.$1" & WAIT_PID=$!; WAITERS="${WAITERS:-} $WAIT_PID"; trap stop_started EXIT; }
+# Three rounds without a daemon are reported. For tests about something else, this is far away
+no_daemon_needed() { export PEFLEET_TICK_SECS=60; }
 
 test_wait_tells_what_happened_between_two_calls() {
-  add_gated a; quiet p add b "B"; behave b human; eq "timeout -" "$(news)"
+  no_daemon_needed; add_gated a; quiet p add b "B"; behave b human; eq "timeout -" "$(news)"
   local log="$PEFLEET_HOME/pefleet.log" before start; start=$(date +%s)
   quiet p tick; quiet p tick; eq "gate a" "$(status a) a"; eq park "$(status b)"
   before=$(cat "$PEFLEET_HOME/queue.json" "$log")
@@ -2332,13 +2336,13 @@ test_wait_tells_what_happened_between_two_calls() {
 }
 
 test_wait_begins_with_what_waits_already() {
-  add_gated a; quiet p add b "B"; behave b human; quiet p add c "C"; quiet p tick; quiet p tick; quiet p tick
+  no_daemon_needed; add_gated a; quiet p add b "B"; behave b human; quiet p add c "C"; quiet p tick; quiet p tick; quiet p tick
   eq "done" "$(status c)"; eq "gate a,park b" "$(news)" "not all that has ever happened"
   eq "timeout -" "$(news)"
 }
 
 test_wait_ends_when_something_happens_and_tells_everybody_who_waits() {
-  quiet p add a "A"; behave a human; eq "timeout -" "$(news)"; export PEFLEET_TICK_SECS=60   # this is about no daemon
+  no_daemon_needed; quiet p add a "A"; behave a human; eq "timeout -" "$(news)"
   local first; start_wait 1; first=$WAIT_PID; start_wait 2
   quiet p tick; sleep 2; ok kill -0 "$first"; eq "" "$(cat "$T/news.1")" "a start is nothing to act on"
   quiet p tick; wait "$first"; eq 0 "$?"; wait "$WAIT_PID"; eq 0 "$?"
@@ -2347,25 +2351,36 @@ test_wait_ends_when_something_happens_and_tells_everybody_who_waits() {
 }
 
 test_wait_loses_nothing_if_nobody_reads_it_or_the_log_is_new() {
-  quiet p add a "A"; eq "timeout -" "$(news)"; quiet p tick; quiet p tick; eq "done" "$(status a)"
+  no_daemon_needed; quiet p add a "A"; eq "timeout -" "$(news)"; quiet p tick; quiet p tick; eq "done" "$(status a)"
   { sleep 1; p wait 2>/dev/null; echo "$?" > "$T/code"; } | true
   eq 1 "$(cat "$T/code")"; eq "done a" "$(news)" "what was not printed comes again"
-  # As after a rotation, with a log that is longer by now than the part that was read of the old one
-  { echo "2026-12-13 10:00:00 $(printf '%2000s' x)"; echo "2026-12-13 10:00:01 PARK z: why"; } > "$PEFLEET_HOME/pefleet.log"
-  eq "park z" "$(news)"; echo "2026-12-13 10:00:02 DONE z" > "$PEFLEET_HOME/pefleet.log"; eq "done z" "$(news)"
+  # As after a rotation. The new log has the same length as the old one, so it has a line end at the same place
+  echo "2026-12-13 10:00:00 PARK z: why" > "$T/log"; echo "2026-12-13 10:00:01 PARK y: why" >> "$T/log"
+  head -1 "$T/log" > "$PEFLEET_HOME/pefleet.log"; eq "park z" "$(news)"
+  tail -1 "$T/log" > "$PEFLEET_HOME/pefleet.log"; eq "park y" "$(news)"
+  echo "2026-12-13 10:00:02 DONE z" > "$PEFLEET_HOME/pefleet.log"; eq "done z" "$(news)"
   printf '2026-12-13 10:00:03 DO' >> "$PEFLEET_HOME/pefleet.log"; eq "timeout -" "$(news)"
   echo "NE y" >> "$PEFLEET_HOME/pefleet.log"; eq "done y" "$(news)" "a line that was being written"
 }
 
 test_wait_reports_a_daemon_that_is_gone_but_no_restart() {
-  export PEFLEET_WAIT_HUMAN=1; quiet p add a "A"; behave a working
+  export PEFLEET_WAIT_HUMAN=1 PEFLEET_TICK_SECS=2; quiet p add a "A"; behave a working
   start_run; ok wait_until grep -q "RUN started" "$PEFLEET_HOME/pefleet.log"; start_wait 1
-  sleep 1; quiet p stop; wait "$RUN_PID"; start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"
-  sleep 4; ok kill -0 "$WAIT_PID"; eq "" "$(cat "$T/news.1")" "a restart is not worth a message"
+  sleep 1; quiet p stop; wait "$RUN_PID"; sleep 2; start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"
+  sleep 5; ok kill -0 "$WAIT_PID"; eq "" "$(cat "$T/news.1")" "a restart is not worth a message"
   quiet p stop; wait "$WAIT_PID"; eq no_daemon "$(jq -r .event "$T/news.1")"
-  start_wait 2; sleep 5; eq "" "$(cat "$T/news.2")" "it is told once"
+  start_wait 2; sleep 7; eq "" "$(cat "$T/news.2")" "it is told once"
   start_run; ok wait_until test -e "$PEFLEET_HOME/daemon.pid"; sleep 2
   quiet p stop; wait "$WAIT_PID"; eq no_daemon "$(jq -r .event "$T/news.2")" "the next daemon counts again"
+}
+
+test_wait_reports_a_daemon_that_is_gone_also_in_short_calls() {
+  eq "timeout -" "$(news)"; sleep 4; eq "no_daemon -" "$(news)"; eq "timeout -" "$(news)"
+}
+
+test_wait_reports_goals_that_were_adopted_at_a_stop() {
+  no_daemon_needed; existing_work; eq "timeout -" "$(news)"
+  ok quiet adopt review --worktree "$OLD"; eq "gate x" "$(news)"
 }
 
 test_wait_tells_the_end_of_run_once() {
