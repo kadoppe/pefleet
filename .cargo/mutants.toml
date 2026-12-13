@@ -1,7 +1,8 @@
 # For `cargo mutants`, which breaks the code in small ways and reports what no test notices.
 # spec/README.md says how to run it.
 
-# Only the rules. The rest of the kernel describes or converts data.
+# Only the rules about what happens to a goal. Not covered, although they contain rules too: problems.rs (what
+# a queue may contain) and queue.rs (among other things, when an answer is stale).
 examine_globs = [
     "crates/pefleet-kernel/src/rules.rs",
     "crates/pefleet-kernel/src/decide/**/*.rs",

@@ -1,6 +1,6 @@
 # The rules of pefleet as data
 
-Each case here says what one event does to a queue. The cases belong to no programming language, so that another
+Each case here says what one event does to a queue or, in `views.json`, what a queue means to the caller. The cases belong to no programming language, so that another
 implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
 The behaviour is that of `pefleet.sh`, with these exceptions:
@@ -81,10 +81,10 @@ and at least one of these:
 
 | Key | Meaning |
 |---|---|
-| `duty` | For each goal named: what its current request demands of the worker. `push` and `any_branch` say what the worker may do |
+| `duty` | For each goal named: what its current request demands of the worker. `push` and `any_branch` say what the worker may do. `name` is the step, or the gate during an errand. `timeout_min` is `null` if the default setting applies |
 | `may_stray` | For each goal named: may its worktree be on another branch than that of the goal by now? |
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |
-| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log |
+| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, `waiting_for_a_person` the goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## Do the cases notice a broken rule?
 
@@ -94,11 +94,13 @@ After changing a rule, run it for the lines that you touched:
 ```bash
 cargo install --locked cargo-mutants    # once
 
+git add -N crates                       # so that the diff has new files too
 git diff --merge-base main > /tmp/change.diff
 cargo mutants --in-diff /tmp/change.diff -o /tmp
 ```
 
-This takes a few seconds for each mutant. The results are also in `/tmp/mutants.out`. For each `MISSED` one, ask whether a user would notice the difference.
+This takes a few seconds for each mutant. The results are also in `/tmp/mutants.out`. `No mutants to filter` means that nothing was tested,
+because the change is not in the files that `.cargo/mutants.toml` names. For each `MISSED` one, ask whether a user would notice the difference.
 If so, add a case here, and take what it expects from the documentation and not from what the kernel does. If not, leave it.
 
-`.cargo/mutants.toml` says what is tested and what is left out. There is no need to run everything regularly. `cargo mutants -j 4 -o /tmp` does that, in about ten minutes.
+`.cargo/mutants.toml` also says what is left out and why. There is no need to run everything regularly. `cargo mutants -j 4 -o /tmp` does that, in about ten minutes.

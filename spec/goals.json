@@ -31,7 +31,7 @@
     }
   },
   {
-    "name": "also those that were in the queue before",
+    "name": "a goal is not added to a queue with problems, and those are named too",
     "now": 10000,
     "queue": {
       "goals": [{"id": "a", "prompt": "do a", "status": "done"}, {"id": "a", "prompt": "do a", "status": "done"}]
