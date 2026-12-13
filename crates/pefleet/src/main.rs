@@ -1,0 +1,50 @@
+use std::process::ExitCode;
+
+use pefleet::commands;
+use pefleet::engine::{Failure, complain};
+use pefleet::settings::{self, Given, Stop};
+
+fn main() -> ExitCode {
+    let given = match Given::of_this_process() {
+        Ok(given) => given,
+        Err(why) => return fail(Failure::Told(why)),
+    };
+    let loaded = match settings::load(&given) {
+        Ok(loaded) => loaded,
+        Err(Stop::Failure(why)) => return fail(Failure::Told(why)),
+        Err(Stop::Exit(code)) => return exit(code),
+    };
+    // What pefleet.conf exports is for the programs that pefleet calls, and for the search in PATH.
+    for (name, value) in &loaded.environment {
+        // SAFETY: there is only this thread so far, so nobody reads the environment meanwhile.
+        unsafe {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+    let words: Vec<String> = given
+        .arguments
+        .iter()
+        .map(|word| word.to_string_lossy().into_owned())
+        .collect();
+    match commands::run(loaded.settings, &words) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => fail(failure),
+    }
+}
+
+fn fail(failure: Failure) -> ExitCode {
+    let (text, code) = match failure {
+        Failure::Told(why) => (format!("pefleet: {why}"), 1),
+        Failure::Lines(lines) => (lines, 1),
+        Failure::Usage => (commands::USAGE.trim_end().into(), 2),
+    };
+    complain(&text);
+    exit(code)
+}
+
+fn exit(code: i32) -> ExitCode {
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
+}

@@ -4,11 +4,12 @@
 //! program needs comes with its `Program`.
 #![allow(dead_code)] // each test file uses only a part
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
@@ -17,10 +18,27 @@ use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::rex::Rex;
 use pefleet::drivers::{Fact, Level};
+use pefleet::settings::Settings;
 
 /// The top of this repository
 pub fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// The executable of a version of pefleet
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Version {
+    Bash,
+    Rust,
+}
+
+impl Version {
+    pub fn path(self) -> PathBuf {
+        match self {
+            Version::Bash => root().join("pefleet.sh"),
+            Version::Rust => env!("CARGO_BIN_EXE_pefleet").into(),
+        }
+    }
 }
 
 /// A temporary directory that goes away with the test.
@@ -138,6 +156,84 @@ impl Stage {
 
     pub fn end_agent(&self, name: &str) {
         fs::remove_file(self.stub.join("agents").join(name)).unwrap();
+    }
+
+    pub fn home(&self) -> PathBuf {
+        self.dir.join("home")
+    }
+
+    pub fn queue(&self) -> PathBuf {
+        self.home().join("queue.json")
+    }
+
+    /// The settings on this stage, for either version of pefleet
+    pub fn variables(&self, backend: &str) -> Vec<(&'static str, OsString)> {
+        let fake = |name: &str| root().join("tests").join(name).into();
+        vec![
+            ("PEFLEET_HOME", self.home().into()),
+            ("PEFLEET_BACKEND", backend.into()),
+            ("PEFLEET_HERDR", fake("fake-herdr")),
+            ("PEFLEET_REX", fake("fake-rex")),
+            ("PEFLEET_PS", fake("fake-ps")),
+            ("PEFLEET_NOTIFY", fake("fake-notify")),
+            ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
+            ("PEFLEET_REX_ENTER_DELAY", "0".into()),
+            ("PEFLEET_AGENT_ARGS", "--model opus".into()),
+        ]
+    }
+
+    /// The same for a test that does not start a process
+    pub fn settings(&self, more: &[(&str, &str)]) -> Settings {
+        let mut set: BTreeMap<String, OsString> = BTreeMap::new();
+        for (name, value) in self.variables("herdr") {
+            set.insert(name.into(), value);
+        }
+        set.insert("PEFLEET_DIR".into(), root().into());
+        for (name, value) in more {
+            set.insert((*name).into(), value.into());
+        }
+        Settings::from_values(self.dir.to_path_buf(), set).unwrap()
+    }
+
+    /// A command that sees this stage and nothing of the pefleet that may run these tests: its
+    /// environment names the real queue.
+    pub fn command(&self, program: impl Into<OsString>, backend: &str) -> Command {
+        let mut command = Command::new(program.into());
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("PEFLEET_") {
+                command.env_remove(name);
+            }
+        }
+        for (name, value) in git_env() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command
+            .env("STUB", &self.stub)
+            .env("LC_ALL", "en_US.UTF-8")
+            .envs(self.variables(backend))
+            .current_dir(&*self.dir)
+            .stdin(Stdio::null());
+        command
+    }
+
+    /// The functions of `pefleet.sh` in a bash with a script of the test. `words` are its arguments.
+    pub fn with_functions(&self, script: &str, words: &[&str]) -> Command {
+        let all = read(&root().join("pefleet.sh"));
+        let (functions, _) = all.split_once("\ncmd=\"${1:-help}\"").unwrap();
+        let file = self.dir.join("functions.sh");
+        write(&file, functions);
+        let mut command = self.command("bash", "herdr");
+        command
+            .args(["-c", &format!(". \"$0\"\n{script}")])
+            .arg(file)
+            .args(words)
+            // With these two, the functions do not look for their files next to $0.
+            .env("PEFLEET_SNAPSHOT", "none")
+            .env("PEFLEET_DIR", root());
+        command
     }
 
     /// The calls that a stand-in got, with the directory of the test written as DIR

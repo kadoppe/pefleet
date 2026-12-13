@@ -1,0 +1,41 @@
+pefleet: drive parallel coding agents from a queue of goals
+
+Usage: pefleet.sh <command> [arguments]
+  init                     create an empty queue.json
+  add <id> <prompt> [...]  add a goal. Options:
+                             --after a,b@STEP    wait for goal a, and for b to reach STEP
+                             --resources r,s     never run together with goals that use r or s
+                             --steps-file JSON   steps and gates
+                             --pipeline NAME     steps from pipelines/NAME.json
+                             --artifact PATH     a file that must exist at the end (repeatable)
+                             --timeout-min N     --cwd DIR      --base REF
+                             --copy PATH         --setup CMD    --backend herdr|rex
+                             --branch NAME       --agent-args ARGS
+  adopt <id> <prompt> --branch NAME --at STEP [...]
+                           take over existing work at a later step. Options:
+                             --pipeline NAME, --steps-file JSON (one of them is required)
+                             --worktree PATH     a worktree that exists
+                             --agent NAME|PANE   a running agent of Herdr that works in it
+                             --park REASON       park it there instead of going on
+                             --base-commit SHA   where the branch started
+                             --asked WATCHER=KEY an errand that was tried before (repeatable)
+                             and from add: --resources --timeout-min --cwd --base --copy --setup
+                             --backend --agent-args
+  list                     show status, step, time without activity (QUIET) and what a goal waits for
+  check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
+  next                     print the goals that could start or resume now, without starting them
+  tick                     run a single round
+  run                      run rounds until every goal is done. Goals at a gate, parked or watched keep it waiting
+  stop                     stop the daemon (workers and the queue are left as they are)
+  continue <id> [text]     resume a parked goal at the step where it stopped
+  approve <id>             approve the gate a goal is waiting at and move on (not during an errand)
+  gates                    print the goals waiting at a gate as JSON (for review tools)
+  reject <id> <feedback> [--to STEP]
+                           send a goal at a gate, or a parked one, back to an earlier work step. Cancels an errand
+  accept <id>              accept a parked goal that has met its conditions since, and move on
+  done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
+  rm <id>                  remove a goal (its worktree and branch are kept)
+  clean [id...]            remove the worktrees of finished goals (branches are kept)
+
+State lives in ${PEFLEET_HOME} (default ./.pefleet). Settings come from pefleet.conf there, or from
+PEFLEET_* environment variables.

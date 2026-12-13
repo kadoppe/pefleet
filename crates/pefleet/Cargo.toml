@@ -9,4 +9,6 @@ description = "An orchestrator that drives parallel coding agents from a queue o
 
 [dependencies]
 libc = "0.2"
-serde_json = "1"
+pefleet-kernel = { path = "../pefleet-kernel" }
+# The order of the keys in queue.json stays as it is.
+serde_json = { version = "1", features = ["preserve_order"] }
