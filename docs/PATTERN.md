@@ -285,6 +285,13 @@ If the other goal is rejected and arrives at the same step again, the record is 
 that start afterwards use the new commit. The starting point of goals that were already running does
 not change.
 
+A person can mark the other goal as done before it arrives again. The dependency is then met, but the
+record is from before the rejection, and a goal that used it would start without the rework. Marking
+a goal as done therefore removes the records of all steps after the current one. Without a record,
+the starting point is the tip of the branch, which has the rework. The same holds for a goal marked
+as done before it reached the step at all. The rejection itself removes nothing: during the rework,
+the tip is half-finished.
+
 ### Several predecessors
 
 A goal with several entries in `after` builds on the results of several branches. One starting point
@@ -875,6 +882,16 @@ At some stops, a rejection is expected to resume the work on the same resources,
 waiting for a review. There the goal should keep them. With `hold` on a gate, it keeps its own
 resources and those of the preceding work step for as long as it is stopped there. At a gate that
 releases them, the rework after a rejection waits until they are free.
+
+`hold` keeps resources and does not take them from others. A goal can arrive there with empty hands,
+because the stop before was a gate that released them, or because it was accepted from a park that
+did. If everything it would keep is free, it takes that. Otherwise it stops at the gate and holds
+nothing, and the person is told which resources are missing, since they may want to try the result
+out. It does not wait for the resources first, because the person can look at the results without
+them. It does not take them later either, because the person would not notice the difference. Only an
+errand holds them for as long as it lasts, like at any gate, and it starts only if they are free.
+After the verdict, it waits for what the next step needs, like any other goal. The queue records
+that the goal arrived this way, so what a goal holds still follows from its own entry alone.
 
 In both cases, a verdict makes the goal `waiting` until the next round resumes it. If the gate
 released the resources, another goal may have them by then. If it kept them, the goal must not lose

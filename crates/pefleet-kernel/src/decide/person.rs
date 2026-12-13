@@ -284,7 +284,7 @@ impl Work<'_> {
             g.end_errand("cancelled", None, now);
             g.set("status", status);
             g.set("marked_by_human_at", now);
-            g.del(&["idle_since", "park_reason", "done_ready_at"]);
+            g.del(&["idle_since", "park_reason", "done_ready_at", "released"]);
             if status == "pending" {
                 g.leave_stop();
                 g.del(&[
@@ -295,6 +295,8 @@ impl Work<'_> {
                     "check_state",
                     "warnings",
                 ]);
+            } else {
+                g.forget_later_arrivals();
             }
         });
         self.log(format!("MARK {id}: set to {status} by a person"));

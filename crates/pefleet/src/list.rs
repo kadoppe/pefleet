@@ -98,7 +98,11 @@ fn note(settings: &Settings, queue: &Queue, goal: &Goal, long_quiet: bool) -> Op
             let step = goal.cur_step();
             let mut note = "waiting for review".to_string();
             if step.as_ref().is_some_and(|step| step.flag("hold")) {
-                note += " (holding resources)";
+                // An errand holds them in any case.
+                note += match goal.keeps_at_gate() || goal.has_errand() {
+                    true => " (holding resources)",
+                    false => " (without its resources: another goal had them)",
+                };
             }
             if let Some(own) = step
                 .as_ref()

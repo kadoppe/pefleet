@@ -127,6 +127,14 @@ impl Goal {
         unique(names)
     }
 
+    /// Is the goal at a gate with hold, and did it get the resources for that? A gate after another gate, or after
+    /// a park without resources, can come too late for them.
+    pub fn keeps_at_gate(&self) -> bool {
+        matches!(self.status(), Status::Gate { .. })
+            && self.cur_step().is_some_and(|s| s.flag("hold"))
+            && *self.get("released") != true
+    }
+
     /// The resources a goal holds right now. A gate releases them by default. A gate with hold expects to
     /// resume on the same resources after a rejection, so it also keeps those of the preceding work step.
     pub fn holds(&self, park_holds: bool) -> Vec<String> {
@@ -136,9 +144,7 @@ impl Goal {
         match self.status() {
             Status::Launching | Status::Running { .. } | Status::Verifying { .. } => self.needs(),
             Status::Park { .. } if park_holds => self.needs(),
-            Status::Gate { .. } if self.cur_step().is_some_and(|s| s.flag("hold")) => {
-                self.needs_after_work()
-            }
+            Status::Gate { .. } if self.keeps_at_gate() => self.needs_after_work(),
             Status::Waiting { reserved: true } => self.needs(),
             Status::Waiting { reserved: false }
             | Status::Pending
@@ -272,7 +278,8 @@ impl Goal {
             self.set("errands", asked);
         }
         if self.is_gate() {
-            self.enter_gate(now);
+            // The caller refuses if another goal has what this one would hold.
+            self.enter_gate(now, &[]);
         } else if !reason.is_empty() {
             self.set("status", "park");
             self.set("park_reason", reason);
@@ -282,9 +289,14 @@ impl Goal {
         }
     }
 
-    fn enter_gate(&mut self, now: Time) {
+    /// Stop at a gate. `others` is what other goals hold. If a gate with hold would keep any of that, the goal has
+    /// lost its resources before, and stops there with empty hands. `released` says so, and is absent otherwise.
+    fn enter_gate(&mut self, now: Time, others: &[String]) {
         self.set("status", "gate");
         self.set("gate_since", now);
+        if self.holds(false).iter().any(|r| others.contains(r)) {
+            self.set("released", true);
+        }
     }
     fn enter_done(&mut self, now: Time) {
         self.set("status", "done");
@@ -306,12 +318,27 @@ impl Goal {
     }
 
     /// Record the commit at which the goal arrived at a new step. Goals released by that arrival start from
-    /// this commit. Does nothing without a commit (no worktree).
+    /// this commit. Without one (no worktree, or git did not answer), no record of an earlier arrival stays.
     pub(crate) fn mark_reached(&mut self, commit: &str, now: Time) {
-        if !matches!(self.status(), Status::Done { .. }) && !commit.is_empty() {
-            let name = self.step_name();
-            let arrival = json!({"at": now, "commit": commit});
-            self.object("reached").insert(name, arrival);
+        if matches!(self.status(), Status::Done { .. }) {
+            return;
+        }
+        let name = self.step_name();
+        if commit.is_empty() {
+            return self.del_in("reached", &name);
+        }
+        let arrival = json!({"at": now, "commit": commit});
+        self.object("reached").insert(name, arrival);
+    }
+
+    /// Forget the arrivals at the steps after the current one. They come from before a rejection. A person has said
+    /// `done`, so there is no other arrival, and goals that build on such a step start from the tip of the branch.
+    /// Until then the records stay: a goal that starts during the rework must not start from a half-finished tip.
+    pub(crate) fn forget_later_arrivals(&mut self) {
+        let names = (self.step_idx() + 1..self.step_count()).filter_map(|i| self.step(i));
+        let names: Vec<String> = names.map(|s| s.name()).collect();
+        for name in names {
+            self.del_in("reached", &name);
         }
     }
 
@@ -433,7 +460,8 @@ impl Queue {
     /// Move a goal on after a completed step. The decision and the change happen in one write.
     ///
     /// - that was the last step: done
-    /// - the next step is a gate: gate (a person takes over)
+    /// - the next step is a gate: gate (a person takes over). With hold, it keeps the resources unless another
+    ///   goal has them by now
     /// - the next step has its resources: launching (held without a gap)
     /// - another goal holds one of them: waiting (releases everything meanwhile)
     pub(crate) fn advance(&mut self, id: &str, park_holds: bool, now: Time) {
@@ -445,7 +473,7 @@ impl Queue {
             }
             g.set("step", g.step_idx() + 1);
             if g.is_gate() {
-                g.enter_gate(now);
+                g.enter_gate(now, &held);
             } else if g.can_have(&held) {
                 g.set("status", "launching");
             } else {
@@ -465,14 +493,14 @@ impl Queue {
                 "approvals",
                 json!({"gate": gate, "at": now, "source": by.source, "via": by.via}),
             );
-            g.del(&["gate_since"]);
+            g.del(&["gate_since", "released"]);
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
             g.leave_stop();
             g.set("step", g.step_idx() + 1);
             if g.is_gate() {
-                g.enter_gate(now);
+                g.enter_gate(now, &held);
             } else {
                 g.wait_turn(&kept, &held);
             }
@@ -507,7 +535,13 @@ impl Queue {
             g.set("step", to);
             g.wait_turn(&kept, &held);
             g.set("nudges", 0);
-            g.del(&["prompted_step", "gate_since", "idle_since", "park_reason"]);
+            g.del(&[
+                "prompted_step",
+                "gate_since",
+                "released",
+                "idle_since",
+                "park_reason",
+            ]);
         });
     }
 
