@@ -123,6 +123,11 @@ pub fn asked(file: &Path) -> Vec<String> {
 /// A `pre_exec` could do the same, but then the standard library uses `fork`. See `before_fork` in
 /// `src/drivers/program.rs`.
 pub fn start_with_usual_signals(command: &mut Command) -> Started {
+    Started(spawn_with_usual_signals(command))
+}
+
+/// The same for whoever looks after the program in another way
+pub fn spawn_with_usual_signals(command: &mut Command) -> Child {
     extern "C" fn nothing(_: libc::c_int) {}
     // Two at once could take the handler of each other for what was there before.
     static ONE: Mutex<()> = Mutex::new(());
@@ -149,7 +154,7 @@ pub fn start_with_usual_signals(command: &mut Command) -> Started {
         // SAFETY: `before` is what the system said about this signal.
         unsafe { libc::sigaction(*signal, before, std::ptr::null_mut()) };
     }
-    Started(child.unwrap())
+    child.unwrap()
 }
 
 /// How long a test waits for a program to end before it fails

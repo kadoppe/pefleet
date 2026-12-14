@@ -4,6 +4,67 @@ What users notice, newest version first. The version is that of the program. [Wh
 
 ## Unreleased
 
+## 0.10.0 - 2026-12-14
+
+### What you have to do
+
+- If you have pipelines or files with steps of your own, take out every key that is not in the table under "Steps and gates" in the documentation, such as a comment. `add`, `adopt` and `change` refuse such a file now, and say which key it is. `pefleet check` does not look into these files. Goals that are in the queue already go on.
+- If a script of yours names several goals in one `approve`, `accept`, `done`, `reset` or `rm`, give each goal a command of its own. Only the first one counted before, and now the command fails.
+- If a script of yours gives `init`, `list`, `ls`, `check`, `doctor`, `next`, `gates`, `start`, `stop`, `tick`, `run`, `help` or `--version` any more words, take them out. They were ignored before, and now the command fails with exit code 1. An empty word, as from `"$ID"` without an ID, counts too.
+- If you use `PEFLEET_WORKTREE_COPY` or `--copy`, look whether the branches that your goals start from ignore these paths. If one does not, for example because the line in `.gitignore` is not committed yet, the path is no longer copied, and the worker starts without it. `untracked file not copied` in the log names it. Commit the line if it belongs to the project, or add it to `.git/info/exclude` in your main checkout, which counts for every branch.
+- If `git status` in a worktree of a goal shows a file that pefleet has copied there, such as `.env`, the worker can commit it. Add it to `.git/info/exclude` as well, and look whether it is in a commit already.
+- If an adapter of yours already writes a `commit` into its verdicts, look at what it writes. It was ignored before, and counts now. It has to be the full name of the commit that was reviewed, or `null`. Any other verdict goes to `verdicts/ignored/`.
+
+### Added
+
+- [What stays stable](https://github.com/kadoppe/pefleet/blob/main/docs/STABILITY.md) is a new page. It says what your scripts, checks and pipelines can rely on in every version before 2.0, what is no break, and what can still change.
+- Workers can run in [Orca](https://github.com/stablyai/orca), with `PEFLEET_BACKEND=orca` or `add --backend orca`. This is for Claude Code on macOS. You add the repository to Orca yourself, and `doctor` says what is missing. "Workers in Orca" in `docs/TERMINALS.md` says what to decide before you start Orca for the first time. If you quit Orca, the workers go on, and pefleet waits until it is back.
+- A verdict file from a review tool can name the `commit` that was reviewed. It then counts only if the branch of the goal is still at that commit, so work that was added during the review does not pass with it. See "Gate verdicts from other tools" in the documentation.
+- `docs/EXAMPLES.md` has a pipeline to copy that reviews a pull request of somebody else. The agent reads the change without checking it out, and you choose which of its comments you send to GitHub. It is for pull requests of people whom you trust, and nobody has tried it with a real agent yet.
+- "What has been tested" in `docs/TERMINALS.md` has a table for the newest versions of each terminal and of Claude Code with which a real goal went well. `tests/real-run.sh` in the repository finds that out, and the maintainer runs it before a release.
+
+### Changed
+
+- `tick`, `run`, `start` and `tidy` refuse a queue with a value of the wrong type, such as `"timeout_min": "1h"`, as they refuse other problems of the queue. Before, they began, and no goal went on.
+- `queue.problem` in `pefleet state` also says if a value in the queue is wrong or two goals have the same ID. The goals are there all the same then, and the exit code is 0. If the queue cannot be read at all, everything is as before.
+- Every command refuses a word too many and an option that it does not know before it does anything, and shows its usage or the right command. `pefleet stop ID` used to stop the whole daemon, and `pefleet init --help` created a queue. Now `stop ID` names the commands that end a single goal.
+- What is nothing but an option, such as `--force` or `-h`, is no longer taken for the text of `add`, `adopt`, `change --prompt`, `reject` and `continue`. `pefleet continue ID --force` used to send `--force` to the worker.
+- `pefleet clean ID --force` no longer cleans up the goal before it refuses the rest.
+- `approve`, `accept`, `done`, `reset` and `rm` refuse more words than one ID, change nothing then, and say what to use instead. `pefleet approve ID but rename it first` used to approve and to ignore the rest.
+- `pefleet rm` refuses a goal that others name in `after`, and says how to change them first. Before, the others waited for ever, a running daemon could end with "nothing left to do", and rounds and `add` refused the queue.
+- Workers in tmux no longer get variables that begin with `ORCA_`, as those describe the terminal in which pefleet was started.
+- `clean` keeps the worktree of a goal if its worker still runs and pefleet does not know its place, for example because the start was interrupted. Before, it removed the worktree under that worker. This goes for all terminals.
+- The keys of `pefleet insights --json` can still change. Up to now, the documentation said that they keep their meaning.
+- A key of a step that pefleet does not know is refused. A misspelled one such as `"chekcs"` was accepted before, and its check never ran. If a goal in the queue has such a key, `pefleet check` and `pefleet doctor` give a hint, and the goal goes on.
+- A `queue.json` with another `version` than 1 is refused by every command that reads it. No pefleet has written one so far. This keeps an older pefleet from misreading the queue of a newer one.
+- `pefleet allow` refuses a version of the project's files if one of its pipelines has a key that pefleet does not know, and says which. Before, only `add` refused the pipeline, after everybody had allowed it. What you have allowed already stays in use.
+- A text in the command can have at most 100,000 bytes, like one from a file. This holds for the prompt of `add`, `adopt` and `change`, the feedback of `reject` and the text of `continue`. Keep a longer one in a file, and let the text only name that file.
+
+### Fixed
+
+- A file that `PEFLEET_WORKTREE_COPY` or `--copy` names, such as `.env`, is copied only if git also ignores it in the new worktree. Before, only the `.gitignore` of the original checkout counted, so with a branch that has another one, the goal had uncommitted changes and the worker could commit a secret.
+- A directory that is copied, also because of `.worktreeinclude`, has to be ignored itself there. Before, the rule `cache/*` was enough, although `!cache/.env` can take some of it back.
+- A `.gitignore` with lines that begin with `!` is copied only within a directory that is ignored itself. Git could stop ignoring other copied files otherwise.
+- Nothing is copied through a link that the branch has in place of a directory, because it could lead out of the worktree.
+- If somebody edits `queue.json` while the daemon runs, and leaves a value of the wrong type or two goals with the same ID, you are notified once, with the goal and the key that are wrong, and the log has one entry. Before, all goals stood still, the daemon wrote some lines in every round, and nobody was told. `list`, `state` and `top` say it too, and still show the goals.
+- The daemon goes on by itself after the repair, also with a goal that was being launched at that moment. Before, this goal stayed in `launching` until the next start of the daemon. The answer of a check or a watcher is no longer lost either.
+- With jq 1.6, as in Ubuntu 22.04, checks and watchers no longer take an empty file or answer for a good one. `github/pr` could pass although a pull request was merged without the latest commits, and with `PEFLEET_GITHUB_CLOSE_STALE=1` it could close a pull request about which GitHub had said nothing. `github/ci` and `github/conflicts` stayed silent about a blank `prs.json`, and `split/check` gave a confusing reason for a blank `segments.json`.
+- The text of `pefleet continue ID TEXT` is no longer lost if the worker is gone or the request does not arrive. pefleet keeps it in the queue, as `instructions`, until a worker has it: a new worker gets it with its request, and otherwise the next `continue` sends it again. If you give another text then, the worker gets both.
+- If pefleet is killed while it applies a verdict from another tool, the next round takes the file up again. Before, it stayed in `verdicts/` under a hidden name, and the gate stayed shut. If another program has the number of the old process by now, the file waits until that program ends. Files that an earlier version has left there are taken up too. Those that were applied already or are for an earlier stop go to `verdicts/ignored/`.
+- A git that hangs no longer holds up a round for ever at the questions that pefleet asks it. Each has a limit of 60 seconds now. Then the round goes on with the other goals, and the goal stays as it is until its timeout. Creating and removing a worktree still has no limit. If git hangs in the repository of the queue itself, the daemon stops and says so, as it does if git cannot tell whether the repository tracks the queue.
+- If `git status` fails in a worktree, the work no longer counts as finished. Before, that looked like a worktree without changes.
+- `github/pr` no longer asks GitHub about a branch without a name, for which GitHub answers with the pull requests of everybody. This could happen if `segments.json` was blank or named no branch, and during an errand the check could even pass that way. Such a file is now something for the worker to fix.
+- `github/pr` and `github/screenshots` ask again later if the GitHub CLI succeeds but prints nothing. Until now, they told the worker that there was no pull request or no screenshot.
+- With `PEFLEET_GITHUB_CLOSE_STALE=1`, an old draft no longer stays open for good if GitHub gives no answer about it once, or if the GitHub CLI prints a hint beside the answer, as it does when a coding agent calls it. If `prs.json` in the state directory of the goal cannot be read, the check now says so instead of forgetting the drafts in it.
+- `github/pr` no longer replaces its list of pull requests with an empty one if jq is killed, and `github/screenshots` says so if that list is blank. If jq is killed, the checks and watchers for GitHub now say that they are broken, instead of finding a fault that is not there or missing one.
+- `split/check` no longer fails when a fix after a split went only into the last segment, or into one in the middle and from there into the later ones. It still fails if a segment lacks commits of the one before it, or if something on the branch of the goal has never reached the last segment. New is that it names files whose changes got lost from the last segment later. See "Fixes after a split" in `docs/PIPELINES.md`.
+- `pefleet list`, `pefleet tidy` and the log of the daemon no longer say that work is `not in main any more` or `not in main yet`, or that its branch is gone, when another pefleet has just cleaned up after that goal. The work was in `main` all the time. They also no longer say `not in main` or `it has no commits` only because git did not answer.
+- If the branch of a goal that you have cleaned is merged while the same round cleans up after other goals, it is deleted, and no longer kept as not merged.
+- If you remove a worktree by hand at the moment when pefleet does, that is no longer reported as `kept`.
+- If `queue.json` cannot be read while the daemon runs, for example because a comma is missing after an edit or because a newer pefleet has written it, you are notified once, and the log has one entry. Before, the daemon wrote about 12 lines in every round and told nobody, while all goals stood still. It goes on by itself when the file is repaired. A file that is just being saved does not count.
+- `pefleet continue ID go on` without quotes is refused, and the answer has the right command. It used to send only the first word to the worker, and nobody heard of the others. `add`, `adopt`, `change` and `reject` have always refused this, but as an unknown option. Now they show the right command too.
+- If a request is too long for Herdr, the goal is parked with its size, the limit and what to do as the reason. If a request of more than 32 KiB does not arrive in another terminal, the reason names the size as a possible cause. It used to say only that pefleet cannot confirm that the prompt arrived.
+
 ## 0.9.0 - 2026-12-14
 
 ### What you have to do

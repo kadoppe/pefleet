@@ -9,6 +9,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
@@ -23,10 +24,25 @@ use super::Probe;
 pub struct Program {
     pub path: OsString,
     pub env: Vec<(OsString, Option<OsString>)>,
-    /// A time limit for short calls, with a directory for their output. One that takes longer counts as failed, and
-    /// [`Program::answer`] tells the two apart. A call that gets something on its standard input has no limit.
-    pub patience: Option<(PathBuf, Duration)>,
+    /// A time limit for short calls. One that takes longer counts as failed. [`Program::answer`] tells the two apart,
+    /// and [`Program::was_silent`] does so for several calls at once.
+    pub patience: Option<Patience>,
 }
+
+#[derive(Clone, Debug)]
+pub struct Patience {
+    /// A directory for what the calls print
+    scratch: PathBuf,
+    limit: Duration,
+    /// Has a call given no answer? Copies of the program share this.
+    over: Arc<AtomicBool>,
+}
+
+/// How long a short call has to end by itself, once its time is over
+const GRACE: Duration = Duration::from_secs(1);
+
+/// How long a program that changes something has to undo what it has begun, once its time is over
+const TIME_TO_UNDO: Duration = Duration::from_secs(30);
 
 impl Program {
     pub fn new(path: impl Into<OsString>) -> Self {
@@ -40,16 +56,35 @@ impl Program {
     /// The same program for calls that others wait for
     pub fn within(&self, limit: Duration, scratch: &Path) -> Self {
         Program {
-            patience: Some((scratch.into(), limit)),
+            patience: Some(Patience {
+                scratch: scratch.into(),
+                limit,
+                over: Arc::default(),
+            }),
             ..self.clone()
         }
     }
 
+    /// Has a call reached the limit of [`Program::within`] since then, or was there no place for its answer? Whoever takes a missing answer for a no has to
+    /// ask this before they act on it.
+    pub fn was_silent(&self) -> bool {
+        let patience = self.patience.as_ref();
+        patience.is_some_and(|patience| patience.over.load(Ordering::Relaxed))
+    }
+
+    fn note(&self, end: End) {
+        if matches!(end, End::TimedOut | End::NoDirectory)
+            && let Some(patience) = &self.patience
+        {
+            patience.over.store(true, Ordering::Relaxed);
+        }
+    }
+
     fn patience(&self) -> Option<Probe<'_>> {
-        let (scratch, limit) = self.patience.as_ref()?;
+        let patience = self.patience.as_ref()?;
         Some(Probe {
-            scratch,
-            limit: *limit,
+            scratch: &patience.scratch,
+            limit: patience.limit,
             stop: None,
         })
     }
@@ -96,6 +131,7 @@ impl Program {
     pub fn answer<S: AsRef<OsStr>>(&self, args: &[S]) -> (Option<i32>, String) {
         if let Some(probe) = self.patience() {
             let said = self.outputs(args, &probe);
+            self.note(said.end);
             return match said.end {
                 End::Exited(code) => (Some(code), text(&said.out)),
                 End::TimedOut | End::Stopped | End::NoDirectory | End::ArgumentsTooLong => {
@@ -120,6 +156,7 @@ impl Program {
     pub(super) fn bytes<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, Vec<u8>) {
         if let Some(probe) = self.patience() {
             let said = self.outputs(args, &probe);
+            self.note(said.end);
             return (said.end == End::Exited(0), said.out);
         }
         let run = |mut command: Command| apart(&mut command).stderr(Stdio::null()).output();
@@ -141,6 +178,7 @@ impl Program {
             };
         };
         let said = self.outputs(args, &probe);
+        self.note(said.end);
         match said.end {
             End::Exited(0) => Ok(said.out),
             End::TimedOut => Err((Vec::new(), self.too_slow(&probe))),
@@ -157,7 +195,9 @@ impl Program {
     /// program ended with 0. If it cannot be started, the text says why.
     pub fn merged<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, String) {
         if let Some(probe) = self.patience() {
-            return match self.limited(args, &probe) {
+            let (end, said) = self.limited(args, &probe);
+            self.note(end);
+            return match (end, said) {
                 (End::TimedOut, _) => (false, self.too_slow(&probe)),
                 (end, said) => (end == End::Exited(0), said),
             };
@@ -187,6 +227,7 @@ impl Program {
     pub(super) fn code<S: AsRef<OsStr>>(&self, args: &[S]) -> Option<i32> {
         if let Some(probe) = self.patience() {
             let end = self.finish(args, &probe);
+            self.note(end);
             return end.is_answer().then(|| end.code());
         }
         self.status(args).ok()?.code()
@@ -201,6 +242,17 @@ impl Program {
 
     /// What the program makes of its standard input, whatever the exit code is. Empty if it cannot be started.
     pub(super) fn made_of<S: AsRef<OsStr>>(&self, args: &[S], input: &[u8]) -> Vec<u8> {
+        if let Some(probe) = self.patience() {
+            // What it says about a mistake does not belong to the answer, and nobody reads it.
+            let files = (Scratch::new(probe.scratch), Scratch::new(probe.scratch));
+            let (Ok(out), Ok(err)) = files else {
+                self.note(End::NoDirectory);
+                return Vec::new();
+            };
+            let files = Some((&out, &err));
+            self.note(self.bounded(None, args, &probe, Some(input), files, GRACE));
+            return out.read();
+        }
         let run = |mut command: Command| -> io::Result<Vec<u8>> {
             let mut child = apart(&mut command)
                 .stdin(Stdio::piped())
@@ -227,7 +279,17 @@ impl Program {
         let Ok(out) = Scratch::new(probe.scratch) else {
             return (End::NoDirectory, NO_SCRATCH.into());
         };
-        let end = self.bounded(None, args, probe, None, Some((&out, &out)));
+        let end = self.bounded(None, args, probe, None, Some((&out, &out)), GRACE);
+        (end, text(&out.read()))
+    }
+
+    /// The same for a program that changes something. When its time is over, it gets longer to undo what it has begun.
+    pub fn change<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> (End, String) {
+        let Ok(out) = Scratch::new(probe.scratch) else {
+            return (End::NoDirectory, NO_SCRATCH.into());
+        };
+        let files = Some((&out, &out));
+        let end = self.bounded(None, args, probe, None, files, TIME_TO_UNDO);
         (end, text(&out.read()))
     }
 
@@ -250,19 +312,19 @@ impl Program {
                 err: NO_SCRATCH.into(),
             };
         };
-        let end = self.bounded(dir, args, probe, None, Some((&out, &err)));
+        let end = self.bounded(dir, args, probe, None, Some((&out, &err)), GRACE);
         let (out, err) = (out.read(), err.read());
         Outputs { end, out, err }
     }
 
     /// The same for a program whose output does not matter.
     pub fn finish<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> End {
-        self.bounded(None, args, probe, None, None)
+        self.bounded(None, args, probe, None, None, GRACE)
     }
 
     /// The same for one that gets a text on its standard input.
     pub fn feed<S: AsRef<OsStr>>(&self, args: &[S], input: &str, probe: &Probe) -> End {
-        self.bounded(None, args, probe, Some(input), None)
+        self.bounded(None, args, probe, Some(input.as_bytes()), None, GRACE)
     }
 
     fn bounded<S: AsRef<OsStr>>(
@@ -270,8 +332,9 @@ impl Program {
         dir: Option<&Path>,
         args: &[S],
         probe: &Probe,
-        input: Option<&str>,
+        input: Option<&[u8]>,
         files: Option<(&Scratch, &Scratch)>,
+        grace: Duration,
     ) -> End {
         let args: Vec<OsString> = args.iter().map(|arg| arg.as_ref().into()).collect();
         let nowhere = Path::new("/dev/null");
@@ -287,7 +350,7 @@ impl Program {
             dir,
             err,
             limit: probe.limit,
-            grace: Duration::from_secs(1),
+            grace,
             keep_children: true,
             stop: probe.stop,
             input,
@@ -485,7 +548,7 @@ pub struct Run<'a> {
     /// Let children live on when the program ends by itself. A setup may start a server.
     pub keep_children: bool,
     /// A text for its standard input. A program that ends well before all of it is written counts as failed.
-    pub input: Option<&'a str>,
+    pub input: Option<&'a [u8]>,
     /// Give it a session of its own, as [`apart`] does.
     pub apart: bool,
     /// Set from elsewhere to end the run early.
@@ -671,10 +734,10 @@ impl<'a> Run<'a> {
 
 /// Write a text to the standard input of a program in the background, because one that hangs does not read it. The
 /// answer comes when all of it is written.
-fn write(child: &mut Child, input: &str) -> Option<Receiver<bool>> {
-    let (mut stdin, input) = (child.stdin.take()?, input.to_string());
+fn write(child: &mut Child, input: &[u8]) -> Option<Receiver<bool>> {
+    let (mut stdin, input) = (child.stdin.take()?, input.to_vec());
     let (tell, done) = mpsc::channel();
-    thread::spawn(move || tell.send(stdin.write_all(input.as_bytes()).is_ok()));
+    thread::spawn(move || tell.send(stdin.write_all(&input).is_ok()));
     Some(done)
 }
 

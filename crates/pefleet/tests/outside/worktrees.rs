@@ -516,6 +516,21 @@ fn a_goal_without_commits_leaves_only_if_a_person_has_approved_its_end() {
 }
 
 #[test]
+fn a_worktree_that_is_not_whole_is_not_taken_over() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.git("worktree add -q -b mine ../mine");
+        s.git("worktree lock --reason 'pefleet is still preparing it' ../mine");
+        s.steps(&serde_json::json!([{"name": "impl", "prompt": "I"}]));
+        let adopt = "adopt x X --steps-file steps.json --at impl --branch mine --worktree ../mine";
+        let said = s.refused(adopt);
+        assert!(said.contains("is no whole worktree"), "{said}");
+        s.git("worktree unlock ../mine");
+        s.run(adopt);
+    });
+}
+
+#[test]
 fn nothing_can_wait_for_a_goal_that_has_left() {
     play_on_one_terminal(|s| {
         merged(s, &["a", "b"]);

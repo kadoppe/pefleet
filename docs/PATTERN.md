@@ -750,8 +750,17 @@ counts. No agent is started, nothing is cleaned up, and a person who resumes the
 cut off may have arrived, so it is not sent again.
 
 The questions to git in a round have a time limit for the same reason, and no answer is treated in the same
-way. Above all it does not mean that nothing is uncommitted. Creating and removing a worktree have none,
-because git would be cut off in the middle of a change.
+way. Above all it does not mean that nothing is uncommitted.
+
+Creating and removing a worktree have a limit too, but a long one. It is there for what hangs, and not for what is slow:
+a limit that a large repository reaches would keep every goal from starting. It is no setting, because nobody would
+know that they need it before the first goal is parked. git is cut off in the middle of a change then, so a worktree has
+a mark from its creation until everything is merged and copied, and again while it is removed. The mark is with what git
+knows about the worktree: the lock of git itself, which is there from the first moment, and a file while git removes it,
+because git removes nothing that is locked. It needs nobody to set it at the end, so it also covers a pefleet that was killed. A
+worktree with the mark is never used. No worker was in a new one, so pefleet makes it anew, but only if git finds nothing
+in it that would be lost. If several results are merged, the branch is made after that. A branch without a worktree
+counts as a complete starting point, so it must not be there earlier.
 
 The state does not have to come from the terminal. tmux knows which process runs in a pane, and
 nothing about what it does. Reading the screen would be a guess that breaks with the next version of

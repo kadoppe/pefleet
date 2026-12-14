@@ -17,6 +17,7 @@ use super::{
     Proof, StartsFrom, Tell, Work, Workspace, WorkspaceSpec, last_words, merges, version_in,
 };
 
+#[derive(Clone)]
 pub struct Worktrees {
     pub git: Program,
     /// Where worktrees go. `None` is `<repository>.worktrees` next to the repository.
@@ -34,11 +35,37 @@ pub struct Worktrees {
     pub fetch_log: PathBuf,
     /// The time limit for getting the latest state of a remote branch.
     pub fetch_limit: Duration,
-    /// The one for each question about a worktree that is there. Preparing and removing one has none: git changes
-    /// something then, which can take long, and would be left half done.
+    /// The one for each question
     pub limit: Duration,
+    /// The one for each call that changes something, and for finding untracked files and copying a directory of them.
+    /// Single files are copied without a program, and nobody can end that.
+    pub change_limit: Duration,
     /// Set when pefleet is told to end, to end that as well. It does not get the signals of pefleet.
     pub stop: Option<&'static AtomicBool>,
+}
+
+/// How long git may take to create a worktree, to merge into it, or to remove one. Everything else waits meanwhile. But a
+/// large repository or a hook that downloads something can take many minutes, and if that was cut off, no goal could
+/// start there.
+pub const LIMIT: Duration = Duration::from_secs(30 * 60);
+
+/// The reason with which a worktree is locked (`git worktree lock`) from its creation until everything is in it. So it
+/// shows whether one is whole, however pefleet or git has ended, and nobody removes it by accident.
+pub const UNFINISHED: &str = "pefleet is still preparing it";
+
+/// A file beside what git knows about a worktree that says the same. git does not remove one that is locked, so this is
+/// there during a removal. What is in it says what has happened, if somebody could still write that down.
+const MARK: &str = "pefleet-unfinished";
+
+/// How the message of a commit begins that merges a result into the starting point of a goal
+const OUR_MERGE: &str = "pefleet: merge ";
+
+/// Why a change by git did not come about
+enum Failed {
+    /// git has ended by itself, and has said this.
+    Refused(String),
+    /// It was ended, for this reason, and nobody knows how far it got.
+    CutOff(String),
 }
 
 /// Without this, the setting of a user can hide untracked files, and git would delete them with a worktree.
@@ -65,6 +92,183 @@ impl Worktrees {
     /// Both outputs of git in a directory, and whether it succeeded.
     fn git_in(&self, dir: &Path, args: &[&str]) -> (bool, String) {
         self.git.merged(&self.repo(dir).args(args))
+    }
+
+    /// The same, with this time limit for each question
+    fn patient(&self, limit: Duration) -> Worktrees {
+        Worktrees {
+            git: self.git.within(limit, &self.scratch),
+            ..self.clone()
+        }
+    }
+
+    /// Fails if git has left a question of a [`Worktrees::patient`] without an answer. That looks like a no, and something
+    /// wrong would follow from it: a goal would start without the results that it builds on.
+    fn need_answers(&self, dir: &Path) -> Result<(), String> {
+        match self.git.was_silent() {
+            true => Err(format!(
+                "git does not answer in {}. Find out what holds it up, then use continue",
+                dir.display()
+            )),
+            false => Ok(()),
+        }
+    }
+
+    /// Let git change something.
+    fn change(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        stop: Option<&'static AtomicBool>,
+    ) -> Result<(), Failed> {
+        let probe = Probe {
+            scratch: &self.scratch,
+            limit: self.change_limit,
+            stop,
+        };
+        let (end, said) = self.git.change(&self.repo(dir).args(args), &probe);
+        // The command, without the settings before it
+        let at = args.iter().position(|arg| *arg == "worktree").unwrap_or(0);
+        let words = if args[at] == "worktree" { 2 } else { 1 };
+        let what = format!("`git {}`", args[at..][..words].join(" "));
+        Err(match end {
+            End::Exited(0) => return Ok(()),
+            End::TimedOut => {
+                let secs = self.change_limit.as_secs();
+                Failed::CutOff(format!(
+                    "{what} was not ready after {secs}s and was stopped"
+                ))
+            }
+            End::Stopped => Failed::CutOff(format!("pefleet was stopped during {what}")),
+            // git itself says no with 128, with 129 if it does not know an option, and with 255.
+            End::Exited(code @ 130..=192) => {
+                Failed::CutOff(format!("a signal has ended {what} (exit code {code})"))
+            }
+            End::Exited(_) | End::NoDirectory | End::ArgumentsTooLong => Failed::Refused(said),
+        })
+    }
+
+    /// Where git keeps what it knows about a linked worktree, also if that one is gone. Fails if nobody can tell.
+    fn record_of(&self, repo: &Path, place: &Path) -> Result<Option<PathBuf>, String> {
+        let common = self.repo(repo).common();
+        let common = common.ok_or_else(|| format!("git does not answer in {}", repo.display()))?;
+        let dir = common.join("worktrees");
+        let unreadable = |path: &Path, error| format!("cannot read {}: {error}", path.display());
+        let all = match fs::read_dir(&dir) {
+            Ok(all) => all,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(unreadable(&dir, error)),
+        };
+        let place = real(place);
+        for entry in all {
+            let record = entry.map_err(|error| unreadable(&dir, error))?.path();
+            let Some(link) = read_if_there(&record.join("gitdir"))? else {
+                continue;
+            };
+            let link = record.join(OsStr::from_bytes(link.trim_ascii_end()));
+            if link.parent().is_some_and(|dir| real(dir) == place) {
+                return Ok(Some(record));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Why a worktree is not whole, if it is not. Fails if nobody can tell.
+    pub fn unfinished(&self, repo: &Path, place: &Path) -> Result<Option<String>, String> {
+        let Some(record) = self.record_of(repo, place)? else {
+            return Ok(None);
+        };
+        let story = read_if_there(&record.join(MARK))?;
+        if story.is_none() && !is_locked_by_us(&record)? {
+            return Ok(None);
+        }
+        let story = String::from_utf8_lossy(&story.unwrap_or_default()).into_owned();
+        Ok(Some(match story.is_empty() {
+            true => "pefleet has ended while git created or removed it, and git may still be at it"
+                .into(),
+            false => story,
+        }))
+    }
+
+    /// Write down why a worktree is not whole. Without that, it is still known that it is not.
+    fn tell_story(&self, repo: &Path, place: &Path, story: &str) {
+        if let Ok(Some(record)) = self.record_of(repo, place) {
+            let _ = fs::write(record.join(MARK), story);
+        }
+    }
+
+    /// Create a worktree that counts as unfinished until [`Worktrees::finish`].
+    fn add(&self, top: &Path, place: &Path, args: &[&str]) -> Result<(), String> {
+        let add = ["worktree", "add", "--lock", "--reason", UNFINISHED];
+        let made = self.change(top, &[&add, args].concat(), self.stop);
+        made.map_err(|failed| match failed {
+            // The name of the option is the same in every language.
+            Failed::Refused(said) if said.contains("`reason'") => {
+                "cannot create the worktree: this git is too old. pefleet needs 2.33 or later"
+                    .into()
+            }
+            Failed::Refused(said) => format!("cannot create the worktree: {}", last_line(&said)),
+            Failed::CutOff(why) => self.cut_off(top, place, &why),
+        })
+    }
+
+    /// The reason for a person if the preparation of a worktree was cut off
+    fn cut_off(&self, top: &Path, place: &Path, why: &str) -> String {
+        self.tell_story(top, place, why);
+        format!(
+            "cannot create the worktree: {why}. Find out what it waited for, such as a hook or a slow disk, then use \
+             continue"
+        )
+    }
+
+    /// From now on, the worktree is whole.
+    fn finish(&self, top: &Path, place: &Path) -> Result<(), String> {
+        let unlock = ["worktree", "unlock", &place.to_string_lossy()];
+        self.change(top, &unlock, None)
+            .map_err(|failed| match failed {
+                Failed::Refused(said) => {
+                    format!("cannot unlock the worktree: {}", last_line(&said))
+                }
+                Failed::CutOff(why) => self.cut_off(top, place, &why),
+            })
+    }
+
+    /// Remove a worktree. git refuses if there are uncommitted changes or untracked files. If this is cut off, what is
+    /// left counts as unfinished.
+    fn take_away(&self, repo: &Path, place: &Path) -> Result<(), Failed> {
+        let refused = |why: String| Failed::Refused(why);
+        let record = self.record_of(repo, place).map_err(refused)?;
+        let record = record.ok_or_else(|| {
+            refused(format!(
+                "git does not say what it knows about {}",
+                place.display()
+            ))
+        })?;
+        let mark = record.join(MARK);
+        let locked = is_locked_by_us(&record).map_err(refused)?;
+        let was_whole = !locked && !mark.exists();
+        if !mark.exists() {
+            fs::write(&mark, "")
+                .map_err(|error| refused(format!("cannot write {}: {error}", mark.display())))?;
+        }
+        let path = place.to_string_lossy();
+        // Nobody may end this early but the time limit: half a worktree is work for a person.
+        if locked {
+            self.change(repo, &["worktree", "unlock", &path], None)?;
+        }
+        let remove = [&SHOW_ALL[..], &["worktree", "remove", &path]].concat();
+        let removed = self.change(repo, &remove, None);
+        match &removed {
+            // It looks before it begins, so nothing is missing.
+            Err(Failed::Refused(_)) if was_whole => {
+                let _ = fs::remove_file(&mark);
+            }
+            Err(Failed::CutOff(why)) if record.is_dir() => {
+                let _ = fs::write(&mark, why);
+            }
+            _ => {}
+        }
+        removed
     }
 
     /// Where new worktrees of a repository go.
@@ -213,6 +417,11 @@ impl Worktrees {
             Err(Obstacle { why, repair })
         };
         if listed.iter().any(|known| known == place) {
+            match self.unfinished(repo.dir, place) {
+                Ok(None) => {}
+                Ok(Some(_)) => return Ok(Way::Anew),
+                Err(why) => return in_the_way(why, "see whether the disk is there"),
+            }
             let current = self.repo(place).current_branch();
             let usable = match &current {
                 Some(current) => current == branch || spec.may_stray,
@@ -274,6 +483,13 @@ impl Worktrees {
         match way {
             Err(obstacle) => return (Look::Obstacle(obstacle), true),
             Ok(Way::Reuse) => return (Look::Fine(START.into()), true),
+            Ok(Way::Anew) => {
+                let look = match self.removable(main, &place) {
+                    Ok(()) => Look::Fine(START.into()),
+                    Err(why) => Look::obstacle(why, "then use `pefleet continue`"),
+                };
+                return (look, true);
+            }
             Ok(Way::Continue) => {
                 let branch = &spec.branch;
                 let holds = |known: &&Listed| known.branch.as_ref() == Some(branch);
@@ -350,10 +566,8 @@ impl Worktrees {
             true => None,
             false => self.plan(spec, top, tell)?.into_iter().next(),
         };
-        let (created, out) = self.git_in(top, &["worktree", "add", &wt, branch]);
-        if !created {
-            return Err(format!("cannot create the worktree: {}", last_line(&out)));
-        }
+        self.need_answers(top)?;
+        self.add(top, place, &[&wt, branch])?;
         let text = format!("created the worktree {wt} from the existing branch {branch}");
         tell(Fact::Log(Level::Info, text));
         if let Some(first) = start
@@ -368,6 +582,8 @@ impl Worktrees {
     /// Create the branch together with its worktree. With several predecessors, merge the remaining
     /// results in order. Conflicts are not resolved here: nothing of the new worktree stays, and a
     /// person has to decide.
+    ///
+    /// With something to merge, the branch comes last. Whoever finds it later takes it for a complete starting point.
     fn create_branch(
         &self,
         spec: &WorkspaceSpec,
@@ -381,31 +597,60 @@ impl Worktrees {
             return Err(format!("cannot resolve the starting commit: {base}"));
         };
         let (wt, branch) = (place.to_string_lossy(), &spec.branch);
-        let add = ["worktree", "add", "-b", branch, &wt, &first.commit];
-        let (created, out) = self.git_in(top, &add);
-        if !created {
-            return Err(format!("cannot create the worktree: {}", last_line(&out)));
+        self.need_answers(top)?;
+        let repo = self.repo(top);
+        // git makes the branch first, so it can be there although the rest has failed. The next launch goes on with it, and
+        // would not know where it comes from.
+        let left = |commit: &str, label: &str, tell: Tell| {
+            if repo.branch_tip(branch).as_deref() == Some(commit) {
+                let (commit, label) = (commit.into(), Some(label.into()));
+                tell(Fact::Base { commit, label });
+            }
+        };
+        let add: &[&str] = match others {
+            [] => &["-b", branch, &wt, &first.commit],
+            _ => &["--detach", &wt, &first.commit],
+        };
+        if let Err(why) = self.add(top, place, add) {
+            left(&first.commit, &first.label, tell);
+            return Err(why);
         }
         let mut labels = first.label.clone();
         for Start { commit, label } in others {
-            let message = format!("pefleet: merge {label} into the base of {}", spec.id);
+            let message = format!("{OUR_MERGE}{label} into the base of {}", spec.id);
             let merge = ["merge", "--no-edit", "--no-verify", "-m", &message, commit];
-            let (merged, out) = self.git_in(place, &merge);
-            if merged {
-                labels = format!("{labels} + {label}");
-                continue;
-            }
+            // This is not ended early, because half a merge cannot be told from the work of a person.
+            let out = match self.change(place, &merge, None) {
+                Ok(()) => {
+                    labels = format!("{labels} + {label}");
+                    continue;
+                }
+                Err(Failed::CutOff(why)) => return Err(self.cut_off(top, place, &why)),
+                Err(Failed::Refused(out)) => out,
+            };
             let why = self.conflicts(place).unwrap_or_else(|| last_line(&out));
-            self.git_in(place, &["merge", "--abort"]);
-            if self.git_in(top, &["worktree", "remove", &wt]).0 {
-                self.git_in(top, &["branch", "-D", branch]);
-            }
+            let _ = self.change(place, &["merge", "--abort"], None);
+            let _ = self.take_away(top, place);
             return Err(format!(
                 "cannot combine the starting point: merging {label} into {labels} failed ({why}). \
                  Prepare a merged branch and set it as base"
             ));
         }
         let commit = self.repo(place).commit("HEAD").unwrap_or_default();
+        self.need_answers(place)?;
+        if !others.is_empty() {
+            let switched = self.change(place, &["switch", "-q", "-c", branch], None);
+            if let Err(failed) = switched {
+                left(&commit, &labels, tell);
+                return Err(match failed {
+                    Failed::Refused(out) => {
+                        let _ = self.take_away(top, place);
+                        format!("cannot create the branch {branch}: {}", last_line(&out))
+                    }
+                    Failed::CutOff(why) => self.cut_off(top, place, &why),
+                });
+            }
+        }
         let label = Some(labels.clone());
         tell(Fact::Base { commit, label });
         let text = format!("created the worktree {wt} (branch {branch}, from {labels})");
@@ -424,8 +669,14 @@ impl Worktrees {
 
     /// A worktree contains only tracked files. Local settings, installed packages and other untracked
     /// files that the work needs are copied from the original checkout, if the user lists them or has allowed a
-    /// file that does.
-    fn supply(&self, spec: &WorkspaceSpec, top: &Path, place: &Path, tell: Tell) {
+    /// file that does. A file that cannot be copied stops nothing, and this fails only if the copying was cut off.
+    fn supply(
+        &self,
+        spec: &WorkspaceSpec,
+        top: &Path,
+        place: &Path,
+        tell: Tell,
+    ) -> Result<(), String> {
         let mut wishes: Vec<Wish> = Vec::new();
         wishes.extend(self.included(top, tell).into_iter().map(|path| Wish {
             path,
@@ -448,7 +699,7 @@ impl Worktrees {
             }
         }
         if wishes.is_empty() {
-            return;
+            return Ok(());
         }
         let (mut copied, mut skipped) = (Told::default(), Told::default());
         let mut skip = |wish: &Wish, why: &str, tell: Tell| {
@@ -476,11 +727,12 @@ impl Worktrees {
         let comes_along = |wish: &Wish| wish.path.ancestors().skip(1).any(|it| paths.contains(it));
         for wish in fine.iter().filter(|wish| !comes_along(wish)) {
             let path = wish.bare();
-            match copy(&top.join(path), &place.join(path)) {
+            match self.copy(&top.join(path), &place.join(path)) {
                 Ok(()) => {
                     copied.add(wish, wish.shown());
                 }
-                Err(why) => skip(wish, why, tell),
+                Err(Failed::Refused(why)) => skip(wish, &why, tell),
+                Err(Failed::CutOff(why)) => return Err(self.cut_off(top, place, &why)),
             }
         }
         if skipped.more > 0 {
@@ -498,6 +750,48 @@ impl Worktrees {
         if !list.is_empty() {
             let text = format!("copied untracked files into the worktree: {list}");
             tell(Fact::Log(Level::Info, text));
+        }
+        Ok(())
+    }
+
+    fn copy(&self, from: &Path, to: &Path) -> Result<(), Failed> {
+        let refused = |why: &str| Err(Failed::Refused(why.into()));
+        // Where the file system ignores case, another wish can have brought it.
+        if to.symlink_metadata().is_ok() {
+            return refused(IN_PLACE);
+        }
+        let made = to
+            .parent()
+            .is_some_and(|dir| fs::create_dir_all(dir).is_ok());
+        // With thousands of files, a process for each takes long.
+        let copied = match from.symlink_metadata() {
+            Ok(about) if about.is_file() => copy_file(from, to).is_ok(),
+            _ => {
+                let probe = Probe {
+                    scratch: &self.scratch,
+                    limit: self.change_limit,
+                    stop: self.stop,
+                };
+                let args = ["-Rp".as_ref(), from.as_os_str(), to.as_os_str()];
+                let what = from.display();
+                match Program::new("cp").finish(&args, &probe) {
+                    End::TimedOut => {
+                        let secs = self.change_limit.as_secs();
+                        let why =
+                            format!("copying {what} was not ready after {secs}s and was stopped");
+                        return Err(Failed::CutOff(why));
+                    }
+                    End::Stopped => {
+                        let why = format!("pefleet was stopped while it copied {what}");
+                        return Err(Failed::CutOff(why));
+                    }
+                    end => end == End::Exited(0),
+                }
+            }
+        };
+        match made && copied {
+            true => Ok(()),
+            false => refused("copying failed"),
         }
     }
 
@@ -606,6 +900,164 @@ impl Worktrees {
         }
         answers
     }
+
+    /// What [`Workspace::removable`] asks, without a word about a worktree that is not whole
+    fn loses_nothing(&self, repo: &Path, dir: &Path, unfinished: bool) -> Result<(), String> {
+        let git = &self.for_questions();
+        let asked = Repo { git, dir: repo };
+        let listed = asked.worktrees();
+        // It has at least the main checkout. Without an answer, nobody knows what would be lost.
+        if listed.is_empty() {
+            let repo = repo.display();
+            return Err(format!("git does not list the worktrees of {repo}"));
+        }
+        let place = real(dir);
+        match listed.iter().find(|listed| real(&listed.path) == place) {
+            // It is gone, and nobody has worked there.
+            Some(_) if unfinished && is_gone(dir) => return Ok(()),
+            Some(Listed { locked: true, .. }) if !unfinished => {
+                return Err("it is locked (git worktree lock)".into());
+            }
+            Some(Listed {
+                branch: None, head, ..
+            }) => {
+                let head = head.as_deref().unwrap_or_default();
+                let is_kept =
+                    asked.is_on_a_ref(head) || unfinished && only_our_merges(&asked, head);
+                if !is_kept {
+                    let short = head.get(..7).unwrap_or(head);
+                    return Err(format!(
+                        "its HEAD is detached at {short}, and git finds no branch or tag with that commit"
+                    ));
+                }
+            }
+            None if is_gone(dir) => return Ok(()),
+            None => return Err(format!("{} is not a worktree", dir.display())),
+            _ => {}
+        }
+        let paths = listed.iter().map(|listed| real(&listed.path));
+        let mut inside = paths.filter(|path| *path != place && path.starts_with(&place));
+        if let Some(other) = inside.next() {
+            let other = other.display();
+            return Err(format!("there is another worktree inside: {other}"));
+        }
+        if is_gone(dir) {
+            return Ok(());
+        }
+        let (worktree, shown) = (Repo { git, dir }, dir.display());
+        // Otherwise git would speak about a repository around it.
+        if unfinished && is_gone(&dir.join(".git")) {
+            return Err("its .git is missing".into());
+        }
+        let hidden = worktree.hidden_files();
+        let hidden = hidden.ok_or_else(|| format!("git does not list the files of {shown}"))?;
+        if let Some(file) = hidden.first() {
+            let file = file.display();
+            return Err(format!(
+                "git was told not to show changes in {file} (skip-worktree or assume-unchanged)"
+            ));
+        }
+        if worktree.has_submodules() {
+            return Err("git does not remove a worktree with initialised submodules".into());
+        }
+        let status = ["status", "--porcelain", "--ignore-submodules=none"];
+        match git.merged(&worktree.args(&[&SHOW_ALL[..], &status].concat())) {
+            (true, changes) if changes.is_empty() => Ok(()),
+            (true, _) => Err(format!("uncommitted or untracked files in {shown}")),
+            (false, out) => Err(last_line(&out)),
+        }
+    }
+
+    /// Prepare the place of a goal. This is for a [`Worktrees::patient`].
+    fn prepare_now(&self, spec: &WorkspaceSpec, tell: Tell) -> Result<Prepared, String> {
+        let cwd = self.repo(&spec.cwd);
+        let not_git = || {
+            let cwd = spec.cwd.display();
+            format!(
+                "not a git repository: {cwd} (set PEFLEET_WORKTREE=0 to work without worktrees)"
+            )
+        };
+        let (top, prefix) = cwd.toplevel_and_prefix().ok_or_else(not_git)?;
+        let repo = self.repo(&top);
+        let list = || -> Vec<PathBuf> { repo.worktrees().into_iter().map(|w| w.path).collect() };
+        let listed = list();
+        let main = listed.first().cloned().ok_or_else(not_git)?;
+        let find = |listed: &[PathBuf]| {
+            let place = match self.recorded(spec, listed) {
+                Some(place) => place,
+                None => {
+                    let root = self.root_of(&main);
+                    let made = fs::create_dir_all(&root).and_then(|()| root.canonicalize());
+                    let failed = |_| {
+                        let root = root.display();
+                        format!("cannot create the directory for worktrees: {root}")
+                    };
+                    made.map_err(failed)?.join(&spec.id)
+                }
+            };
+            let way = self.way(spec, &repo, &place, listed);
+            self.need_answers(&top)?;
+            Ok::<_, String>((way.map_err(|obstacle| obstacle.why)?, place))
+        };
+        let (mut way, mut place) = find(&listed)?;
+        if matches!(way, Way::Anew) {
+            self.remove(&main, &place)
+                .map_err(|why| format!("{why}, and use continue"))?;
+            let text = format!("removed an unfinished worktree: {}", place.display());
+            tell(Fact::Log(Level::Info, text));
+            (way, place) = find(&list())?;
+        }
+
+        let (wt, branch) = (place.display(), &spec.branch);
+        let fresh = match way {
+            Way::Reuse => {
+                let text = format!("reusing the existing worktree {wt}");
+                tell(Fact::Log(Level::Info, text));
+                false
+            }
+            Way::Continue => {
+                self.continue_branch(spec, &top, &place, tell)?;
+                true
+            }
+            Way::Create => {
+                self.create_branch(spec, &top, &place, tell)?;
+                true
+            }
+            // Somebody else is at it.
+            Way::Anew => return Err(format!("the worktree is still unfinished: {wt}")),
+        };
+
+        let target = self.target_of(spec).unwrap_or_default();
+        self.need_answers(&top)?;
+        tell(Fact::Target(target));
+        // Copy only into a new worktree. A reused one may hold unfinished work.
+        if fresh {
+            // In a large checkout, it takes long to find the files.
+            let patient = self.patient(self.change_limit);
+            patient.supply(spec, &top, &place, tell)?;
+            patient.need_answers(&top)?;
+            self.finish(&top, &place)?;
+        }
+        let dir = if prefix.is_empty() {
+            place.clone()
+        } else {
+            place.join(&prefix)
+        };
+        if !dir.is_dir() {
+            return Err(format!(
+                "the working directory does not exist in the worktree: {prefix}"
+            ));
+        }
+        Ok(Prepared {
+            dir,
+            worktree: Some(Made {
+                path: place,
+                branch: branch.clone(),
+                repo: main,
+                fresh,
+            }),
+        })
+    }
 }
 
 const TAKES_BACK: &str = "has rules with `!` (git could stop ignoring other copied files)";
@@ -622,25 +1074,6 @@ fn takes_back(rules: &Path) -> bool {
             .split(|byte| *byte == b'\n')
             .any(|line| line.starts_with(b"!"))
     })
-}
-
-fn copy(from: &Path, to: &Path) -> Result<(), &'static str> {
-    // Where the file system ignores case, another wish can have brought it.
-    if to.symlink_metadata().is_ok() {
-        return Err(IN_PLACE);
-    }
-    let made = to
-        .parent()
-        .is_some_and(|dir| fs::create_dir_all(dir).is_ok());
-    // With thousands of files, a process for each takes long.
-    let copied = match from.symlink_metadata() {
-        Ok(about) if about.is_file() => copy_file(from, to).is_ok(),
-        _ => Program::new("cp").succeeds(&["-Rp".as_ref(), from.as_os_str(), to.as_os_str()]),
-    };
-    if !made || !copied {
-        return Err("copying failed");
-    }
-    Ok(())
 }
 
 /// With its permissions and the time of its last change
@@ -781,75 +1214,13 @@ impl Workspace for Worktrees {
 
     /// An existing worktree is used as it is, so that unfinished work is not lost. The recorded one
     /// comes first: it may be somewhere else, because it was taken over or the setting for the place
-    /// has changed.
+    /// has changed. But nobody has worked in one whose creation or removal was cut off, so if nothing would be lost, it is
+    /// made anew.
     fn prepare(&self, spec: &WorkspaceSpec, tell: Tell) -> Result<Prepared, String> {
-        let cwd = self.repo(&spec.cwd);
-        let not_git = || {
-            let cwd = spec.cwd.display();
-            format!(
-                "not a git repository: {cwd} (set PEFLEET_WORKTREE=0 to work without worktrees)"
-            )
-        };
-        let (top, prefix) = cwd.toplevel_and_prefix().ok_or_else(not_git)?;
-        let repo = self.repo(&top);
-        let listed: Vec<PathBuf> = repo.worktrees().into_iter().map(|w| w.path).collect();
-        let main = listed.first().cloned().ok_or_else(not_git)?;
-
-        let place = match self.recorded(spec, &listed) {
-            Some(place) => place,
-            None => {
-                let root = self.root_of(&main);
-                let made = fs::create_dir_all(&root).and_then(|()| root.canonicalize());
-                let failed = |_| {
-                    let root = root.display();
-                    format!("cannot create the directory for worktrees: {root}")
-                };
-                made.map_err(failed)?.join(&spec.id)
-            }
-        };
-
-        let (wt, branch) = (place.display(), &spec.branch);
-        let way = self.way(spec, &repo, &place, &listed);
-        let fresh = match way.map_err(|obstacle| obstacle.why)? {
-            Way::Reuse => {
-                let text = format!("reusing the existing worktree {wt}");
-                tell(Fact::Log(Level::Info, text));
-                false
-            }
-            Way::Continue => {
-                self.continue_branch(spec, &top, &place, tell)?;
-                true
-            }
-            Way::Create => {
-                self.create_branch(spec, &top, &place, tell)?;
-                true
-            }
-        };
-
-        tell(Fact::Target(self.target_of(spec).unwrap_or_default()));
-        let dir = if prefix.is_empty() {
-            place.clone()
-        } else {
-            place.join(&prefix)
-        };
-        if !dir.is_dir() {
-            return Err(format!(
-                "the working directory does not exist in the worktree: {prefix}"
-            ));
-        }
-        // Copy only into a new worktree. A reused one may hold unfinished work.
-        if fresh {
-            self.supply(spec, &top, &place, tell);
-        }
-        Ok(Prepared {
-            dir,
-            worktree: Some(Made {
-                path: place,
-                branch: branch.clone(),
-                repo: main,
-                fresh,
-            }),
-        })
+        let patient = self.patient(self.limit);
+        let prepared = patient.prepare_now(spec, tell);
+        // What was made of a missing answer says nothing.
+        prepared.map_err(|why| patient.need_answers(&spec.cwd).err().unwrap_or(why))
     }
 
     fn inspect(&self, dir: &Path) -> Result<Option<Inspection>, String> {
@@ -874,69 +1245,30 @@ impl Workspace for Worktrees {
     /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
     /// died before it could write that down.
     fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String> {
-        let git = &self.for_questions();
-        let asked = Repo { git, dir: repo };
-        let listed = asked.worktrees();
-        // It has at least the main checkout. Without an answer, nobody knows what would be lost.
-        if listed.is_empty() {
-            let repo = repo.display();
-            return Err(format!("git does not list the worktrees of {repo}"));
-        }
-        let place = real(dir);
-        match listed.iter().find(|listed| real(&listed.path) == place) {
-            Some(Listed { locked: true, .. }) => {
-                return Err("it is locked (git worktree lock)".into());
+        let unfinished = match self.patient(self.limit).unfinished(repo, dir) {
+            Ok(unfinished) => unfinished,
+            Err(why) => return Err(self.loses_nothing(repo, dir, false).err().unwrap_or(why)),
+        };
+        let safe = self.loses_nothing(repo, dir, unfinished.is_some());
+        safe.map_err(|why| match &unfinished {
+            None => why,
+            Some(story) => {
+                let dir = dir.display();
+                format!(
+                    "{dir} is no whole worktree: {story}. pefleet does not delete what is left ({why}). See whether \
+                     something in it is of use, then delete this directory yourself"
+                )
             }
-            Some(Listed {
-                branch: None, head, ..
-            }) => {
-                let head = head.as_deref().unwrap_or_default();
-                if !asked.is_on_a_ref(head) {
-                    let short = head.get(..7).unwrap_or(head);
-                    return Err(format!(
-                        "its HEAD is detached at {short}, and git finds no branch or tag with that commit"
-                    ));
-                }
-            }
-            None if is_gone(dir) => return Ok(()),
-            None => return Err(format!("{} is not a worktree", dir.display())),
-            _ => {}
-        }
-        let paths = listed.iter().map(|listed| real(&listed.path));
-        let mut inside = paths.filter(|path| *path != place && path.starts_with(&place));
-        if let Some(other) = inside.next() {
-            let other = other.display();
-            return Err(format!("there is another worktree inside: {other}"));
-        }
-        if is_gone(dir) {
-            return Ok(());
-        }
-        let (worktree, shown) = (Repo { git, dir }, dir.display());
-        let hidden = worktree.hidden_files();
-        let hidden = hidden.ok_or_else(|| format!("git does not list the files of {shown}"))?;
-        if let Some(file) = hidden.first() {
-            let file = file.display();
-            return Err(format!(
-                "git was told not to show changes in {file} (skip-worktree or assume-unchanged)"
-            ));
-        }
-        if worktree.has_submodules() {
-            return Err("git does not remove a worktree with initialised submodules".into());
-        }
-        let status = ["status", "--porcelain", "--ignore-submodules=none"];
-        match git.merged(&worktree.args(&[&SHOW_ALL[..], &status].concat())) {
-            (true, changes) if changes.is_empty() => Ok(()),
-            (true, _) => Err(format!("uncommitted or untracked files in {shown}")),
-            (false, out) => Err(last_line(&out)),
-        }
+        })
     }
 
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
         self.removable(repo, dir)?;
         let place = real(dir);
+        let git = &self.for_questions();
         // It may be gone already, see above. Without an answer, nobody knows.
         let has_gone = || {
-            let listed = self.repo(repo).worktrees();
+            let listed = Repo { git, dir: repo }.worktrees();
             let is_listed = listed.iter().any(|listed| real(&listed.path) == place);
             is_gone(dir) && !listed.is_empty() && !is_listed
         };
@@ -944,14 +1276,16 @@ impl Workspace for Worktrees {
             return Ok(());
         }
         // git looks once more for uncommitted changes and untracked files.
-        let path = dir.to_string_lossy();
-        let remove = [&SHOW_ALL[..], &["worktree", "remove", &path]].concat();
-        match self.git_in(repo, &remove) {
-            (true, _) => Ok(()),
+        match self.patient(self.limit).take_away(repo, dir) {
+            Ok(()) => Ok(()),
             // A person was faster.
-            (false, _) if has_gone() => Ok(()),
+            Err(_) if has_gone() => Ok(()),
             // git gives the advice to use --force here.
-            (false, out) => Err(self.removable(repo, dir).err().unwrap_or(last_line(&out))),
+            Err(Failed::Refused(out)) => {
+                Err(self.removable(repo, dir).err().unwrap_or(last_line(&out)))
+            }
+            // The next look says the same, so a person hears of it once.
+            Err(Failed::CutOff(why)) => Err(self.removable(repo, dir).err().unwrap_or(why)),
         }
     }
 
@@ -991,6 +1325,8 @@ enum Way {
     /// Its branch is.
     Continue,
     Create,
+    /// It is there, but not whole. It has to go first.
+    Anew,
 }
 
 /// What `foresee` calls the thing that it has found
@@ -999,6 +1335,34 @@ const START: &str = "starting point";
 fn no_directory(dir: &Path) -> Look {
     let why = format!("the working directory does not exist: {}", dir.display());
     Look::obstacle(why, "create it, or give the goal another cwd")
+}
+
+fn is_locked_by_us(record: &Path) -> Result<bool, String> {
+    let reason = read_if_there(&record.join("locked"))?;
+    Ok(reason.is_some_and(|reason| reason.trim_ascii_end() == UNFINISHED.as_bytes()))
+}
+
+/// `None` only if there is certainly no such file.
+fn read_if_there(file: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read {}: {error}", file.display())),
+    }
+}
+
+/// Are the commits that no branch or tag has only those that pefleet makes before there is a branch? The next launch
+/// makes them again.
+fn only_our_merges(repo: &Repo, head: &str) -> bool {
+    let others = ["--not", "--branches", "--remotes", "--tags"];
+    let log = [&["log", "--format=%p %s", head], &others[..]].concat();
+    let (known, commits) = repo.git.output(&repo.args(&log));
+    let is_ours = |line: &str| {
+        // The parents, then the message
+        let message = line.split_once(OUR_MERGE);
+        message.is_some_and(|(parents, _)| parents.split_whitespace().count() == 2)
+    };
+    known && !commits.is_empty() && commits.lines().all(is_ours)
 }
 
 /// The path without symbolic links, also if its last part does not exist.

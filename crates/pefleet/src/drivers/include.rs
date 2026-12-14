@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use super::git::Repo;
 
 /// Patterns for the files that each new worktree gets
+#[derive(Clone)]
 pub struct Include {
     /// The file with them
     pub patterns: PathBuf,

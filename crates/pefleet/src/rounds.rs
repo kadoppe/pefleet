@@ -18,7 +18,7 @@ use crate::engine::{Engine, Failure, Refused, now, write_entry};
 use crate::project::{self, Standing};
 use crate::settings::Settings;
 use crate::tidy::{self, Pass, Staying};
-use crate::{daemon, facts, files, history, queues, store, verdicts};
+use crate::{daemon, facts, files, history, queues, stop, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
@@ -379,7 +379,7 @@ impl Engine {
             }
             if self.settings.stopped() {
                 self.tell_refusal();
-                return Err(self.interrupted());
+                return self.interrupted();
             }
             // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
             // two looks it would be missing from both. And a queue that cannot be used does not mean that
@@ -438,7 +438,10 @@ impl Engine {
                     }
                 }
             }
-            self.rest()?;
+            // The next round, but not after a signal
+            if !self.pause(self.settings.tick) {
+                return self.interrupted();
+            }
         }
     }
 
@@ -513,12 +516,22 @@ impl Engine {
     }
 
     /// Without a window to look at, only the log tells this from a daemon that was killed.
-    fn interrupted(&self) -> Failure {
+    fn interrupted(&self) -> Result<(), Failure> {
+        let by_stop = stop::is_by_stop();
         // With a refusal, the log has that as the reason.
         if self.settings.refusal.get().is_none() {
-            self.log("RUN stopped: told to end by a signal");
+            let who = if by_stop {
+                "`pefleet stop`"
+            } else {
+                "a signal"
+            };
+            self.log(&format!("RUN stopped: told to end by {who}"));
         }
-        Failure::Exit(INTERRUPTED)
+        // A person wanted this end, so a service manager must not take it for a failure.
+        match by_stop {
+            true => Ok(()),
+            false => Err(Failure::Exit(INTERRUPTED)),
+        }
     }
 
     /// Is there a done goal whose worker can still get an errand?
@@ -529,14 +542,6 @@ impl Engine {
         watched.any(|goal| {
             !goal.watchers().is_empty() && facts::presence(&self.settings, goal) != Presence::Gone
         })
-    }
-
-    /// Wait for the next round, but not after a signal.
-    fn rest(&self) -> Result<(), Failure> {
-        match self.pause(self.settings.tick) {
-            true => Ok(()),
-            false => Err(self.interrupted()),
-        }
     }
 }
 

@@ -1236,6 +1236,38 @@ fn git_that_does_not_answer_holds_up_neither_the_round_nor_its_verdict_for_good(
 }
 
 #[test]
+fn a_worktree_that_cannot_be_created_in_time_parks_its_goal_and_no_other() {
+    let stage = Stage::new();
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    let hook = repo.join(".git/hooks/post-checkout");
+    script(&hook, "#!/bin/bash\ncase \"$PWD\" in */a) sleep 60 ;; esac");
+    for id in ["a", "b"] {
+        add(&stage, id, &two_steps());
+        edit(&stage, id, json!({"cwd": repo}));
+    }
+    let settings = [("PEFLEET_WORKTREE", "1"), ("PEFLEET_WATCH_SECS", "0")];
+    let mut engine = Engine::new(stage.settings_for_rounds(&settings));
+    engine.settings.worktree_limit = Duration::from_secs(3);
+    engine.tick();
+    let parked = goal(&stage, "a");
+    assert_eq!(parked["status"], "park", "{}", log(&stage));
+    let why = parked["park_reason"].as_str().unwrap();
+    assert!(
+        why.contains("`git worktree add` was not ready after 3s"),
+        "{why}"
+    );
+    assert_eq!(goal(&stage, "b")["status"], "running", "{}", log(&stage));
+
+    std::fs::remove_file(hook).unwrap();
+    command(&stage, &["continue", "a"]);
+    engine.settings.worktree_limit = Duration::from_secs(60);
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+    assert!(log(&stage).contains("INFO a: removed an unfinished worktree"));
+}
+
+#[test]
 fn a_check_after_which_git_does_not_answer_is_asked_again() {
     let stage = Stage::new();
     let check = stage.home().join("extensions/look");

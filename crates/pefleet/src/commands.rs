@@ -1299,7 +1299,7 @@ fn start_daemon(engine: &Engine) -> Done {
                 settings.command("stop")
             ),
             Started::HasEnded => {
-                "The daemon has ended again, because nothing is left to do without a person".into()
+                "The daemon has ended again, because nothing is left to do without a person, or because somebody has stopped it".into()
             }
         },
     );

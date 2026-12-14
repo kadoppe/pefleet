@@ -13,10 +13,10 @@ use common::{
 use pefleet::drivers::git::{Listed, Repo};
 use pefleet::drivers::include::{self, Include};
 use pefleet::drivers::program::Program;
-use pefleet::drivers::worktree::{PlainDirectory, Worktrees};
+use pefleet::drivers::worktree::{PlainDirectory, UNFINISHED, Worktrees};
 use pefleet::drivers::{
-    Fact, Inspection, Landed, Level, Made, Predecessor, Prepared, Proof, Reached, StartsFrom, Work,
-    Workspace, WorkspaceSpec,
+    Fact, Inspection, Landed, Level, Look, Made, Predecessor, Prepared, Proof, Reached, StartsFrom,
+    Work, Workspace, WorkspaceSpec,
 };
 
 static STOP: AtomicBool = AtomicBool::new(true);
@@ -47,6 +47,7 @@ fn fixture() -> Fixture {
             fetch_log: t.join("fetch.log"),
             fetch_limit: Duration::from_secs(60),
             limit: Duration::from_secs(60),
+            change_limit: Duration::from_secs(60),
             stop: None,
         },
         git: git(),
@@ -1679,4 +1680,238 @@ fn deleting_a_branch_runs_no_hook_and_forgets_its_settings() {
     write(&f.repo.join(".git/refs/heads/b.lock"), "");
     assert!(f.worktrees.delete_branch(&f.repo, &proof, "test").is_err());
     assert_eq!(f.branches(), "b main");
+}
+
+// --- Worktrees whose creation or removal was cut off ---
+
+/// A git that does something else first when it is called with these words
+fn busy_git(f: &Fixture, words: &str, action: &str) -> Program {
+    let text =
+        format!("#!/bin/bash\ncase \"$*\" in *\"{words}\"*) {action} ;; esac\nexec git \"$@\"");
+    script(&f.t.join("busy-git"), &text)
+}
+
+fn hook(f: &Fixture, text: &str) -> PathBuf {
+    let hook = f.repo.join(".git/hooks/post-checkout");
+    script(&hook, &format!("#!/bin/bash\n{text}"));
+    hook
+}
+
+fn ignored_env(f: &mut Fixture) {
+    commit_text(&f.repo, ".gitignore", ".env\n");
+    write(&f.repo.join(".env"), "secret");
+    f.worktrees.copy = ".env".into();
+}
+
+fn is_locked(f: &Fixture) -> bool {
+    f.ask(&f.repo).worktrees()[1].locked
+}
+
+#[test]
+fn a_creation_that_hangs_is_cut_off_and_the_next_one_begins_anew() {
+    let mut f = fixture();
+    ignored_env(&mut f);
+    let pid = f.t.join("pid");
+    let hook = hook(&f, &format!("echo $$ > '{}'; sleep 60", pid.display()));
+    f.worktrees.change_limit = Duration::from_secs(2);
+    let begun = Instant::now();
+    let (prepared, facts) = f.prepare(&f.spec("a"));
+    let why = prepared.unwrap_err();
+    assert!(begun.elapsed() < Duration::from_secs(30));
+    for part in [
+        "`git worktree add` was not ready after 2s",
+        "hook",
+        "continue",
+    ] {
+        assert!(why.contains(part), "{why}");
+    }
+    let pid: i32 = read(&pid).trim().parse().unwrap();
+    // SAFETY: signal 0 only asks whether there is such a process.
+    assert_eq!(unsafe { libc::kill(pid, 0) }, -1, "the hook still runs");
+    // The branch is there, and the next launch does not look for where it comes from.
+    assert_eq!(facts, [base(&f.head(), Some("HEAD"))]);
+
+    fs::remove_file(hook).unwrap();
+    f.worktrees.change_limit = Duration::from_secs(60);
+    assert!(f.prepare(&f.spec("a")).0.unwrap().worktree.unwrap().fresh);
+    assert_eq!(read(&f.root.join("a/.env")), "secret");
+    assert!(!is_locked(&f));
+}
+
+/// pefleet has died in the middle, so nobody has written down more than the lock.
+#[test]
+fn an_unfinished_worktree_is_neither_used_nor_deleted_with_something_in_it() {
+    let mut f = fixture();
+    ignored_env(&mut f);
+    let (wt, spec) = (f.root.join("a"), f.spec("a"));
+    let place = wt.to_str().unwrap();
+    let lock = ["worktree", "lock", "--reason", UNFINISHED, place];
+    run_git(
+        &f.repo,
+        &["worktree", "add", "-q", "-b", "pefleet/a", place],
+    );
+    run_git(&f.repo, &lock);
+    write(&wt.join("draft"), "");
+    let why = f.prepare(&spec).0.unwrap_err();
+    for part in ["is no whole worktree", "untracked files", "delete this"] {
+        assert!(why.contains(part), "{why}");
+    }
+    assert!(matches!(
+        f.worktrees.foresee(&spec).start,
+        Look::Obstacle(_)
+    ));
+    assert!(wt.join("draft").exists() && !wt.join(".env").exists());
+
+    // What the person is told to do is enough.
+    fs::remove_dir_all(&wt).unwrap();
+    f.prepare(&spec).0.unwrap();
+    assert_eq!(read(&wt.join(".env")), "secret");
+
+    // With nothing in it, nobody has to do anything.
+    fs::remove_file(wt.join(".env")).unwrap();
+    run_git(&f.repo, &lock);
+    assert!(f.prepare(&spec).0.unwrap().worktree.unwrap().fresh);
+    assert_eq!(read(&wt.join(".env")), "secret");
+
+    // The lock of a person means something else.
+    run_git(&f.repo, &["worktree", "lock", "--reason", "mine", place]);
+    assert!(!f.prepare(&spec).0.unwrap().worktree.unwrap().fresh);
+    assert!(is_locked(&f));
+}
+
+#[test]
+fn a_worktree_is_marked_until_everything_is_copied() {
+    let mut f = fixture();
+    ignored_env(&mut f);
+    let mut locked = Vec::new();
+    let spec = f.spec("a");
+    f.worktrees
+        .prepare(&spec, &mut |fact| {
+            if matches!(fact, Fact::Copied { .. }) {
+                locked.push(is_locked(&f));
+            }
+        })
+        .unwrap();
+    assert_eq!((locked, is_locked(&f)), (vec![true], false));
+}
+
+/// Otherwise the next launch would take the branch for a complete starting point.
+#[test]
+fn a_branch_is_there_only_once_everything_is_merged() {
+    let mut f = fixture();
+    f.branch("pefleet/one", "one.txt", "one");
+    f.branch("pefleet/two", "two.txt", "two");
+    let mut spec = f.spec("a");
+    spec.after = ["pefleet/one", "pefleet/two"].map(after).into();
+    f.worktrees.git = busy_git(&f, "merge --no-edit", "sleep 60");
+    f.worktrees.change_limit = Duration::from_secs(2);
+    let (prepared, facts) = f.prepare(&spec);
+    let why = prepared.unwrap_err();
+    assert!(why.contains("`git merge` was not ready"), "{why}");
+    assert_eq!(facts, []);
+    assert!(!f.ask(&f.repo).has_branch("pefleet/a"));
+
+    f.worktrees.git = git();
+    f.worktrees.change_limit = Duration::from_secs(60);
+    f.prepare(&spec).0.unwrap();
+    let wt = f.root.join("a");
+    assert!(wt.join("one.txt").exists() && wt.join("two.txt").exists());
+    let branch = f.ask(&wt).current_branch();
+    assert_eq!(branch.as_deref(), Some("pefleet/a"));
+}
+
+/// The merge is there, but no branch has it yet. Nobody has to do anything about that.
+#[test]
+fn merges_of_pefleet_itself_do_not_keep_an_unfinished_worktree() {
+    let mut f = fixture();
+    f.branch("pefleet/one", "one.txt", "one");
+    f.branch("pefleet/two", "two.txt", "two");
+    let mut spec = f.spec("a");
+    spec.after = ["pefleet/one", "pefleet/two"].map(after).into();
+    f.worktrees.git = busy_git(&f, "switch -q -c", "sleep 60");
+    f.worktrees.change_limit = Duration::from_secs(2);
+    let why = f.prepare(&spec).0.unwrap_err();
+    assert!(why.contains("`git switch` was not ready"), "{why}");
+
+    f.worktrees.git = git();
+    f.worktrees.change_limit = Duration::from_secs(60);
+    let wt = f.root.join("a");
+    run_git(&wt, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+    let why = f.prepare(&spec).0.unwrap_err();
+    assert!(why.contains("its HEAD is detached"), "{why}");
+    run_git(&wt, &["reset", "-q", "--hard", "HEAD^"]);
+    f.prepare(&spec).0.unwrap();
+    assert!(wt.join("two.txt").exists());
+}
+
+#[test]
+fn a_git_that_is_too_old_is_named() {
+    let mut f = fixture();
+    let old = "echo \"error: unknown option \\`reason'\" >&2; echo usage >&2; exit 129";
+    f.worktrees.git = busy_git(&f, "--reason", old);
+    let why = f.prepare(&f.spec("a")).0.unwrap_err();
+    assert!(why.contains("needs 2.33 or later"), "{why}");
+}
+
+/// No answer must not look like a goal before it that has no branch.
+#[test]
+fn nothing_is_created_if_git_does_not_answer_about_the_starting_point() {
+    let mut f = fixture();
+    f.branch("pefleet/one", "one.txt", "one");
+    let mut spec = f.spec("a");
+    spec.after = vec![after("pefleet/one")];
+    f.worktrees.git = busy_git(&f, "refs/heads/pefleet/one^", "sleep 60");
+    f.worktrees.limit = Duration::from_secs(2);
+    let (prepared, facts) = f.prepare(&spec);
+    let why = prepared.unwrap_err();
+    assert!(why.starts_with("git does not answer in "), "{why}");
+    assert_eq!(facts, []);
+    assert!(!f.root.join("a").exists() && !f.ask(&f.repo).has_branch("pefleet/a"));
+}
+
+#[test]
+fn a_removal_that_hangs_is_cut_off_and_what_is_left_is_not_used() {
+    let mut f = fixture();
+    let (wt, spec) = (f.root.join("a"), f.spec("a"));
+    f.prepare(&spec).0.unwrap();
+    let half = format!("rm '{}/README.txt'; sleep 60", wt.display());
+    f.worktrees.git = busy_git(&f, "worktree remove", &half);
+    f.worktrees.change_limit = Duration::from_secs(2);
+    let why = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+    let told = [
+        "is no whole worktree: `git worktree remove` was not ready after 2s",
+        "delete this directory",
+    ];
+    for part in told {
+        assert!(why.contains(part), "{why}");
+    }
+    f.worktrees.git = git();
+    f.worktrees.change_limit = Duration::from_secs(60);
+    // The same words, so that nobody is told twice.
+    assert_eq!(f.worktrees.removable(&f.repo, &wt), Err(why.clone()));
+    let error = f.prepare(&spec).0.unwrap_err();
+    assert!(error.contains(&why), "{error}");
+
+    fs::remove_dir_all(&wt).unwrap();
+    f.worktrees.remove(&f.repo, &wt).unwrap();
+    assert_eq!(f.ask(&f.repo).worktrees().len(), 1);
+}
+
+/// git has looked and has not begun, so the worktree is as whole as before.
+#[test]
+fn a_removal_that_git_refuses_leaves_no_mark() {
+    let mut f = fixture();
+    let (wt, spec) = (f.root.join("a"), f.spec("a"));
+    f.prepare(&spec).0.unwrap();
+    // If pefleet died now, the mark would be there.
+    let mark = f.repo.join(".git/worktrees/a/pefleet-unfinished");
+    let draft = format!(
+        "[ -e '{}' ] && echo > '{}/draft'",
+        mark.display(),
+        wt.display()
+    );
+    f.worktrees.git = busy_git(&f, "worktree remove", &draft);
+    let why = f.worktrees.remove(&f.repo, &wt).unwrap_err();
+    assert!(why.starts_with("uncommitted or untracked files"), "{why}");
+    assert!(!f.prepare(&spec).0.unwrap().worktree.unwrap().fresh);
 }
