@@ -23,7 +23,8 @@ use super::Probe;
 pub struct Program {
     pub path: OsString,
     pub env: Vec<(OsString, Option<OsString>)>,
-    /// A time limit for short calls, with a directory for their output. One that takes longer counts as failed.
+    /// A time limit for short calls, with a directory for their output. One that takes longer counts as failed, and
+    /// [`Program::answer`] tells the two apart. A call that gets something on its standard input has no limit.
     pub patience: Option<(PathBuf, Duration)>,
 }
 
@@ -90,8 +91,18 @@ impl Program {
     }
 
     /// The standard output and the exit code, for a program that says something with the code. `None` if a signal
-    /// has ended it, or if it cannot be started.
+    /// has ended it, if it cannot be started, or if it took too long. With a limit, the first two have the codes of a
+    /// shell.
     pub fn answer<S: AsRef<OsStr>>(&self, args: &[S]) -> (Option<i32>, String) {
+        if let Some(probe) = self.patience() {
+            let said = self.outputs(args, &probe);
+            return match said.end {
+                End::Exited(code) => (Some(code), text(&said.out)),
+                End::TimedOut | End::Stopped | End::NoDirectory | End::ArgumentsTooLong => {
+                    (None, String::new())
+                }
+            };
+        }
         let run = |mut command: Command| apart(&mut command).stderr(Stdio::null()).output();
         match self.start(args, run) {
             Ok(output) => (output.status.code(), text(&output.stdout)),
@@ -121,6 +132,15 @@ impl Program {
     /// Standard output and standard error in the order in which they were written, and whether the
     /// program ended with 0. If it cannot be started, the text says why.
     pub fn merged<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, String) {
+        if let Some(probe) = self.patience() {
+            return match self.limited(args, &probe) {
+                (End::TimedOut, _) => {
+                    let (program, secs) = (self.path.to_string_lossy(), probe.limit.as_secs());
+                    (false, format!("{program} has not answered within {secs}s"))
+                }
+                (end, said) => (end == End::Exited(0), said),
+            };
+        }
         let run = |mut command: Command| -> io::Result<(bool, String)> {
             let (mut reader, writer) = io::pipe()?;
             command.stdout(writer.try_clone()?).stderr(writer);

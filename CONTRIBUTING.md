@@ -20,7 +20,7 @@ You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The tests n
 # The parts of the program
 cargo test --workspace
 
-# The same, but four test programs side by side, in about a third of the time
+# The same, but eight test programs side by side, which takes much less time
 tests/cargo.sh
 
 # Only one crate, one file of tests, or tests with "lock" in their name
@@ -91,6 +91,8 @@ shellcheck path/to/script    # every script that you changed. tests/run.sh and t
 The tests of the package for Ubuntu and Debian need `dpkg-deb`. Where it is missing, as on most Macs, they pass without testing anything, and only `--nocapture` shows that. CI has it on Linux. `packaging/try-deb.sh` installs and removes a package in a container, as the release workflow does. Its first lines say how to start it.
 
 The tests in which the machine sleeps give pefleet another clock with a library, `tests/fake-clock.c`. A static pefleet, like the one for Linux in a release, cannot load it. These tests then pass without testing anything, and only `--nocapture` shows that. CI tests a pefleet that is not static, and sets `FAKE_CLOCK=required`, so that they would fail there instead. On Linux, they need `readelf` from the binutils to tell the two apart.
+
+All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it.
 
 GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. `tests/extensions.sh` also runs on Ubuntu 22.04, with jq 1.6. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
@@ -203,9 +205,9 @@ The repository is public. Keep names of companies and private projects, internal
 This is for the maintainer. **A version is one commit.** That commit is pushed and tagged, not "the newest `main`", so other work can go on landing. What lands later belongs to the next version.
 
 1. Be on `main`, up to date with GitHub, and see that CI has passed there. Let nothing land during steps 2 to 4, for example by stopping the daemon of pefleet. Otherwise its code gets into this version and its file in `changelog.d/` does not, or it has to merge and test again.
-2. Set the version in `Cargo.toml` (`[workspace.package]`) and run `cargo update --workspace`, which brings it into `Cargo.lock`.
+2. Set the version in `Cargo.toml` (`[workspace.package]`) and run `cargo update --workspace`, which brings it into `Cargo.lock`. Then run `cargo build --release`, and `tests/real-run.sh` once with each terminal that you have. Put the rows that it prints into the table in `docs/TERMINALS.md`. If it says no, find out why before you go on.
 3. Run `packaging/collect.sh 1.2.3`. It makes the section of the version out of the files in `changelog.d/` and removes them. Read the section, and edit it if it needs that. `packaging/changelog.sh 1.2.3` prints it as it will be in the release. With the number of the last version, `git diff v1.2.2 -- CHANGELOG.md` must show nothing new in older sections. If it does, a merge has put lines there that belong to this version.
-4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md` and the removed files as `Release 1.2.3`. From here on, other work can land again.
+4. Commit `Cargo.toml`, `Cargo.lock`, `CHANGELOG.md`, `docs/TERMINALS.md` and the removed files as `Release 1.2.3`. From here on, other work can land again.
 5. Push this commit and tag it. It is looked up by its subject, so what has landed on top of it stays out:
 
    ```bash
@@ -254,6 +256,7 @@ examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian
 tests/cargo.sh               runs the tests in Rust, several programs side by side
 tests/run.sh                 more tests for the whole program, in bash
+tests/real-run.sh            one tiny goal with the real terminal and agent, for a maintainer. The only one without stand-ins
 tests/extensions.sh          tests for the scripts in extensions/, without pefleet
 tests/lib.sh                 what these two share
 tests/fake-herdr             stand-in for the herdr CLI and the agent
@@ -265,5 +268,6 @@ tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system
 tests/fake-stty              stand-in for stty
+tests/fake-on-stage          starts one of these for a test that cannot tell it where its state is
 tests/fake-notify            stand-in for the notification program
 ```

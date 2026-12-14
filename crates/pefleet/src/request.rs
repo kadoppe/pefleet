@@ -276,12 +276,20 @@ impl Requests<'_> {
                     git: self.git,
                     dir: Path::new(worktree),
                 };
-                let current = repo.current_branch();
-                if current.as_deref().unwrap_or_default() != branch {
-                    let current = current.as_deref().unwrap_or("a detached HEAD");
-                    rule += &format!(
-                        " The worktree is on {current} now, so switch back to {branch} first."
-                    );
+                match repo.hear_current_branch() {
+                    Ok(Some(current)) if current == branch => {}
+                    Ok(current) => {
+                        let current = current.as_deref().unwrap_or("a detached HEAD");
+                        rule += &format!(
+                            " The worktree is on {current} now, so switch back to {branch} first."
+                        );
+                    }
+                    // The worker can look for itself. Without a request, the goal would be parked.
+                    Err(_) => {
+                        rule += &format!(
+                            " If the worktree is on another branch, switch back to {branch} first."
+                        );
+                    }
                 }
             }
             rule += &if duty.push {

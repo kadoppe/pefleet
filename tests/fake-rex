@@ -40,7 +40,9 @@ case "${words[*]:0:1}" in
   ls)
     [ "$1" = --autostart=false ] || fail "this would start a server"
     [ ! -f "$STUB/down" ] || { echo "rex: no server is running" >&2; exit 4; }
-    echo '{"sessions":[]}' ;;
+    sessions=""
+    for f in "$STUB"/blocks/*; do [ ! -f "$f" ] || sessions="$sessions,{\"id\":\"session:${f##*:}\"}"; done
+    echo "{\"sessions\":[${sessions#,}]}" ;;
   new)
     n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
     name="pf-${words[1]#pefleet:}"

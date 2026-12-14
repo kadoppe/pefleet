@@ -167,7 +167,8 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 |---|---|
 | `problems` | The lines that `check` prints, in this order. As long as there are any, no round runs and no goal is added. `null` if the queue is too far from what is expected to look for them |
 | `branch_clashes` | The lines about goals that would work on the same branch. Only `add` and `check` report these |
-| `unreadable` | Why most commands refuse the queue, whether or not `check` finds problems: a key has a value of the wrong type, or something in the array is no goal at all. This is the text of the kernel. The executable puts "cannot read queue.json: " before it if it does not begin with that. A case without it expects that they accept the queue, if its `problems` are empty |
+| `unknown_keys` | The keys in the steps of the first goal that nothing reads. `add`, `adopt` and `change` refuse a file with such keys. For a goal in the queue, `check` only gives a hint, and the rounds go on |
+| `unreadable` | Why most commands refuse the queue, whether or not `check` finds problems: the `version` is not 1, a key has a value of the wrong type, or something in the array is no goal at all. This is the text of the kernel. The executable puts "cannot read queue.json: " before it if it does not begin with that. A case without it expects that they accept the queue, if its `problems` are empty |
 
 ## `insights.json`
 

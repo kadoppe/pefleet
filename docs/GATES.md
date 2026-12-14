@@ -167,7 +167,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 | Key | Meaning |
 |---|---|
 | `goal`, `gate`, `since` | Which stop the verdict is for. Copy them from `gates`. Required |
-| `commit` | The commit that was reviewed, with its full name as in `gates`. If the branch of the goal is at another one when the verdict is applied, or git cannot say where it is, the verdict changes nothing. Without it, or with `null`, the verdict counts for whatever is on the branch by then |
+| `commit` | The commit that was reviewed, with its full name as in `gates`. If the branch of the goal is at another one when the verdict is applied, or git cannot say where it is, the verdict changes nothing. If git does not answer at all within 60 seconds, the verdict waits for the next round. Without it, or with `null`, the verdict counts for whatever is on the branch by then |
 | `verdict` | `approve` or `reject`. Required |
 | `feedback` | What to fix. Required for `reject` |
 | `to` | The work step to go back to. Defaults to the one before the gate |
@@ -176,6 +176,8 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 **Give the `commit` if somebody can work on the branch during the review,** or if the answer can take long. Take the one that your tool has shown to the reviewer, and not what `gates` says when the answer is there. `commit` in `gates` is where the goal arrived, or where an errand that succeeded has left it. If somebody has added commits since, only the tip of `branch` has them, so show and name that one. It covers only what is committed. A design in the directory of the goal, for example, can change without it.
 
 A verdict has the same effect as the `approve` and `reject` commands. Applied files move to `verdicts/applied/`. A file that is malformed, or is for another gate, an earlier stop at the same gate or another commit, changes nothing. It moves to `verdicts/ignored/`, with the reason in a `.reason` file next to it.
+
+While pefleet applies a file, it is called `.taking.<PID>.<name>`. If that process ends before it is done, the next round takes the file up again, and the log says so. If another program has that PID by now, such as after a restart of the machine, the file waits until that program ends. If the verdict had been applied by then, the goal is not at that stop any more, so nothing happens twice, and the file goes to `verdicts/ignored/`. It goes there too if there is a newer file with the same name.
 
 Any program that can write to this directory can pass a gate, and its feedback goes into the worker's prompt. Decide in your adapter whose verdicts to forward.
 

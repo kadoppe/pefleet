@@ -11,39 +11,53 @@
 set -uo pipefail
 : "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_CLOSE_STALE:=0}" "${PEFLEET_ERRAND_KEY:=}"
 segments="$PEFLEET_GOAL_STATE/segments.json"; prs="$PEFLEET_GOAL_STATE/prs.json"
-later() { echo "cannot ask GitHub: $(tail -1 <<<"$1")"; exit 30; }
+err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
+later() { echo "cannot ask GitHub: ${1:-$(tail -1 "$err")}"; exit 30; }
+# Ask jq for a yes or a no. A jq that was killed has said neither.
+is() { jq -e "$@" >/dev/null 2>&1; local rc=$?; [ "$rc" -le 128 ] || { echo "jq was killed" >&2; exit 1; }; return "$rc"; }
 
-if [ -s "$segments" ]; then branches=$(jq -r '.segments[] | [.branch, .base] | @tsv' "$segments") || exit 1
+# gh does not filter by an empty name, and would answer with the pull requests of others.
+if [ -s "$segments" ]; then
+  branches=$(jq -s -r 'if length == 1 and (.[0].segments | type == "array" and length > 0 and all(.[]; (.branch | type) == "string" and .branch != ""))
+    then .[0].segments[] | [.branch, .base] | @tsv else error("no segments") end' "$segments" 2>/dev/null); rc=$?
+  [ "$rc" -le 128 ] || { echo "jq was killed" >&2; exit 1; }
+  [ "$rc" -eq 0 ] || { echo "$segments has to be a JSON object with a non-empty array \"segments\", and each segment needs a \"branch\"."; exit 10; }
 else branches="$PEFLEET_GOAL_BRANCH"; fi
+[ -n "$branches" ] || { echo "the goal has no branch" >&2; exit 1; }
 
 # Anybody can open a pull request from a fork whose branch has the same name. Only forks that are a remote
 # here belong to the goal.
 owners=$(git remote -v | tr '[:upper:]' '[:lower:]' | sed -n 's|.*[:/]\([^/:]*\)/[^/]*$|\1|p' | sort -u)
 found="[]"; problems=""
+# shellcheck disable=SC2016  # the $ in the filters of jq
 while IFS=$'\t' read -r branch base; do
-  out=$("$PEFLEET_GH" pr list --head "$branch" --state all --json url,state,isDraft,headRefOid,baseRefName,isCrossRepository,headRepositoryOwner 2>&1) || later "$out"
+  # gh can print hints to stderr when all is well, so keep that out of the JSON.
+  out=$("$PEFLEET_GH" pr list --head "$branch" --state all --json url,state,isDraft,headRefOid,baseRefName,isCrossRepository,headRepositoryOwner 2>"$err") || later
   # A closed pull request does not count in a step. An open one is more interesting than a merged one, and
   # both are more interesting than a closed one. Of several closed ones, the newest is the first in the list.
-  pr=$(jq -c --arg b "$branch" --arg errand "$PEFLEET_ERRAND_KEY" --arg owners "$owners" '($owners | split("\n")) as $owners
+  # If there is no pull request, gh prints an empty array. If it prints nothing, that is no answer.
+  pr=$(jq -s -c --arg b "$branch" --arg errand "$PEFLEET_ERRAND_KEY" --arg owners "$owners" '($owners | split("\n")) as $owners
+    | if length == 1 and (.[0] | type) == "array" then .[0] else error("no list") end
     | [.[] | select(.isCrossRepository != true or (.headRepositoryOwner.login // "" | ascii_downcase | IN($owners[])))
       | del(.isCrossRepository, .headRepositoryOwner) | select(.state != "CLOSED" or $errand != "")]
-    | sort_by(.state | if . == "OPEN" then 0 elif . == "MERGED" then 1 else 2 end) | .[0] // empty | {branch: $b} + .' <<<"$out") || later "$out"
+    | sort_by(.state | if . == "OPEN" then 0 elif . == "MERGED" then 1 else 2 end) | .[0] // empty | {branch: $b} + .' <<<"$out") || later "unexpected answer about the branch $branch"
   if [ -z "$pr" ]; then
     problems="$problems
 - There is no pull request for the branch $branch."
     continue
   fi
-  url=$(jq -r .url <<<"$pr"); state=$(jq -r .state <<<"$pr"); to=$(jq -r .baseRefName <<<"$pr")
-  here=$(git rev-parse -q --verify "refs/heads/$branch"); head=$(jq -r .headRefOid <<<"$pr")
+  url=$(jq -r .url <<<"$pr") && state=$(jq -r .state <<<"$pr") && to=$(jq -r .baseRefName <<<"$pr") \
+    && head=$(jq -r .headRefOid <<<"$pr") || exit 1
+  here=$(git rev-parse -q --verify "refs/heads/$branch")
   # Somebody else may have added commits before the merge. Nothing is missing then if the branch here is part
   # of what was merged, or has not changed since the last time. prs.json keeps the commit that was here.
   # If that file is blank, jq -e before 1.7 says yes to everything, but not with -s.
   if [ "$state" = MERGED ] && [ -n "$here" ] && [ "$head" != "$here" ] \
     && { git merge-base --is-ancestor "$here" "$head" 2>/dev/null \
-      || jq -s -e --arg u "$url" --arg c "$here" 'any(.[][]; .url == $u and .headRefOid == $c)' "$prs" >/dev/null 2>&1; }; then
-    head="$here"; pr=$(jq -c --arg c "$here" '.headRefOid = $c' <<<"$pr")
+      || is -s --arg u "$url" --arg c "$here" 'any(.[][]; .url == $u and .headRefOid == $c)' "$prs"; }; then
+    head="$here"; pr=$(jq -c --arg c "$here" '.headRefOid = $c' <<<"$pr") || exit 1
   fi
-  found=$(jq -c --argjson p "$pr" '. + [$p]' <<<"$found")
+  found=$(jq -c --argjson p "$pr" '. + [$p]' <<<"$found") || exit 1
   [ "$state" != CLOSED ] || continue
   if [ "$head" != "$here" ]; then
     if [ "$state" = OPEN ]; then problems="$problems
@@ -55,7 +69,7 @@ while IFS=$'\t' read -r branch base; do
   # GitHub changes the base of a pull request when the one below it is merged. A person who closes the one
   # below it has to change it too.
   if [ "$state" = OPEN ] && [ -n "$base" ] && [ "$to" != "$base" ] \
-    && ! jq -e --arg b "$base" 'any(.[]; .branch == $b and .state != "OPEN")' <<<"$found" >/dev/null; then
+    && ! is --arg b "$base" 'any(.[]; .branch == $b and .state != "OPEN")' <<<"$found"; then
     problems="$problems
 - The pull request $url goes to $to, but segments.json says $base. Change one of them."
   fi
@@ -63,11 +77,15 @@ done <<<"$branches"
 if [ -n "$problems" ]; then printf 'The pull requests are not complete:%s\n' "$problems"; exit 10; fi
 
 if [ "$PEFLEET_GITHUB_CLOSE_STALE" = 1 ] && [ -s "$prs" ]; then
-  for url in $(jq -r --argjson now "$found" '.[].url | select(IN($now[].url) | not)' "$prs"); do
-    out=$("$PEFLEET_GH" pr view "$url" --json state,isDraft 2>&1) || later "$out"
-    # One that is ready for review is left to a person, and so is one about which there is no answer.
-    jq -s -e '.[0] | .state == "OPEN" and .isDraft' <<<"$out" >/dev/null || continue
-    out=$("$PEFLEET_GH" pr close "$url" --comment "Closed because this work was split differently. It is now in $(jq -r 'map(.url) | join(" ")' <<<"$found")" 2>&1) || later "$out"
+  old=$(jq -r --argjson now "$found" '.[].url | select(IN($now[].url) | not)' "$prs") || { echo "cannot read $prs" >&2; exit 1; }
+  for url in $old; do
+    out=$("$PEFLEET_GH" pr view "$url" --json state,isDraft 2>"$err") || later
+    # Without an answer, prs.json has to stay as it is, or nobody would ask about this one again.
+    draft=$(jq -s -r 'if length == 1 and (.[0].state | type) == "string" then .[0] | .state == "OPEN" and .isDraft
+      else error("no pull request") end' <<<"$out") || later "unexpected answer about $url"
+    # One that is ready for review is left to a person.
+    [ "$draft" = true ] || continue
+    "$PEFLEET_GH" pr close "$url" --comment "Closed because this work was split differently. It is now in $(jq -r 'map(.url) | join(" ")' <<<"$found")" >/dev/null 2>"$err" || later
   done
 fi
 printf '%s\n' "$found" > "$prs.tmp" && mv "$prs.tmp" "$prs"

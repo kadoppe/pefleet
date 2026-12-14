@@ -94,6 +94,17 @@ What is different from the other terminals:
 
 ## What has been tested
 
+pefleet depends on details of the terminals and of Claude Code, and each of them can change with an update. `tests/real-run.sh` in the repository lets a real agent do a goal with two steps and a gate, from `add` to the cleaning up. This table has the newest versions with which that went well:
+
+| Terminal | Claude Code | pefleet | System | Day |
+|---|---|---|---|---|
+| Herdr 0.9.5 | 2.1.346 | 0.9.0 | macOS | 2026-12-14 |
+| Rex 1.0.1 | 2.1.346 | 0.9.0 | macOS | 2026-12-14 |
+| tmux 3.8a | 2.1.346 | 0.9.0 | macOS | 2026-12-14 |
+| Orca | not run yet | | | |
+
+There is one row for each terminal, and a new run that went well takes the place of the old one. The history of this file has the earlier ones. Other versions may work just as well: nobody has tried them. What follows was tried by hand, and goes further than this script.
+
 The real runs below were made with `pefleet.sh`, the bash script that pefleet was up to v0.3.0. The program in Rust passes the same stub tests, and it drives the work on this repository on Herdr, on macOS. The runs below have not been repeated with it one by one.
 
 - **Stub tests:** the test suite covers the features in these documents, and what depends on the terminal on all four backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.

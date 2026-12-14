@@ -237,6 +237,28 @@ impl Scene {
         (running.0.wait().unwrap().code(), said)
     }
 
+    /// Did a daemon still run for the queue in this directory? It is stopped.
+    #[track_caller]
+    pub fn had_daemon(&self, home: &Path) -> bool {
+        let mut command = self.pefleet("stop");
+        command.env("PEFLEET_HOME", home);
+        let (code, said) = self.said(command);
+        assert_eq!(code, Some(0), "{said}");
+        !said.contains("No daemon is running")
+    }
+
+    /// `tests/real-run.sh` for this terminal, as a person calls it who has settings and a queue of their own. Their home
+    /// is the directory of the test.
+    pub fn real_run(&self, options: &[&str]) -> Command {
+        let mut command = self.command(root().join("tests/real-run.sh"));
+        command.arg(self.terminal).args(options);
+        command
+            .env("PEFLEET_UNDER_TEST", under_test())
+            .env("HERDR_ENV", "1")
+            .env("HOME", &*self.stage.dir);
+        command
+    }
+
     fn pefleet(&self, line: &str) -> Command {
         let mut command = self.command(self.program.clone());
         command.args(words(line));
@@ -565,9 +587,9 @@ exec git \"$@\"",
             + self.stage.count("orca-calls.log", "terminal create ")
     }
 
-    /// How many places of workers were closed
+    /// How many places of workers were closed. In Herdr, the repository can have one too, whose name begins differently.
     pub fn closed(&self) -> usize {
-        self.stage.count("calls.log", "workspace close")
+        self.stage.count("calls.log", "workspace close w")
             + self.stage.count("rex-calls.log", "kill ")
             + self.stage.count("tmux-calls.log", "kill-pane ")
             + self.stage.count("orca-calls.log", "terminal close ")

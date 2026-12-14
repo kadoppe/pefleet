@@ -726,6 +726,10 @@ makes it gone. Without an answer nothing is concluded: the goal stays as it is a
 counts. No agent is started, nothing is cleaned up, and a person who resumes the goal is refused. A request whose sending was
 cut off may have arrived, so it is not sent again.
 
+The questions to git in a round have a time limit for the same reason, and no answer is treated in the same
+way. Above all it does not mean that nothing is uncommitted. Creating and removing a worktree have none,
+because git would be cut off in the middle of a change.
+
 The state does not have to come from the terminal. tmux knows which process runs in a pane, and
 nothing about what it does. Reading the screen would be a guess that breaks with the next version of
 the agent, and a wrong guess types into a dialog. So the agent is asked, in two ways. Its hooks say
@@ -1192,6 +1196,11 @@ That park followed the rules, and dialogs are still not answered automatically. 
 resuming. When a goal was parked before a request was sent, resuming now sends the request for the
 step and any feedback that was not delivered, not just an instruction to continue. The queue records
 which step the worker was last given, and resuming compares it with the current one.
+
+What a person says when they resume a goal is kept in the same way as feedback: it gets into the queue
+in the write that resumes the goal, and the time of delivery is recorded. So it reaches the worker also
+if that one is a replacement, or if the first attempt to send it fails. It has a list of its own,
+because it rejects nothing, and a goal that was rejected always needs a person at its gates.
 
 A problem that stays hidden in a goal with one step shows up between steps. In an environment where
 the worker asks something after every reply, a goal with steps calls a person at every transition.

@@ -452,6 +452,9 @@ pub struct Facts {
     /// The completion conditions that are not met, one per line
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unmet: Option<Vec<String>>,
+    /// git did not answer whether the work is finished. Nothing follows from that, whatever `unmet` and `commit` say.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub git_silent: bool,
     /// Is a process alive that the agent started? False if unknown
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commands: Option<bool>,

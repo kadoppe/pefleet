@@ -142,6 +142,51 @@ fn continue_goes_on_with_the_step_that_was_parked() {
 }
 
 #[test]
+fn a_new_worker_gets_what_a_person_has_said_after_the_old_one_was_gone() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        s.worker_exits("a");
+        s.behave("a", "done");
+        let said = s.run("continue a 'use approach A'");
+        assert!(said.contains("the new worker gets your text"), "{said}");
+        assert_eq!(s.status("a"), "pending");
+
+        s.run("tick");
+        let request = s.last_request("a");
+        assert!(request.contains("use approach A"), "{request}");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn what_a_person_has_said_is_sent_again_if_it_did_not_arrive() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        s.behave("a", "nodeliver");
+        s.refused("continue a 'use approach A'");
+        assert_eq!(s.status("a"), "park");
+
+        s.behave("a", "done");
+        let said = s.run("continue a");
+        assert!(said.contains("also gets what you said before"), "{said}");
+        let request = s.last_request("a");
+        assert!(request.contains("use approach A"), "{request}");
+        assert!(!s.goal("a")["instructions"][0]["delivered_at"].is_null());
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
 fn a_worker_gets_what_was_in_the_files_of_the_person() {
     play_on_one_terminal(|s| {
         s.repository();
@@ -280,6 +325,25 @@ fn a_goal_that_loses_its_terminal_does_not_lose_its_worker() {
 }
 
 #[test]
+fn a_goal_that_another_one_waits_for_stays_until_that_does_not() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.run("add b B --after a");
+        let said = s.refused("rm a");
+        assert!(said.contains("b comes after a"), "{said}");
+        let command = said.trim_end().rsplit("pefleet ").next().unwrap();
+        assert_eq!([s.status("a"), s.status("b")], ["pending", "pending"]);
+
+        // What it says helps.
+        s.run(command);
+        s.run("rm a");
+        s.run("add c C");
+        s.run("tick");
+        assert_eq!(s.status("b"), "running");
+    });
+}
+
+#[test]
 fn a_request_that_is_too_long_parks_its_goal_with_its_size() {
     play(|s| {
         // Longer than what any system takes in an argument. The stand-ins get nothing out of it either.
@@ -301,6 +365,24 @@ fn a_request_that_is_too_long_parks_its_goal_with_its_size() {
         fs::write(rules.join("all.md"), "short").unwrap();
         s.run("continue a");
         assert_eq!(s.prompts("a"), 1);
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+/// It is there from an older version, or a newer one has written it.
+#[test]
+fn a_goal_with_a_key_that_nobody_knows_goes_on() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x"}]));
+        s.run("add a A --steps-file steps.json");
+        let mut steps = s.goal("a")["steps"].clone();
+        steps[1]["chekcs"] = json!(["tests"]);
+        s.edit("a", "steps", steps);
+        s.run("add b B --after a");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("a"), "2/2 two");
         s.run("tick");
         assert_eq!(s.status("a"), "done");
     });
