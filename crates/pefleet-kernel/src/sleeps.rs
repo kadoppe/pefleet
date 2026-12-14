@@ -18,6 +18,22 @@ impl Sleeps {
         let asleep: i64 = self.0.iter().map(within).sum();
         (to - from - asleep).max(0)
     }
+
+    /// The time from which the machine was awake for so many seconds until `to`
+    pub(crate) fn back(&self, to: Time, awake: i64) -> Time {
+        let mut sleeps = self.0.clone();
+        sleeps.sort_unstable_by_key(|(_, end)| -end);
+        let (mut at, mut left) = (to, awake);
+        for (begin, end) in sleeps {
+            let since = (at - end).max(0);
+            if left <= since {
+                break;
+            }
+            left -= since;
+            at = at.min(begin);
+        }
+        at - left
+    }
 }
 
 impl Queue {
@@ -30,12 +46,16 @@ impl Queue {
     /// Nobody knows when exactly the machine slept. It is written down as if it had just woken up: then all of it is
     /// taken from a limit that began before it, and never too little from one that began later.
     ///
-    /// Older entries stay as long as there is a request from before they ended. The newest one always stays, because
-    /// the silence of a worker without a request matters too, and is short.
-    pub(crate) fn add_sleep(&mut self, secs: i64, now: Time) {
+    /// Older entries stay as long as there is a request from before they ended. The silence of a worker whose goal is
+    /// parked or at a gate matters too, but only up to `silence` seconds.
+    pub(crate) fn add_sleep(&mut self, secs: i64, now: Time, silence: i64) {
         let mut entries = self.slept().to_vec();
         let oldest = self.oldest_request();
-        entries.retain(|sleep| oldest.is_some_and(|oldest| int(get(sleep, "to")) > oldest));
+        let sleeps = self.sleeps();
+        entries.retain(|sleep| {
+            let end = int(get(sleep, "to"));
+            oldest.is_some_and(|oldest| end > oldest) || sleeps.awake(end, now - secs) <= silence
+        });
         entries.push(json!({"from": now - secs, "to": now}));
         self.set_slept(entries);
     }

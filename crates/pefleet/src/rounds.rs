@@ -298,6 +298,8 @@ impl Engine {
         let ended = self.rounds(&post);
         // Another home in its place has a history of its own.
         if !post.is_lost() {
+            // The next daemon cannot know of it.
+            self.write_sleep();
             self.remember(&[history::stop(now(), pid)]);
         }
         ended

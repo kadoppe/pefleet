@@ -105,7 +105,7 @@
     "do": [{"log": "INFO the machine was asleep for 10m00s, which counts for no limit of a worker or a check"}]
   },
   {
-    "name": "without a request, only the last sleep stays, and the log says nothing",
+    "name": "without a request, a sleep that is longer ago goes, and the log says nothing",
     "now": 10000,
     "queue": {
       "goals": [
@@ -299,7 +299,11 @@
       "token": "t2"
     },
     "change": {"a": {"set": {"command_wait": "Bash"}}},
-    "do": [{"log": "INFO a: the transcript has been silent for 18m20s, but the worker is waiting for a command (Bash)"}]
+    "do": [
+      {
+        "log": "INFO a: the transcript has been silent for 18m20s, but the worker is waiting for a command (Bash)"
+      }
+    ]
   },
   {
     "name": "the time limit of a goal goes on without the sleep",
@@ -506,5 +510,69 @@
         }
       }
     ]
+  },
+  {
+    "name": "a sleep before the check is not given back to the time of the worker",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 1000,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 8400,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 8400,
+            "holds": []
+          }
+        }
+      ],
+      "slept": [{"from": 1100, "to": 8300}]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "new",
+      "head": "new",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9800, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "a sleep just before stays too, because a worker without a request can have been silent since then",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 1000,
+          "prompted_step": 0,
+          "parked_at": 2000
+        }
+      ],
+      "slept": [{"from": 3000, "to": 6999}, {"from": 7000, "to": 7600}]
+    },
+    "event": {"type": "slept", "secs": 600},
+    "top": {"slept": [{"from": 7000, "to": 7600}, {"from": 9400, "to": 10000}]},
+    "do": []
   }
 ]

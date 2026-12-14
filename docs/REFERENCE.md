@@ -134,7 +134,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 Beside `goals`, there are two more keys of pefleet:
 
 - `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
-- `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Entries go away when no request is older than them, except for the last one.
+- `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
 
 ## Where the state is
 

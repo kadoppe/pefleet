@@ -60,6 +60,7 @@ Workers stand still while the machine is asleep. So that time does not count for
 - What a person takes is real time: how long a goal has waited at a gate, and `gate_again_min`. The watchers also go by the clock, so they can be due right after the machine has woken up.
 - `pefleet times` and `pefleet insights` count all time, with and without sleep.
 - Only a running daemon notices the sleep. If it was started after that, or if you use `tick` instead, the time counts as before.
+- The daemon writes the sleep down in its next round, or when the check ends that it waits for. Until then, `list` still counts the time, and so does a `tick` beside the daemon.
 
 ## Known limits
 

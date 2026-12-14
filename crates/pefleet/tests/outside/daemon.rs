@@ -189,17 +189,58 @@ fn the_time_that_the_machine_slept_counts_for_no_worker() {
         // Two naps of 25 minutes. Either is too long for a silence, and both together for the goal with a limit.
         for nap in 1..=2 {
             s.sleep(nap * 25 * 60);
+            let naps = || s.log().matches("the machine was asleep for 25m").count();
+            s.wait_until("the daemon has noticed it", || naps() == nap as usize);
             // There is a round every 0.2 seconds.
             sleep(Duration::from_secs(1));
         }
         for id in ["silent", "idle", "limited"] {
             assert_eq!((s.status(id).as_str(), s.prompts(id)), ("running", 1));
         }
-        let log = s.log();
-        assert_eq!(log.matches("the machine was asleep for 25m").count(), 2);
         let list = s.run("list");
         let row = list.lines().find(|row| row.starts_with("silent")).unwrap();
         let quiet = row.split_whitespace().nth(3).unwrap();
         assert!(quiet.ends_with('s') && !quiet.contains('m'), "{list}");
+    });
+}
+
+/// The daemon looks at the clocks before each decision, and not only once in a round.
+#[test]
+fn sleep_during_a_check_is_known_when_its_answer_counts() {
+    play_on_one_terminal(|s| {
+        s.fake_clock();
+        let wait =
+            r#"touch "$PEFLEET_HOME/begun"; until [ -e "$PEFLEET_HOME/go" ]; do sleep 0.1; done"#;
+        s.extension("slow", wait);
+        s.steps(&json!([{"name": "one", "prompt": "ONE", "checks": ["slow"]}]));
+        s.run("add a A --steps-file steps.json");
+        let mut daemon = s.daemon();
+        s.wait_until("the check runs", || s.home().join("begun").exists());
+        s.sleep(25 * 60);
+        fs::write(s.home().join("go"), "").unwrap();
+        assert_eq!(daemon.ends(), Some(0));
+        let log = s.log();
+        let asleep = log.find("the machine was asleep").expect(&log);
+        assert!(asleep < log.find("DONE a").unwrap(), "{log}");
+    });
+}
+
+#[test]
+fn a_daemon_that_is_stopped_right_after_sleep_tells_the_next_one() {
+    play_on_one_terminal(|s| {
+        s.fake_clock();
+        // So that no round comes between the sleep and the end
+        s.set("PEFLEET_TICK_SECS", "600");
+        s.run("add a A");
+        s.behave("a", "working");
+        let mut daemon = s.daemon();
+        s.wait_until("it works", || s.status("a") == "running");
+        s.transcript("a");
+        sleep(Duration::from_secs(1));
+        s.sleep(25 * 60);
+        s.run("stop");
+        daemon.ends();
+        s.run("tick");
+        assert_eq!((s.status("a").as_str(), s.prompts("a")), ("running", 1));
     });
 }

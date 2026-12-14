@@ -338,7 +338,9 @@ impl Work<'_> {
         if secs <= 0 {
             return;
         }
-        self.queue.add_sleep(secs, self.now);
+        let config = self.config;
+        let silence = config.idle_grace_secs.max(config.stall_command_secs);
+        self.queue.add_sleep(secs, self.now, silence);
         if self.queue.oldest_request().is_some() {
             let secs = fmt_secs(secs);
             self.log(format!(
