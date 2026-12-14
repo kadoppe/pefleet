@@ -56,6 +56,15 @@ TEST_JOBS=1 tests/run.sh
 
 `tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
 
+`crates/pefleet/tests/outside/update.rs` is about updates: an older pefleet begins with a queue, and yours goes on with it. `PEFLEET_BEFORE` is the absolute path of the older one, in its unpacked archive, because it needs the files beside it. Without the variable, these tests pass without testing anything, and only `--nocapture` shows that. CI runs them on Linux with the newest release. If you change what is in the queue, or what passes between the daemon, its workers and the commands, run them yourself:
+
+```bash
+PEFLEET_BEFORE=/path/to/pefleet-0.9.0-aarch64-apple-darwin/pefleet \
+  cargo test -p pefleet --test outside update:: -- --nocapture
+```
+
+The older program meets the stand-ins of today. If it fails because a stand-in no longer answers one of its questions, let the stand-in answer it again, as the real terminal does. If the real one does not either, the older program is broken there anyway, and the tests have to leave out that terminal until the next release.
+
 `tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/lib.sh` or the file itself. No other change can make it fail. A few tests in `tests/run.sh` use these files too, so it does not replace them.
 
 `tests/cargo.sh` prints how each program went, then everything that they said, and at the end which have failed. It takes options of cargo such as `--locked` and `-p`, but to choose single tests, call `cargo test`. On macOS, it and `tests/run.sh` also call the real git instead of `/usr/bin/git`, which only looks that one up. If a busy machine makes tests fail, `cargo test` is the calmer way.

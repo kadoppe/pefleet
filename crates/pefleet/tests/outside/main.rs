@@ -15,4 +15,5 @@ mod issues;
 mod landing;
 mod orca;
 mod top;
+mod update;
 mod worktrees;
