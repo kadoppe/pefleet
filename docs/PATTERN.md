@@ -1384,7 +1384,8 @@ looking at. If it cannot be done safely, the goal is parked, like everything tha
 has moved on. Asking again every time would make the approval worthless. Never asking would let code in
 that nobody has seen. What git makes of the approved commit and the trunk without help needs no new
 look. Neither do files in which git found a conflict, since resolving these is what the worker was asked
-to do. Everything else does. The check repeats the merge on its own and compares, so this does not
+to do. Everything else does, also what the person has asked for along with the approval: the worker may do that while it
+lands the work, but nobody has seen the result. The check repeats the merge on its own and compares, so this does not
 depend on what the worker says. For the same reason, the commits of another goal that has not landed
 need a look, even if they came in before the approval: the person who approved one goal may not know
 that it brings another one. If that other goal was rejected after this one had started from it, the check
