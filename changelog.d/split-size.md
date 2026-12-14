@@ -1,0 +1,3 @@
+### Changed
+
+- The step `split` of `full-pr` makes smaller pull requests. The guide is now about 500 changed lines, and no longer 1000, but tests, generated files and documents do not count. A smaller change is split too if it mixes concerns. A change that only deletes, moves or replaces mechanically stays in one, and so does one without a part that is safe to release on its own. To keep the old guide, write this into `$PEFLEET_HOME/rules/split.md`: ``Do not split up to about 1000 changed lines, counted with `git diff --shortstat {{base}}...{{branch}}`, even if concerns are mixed.`` [Shipped pipelines and checks](https://github.com/kadoppe/pefleet/blob/main/docs/PIPELINES.md#shipped-pipelines-and-checks) says more.

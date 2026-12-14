@@ -82,6 +82,8 @@ All of them need worktrees and Claude Code. Designs, notes and records go to `{{
 - **`-pr`** ends in draft pull requests on GitHub. While a goal waits for your review, and after that until it is [cleaned up](WORKTREES.md#cleaning-up), its pull requests are [watched](EXTENSIONS.md#shipped-watchers) for conflicts and failed checks. These pipelines need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. They leave running all tests to your CI.
 - **`-trunk`** ends on the branch that the work is meant for, in your local repository. All tests run in the step `suite` before you are asked. See [Landing on the trunk](#landing-on-the-trunk).
 
+The step `split` in `full-pr` divides the work into several pull requests if it has more than about 500 changed lines, without tests, generated files and documents, or if it mixes concerns. It stays in one if no part is safe to release on its own, or if the change only deletes, moves or replaces mechanically. The worker judges this, and no check counts lines. For another size, write a rule into `$PEFLEET_HOME/rules/split.md`, such as `The guide for the size is about 300 lines, not 500.`
+
 The step `suite` runs what your repository asks for before a change goes in. It holds the resource `suite`, so two goals never run all tests at the same time, unless you give it [several places](CONCEPTS.md#several-places). To add it to a pipeline of your own, for example because you have no CI, copy the step from `quick-trunk`.
 
 Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough. Goals that are in the queue already keep their steps until you use [`change --pipeline`](OPERATING.md#other-steps).
