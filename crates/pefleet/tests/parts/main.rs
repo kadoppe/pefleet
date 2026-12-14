@@ -28,6 +28,7 @@ mod doctor;
 mod documents;
 mod examples;
 mod facts;
+mod feedback;
 mod history;
 mod installed;
 mod layers;

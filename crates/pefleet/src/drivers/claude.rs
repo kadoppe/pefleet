@@ -5,6 +5,8 @@
 //! carry a timestamp. The modification time of the file says nothing about the last activity, because
 //! bookkeeping records without a timestamp change it too.
 //!
+//! The scripts of the skill `give-feedback` in `claude-plugin/` know this format too, for what a person has typed.
+//!
 //! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
 
 mod activity;

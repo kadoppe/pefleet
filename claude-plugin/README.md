@@ -1,6 +1,6 @@
 # pefleet for Claude Code
 
-[pefleet](https://github.com/kadoppe/pefleet) runs several coding agents in parallel from a queue of goals. These skills are for the agent that you talk to. They tell it how to set up a repository and show you pefleet, how to write goals that a worker can finish, and how to look after the queue for you.
+[pefleet](https://github.com/kadoppe/pefleet) runs several coding agents in parallel from a queue of goals. These skills are for the agent that you talk to. They tell it how to set up a repository and show you pefleet, how to write goals that a worker can finish, how to look after the queue for you, and how to tell the project what could be better.
 
 | Skill | What it does |
 |---|---|
@@ -8,12 +8,13 @@
 | `/pefleet:learn` | Shows you pefleet with one small goal in your repository, and cleans up afterwards |
 | `/pefleet:add-goals` | Turns a wish into goals, shows them to you, and puts them into the queue |
 | `/pefleet:operate` | Looks after a queue: the daemon, gates, parked goals, and reports to you |
+| `/pefleet:give-feedback` | Finds what pefleet could do better, from its records and your own sessions, and drafts issues without private details. You decide which are filed |
 
 ```bash
 claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git
 ```
 
-They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or later, the other two 0.5.0. The [README of pefleet](https://github.com/kadoppe/pefleet#skills-for-claude-code) has more, also on updates.
+They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or later, the others 0.5.0. `give-feedback` sees more with 0.8.0, and needs jq. The [README of pefleet](https://github.com/kadoppe/pefleet#skills-for-claude-code) has more, also on updates.
 
 ## Changing the skills
 
@@ -22,5 +23,6 @@ They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or l
 - "Before you begin" is the same in all skills, and a test compares them. Change it everywhere. What only some skills need stands below it, under "For this skill".
 - What a worker may do is explained in `setup` and in `learn`, in the same words, and a test compares them. Change both.
 - A worker that pefleet starts sees the skills too. Each description says that they are not for workers.
+- `give-feedback` has scripts, because only a fixed filter can tell "nothing was said" from "the format has changed", and take out secrets before the agent reads what people typed. They need bash 3.2 and jq 1.6. Their tests are in `crates/pefleet/tests/parts/feedback.rs`. For everything else, call pefleet and let the agent look.
 - `plugin.json` has no version on purpose. Claude Code then goes by the commit, so nobody stays on an old text because a number was not raised.
 - Check both files with `claude plugin validate .` and `claude plugin validate claude-plugin`. Warnings about the missing version and the missing icon are expected.
