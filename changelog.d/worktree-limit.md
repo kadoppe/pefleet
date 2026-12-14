@@ -5,7 +5,8 @@
 ### Changed
 
 - While pefleet prepares a worktree, it is locked (`git worktree lock`), until everything is merged and copied. If a goal builds on several others, its branch appears only after the merge, so a `post-checkout` hook runs twice: first without a branch, then with it.
-- If a `post-checkout` hook fails, `continue` creates the worktree again and no longer goes on with it.
+- If a `post-checkout` hook fails, the goal is parked as before, but `continue` no longer goes on with that worktree. It creates it again, and the hook has to succeed. If the hook has left files that git does not ignore, the reason asks you to delete the directory first.
+- `adopt` refuses a worktree that pefleet has not finished.
 
 ### Fixed
 

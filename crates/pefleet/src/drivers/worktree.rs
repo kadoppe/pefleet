@@ -37,7 +37,8 @@ pub struct Worktrees {
     pub fetch_limit: Duration,
     /// The one for each question
     pub limit: Duration,
-    /// The one for each call that changes something, and for finding and copying untracked files
+    /// The one for each call that changes something, and for finding untracked files and copying a directory of them.
+    /// Single files are copied without a program, and nobody can end that.
     pub change_limit: Duration,
     /// Set when pefleet is told to end, to end that as well. It does not get the signals of pefleet.
     pub stop: Option<&'static AtomicBool>,
@@ -55,6 +56,9 @@ pub const UNFINISHED: &str = "pefleet is still preparing it";
 /// A file beside what git knows about a worktree that says the same. git does not remove one that is locked, so this is
 /// there during a removal. What is in it says what has happened, if somebody could still write that down.
 const MARK: &str = "pefleet-unfinished";
+
+/// How the message of a commit begins that merges a result into the starting point of a goal
+const OUR_MERGE: &str = "pefleet: merge ";
 
 /// Why a change by git did not come about
 enum Failed {
@@ -136,45 +140,59 @@ impl Worktrees {
                 ))
             }
             End::Stopped => Failed::CutOff(format!("pefleet was stopped during {what}")),
-            // 128 is how git itself says no.
-            End::Exited(code) if code > 128 => {
+            // git itself says no with 128, with 129 if it does not know an option, and with 255.
+            End::Exited(code @ 130..=192) => {
                 Failed::CutOff(format!("a signal has ended {what} (exit code {code})"))
             }
             End::Exited(_) | End::NoDirectory | End::ArgumentsTooLong => Failed::Refused(said),
         })
     }
 
-    /// Where git keeps what it knows about a linked worktree, also if that one is gone
-    fn record_of(&self, repo: &Path, place: &Path) -> Option<PathBuf> {
-        let all = fs::read_dir(self.repo(repo).common()?.join("worktrees")).ok()?;
+    /// Where git keeps what it knows about a linked worktree, also if that one is gone. Fails if nobody can tell.
+    fn record_of(&self, repo: &Path, place: &Path) -> Result<Option<PathBuf>, String> {
+        let common = self.repo(repo).common();
+        let common = common.ok_or_else(|| format!("git does not answer in {}", repo.display()))?;
+        let dir = common.join("worktrees");
+        let unreadable = |path: &Path, error| format!("cannot read {}: {error}", path.display());
+        let all = match fs::read_dir(&dir) {
+            Ok(all) => all,
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(unreadable(&dir, error)),
+        };
         let place = real(place);
-        let mut records = all.flatten().map(|entry| entry.path());
-        records.find(|record| {
-            let Ok(link) = fs::read(record.join("gitdir")) else {
-                return false;
+        for entry in all {
+            let record = entry.map_err(|error| unreadable(&dir, error))?.path();
+            let Some(link) = read_if_there(&record.join("gitdir"))? else {
+                continue;
             };
             let link = record.join(OsStr::from_bytes(link.trim_ascii_end()));
-            link.parent().is_some_and(|dir| real(dir) == place)
-        })
+            if link.parent().is_some_and(|dir| real(dir) == place) {
+                return Ok(Some(record));
+            }
+        }
+        Ok(None)
     }
 
-    /// Why a worktree is not whole, if it is not
-    fn unfinished(&self, repo: &Path, place: &Path) -> Option<String> {
-        let record = self.record_of(repo, place)?;
-        let story = fs::read_to_string(record.join(MARK));
-        if story.is_err() && !is_locked_by_us(&record) {
-            return None;
+    /// Why a worktree is not whole, if it is not. Fails if nobody can tell.
+    pub fn unfinished(&self, repo: &Path, place: &Path) -> Result<Option<String>, String> {
+        let Some(record) = self.record_of(repo, place)? else {
+            return Ok(None);
+        };
+        let story = read_if_there(&record.join(MARK))?;
+        if story.is_none() && !is_locked_by_us(&record)? {
+            return Ok(None);
         }
-        let story = story.unwrap_or_default();
-        Some(match story.is_empty() {
-            true => "pefleet or git has ended in the middle of creating or removing it".into(),
+        let story = String::from_utf8_lossy(&story.unwrap_or_default()).into_owned();
+        Ok(Some(match story.is_empty() {
+            true => "pefleet has ended while git created or removed it, and git may still be at it"
+                .into(),
             false => story,
-        })
+        }))
     }
 
     /// Write down why a worktree is not whole. Without that, it is still known that it is not.
     fn tell_story(&self, repo: &Path, place: &Path, story: &str) {
-        if let Some(record) = self.record_of(repo, place) {
+        if let Ok(Some(record)) = self.record_of(repo, place) {
             let _ = fs::write(record.join(MARK), story);
         }
     }
@@ -184,6 +202,11 @@ impl Worktrees {
         let add = ["worktree", "add", "--lock", "--reason", UNFINISHED];
         let made = self.change(top, &[&add, args].concat(), self.stop);
         made.map_err(|failed| match failed {
+            // The name of the option is the same in every language.
+            Failed::Refused(said) if said.contains("`reason'") => {
+                "cannot create the worktree: this git is too old. pefleet needs 2.33 or later"
+                    .into()
+            }
             Failed::Refused(said) => format!("cannot create the worktree: {}", last_line(&said)),
             Failed::CutOff(why) => self.cut_off(top, place, &why),
         })
@@ -201,7 +224,7 @@ impl Worktrees {
     /// From now on, the worktree is whole.
     fn finish(&self, top: &Path, place: &Path) -> Result<(), String> {
         let unlock = ["worktree", "unlock", &place.to_string_lossy()];
-        self.change(top, &unlock, self.stop)
+        self.change(top, &unlock, None)
             .map_err(|failed| match failed {
                 Failed::Refused(said) => {
                     format!("cannot unlock the worktree: {}", last_line(&said))
@@ -214,14 +237,15 @@ impl Worktrees {
     /// left counts as unfinished.
     fn take_away(&self, repo: &Path, place: &Path) -> Result<(), Failed> {
         let refused = |why: String| Failed::Refused(why);
-        let record = self.record_of(repo, place).ok_or_else(|| {
+        let record = self.record_of(repo, place).map_err(refused)?;
+        let record = record.ok_or_else(|| {
             refused(format!(
                 "git does not say what it knows about {}",
                 place.display()
             ))
         })?;
         let mark = record.join(MARK);
-        let locked = is_locked_by_us(&record);
+        let locked = is_locked_by_us(&record).map_err(refused)?;
         let was_whole = !locked && !mark.exists();
         if !mark.exists() {
             fs::write(&mark, "")
@@ -390,8 +414,10 @@ impl Worktrees {
             Err(Obstacle { why, repair })
         };
         if listed.iter().any(|known| known == place) {
-            if self.unfinished(repo.dir, place).is_some() {
-                return Ok(Way::Anew);
+            match self.unfinished(repo.dir, place) {
+                Ok(None) => {}
+                Ok(Some(_)) => return Ok(Way::Anew),
+                Err(why) => return in_the_way(why, "see whether the disk is there"),
             }
             let current = self.repo(place).current_branch();
             let usable = match &current {
@@ -583,9 +609,10 @@ impl Worktrees {
         }
         let mut labels = first.label.clone();
         for Start { commit, label } in others {
-            let message = format!("pefleet: merge {label} into the base of {}", spec.id);
+            let message = format!("{OUR_MERGE}{label} into the base of {}", spec.id);
             let merge = ["merge", "--no-edit", "--no-verify", "-m", &message, commit];
-            let out = match self.change(place, &merge, self.stop) {
+            // This is not ended early, because half a merge cannot be told from the work of a person.
+            let out = match self.change(place, &merge, None) {
                 Ok(()) => {
                     labels = format!("{labels} + {label}");
                     continue;
@@ -594,7 +621,7 @@ impl Worktrees {
                 Err(Failed::Refused(out)) => out,
             };
             let why = self.conflicts(place).unwrap_or_else(|| last_line(&out));
-            let _ = self.change(place, &["merge", "--abort"], self.stop);
+            let _ = self.change(place, &["merge", "--abort"], None);
             let _ = self.take_away(top, place);
             return Err(format!(
                 "cannot combine the starting point: merging {label} into {labels} failed ({why}). \
@@ -604,7 +631,7 @@ impl Worktrees {
         let commit = self.repo(place).commit("HEAD").unwrap_or_default();
         self.need_answers(place)?;
         if !others.is_empty() {
-            let switched = self.change(place, &["switch", "-q", "-c", branch], self.stop);
+            let switched = self.change(place, &["switch", "-q", "-c", branch], None);
             if let Err(failed) = switched {
                 left(&commit, &labels, tell);
                 return Err(match failed {
@@ -887,7 +914,9 @@ impl Worktrees {
                 branch: None, head, ..
             }) => {
                 let head = head.as_deref().unwrap_or_default();
-                if !asked.is_on_a_ref(head) {
+                let is_kept =
+                    asked.is_on_a_ref(head) || unfinished && only_our_merges(&asked, head);
+                if !is_kept {
                     let short = head.get(..7).unwrap_or(head);
                     return Err(format!(
                         "its HEAD is detached at {short}, and git finds no branch or tag with that commit"
@@ -1208,7 +1237,10 @@ impl Workspace for Worktrees {
     /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
     /// died before it could write that down.
     fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String> {
-        let unfinished = self.patient(self.limit).unfinished(repo, dir);
+        let unfinished = match self.patient(self.limit).unfinished(repo, dir) {
+            Ok(unfinished) => unfinished,
+            Err(why) => return Err(self.loses_nothing(repo, dir, false).err().unwrap_or(why)),
+        };
         let safe = self.loses_nothing(repo, dir, unfinished.is_some());
         safe.map_err(|why| match &unfinished {
             None => why,
@@ -1297,9 +1329,32 @@ fn no_directory(dir: &Path) -> Look {
     Look::obstacle(why, "create it, or give the goal another cwd")
 }
 
-fn is_locked_by_us(record: &Path) -> bool {
-    let reason = fs::read_to_string(record.join("locked"));
-    reason.is_ok_and(|reason| reason.trim_end() == UNFINISHED)
+fn is_locked_by_us(record: &Path) -> Result<bool, String> {
+    let reason = read_if_there(&record.join("locked"))?;
+    Ok(reason.is_some_and(|reason| reason.trim_ascii_end() == UNFINISHED.as_bytes()))
+}
+
+/// `None` only if there is certainly no such file.
+fn read_if_there(file: &Path) -> Result<Option<Vec<u8>>, String> {
+    match fs::read(file) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("cannot read {}: {error}", file.display())),
+    }
+}
+
+/// Are the commits that no branch or tag has only those that pefleet makes before there is a branch? The next launch
+/// makes them again.
+fn only_our_merges(repo: &Repo, head: &str) -> bool {
+    let others = ["--not", "--branches", "--remotes", "--tags"];
+    let log = [&["log", "--format=%p %s", head], &others[..]].concat();
+    let (known, commits) = repo.git.output(&repo.args(&log));
+    let is_ours = |line: &str| {
+        // The parents, then the message
+        let message = line.split_once(OUR_MERGE);
+        message.is_some_and(|(parents, _)| parents.split_whitespace().count() == 2)
+    };
+    known && !commits.is_empty() && commits.lines().all(is_ours)
 }
 
 /// The path without symbolic links, also if its last part does not exist.

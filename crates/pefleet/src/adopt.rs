@@ -241,6 +241,9 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
                 "the main checkout cannot be the worktree of a goal: {shown}"
             ));
         }
+        if let Some(why) = settings.worktrees().unfinished(&main, &wt)? {
+            return told(format!("{shown} is no whole worktree: {why}"));
+        }
         let Some(current) = repo(&wt).at().current_branch() else {
             return told(format!(
                 "the worktree is not on any branch (detached HEAD): {shown}"

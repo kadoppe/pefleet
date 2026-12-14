@@ -1727,6 +1727,39 @@ fn a_branch_is_there_only_once_everything_is_merged() {
     assert_eq!(branch.as_deref(), Some("pefleet/a"));
 }
 
+/// The merge is there, but no branch has it yet. Nobody has to do anything about that.
+#[test]
+fn merges_of_pefleet_itself_do_not_keep_an_unfinished_worktree() {
+    let mut f = fixture();
+    f.branch("pefleet/one", "one.txt", "one");
+    f.branch("pefleet/two", "two.txt", "two");
+    let mut spec = f.spec("a");
+    spec.after = ["pefleet/one", "pefleet/two"].map(after).into();
+    f.worktrees.git = busy_git(&f, "switch -q -c", "sleep 60");
+    f.worktrees.change_limit = Duration::from_secs(2);
+    let why = f.prepare(&spec).0.unwrap_err();
+    assert!(why.contains("`git switch` was not ready"), "{why}");
+
+    f.worktrees.git = git();
+    f.worktrees.change_limit = Duration::from_secs(60);
+    let wt = f.root.join("a");
+    run_git(&wt, &["commit", "-q", "--allow-empty", "-m", "mine"]);
+    let why = f.prepare(&spec).0.unwrap_err();
+    assert!(why.contains("its HEAD is detached"), "{why}");
+    run_git(&wt, &["reset", "-q", "--hard", "HEAD^"]);
+    f.prepare(&spec).0.unwrap();
+    assert!(wt.join("two.txt").exists());
+}
+
+#[test]
+fn a_git_that_is_too_old_is_named() {
+    let mut f = fixture();
+    let old = "echo \"error: unknown option \\`reason'\" >&2; echo usage >&2; exit 129";
+    f.worktrees.git = busy_git(&f, "--reason", old);
+    let why = f.prepare(&f.spec("a")).0.unwrap_err();
+    assert!(why.contains("needs 2.33 or later"), "{why}");
+}
+
 /// No answer must not look like a goal before it that has no branch.
 #[test]
 fn nothing_is_created_if_git_does_not_answer_about_the_starting_point() {

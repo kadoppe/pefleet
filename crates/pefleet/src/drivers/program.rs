@@ -34,7 +34,7 @@ pub struct Patience {
     /// A directory for what the calls print
     scratch: PathBuf,
     limit: Duration,
-    /// Has a call taken longer? Copies of the program share this.
+    /// Has a call given no answer? Copies of the program share this.
     over: Arc<AtomicBool>,
 }
 
@@ -65,7 +65,7 @@ impl Program {
         }
     }
 
-    /// Has a call reached the limit of [`Program::within`] since then? Whoever takes a missing answer for a no has to
+    /// Has a call reached the limit of [`Program::within`] since then, or was there no place for its answer? Whoever takes a missing answer for a no has to
     /// ask this before they act on it.
     pub fn was_silent(&self) -> bool {
         let patience = self.patience.as_ref();
@@ -73,7 +73,7 @@ impl Program {
     }
 
     fn note(&self, end: End) {
-        if end == End::TimedOut
+        if matches!(end, End::TimedOut | End::NoDirectory)
             && let Some(patience) = &self.patience
         {
             patience.over.store(true, Ordering::Relaxed);
@@ -170,9 +170,10 @@ impl Program {
     /// program ended with 0. If it cannot be started, the text says why.
     pub fn merged<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, String) {
         if let Some(probe) = self.patience() {
-            return match self.limited(args, &probe) {
+            let (end, said) = self.limited(args, &probe);
+            self.note(end);
+            return match (end, said) {
                 (End::TimedOut, _) => {
-                    self.note(End::TimedOut);
                     let (program, secs) = (self.path.to_string_lossy(), probe.limit.as_secs());
                     (false, format!("{program} has not answered within {secs}s"))
                 }
@@ -220,11 +221,10 @@ impl Program {
     /// What the program makes of its standard input, whatever the exit code is. Empty if it cannot be started.
     pub(super) fn made_of<S: AsRef<OsStr>>(&self, args: &[S], input: &[u8]) -> Vec<u8> {
         if let Some(probe) = self.patience() {
-            let Ok(out) = Scratch::new(probe.scratch) else {
-                return Vec::new();
-            };
             // What it says about a mistake does not belong to the answer, and nobody reads it.
-            let Ok(err) = Scratch::new(probe.scratch) else {
+            let files = (Scratch::new(probe.scratch), Scratch::new(probe.scratch));
+            let (Ok(out), Ok(err)) = files else {
+                self.note(End::NoDirectory);
                 return Vec::new();
             };
             let files = Some((&out, &err));

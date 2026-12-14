@@ -28,12 +28,17 @@ If git does not answer a question within 60 seconds, the round goes on with the 
 
 Creating a worktree, merging into it, copying a directory into it and removing it may take 30 minutes each, because a large repository or a hook can need many. All other goals wait meanwhile. After that, git is stopped with everything it has started:
 
-- **If a new worktree was not ready,** the goal is parked with the command that took too long. Find out what it waited for, for example a `post-checkout` hook or a network disk, then use `continue`. pefleet removes what is left and begins anew.
+- **If a new worktree was not ready,** the goal is parked with the command that took too long. Find out what it waited for, for example a `post-checkout` hook or a network disk, then use `continue`. pefleet removes what is left and begins anew, unless something is in there that would be lost.
 - **If a removal was not ready,** the goal stays done, `list` says why its worktree is kept, and you get a notification.
 
 pefleet never uses such a worktree for a goal, also if pefleet itself or the machine has stopped in the middle. If something is left in there that git would not give up, such as files that it does not track or half of a checkout, it is not deleted either, and the reason says `is no whole worktree`. See whether you need something in it, and delete the directory. For a parked goal, then use `continue`. For a done one, the next round or `clean` does the rest.
 
-Until a new worktree is ready, it is locked, and `git worktree list --verbose` shows `pefleet is still preparing it`.
+If pefleet was killed, its git can go on for a while, so wait until that has ended before you delete something.
+
+**How a worktree is marked:** until a new one is ready, it is locked, and `git worktree list --verbose` shows `pefleet is still preparing it`. During a removal, there is a file `pefleet-unfinished` in `.git/worktrees/<name>/` of the repository.
+
+- **If you want to keep such a worktree,** for example because you have worked in it, use `git worktree unlock PATH` and delete that file. Files that git ignores would be deleted otherwise.
+- **If you give up the goal,** delete the directory, then use `git worktree unlock PATH` and `git worktree prune`. Before that, git does not give its branch to another worktree.
 
 If git hangs in the repository that has the queue, the daemon asks a second time, then stops and tells you. It cannot know then whether a pull has brought files into the directory of the queue.
 
