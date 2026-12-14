@@ -537,7 +537,7 @@ builds_on_first() {
 test_land_says_whose_rejected_work_would_land() {
   builds_on_first; REJECTED="first $FIRST"
   stays 20 'this goal started from first, which was rejected later. Use: pefleet reject a "Fit your work to the new first" --to impl.'
-  has "$OUT" "rejected commits: $(git log -1 --format='%h %s' "$FIRST")."; hasnt "$OUT" "Look again"; hasnt "$OUT" "not from this goal"
+  has "$OUT" "accept lands these commits: $(git log -1 --format='%h %s' "$FIRST")."; hasnt "$OUT" "Look again"; hasnt "$OUT" "not from this goal"
   # Whoever has read that can still have it
   GOAL_STATUS=park; trunk; answers 0; landed
 }

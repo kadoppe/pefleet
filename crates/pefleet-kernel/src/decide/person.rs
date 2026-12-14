@@ -75,7 +75,7 @@ impl Work<'_> {
             });
         }
         let (label, gate) = (goal.step_label(), goal.step_name());
-        let rejected = self.queue.rejected_below(goal);
+        let rejected = self.queue.rejected_base_note(goal);
         let now = self.now;
         self.queue.approve(id, self.config, now, by, &Value::Null);
         self.update(id, |g| g.mark_reached(commit, now));
@@ -86,9 +86,9 @@ impl Work<'_> {
                 format!("VERDICT {id}: approved gate {gate} (by {source}, {file})")
             }
         });
-        if let Some(bases) = rejected.filter(|_| by.kind() == By::Person) {
+        if let Some(rejected) = rejected.filter(|_| by.kind() == By::Person) {
             self.reply(format!(
-                "{id}: it contains rejected work of {bases}. If a check stops it for that, read why before you use accept"
+                "{id}: {rejected}. If a check stops it for that, read why before you use accept"
             ));
         }
         match self.goal(id).status() {

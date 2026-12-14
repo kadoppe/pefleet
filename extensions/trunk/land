@@ -168,7 +168,7 @@ shown="$work $trunk${rejected:+ with $rejected}"
 if [ -n "$look$rejected" ] && ! { [ "${PEFLEET_GOAL_STATUS:-}" = park ] && [ "$(cat "$state/shown" 2>/dev/null)" = "$shown" ]; }; then
   echo "$shown" > "$state/shown" || exit 1
   # The list of goals shows only the first 300 characters, so the way out comes before the commits.
-  [ -z "$rejected" ] || person "This would put rejected work on $target: this goal started from $rejected, which was rejected later. Use: pefleet reject ${PEFLEET_GOAL_ID:-} \"Fit your work to the new $rejected\" --to impl. Approve it again when $rejected has landed. accept would land the rejected commits: $(some <<<"$theirs").$look"
+  [ -z "$rejected" ] || person "$target would get rejected work: this goal started from $rejected, which was rejected later. Use: pefleet reject ${PEFLEET_GOAL_ID:-} \"Fit your work to the new $rejected\" --to impl. Approve it when the new $rejected has landed. If that is no way out, have the old work reverted, then accept. accept lands these commits: $(some <<<"$theirs").$look"
   person "Look again, then accept (at a gate: approve) or reject.$look"
 fi
 

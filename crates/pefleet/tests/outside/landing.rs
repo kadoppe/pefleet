@@ -168,12 +168,13 @@ fn a_goal_that_has_started_from_rejected_work_says_so_and_the_command_it_names_l
         s.behave("b", "commit:b.txt");
         s.run("tick");
         assert_eq!(s.goal("b")["base_commit"], *rejected.trim());
-        assert!(!s.run("list").contains("rejected work"));
+        assert!(!s.run("list").contains("rejected later"));
 
         s.behave("a", "working");
         s.run("reject a again --to impl");
         through_suite(s, "b");
-        let note = "it contains rejected work of a. Better approve it when that is done";
+        let note =
+            "it started from work of a that was rejected later. Better approve it when a is done";
         assert!(s.run("list").contains(note), "{}", s.run("list"));
         assert!(s.run("state").contains(note), "{}", s.run("state"));
         let told = format!("GATE b: waiting for a person at 3/4 await-review ({note})");
@@ -181,7 +182,7 @@ fn a_goal_that_has_started_from_rejected_work_says_so_and_the_command_it_names_l
 
         // Approved all the same
         let before = s.tip("main");
-        assert!(s.run("approve b").contains("rejected work of a"));
+        assert!(s.run("approve b").contains("rejected later"));
         s.run("tick");
         finish_landing(s, "b");
         assert_eq!(s.status("b"), "park");
@@ -205,7 +206,7 @@ fn a_goal_that_has_started_from_rejected_work_says_so_and_the_command_it_names_l
         s.finish("b");
         s.run("tick");
         through_suite(s, "b");
-        assert!(!s.run("list").contains("rejected work"));
+        assert!(!s.run("list").contains("rejected later"));
         s.run("approve b");
         s.run("tick");
         finish_landing(s, "b");

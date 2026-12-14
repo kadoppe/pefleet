@@ -92,8 +92,12 @@ The work you build on may still change. Use this form only where that is accepta
 
 If you reject `search` after `search-docs` has started from it, `search-docs` goes on with what you have rejected. You hear of that twice:
 
-- **At its gates,** `list` and the notification say `it contains rejected work of search`, until `search` is done. Wait with `approve` until then: the step `land` merges the new work.
-- **If it gets to `land` before that,** `trunk/land` parks it. It names the rejected commits and the command that sends the goal back. `reject` with `--to impl` also frees the resources that `search` needs to get on. `accept` puts the rejected commits on your branch.
+- **At its gates,** `list` and the notification say `it started from work of search that was rejected later`. Wait with `approve` until `search` is done: the step `land` merges the new work.
+- **If it gets to `land` before that,** `trunk/land` parks it. It names the rejected commits and the command that sends the goal back. `reject` with `--to impl` also frees the resources that `search` needs to get on. In a pipeline of your own, name the step that writes the code. `accept` puts the rejected commits on your branch.
+
+If `search` never lands, or its worker has replaced the old commits instead of adding to them, the old commits stay in the branch of `search-docs`, and it is parked each time. Then send it back with the wish to revert them, look at the result, and use `accept`.
+
+This is not said if you send `search` back only to a step after a gate that you had approved, because what `search-docs` started from is still approved then.
 
 Goals that have started from `search-docs` meanwhile are treated in the same way.
 
