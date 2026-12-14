@@ -29,7 +29,7 @@ Use it when you have more work than you want to hand out one prompt at a time, a
 
 ## Install
 
-You need macOS or Linux, git, [Claude Code](https://claude.com/claude-code), and one of the terminals [Herdr](https://herdr.dev), [Rex](https://www.superlogical.com/rex) and [tmux](https://github.com/tmux/tmux). The pipelines that come with pefleet also need jq, and those that end in a pull request the [GitHub CLI](https://cli.github.com/). On Linux, nobody has used pefleet with a real agent yet. [Requirements](docs/INSTALL.md#requirements) has the versions, and what was tried on Linux.
+You need macOS or Linux, git, [Claude Code](https://claude.com/claude-code), and one of the terminals [Herdr](https://herdr.dev), [Rex](https://www.superlogical.com/rex), [tmux](https://github.com/tmux/tmux) and, on macOS, [Orca](docs/TERMINALS.md#workers-in-orca). The pipelines that come with pefleet also need jq, and those that end in a pull request the [GitHub CLI](https://cli.github.com/). On Linux, nobody has used pefleet with a real agent yet. [Requirements](docs/INSTALL.md#requirements) has the versions, and what was tried on Linux.
 
 On Ubuntu and Debian, [install the package](docs/INSTALL.md#install). On Apple silicon, and on other Linux systems, use Homebrew:
 
@@ -41,7 +41,7 @@ You can also [download an archive or build pefleet from source](docs/INSTALL.md#
 
 ## Quick start
 
-This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking. Run all of it inside a Herdr pane, or in any terminal if you use Rex or tmux.
+This makes a throwaway repository and queues one small goal. The settings file it writes lets Claude Code edit files and commit in that repository without asking. Run all of it inside a Herdr pane, or in any terminal if you use Rex or tmux. Orca has to [know the new repository](docs/TERMINALS.md#workers-in-orca) first.
 
 ```bash
 mkdir pefleet-demo && cd pefleet-demo && git init
@@ -106,7 +106,7 @@ Restart Claude Code, go to your repository, and say "Set up pefleet here" or "Sh
 | [Times, tokens and reports](docs/REPORTS.md) | <a name="where-the-time-goes" href="docs/REPORTS.md#where-the-time-goes">Where the time goes</a>, <a name="finding-the-bottleneck" href="docs/REPORTS.md#finding-the-bottleneck">Finding the bottleneck</a>, <a name="the-queue-on-the-whole-screen" href="docs/REPORTS.md#the-queue-on-the-whole-screen">The queue on the whole screen</a>, <a name="the-whole-queue-for-other-programs" href="docs/REPORTS.md#the-whole-queue-for-other-programs">The whole queue for other programs</a>, <a name="tokens" href="docs/REPORTS.md#tokens">Tokens</a> |
 | [Worktrees](docs/WORKTREES.md) | <a name="worktrees" href="docs/WORKTREES.md#worktrees">Worktrees</a>, <a name="starting-point" href="docs/WORKTREES.md#starting-point">Starting point</a>, <a name="cleaning-up" href="docs/WORKTREES.md#cleaning-up">Cleaning up</a>, <a name="copying-untracked-files" href="docs/WORKTREES.md#copying-untracked-files">Copying untracked files</a>, <a name="running-a-setup-command" href="docs/WORKTREES.md#running-a-setup-command">Running a setup command</a>, <a name="taking-over-existing-work" href="docs/WORKTREES.md#taking-over-existing-work">Taking over existing work</a> |
 | [Teams](docs/TEAM.md) | <a name="sharing-with-a-team" href="docs/TEAM.md#sharing-with-a-team">Sharing with a team</a>, <a name="what-wins" href="docs/TEAM.md#what-wins">What wins</a>, <a name="settings-of-a-project" href="docs/TEAM.md#settings-of-a-project">Settings of a project</a>, <a name="what-allow-does-not-cover"></a><a name="moving-over" href="docs/TEAM.md#moving-over">Moving over</a> |
-| [Terminals](docs/TERMINALS.md) | <a name="terminals-and-agents" href="docs/TERMINALS.md#terminals-and-agents">Terminals and agents</a>, <a name="workers-in-tmux" href="docs/TERMINALS.md#workers-in-tmux">Workers in tmux</a>, <a name="what-has-been-tested" href="docs/TERMINALS.md#what-has-been-tested">What has been tested</a> |
+| [Terminals](docs/TERMINALS.md) | <a name="terminals-and-agents" href="docs/TERMINALS.md#terminals-and-agents">Terminals and agents</a>, <a name="workers-in-tmux" href="docs/TERMINALS.md#workers-in-tmux">Workers in tmux</a>, <a name="workers-in-orca" href="docs/TERMINALS.md#workers-in-orca">Workers in Orca</a>, <a name="what-has-been-tested" href="docs/TERMINALS.md#what-has-been-tested">What has been tested</a> |
 | [Reference](docs/REFERENCE.md) | <a name="reference"></a><a name="commands" href="docs/REFERENCE.md#commands">Commands</a>, <a name="check-or-doctor" href="docs/REFERENCE.md#check-or-doctor">check or doctor?</a>, <a name="queuejson" href="docs/REFERENCE.md#queuejson">queue.json</a>, <a name="where-the-state-is" href="docs/REFERENCE.md#where-the-state-is">Where the state is</a>, <a name="settings" href="docs/REFERENCE.md#settings">Settings</a> |
 | [The design](docs/PATTERN.md) | Why pefleet is built like this |
 

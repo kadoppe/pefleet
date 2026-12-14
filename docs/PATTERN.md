@@ -649,7 +649,8 @@ agent sits at a dialog, the goal is parked at once.
 
 A terminal may also be able to confirm the arrival by itself. The drivers for tmux and Orca can: a
 hook in the agent reports each request with its text, so no change of status has to be interpreted.
-If the report does not come in time, the goal is parked without another look at the status. A dialog that opened
+If the report does not come in time, the goal is parked without another look at the status. A dialog
+that opened
 between the paste and Enter would look like a change. The report also shows whether a draft in the
 input line was sent along with the request. tmux cannot show that beforehand. Orca can, and then
 nothing is sent.

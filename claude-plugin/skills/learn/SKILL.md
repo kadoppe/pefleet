@@ -70,7 +70,7 @@ Ask once for adding the goal and starting the daemon. After the yes, write the s
 ## 5. Start and watch
 
 1. Run `pefleet next`. If it names another goal that the person does not know about, ask again. Then run `pefleet start`. If `doctor` says that it has to be started inside a pane of Herdr, and this session is in none, ask the person to run it there.
-2. Run `pefleet list` once, and explain the line of the goal. Say where the worker can be watched, and suggest a look. It depends on the terminal, see "Terminals and agents" and "Workers in tmux" in the documentation.
+2. Run `pefleet list` once, and explain the line of the goal. Say where the worker can be watched, and suggest a look. It depends on the terminal, see "Terminals and agents", "Workers in tmux" and "Workers in Orca" in the documentation.
 3. Wait as the skill `operate` says, with one `pefleet wait` in the background. If another session looks after this queue, as the person has said, leave `wait` to that one, and ask the person to tell you when the notification comes.
 
 What can happen on the way:

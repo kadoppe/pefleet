@@ -378,8 +378,8 @@ fn request_that_is_not_typed_in_time(kind: Kind) {
             ("*send-keys*", SendAnswer::NoSign),
         ],
         Kind::Orca => &[
-            ("'terminal list'*", SendAnswer::NotTyped),
-            ("'terminal read'*", SendAnswer::NotTyped),
+            ("'terminal list'*", SendAnswer::NoAnswer),
+            ("'terminal read'*", SendAnswer::NoAnswer),
             ("'terminal send'*", SendAnswer::NoSign),
         ],
     };
@@ -1512,19 +1512,41 @@ fn orca_worker_below_the_top_of_a_worktree_starts_there() {
     assert!(calls[0].starts_with(call), "{}", calls[0]);
 }
 
+/// One that gets as much time as a real one
+fn patient_in(stage: &Stage) -> Orca {
+    Orca {
+        second: Duration::from_millis(100),
+        ready_secs: 100,
+        ..stage.orca()
+    }
+}
+
 #[test]
 fn orca_that_does_not_know_the_worktree_yet_is_asked_again() {
     let stage = Stage::new();
-    write(&stage.stub.join("orca-unknown"), "2");
-    in_orca(&stage);
-    assert_eq!(stage.count("orca-calls.log", "terminal create"), 3);
+    write(&stage.stub.join("orca-late"), "8");
+    start(&patient_in(&stage), &stage, &NOWHERE).0.unwrap();
+    assert_eq!(stage.count("orca-calls.log", "terminal create"), 9);
 
+    // The waiting has an end.
     let stage = Stage::new();
-    write(&stage.stub.join("orca-unknown"), "99");
+    write(&stage.stub.join("orca-late"), "99");
     let why = start(&stage.orca(), &stage, &NOWHERE).0.unwrap_err();
     let dir = stage.dir.display();
     let expected = format!(
-        "cannot create a terminal in Orca: Orca does not know {dir}. To repair it, add the repository to Orca with `orca repo add --path '{dir}'`, and let Orca show its worktrees with `orca repo set --repo 'path:{dir}' --external-worktree-visibility show`"
+        "cannot create a terminal in Orca: Orca does not know {dir} yet, although it has the repository. It may only need more time, and continue tries again"
+    );
+    assert_eq!(why, expected);
+    assert_eq!(stage.count("orca-calls.log", "terminal create"), 4);
+
+    // A person has not added the repository. That is said without all the waiting.
+    let stage = Stage::new();
+    write(&stage.stub.join("orca-unknown"), "99");
+    let why = start(&patient_in(&stage), &stage, &NOWHERE).0.unwrap_err();
+    assert_eq!(stage.count("orca-calls.log", "terminal create"), 4);
+    let dir = stage.dir.display();
+    let expected = format!(
+        "cannot create a terminal in Orca: Orca does not know {dir}. To repair it, add the repository to Orca with `orca repo add --path '{dir}'`, and let Orca show its worktrees with `orca repo set --repo 'path:{dir}' --external-worktree-visibility show`. Then use continue. If you have just added it, Orca may only need more time"
     );
     assert_eq!(why, expected);
     let left = fs::read_dir(stage.home().join("workers/a")).unwrap();
@@ -1592,23 +1614,27 @@ fn orca_request_does_not_go_with_a_draft() {
     let (mut orca, place) = in_orca(&stage);
     let draft = stage.stub.join("draft").join(place.pane.as_ref().unwrap());
     write(&draft, "half a draft");
-    let (delivery, _) = give(&orca, &place);
-    let why = "cannot type the prompt into the terminal of the worker (nothing was sent)";
-    assert_eq!(
-        (delivery.clone(), delivery.failure()),
-        (Delivery::NotSent, Some(why.into()))
-    );
+    let draft_there =
+        "there is text in the input line of the worker. Send or delete it (prompt not sent)";
+    let unseen = "Orca does not show the screen of the worker, so there may be text in its input line (prompt not sent)";
+    assert_eq!(give(&orca, &place).0, Delivery::Refused(draft_there));
     assert_eq!(typed_in_orca(&stage), 0);
     fs::remove_file(&draft).unwrap();
     // Nobody knows whether there is one. In the second case, it would be a command of the person.
     let line = "─".repeat(20);
     let screen = stage.stub.join("screen").join(place.pane.as_ref().unwrap());
-    for rows in [
-        r#"{"source": "screen-unavailable", "tail": ["words"]}"#.to_string(),
-        format!(r#"{{"source": "screen", "tail": ["{line}", "! make", "{line}"]}}"#),
+    for (rows, why) in [
+        (
+            r#"{"source": "screen-unavailable", "tail": ["words"]}"#.to_string(),
+            unseen,
+        ),
+        (
+            format!(r#"{{"source": "screen", "tail": ["{line}", "! make", "{line}"]}}"#),
+            draft_there,
+        ),
     ] {
         write(&screen, &rows);
-        assert_eq!(give(&orca, &place).0, Delivery::NotSent, "{rows}");
+        assert_eq!(give(&orca, &place).0, Delivery::Refused(why), "{rows}");
         assert_eq!(typed_in_orca(&stage), 0);
     }
     fs::remove_file(&screen).unwrap();
@@ -1642,14 +1668,14 @@ fn orca_types_nothing_if_the_shell_would_get_it() {
     write(&behind, "");
     assert_eq!(status(&orca, &place), Some(Status::Blocked));
     assert_eq!(orca.process_group(&at(&place)), None);
-    assert_eq!(orca.send(&at(&place), PROMPT), SendAnswer::AtDialog);
+    assert_eq!(orca.send(&at(&place), PROMPT), SendAnswer::NotInFront);
     fs::remove_file(&behind).unwrap();
     assert_eq!(status(&orca, &place), Some(Status::Idle));
     // The agent has ended, and its shell has not.
     write(&stage.stub.join("shell").join(&handle), "");
     stage.end_agent(NAME);
     assert_eq!(status(&orca, &place), Some(Status::Blocked));
-    assert_eq!(orca.send(&at(&place), PROMPT), SendAnswer::AtDialog);
+    assert_eq!(orca.send(&at(&place), PROMPT), SendAnswer::NotInFront);
     assert_eq!(typed_in_orca(&stage), 0);
 }
 
@@ -1661,7 +1687,7 @@ fn orca_that_is_not_running_does_not_say_that_the_worker_is_gone() {
     write(&down, "");
     assert_eq!(orca.state(&at(&place)), Presence::NoAnswer);
     assert_eq!(orca.read(&at(&place)), None);
-    assert_eq!(orca.send(&at(&place), PROMPT), SendAnswer::NotTyped);
+    assert_eq!(orca.send(&at(&place), PROMPT), SendAnswer::NoAnswer);
     assert_eq!(give(&orca, &place).0, Delivery::NoAnswer);
     assert!(!orca.close(place.workspace.as_ref().unwrap()));
     assert!(reports_in_orca(&stage, &place).exists());

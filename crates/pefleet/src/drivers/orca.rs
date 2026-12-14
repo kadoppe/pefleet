@@ -13,7 +13,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
@@ -28,6 +28,9 @@ use super::{
 };
 
 const SILENT: &str = "Orca does not answer";
+const DRAFT: &str =
+    "there is text in the input line of the worker. Send or delete it (prompt not sent)";
+const UNSEEN: &str = "Orca does not show the screen of the worker, so there may be text in its input line (prompt not sent)";
 const NO_PROCESSES: &str = "cannot list the processes, so nobody knows which agents run";
 
 /// The variables that a worker must not get, if Orca has them from the terminal or the session in which it was started.
@@ -117,7 +120,7 @@ pub struct Orca {
     pub cwd: PathBuf,
     pub limits: Limits,
     pub read_lines: usize,
-    /// How many rounds to wait for a started agent to accept input
+    /// How many rounds to wait for Orca to find a new worktree, and then for a started agent to accept input
     pub ready_secs: u32,
     /// How long to wait for the agent to report a prompt
     pub verify: Duration,
@@ -211,7 +214,12 @@ fn top(dir: &Path) -> PathBuf {
     top.map_or_else(|| dir.clone(), PathBuf::from)
 }
 
-/// The main checkout of a worktree, for a person. `.git` is a file there: `gitdir: <main checkout>/.git/worktrees/x`
+/// How Orca is told which worktree is meant
+fn worktree(top: &Path) -> String {
+    format!("--worktree=path:{}", top.display())
+}
+
+/// The main checkout of a worktree. `.git` is a file there: `gitdir: <main checkout>/.git/worktrees/x`
 fn main_checkout(top: &Path) -> PathBuf {
     let file = fs::read_to_string(top.join(".git")).unwrap_or_default();
     let dir = file.trim().strip_prefix("gitdir: ");
@@ -401,9 +409,9 @@ impl Orca {
         })
     }
 
-    /// The screen of a terminal, with wrapped lines joined, and whether the input line of the agent is free. It is not
-    /// if nobody can see the screen.
-    fn screen(&self, handle: &str) -> Result<(String, bool), NoAnswer> {
+    /// The screen of a terminal, with wrapped lines joined, and why nothing can be typed into the input line of
+    /// the agent, if so
+    fn screen(&self, handle: &str) -> Result<(String, Option<&'static str>), NoAnswer> {
         let (terminal, lines) = (format!("--terminal={handle}"), self.read_lines);
         let lines = format!("--limit={lines}");
         let args = ["terminal", "read", &terminal, "--screen", &lines, "--json"];
@@ -423,8 +431,11 @@ impl Orca {
         // Without a screen, Orca answers with what the terminal has printed, and says nothing about a draft.
         let seen = answer["source"] == "screen";
         let draft = answer["draft"].as_str().unwrap_or_default();
-        let free = seen && draft.trim().is_empty() && !takes_commands(&screen);
-        Ok((screen, free))
+        let trouble = match seen {
+            false => Some(UNSEEN),
+            true => (!draft.trim().is_empty() || takes_commands(&screen)).then_some(DRAFT),
+        };
+        Ok((screen, trouble))
     }
 
     /// The last lines of a terminal that has ended. They are all that is left of it.
@@ -483,25 +494,40 @@ impl Orca {
         Ok(line + "; exit")
     }
 
+    /// Does Orca say that it does not have this checkout? Not if it says nothing.
+    fn lacks(&self, top: &Path) -> bool {
+        let args = ["worktree", "show", &worktree(top), "--json"];
+        let answer = self.ask(&args, &self.limits.question());
+        matches!(answer, Answer::Refused { code, .. } if code == "selector_not_found")
+    }
+
     /// Open a terminal and type the line. The failure says whether the agent may run all the same.
     fn create(&self, name: &str, dir: &Path, line: &str) -> Result<Place, (bool, String)> {
         let top = top(dir);
-        let worktree = format!("--worktree=path:{}", top.display());
+        let (worktree, shown) = (worktree(&top), top.display());
         let (title, command) = (format!("--title={name}"), format!("--command={line}"));
         // Never with `--focus`
         let args = ["terminal", "create", &worktree, &title, &command, "--json"];
+        let begin = Instant::now();
         let mut attempt = 1;
         let answer = loop {
             match self.ask(&args, &self.limits.change()) {
-                // Orca looks for new worktrees once a second.
+                // Orca looks for new worktrees by itself, mostly within a second. For the first one of a repository it
+                // has taken more than 4 seconds.
                 Answer::Refused { code, .. } if code == "selector_not_found" => {
-                    if attempt == 4 {
-                        let top = top.display();
-                        let todo = add(&self::top(dir));
-                        return Err((
-                            false,
-                            format!("Orca does not know {top}. To repair it, {todo}"),
-                        ));
+                    // Waiting does not help if a person has to do something first.
+                    if attempt == 4 && self.lacks(&main_checkout(&top)) {
+                        let todo = add(&top);
+                        let why = format!(
+                            "Orca does not know {shown}. To repair it, {todo}. Then use continue. If you have just added it, Orca may only need more time"
+                        );
+                        return Err((false, why));
+                    }
+                    if attempt >= 4 && begin.elapsed() >= self.second * self.ready_secs {
+                        let why = format!(
+                            "Orca does not know {shown} yet, although it has the repository. It may only need more time, and continue tries again"
+                        );
+                        return Err((false, why));
                     }
                 }
                 Answer::Refused {
@@ -564,8 +590,7 @@ impl Terminal for Orca {
         };
         // Goals with another directory have another repository, and nobody has asked about those.
         let top = top(&self.cwd);
-        let worktree = format!("--worktree=path:{}", top.display());
-        match self.ask(&["worktree", "show", &worktree, "--json"], probe) {
+        match self.ask(&["worktree", "show", &worktree(&top), "--json"], probe) {
             Answer::Done(_) => Look::Fine(fine),
             Answer::Refused { code, .. } if code == "selector_not_found" => {
                 Look::obstacle(format!("Orca does not know {}", top.display()), add(&top))
@@ -675,16 +700,19 @@ impl Terminal for Orca {
             // wakes an agent that it has put to sleep.
             let (spot, look) = match self.look_at(worker) {
                 Ok(Some(found)) => found,
-                Ok(None) => return SendAnswer::CannotType,
-                Err(NoAnswer) => return SendAnswer::NotTyped,
+                Ok(None) => return SendAnswer::NotInFront,
+                Err(NoAnswer) => return SendAnswer::NoAnswer,
             };
+            if spot.agent.is_none() {
+                return SendAnswer::NotInFront;
+            }
             if look.status() == Status::Blocked {
                 return SendAnswer::AtDialog;
             }
             match self.screen(&spot.handle) {
-                Err(NoAnswer) => return SendAnswer::NotTyped,
-                Ok((_, true)) => break (spot, look),
-                Ok(_) if attempt == 3 => return SendAnswer::CannotType,
+                Err(NoAnswer) => return SendAnswer::NoAnswer,
+                Ok((_, None)) => break (spot, look),
+                Ok((_, Some(why))) if attempt == 3 => return SendAnswer::Refused(why),
                 Ok(_) => attempt += 1,
             }
             sleep(self.reports.pause);

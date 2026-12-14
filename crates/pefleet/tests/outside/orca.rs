@@ -1,5 +1,7 @@
 //! What happens to goals in Orca when a person quits it, and what pefleet passes on to it.
 
+use std::path::Path;
+
 use serde_json::json;
 
 use crate::scene::play_only_on;
@@ -30,6 +32,33 @@ fn quitting_orca_stops_no_goal_and_starts_no_second_agent() {
         s.run("tick");
         assert_eq!(s.status("a"), "done");
         assert_eq!(s.opened(), 1);
+    });
+}
+
+/// Its worker could not be ended, and would be left in a directory that is gone.
+#[test]
+fn a_worktree_is_not_removed_while_orca_is_not_running() {
+    play_only_on("orca", |s| {
+        s.repository();
+        s.run("add a 'Do it'");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        let worktree = s.goal("a")["worktree"].as_str().unwrap().to_owned();
+
+        s.terminal_answers(false);
+        let said = s.refused("clean a");
+        assert!(
+            said.contains("worktree kept (the terminal does not answer)"),
+            "{said}"
+        );
+        assert!(Path::new(&worktree).exists());
+        assert_eq!(s.closed(), 0);
+
+        s.terminal_answers(true);
+        s.run("clean a");
+        assert!(!Path::new(&worktree).exists());
+        assert_eq!(s.closed(), 1);
     });
 }
 

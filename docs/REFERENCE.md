@@ -204,7 +204,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_TMUX_CONF` | empty | tmux: configuration file of that server. Empty means none |
 | `PEFLEET_TMUX_READY_SECS` | `60` | tmux: seconds to wait until a started agent accepts input |
 | `PEFLEET_TMUX_ENTER_DELAY` | `0.3` | tmux: seconds between pasting a prompt and pressing Enter |
-| `PEFLEET_ORCA_READY_SECS` | `60` | Orca: seconds to wait until a started agent accepts input |
+| `PEFLEET_ORCA_READY_SECS` | `60` | Orca: seconds to wait until Orca knows a new worktree, and then as many until a started agent accepts input |
 | **Worktrees** | | |
 | `PEFLEET_WORKTREE` | `1` | Create a worktree for each goal |
 | `PEFLEET_WORKTREE_ROOT` | empty | Where worktrees go. Empty means `<repository>.worktrees` next to the repository |
