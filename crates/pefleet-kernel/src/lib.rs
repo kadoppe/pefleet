@@ -18,6 +18,7 @@ pub mod status;
 pub mod text;
 pub mod times;
 pub mod usage;
+pub mod waits;
 
 pub use config::Config;
 pub use decide::decide;

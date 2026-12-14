@@ -7,6 +7,7 @@
 //!
 //! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
 
+mod activity;
 mod conversation;
 mod login;
 mod usage;
@@ -21,8 +22,8 @@ use serde_json::Value;
 
 use super::program::{End, Program};
 use super::{
-    Background, Conversation, Found, Harness, LaunchSpec, Login, Look, Probe, Request, Running,
-    last_words, not_found, version_in,
+    Act, Background, Conversation, Found, Harness, LaunchSpec, Login, Look, Mark, Probe, Request,
+    Running, last_words, not_found, version_in,
 };
 
 pub struct ClaudeCode {
@@ -155,7 +156,7 @@ impl Harness for ClaudeCode {
     /// Subagents write to files of their own, so those count as well.
     fn last_record(&self, session: &Path) -> Option<i64> {
         let mut lines = last_lines(session, self.tail).unwrap_or_default();
-        for file in sessions_in(&session.with_extension("").join("subagents")) {
+        for file in subagents_of(session) {
             lines.extend(last_lines(&file, 20).unwrap_or_default());
         }
         // If the end holds only records without a timestamp, read the whole file.
@@ -177,6 +178,13 @@ impl Harness for ClaudeCode {
             .map(|call| call["name"].as_str().unwrap_or("?"))
             .collect();
         open.into_iter().map(String::from).collect()
+    }
+
+    fn activity(&self, session: &Path, from: Mark, texts: bool) -> (Vec<Act>, Mark) {
+        match self.projects {
+            Some(_) => activity::since(session, from, texts),
+            None => (Vec::new(), from),
+        }
     }
 
     /// A request is recorded at once, but the answer only when its first call or all of it is complete, with the
@@ -309,6 +317,10 @@ fn sessions_of(projects: &Path, dir: &Path) -> Vec<PathBuf> {
     }
     let files = dirs.iter().map(|dir| projects.join(project_name(dir)));
     files.flat_map(|dir| sessions_in(&dir)).collect()
+}
+
+fn subagents_of(session: &Path) -> Vec<PathBuf> {
+    sessions_in(&session.with_extension("").join("subagents"))
 }
 
 /// The files of sessions in a directory, sorted by name.

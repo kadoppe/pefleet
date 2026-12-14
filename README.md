@@ -35,9 +35,9 @@ You need one of these three terminals. The workers run in it.
 You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
-- git, and bash 3.2 or later. The bash that comes with macOS is enough.
-- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The two pipelines that land on the trunk do not use the GitHub CLI.
-- git 2.38 or later, if you use these two.
+- git, and bash 3.2 or later. The bash that comes with macOS is enough. Workers on Herdr also need `ps` and `stty`, which only very small Linux systems lack.
+- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The GitHub CLI 2.4 of Ubuntu 22.04 is too old for `github/pr`, which both `-pr` pipelines use, so [install a current one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) there. The two pipelines that land on the trunk do not use the GitHub CLI.
+- git 2.38 or later, if you use these two. Ubuntu 22.04 has 2.34, so install a newer one there if you need them. bash, jq and tmux are new enough there, and all four are in Ubuntu 24.04 and Debian 13.
 - macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 
 Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
@@ -54,6 +54,14 @@ With Homebrew, on Apple silicon and Linux. This brings jq if your system has non
 brew install kadoppe/tap/pefleet
 ```
 
+On Ubuntu 22.04 and 24.04 and on Debian 13, with the package of a release, for arm64 and amd64. Download `pefleet_<version>_<arch>.deb` from the [releases](https://github.com/kadoppe/pefleet/releases). `dpkg --print-architecture` says which one is yours.
+
+```bash
+sudo apt install ./pefleet_<version>_<arch>.deb
+```
+
+This brings git, and jq too unless you have switched off recommended packages. tmux and the GitHub CLI are only suggested, so install them yourself if you use them. There is no apt repository, so **this package does not update itself**, and `apt upgrade` never finds a new version. `sudo apt remove pefleet` removes everything but your queues. Run `pefleet stop` for each queue first, because a daemon that runs goes on without it.
+
 Or download the archive for your system from the [releases](https://github.com/kadoppe/pefleet/releases), unpack it, and link `pefleet` into a directory in your `PATH`. Leave the executable next to the directories that come with it. macOS blocks an archive that a browser has downloaded, because pefleet is not notarized. Get it with `curl -LO` or `gh release download` instead.
 
 Or build it from source, with Rust 1.88 or later. Here too, the executable has to stay where it is, because it finds its files from there:
@@ -69,9 +77,11 @@ ln -s "$PWD/target/release/pefleet" /usr/local/bin/pefleet    # or another direc
 
 ### Updating
 
+With Homebrew, `brew upgrade pefleet`. On Ubuntu and Debian, install the package of the new version in the same way as the first one.
+
 A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet start`. Workers and the queue stay as they are. If `start` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](#when-a-goal-waits-for-a-person) at the next start.
 
-The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, or next to the executable.
+The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, in `/usr/lib/pefleet` if you have installed the package for Ubuntu and Debian, or next to the executable.
 
 ## Quick start
 
@@ -298,7 +308,84 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 
 `working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
 
-`.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. No command shows it yet. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
+`.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. [`pefleet state`](#the-whole-queue-for-other-programs) shows it. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
+
+### The queue on the whole screen
+
+`pefleet top --from FILE` shows how a queue is: who works on what, what needs you, who waits for whom, and how it came to that. It only looks and changes nothing. So far, it can only show a file with the state of a queue, as [`pefleet state`](#the-whole-queue-for-other-programs) prints it. [`crates/pefleet/tests/texts/top.json`](crates/pefleet/tests/texts/top.json) is an example.
+
+- **The graph at the top** shows how many records the workers wrote, with the newest on the right. The height of a column is their number in the minute before it, and the number at the top left is the end of the scale. An orange `▴` below it is a goal that got done at that time.
+- **LINE** has a column for each step and a mark for each goal. `BOTTLENECK` names a resource that most of the waiting goals wait for.
+- **TRACE** has a line for each goal, up to the last 3 hours. For longer spans, **FLOW** shows how many goals were in which state. A dotted line means that nothing is known about this time.
+
+| Key | What it does |
+|---|---|
+| `t`, `T` | Show a longer or a shorter time: 1, 3, 12 or 24 hours, or 7 days |
+| `m` | Stop what moves only for decoration, or start it again. `--still` begins without it |
+| Ctrl-L | Draw everything again |
+| `q`, Ctrl-C | Quit |
+
+`top` reads the file again each second. All of it is how things were when the state was written down. If that was more than 15 seconds ago, the first line says when. The terminal needs at least 110 columns and 38 lines. If `COLORTERM` is `truecolor` or `24bit`, it gets exact colors, otherwise the nearest of 256.
+
+### The whole queue for other programs
+
+`pefleet state` prints one JSON object on one line, for programs that show the queue:
+
+```console
+$ pefleet state | jq -c '.goals[] | {goal, status, waits_for}'
+{"goal":"search","status":"running","waits_for":[]}
+{"goal":"filter","status":"pending","waits_for":[{"kind":"resource","resource":"db","goals":["search"],"step":null}]}
+```
+
+- It changes nothing, takes no lock and asks no terminal, so you can call it every few seconds. But it reads the whole history and the transcripts of the workers that are at work, which takes longer if they are long.
+- `--span` is how far back `trace` goes: `30m`, `3h` or `7d`. The default is `3h`.
+- **`--work` adds what the workers use their tools for.** These texts can contain secrets, for example in a command. Without it, they are `null`. No prompts and no feedback are in there in any case. But as in `list`, there are the reasons for which goals are parked and the notes of watchers. Such a reason can quote a worker that asked for a decision, or the output of a command that failed. So do not publish the object without a look.
+- If the queue cannot be read, `queue.problem` says why, `goals` is empty, and the exit code is 1. The message is also on the standard error.
+
+All times are in seconds since 1970, and durations in seconds.
+
+| Key | Meaning |
+|---|---|
+| `as_of` | The time at which all of this is right |
+| `queue` | `name` of the project, `home` (the directory with the state) and `problem` |
+| `daemon` | `pid`, `version` and `since` of the daemon, or `null` if none runs. The last two are `null` if the history does not know it |
+| `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` and [urgent goals](#who-goes-first). It is `null` if the queue cannot be read |
+| `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if nobody has it. With several [places](#several-places), it can be free although somebody is in there |
+| `order` | The goals that wait for their turn, the next one first. See [Who goes first](#who-goes-first). Goals that need something that only a person can free are not in it |
+| `bottleneck` | What most goals in line wait for in the end, or `null`. See below |
+| `goals` | The goals, see below |
+| `pulse` | How busy the workers are: `counts` has the number of records that they wrote in each part of the last hour. A part has `every` seconds |
+| `quiet_from` | After so many seconds of silence, a worker is worth a look. It is half of `PEFLEET_STALL_SECS`, and `null` if that is 0 |
+| `history_since` | When the [history](#where-the-time-goes) begins, or `null` |
+| `span` | How many seconds `trace` goes back |
+| `trace` | Where goals were, also removed ones: `goal`, `step` with its `index` from 0, `of` how many, whether it is a `gate`, its `resources`, `state` as `now` in `times`, `from` and `to`, which is `null` for the present |
+| `done` | `goal` and `at` for everything that got done within `span`, and at least within the last 24 hours |
+| `wire` | The last 100 events, oldest first: `at`, `goal`, `event`, `step`, `tool` and `text`. `event` is `tool` for a call by a worker in the last hour. For a goal that moves, it is `start`, `wait` (for its turn), `arrive` (at a gate), `park`, `errand`, `return` (from an errand), `approve` (also by the conditions of a gate), `reject`, `continue`, `accept`, `done`, `reset` or `remove`. `fix` is a check that asks for one |
+
+A goal has these keys:
+
+| Key | Meaning |
+|---|---|
+| `goal`, `status`, `step` | The ID, the [status](#goal-status) and the name of the current step |
+| `steps` | All steps, with `name`, `gate` and `resources` |
+| `since` | Since when the goal has been in its present state, or `null` if that is not known or it is not under way |
+| `done_at` | When it got done |
+| `needs_person` | What only a person can do, or `null`, as while the [conditions](#gates-that-open-by-themselves) of a gate are being asked. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now), `watch` (a watcher found something at a done goal) or `check` (a check whose answer nobody needs any more does not end, and keeps its resources). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, and `commit` the one that the goal had when it got there |
+| `waits_for` | What a goal waits for that has not started or waits for its turn. `kind` is `after` (the goal in `goals` has to be done, or to come to `step`), `resource` (the `goals` hold it, and with several places one of them is enough), `turn` (it is free, but the one in `goals` goes first), `slot` or `check` (a check of the goal itself has to end). Empty if the next round starts the goal |
+| `holds` | The resources that it holds |
+| `holds_up` | The goals that cannot go on before this one does, also because of others in between. If it shares a resource with several places, another holder can let go of it first |
+| `quiet`, `record_at` | How long the worker has been silent, as QUIET in `list`, and when it wrote its last record. `null` if it is not at work |
+| `doing` | What the worker is doing, or `null` if it is not at work: the call of a tool that has not ended, with `open` as `true`, or else the last one since the request: `tool`, `at`, `open` and `text` |
+| `busy_with` | `check` while a check runs for the goal, `errand` while its worker is on one, otherwise `null` |
+| `activity` | The number of records that the worker wrote in each of the last 60 minutes, or `null` if it is not at work |
+| `times` | The keys `since`, `complete`, `now` and `steps` of [`times --json`](#where-the-time-goes) |
+| `branch`, `worktree`, `target` | Where the work is and where it goes |
+| `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is always `null` in this version |
+| `commands`, `diff` | Always `[]` and `null` in this version |
+
+There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it.
+
+These keys keep their meaning, and all of them are always there, also if there is nothing to say. Later versions can add keys, and values of `kind`, `why`, `state`, `event` and `busy_with`, so ignore what you do not know. The wording of texts and the order of `goals` can change.
 
 ### Tokens
 
@@ -1351,6 +1438,8 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `tick` | Run a single round |
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
+| `top --from FILE [--still]` | Show the state of a queue on the whole screen. See [The queue on the whole screen](#the-queue-on-the-whole-screen) |
+| `state [--span 3h] [--work]` | Print everything about the queue as one JSON object. See [The whole queue for other programs](#the-whole-queue-for-other-programs) |
 | `times [id] [--tokens] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](#where-the-time-goes). With `--tokens`, show what they have used. See [Tokens](#tokens) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](#letting-an-agent-look-after-the-queue) |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](#sharing-with-a-team) |
@@ -1559,6 +1648,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real run of `github/conflicts` and `github/ci`, on Herdr on macOS:** one goal with two stacked pull requests. The remote was local, and a script took the place of the GitHub CLI. The worker asked for a decision about one conflict, carried the solution of the next one up the stack, and fixed a check that failed because of somebody else's commit. Each watcher has also been run on its own for public pull requests on GitHub, without changing them.
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
 - **The two skills, on macOS:** each with one request to a fresh agent, pefleet 0.5.0 and a throwaway queue, with the stand-ins in place of the terminal and the workers. Neither has been tried with real workers, and waiting for events over a longer time has not been tried.
+- **The package for Ubuntu and Debian:** installed, updated while a daemon ran, and removed, in containers with Ubuntu 22.04 and 24.04 on arm64, with a stand-in for Herdr and the agent. On Debian 13, only installed and removed.
 - **Never tried for real:** a daemon that was started outside of Herdr, or whose terminal was closed, `orchestrate` in a terminal, `adopt` without an agent, watchers and errands on Rex and in tmux, a request to a worker in tmux that is still busy, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, a gate that opened by itself, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
@@ -1615,7 +1705,7 @@ CHANGELOG.md                 what is new in each version
 changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
-packaging/                   what a release needs, with the Homebrew formula
+packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian
 tests/cargo.sh               runs the tests in Rust, several programs side by side
 tests/run.sh                 more tests for the whole program, in bash
 tests/extensions.sh          tests for the scripts in extensions/, without pefleet
@@ -1626,6 +1716,7 @@ tests/fake-tmux              stand-in for tmux
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
+tests/fake-stty              stand-in for stty
 tests/fake-notify            stand-in for the notification program
 ```
 

@@ -6,6 +6,7 @@ use crate::event::{By, Origin};
 use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, object_at};
 use crate::status::{Phase, Status, Time};
+use crate::waits::{Wait, sorted};
 use serde_json::{Value, json};
 
 /// Split a dependency: `ID` or `ID@STEP`
@@ -567,7 +568,7 @@ impl Queue {
     }
 
     /// What keeps a goal from going on, apart from the limit
-    pub fn waiting_on(&self, goal: &Goal, config: &Config) -> Vec<String> {
+    pub fn waiting_on(&self, goal: &Goal, config: &Config) -> Vec<Wait> {
         let held = self.held_from(goal, config);
         let after = match goal.status() {
             Status::Pending => self.unmet_after(goal),
@@ -577,15 +578,20 @@ impl Queue {
         let kept = goal.holds(config.park_holds);
         let taken = goal.needs().into_iter().filter_map(|r| {
             if held.contains(&r) {
-                return Some(format!("res:{r}"));
+                let holds =
+                    |g: &&Goal| g.id() != goal.id() && g.holds(config.park_holds).contains(&r);
+                let held_by = self.goals().iter().filter(holds);
+                let held_by = held_by.map(|g| g.id().into()).collect();
+                return Some(Wait::Resource { name: r, held_by });
             }
             let turn = in_turn && !kept.contains(&r);
             let ahead = turn.then(|| self.turn_before(goal, &r, config))??;
-            Some(format!("turn:{}", ahead.id()))
+            let ahead = ahead.id().into();
+            Some(Wait::Turn { name: r, ahead })
         });
-        let after = after.into_iter().map(|d| format!("after:{d}"));
-        let check = goal.running_check().map(|_| "check".to_string());
-        unique(after.chain(check).chain(taken).collect())
+        let after = after.into_iter().map(Wait::After);
+        let check = goal.running_check().map(|_| Wait::Check);
+        sorted(after.chain(check).chain(taken).collect())
     }
 
     /// What a goal cannot have at another step. What it holds now, it can keep.
