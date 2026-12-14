@@ -128,15 +128,22 @@ pub fn draw(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: A
     let title = if span < FLOW { "TRACE" } else { "FLOW" };
     panel(grid, look, area, (title, BLUE), name, 0.0);
     if span < FLOW {
-        trace(grid, object, steps, (area, names), &window);
+        trace(grid, object, look, steps, (area, names), &window);
     } else {
         flow(grid, object, look, steps, area, &window);
     }
 }
 
+/// What stands for a step where there are no colors
+fn letter(step: &str) -> char {
+    let mut letters = step.chars().filter(char::is_ascii_alphanumeric);
+    letters.next().unwrap_or('?')
+}
+
 fn trace(
     grid: &mut Grid,
     object: &Value,
+    look: &Look,
     steps: &Steps,
     (area, names): (Area, usize),
     window: &Window,
@@ -183,15 +190,19 @@ fn trace(
         }
         // Each cell shows what the goal did for most of its time.
         let mut cells: Vec<(f64, Option<State>)> = vec![(0.0, None); window.columns];
+        // Only for the first letter
+        let mut names = vec![""; window.columns];
         for line in lines {
             for (column, part) in window.touched(line) {
                 if part >= cells[column].0 {
                     cells[column] = (part, Some(State::of(line, steps)));
+                    names[column] = text(line, "step");
                 }
             }
             // How it is now has to be seen, even if it began a moment ago.
             if number(line, "to").is_none() {
                 cells[window.columns - 1] = (f64::INFINITY, Some(State::of(line, steps)));
+                names[window.columns - 1] = text(line, "step");
             }
         }
         // Between two lines that do not meet, the history has a hole.
@@ -211,6 +222,13 @@ fn trace(
                 }
                 None if !window.is_known(column) => ('┈', LINE, false),
                 None => continue,
+            };
+            let begins =
+                column == 0 || cells[column - 1].1 != *state || names[column - 1] != names[column];
+            let is_at_work = !matches!(state, None | Some(State::Waiting | State::Parked));
+            let ch = match !look.colors && begins && is_at_work {
+                true => letter(names[column]),
+                false => ch,
             };
             grid.set(x + column, y, ch, color, None, bold);
         }
@@ -238,12 +256,10 @@ fn trace(
     let mut left = x;
     for name in steps.names.iter().filter(|name| seen.contains(&name[..])) {
         let kind = steps.kind(name);
-        let mark = if kind == Kind::Gate {
-            "▒▒ "
-        } else {
-            "━━ "
-        };
-        left = entry(grid, (left, y), end, (mark, color(kind)), name);
+        let line = if kind == Kind::Gate { '▒' } else { '━' };
+        let first = if look.colors { line } else { letter(name) };
+        let mark = format!("{first}{line} ");
+        left = entry(grid, (left, y), end, (&mark, color(kind)), name);
     }
     left = entry(grid, (left, y), end, ("·· ", DIM), "waiting");
     entry(grid, (left, y), end, ("×× ", RED), "parked");
@@ -279,19 +295,51 @@ fn flow(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: Area,
     let base = area.y + rows;
     let totals = piles.iter().map(|pile| pile.iter().sum::<f64>());
     let top = totals.fold(4.0, f64::max).ceil();
+    let names = |kind: Kind| {
+        let names = steps.names.iter().filter(|name| steps.kind(name) == kind);
+        names.map(String::as_str).collect::<Vec<_>>().join(", ")
+    };
+    let name = |state: State| match state {
+        State::Last => names(Kind::Last),
+        State::Gate => names(Kind::Gate),
+        State::Parked => "parked".into(),
+        State::Waiting => "waiting".into(),
+        State::Resource => names(Kind::Resource),
+        State::Plain => names(Kind::Plain),
+        State::First => names(Kind::First),
+    };
+    let letters = State::ALL.map(|state| match state {
+        State::Parked => '!',
+        State::Waiting => '.',
+        _ => letter(&name(state)),
+    });
     for (column, pile) in piles.iter().enumerate() {
-        let at = |half: usize| -> Option<Color> {
-            let goals = (half as f64 + 0.5) / (2 * rows) as f64 * top;
+        // `part` is how high, from 0 to 1.
+        let at = |part: f64| -> Option<State> {
+            let goals = part * top;
             let mut below = 0.0;
-            let state = State::ALL.into_iter().find(|state| {
+            State::ALL.into_iter().find(|state| {
                 below += pile[*state as usize];
                 goals < below
-            });
-            state.map(|state| mix(state.color(), BG, 0.12))
+            })
         };
+        let color = |state: State| mix(state.color(), BG, 0.12);
         for row in 0..rows {
             let (x, y) = (x + column, base - row);
-            half_blocks(grid, (x, y), at(2 * row + 1), at(2 * row));
+            let half = |half: usize| at((half as f64 + 0.5) / (2 * rows) as f64).map(color);
+            let whole = at((row as f64 + 0.5) / rows as f64);
+            match whole {
+                _ if look.colors && !look.signs.blocks => {
+                    half_blocks(grid, (x, y), half(2 * row + 1), half(2 * row));
+                }
+                Some(state) if look.colors => {
+                    grid.set(x, y, ' ', BG, Some(color(state)), false);
+                }
+                Some(state) => {
+                    grid.set(x, y, letters[state as usize], color(state), None, false);
+                }
+                None => {}
+            }
         }
         if !window.is_known(column) {
             grid.set(x + column, base, '┈', LINE, None, false);
@@ -306,25 +354,17 @@ fn flow(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: Area,
     }
 
     grid.put(area.x + 2, area.y + 1, "goals", DIM);
-    let names = |kind: Kind| {
-        let names = steps.names.iter().filter(|name| steps.kind(name) == kind);
-        names.map(String::as_str).collect::<Vec<_>>().join(", ")
-    };
     let mut y = area.y + 2;
     for state in State::ALL.into_iter().rev() {
         let used = piles.iter().any(|pile| pile[state as usize] > 0.0);
-        let name = match state {
-            State::Last => names(Kind::Last),
-            State::Gate => names(Kind::Gate),
-            State::Parked => "parked".into(),
-            State::Waiting => "waiting".into(),
-            State::Resource => names(Kind::Resource),
-            State::Plain => names(Kind::Plain),
-            State::First => names(Kind::First),
-        };
         if used && y < base {
-            grid.put(area.x + 2, y, "█", state.color());
-            grid.put(area.x + 4, y, &cut(&name, NAMES - 9), DIM);
+            let (x, color) = (area.x + 2, state.color());
+            match (look.colors, look.signs.blocks) {
+                (true, false) => grid.set(x, y, '█', color, None, false),
+                (true, true) => grid.set(x, y, ' ', BG, Some(color), false),
+                (false, _) => grid.set(x, y, letters[state as usize], color, None, false),
+            }
+            grid.put(area.x + 4, y, &cut(&name(state), NAMES - 9), DIM);
             y += 1;
         }
     }

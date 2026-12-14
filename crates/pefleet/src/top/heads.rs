@@ -4,15 +4,18 @@ use serde_json::Value;
 
 use super::full::{AMBER, CYAN, Look, MID, RED, ago};
 use super::object::{list, number, text};
-use crate::screen::{Grid, Style, columns, cut};
+use crate::screen::{Color, Grid, Style, columns, cut};
 
 /// From this age on, in seconds, an object looks as if nobody made it anew.
 const OLD: i64 = 15;
 
+/// What there is to say without any queue
+pub const NOTHING: &str = "no queue has a daemon or an open goal";
+
 /// Returns the column after them. Those that do not fit are only a number.
 pub fn draw(grid: &mut Grid, queues: &[Value], look: &Look, mut x: usize) -> usize {
     if queues.is_empty() {
-        return grid.put(x, 0, "no queue has a daemon or an open goal", MID) + 2;
+        return grid.put(x, 0, NOTHING, MID) + 2;
     }
     // The time, how old it all is if that is said, and how many queues are missing
     let old = match look.age > OLD {
@@ -36,25 +39,29 @@ pub fn draw(grid: &mut Grid, queues: &[Value], look: &Look, mut x: usize) -> usi
 
 fn about(queue: &Value, look: &Look) -> Vec<(String, Style)> {
     let mut parts = vec![(cut(text(&queue["queue"], "name"), 20), Style::from(MID))];
-    let slots = &queue["slots"];
-    let jam = &queue["bottleneck"];
-    if !queue["queue"]["problem"].is_null() {
-        parts.push(("UNREADABLE".into(), Style::bold(RED)));
-    } else if queue["daemon"].is_null() {
-        parts.push(("NO DAEMON".into(), Style::bold(RED)));
-    } else {
-        let count = |key| number(slots, key).unwrap_or(0);
-        let mut text = format!("{}/{}", count("taken"), count("limit"));
-        let is_short = super::object::text(jam, "kind") == "slot";
-        if is_short {
-            text += &format!(" {} wait", list(jam, "goals").len());
-        }
-        parts.push((text, Style::bold(if is_short { AMBER } else { CYAN })));
-    }
+    let (text, color) = how(queue);
+    parts.push((text, Style::bold(color)));
     // Behind the newest of them. How old that one is stands at the end of the line.
     let age = number(queue, "as_of").map_or(0, |at| look.now - at);
     if age > OLD {
         parts.push((format!("{} ago", ago(age + look.age.max(0))), AMBER.into()));
     }
     parts
+}
+
+/// The slots of a queue, or what is wrong with it
+pub fn how(queue: &Value) -> (String, Color) {
+    if !queue["queue"]["problem"].is_null() {
+        return ("UNREADABLE".into(), RED);
+    }
+    if queue["daemon"].is_null() {
+        return ("NO DAEMON".into(), RED);
+    }
+    let count = |key| number(&queue["slots"], key).unwrap_or(0);
+    let slots = format!("{}/{}", count("taken"), count("limit"));
+    let jam = &queue["bottleneck"];
+    if text(jam, "kind") == "slot" {
+        return (format!("{slots} {} wait", list(jam, "goals").len()), AMBER);
+    }
+    (slots, CYAN)
 }

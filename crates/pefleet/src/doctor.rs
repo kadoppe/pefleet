@@ -10,10 +10,10 @@ use std::time::Duration;
 use pefleet_kernel::json::items;
 use pefleet_kernel::{Goal, Queue, Status};
 
-use crate::commands::Done;
 use crate::drivers::git::Repo;
 use crate::drivers::{Foresight, Harness, Login, Look, Obstacle, Probe, WorkspaceSpec};
 use crate::engine::{Engine, Failure, say};
+use crate::options::Done;
 use crate::place::logical;
 use crate::request::Requests;
 use crate::scratch::Scratch;
@@ -353,6 +353,7 @@ fn look_at_places(
             target,
             cannot_commit,
             merges,
+            from: _,
         } = workspace.foresee(&spec);
         match start {
             Look::Fine(text) => found = Some(text),

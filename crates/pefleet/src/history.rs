@@ -5,19 +5,26 @@
 //! Lines are only ever added. Programs that do not know the file leave it alone, and a person may shorten it or
 //! remove it. So anything can be missing, and what is missing stays unknown.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use pefleet_kernel::Time;
-use pefleet_kernel::json::get;
-use pefleet_kernel::times::{Move, State};
+use pefleet_kernel::past::Past;
 use serde_json::{Value, json};
 
-/// The line for the start of a daemon. The settings may have another limit of goals at once by now.
-pub fn run(at: Time, pid: u32, version: &str, limit: usize) -> Value {
-    json!({"at": at, "event": "run", "pid": pid, "version": version, "limit": limit})
+/// The line for the start of a daemon. The settings may have another limit of goals at once by now, and other numbers of
+/// places.
+pub fn run(
+    at: Time,
+    pid: u32,
+    version: &str,
+    limit: usize,
+    places: &BTreeMap<String, NonZeroUsize>,
+) -> Value {
+    json!({"at": at, "event": "run", "pid": pid, "version": version, "limit": limit, "places": places})
 }
 
 /// The line for its end. One that is killed leaves none.
@@ -57,46 +64,6 @@ pub fn append(home: &Path, lines: &[Value]) -> Result<(), String> {
     add().map_err(|error| format!("cannot write {}: {error}", path.display()))
 }
 
-/// What is known about a time
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Past {
-    /// When the history begins. None if there is none
-    pub since: Option<Time>,
-    /// In the order in which they began
-    pub stays: Vec<Stay>,
-    pub runs: Vec<Run>,
-    /// The lines about goals themselves, in the order of the file
-    pub moves: Vec<Move>,
-}
-
-/// A goal was in one state at one step.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Stay {
-    pub goal: String,
-    pub step: String,
-    pub index: usize,
-    pub of: usize,
-    pub gate: bool,
-    pub resources: Vec<String>,
-    pub state: State,
-    pub from: Time,
-    /// None for the last thing that is known about the goal. If the queue says something else by now, an older
-    /// pefleet or a person has moved it since, and nobody knows when.
-    pub to: Option<Time>,
-}
-
-/// A daemon ran, with this limit of goals at once.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Run {
-    pub pid: u64,
-    pub version: Option<String>,
-    pub limit: u64,
-    pub from: Time,
-    /// None if nothing tells of its end. It runs, or was killed. If another one has started since, this is the last time
-    /// at which a goal went on without a person.
-    pub to: Option<Time>,
-}
-
 /// What overlaps the time from `start` on. This reads the whole file, because a goal can have been where it is for any
 /// time.
 pub fn since(home: &Path, start: Time) -> Result<Past, String> {
@@ -108,92 +75,11 @@ pub fn since(home: &Path, start: Time) -> Result<Past, String> {
     };
     let lines = bytes.split(|byte| *byte == b'\n');
     // Not half a line, and nothing that only a later version knows
-    let mut past = read(lines.filter_map(|line| serde_json::from_slice(line).ok()));
+    let mut past = Past::read(lines.filter_map(|line| serde_json::from_slice(line).ok()));
     let overlaps = |to: Option<Time>| to.is_none_or(|to| to > start);
     past.stays.retain(|stay| overlaps(stay.to));
     past.runs.retain(|run| overlaps(run.to));
     past.moves.retain(|line| line.at >= start);
+    past.holes.retain(|hole| hole.to > start);
     Ok(past)
-}
-
-fn read(lines: impl Iterator<Item = Value>) -> Past {
-    let mut past = Past::default();
-    // What each goal is doing, the running daemon, and the last sign of it
-    let mut open: HashMap<String, Stay> = HashMap::new();
-    let mut running: Option<Run> = None;
-    let mut sign = 0;
-    for line in lines {
-        let number = |key| get(&line, key).as_u64();
-        let Some(at) = get(&line, "at").as_i64() else {
-            continue;
-        };
-        past.since.get_or_insert(at);
-        // The clock can have been set back.
-        let end = |run: Run, to: Time| Run {
-            to: Some(to.max(run.from)),
-            ..run
-        };
-        match get(&line, "event").as_str() {
-            Some("run") => {
-                past.runs.extend(running.take().map(|run| end(run, sign)));
-                running = number("pid").zip(number("limit")).map(|(pid, limit)| Run {
-                    pid,
-                    version: get(&line, "version").as_str().map(String::from),
-                    limit,
-                    from: at,
-                    to: None,
-                });
-            }
-            Some("stop") => {
-                let ended = running.take_if(|run| Some(run.pid) == number("pid"));
-                past.runs.extend(ended.map(|run| end(run, at)));
-            }
-            event => {
-                if let Some("launch" | "start" | "wait" | "arrive" | "errand" | "return" | "fix") =
-                    event
-                {
-                    sign = at;
-                }
-                if let Ok(line) = serde_json::from_value::<Move>(line) {
-                    past.moves.push(line.clone());
-                    // After a fix, the goal stays where it is.
-                    if line.event != "fix" {
-                        past.stays.extend(change(&mut open, line));
-                    }
-                }
-            }
-        }
-    }
-    past.stays.extend(open.into_values());
-    past.stays
-        .sort_by(|a, b| (a.from, &a.goal).cmp(&(b.from, &b.goal)));
-    past.runs.extend(running);
-    past
-}
-
-/// Let a goal move, and return where it was until then. If the line does not fit what is known, something in between
-/// is missing, and nobody knows when that ended.
-fn change(open: &mut HashMap<String, Stay>, line: Move) -> Option<Stay> {
-    let before = open.remove(&line.goal);
-    let before = before.filter(|stay| {
-        line.was == Some(stay.state.at(&stay.step)) && line.since == Some(stay.from)
-    });
-    if let Some(state) = line.state {
-        let stay = Stay {
-            goal: line.goal.clone(),
-            step: line.step,
-            index: line.index,
-            of: line.of,
-            gate: line.gate,
-            resources: line.resources,
-            state,
-            from: line.at,
-            to: None,
-        };
-        open.insert(line.goal, stay);
-    }
-    before.map(|stay| Stay {
-        to: Some(line.at.max(stay.from)),
-        ..stay
-    })
 }

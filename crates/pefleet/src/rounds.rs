@@ -287,8 +287,10 @@ impl Engine {
         post.announce()?;
         self.hold_on_to(files::lock_file(&self.settings.home));
         let pid = process::id();
-        let limit = self.settings.kernel.max_parallel;
-        self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
+        let config = &self.settings.kernel;
+        let (limit, places) = (config.max_parallel, &config.places);
+        let version = env!("CARGO_PKG_VERSION");
+        self.remember(&[history::run(now(), pid, version, limit, places)]);
         if let Err(why) = queues::note(&self.settings) {
             self.log(&format!(
                 "WARN {why}. `top --all` and `state --all` will not show this queue elsewhere"

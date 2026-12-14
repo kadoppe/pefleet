@@ -610,6 +610,7 @@ impl Settings {
     /// everywhere in the repository.
     pub fn command(&self, words: &str) -> String {
         match &self.given_home {
+            _ if self.elsewhere.is_some() => format!("{} {words}", self.call()),
             Some(home) => format!("PEFLEET_HOME={} pefleet {words}", quoted(home)),
             None => format!("pefleet {words}"),
         }

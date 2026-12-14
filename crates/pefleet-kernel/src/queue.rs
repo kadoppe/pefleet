@@ -70,6 +70,17 @@ impl Queue {
         }
     }
 
+    /// For each goal here, the same one in an earlier queue. A change can give goals another place. If several have an
+    /// id, the first belongs to the first.
+    pub(crate) fn pairs<'a>(&self, before: &'a Queue) -> Vec<Option<&'a Goal>> {
+        let mut left: Vec<&Goal> = before.goals.iter().collect();
+        let mut take = |id: &str| {
+            let at = left.iter().position(|was| was.id() == id)?;
+            Some(left.remove(at))
+        };
+        self.goals.iter().map(|goal| take(goal.id())).collect()
+    }
+
     /// The gates that had opened without a person in goals that have been removed since: entries of `approvals`, each
     /// with the ID and the repository of its goal in `goal` and `repo`, the oldest removal first
     pub(crate) fn opened_before(&self) -> &[Value] {

@@ -140,6 +140,8 @@ fn one_view_shows_all_queues_and_tab_chooses_one() {
     let found: Vec<_> = all.iter().map(about).collect();
     assert_eq!(found, [("dns".into(), true), ("search".into(), false)]);
     assert_eq!(all[0]["queue"]["call"], "cd DIR/infra && pefleet");
+    let commands = &all[0]["goals"][0]["commands"];
+    assert_eq!(commands, &json!(["cd DIR/infra && pefleet continue dns"]));
     // The queue of this place comes first, and once, although it has a note too.
     assert_eq!(scene.names("web/sub"), ["web", "infra"]);
     assert_eq!(scene.names("infra"), ["infra", "web"]);

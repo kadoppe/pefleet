@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pefleet_kernel::json::{alt, get, items, text};
+use pefleet_kernel::past::{Past, Stay};
 use pefleet_kernel::text::AT_DIALOG;
 use pefleet_kernel::times::{Move, present};
 use pefleet_kernel::{Config, Goal, Queue, Status, Time};
@@ -17,7 +18,7 @@ use serde_json::{Value, json};
 
 use crate::drivers::{Act, Call, Harness, Mark};
 use crate::engine;
-use crate::history::{self, Past, Stay};
+use crate::history;
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{daemon, facts, list};
@@ -359,7 +360,8 @@ fn about(
     let known = |key| alt(goal.get(key), &Value::Null);
     let has_place = goal.text("pane").is_some() || goal.text("workspace").is_some();
     let worker = (under_way && has_place).then(|| {
-        json!({"name": facts::Handle::of(goal).name, "terminal": facts::backend(settings, goal), "look": null})
+        json!({"name": facts::Handle::of(goal).name, "terminal": facts::backend(settings, goal),
+            "look": facts::how_to_look(settings, goal)})
     });
     let last = work.last.filter(|_| work.current);
     json!({
@@ -374,6 +376,7 @@ fn about(
         },
         "needs_person": needs_person(settings, queue, goal),
         "waits_for": null,
+        "passed": goal.passed(),
         "holds": goal.holds(config.park_holds),
         "holds_up": null,
         "quiet": last.map(|last| goal.silence(last, now)),
@@ -386,9 +389,43 @@ fn about(
         "worktree": known("worktree"),
         "target": known("target"),
         "worker": worker,
-        "commands": [],
-        "diff": null,
+        "commands": commands(settings, queue, goal, config),
+        "diff": diff(goal),
     })
+}
+
+/// What a person can type now to let a goal go on that waits for them. Only what needs nothing else from them, so
+/// `reject` is not here, whose feedback nobody else knows. Answering a worker at a dialog is not done with pefleet.
+fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config) -> Vec<String> {
+    let id = goal.id();
+    let words = match goal.status() {
+        // pefleet refuses all of them during an errand, and those for a parked goal also during a check.
+        _ if goal.has_errand() => vec![],
+        Status::Gate { .. } if !goal.asks_conditions() => vec!["approve"],
+        Status::Park { .. } if goal.check_run().is_some() => vec![],
+        Status::Park { ready_at, .. } => {
+            let mut words = vec!["accept"];
+            words.retain(|_| ready_at.is_some());
+            // Another goal can have its resources by now, if parked goals do not keep them.
+            if queue.waiting_on(goal, config).is_empty() {
+                words.push("continue");
+            }
+            words
+        }
+        _ => vec![],
+    };
+    let words = words.into_iter();
+    words
+        .map(|word| settings.command(&format!("{word} {id}")))
+        .collect()
+}
+
+/// The program and its arguments that show what the goal has changed. `null` if the queue does not say where that is
+fn diff(goal: &Goal) -> Option<[String; 5]> {
+    let known = |key| goal.text(key).filter(|text| !text.is_empty());
+    let (worktree, branch, target) = (known("worktree")?, known("branch")?, known("target")?);
+    let between = format!("{target}...{branch}");
+    Some(["git", "-C", worktree, "diff", &between].map(String::from))
 }
 
 /// Who has the goal while its worker does not do its step
@@ -508,7 +545,7 @@ fn trace(queue: &Queue, past: &Past, now: Time, span: i64) -> Vec<Value> {
     let here: Vec<Stay> = queue
         .goals()
         .iter()
-        .filter_map(|goal| stay_of(present(goal, now)?))
+        .filter_map(|goal| Stay::of(present(goal, now)?))
         .collect();
     let ended = past.stays.iter().filter(|stay| stay.to.is_some());
     let mut stays: Vec<&Stay> = ended.chain(&here).collect();
@@ -519,21 +556,6 @@ fn trace(queue: &Queue, past: &Past, now: Time, span: i64) -> Vec<Value> {
             "resources": stay.resources, "state": stay.state, "from": stay.from, "to": stay.to})
     });
     stays.collect()
-}
-
-/// None if nobody knows since when the goal has been there
-fn stay_of(place: Move) -> Option<Stay> {
-    Some(Stay {
-        goal: place.goal,
-        step: place.step,
-        index: place.index,
-        of: place.of,
-        gate: place.gate,
-        resources: place.resources,
-        state: place.state?,
-        from: place.since?,
-        to: None,
-    })
 }
 
 /// What got done since then. A goal that had to start anew is not done.

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::pty::Pty;
+use common::pty::{Kind, Pty};
 use common::{Session, Stage, put, root, run, write};
 use pefleet::screen::{Depth, Grid, Screen};
 use serde_json::json;
@@ -123,7 +123,7 @@ fn it_refuses_what_it_cannot_show() {
     for (words, why) in [
         (
             &["top", "a"][..],
-            "usage: top [--all | --from FILE] [--no-text] [--still]",
+            "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii]",
         ),
         (&["top"], "no queue at DIR/home/queue.json"),
         (&["top", "--from"], "without a value: --from"),
@@ -188,6 +188,82 @@ fn what_the_workers_run_is_shown_unless_somebody_must_not_see_it() {
             pty.keys.write_all(b"q").unwrap();
             assert!(top.wait().unwrap().success());
         }
+    }
+}
+
+#[test]
+fn it_shows_only_what_the_terminal_can() {
+    let stage = Stage::new();
+    let file = object(&stage);
+    let usual = Kind::default();
+    let wide = Kind {
+        wide: "●", ..usual
+    };
+    let silent = Kind {
+        answers: false,
+        ..usual
+    };
+    let (all, marks, ascii) = ("┏─┤ LINE", "┏─┤ LINE", "+-| LINE");
+    for (kind, words, more, edge, at_work) in [
+        (usual, &[][..], &[][..], all, "● at work"),
+        (wide, &[], &[], marks, "* at work"),
+        (silent, &[], &[], ascii, "* at work"),
+        (usual, &["--ascii"], &[], ascii, "* at work"),
+        (usual, &[], &[("LC_ALL", "C")], ascii, "* at work"),
+    ] {
+        let mut pty = Pty::like(kind);
+        let mut top = pty.start_with(&stage, &[&["--from", &file], words].concat(), more);
+        let screen = pty.wait_until_it_shows("QUEUE");
+        assert!(
+            screen.contains(edge) && screen.contains(at_work),
+            "{screen}"
+        );
+        pty.keys.write_all(b"q").unwrap();
+        assert!(top.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn without_colors_none_is_sent() {
+    let stage = Stage::new();
+    let file = object(&stage);
+    let colors = |more: &[(&str, &str)]| {
+        let mut pty = Pty::new();
+        let mut top = pty.start_with(&stage, &["--from", &file, "--still"], more);
+        pty.wait_until_it_shows("QUEUE");
+        pty.keys.write_all(b"q").unwrap();
+        assert!(top.wait().unwrap().success());
+        let text = pty.text();
+        (text.contains(";38;2;"), text.contains(";48;2;"))
+    };
+    assert_eq!(colors(&[]), (true, true));
+    assert_eq!(colors(&[("NO_COLOR", "1")]), (false, false));
+    assert_eq!(colors(&[("TERM", "linux")]), (false, false));
+}
+
+#[test]
+fn a_person_can_open_a_goal_and_go_back() {
+    let stage = Stage::new();
+    let file = object(&stage);
+    for (columns, lines, view) in [(80, 24, "WAITING 3"), (150, 44, "QUEUE")] {
+        let mut pty = Pty::like(Kind {
+            columns,
+            lines,
+            ..Kind::default()
+        });
+        let mut top = pty.start(&stage, &["--from", &file]);
+        pty.wait_until_it_shows(view);
+        for (key, shown) in [
+            (&b"\x1b[B\x1bOB"[..], view),
+            (b"\r", "impl, step 1 of 4"),
+            (b"\x1b", view),
+            (b"?", "draw everything again"),
+        ] {
+            pty.keys.write_all(key).unwrap();
+            pty.wait_until_it_shows(shown);
+        }
+        pty.keys.write_all(b"q").unwrap();
+        assert!(top.wait().unwrap().success());
     }
 }
 

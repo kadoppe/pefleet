@@ -2,15 +2,17 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, UNIX_EPOCH};
 
 use common::{DAY, Session, Stage, expect, now, put, read, run, write};
-use pefleet::history::{self, Past};
+use pefleet::history;
 use pefleet::settings::Settings;
 use pefleet::state::{self, Ask, Sessions};
 use pefleet_kernel::Queue;
+use pefleet_kernel::past::Past;
 use serde_json::{Value, json};
 
 const NOW: i64 = DAY + 10_000;
@@ -170,7 +172,7 @@ fn scene(stage: &Stage) -> (Value, Past) {
             "pending",
             0,
             None,
-            json!({"after": ["stopped", "next@land"]})
+            json!({"after": ["stopped", "next@land"], "passed": 3})
         ),
     ]);
     let lines = [
@@ -182,7 +184,7 @@ fn scene(stage: &Stage) -> (Value, Past) {
             ("land", 3, None),
         ),
         moved(DAY + 200, "remove", "gone", None, ("land", 3, None)),
-        history::run(DAY + 8000, 42, "0.7.0", 1),
+        history::run(DAY + 8000, 42, "0.7.0", 1, &BTreeMap::new()),
         moved(
             DAY + 8000,
             "launch",
@@ -399,9 +401,9 @@ fn the_limit_is_that_of_the_daemon_that_runs() {
     let settings = stage.settings(&[("PEFLEET_MAX_PARALLEL", "5")]);
     let home = common::Temp::new();
     let lines = [
-        history::run(DAY, 42, "0.6.1", 9),
+        history::run(DAY, 42, "0.6.1", 9, &BTreeMap::new()),
         history::stop(DAY + 1, 42),
-        history::run(DAY + 2, 42, "0.7.0", 0),
+        history::run(DAY + 2, 42, "0.7.0", 0, &BTreeMap::new()),
     ];
     let goals = json!([goal("a", "pending", 0, None, json!({}))]);
     let with = |lines: &[Value]| {
@@ -636,8 +638,12 @@ fn texts_of_workers_come_only_if_asked_for() {
 fn no_terminal_is_asked() {
     let stage = Stage::new();
     // `list` asks for the worker of this one.
-    let more = json!({"workdir": "/w", "watching": {"w/x": {"note": "look"}}, "gate_since": 1});
-    put(&stage, &json!([goal("a", "gate", 2, None, more)]));
+    let more = json!({"workdir": "/w", "watching": {"w/x": {"note": "look"}}, "gate_since": 1,
+        "pane": "%1", "workspace": "srv:pf-a:l1"});
+    put(
+        &stage,
+        &json!([goal("a", "gate", 2, Some(("gate", 1)), more)]),
+    );
     let asked = || {
         fs::read_dir(&stage.stub)
             .unwrap()
@@ -645,6 +651,9 @@ fn no_terminal_is_asked() {
             .count()
     };
     assert_eq!(run(&stage, "herdr", &["state"], "").code, Some(0));
+    // Also not for the command that shows its worker
+    let found = run(&stage, "tmux", &["state"], "");
+    assert!(found.out.contains("'=pf-a'"), "{}", found.out);
     assert_eq!(asked(), 0);
     run(&stage, "herdr", &["list"], "");
     assert!(asked() > 0, "this test sees nothing");
@@ -701,4 +710,79 @@ fn wrong_arguments_are_explained() {
         let object = parsed(&found.out);
         assert_eq!(object["span"], seconds);
     }
+}
+
+#[test]
+fn a_person_can_type_what_lets_a_goal_go_on() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[("PEFLEET_BACKEND", "tmux")]);
+    let goals = json!([
+        goal(
+            "gate",
+            "gate",
+            2,
+            None,
+            json!({"pane": "%1", "workspace": "srv:pf-gate:l1", "worktree": "/w t", "branch": "b"})
+        ),
+        goal(
+            "parked",
+            "park",
+            0,
+            None,
+            json!({"parked_at": 1, "target": "main", "branch": "b"})
+        ),
+        goal(
+            "checked",
+            "park",
+            0,
+            None,
+            json!({"parked_at": 1, "check_run": {"name": "a/b", "run": "r"}})
+        ),
+        goal(
+            "busy",
+            "running",
+            0,
+            None,
+            json!({"target": "main", "branch": "b", "worktree": "/w"})
+        ),
+    ]);
+    let found = object(&settings, &goals, &Past::default(), &ask(60, false));
+    let commands = |id: &str| find(&found, id)["commands"].clone();
+    let typed = |words: &str| json!([settings.command(words)]);
+    assert_eq!(commands("gate"), typed("approve gate"));
+    assert_eq!(commands("parked"), typed("continue parked"));
+    assert_eq!(commands("checked"), json!([]), "the check is not over");
+    assert_eq!(commands("busy"), json!([]));
+    // Nobody knows where the work of the first one goes, and the second one has no worktree.
+    assert_eq!(find(&found, "gate")["diff"], Value::Null);
+    assert_eq!(find(&found, "parked")["diff"], Value::Null);
+    assert_eq!(
+        find(&found, "busy")["diff"],
+        json!(["git", "-C", "/w", "diff", "main...b"])
+    );
+
+    // A gate does not wait for the end of a check that nobody needs any more. If parked goals do not keep their
+    // resources, `continue` works only while nobody else has them.
+    let settings = stage.settings(&[("PEFLEET_PARK_HOLDS", "0")]);
+    let check = json!({"name": "a/b", "run": "r", "cancelled": true});
+    let goals = json!([
+        goal("gate", "gate", 2, None, json!({"check_run": check})),
+        goal("parked", "park", 1, None, json!({"parked_at": 1})),
+        goal(
+            "ready",
+            "park",
+            1,
+            None,
+            json!({"parked_at": 1, "done_ready_at": 2})
+        ),
+        goal("busy", "running", 1, None, json!({})),
+    ]);
+    let found_2 = object(&settings, &goals, &Past::default(), &ask(60, false));
+    let commands = |id: &str| find(&found_2, id)["commands"].clone();
+    assert_eq!(commands("gate"), json!([settings.command("approve gate")]));
+    assert_eq!(commands("parked"), json!([]));
+    assert_eq!(commands("ready"), json!([settings.command("accept ready")]));
+
+    let look = find(&found, "gate")["worker"]["look"].as_str().unwrap();
+    assert!(look.ends_with("attach -t '=pf-gate'"), "{look}");
 }

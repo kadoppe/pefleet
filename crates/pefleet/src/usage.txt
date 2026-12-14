@@ -12,6 +12,7 @@ Usage: pefleet <command> [arguments]
                              --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
                              --ask-person        no gate opens without a person, whatever its conditions say
+                             --first             put it ahead of all others, or with --ahead-of ID, of one
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
@@ -50,10 +51,14 @@ Usage: pefleet <command> [arguments]
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
-  top [--all | --from FILE] [--no-text] [--still]
+  insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+                           show what goals under way waited for in a period, who had it, and what may be worth a
+                           change. Without --since, it is about the last 24 hours
+  top [--all | --from FILE] [--no-text] [--still] [--ascii]
                            show the queue on the whole screen, and keep up with it. Changes nothing. --no-text
                            leaves out what the workers use their tools for, which can contain secrets. --still
-                           leaves out what moves only for decoration. --from shows what `state` has written to FILE.
+                           leaves out what moves only for decoration. --ascii uses only characters that every
+                           terminal has. --from shows what `state` has written to FILE.
                            --all shows all queues as `state --all` does, and tab chooses one
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
@@ -63,6 +68,13 @@ Usage: pefleet <command> [arguments]
   accept <id>              accept a parked goal that has met its conditions since, and move on
   urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
                            an agent uses it only when its person asks for it
+  change <id> [...]        change a goal that is in the queue. Options:
+                             --after a,b@STEP    wait for these too, before it starts
+                             --not-after a,b     no longer wait for these
+                             --prompt TEXT       another prompt, before it starts
+                             --pipeline NAME     steps from pipelines/NAME.json for what it has not begun
+                             --first             put it ahead of all others, or with --ahead-of ID, of one
+                           --after and --not-after add up when they are repeated
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
   rm <id>                  remove a goal (its worktree and branch are kept)
   clean [id...]            remove the worktrees of finished goals (branches are kept)
@@ -70,6 +82,9 @@ Usage: pefleet <command> [arguments]
                            it if you agree. With the full version that was shown, it does not ask
   orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
                            The words are arguments for the agent
+  extension new NAME [--watch] [--python]
+                           create a check in extensions/ that works at once, for you to change. With --watch a
+                           watcher, and with --python in Python instead of bash
   extension run NAME|./FILE [...]
                            try a check or a watcher, and say what pefleet would do with its answer. Needs no goal,
                            and changes nothing of pefleet. The program itself runs for real, without a sandbox.
