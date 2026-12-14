@@ -132,8 +132,9 @@ A goal has these keys:
 | `activity` | The number of records that the worker wrote in each of the last 60 minutes of the clock, the present one included, or `null` if it is not at work |
 | `times` | The keys `since`, `complete`, `now` and `steps` of [`times --json`](#where-the-time-goes) |
 | `branch`, `worktree`, `target` | Where the work is and where it goes |
-| `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is always `null` in this version |
-| `commands`, `diff` | Always `[]` and `null` in this version |
+| `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is the command that shows the worker, or `null` if its terminal shows it by itself, as Herdr and Rex do |
+| `commands` | What you can type as it is to let a goal go on that needs you: `approve` at a gate, `continue` for a parked goal, and `accept` before that if the goal meets its conditions by now. `[]` in all other cases. Rejecting also needs your feedback, so it is not here |
+| `diff` | The program with its arguments that shows what the goal has changed, or `null` if there is no worktree or no branch that the work goes to |
 
 There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it.
 

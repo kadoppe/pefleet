@@ -351,7 +351,8 @@ fn about(
     let known = |key| alt(goal.get(key), &Value::Null);
     let has_place = goal.text("pane").is_some() || goal.text("workspace").is_some();
     let worker = (under_way && has_place).then(|| {
-        json!({"name": facts::Handle::of(goal).name, "terminal": facts::backend(settings, goal), "look": null})
+        json!({"name": facts::Handle::of(goal).name, "terminal": facts::backend(settings, goal),
+            "look": facts::how_to_look(settings, goal)})
     });
     let last = work.last.filter(|_| work.current);
     json!({
@@ -378,9 +379,35 @@ fn about(
         "worktree": known("worktree"),
         "target": known("target"),
         "worker": worker,
-        "commands": [],
-        "diff": null,
+        "commands": commands(settings, goal),
+        "diff": diff(goal),
     })
+}
+
+/// What a person can type now to let a goal go on that waits for them. Only what needs nothing else from them, so
+/// `reject` is not here, whose feedback nobody else knows. Answering a worker at a dialog is not done with pefleet.
+fn commands(settings: &Settings, goal: &Goal) -> Vec<String> {
+    let id = goal.id();
+    let words = match goal.status() {
+        // During an errand or a check, pefleet refuses these.
+        _ if goal.has_errand() || goal.check_run().is_some() => vec![],
+        Status::Gate { .. } if !goal.asks_conditions() => vec!["approve"],
+        Status::Park { ready_at, .. } if ready_at.is_some() => vec!["accept", "continue"],
+        Status::Park { .. } => vec!["continue"],
+        _ => vec![],
+    };
+    let words = words.into_iter();
+    words
+        .map(|word| settings.command(&format!("{word} {id}")))
+        .collect()
+}
+
+/// The program and its arguments that show what the goal has changed. `null` if the queue does not say where that is
+fn diff(goal: &Goal) -> Option<[String; 5]> {
+    let known = |key| goal.text(key).filter(|text| !text.is_empty());
+    let (worktree, branch, target) = (known("worktree")?, known("branch")?, known("target")?);
+    let between = format!("{target}...{branch}");
+    Some(["git", "-C", worktree, "diff", &between].map(String::from))
 }
 
 /// Who has the goal while its worker does not do its step
