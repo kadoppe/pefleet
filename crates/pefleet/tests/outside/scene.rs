@@ -195,6 +195,16 @@ impl Scene {
         (running.0.wait().unwrap().code(), said)
     }
 
+    /// Did a daemon still run for the queue in this directory? It is stopped.
+    #[track_caller]
+    pub fn had_daemon(&self, home: &Path) -> bool {
+        let mut command = self.pefleet("stop");
+        command.env("PEFLEET_HOME", home);
+        let (code, said) = self.said(command);
+        assert_eq!(code, Some(0), "{said}");
+        !said.contains("No daemon is running")
+    }
+
     /// `tests/real-run.sh` for this terminal, as a person calls it who has settings and a queue of their own. Their home
     /// is the directory of the test.
     pub fn real_run(&self, options: &[&str]) -> Command {

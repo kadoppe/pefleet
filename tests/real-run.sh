@@ -15,10 +15,10 @@
 # remember repositories by their paths, so a person has to prepare it only once. What is in it is new in each run.
 #
 # It tests target/release/pefleet, or the executable in PEFLEET_UNDER_TEST. Of the other settings in the environment,
-# only those that say where a program is count, such as PEFLEET_TMUX. Nothing may take longer than REAL_RUN_LIMIT_SECS.
+# only those that say where a program is count, such as PEFLEET_TMUX. It waits for each of the steps for REAL_RUN_LIMIT_SECS at most, which is 300. One run at a time.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
-say() { printf '%s\n' "$@"; }   # each argument is a line
+say() { printf '%s\n' "$@" 2>/dev/null; }   # each argument is a line. Nobody may be there to read it
 usage() { say "usage: tests/real-run.sh herdr|rex|tmux|orca [--trusted] [--keep]" >&2; exit 2; }
 # Nothing was started, so this says nothing about pefleet
 not_ready() { say "NOT RUN: $*" >&2; exit 2; }
@@ -44,6 +44,9 @@ LIMIT="${REAL_RUN_LIMIT_SECS:-300}"
 for name in $(compgen -e); do
   case "$name" in
     PEFLEET_HERDR|PEFLEET_REX|PEFLEET_TMUX|PEFLEET_ORCA|PEFLEET_PS|PEFLEET_STTY) ;;
+    # From which terminal of Orca this was started. As in pefleet, Orca must not take that into account
+    ORCA_AGENT_SESSION_ID|ORCA_PANE_KEY|ORCA_TAB_ID|ORCA_TERMINAL_HANDLE|ORCA_WORKSPACE_ID|ORCA_WORKTREE_ID) unset "$name" ;;
+    ORCA_CLI_CWD|ORCA_ENVIRONMENT|ORCA_PAIRING_CODE|ORCA_REMOTE_PAIRING) unset "$name" ;;
     PEFLEET_*|GIT_DIR|GIT_WORK_TREE|GIT_INDEX_FILE|GIT_COMMON_DIR|GIT_OBJECT_DIRECTORY) unset "$name" ;;
   esac
 done
@@ -64,39 +67,75 @@ REPO="$DIR/repo"; WORKTREE="$DIR/repo.worktrees/$GOAL"; BRANCH="pefleet/$GOAL"
 export PEFLEET_HOME="$REPO/.pefleet"
 QUEUE="$PEFLEET_HOME/queue.json"; LOG="$PEFLEET_HOME/pefleet.log"
 
-if ! mkdir "$DIR/lock" 2>/dev/null; then
-  other=$(cat "$DIR/lock/pid" 2>/dev/null)
-  if [ -z "$other" ] || kill -0 "$other" 2>/dev/null; then
-    not_ready "another run seems to use $DIR (PID ${other:-unknown}). If there is none, remove $DIR/lock"
-  fi
-fi
+# Never taken over: two runs could do that at the same moment
+mkdir "$DIR/lock" 2>/dev/null ||
+  not_ready "another run uses $DIR, or was killed there (PID $(cat "$DIR/lock/pid" 2>/dev/null)). If it has ended, remove $DIR/lock"
 echo $$ > "$DIR/lock/pid"
 trap 'rm -rf "${DIR:?}/lock"' EXIT
+# So that the line above counts for these too. There is no worker yet
+trap 'exit 2' INT TERM HUP PIPE
 
 # --- Looking --------------------------------------------------------------------
+# Never the repository of somebody else around this directory, even if one of ours is damaged
+git() { GIT_CEILING_DIRECTORIES="$DIR" command git "$@"; }
 goal() { jq -r --arg id "$GOAL" --arg key "$1" '.goals[] | select(.id == $id) | .[$key] // empty' "$QUEUE" 2>/dev/null; }
 commits() { git -C "$REPO" rev-list --count "main..$BRANCH" 2>/dev/null || echo 0; }
 
+# Run a program for 10 seconds at most, with its output in $DIR/answer.txt. Ends with its exit code
+limited() {
+  local pid n=0
+  "$@" > "$DIR/answer.txt" 2>&1 &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    [ "$n" -lt 50 ] || { kill -9 "$pid" 2>/dev/null; break; }
+    n=$((n + 1)); sleep 0.2
+  done
+  wait "$pid" 2>/dev/null
+}
+
 # Does the terminal have the place of the worker? It is asked directly, because pefleet could be wrong about it.
+# 0: yes, 1: no, 2: there is no answer that can be understood
 # $1: the workspace of the goal, $2: its pane, both as in the queue
 has_place() {
-  local answer
+  local code filter
   case "$TERMINAL" in
-    herdr) answer=$("${PEFLEET_HERDR:-herdr}" workspace list 2>/dev/null) ;;
-    rex) answer=$("${PEFLEET_REX:-rex}" --autostart=false ls --json 2>/dev/null) ;;
-    orca) answer=$(env -u ORCA_TERMINAL_HANDLE -u ORCA_ENVIRONMENT "${PEFLEET_ORCA:-orca}" terminal list --json 2>/dev/null) ;;
-    tmux) "${PEFLEET_TMUX:-tmux}" -L "${1%%:*}" -f /dev/null list-panes -a -F '#{pane_id}' 2>/dev/null |
-            cut -d '|' -f 1 | grep -qxF -e "$2"; return ;;
+    herdr) filter='.result.workspaces'; limited "${PEFLEET_HERDR:-herdr}" workspace list ;;
+    rex) filter='.'; limited "${PEFLEET_REX:-rex}" --autostart=false ls --json ;;
+    # One that is not connected has ended
+    orca) filter='.result.terminals | map(select(.connected != false))'
+      limited "${PEFLEET_ORCA:-orca}" terminal list --limit=100000 --json ;;
+    tmux) limited "${PEFLEET_TMUX:-tmux}" -L "${1%%:*}" -f /dev/null list-panes -a -F '#{pane_id}' ;;
   esac
-  # Wherever the name is in the answer
-  jq -e --arg space "$1" --arg pane "$2" 'any(.. | strings; . == $space or . == $pane)' <<< "$answer" >/dev/null 2>&1
+  code=$?
+  # Without its last place, the server can end
+  case "$TERMINAL $code" in
+    "rex 4") return 1 ;;
+    "tmux 1") if grep -qE 'no server running|No such file or directory' "$DIR/answer.txt"; then return 1; fi ;;
+  esac
+  [ "$code" -eq 0 ] || return 2
+  if [ "$TERMINAL" = tmux ]; then cut -d '|' -f 1 "$DIR/answer.txt" | grep -qxF -e "$2"; return; fi
+  # Wherever the name is in there
+  code=$(jq -r --arg space "$1" --arg pane "$2" "$filter"' | if type == "array" or type == "object"
+    then (if any(.. | strings; . == $space or . == $pane) then 0 else 1 end) else 2 end' "$DIR/answer.txt" 2>/dev/null)
+  return "${code:-2}"
 }
 
 # --- Cleaning up ----------------------------------------------------------------
 daemon=""
 stop_daemon() {
-  [ ! -d "$PEFLEET_HOME" ] || "$PEFLEET" stop >/dev/null 2>&1
-  [ -z "$daemon" ] || wait "$daemon" 2>/dev/null
+  local n=0
+  if [ -z "$daemon" ]; then
+    # That of a run that was killed
+    [ ! -d "$PEFLEET_HOME" ] || "$PEFLEET" stop >/dev/null 2>&1
+    return 0
+  fi
+  # Not with `pefleet stop`, which does not find one that is only beginning. The second signal ends it at once
+  kill "$daemon" 2>/dev/null
+  while kill -0 "$daemon" 2>/dev/null; do
+    n=$((n + 1)); sleep 0.2
+    case "$n" in 100) kill "$daemon" 2>/dev/null ;; 150) kill -9 "$daemon" 2>/dev/null ;; esac
+  done
+  wait "$daemon" 2>/dev/null
   daemon=""
 }
 
@@ -114,7 +153,9 @@ close_worker() {
     [ "$try" -lt 3 ] || { cat "$DIR/clean.txt"; return 1; }
     sleep 1
   done
-  [ -z "$space" ] || ! has_place "$space" "$pane"
+  [ -n "$space" ] || return 0
+  has_place "$space" "$pane"
+  [ "$?" -eq 1 ]
 }
 
 # Each daemon leaves a note about its queue, for `pefleet top --all`
@@ -128,7 +169,7 @@ forget_queue() {
 
 # A new repository with one commit. Its settings let the agent do what the goal needs, and nothing else.
 new_repository() {
-  rm -rf "${DIR:?}/repo" "${DIR:?}/repo.worktrees" "${DIR:?}/clean.txt"
+  rm -rf "${DIR:?}/repo" "${DIR:?}/repo.worktrees" "${DIR:?}/clean.txt" "${DIR:?}/answer.txt"
   mkdir -p "$REPO/.claude" && cd "$REPO" && git init -q . && git symbolic-ref HEAD refs/heads/main &&
     git config user.name "pefleet real run" && git config user.email real-run@example.invalid &&
     git config commit.gpgsign false && git config core.hooksPath /dev/null &&
@@ -187,18 +228,15 @@ if [ -n "$missing" ]; then
   say ""
   not_ready "do what is said above, and start this again. No agent was started"
 fi
-say "  $pefleet_version, $terminal_version, $claude_version, $(uname -s)" \
-  "  One agent (haiku) works for a few minutes, for a few cents. Nothing more is needed from you."
-
 # --- The run --------------------------------------------------------------------
-failed=0; cut=""
+failed=0; cut=""; starting=""
 good() { say "ok    $*"; }
 bad() { say "FAIL  $*"; failed=1; }
 # $1: what is said if the last command succeeded, $2: if it failed
 judge() { if [ "$?" -eq 0 ]; then good "$1"; else bad "$2"; fi; }
 
 finish() {
-  trap '' INT TERM HUP
+  trap '' INT TERM HUP PIPE
   if [ "$failed" -eq 0 ]; then
     stop_daemon
   elif [ -n "$keep" ]; then
@@ -224,8 +262,21 @@ finish() {
   exit 0
 }
 # shellcheck disable=SC2329  # for trap
-cut_off() { cut=1; bad "this run was cut off"; finish; }
-trap cut_off INT TERM HUP
+cut_off() {
+  trap '' INT TERM HUP PIPE
+  # Between the start of the daemon and the line that keeps its PID
+  [ -z "$starting" ] || daemon=$!
+  cut=1; bad "this run was cut off"; finish
+}
+# PIPE: whoever reads the output has gone, such as `tee` after Ctrl-C
+trap cut_off INT TERM HUP PIPE
+
+say "  $pefleet_version, $terminal_version, $claude_version, $(uname -s)" \
+  "  One agent (haiku) works for a few minutes, for a few cents. Nothing more is needed from you."
+# After an update, the server of Herdr can still be the old one, and then that does the work
+if [ "$TERMINAL" = herdr ] && limited "${PEFLEET_HERDR:-herdr}" status; then
+  grep -i version "$DIR/answer.txt" | sed 's/^ */  herdr status: /'
+fi
 
 # Wait until a command succeeds. $1: what for. Ends the run if that cannot happen any more
 wait_for() {
@@ -246,8 +297,9 @@ is() { [ "$(goal status)" = "$1" ]; }
 # shellcheck disable=SC2329
 started() { [ -n "$(goal prompted_step)" ]; }
 
+starting=1
 "$PEFLEET" run > "$PEFLEET_HOME/run.txt" 2>&1 &
-daemon=$!
+daemon=$!; starting=""
 
 wait_for "the agent starts and gets its first request" started
 good "the agent has started and got its first request ($took s)"
@@ -257,7 +309,7 @@ n=$(commits); [ "$n" -eq 1 ]
 judge "the first step is done with one commit, and the goal waits at the gate ($took s)" \
   "the goal is at the gate with $n commits and not with one"
 space=$(goal workspace); pane=$(goal pane)
-seen=""; ! has_place "$space" "$pane" || seen=1
+has_place "$space" "$pane"; seen=$?
 
 out=$("$PEFLEET" approve "$GOAL" 2>&1) || { bad "the gate cannot be approved: $out"; finish; }
 wait_for "the second step" is "done"
@@ -284,9 +336,13 @@ judge "after the merge, the goal has left the queue and the daemon has ended by 
   "the daemon has ended with $code"
 [ ! -e "$WORKTREE" ] && ! git -C "$REPO" rev-parse -q --verify "refs/heads/$BRANCH" >/dev/null
 judge "the worktree and the branch are gone" "the worktree or the branch is still there"
-if [ -z "$seen" ]; then bad "$TERMINAL did not list the place of the worker ($space), so see yourself whether it is closed"
-elif has_place "$space" "$pane"; then bad "$TERMINAL still has the place of the worker ($space)"
-else good "$TERMINAL has closed the place of the worker"; fi
+has_place "$space" "$pane"
+case "$seen $?" in
+  "0 1") good "$TERMINAL has closed the place of the worker" ;;
+  "0 0") bad "$TERMINAL still has the place of the worker ($space)" ;;
+  "0 "*) bad "$TERMINAL did not answer whether it has closed the place of the worker ($space)" ;;
+  *) bad "$TERMINAL did not list the place of the worker at the gate ($space), so see yourself whether it is closed" ;;
+esac
 
 warnings=$(grep -E '^[^ ]+ [^ ]+ (WARN|ERROR) ' "$LOG")
 [ -z "$warnings" ]

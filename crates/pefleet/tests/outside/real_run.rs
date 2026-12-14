@@ -6,8 +6,8 @@ use std::process::{Command, Stdio};
 
 use serde_json::json;
 
-use crate::common::{read, root, write};
-use crate::scene::{Scene, play, play_on_one_terminal};
+use crate::common::{commit, read, root, run_git, write};
+use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 const GOAL: &str = "two-step-trial";
 
@@ -60,6 +60,11 @@ fn nothing_else_is_left(s: &Scene) {
     assert_eq!(fs::read_dir(notes).map_or(0, Iterator::count), 0);
     assert!(!place(s).join("repo.worktrees").join(GOAL).exists());
     assert!(!place(s).join("lock").exists());
+    let home = place(s).join("repo/.pefleet");
+    assert!(
+        !home.exists() || !s.had_daemon(&home),
+        "a daemon still runs"
+    );
     assert_eq!(s.goal("mine")["status"], "pending");
 }
 
@@ -68,6 +73,11 @@ fn a_run_in_which_all_goes_well_says_yes_and_cleans_up() {
     play(|s| {
         s.run("add mine 'Not for the script'");
         prepared(s);
+        // Orca can go on listing a terminal that has ended.
+        write(
+            &s.stage.stub.join("orca-list"),
+            r#".terminals += [{handle: "term_1", ptyId: "old", connected: false}]"#,
+        );
         let said = ends(s.real_run(&[]), 0);
         assert!(!said.contains("FAIL"), "{said}");
         assert!(said.contains("YES: pefleet "), "{said}");
@@ -108,6 +118,90 @@ fn a_worker_that_does_not_get_on_is_a_no_with_the_reason() {
     });
 }
 
+/// The worker makes two commits at once and leaves no transcript, Herdr does not list its workspace, and pefleet warns of something.
+#[test]
+fn each_thing_that_is_not_as_expected_is_named() {
+    play_on_one_terminal(|s| {
+        prepared(s);
+        let twice = "for n in 1 2; do git commit -q --allow-empty -m $n; done; echo > greeting.txt
+            git add greeting.txt; git commit -q --amend -m 2; rm -f \"$STUB\"/open/*
+            echo '2026-01-01 00:00:00 WARN made up' >> ~/pefleet-real-run/repo/.pefleet/pefleet.log";
+        write(&s.stage.stub.join("on-prompt"), twice);
+        let said = ends(s.real_run(&[]), 1);
+        for part in [
+            "at the gate with 2 commits",
+            "done with 4 commits",
+            "tokens cannot be read",
+            "did not list the place",
+            "warnings in the log: ",
+        ] {
+            let found = said
+                .lines()
+                .any(|line| line.starts_with("FAIL") && line.contains(part));
+            assert!(found, "no {part:?} in {said}");
+        }
+    });
+}
+
+/// A terminal that breaks while it closes the place has not shown that it is closed.
+#[test]
+fn a_terminal_that_is_silent_at_the_end_is_a_no() {
+    play_on_one_terminal(|s| {
+        prepared(s);
+        s.on_close(": > \"$STUB/hang\"");
+        let said = ends(s.real_run(&[]), 1);
+        assert!(said.contains("did not answer whether"), "{said}");
+    });
+}
+
+/// pefleet cannot be told to stop before the daemon has its lock. And whoever reads the output may be gone.
+#[test]
+fn a_run_that_is_cut_off_at_its_very_beginning_leaves_no_daemon() {
+    play_on_one_terminal(|s| {
+        s.run("add mine 'Not for the script'");
+        prepared(s);
+        s.behave(GOAL, "working");
+        let mut running = s.real_run(&[]).stdout(Stdio::piped()).spawn().unwrap();
+        // The output of the daemon goes there, so it has just begun.
+        let begun = place(s).join("repo/.pefleet/run.txt");
+        s.wait_until("the daemon begins", || begun.exists());
+        drop(running.stdout.take());
+        // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
+        unsafe { libc::kill(running.id().cast_signed(), libc::SIGINT) };
+        s.wait_until("it ends", || running.try_wait().unwrap().is_some());
+        assert_eq!(running.wait().unwrap().code(), Some(2));
+        nothing_else_is_left(s);
+    });
+}
+
+/// Git looks for a repository further up if there is none where it is asked to work.
+#[test]
+fn a_damaged_worktree_does_not_lead_to_the_repository_around_it() {
+    play_on_one_terminal(|s| {
+        prepared(s);
+        let around = &s.stage.dir;
+        run_git(around, &["init", "-q"]);
+        commit(around, "mine.txt");
+        write(&around.join("mine.txt"), "changed");
+        s.behave(GOAL, "human");
+        ends(s.real_run(&["--keep"]), 1);
+        fs::remove_file(place(s).join("repo.worktrees").join(GOAL).join(".git")).unwrap();
+        ends(s.real_run(&[]), 2);
+        assert_eq!(read(&around.join("mine.txt")), "changed");
+    });
+}
+
+/// Rex can end with its last session.
+#[test]
+fn a_terminal_that_ends_with_its_last_place_is_fine() {
+    play_only_on("rex", |s| {
+        prepared(s);
+        s.on_close(": > \"$STUB/down\"");
+        let said = ends(s.real_run(&[]), 0);
+        assert!(said.contains("has closed the place"), "{said}");
+    });
+}
+
 /// pefleet could take a place for closed that is still there.
 #[test]
 fn a_place_that_the_terminal_still_lists_is_a_no() {
@@ -132,9 +226,10 @@ fn a_run_that_takes_too_long_or_is_cut_off_closes_its_worker() {
         assert!(said.contains("not within 2 s"), "{said}");
         nothing_else_is_left(s);
 
+        let before = s.opened();
         let mut command = s.real_run(&[]);
         let running = command.stdout(Stdio::piped()).spawn().unwrap();
-        s.wait_until("the second worker has started", || s.opened() == 2);
+        s.wait_until("the next worker has started", || s.opened() > before);
         // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
         unsafe { libc::kill(running.id().cast_signed(), libc::SIGTERM) };
         let output = running.wait_with_output().unwrap();

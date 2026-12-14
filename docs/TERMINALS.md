@@ -90,7 +90,7 @@ What is different from the other terminals:
 
 ## What has been tested
 
-pefleet depends on details of the terminals and of Claude Code, and each of them can change with an update. These are the newest versions with which a goal with two steps and a gate has run from `add` to the cleaning up, checked by `tests/real-run.sh` in the repository:
+pefleet depends on details of the terminals and of Claude Code, and each of them can change with an update. `tests/real-run.sh` in the repository lets a real agent do a goal with two steps and a gate, from `add` to the cleaning up. This table has the newest versions with which that went well:
 
 | Terminal | Claude Code | pefleet | System | Day |
 |---|---|---|---|---|
