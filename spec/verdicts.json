@@ -619,5 +619,68 @@
       "kind": "wait",
       "text": "the worker of a is on an errand from w/x, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
     }
+  },
+  {
+    "name": "a rejection of a commit, and nobody knows where the branch is",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "reject",
+      "goal": "a",
+      "text": "again",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000, "commit": "abc"}
+    },
+    "refuse": {"kind": "no", "text": "nobody knows at which commit the branch of a is, and the verdict is for abc"}
+  },
+  {
+    "name": "a rejection of a commit does not cancel an errand that has made another",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {
+      "type": "reject",
+      "goal": "a",
+      "text": "again",
+      "by": {"source": "review-tool", "via": "verdict:x.json"},
+      "stop": {"gate": "look", "since": 1000, "commit": "abc"},
+      "commit": "def"
+    },
+    "refuse": {"kind": "no", "text": "the work of a has changed since: the verdict is for commit abc, and the branch is at def"}
   }
 ]

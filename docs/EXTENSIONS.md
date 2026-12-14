@@ -329,7 +329,7 @@ While the worker is on an errand:
 - The errand holds the resources of the goal and of the last work step. If they are not free, or `PEFLEET_MAX_ERRANDS` errands are open, the watcher is asked again once there is room. Errands do not count towards `PEFLEET_MAX_PARALLEL`.
 - If the errand stalls, times out, fails its checks or needs a person, it ends. You are notified, and `list` keeps the reason. The goal is not parked.
 - `approve` is refused, because the result may still change. An approving verdict file waits until the errand has ended, and then takes effect, whether the errand succeeded or not. One that names a [`commit`](GATES.md#gate-verdicts-from-other-tools) does not count any more if the errand has made another.
-- `reject`, `done` and `reset` cancel the errand. pefleet cannot interrupt the worker, so it may still be busy with it for a while. The request for the next step tells it to stop.
+- `reject`, `done` and `reset` cancel the errand. So does a rejecting verdict file, unless it names a `commit` and the errand has made another by then. pefleet cannot interrupt the worker, so it may still be busy with it for a while. The request for the next step tells it to stop.
 - `rm` is refused, and `clean` keeps the goal.
 
 A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, or its terminal does not answer, `list` says so. pefleet does not start a new one just to watch.

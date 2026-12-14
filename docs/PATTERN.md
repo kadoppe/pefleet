@@ -1433,7 +1433,8 @@ and logged.
 - Repeats of a verdict that was already applied (the goal has left the gate by then, so the rules
   above catch them)
 
-The final check whether a verdict applies happens inside the write to the queue. If a person decided
+The final check whether a verdict applies happens inside the write to the queue. Only the commit of the
+branch is looked up just before that, because git is not asked under the lock. If a person decided
 by command between reading and writing, nothing changes. Each file is claimed by renaming it before
 it is processed, so that a daemon and a manual round running at the same time do not process it
 twice.

@@ -167,16 +167,16 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 | Key | Meaning |
 |---|---|
 | `goal`, `gate`, `since` | Which stop the verdict is for. Copy them from `gates`. Required |
-| `commit` | The commit that was reviewed, with its full name as in `gates`. If the branch of the goal is at another one when the verdict is applied, the verdict changes nothing. Without it, or with `null`, the verdict counts for whatever is on the branch by then |
+| `commit` | The commit that was reviewed, with its full name as in `gates`. If the branch of the goal is at another one when the verdict is applied, or git cannot say where it is, the verdict changes nothing. Without it, or with `null`, the verdict counts for whatever is on the branch by then |
 | `verdict` | `approve` or `reject`. Required |
 | `feedback` | What to fix. Required for `reject` |
 | `to` | The work step to go back to. Defaults to the one before the gate |
 | `source` | Who decided. Kept in the queue and the log |
 
-**Give the `commit` if somebody can work on the branch during the review,** or if the answer can take long. Take the one that your tool has shown to the reviewer, so read `gates` before the review and not when the answer is there. It covers only what is committed. A design in the directory of the goal, for example, can change without it.
+**Give the `commit` if somebody can work on the branch during the review,** or if the answer can take long. Take the one that your tool has shown to the reviewer, and not what `gates` says when the answer is there. `commit` in `gates` is where the goal arrived, or where an errand that succeeded has left it. If somebody has added commits since, only the tip of `branch` has them, so show and name that one. It covers only what is committed. A design in the directory of the goal, for example, can change without it.
 
 A verdict has the same effect as the `approve` and `reject` commands. Applied files move to `verdicts/applied/`. A file that is malformed, or is for another gate, an earlier stop at the same gate or another commit, changes nothing. It moves to `verdicts/ignored/`, with the reason in a `.reason` file next to it.
 
 Any program that can write to this directory can pass a gate, and its feedback goes into the worker's prompt. Decide in your adapter whose verdicts to forward.
 
-[examples/verdict-adapter.sh](../examples/verdict-adapter.sh) is an adapter for a made-up review tool. For a real one, change the part that reads the result.
+[examples/verdict-adapter.sh](../examples/verdict-adapter.sh) is an adapter for a made-up review tool. For a real one, change the part that reads the result. It names no `commit`, because its tool does not say which one was reviewed.

@@ -54,10 +54,15 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
     let event = read(&claimed, name).map_err(Halt::Refused);
     let settled = event.and_then(|mut event| {
         let queue = engine.store.read()?;
-        if let Event::Approve { goal, commit, .. } | Event::Reject { goal, commit, .. } = &mut event
-            && let Some(goal) = queue.goal(goal)
-        {
-            *commit = facts::branch_tip(&engine.settings, goal);
+        match &mut event {
+            // A rejection needs it only for the comparison.
+            Event::Reject { stop, .. } if !names_commit(stop.as_ref()) => {}
+            Event::Approve { goal, commit, .. } | Event::Reject { goal, commit, .. } => {
+                if let Some(goal) = queue.goal(goal) {
+                    *commit = facts::branch_tip(&engine.settings, goal);
+                }
+            }
+            _ => {}
         }
         Ok(engine.settle(&event, &mut |_| Ok(()))?)
     });
@@ -182,6 +187,10 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
             commit: String::new(),
         },
     })
+}
+
+fn names_commit(stop: Option<&Stop>) -> bool {
+    stop.is_some_and(|stop| stop.commit.is_some())
 }
 
 /// A commit as git and `gates` name it, with SHA-1 or SHA-256. A short name could never equal the tip of the branch.
