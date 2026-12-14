@@ -241,3 +241,26 @@ fn the_readme_leads_to_every_page_in_docs() {
     unknown.retain(|file| !links.iter().any(|to| to.split('#').next() == Some(**file)));
     assert!(unknown.is_empty(), "no link in README.md: {unknown:#?}");
 }
+
+/// A person can set what has a default there, and finds it only in the documentation.
+#[test]
+fn the_settings_of_the_shipped_extensions_are_on_a_page() {
+    let files = files();
+    let text = |start: &'static str| {
+        let files = files.iter().filter(move |file| file.starts_with(start));
+        files
+            .map(|file| read(&root().join(file)))
+            .collect::<String>()
+    };
+    let (extensions, docs) = (text("extensions/"), text("docs/"));
+    let parts = extensions.split("${PEFLEET_").skip(1);
+    let named = parts.filter_map(|part| part.split_once(":="));
+    let is_name = |name: &str| name.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+    let names: Vec<_> = named
+        .filter(|(name, _)| is_name(name))
+        .map(|(name, _)| format!("`PEFLEET_{name}"))
+        .collect();
+    assert!(names.len() > 5, "only {names:?} found");
+    let missing: Vec<_> = names.iter().filter(|name| !docs.contains(*name)).collect();
+    assert!(missing.is_empty(), "on no page in docs/: {missing:?}");
+}

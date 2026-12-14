@@ -354,6 +354,8 @@ For a conflict, the worker merges the base into the lowest open branch and that 
 
 `PEFLEET_GITHUB_CI_IGNORE` is an extended regular expression for the names of checks that do not matter, for example `^(coverage|review)`. It is empty by default, so all matter. If it is not valid, you are notified that the watcher is broken. **Ignore checks that can stay unfinished**, such as a status that waits for an approval. Until they end, `github/ci` reports no failure at all. If several checks have the same name, workflow and event, only the one that started last counts, as in `gh pr checks`.
 
+`PEFLEET_GITHUB_RETRY_SECS` is for `github/conflicts`. GitHub works out whether a pull request can be merged only when somebody asks. If it is not ready, the watcher asks again after this many seconds, `2` by default. After three tries in all, it looks again at the next interval. The waiting counts towards `PEFLEET_EXTENSION_TIMEOUT_SECS`. This setting [can still change](STABILITY.md#not-yet).
+
 Both watchers and the checks `github/pr` and `github/screenshots` use the [GitHub CLI](https://cli.github.com/). It has to be logged in (`gh auth login`) for the user and in the environment that the daemon runs in, and to be allowed to read pull requests, checks and commit statuses. The login that `gh auth login` creates in the browser is enough. Others report that fine-grained personal access tokens cannot read checks. We have not tried them. For GitHub Enterprise, log in to its host.
 
 If GitHub cannot be asked, or the answer is not as expected, the watchers look again at the next interval and tell nobody, even if `gh` is logged out. The last answer is in `$PEFLEET_HOME/extension-logs/<goal>.github.conflicts.out` and `<goal>.github.ci.out`.
