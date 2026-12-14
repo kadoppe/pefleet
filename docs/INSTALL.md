@@ -18,7 +18,7 @@ You also need:
 - git 2.38 or later, if you use these two. Ubuntu 22.04 has 2.34, so install a newer one there if you need them. bash, jq and tmux are new enough there, and all four are in Ubuntu 24.04 and Debian 13.
 - macOS or Linux. On Ubuntu 24.04 (arm64), pefleet 0.7.0 has run in tmux 3.4 [with a stand-in for the agent](TERMINALS.md#what-has-been-tested). Nobody has used it on Linux with a real agent, or with Herdr or Rex.
 
-Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
+Versions tried on macOS: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
 
 [`pefleet doctor`](REFERENCE.md#check-or-doctor) says whether the terminal, the agent and git are there, and jq and the GitHub CLI if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux shows when a goal starts.
 
@@ -26,7 +26,7 @@ Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
 
 Each release has an archive for Macs with Apple silicon, and for Linux on arm64 and x86_64. 0.6.0 was the last version with one for Intel Macs. On an Intel Mac, you can build pefleet from source as shown below, but nobody tests it there.
 
-On Ubuntu 22.04 and 24.04 and on Debian 13, with the package of a release, for arm64 and amd64. Releases after 0.7.0 have one. Download `pefleet_<version>_<arch>.deb` from the [releases](https://github.com/kadoppe/pefleet/releases). `dpkg --print-architecture` says which one is yours.
+On Ubuntu 22.04 and 24.04 and on Debian 13, with the package of a release, for arm64 and amd64. Releases after 0.7.0 have one. As long as 0.7.0 is the latest, take the archive below. Download `pefleet_<version>_<arch>.deb` from the [releases](https://github.com/kadoppe/pefleet/releases). `dpkg --print-architecture` says which one is yours.
 
 ```bash
 sudo apt install ./pefleet_<version>_<arch>.deb
@@ -34,7 +34,7 @@ sudo apt install ./pefleet_<version>_<arch>.deb
 
 This brings git, and jq too unless you have switched off recommended packages. tmux and the GitHub CLI are only suggested, so install them yourself if you use them. There is no apt repository, so **this package does not update itself**, and `apt upgrade` never finds a new version. `sudo apt remove pefleet` removes everything but your queues. Run `pefleet stop` for each queue first, because a daemon that runs goes on without it.
 
-With Homebrew, on Apple silicon and on Linux. This brings jq if your system has none.
+With Homebrew, on Apple silicon and on Linux. This brings jq if your Mac has none, and always on Linux. There, Homebrew also needs a C compiler, which is `sudo apt install build-essential` on Ubuntu.
 
 ```bash
 brew install kadoppe/tap/pefleet
@@ -46,12 +46,12 @@ On Linux, these commands get the archive of the latest release. The first one is
 
 ```bash
 sudo apt install curl git jq tmux
-version=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/kadoppe/pefleet/releases/latest | sed 's/.*v//')
-name="pefleet-$version-$(uname -m)-unknown-linux-musl"
-curl -fLO "https://github.com/kadoppe/pefleet/releases/download/v$version/$name.tar.gz"
-tar -xzf "$name.tar.gz"
-mkdir -p ~/.local/bin
-ln -s "$PWD/$name/pefleet" ~/.local/bin/pefleet
+version=$(curl -fsSLo /dev/null -w '%{url_effective}' https://github.com/kadoppe/pefleet/releases/latest) &&
+  name="pefleet-${version##*/v}-$(uname -m)-unknown-linux-musl" &&
+  curl -fLO "https://github.com/kadoppe/pefleet/releases/download/${version##*/}/$name.tar.gz" &&
+  tar -xzf "$name.tar.gz" &&
+  mkdir -p ~/.local/bin &&
+  ln -sf "$PWD/$name/pefleet" ~/.local/bin/pefleet
 ```
 
 Or build it from source, with Rust 1.88 or later and a C compiler. The Rust of Ubuntu 24.04 is too old, so get it from [rustup](https://rustup.rs) there, and the compiler with `sudo apt install build-essential`. Here too, the executable has to stay where it is, because it finds its files from there:
@@ -64,13 +64,13 @@ mkdir -p ~/.local/bin
 ln -s "$PWD/target/release/pefleet" ~/.local/bin/pefleet    # or another directory in your PATH
 ```
 
-On Ubuntu, `~/.local/bin` gets into the `PATH` when you log in, if it exists then. The installer of Claude Code uses it too. So log in again if the shell finds `pefleet` or `claude` only with its path.
+On Ubuntu and Debian, `~/.local/bin` gets into the `PATH` when you log in, if it exists then. The installer of Claude Code uses it too. So log in again if the shell finds `pefleet` or `claude` only with its path. On macOS, add the directory to your `PATH` yourself.
 
 `pefleet --version` prints the version. [CHANGELOG.md](../CHANGELOG.md) says what is new, and how to change over from `pefleet.sh`, the bash script that pefleet was before.
 
 ### Updating
 
-With Homebrew, `brew upgrade pefleet`. On Ubuntu and Debian, install the package of the new version in the same way as the first one.
+With Homebrew, `brew upgrade pefleet`. On Ubuntu and Debian, install the package of the new version in the same way as the first one. With the archive, run its commands again.
 
 A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet start`. Workers and the queue stay as they are. If `start` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](OPERATING.md#when-a-goal-waits-for-a-person) at the next start.
 

@@ -66,16 +66,15 @@ Restart Claude Code after that. A version older than 2.1.292 needs two commands:
   systemd-run --user --same-dir -p KillMode=process pefleet run
   ```
 
-  - Whenever you start the daemon again, use the second command in place of `pefleet start`.
+  - Whenever you start the daemon again, use the second command in place of `pefleet start`. An agent that looks after the queue has to do the same, so tell it.
+  - `systemd-run` does not say whether the daemon stays up. If `pefleet list` says that none is running, `journalctl --user -u <unit>` has the reason. `systemd-run` has printed the name of the unit.
   - It takes both. Without the first one, systemd ends the daemon soon after your last logout. With the first one alone, it still ends what `pefleet start` has started.
-  - `KillMode=process` keeps the workers. The tmux server in which they run can belong to the same unit as the daemon, and without this setting systemd ends it together with the daemon, also at `pefleet stop`. A unit file of your own needs the setting too.
-  - A unit does not have `~/.local/bin` in its `PATH`, where the installer of Claude Code puts `claude`. Add `export PATH="$HOME/.local/bin:$PATH"` to `pefleet.conf`.
+  - `KillMode=process` keeps the workers. The tmux server in which they run can belong to the same unit as the daemon, and without this setting systemd ends it together with the daemon, also at `pefleet stop`. A server that `pefleet start` has started before goes at your next logout, so change over when no worker is busy. A unit file of your own needs the setting too.
+  - A unit does not get the environment of your shell. So its `PATH` lacks `~/.local/bin`, where the installer of Claude Code puts `claude`. Put what the daemon needs into `pefleet.conf`, such as `export PATH="$HOME/.local/bin:$PATH"`. If you use `PEFLEET_HOME`, pass it on with `--setenv=PEFLEET_HOME`.
 
 ## When a goal waits for a person
 
 You get a notification when a goal waits for you at a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
-
-**On a machine without a desktop, such as a server, Rex and tmux cannot show you one.** Set `PEFLEET_NOTIFY` to [a program that reaches you](TERMINALS.md#terminals-and-agents).
 
 While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
 
