@@ -1,0 +1,144 @@
+#!/usr/bin/env bash
+# Tracker: what GitHub knows about issues, for `pefleet issues` and `pefleet add --from`. It only asks, and judges
+# nothing: whose text may be used is up to pefleet. docs/ISSUES.md describes the questions and the answers.
+# pefleet-needs: jq gh
+#   PEFLEET_GITHUB_ISSUES     the repository with the issues: owner/repository, or host/owner/repository for another
+#                             host than github.com
+#   PEFLEET_GITHUB_ACCEPTED   the label that says that an issue is accepted
+#   PEFLEET_GITHUB_CONFIG     GH_CONFIG_DIR of the account to ask with. Empty: the usual login
+set -uo pipefail
+: "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_ISSUES:=}" "${PEFLEET_GITHUB_ACCEPTED:=accepted}" "${PEFLEET_GITHUB_CONFIG:=}"
+fail() { echo "$*" >&2; exit 1; }
+later() { echo "cannot ask GitHub: ${1:-$(tr '\n' ' ' <"$dir/err")}" >&2; exit 30; }
+dir=$(mktemp -d) || exit 1; trap 'rm -rf "${dir:?}"' EXIT
+
+repository="$PEFLEET_GITHUB_ISSUES"
+case "$repository" in */*/*) ;; *) repository="github.com/$repository" ;; esac
+[[ "$repository" =~ ^([A-Za-z0-9.:-]+)/([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)$ ]] \
+  || fail "PEFLEET_GITHUB_ISSUES has to be owner/repository, and is: $PEFLEET_GITHUB_ISSUES"
+host=${BASH_REMATCH[1]} owner=${BASH_REMATCH[2]} name=${BASH_REMATCH[3]}
+if [ -n "$PEFLEET_GITHUB_CONFIG" ]; then
+  # A token in the environment would win over the account that is wanted.
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+  export GH_CONFIG_DIR="$PEFLEET_GITHUB_CONFIG"
+fi
+question=$(cat)
+
+# The first page of everything has no cursors. The query `more` gets the next ones of a single issue.
+# shellcheck disable=SC2016
+issue='
+fragment who on Actor { __typename login ... on Node { id } ... on User { databaseId } }
+fragment issue on Issue { __typename id url state title body createdAt lastEditedAt
+  repository { nameWithOwner } author { ...who } editor { ...who } labels(first: 100) { nodes { name } }
+  userContentEdits(first: 50, after: $edits) { nodes { editedAt editor { ...who } } pageInfo { hasNextPage endCursor } }
+  timelineItems(first: 50, after: $events, itemTypes: [LABELED_EVENT, RENAMED_TITLE_EVENT]) {
+    nodes { __typename ... on LabeledEvent { createdAt label { name } actor { ...who } }
+      ... on RenamedTitleEvent { createdAt actor { ...who } } }
+    pageInfo { hasNextPage endCursor } } }'
+# shellcheck disable=SC2016
+find='query($owner: String!, $name: String!, $number: Int!, $edits: String, $events: String) {
+  repository(owner: $owner, name: $name) { nameWithOwner issue(number: $number) { ...issue } } }'
+# shellcheck disable=SC2016
+items='query($owner: String!, $name: String!, $ids: [ID!]!, $edits: String, $events: String) {
+  repository(owner: $owner, name: $name) { nameWithOwner } nodes(ids: $ids) { __typename ...issue } }'
+# shellcheck disable=SC2016
+labeled='query($owner: String!, $name: String!, $label: String!, $page: String, $edits: String, $events: String) {
+  viewer { ...who } repository(owner: $owner, name: $name) { nameWithOwner
+    issues(first: 50, after: $page, states: OPEN, labels: [$label]) { nodes { ...issue } pageInfo { hasNextPage endCursor } } } }'
+# shellcheck disable=SC2016
+more='query($ids: [ID!]!, $edits: String, $events: String) { nodes(ids: $ids) { __typename ...issue } }'
+
+# Put the answer to a query ($1) with these variables ($2) into the file answer. An issue that is gone is no failure:
+# it is null, and then gh fails although there is an answer. The header asks for IDs in the new form. Without it, old
+# issues have another ID, until GitHub changes that.
+ask() {
+  jq -n --arg query "$1 $issue" --argjson variables "$2" '{$query, $variables}' \
+    | "$PEFLEET_GH" api graphql --hostname "$host" -H "X-Github-Next-Global-ID: 1" --input - >"$dir/answer" 2>"$dir/err" \
+    || jq -e '(.data | type) == "object" and all(.errors[]; .type == "NOT_FOUND")' "$dir/answer" >/dev/null 2>&1 || later
+  jq -e '(.data | type) == "object"' "$dir/answer" >/dev/null 2>&1 || later "unexpected answer"
+}
+variables() { jq -cn --arg owner "$owner" --arg name "$name" --arg label "$PEFLEET_GITHUB_ACCEPTED" '{$owner, $name} + '"$1" "${@:2}"; }
+# Add issues from the answer to those in the file found, one per line. $1: where they are. Those of another repository,
+# or what is no issue, do not count.
+keep() {
+  jq -e '.data.repository.nameWithOwner | type == "string"' "$dir/answer" >/dev/null \
+    || fail "there is no repository $owner/$name on $host, or this account cannot see it"
+  jq -c '.data.repository.nameWithOwner as $here | .data | '"$1"' | select(. != null)
+    | select(.__typename == "Issue" and .repository.nameWithOwner == $here)' "$dir/answer" >>"$dir/found" || later "unexpected answer"
+}
+: >"$dir/found"
+
+case "${1:-}" in
+  find)
+    url=$(jq -r '.url | strings' <<<"$question") || exit 1
+    lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
+    # The address decides which host is asked, so only the one from the settings counts.
+    [ "$(lower "${url%/*}")" = "$(lower "https://$host/$owner/$name/issues")" ] && [[ "${url##*/}" =~ ^[1-9][0-9]{0,8}$ ]] \
+      || fail "this is no issue of $owner/$name, whose addresses look like https://$host/$owner/$name/issues/1: $url"
+    # shellcheck disable=SC2016
+    ask "$find" "$(variables '{$number}' --argjson number "${url##*/}")"
+    keep .repository.issue
+    [ -s "$dir/found" ] || fail "there is no issue at $url, or this account cannot see it" ;;
+  look)
+    while IFS= read -r ids; do
+      [ -n "$ids" ] || continue
+      # shellcheck disable=SC2016
+      ask "$items" "$(variables '{$ids}' --argjson ids "$ids")"
+      keep '.nodes[]'
+    done <<<"$(jq -c '[.items[] | strings | select(startswith("github:")) | ltrimstr("github:")]
+      | range(0; length; 50) as $i | .[$i:$i + 50]' <<<"$question")"
+    page=null
+    while :; do
+      # shellcheck disable=SC2016
+      ask "$labeled" "$(variables '{$label, $page}' --argjson page "$page")"
+      jq -c '.data.viewer' "$dir/answer" >"$dir/me"
+      [ "$(jq '.accepted == true' <<<"$question")" = true ] || break
+      keep '.repository.issues.nodes[]'
+      page=$(jq -c '.data.repository.issues.pageInfo | if .hasNextPage then .endCursor else empty end' "$dir/answer")
+      [ -n "$page" ] || break
+    done ;;
+  *) fail "usage: github find|look, with the question as JSON on standard input" ;;
+esac
+
+# An issue can come twice: because it was asked for, and because it has the label.
+jq -s -c 'unique_by(.id)[]' "$dir/found" >"$dir/issues" || later "unexpected answer"
+# An edit that is left out here could not be noticed later, so get all of them.
+while :; do
+  next=$(jq -s -c 'if all(.[] | .userContentEdits, .timelineItems; (.pageInfo.hasNextPage | type) == "boolean" and all(.nodes[]; . != null)) then . else error("incomplete") end
+    | first(.[] | select(.userContentEdits.pageInfo.hasNextPage or .timelineItems.pageInfo.hasNextPage))
+    | {ids: [.id], edits: .userContentEdits.pageInfo.endCursor, events: .timelineItems.pageInfo.endCursor}' "$dir/issues") || later "unexpected answer"
+  [ -n "$next" ] || break
+  ask "$more" "$next"
+  jq -c --slurpfile answer "$dir/answer" '
+    def and_then($new): .nodes += $new.nodes
+      | .pageInfo = {hasNextPage: $new.pageInfo.hasNextPage, endCursor: ($new.pageInfo.endCursor // .pageInfo.endCursor)};
+    ($answer[0].data.nodes[0] | if (.id | type) == "string" then . else error("it is gone") end) as $new
+    | if .id != $new.id then . else .userContentEdits |= and_then($new.userContentEdits) | .timelineItems |= and_then($new.timelineItems) end' \
+    "$dir/issues" >"$dir/with-more" || later "unexpected answer"
+  mv "$dir/with-more" "$dir/issues"
+done
+
+# Only a person has a number, so that nothing else can have the ID of one. Who has deleted their account is nobody.
+# Besides the edits, the history has the first version of the text, as soon as there is a second one.
+# shellcheck disable=SC2016
+form='
+def who: if . == null then {id: "github:deleted", name: "ghost"}
+  elif .__typename == "User" and (.databaseId | type) == "number" then {id: "github:\(.databaseId)", name: .login}
+  elif .__typename != "User" and (.id | type) == "string" then {id: "github:\(.id)", name: .login}
+  else error("nobody") end;
+def time: fromdateiso8601;
+def issue: .createdAt as $created | {
+  item: "github:\(.id)", url, open: (.state == "OPEN"), title, text: .body, author: (.author | who),
+  edits: ([(.userContentEdits.nodes[] | select(.editedAt != $created) | {by: (.editor | who), at: (.editedAt | time)}),
+    (select(.lastEditedAt != null) | {by: (.editor | who), at: (.lastEditedAt | time)}),
+    (.timelineItems.nodes[] | select(.__typename == "RenamedTitleEvent") | {by: (.actor | who), at: (.createdAt | time)})]
+    | unique | sort_by(.at)),
+  accepted: (if any(.labels.nodes[]; .name | ascii_downcase == $label) then
+      [.timelineItems.nodes[] | select(.__typename == "LabeledEvent" and (.label.name | ascii_downcase) == $label)]
+      | max_by(.createdAt) | if . == null then null else {by: (.actor | who), at: (.createdAt | time)} end
+    else null end)};'
+case "$1" in
+  find) jq -c --arg label "$PEFLEET_GITHUB_ACCEPTED" '($label | ascii_downcase) as $label | '"$form"' issue' "$dir/issues" ;;
+  look) jq -s -c --arg label "$PEFLEET_GITHUB_ACCEPTED" --slurpfile me "$dir/me" '($label | ascii_downcase) as $label | '"$form"' {me: ($me[0] | who), issues: map(issue)}' "$dir/issues" ;;
+esac >"$dir/out" 2>"$dir/err" || later "unexpected answer"
+cat "$dir/out"

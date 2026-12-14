@@ -250,7 +250,7 @@ impl Work {
     }
 }
 
-fn read(path: &Path) -> String {
+pub fn read(path: &Path) -> String {
     String::from_utf8_lossy(&fs::read(path).unwrap_or_default()).into_owned()
 }
 
@@ -274,6 +274,10 @@ fn environment(
     };
     let attempts = get(goal.get("attempts"), &text(&duty.name));
     let arrival = get(goal.get("reached"), &text(&duty.name));
+    let rejected = goal.rejected_bases();
+    let rejected: Vec<String> = rejected
+        .map(|(id, commit)| format!("{id} {commit}"))
+        .collect();
     let session = facts::session(&settings.harness(), goal);
     let about = [
         ("ID", goal.id().into()),
@@ -284,6 +288,7 @@ fn environment(
         ("WORKDIR", own(goal.get("workdir"))),
         ("BASE", own(goal.get("base_commit"))),
         ("TARGET", own(goal.get("target"))),
+        ("REJECTED_BASES", rejected.join("\n").into()),
         ("STATUS", own(goal.get("status"))),
         ("TRANSCRIPT", session.unwrap_or_default().into()),
     ]
@@ -316,6 +321,20 @@ fn environment(
     all
 }
 
+/// All settings, for a program that is about no goal. A worker or another extension can have called pefleet, and what
+/// its environment says about a goal is none of the settings.
+pub fn environment_without_goal(settings: &Settings) -> Vec<(OsString, Option<OsString>)> {
+    let about = ["PEFLEET_GOAL_", "PEFLEET_STEP_", "PEFLEET_ERRAND_"];
+    let about_goal =
+        |name: &str| name == "PEFLEET_STEP" || about.iter().any(|part| name.starts_with(part));
+    let all = settings.values().iter();
+    let all = all.map(|(name, value)| {
+        let value = (!about_goal(name)).then(|| value.clone());
+        (name.into(), value)
+    });
+    all.chain([("PEFLEET_SNAPSHOT".into(), None)]).collect()
+}
+
 /// What the output says, short enough for a request
 fn message(output: &str) -> String {
     let message: String = plain(output).chars().take(4000).collect();
@@ -323,7 +342,7 @@ fn message(output: &str) -> String {
 }
 
 /// The last lines of an output, on one line
-fn last_words(output: &str) -> String {
+pub fn last_words(output: &str) -> String {
     let output = plain(output);
     let lines: Vec<&str> = output.trim().lines().collect();
     let last = lines[lines.len().saturating_sub(3)..].join(" ");

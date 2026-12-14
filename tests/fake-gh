@@ -6,12 +6,41 @@
 #   mergeable   default MERGEABLE. With an array, each call takes the first element, and the last one stays
 #   baseTip     the commit that its base is at now
 #   checks      the checks of its last commit, in pages of two
+#
+# The issues are in $STUB/gh-issues.json, in the form of the API. Only labels, userContentEdits and timelineItems are
+# plain arrays there, and the last two come in pages of two, as the list of issues does.
 tr '\n' ' ' <<<"$*" >> "$STUB/gh-calls.log"; echo >> "$STUB/gh-calls.log"
 [ ! -e "$STUB/gh-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 prs="$STUB/gh.json"; [ -e "$prs" ] || echo '[]' > "$prs"
 change() { jq --arg u "$1" "map(if .url == \$u then $2 else . end)" "$prs" > "$prs.tmp" && mv "$prs.tmp" "$prs"; }
 
+# Queries about issues come as JSON. Their variables say what is wanted.
+issues() {
+  local input; input=$(cat)
+  jq -c . <<<"$input" >> "$STUB/gh-input.log"
+  [ ! -e "$STUB/gh-answer" ] || { cat "$STUB/gh-answer"; return; }
+  local answer; answer=$(jq -c --argjson input "$input" '
+    $input.variables as $v | . as $all
+    | def page($after; $n): (($after // "0") | tonumber) as $from
+        | {nodes: .[$from:$from + $n], pageInfo: {hasNextPage: (length > $from + $n), endCursor: "\([$from + $n, length] | min)"}};
+      def shown: .labels |= {nodes: map({name: .})} | .userContentEdits |= page($v.edits; 2) | .timelineItems |= page($v.events; 2);
+      (if $v.owner then {repository: (if any($all[]; .repository.nameWithOwner == "\($v.owner)/\($v.name)")
+        then {nameWithOwner: "\($v.owner)/\($v.name)"} else null end)} else {} end) as $base
+    | if $v.number then ([$all[] | select(.url | endswith("/issues/\($v.number)"))][0] | if . then shown else null end) as $one
+        | {data: ($base | if .repository then .repository.issue = $one else . end)}
+          + (if $one and $base.repository then {} else {errors: [{type: "NOT_FOUND"}]} end)
+      elif $v.ids then ($v.ids | map(. as $id | [$all[] | select(.id == $id)][0] | if . then shown else null end)) as $nodes
+        | {data: ($base + {nodes: $nodes})} + (if all($nodes[]; .) then {} else {errors: [{type: "NOT_FOUND"}]} end)
+      elif $v.label then {data: ($base + {viewer: {__typename: "User", login: "ada", id: "U_1", databaseId: 1}}
+        | .repository.issues = ([$all[] | select(.state == "OPEN" and any(.labels[]; ascii_downcase == ($v.label | ascii_downcase)))] | page($v.page; 2) | .nodes |= map(shown)))}
+      else error("fake-gh: unsupported query") end' "$STUB/gh-issues.json") || exit 2
+  echo "$answer"
+  # An answer with errors makes the real one fail, also if there is data in it.
+  ! jq -e .errors >/dev/null <<<"$answer" || { echo "gh: Could not resolve to a node" >&2; exit 1; }
+}
+
 graphql() {
+  case "$*" in *" --input -") issues; return ;; esac
   local host="" pages=".[0]" query="" url="" pr
   while [ $# -gt 0 ]; do
     case "$1 ${2:-}" in

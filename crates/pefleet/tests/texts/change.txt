@@ -54,22 +54,22 @@ $ pefleet change nobody --first
 ! pefleet: no such goal: nobody
 (exit code 1)
 $ pefleet change
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change --first
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy --after ,
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy --prompt 
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy --first --ahead-of guide
-! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT] [--pipeline NAME]
+! pefleet: usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]
 (exit code 1)
 $ pefleet change tidy --ahead-of
 ! pefleet: unknown option, or one without a value: --ahead-of

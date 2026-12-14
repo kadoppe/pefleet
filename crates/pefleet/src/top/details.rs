@@ -4,10 +4,10 @@ use serde_json::Value;
 
 use super::choice::Page;
 use super::full::{AMBER, Area, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, SMALLEST, ago, panel};
-use super::object::{Steps, at_dialog, holds_up, list, number, text, words};
+use super::object::{self, Steps, at_dialog, holds_up, list, number, text, words};
 use super::panels::{doing, needs, quiet};
 use super::rows::{Place, Row, clear, keys, piece, put, wrap};
-use super::small::{KEYS, mark};
+use super::small::{DIFF, KEYS, mark};
 use crate::screen::{Color, Grid, Style, columns};
 
 /// Where the texts begin, after what they are about
@@ -28,6 +28,10 @@ pub fn over(grid: &mut Grid, object: &Value, look: &Look, page: &Page) {
         Page::Goal(_) => "GOAL",
         _ => "HELP",
     };
+    let has_diff = match page {
+        Page::Goal(name) => object::goal(object, name).and_then(object::diff).is_some(),
+        _ => false,
+    };
     if width < SMALLEST.0 || height < SMALLEST.1 {
         let place = Place {
             x: 0,
@@ -46,7 +50,9 @@ pub fn over(grid: &mut Grid, object: &Value, look: &Look, page: &Page) {
                 ..place
             },
         );
-        keys(grid, height - 1, &[("esc", "back"), KEYS[2], KEYS[3]]);
+        let first = [("esc", "back"), DIFF];
+        let first = &first[..if has_diff { 2 } else { 1 }];
+        keys(grid, height - 1, &[first, &KEYS[2..]].concat());
         return;
     }
     let wide = (width - 8).min(WIDEST);
@@ -66,7 +72,12 @@ pub fn over(grid: &mut Grid, object: &Value, look: &Look, page: &Page) {
         height: high,
     };
     clear(grid, around);
-    panel(grid, look, area, (title, CYAN), "esc back", 0.5);
+    let right = if has_diff {
+        "d diff   esc back"
+    } else {
+        "esc back"
+    };
+    panel(grid, look, area, (title, CYAN), right, 0.5);
     let inside = Place {
         x: area.x + 1,
         y: area.y + 1,
@@ -183,8 +194,7 @@ fn about(title: &str, lines: Vec<String>, color: Color) -> Vec<Row> {
 fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize) -> Vec<Row> {
     let clock: String = look.time(look.now).chars().take(5).collect();
     let clock = piece(width.saturating_sub(5), clock, Style::bold(INK));
-    let mut goals = list(object, "goals").iter();
-    let Some(goal) = goals.find(|goal| text(goal, "goal") == name) else {
+    let Some(goal) = object::goal(object, name) else {
         let name = piece(1, name, Style::bold(INK));
         let gone = piece(name.end() + 3, "is not in the queue any more", MID);
         return vec![vec![name, gone, clock]];
@@ -366,6 +376,7 @@ fn help(look: &Look) -> Vec<Row> {
         ),
         line("enter", "open it", false),
         line("esc", "back", false),
+        line("d", "what the goal has changed, in the pager of git", false),
         line("t T", "a longer or a shorter time in TRACE and FLOW", true),
         line("m", "stop what only decorates, or let it move again", true),
         line("tab", "the next queue alone, or all again", false).filter(|_| look.many),

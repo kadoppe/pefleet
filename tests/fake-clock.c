@@ -3,11 +3,24 @@
 //
 // $STUB/slept has the seconds that the machine has slept. The test can change it at any time. The clocks that go on
 // during sleep are ahead by so much, and all others are as they are.
+//
+// Only the first process gets them, since this takes the variable out of the environment. On macOS, a program for
+// another architecture cannot load the library and does not start with it, and those of the system are arm64e. System
+// Integrity Protection takes the variable away from them, but it is not on everywhere.
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifdef __APPLE__
+#define NAMED_BY "DYLD_INSERT_LIBRARIES"
+#else
+#define NAMED_BY "LD_PRELOAD"
+#endif
+
+// Before `main`, so that the program never sees the variable and cannot pass it on
+__attribute__((constructor)) static void stay_here(void) { unsetenv(NAMED_BY); }
 
 static time_t slept(void) {
   char path[1024], text[32] = "";

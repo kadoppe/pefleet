@@ -231,9 +231,13 @@ pub enum Event {
 
     // --- The queue ---
     Add {
+        /// With `from`, it is made from an issue. [`admit`](crate::issues::admit) has allowed that.
         goal: Map,
         #[serde(default)]
         place: Option<Spot>,
+        /// Make another goal from an issue that was taken before.
+        #[serde(default)]
+        again: bool,
     },
     /// A person changes a goal that is in the queue, all of it or nothing. It has no stamp: whoever gets the lock first
     /// wins, so a goal that is being launched by then refuses what comes too late.

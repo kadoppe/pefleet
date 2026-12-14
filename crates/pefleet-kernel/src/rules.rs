@@ -111,6 +111,28 @@ impl Goal {
         traces.iter().any(|key| !self.get(key).is_null())
     }
 
+    /// Can the goal have a branch or a place already that the next launch goes on with? Otherwise it starts from what the
+    /// goals in `after` have then.
+    pub(crate) fn has_a_start(&self) -> bool {
+        // The base is recorded before the worktree.
+        !self.get("base_commit").is_null() || self.has_traces()
+    }
+
+    /// The goals that were rejected after this one had started from their work, each with a commit of that work. The
+    /// commit tells whether the work is still in this goal, and whether it has landed since. No rule can see that.
+    pub fn rejected_bases(&self) -> impl Iterator<Item = (&str, &str)> {
+        let bases = items(self.get("rejected_bases")).iter();
+        bases.filter_map(|base| Some((get(base, "goal").as_str()?, get(base, "commit").as_str()?)))
+    }
+
+    fn add_rejected_base(&mut self, goal: &str, commit: &str, now: Time) {
+        // It has started from the first one.
+        if self.rejected_bases().all(|(known, _)| known != goal) {
+            let base = json!({"goal": goal, "commit": commit, "at": now});
+            self.push("rejected_bases", base);
+        }
+    }
+
     /// How many of its steps the goal has begun. These stay as they are if it gets another pipeline. A step that only
     /// waits for its turn has not begun. If that is not certain, it counts as begun, because what a worker has done for
     /// it must not get lost.
@@ -936,6 +958,9 @@ impl Queue {
     ) {
         let Some(goal) = self.goal(id) else { return };
         let taken = self.taken_at(goal, to, config);
+        for (other, commit) in self.started_from(id, to) {
+            self.update(&other, |g| g.add_rejected_base(id, &commit, now));
+        }
         self.update(id, |g| {
             let kept = g.holds(config.park_holds);
             let target = g.step(to).map_or("null".into(), |s| s.name());
@@ -964,6 +989,103 @@ impl Queue {
             ]);
             g.del_in("adopted", "note");
         });
+    }
+
+    /// The goals that have started from work of this one that a rejection back to `to` is about, or from another such
+    /// goal. Each comes with the commit at which this one had reached the step that they waited for.
+    fn started_from(&self, id: &str, to: usize) -> Vec<(String, String)> {
+        let Some(rejected) = self.goal(id) else {
+            return Vec::new();
+        };
+        // What passed a gate after it was there is still approved if the goal only goes back to a step after that. Without
+        // a gate in between, the rejection can be about all that was done so far: the last work step is often one that
+        // only tests.
+        let is_meant = |at: usize| {
+            let mut between = (at..rejected.step_idx()).filter_map(|i| rejected.step(i));
+            to < at || !between.any(|step| step.is_gate())
+        };
+        let directly = |goal: &Goal| {
+            let after = strings(goal.get("after")).filter_map(|dep| {
+                let (other, step) = dependency(&dep);
+                let at = rejected.step_pos(step.filter(|_| other == id)?)?;
+                let commit = get(get(rejected.get("reached"), step?), "commit").as_str()?;
+                (is_meant(at) && !commit.is_empty()).then(|| (at, commit.to_string()))
+            });
+            // With several, the latest has the others in it.
+            after.max_by_key(|(at, _)| *at).map(|(_, commit)| commit)
+        };
+        let mut found: Vec<(String, String)> = Vec::new();
+        loop {
+            let next = self.goals().iter().find_map(|goal| {
+                let begun = goal.has_a_start() || goal.status() == Status::Launching;
+                let new = goal.id() != id && found.iter().all(|(known, _)| known != goal.id());
+                // With a base of its own, it only waits for the goals in `after`.
+                if !begun || !new || goal.text("base").is_some() {
+                    return None;
+                }
+                let through = || {
+                    let mut after = strings(goal.get("after"));
+                    after.find_map(|dep| {
+                        let mut known = found.iter();
+                        known.find(|(known, _)| known == dependency(&dep).0)
+                    })
+                };
+                let commit = directly(goal).or_else(|| through().map(|(_, commit)| commit.clone()));
+                Some((goal.id().to_string(), commit?))
+            });
+            match next {
+                Some(next) => found.push(next),
+                None => return found,
+            }
+        }
+    }
+
+    /// A goal starts for the first time, or with nothing left of an earlier start. What it starts from was not
+    /// rejected since, unless another goal has brought that along.
+    pub(crate) fn settle_rejected_bases(&mut self, id: &str, now: Time) {
+        let Some(goal) = self.goal(id).filter(|g| !g.has_a_start()) else {
+            return;
+        };
+        let after = strings(goal.get("after")).filter(|_| goal.text("base").is_none());
+        let others = after.filter_map(|dep| self.goal(dependency(&dep).0));
+        let brought = others.flat_map(Goal::rejected_bases);
+        let brought: Vec<(String, String)> = brought
+            .map(|(goal, commit)| (goal.into(), commit.into()))
+            .collect();
+        self.update(id, |g| {
+            g.del(&["rejected_bases"]);
+            for (goal, commit) in &brought {
+                g.add_rejected_base(goal, commit, now);
+            }
+        });
+    }
+
+    /// The goals from whose rejected work this one has started, separated by commas, and whether new work can still come
+    /// from all of them. One that went through to its end does not count any more: its new work is there to be merged.
+    fn rejected_below(&self, goal: &Goal) -> Option<(String, bool)> {
+        let is_done = |g: &Goal| matches!(g.status(), Status::Done { .. });
+        // `done` by a person leaves no `done_at`, or one from before.
+        let is_through =
+            |g: &Goal| is_done(g) && g.int("done_at") >= g.int("marked_by_human_at").max(1);
+        let bases = goal.rejected_bases().map(|(id, _)| (id, self.goal(id)));
+        // One that is gone was removed by a person: cleaning up leaves those that others name in `after`.
+        let left = bases.filter(|(_, other)| !other.is_some_and(is_through));
+        let left: Vec<_> = left.collect();
+        let names: Vec<&str> = left.iter().map(|(id, _)| *id).collect();
+        let go_on = left
+            .iter()
+            .all(|(_, other)| other.is_some_and(|g| !is_done(g)));
+        (!names.is_empty()).then(|| (names.join(", "), go_on))
+    }
+
+    /// What a person has to know before they approve a goal that was built on rejected work
+    pub fn rejected_base_note(&self, goal: &Goal) -> Option<String> {
+        let (names, go_on) = self.rejected_below(goal)?;
+        let what = format!("it started from work of {names} that was rejected later");
+        Some(match go_on {
+            true => format!("{what}. Better approve it when {names} is done"),
+            false => what,
+        })
     }
 
     /// What `run` has to know at the end of a round, from one look at the queue

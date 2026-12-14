@@ -54,6 +54,93 @@
     "refuse": {"kind": "no", "text": "several goals use the branch pefleet/a: a, b"}
   },
   {
+    "name": "a goal is made from an issue, and both get into the queue together",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}},
+    "added": [{"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 10000}}},
+    "do": [{"reply": "Added a, from https://x.invalid/1"}]
+  },
+  {
+    "name": "an issue that was taken is taken",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}},
+    "refuse": {"kind": "no", "text": "this issue was taken before, by a (done). For another goal from it: --again"}
+  },
+  {
+    "name": "an issue stays taken when its goals have left the queue, also if another goal has got the ID since",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending"}, {"id": "c", "prompt": "do c", "status": "park", "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b", "c"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "d", "prompt": "do d", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}},
+    "refuse": {"kind": "no", "text": "this issue was taken before, by a (no longer in the queue), b (no longer in the queue), c (park). For another goal from it: --again"}
+  },
+  {
+    "name": "another goal from an issue that was taken",
+    "now": 10000,
+    "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
+    "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a", "b"], "at": 5}}},
+    "do": [{"reply": "Added b, from https://x.invalid/1"}]
+  },
+  {
+    "name": "the goal that has taken the issue was removed, and the new one gets its ID",
+    "now": 10000,
+    "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}},
+    "refuse": {"kind": "no", "text": "this issue was taken before, by a (no longer in the queue). For another goal from it: --again"}
+  },
+  {
+    "name": "the same with again: the record has each ID once, and the address that the issue has now",
+    "now": 10000,
+    "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/0", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}, "again": true},
+    "added": [{"id": "a", "prompt": "do a", "status": "pending", "from": {"item": "x:1", "url": "https://x.invalid/1"}}],
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "do": [{"reply": "Added a, from https://x.invalid/1"}]
+  },
+  {
+    "name": "another issue is free",
+    "now": 10000,
+    "queue": {"goals": [], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:2", "url": "https://x.invalid/2"}}},
+    "added": [{"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:2", "url": "https://x.invalid/2"}}],
+    "top": {"taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}, "x:2": {"url": "https://x.invalid/2", "goals": ["b"], "at": 10000}}},
+    "do": [{"reply": "Added b, from https://x.invalid/2"}]
+  },
+  {
+    "name": "if nobody can read which issues were taken, none is taken, and the record stays as it is",
+    "now": 10000,
+    "queue": {"goals": [], "taken": {"x:1": {"goals": "a"}}},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "x:2", "url": "https://x.invalid/2"}}, "again": true},
+    "refuse": {"kind": "no", "text": "cannot read queue.json: taken: goals: not an array of strings"}
+  },
+  {
+    "name": "a goal from nowhere needs no such record",
+    "now": 10000,
+    "queue": {"goals": [], "taken": 3},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending"}},
+    "added": [{"id": "b", "prompt": "do b", "status": "pending"}],
+    "do": [{"reply": "Added b"}]
+  },
+  {
+    "name": "an issue without a name that never changes",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {"type": "add", "goal": {"id": "b", "prompt": "do b", "status": "pending", "from": {"item": "", "url": "https://x.invalid/2"}}},
+    "refuse": {"kind": "no", "text": "b: from needs an item and a url"}
+  },
+  {
+    "name": "the issue of a goal that is removed stays taken",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "from": {"item": "x:1", "url": "https://x.invalid/1"}}], "taken": {"x:1": {"url": "https://x.invalid/1", "goals": ["a"], "at": 5}}},
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+  },
+  {
     "name": "work is taken over at a gate",
     "now": 10000,
     "queue": {"goals": []},

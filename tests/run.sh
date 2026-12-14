@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=275-4201564146
+GENERAL_TESTS=273-328240170
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -3670,20 +3670,6 @@ test_tidy_after_a_merge_on_the_remote() {
   quiet p tick; gone a; has "$(log)" "in origin/main)"; ok quiet git show-ref --verify refs/remotes/origin/pefleet/a
 }
 
-test_tidy_needs_a_look_at_a_goal_without_commits() {
-  setup_repo; export PEFLEET_REQUIRE_COMMIT=0 PEFLEET_MAX_PARALLEL=9; local g gates final
-  final=', {"name": "final", "type": "gate"}]'
-  gates='[{"name": "design", "prompt": "D"}, {"name": "look", "type": "gate"}, {"name": "impl", "prompt": "I"}'
-  quiet p add a "A"; quiet p add b "B" --steps-file "$(steps_file "$gates]")"
-  quiet p add c "C" --steps-file "$(steps_file "$gates$final")"; quiet p add d "D" --steps-file "$T/steps.json"
-  quiet p tick; quiet p tick; for g in b c d; do quiet p approve "$g"; done; quiet p tick; quiet p tick; quiet p tick
-  sleep 1   # the approval has to be later than the work, in seconds
-  for g in c d; do eq gate "$(status "$g")"; quiet p approve "$g"; done
-  quiet p reset d; quiet p "done" d
-  for g in a b c d; do eq "done" "$(status "$g")"; note "$g"; done
-  quiet p tick; gone c; for g in a b d; do whole "$g" "it has no commits: clean it yourself"; done
-}
-
 test_tidy_looks_only_at_done_goals() {
   setup_repo; local g; echo 'exit 0' | ci; export PEFLEET_MAX_PARALLEL=9 PEFLEET_WATCH_SECS=0
   for g in gate parked running; do
@@ -3745,11 +3731,6 @@ test_tidy_keeps_a_worktree_that_others_work_in_under_another_name() {
   # A goal that a person has set to done can still have a busy worker
   quiet p "done" d; quiet p tick; whole a "d works in its worktree"
   echo "idle 50" > "$STUB/agents/pf-d"; quiet p tick; gone a
-}
-
-test_tidy_takes_a_goal_that_has_landed() {
-  at_trunk_gate a; note a; quiet p approve a; quiet p tick; finish a; quiet p tick
-  has "$(log)" "trunk/land: main moved from"; gone a; ok test -f a.txt
 }
 
 test_tidy_does_not_take_commits_of_others_for_the_work() {

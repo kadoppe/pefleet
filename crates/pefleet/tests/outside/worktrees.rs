@@ -384,6 +384,64 @@ fn a_result_without_commits_that_no_person_has_approved_stays() {
     });
 }
 
+/// Nothing in the repository shows what such a goal has done. Only an approval after the work says that it is over.
+#[test]
+fn a_goal_without_commits_leaves_only_if_a_person_has_approved_its_end() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_REQUIRE_COMMIT", "0");
+        s.set("PEFLEET_MAX_PARALLEL", "9");
+        // A round stops cleaning up after this time. Here it has to get to the end also on a busy computer.
+        s.set("PEFLEET_TICK_SECS", "60");
+        s.run("add plain A");
+        let mut steps = vec![
+            serde_json::json!({"name": "design", "prompt": "D"}),
+            serde_json::json!({"name": "look", "type": "gate"}),
+            serde_json::json!({"name": "impl", "prompt": "I"}),
+        ];
+        s.steps(&steps.clone().into());
+        s.run("add early B --steps-file steps.json");
+        steps.push(serde_json::json!({"name": "final", "type": "gate"}));
+        s.steps(&steps.into());
+        s.run("add approved C --steps-file steps.json");
+        s.run("add again D --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        for id in ["early", "approved", "again"] {
+            s.run(&format!("approve {id}"));
+        }
+        for _ in 0..3 {
+            s.run("tick");
+        }
+        sleep(Duration::from_millis(1100)); // the approval has to be later than the work, in seconds
+        for id in ["approved", "again"] {
+            assert_eq!(
+                (s.status(id), s.step(id)),
+                ("gate".into(), "4/4 final".into())
+            );
+            s.run(&format!("approve {id}"));
+        }
+        // What was approved before a reset says nothing about what comes after it.
+        s.run("reset again");
+        s.run("done again");
+        for id in ["plain", "early", "approved", "again"] {
+            assert_eq!(s.status(id), "done", "{id}");
+        }
+        s.run("tick");
+        has_gone(s, "approved");
+        let list = s.run("list");
+        for id in ["plain", "early", "again"] {
+            assert_eq!(s.status(id), "done", "{id}");
+            assert!(s.worktree(id).exists() && s.has_branch(&format!("pefleet/{id}")));
+            let row = list.lines().find(|row| row.starts_with(id)).unwrap();
+            assert!(
+                row.contains("it has no commits: clean it yourself"),
+                "{row}"
+            );
+        }
+    });
+}
+
 #[test]
 fn nothing_can_wait_for_a_goal_that_has_left() {
     play_on_one_terminal(|s| {

@@ -172,13 +172,14 @@ These keys keep their meaning, and all of them are always there. Later versions 
 
 On a terminal with less than 110 columns or 38 lines, there is a **small view** with words instead of curves: what needs you, who is at work, who waits for what, and what comes next. The marks after a name are the steps of the goal: `●` is over, `◐` is where the worker is, `○` comes later or waits for its turn, `◆` is a gate that needs you and `◇` a later one, `?` is a worker at a dialog, and `!` is parked. If there is not enough room, names become a number such as `+3`. The terminal needs at least 40 columns and 8 lines.
 
-**To see more of a goal,** select it and press enter: why it needs you, what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands. One that needs several lines has a `\` at their ends, so that a shell takes it as one. A `+3` opens the same way, and shows that part alone.
+**To see more of a goal,** select it and press enter: why it needs you, what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands by itself, and only the last one for you, with `d`. One that needs several lines has a `\` at their ends, so that a shell takes it as one. A `+3` opens the same way, and shows that part alone.
 
 | Key | What it does |
 |---|---|
 | `↑`, `↓` | Select a goal, or a `+3` |
 | enter, esc | Open what is selected, and go back |
 | `?` | Show the keys, and what the marks mean |
+| `d` | Show [what the goal has changed](#the-diff-of-a-goal): the one that is open, or else the one that is selected |
 | `t`, `T` | Show a longer or a shorter time: 1, 3, 12 or 24 hours, or 7 days. Only the large view shows it |
 | `m` | Stop what moves only for decoration, or start it again. `--still` begins without it |
 | `tab` | With [several queues](#several-queues), show the next one alone, and after the last one all of them again |
@@ -192,6 +193,17 @@ If the queue cannot be read, the view stays as it was for up to 3 seconds, becau
 **Colors:** if `COLORTERM` is `truecolor` or `24bit`, the terminal gets exact colors, otherwise the nearest of 256. With `NO_COLOR`, or if `TERM` is `linux`, there are only bold, dim and reversed characters. TRACE and FLOW then show a step by its first letter, and FLOW has `.` for waiting and `!` for parked.
 
 **Characters:** some terminals give lines, blocks or marks two columns, for example when they are set up for Japanese. So `top` asks the terminal at its start, and takes others such as `+-|`, `*`, `o` and `!` in place of those. It takes them for everything if the terminal does not answer within 0.2 seconds, which can happen over a slow connection, if the locale (`LC_ALL`, `LC_CTYPE` or `LANG`) is not UTF-8, or with `--ascii`. In names and texts, only these same characters are replaced.
+
+### The diff of a goal
+
+`d` shows what the branch of a goal has changed since it left the branch that the work goes to, in the pager that you have set for git. When you close the pager, the view comes back as it was.
+
+- Changes that are not committed yet are not in there, and after a merge there are none any more. If there is nothing to show, you are told so.
+- Many pagers end by themselves if everything fits on the screen. So if the pager ends within 2 seconds, or if git fails, press any key to go back. If git itself needs longer than that for a short diff, the view can come back too early. Press `d` again then.
+- `d` does nothing for a goal without a worktree, such as one that has not started.
+- It changes nothing, and takes no lock that could be in the way of the worker. It does not use a program that you have set with `diff.external`, but the pager can be one such as `delta`.
+- With `--from FILE`, git looks at the directory that the file names, so this only works on the computer that the file is from. git uses the settings of that repository, which can start programs, so do not press `d` with a file that you do not trust.
+- If `top` is told to end by a signal, it does so when you close the pager.
 
 ### Several queues
 
@@ -247,6 +259,7 @@ A goal has these keys:
 | Key | Meaning |
 |---|---|
 | `goal`, `status`, `step` | The ID, the [status](CONCEPTS.md#goal-status) and the name of the current step |
+| `from` | The address of the [issue](ISSUES.md) that it was made from, or `null` |
 | `steps` | All steps, with `name`, `gate` and `resources` |
 | `since` | Since when the goal has been in its present state, or `null` if that is not known or it is not under way |
 | `done_at` | When it got done |

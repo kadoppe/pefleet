@@ -1,5 +1,7 @@
 //! A goal on its way through its steps: done, parked, at a gate, sent back by a check
 
+use std::fs;
+
 use serde_json::json;
 
 use crate::scene::{play, play_on_one_terminal};
@@ -136,6 +138,41 @@ fn continue_goes_on_with_the_step_that_was_parked() {
         assert_eq!(s.step("a"), "2/2 impl");
         s.run("tick");
         assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn a_worker_gets_what_was_in_the_files_of_the_person() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate"},
+        ]));
+        let place = s.existing_work("old");
+        for (file, text) in [
+            ("p", "Don't \"guess\""),
+            ("f", "no `index`"),
+            ("c", "take $A"),
+        ] {
+            fs::write(s.dir().join(file), format!("{text}\n")).unwrap();
+        }
+        s.run(&format!(
+            "adopt a --prompt-file p --steps-file steps.json --branch old --worktree {place} --at look"
+        ));
+        s.run("reject a --to impl --prompt-file f");
+        fs::remove_file(s.dir().join("p")).unwrap();
+        s.behave("a", "human");
+        s.run("tick");
+        let request = s.last_request("a");
+        assert!(request.contains("Don't \"guess\""), "{request}");
+        assert!(request.contains("no `index`"), "{request}");
+
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        s.run("continue a --prompt-file c");
+        let request = s.last_request("a");
+        assert!(request.contains("take $A"), "{request}");
     });
 }
 

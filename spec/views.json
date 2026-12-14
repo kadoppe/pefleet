@@ -1844,5 +1844,45 @@
       ]
     },
     "gate_note": {"here": "why; read it", "silent": "why", "later": "read it", "elsewhere": null, "done": null}
+  },
+  {
+    "name": "the placeholders of the prompt files count in the note of a gate. One without a value stays, and so do other braces",
+    "config": {"goal_state": "/q/goals/{{id}}"},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "all", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000,
+          "branch": "pefleet/all", "base_commit": "abc", "target": "main",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "note": "{{id}} {{branch}} {{base}} {{target}} {{state}}/a.md {{state}}/b.md {{other}} {id} { {id} }"}]
+        },
+        {
+          "id": "bare", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000, "target": "",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "note": "{{id}} {{branch}} {{base}} {{target}} {{state}}"}]
+        },
+        {
+          "id": "typed", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why {{id}}"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "note": "read {{id}}"}]
+        }
+      ]
+    },
+    "gate_note": {
+      "all": "all pefleet/all abc main /q/goals/all/a.md /q/goals/all/b.md {{other}} {id} { {id} }",
+      "bare": "bare {{branch}} {{base}} {{target}} /q/goals/bare",
+      "typed": "why {{id}}; read typed"
+    }
+  },
+  {
+    "name": "as long as nobody has said where the files of a goal are, the note of a gate keeps that placeholder",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "note": "read {{state}}/{{id}}.md"}]
+        }
+      ]
+    },
+    "gate_note": {"a": "read {{state}}/a.md"}
   }
 ]
