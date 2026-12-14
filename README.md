@@ -316,6 +316,7 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 
 - **The graph at the top** shows how many records the workers wrote, with the newest on the right. The height of a column is their number in the minute before it, and the number at the top left is the end of the scale. An orange `▴` below it is a goal that got done at that time.
 - **LINE** has a column for each step and a mark for each goal. `BOTTLENECK` names a resource that most of the waiting goals wait for.
+- **NEEDS YOU** has the goals that cannot go on without you. For a worker [at a dialog](#a-worker-at-a-dialog), which has a `?`, answer in its terminal.
 - **TRACE** has a line for each goal, up to the last 3 hours. For longer spans, **FLOW** shows how many goals were in which state. A dotted line means that nothing is known about this time.
 
 | Key | What it does |
@@ -370,7 +371,7 @@ A goal has these keys:
 | `steps` | All steps, with `name`, `gate` and `resources` |
 | `since` | Since when the goal has been in its present state, or `null` if that is not known or it is not under way |
 | `done_at` | When it got done |
-| `needs_person` | What only a person can do, or `null`, as while the [conditions](#gates-that-open-by-themselves) of a gate are being asked. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now), `watch` (a watcher found something at a done goal) or `check` (a check whose answer nobody needs any more does not end, and keeps its resources). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, and `commit` the one that the goal had when it got there |
+| `needs_person` | What only a person can do, or `null`, as while the [conditions](#gates-that-open-by-themselves) of a gate are being asked. `why` is `gate`, `park`, `ready` (a parked goal that meets its conditions by now), `watch` (a watcher found something at a done goal), `dialog` (the worker is [at a dialog](#a-worker-at-a-dialog) and has to be answered in its terminal, also during an errand) or `check` (a check whose answer nobody needs any more does not end, and keeps its resources). `since` can be `null`. `text` is what there is to know, `gate` the name of the gate, and `commit` the one that the goal had when it got there |
 | `waits_for` | What a goal waits for that has not started or waits for its turn. `kind` is `after` (the goal in `goals` has to be done, or to come to `step`), `resource` (the `goals` hold it, and with several places one of them is enough), `turn` (it is free, but the one in `goals` goes first), `slot` or `check` (a check of the goal itself has to end). Empty if the next round starts the goal |
 | `holds` | The resources that it holds |
 | `holds_up` | The goals that cannot go on before this one does, also because of others in between. If it shares a resource with several places, another holder can let go of it first |
@@ -383,7 +384,7 @@ A goal has these keys:
 | `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is always `null` in this version |
 | `commands`, `diff` | Always `[]` and `null` in this version |
 
-There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it.
+There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it.
 
 These keys keep their meaning, and all of them are always there, also if there is nothing to say. Later versions can add keys, and values of `kind`, `why`, `state`, `event` and `busy_with`, so ignore what you do not know. The wording of texts and the order of `goals` can change.
 
@@ -965,7 +966,7 @@ While any goal is at a gate or parked, or is done and still watched, the daemon 
 
 ### A worker at a dialog
 
-When a worker asks for an approval or an answer in the middle of its work, you get a notification at once. The goal stays `running`, and `list` shows `at a dialog for 1m20s`. Answer the dialog in the worker's terminal, and the goal goes on. You do not need `continue`.
+When a worker asks for an approval or an answer in the middle of its work, you get a notification at once. The goal stays `running`, and `list` shows `at a dialog for 1m20s`. [`pefleet state`](#the-whole-queue-for-other-programs) says that it needs a person. Answer the dialog in the worker's terminal, and the goal goes on. You do not need `continue`.
 
 If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal is parked. An errand fails then, and its goal stays where it is. `PEFLEET_DIALOG_SECS=0` parks at once.
 

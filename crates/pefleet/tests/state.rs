@@ -302,6 +302,34 @@ fn a_check_that_does_not_end_needs_a_person() {
 }
 
 #[test]
+fn a_worker_at_a_dialog_needs_a_person_also_on_an_errand() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let errand = json!({"key": "k", "watcher": "w/x", "text": "fix", "at": DAY, "sent_at": DAY});
+    let dialog = json!({"why": "dialog", "since": DAY + 9, "gate": null, "commit": null,
+        "text": "the agent is waiting for an approval or an answer"});
+    for (status, step, more) in [
+        ("running", 0, json!({})),
+        ("gate", 2, json!({"gate_since": DAY, "errand": errand})),
+        (
+            "done",
+            3,
+            json!({"done_at": DAY, "errand": errand, "watching": {"w/x": {"note": "look"}}}),
+        ),
+    ] {
+        let need = |more: Value| {
+            let goals = json!([goal("a", status, step, None, more)]);
+            let found = object(&settings, &goals, &Past::default(), &Ask::default());
+            find(&found, "a")["needs_person"].clone()
+        };
+        assert_eq!(need(more.clone()), Value::Null, "{status}");
+        let mut asks = more;
+        asks["dialog_since"] = json!(DAY + 9);
+        assert_eq!(need(asks), dialog, "{status}");
+    }
+}
+
+#[test]
 fn a_gate_needs_a_person_only_if_its_conditions_leave_it_to_one() {
     let stage = Stage::new();
     let settings = stage.settings(&[]);
