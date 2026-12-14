@@ -37,6 +37,18 @@ AGAIN   lint asked for a fix 3 times in work
 
 NOT NOW
 - A higher PEFLEET_MAX_PARALLEL: goals under way already wait, and more of them would join the line.
+$ pefleet insights --since 2026-12-12 20:11 --until 2026-12-12 20:26
+15m00s, no goal done
+
+GOALS UNDER WAY WAITED FOR   TIME   GOALS
+db, while step test used it  1h06m  9
+total                        1h06m  9      in line: 9 at the start, 0 at the end of this time
+
+SLOTS   all taken 100% of the time (limit 2): work 50%, test 50%
+PERSON  1h09m at gates, 0s parked. No goal under way waited for what parked goals held
+
+NOT NOW
+- A higher PEFLEET_MAX_PARALLEL: goals under way already wait, and more of them would join the line.
 $ pefleet insights --since 2026-12-12 20:59 --until 2026-12-12 21:00:30
 Cannot tell: 2 of at least 5 goals came to another step or state in 1m30s. Try a longer time with --since
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:00
@@ -80,7 +92,7 @@ The history begins at 2026-12-12 20:10:00
 
 No goal under way waited for anything
 
-SLOTS   all taken 0% of the time (limit 2, 3, 7): nobody worked
+SLOTS   all taken 0% of the time (limit 7, 3): nobody worked
 PERSON  0s at gates, 1h40m parked. No goal under way waited for what parked goals held. For 10m00s, nobody worked while goals were there
 $ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:59
 Cannot tell what to change: for 11% of the time of goals under way, nobody knows where they were

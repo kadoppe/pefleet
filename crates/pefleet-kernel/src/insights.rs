@@ -320,7 +320,8 @@ impl Stay {
         matches!(self.state, State::Starting | State::Working)
     }
 
-    /// What the goal did with the resources that it had. The history does not say whether one at a gate kept any.
+    /// What the goal did with the resources that it had. A gate counts as keeping none: its line lists those of a gate
+    /// with `hold` and those that the gate itself names, and does not say which.
     fn holder(&self, config: &Config) -> Option<Holder> {
         match self.state {
             State::Starting | State::Working => Some(Holder::Working),

@@ -424,6 +424,13 @@ fn what_insights_says() {
         &[
             "insights",
             "--since",
+            "2026-12-12 20:11",
+            "--until",
+            "2026-12-12 20:26",
+        ],
+        &[
+            "insights",
+            "--since",
             "2026-12-12 20:59",
             "--until",
             "2026-12-12 21:00:30",
@@ -491,7 +498,10 @@ fn what_insights_says() {
             &BTreeMap::new(),
         ));
     }
-    write(&stage.home().join("config"), "PEFLEET_MAX_PARALLEL=7\n");
+    write(
+        &stage.home().join("pefleet.conf"),
+        "PEFLEET_MAX_PARALLEL=7\n",
+    );
     fs::remove_file(history::path(&stage.home())).unwrap();
     history::append(&stage.home(), &parked).unwrap();
     text += &session(&stage, "herdr", &[&until("2026-12-12 20:30:00")]);
