@@ -1568,6 +1568,19 @@ fn orca_gets_its_time_if_it_may_have_the_repository() {
     );
     waits(&stage);
 
+    // An answer that pefleet does not understand
+    let stage = Stage::new();
+    write(&stage.stub.join("orca-unknown"), "8");
+    let mut orca = patient_in(&stage);
+    let fake = root().join("tests/fake-orca");
+    let answer = r#"{"ok": true, "result": {"repos": [{"location": "/x"}]}}"#;
+    let text = format!(
+        "#!/bin/bash\n[ \"$1 $2\" != 'repo list' ] || {{ echo '{answer}'; exit; }}\nexec '{}' \"$@\"",
+        fake.display()
+    );
+    orca.program = stage.on_stage(script(&stage.dir.join("other"), &text));
+    start(&orca, &stage, &NOWHERE).0.unwrap();
+
     let stage = Stage::new();
     let elsewhere = stage.dir.join("files/worktrees/x");
     write(&elsewhere.join("commondir"), "../..");
@@ -1795,7 +1808,7 @@ fn orca_starts_no_second_agent() {
         Presence::Alive { status, .. } => status,
         presence => panic!("{presence:?}"),
     };
-    let without = Status::Other("without a terminal in Orca, PID 9001".into());
+    let without = Status::Other("its terminal is not known, PID 9001".into());
     assert_eq!(lost(), without);
     assert_eq!(status(&orca, &NOWHERE), Some(without));
     for place in [&place, &NOWHERE] {
@@ -2036,7 +2049,7 @@ fn orca_tells_how_to_get_to_a_worker() {
             pane: None,
             workspace: Some(workspace.into()),
         };
-        let lost = Status::Other("without a terminal in Orca, PID 9001".into());
+        let lost = Status::Other("its terminal is not known, PID 9001".into());
         assert_eq!(status(&orca, &place), Some(lost), "{workspace}");
         assert!(!orca.close(workspace));
     }

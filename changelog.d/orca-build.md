@@ -5,3 +5,4 @@
 ### Changed
 
 - Workers in tmux no longer get variables that begin with `ORCA_`, as those describe the terminal in which pefleet was started.
+- `clean` keeps the worktree of a goal if its worker still runs and pefleet does not know its place, for example because the start was interrupted. Before, it removed the worktree under that worker. This goes for all terminals.

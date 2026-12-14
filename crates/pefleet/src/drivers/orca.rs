@@ -33,7 +33,7 @@ const SILENT: &str = "Orca does not answer";
 const DRAFT: &str =
     "there is text in the input line of the worker. Send or delete it (prompt not sent)";
 const UNSEEN: &str = "Orca does not show the screen of the worker, so there may be text in its input line (prompt not sent)";
-const LOST: &str = "an agent for this goal still runs, but Orca has no terminal for it, so nobody can reach it. End its process: `ps -e -ww -o pid=,args=` shows it, with `workers/` and the ID of the goal in its arguments (prompt not sent)";
+const LOST: &str = "an agent for this goal still runs, but pefleet does not know its terminal, or Orca has lost it. Close it in Orca, or end its process: `ps -e -ww -o pid=,args=` shows it, with `workers/` and the ID of the goal in its arguments (prompt not sent)";
 const MAY_RUN: &str = "The agent may be running all the same, so look before you use continue";
 const NO_PROCESSES: &str = "cannot list the processes, so nobody knows which agents run";
 
@@ -542,14 +542,15 @@ impl Orca {
         let Answer::Done(answer) = self.ask(&["repo", "list", "--json"], question) else {
             return false;
         };
-        let is_it = |repo: &Value| {
+        // An entry that cannot be read could be the one.
+        let is_another = |repo: &Value| {
             let path = repo["path"].as_str().map(Path::new);
             path.is_some_and(|path| {
-                path == main || path.canonicalize().is_ok_and(|path| path == main)
+                path != main && path.canonicalize().map_or(true, |path| path != main)
             })
         };
         let repos = answer["repos"].as_array();
-        repos.is_some_and(|repos| !repos.iter().any(is_it))
+        repos.is_some_and(|repos| repos.iter().all(is_another))
     }
 
     /// The names of all launches of a goal
@@ -768,7 +769,7 @@ impl Terminal for Orca {
             Err(NoAnswer) => Presence::NoAnswer,
             Ok(None) => Presence::Gone,
             Ok(Some((Whereabouts::Lost(pid), _))) => Presence::Alive {
-                status: Status::Other(format!("without a terminal in Orca, PID {pid}")),
+                status: Status::Other(format!("its terminal is not known, PID {pid}")),
                 marker: String::new(),
             },
             Ok(Some((_, look))) => Presence::Alive {

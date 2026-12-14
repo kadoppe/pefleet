@@ -80,7 +80,7 @@ fn a_worker_without_a_terminal_keeps_only_its_own_worktree() {
         has_gone(s, "b");
         let said = s.run("list");
         assert!(
-            said.contains("without a terminal in Orca, PID 900"),
+            said.contains("its terminal is not known, PID 900"),
             "{said}"
         );
         s.refused("clean a");
