@@ -100,15 +100,20 @@ pub fn silence(harness: &dyn Harness, queue: &Queue, goal: &Goal, now: Time) -> 
 
 /// The commit of the branch of a goal, or nothing. The worktree may be on another branch.
 pub fn branch_tip(settings: &Settings, goal: &Goal) -> String {
+    hear_branch_tip(settings, goal).unwrap_or_default()
+}
+
+/// The same. Fails if git gives no answer, for whoever can wait for one.
+pub fn hear_branch_tip(settings: &Settings, goal: &Goal) -> Result<String, String> {
     let repo = alt(goal.get("repo"), goal.get("worktree")).as_str();
     let (Some(repo), Some(branch)) = (repo, goal.text("branch")) else {
-        return String::new();
+        return Ok(String::new());
     };
     let repo = Repo {
-        git: &settings.git(),
+        git: &settings.git_for_questions(),
         dir: Path::new(repo),
     };
-    repo.branch_tip(branch).unwrap_or_default()
+    Ok(repo.hear_branch_tip(branch)?.unwrap_or_default())
 }
 
 /// The commit that is checked out in the worktree of a goal, or nothing
@@ -117,24 +122,27 @@ pub fn head(settings: &Settings, goal: &Goal) -> String {
         return String::new();
     };
     let repo = Repo {
-        git: &settings.git(),
+        git: &settings.git_for_questions(),
         dir: Path::new(worktree),
     };
     repo.commit("HEAD").unwrap_or_default()
 }
 
-/// How many uncommitted changes there are in the worktree of a goal. 0 if they do not matter
-pub fn uncommitted(settings: &Settings, goal: &Goal) -> usize {
-    let worktree = goal.text("worktree").filter(|_| settings.require_commit);
-    let found = worktree.and_then(|dir| settings.worktrees().inspect(Path::new(dir)));
-    found.map_or(0, |found| found.uncommitted)
+/// How many uncommitted changes there are in the worktree of a goal. 0 if they do not matter. Fails if git gives no
+/// answer.
+pub fn uncommitted(settings: &Settings, goal: &Goal) -> Result<usize, String> {
+    let Some(worktree) = goal.text("worktree").filter(|_| settings.require_commit) else {
+        return Ok(0);
+    };
+    let found = settings.worktrees().inspect(Path::new(worktree))?;
+    Ok(found.map_or(0, |found| found.uncommitted))
 }
 
 /// How many uncommitted changes there are in the worktree of a goal, whether or not the settings want to know. `None` if
-/// git does not say. With [`uncommitted`], silence means 0, which is not good enough to open a gate.
+/// git does not say. With [`uncommitted`], a failure of git means 0, which is not good enough to open a gate.
 pub fn changes(settings: &Settings, goal: &Goal) -> Option<usize> {
     let repo = Repo {
-        git: &settings.git(),
+        git: &settings.git_for_questions(),
         dir: Path::new(goal.text("worktree")?),
     };
     repo.changes()
@@ -238,7 +246,7 @@ fn screen(settings: &Settings, goal: &Goal) -> Option<Screen> {
 
 /// The completion conditions that are not met
 fn unmet(settings: &Settings, goal: &Goal) -> Result<Vec<String>, String> {
-    let git = settings.git();
+    let git = settings.git_for_questions();
     let artifacts = Requests {
         settings,
         git: &git,
@@ -255,7 +263,7 @@ fn unmet(settings: &Settings, goal: &Goal) -> Result<Vec<String>, String> {
     let Some(worktree) = goal.text("worktree").filter(|_| settings.require_commit) else {
         return Ok(unmet);
     };
-    let Some(found) = settings.worktrees().inspect(Path::new(worktree)) else {
+    let Some(found) = settings.worktrees().inspect(Path::new(worktree))? else {
         return Ok(unmet);
     };
     // Later goals start from this branch. They cannot see uncommitted changes.

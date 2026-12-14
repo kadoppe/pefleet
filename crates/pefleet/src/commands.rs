@@ -753,7 +753,7 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let commit = match queue.goal(&id) {
         Some(goal) if matches!(goal.status(), Status::Gate { .. }) => {
-            facts::branch_tip(&engine.settings, goal)
+            facts::hear_branch_tip(&engine.settings, goal)?
         }
         _ => String::new(),
     };

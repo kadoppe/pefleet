@@ -3,9 +3,10 @@
 mod common;
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
-use common::{DAY, Session, Stage, commit, repository, run_git, write};
-use pefleet::facts::{arrived, supply};
+use common::{DAY, Session, Silence, Stage, commit, repository, run_git, script, write};
+use pefleet::facts::{arrived, branch_tip, changes, head, supply, uncommitted};
 use pefleet::settings::Settings;
 use pefleet_kernel::{Facts, Need, Queue, Record, Screen, Transcript};
 use serde_json::{Value, json};
@@ -121,6 +122,36 @@ fn conditions_that_are_not_met() {
         .settings_for_rounds(&[("PEFLEET_REQUIRE_COMMIT", "0")]);
     write(&absolute, "");
     assert!(s.unmet().is_empty());
+}
+
+#[test]
+fn git_that_does_not_answer_does_not_say_that_the_work_is_finished() {
+    let mut s = Scene::new();
+    s.settings.git_limit = Duration::from_millis(300);
+    let queue = s.queue();
+    let goal = &queue.goals()[0];
+    let unmet = |s: &Scene| supply(&s.settings, goal, Need::Unmet, &mut Facts::default());
+    let silence = Silence::new(&s.dir);
+    let why = format!("git does not answer in {}", s.dir.display());
+    assert_eq!(unmet(&s), Err(why.clone()));
+    assert_eq!(uncommitted(&s.settings, goal), Err(why.clone()));
+    assert_eq!(changes(&s.settings, goal), None);
+    assert_eq!(branch_tip(&s.settings, goal), "");
+    assert_eq!(head(&s.settings, goal), "");
+    silence.end();
+    assert_eq!(head(&s.settings, goal).len(), 40);
+
+    // Only the look at the files hangs.
+    write(&s.dir.join("draft"), "");
+    let hook = s.stage.dir.join("watches-files");
+    script(&hook, "#!/bin/bash\nsleep 20");
+    run_git(
+        &s.dir,
+        &["config", "core.fsmonitor", hook.to_str().unwrap()],
+    );
+    let start = Instant::now();
+    assert_eq!(unmet(&s), Err(why));
+    assert!(start.elapsed() < Duration::from_secs(15));
 }
 
 #[test]

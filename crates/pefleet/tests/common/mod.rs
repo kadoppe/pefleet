@@ -11,10 +11,12 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::ops::Deref;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pefleet::daemon;
 use pefleet::drivers::delivery::Pace;
@@ -671,4 +673,52 @@ pub fn worker(stage: &Stage, name: &str, pane: &str) {
     stage.agent(name, "idle 1");
     write(&stage.stub.join("blocks").join(pane), name);
     write(&stage.stub.join("pane").join(name), pane);
+}
+
+/// As long as this exists, git does not answer in a repository: it waits for the rest of its settings. After 20
+/// seconds it gets on all the same, so that a call without a limit fails a test and does not hang.
+pub struct Silence {
+    repo: PathBuf,
+    begun: Instant,
+    over: Arc<AtomicBool>,
+}
+
+impl Silence {
+    pub fn new(repo: &Path) -> Self {
+        let pipe = repo.join(".git/silence");
+        assert!(
+            Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        run_git(repo, &["config", "include.path", "silence"]);
+        let over = Arc::new(AtomicBool::new(false));
+        let begun = Instant::now();
+        let ended = over.clone();
+        std::thread::spawn(move || {
+            while !ended.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(50));
+                if begun.elapsed() > Duration::from_secs(20) {
+                    // Whoever reads sees the end of the file. If nobody does, this fails at once.
+                    let mut options = fs::OpenOptions::new();
+                    let options = options.write(true).custom_flags(libc::O_NONBLOCK);
+                    let _ = options.open(&pipe);
+                }
+            }
+        });
+        Silence {
+            repo: repo.into(),
+            begun,
+            over,
+        }
+    }
+
+    /// Nobody has waited for the end of it.
+    pub fn end(self) {
+        assert!(self.begun.elapsed() < Duration::from_secs(20));
+        self.over.store(true, Ordering::Relaxed);
+        fs::remove_file(self.repo.join(".git/silence")).unwrap();
+    }
 }

@@ -111,7 +111,11 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
             Event::Reject { stop, .. } if !names_commit(stop.as_ref()) => {}
             Event::Approve { goal, commit, .. } | Event::Reject { goal, commit, .. } => {
                 if let Some(goal) = queue.goal(goal) {
-                    *commit = facts::branch_tip(&engine.settings, goal);
+                    *commit = facts::hear_branch_tip(&engine.settings, goal).map_err(|why| {
+                        engine.log(&format!("WARN the verdict {name} has to wait: {why}"));
+                        let (kind, text) = (Kind::Wait, why);
+                        Halt::Refused(Refusal { kind, text })
+                    })?;
                 }
             }
             _ => {}
@@ -123,7 +127,7 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
             move_to(&claimed, dir, "applied", name);
             engine.follow(settled)?;
         }
-        // An errand has started after we looked.
+        // An errand has started after we looked, or git does not answer.
         Err(Halt::Refused(refusal)) if refusal.kind == Kind::Wait && put_back() => {}
         Err(Halt::Refused(refusal)) => {
             // Was it the verdict, or is another goal damaged? Then it counts once that is repaired.

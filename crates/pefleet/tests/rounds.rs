@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Session, Stage, executable, read, repository, script, write};
+use common::{Session, Silence, Stage, executable, read, repository, script, write};
 use pefleet::chain::Halt;
 use pefleet::checks::Locks;
 use pefleet::commands;
@@ -844,6 +844,74 @@ fn of_two_rounds_only_one_takes_up_a_verdict() {
     assert_eq!(log.matches("approved gate look").count(), 1, "{log}");
     assert!(!log.contains("VERDICT ignored"), "{log}");
     assert_eq!(files_in(&stage, "applied").len(), 1);
+}
+
+/// Change a goal in the queue as an editor would.
+fn edit(stage: &Stage, id: &str, values: Value) {
+    let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let goals = queue["goals"].as_array_mut().unwrap();
+    let goal = goals.iter_mut().find(|goal| goal["id"] == id).unwrap();
+    for (key, value) in values.as_object().unwrap() {
+        goal[key] = value.clone();
+    }
+    write(&stage.queue(), &queue.to_string());
+}
+
+#[test]
+fn git_that_does_not_answer_holds_up_neither_the_round_nor_its_verdict_for_good() {
+    let stage = Stage::new();
+    let (mut engine, verdict) = at_a_gate(&stage);
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    edit(&stage, "a", json!({"repo": repo, "branch": "main"}));
+    add(&stage, "b", &two_steps());
+    let file = stage.home().join("verdicts/v.json");
+    write(&file, &verdict.to_string());
+    engine.settings.git_limit = Duration::from_millis(300);
+    let silence = Silence::new(&repo);
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["step"], 1);
+    assert_eq!(goal(&stage, "b")["status"], "running");
+    assert!(file.is_file());
+    let why = "WARN the verdict v.json has to wait: git does not answer in ";
+    assert!(log(&stage).contains(why), "{}", log(&stage));
+    silence.end();
+    engine.settings.git_limit = Duration::from_secs(60);
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["step"], 2);
+}
+
+#[test]
+fn a_check_after_which_git_does_not_answer_is_asked_again() {
+    let stage = Stage::new();
+    let check = stage.home().join("extensions/look");
+    std::fs::create_dir_all(check.parent().unwrap()).unwrap();
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    let place = repo.display();
+    // From the second question on, only the look at the files hangs.
+    script(
+        &check,
+        &format!(
+            "#!/bin/bash\ncd '{place}' && echo x >> .git/asked && git config core.fsmonitor '{place}/.git/hang'"
+        ),
+    );
+    script(&repo.join(".git/hang"), "#!/bin/bash\nsleep 20");
+    let steps = json!([{"name": "one", "prompt": "ONE", "checks": ["look"]}]);
+    add(&stage, "a", &steps);
+    let mut engine = engine(&stage);
+    engine.tick();
+    edit(
+        &stage,
+        "a",
+        json!({"repo": repo, "worktree": repo, "branch": "main"}),
+    );
+    engine.settings.git_limit = Duration::from_secs(1);
+    engine.tick();
+    let said = log(&stage);
+    assert_eq!(goal(&stage, "a")["status"], "running", "{said}");
+    let why = "look cannot tell yet: git does not say at which commit the work is";
+    assert!(said.contains(why), "{said}");
 }
 
 fn that_breaks_the_queue(settings: &Settings, backend: &str) -> Option<Box<dyn Terminal>> {

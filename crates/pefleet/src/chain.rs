@@ -89,7 +89,7 @@ pub struct Known {
 }
 
 /// Where the work of a goal is
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Work {
     pub commit: String,
     pub head: String,
@@ -291,10 +291,15 @@ impl Engine {
         };
         let (answer, message) = self.wait_for_check(id, &begun)?;
         let goal = goal_in(&begun.queue, id)?;
-        let look = || Work {
-            commit: facts::branch_tip(&self.settings, goal),
-            head: facts::head(&self.settings, goal),
-            uncommitted: Some(facts::uncommitted(&self.settings, goal)),
+        // The kernel asks the check again if nobody knows the commit. It has no word for changes that nobody knows of, so
+        // the commit has to say that too.
+        let look = || match facts::uncommitted(&self.settings, goal) {
+            Ok(uncommitted) => Work {
+                commit: facts::branch_tip(&self.settings, goal),
+                head: facts::head(&self.settings, goal),
+                uncommitted: Some(uncommitted),
+            },
+            Err(_) => Work::default(),
         };
         let settled = self.ask(Some(id), &|known| {
             let work = known.work(look);
@@ -441,7 +446,7 @@ impl Engine {
             what,
             reason: reason.into(),
         };
-        let git = self.settings.git();
+        let git = self.settings.git_for_questions();
         let requests = Requests {
             settings: &self.settings,
             git: &git,
@@ -555,7 +560,7 @@ impl Engine {
         let job = extension::prepare(&self.settings, goal, name, None);
         let (answer, message) = self.wait_for(&job)?;
         let body_error = (answer == Answer::Fix).then(|| {
-            let git = self.settings.git();
+            let git = self.settings.git_for_questions();
             let requests = Requests {
                 settings: &self.settings,
                 git: &git,

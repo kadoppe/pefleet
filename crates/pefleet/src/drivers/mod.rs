@@ -756,8 +756,9 @@ pub trait Workspace: Send + Sync {
 
     fn prepare(&self, spec: &WorkspaceSpec, tell: Tell) -> Result<Prepared, String>;
 
-    /// `None` if there is nothing to say about branches and commits.
-    fn inspect(&self, dir: &Path) -> Option<Inspection>;
+    /// `None` if there is nothing to say about branches and commits. Fails if there is no answer, which must not look
+    /// like a worktree without changes.
+    fn inspect(&self, dir: &Path) -> Result<Option<Inspection>, String>;
 
     /// Would something be lost with the directory, or is there another reason not to remove it? This changes nothing,
     /// so that whoever has to end something else first can ask before that.

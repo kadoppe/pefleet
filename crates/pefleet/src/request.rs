@@ -276,7 +276,7 @@ impl Requests<'_> {
                     git: self.git,
                     dir: Path::new(worktree),
                 };
-                let current = repo.current_branch();
+                let current = repo.hear_current_branch()?;
                 if current.as_deref().unwrap_or_default() != branch {
                     let current = current.as_deref().unwrap_or("a detached HEAD");
                     rule += &format!(
