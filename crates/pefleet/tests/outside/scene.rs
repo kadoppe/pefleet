@@ -226,6 +226,11 @@ impl Scene {
     /// Run a program to its end. Gives the exit code and all that it has said.
     #[track_caller]
     fn said(&self, command: Command) -> (Option<i32>, String) {
+        self.said_within(LIMIT, command)
+    }
+
+    #[track_caller]
+    fn said_within(&self, limit: Duration, command: Command) -> (Option<i32>, String) {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
         // Not a pipe: something that outlives the program could keep that open.
@@ -233,7 +238,7 @@ impl Scene {
         let words: Vec<_> = command.get_args().collect();
         let what = format!("{:?} {words:?}", command.get_program());
         let mut running = Daemon(start(command, &File::create(&path).unwrap()));
-        let ended = within(LIMIT, || !running.is_running());
+        let ended = within(limit, || !running.is_running());
         let said = read(&path);
         assert!(ended, "it does not end: {what}\n{said}");
         (running.0.wait().unwrap().code(), said)
@@ -278,7 +283,8 @@ impl Scene {
         all.push(":");
         all.push(path.1.unwrap());
         command.env("PATH", all);
-        let (code, said) = self.said(command);
+        // It calls many commands, one after the other.
+        let (code, said) = self.said_within(4 * LIMIT, command);
         assert_eq!(code, Some(0), "{said}");
         said
     }

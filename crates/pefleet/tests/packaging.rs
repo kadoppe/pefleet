@@ -260,6 +260,12 @@ impl Promised {
 
     /// Whether the script is content, and what it says
     fn ask(&self) -> (bool, String) {
+        let output = self.command().output().unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(said).unwrap())
+    }
+
+    fn command(&self) -> Command {
         let mut command = Command::new(self.dir.join("mine/packaging/promised.sh"));
         for (name, value) in common::git_env() {
             match value {
@@ -267,9 +273,8 @@ impl Promised {
                 None => command.env_remove(name),
             };
         }
-        let output = command.current_dir(&*self.dir).output().unwrap();
-        let said = [output.stdout, output.stderr].concat();
-        (output.status.success(), String::from_utf8(said).unwrap())
+        command.current_dir(&*self.dir);
+        command
     }
 
     #[track_caller]
@@ -292,8 +297,10 @@ fn what_was_promised_in_a_release_does_not_change() {
     here.release("v0.9.0", &[]);
     here.passes("Nothing that was promised in v0.9.0 has changed");
 
-    // 0.10.0 is newer than 0.9.0, and a version before a release is older than that.
+    // A version before a release promises nothing.
     here.release("v0.10.0-rc.1", &["old.sh"]);
+    here.passes("Nothing that was promised in v0.9.0 has changed");
+    // 0.10.0 is newer than 0.9.0.
     here.release("v0.10.0", &["a.sh", "b.sh"]);
     let path = |name: &str| format!("{PROMISED}/{name}");
     for name in ["old.sh", "a.sh", "b.sh"] {
@@ -326,6 +333,15 @@ fn the_comparison_changes_nothing_in_the_repository() {
     here.write("a.sh", &format!("{PROMISED}/a.sh"));
     here.passes("Nothing that was promised in v0.9.0");
     assert!(!here.dir.join("mine/.git/shallow").exists());
+
+    // A hook gets the index of the commit, and the script must not write to it.
+    let index = here.dir.join("mine/.git/index");
+    here.git("mine", &["add", "Cargo.toml"]);
+    let before = std::fs::read(&index).unwrap();
+    let mut command = here.command();
+    command.env("GIT_INDEX_FILE", &index);
+    assert!(command.output().unwrap().status.success());
+    assert_eq!(std::fs::read(&index).unwrap(), before);
 }
 
 #[test]

@@ -192,11 +192,11 @@ Any program that can write to this directory can pass a gate, and its feedback g
 | `from` | The address of the [issue](ISSUES.md) that the goal was made from, or `null` |
 | `note` | What the pipeline says about this gate, with the values in place of the [placeholders](PIPELINES.md#prompt-files-and-rules), or `null`. If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, it begins with that text |
 | `hold` | `true` if the goal [keeps its resources](CONCEPTS.md#how-long-resources-are-held) at this gate |
-| `branch`, `worktree` | Where the work is. Both are `null` without a worktree |
+| `branch`, `worktree` | Where the work is. `worktree` is `null` if the goal has none, and `branch` if none is known |
 | `commit` | Where the goal arrived, or where an errand that succeeded has left it. `null` if that is not known |
 | `errand` | `true` while the worker is on an [errand](EXTENSIONS.md#watching-goals-that-wait) |
 | `conditions`, `ask_person`, `look` | See below |
 
-All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for the last three, which can still change.
+All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for `from` and the last three, which can still change.
 
 `conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](PIPELINES.md#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at, or what an [errand](EXTENSIONS.md#watching-goals-that-wait) has made of it since.

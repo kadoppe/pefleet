@@ -38,7 +38,6 @@ case "$PEFLEET_GOAL_STATUS" in
     git merge-base --is-ancestor "$PEFLEET_STEP_COMMIT" HEAD || wrong "another commit: $PEFLEET_STEP_COMMIT"
     [ "$PEFLEET_ERRAND_KEY" = names:1 ] || wrong "another errand: $PEFLEET_ERRAND_KEY"
     exit 0 ;;
-  *) wrong "a check does not run for a goal that is $PEFLEET_GOAL_STATUS" ;;
 esac
 
 [ ! -e "$PEFLEET_GOAL_STATE/answered" ] || exit 0

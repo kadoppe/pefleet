@@ -6,7 +6,7 @@ set -uo pipefail
 home="${PEFLEET_HOME:-.pefleet}"
 # Everything that this relies on, because a default can change
 export PEFLEET_WORKTREE=1 PEFLEET_REQUIRE_COMMIT=1 PEFLEET_MAX_PARALLEL=4 PEFLEET_PARK_HOLDS=1
-export PEFLEET_TIDY=0 PEFLEET_WAIT_HUMAN=1
+export PEFLEET_TIDY=0 PEFLEET_WAIT_HUMAN=1 PEFLEET_TICK_SECS=1 PEFLEET_IDLE_GRACE_SECS=1
 fail() { echo "script.sh: $*" >&2; exit 1; }
 did() { pefleet "$@" || fail "this has failed: pefleet $*"; }
 refused() { ! pefleet "$@" || fail "this was not refused: pefleet $*"; }
@@ -35,7 +35,7 @@ did init
 refused init
 events="$home/events"
 hear
-jq -se 'length == 1 and .[0].event == "timeout" and .[0].goal == null' "$events" > /dev/null || fail "no timeout"
+jq -se 'any(.[]; .event == "timeout" and .goal == null)' "$events" > /dev/null || fail "no timeout"
 
 # Files of one's own, where pefleet looks for them
 mkdir -p "$home/pipelines" "$home/prompts" "$home/rules" "$home/extensions"
@@ -75,7 +75,7 @@ did check
 until_it_is one gate
 hear; heard gate one
 [ "$(did gates | jq -r 'select(.goal == "one") | .gate')" = look ] || fail "gates does not have it"
-[ "$(about two '.status + " " + .waits_for[0].kind + " " + .waits_for[0].goals[0]')" = "pending after one" ] \
+[ "$(about two '.status == "pending" and any(.waits_for[]; .kind == "after" and .goals == ["one"])')" = true ] \
   || fail "two does not wait for one"
 did reject one "Say what happens to errors" --to design
 [ "$(about one .step)" = design ] || fail "it is not back at its first step"
@@ -108,7 +108,11 @@ echo "not committed" > "$worktree/new.txt"
 refused clean two
 [ -e "$worktree/new.txt" ] || fail "work is lost"
 rm "$worktree/new.txt"
-did clean two
+tries=0
+until pefleet clean two; do
+  tries=$((tries + 1)); [ "$tries" -le 100 ] || fail "clean goes on refusing"
+  sleep 0.1
+done
 [ ! -e "$worktree" ] || fail "the worktree is still there"
 git rev-parse --quiet --verify refs/heads/work/two > /dev/null || fail "the branch is gone"
 

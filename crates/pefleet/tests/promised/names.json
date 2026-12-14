@@ -29,7 +29,6 @@
   "output": {
     "gates": {
       "goal": ["string"],
-      "from": ["string", "null"],
       "gate": ["string"],
       "since": ["number"],
       "note": ["string", "null"],
@@ -93,7 +92,6 @@
       "bottleneck.since": ["number"],
       "goals": ["array"],
       "goals[].goal": ["string"],
-      "goals[].from": ["string", "null"],
       "goals[].status": ["string"],
       "goals[].step": ["string", "null"],
       "goals[].steps": ["array"],
@@ -188,7 +186,7 @@
     }
   },
   "events": [
-    "gate", "opened", "park", "dialog", "ready", "done", "watch", "errand_failed", "warning", "error",
+    "gate", "park", "dialog", "ready", "done", "watch", "errand_failed", "warning", "error",
     "verdict_ignored", "kept", "run_finished", "no_daemon", "timeout"
   ],
   "variables": [

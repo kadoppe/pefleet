@@ -233,7 +233,9 @@ fn steps_are_still_accepted() {
 
 #[test]
 fn the_keys_of_steps_still_do_something() {
-    let (_, text) = promised("steps", ".json").swap_remove(0);
+    let mut files = promised("steps", ".json").into_iter();
+    // This story is about these steps. A newer file needs one of its own.
+    let (_, text) = files.find(|(name, _)| name == "steps.json").unwrap();
     play_on_one_terminal(|s| {
         s.repository();
         s.steps(&serde_json::from_str(&text).unwrap());

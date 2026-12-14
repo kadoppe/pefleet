@@ -10,8 +10,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 dir=crates/pefleet/tests/promised
 
-# A version before a release, such as v1.2.3-rc.1, comes before v1.2.3.
-tags=$(git -c versionsort.suffix=- ls-remote --tags --refs --sort=-version:refname origin 'v[0-9]*')
+# A version before a release, such as v1.2.3-rc.1, is there to find mistakes, so it does not count.
+tags=$(git ls-remote --tags --refs --sort=-version:refname origin 'v[0-9]*')
+tags=$(sed '/-/d' <<<"$tags")
 if [ -z "$tags" ]; then
   echo "There is no release yet, so every file can change"
   exit 0
@@ -30,6 +31,8 @@ fi
 
 # Into a repository of its own: a fetch with --depth would cut off the history of this one.
 url=$(git remote get-url origin)
+# In a hook, git has told its children about this repository, also which index to write.
+while IFS= read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-promised.XXXXXX")
 trap 'rm -rf "${tmp:?}"' EXIT
 git init --quiet --bare "$tmp"
@@ -37,7 +40,7 @@ git --git-dir="$tmp" fetch --quiet --no-tags --depth 1 "$url" "$ref:$ref"
 git --git-dir="$tmp" read-tree "$ref"
 
 # The files as they are here, also if that is not committed. New ones are no difference to the release.
-changed=$(git --git-dir="$tmp" --work-tree="$PWD" -c core.bare=false -c core.fileMode=false \
+changed=$(git --git-dir="$tmp" --work-tree="$PWD" -c core.bare=false -c core.fileMode=false -c core.autocrlf=false \
   diff --no-ext-diff --no-renames --name-status -- "$dir")
 if [ -n "$changed" ]; then
   {
@@ -46,7 +49,7 @@ if [ -n "$changed" ]; then
       case "$how" in D) how="is gone" ;; *) how="has changed" ;; esac
       echo "  $file $how"
     done <<<"$changed"
-    echo "Take them back as they were in $tag. If there is a new form, put it into a new file beside them."
+    echo "Take them back as they were in $tag, or merge main if your branch is older. If there is a new form, put it into a new file beside them."
   } >&2
   exit 1
 fi

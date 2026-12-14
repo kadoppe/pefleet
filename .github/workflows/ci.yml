@@ -43,6 +43,7 @@ jobs:
       # Not a part of the tests, because it asks GitHub for the newest release
       - name: Compare what was promised with the newest release
         if: ${{ !cancelled() && runner.os == 'Linux' }}
+        timeout-minutes: 5
         run: packaging/promised.sh
 
   # The shipped scripts are programs of their own, so nothing has to be built. ubuntu-22.04 is there for jq 1.6, the
