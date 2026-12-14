@@ -3,6 +3,9 @@ pefleet: drive parallel coding agents from a queue of goals
 Usage: pefleet <command> [arguments]
   init                     create an empty queue.json
   add <id> <prompt> [...]  add a goal. Options:
+                             --prompt-file FILE  read the prompt from a file, in place of <prompt>. With - as FILE,
+                                                 read the standard input. adopt, change, reject and continue have
+                                                 this option too, for the text that they take
                              --after a,b@STEP    wait for goal a, and for b to reach STEP
                              --resources r,s     never run together with goals that use r or s
                              --steps-file JSON   steps and gates
@@ -24,7 +27,7 @@ Usage: pefleet <command> [arguments]
                              --note TEXT         at a gate: what the person has to decide
                              --base-commit SHA   where the branch started
                              --asked WATCHER=KEY an errand that was tried before (repeatable)
-                             and from add: --resources --timeout-min --cwd --base --copy --setup
+                             and from add: --prompt-file --resources --timeout-min --cwd --base --copy --setup
                              --backend --agent-args --ask-person
   list                     show status, step, time without activity (QUIET) and what a goal waits for
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
@@ -72,7 +75,7 @@ Usage: pefleet <command> [arguments]
   change <id> [...]        change a goal that is in the queue. Options:
                              --after a,b@STEP    wait for these too, before it starts
                              --not-after a,b     no longer wait for these
-                             --prompt TEXT       another prompt, before it starts
+                             --prompt TEXT       another prompt, before it starts. Or --prompt-file FILE
                              --pipeline NAME     steps from pipelines/NAME.json for what it has not begun
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                            --after and --not-after add up when they are repeated

@@ -16,20 +16,20 @@ use crate::engine::{Engine, Failure, now, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
-    unused, with_terminals,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, either, failure, need_queue, read_pipeline,
+    read_steps, read_text, separated, text_and_options, told, unused, with_terminals,
 };
 use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--note TEXT] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
+const USAGE: &str = "usage: adopt <id> <prompt>|--prompt-file FILE --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--note TEXT] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
 
 /// What the person has said
 #[derive(Default)]
 struct Wish<'a> {
     id: &'a str,
-    prompt: &'a str,
+    prompt: String,
     steps: Value,
     branch: &'a str,
     at: &'a str,
@@ -51,13 +51,16 @@ struct Wish<'a> {
 }
 
 fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure> {
-    let (id, prompt, options) = match words {
-        [id, prompt, options @ ..] if !id.is_empty() && !prompt.is_empty() => (id, prompt, options),
+    let (id, (written, options)) = match words {
+        [id, rest @ ..] if !id.is_empty() => (id, text_and_options(rest)),
         _ => return told(with_terminals(USAGE)),
     };
+    if written == Some("") {
+        return told(with_terminals(USAGE));
+    }
+    let mut from_file = None;
     let mut wish = Wish {
         id,
-        prompt,
         ..Wish::default()
     };
     let mut options = Options::of(options);
@@ -72,6 +75,7 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             value => Ok(Some(value)),
         };
         match option {
+            PROMPT_FILE => from_file = Some(read_text(settings, value, "prompt")?),
             "--pipeline" | "--steps-file" if !wish.steps.is_null() => {
                 return told("use either --pipeline or --steps-file");
             }
@@ -98,6 +102,10 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             _ => return told(format!("unknown option: {option}")),
         }
     }
+    let Some(prompt) = either(written, from_file, "a prompt")? else {
+        return told(with_terminals(USAGE));
+    };
+    wish.prompt = prompt;
     if wish.steps.is_null() || wish.branch.is_empty() || wish.at.is_empty() {
         return told(with_terminals(USAGE));
     }

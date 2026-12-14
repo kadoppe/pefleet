@@ -175,6 +175,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 |---|---|
 | `--pipeline NAME`, `--steps-file JSON` | The steps. One of the two is required |
 | `--at STEP` | Where the goal is. Required |
+| `--prompt-file FILE` | Read the prompt [from a file](REFERENCE.md#a-text-from-a-file), in place of `<prompt>` |
 | `--branch NAME` | The branch, which has to exist locally. Required. `adopt` never creates one, and neither does pefleet later if this one is deleted |
 | `--worktree PATH` | The worktree of the work. It is used where it is. Without it, the next work step creates one at the usual place |
 | `--agent NAME\|PANE` | A running agent in that worktree, by its name or its pane ID. Herdr only. pefleet renames it to `pf-<goal ID>`. Without it, the next work step starts a new worker. Until then, there is nobody for errands, so the watchers of a gate do not run |

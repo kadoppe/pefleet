@@ -82,7 +82,7 @@ The daemon can go on meanwhile. All options of one call are done together, or no
 |---|---|---|
 | `--after a,b@STEP` | The goal waits for these too. For a goal that is in `after` already, the new entry takes the place of the old one: `--after a@review` waits only until `a` is at `review` | It starts |
 | `--not-after a,b` | It no longer waits for these | Always. Once the goal has started, this only tidies `queue.json` |
-| `--prompt TEXT` | Another prompt. The answer has the old one, because the log does not | It starts |
+| `--prompt TEXT`, `--prompt-file FILE` | Another prompt, or one [from a file](REFERENCE.md#a-text-from-a-file). The answer has the old one, because the log does not | It starts |
 | `--pipeline NAME` | The steps that it has not begun, from this [pipeline](PIPELINES.md#shipped-pipelines-and-checks) | It is done, or has begun a step with `past_limit` |
 | `--first` | Ahead of all others that are not done | It is done |
 | `--ahead-of ID` | Directly ahead of this one, unless it is ahead already | It is done |

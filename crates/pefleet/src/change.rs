@@ -10,13 +10,13 @@ use crate::engine::{Engine, Failure, Refused, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    Done, Options, explained, failure, finish, need_queue, pipeline_file, read_pipeline, separated,
-    told,
+    Done, Options, PROMPT_FILE, either, explained, failure, finish, need_queue, pipeline_file,
+    read_pipeline, read_text, separated, told,
 };
 use crate::place::logical;
 use crate::settings::Settings;
 
-const USAGE: &str = "usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT] [--pipeline NAME]";
+const USAGE: &str = "usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]";
 
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
@@ -81,12 +81,16 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
     }
     let (mut after, mut not_after) = (Vec::new(), Vec::new());
     let (mut prompt, mut place, mut steps, mut pipeline) = (None, None, None, None);
+    let mut from_file = None;
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
         match option {
             "--after" => after.extend(names(options.value_of(option)?)),
             "--not-after" => not_after.extend(names(options.value_of(option)?)),
-            "--prompt" => prompt = Some(options.value_of(option)?.to_string()),
+            "--prompt" => prompt = Some(options.value_of(option)?),
+            PROMPT_FILE => {
+                from_file = Some(read_text(settings, options.value_of(option)?, "prompt")?);
+            }
             "--first" | "--ahead-of" if place.is_some() => return told(USAGE),
             "--first" | "--ahead-of" => place = Some(options.spot(option)?),
             "--pipeline" => {
@@ -97,6 +101,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
             _ => return told(format!("unknown option: {option}")),
         }
     }
+    let prompt = either(prompt, from_file, "--prompt")?;
     let nothing = after.is_empty()
         && not_after.is_empty()
         && prompt.is_none()

@@ -95,17 +95,19 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
 
 1. **Show the goals before you add any:** for each the ID, the result in one line, the pipeline, what it waits for, how it is checked, and what you assumed. Offer the whole briefs. If a daemon is running, a goal can start as soon as it is added, so this is the moment for corrections.
 2. If the person has asked for no questions, add what is clear. Leave out what contradicts a decision, and report both.
-3. Add them, the ones that others wait for first. Pass the brief like this, so that quotes, `$` and backticks stay as they are. `add` does not read standard input:
+3. Add them, the ones that others wait for first. Write each brief to a file outside the repository, with your tool for files and not with a command, so that quotes, `$` and backticks stay as they are. pefleet reads it once, so the file can go afterwards.
+
+   If `pefleet help` lists `--prompt-file`:
 
    ```bash
-   pefleet add ID "$(cat <<'BRIEF'
-   # The result in one line
-   ...
-   BRIEF
-   )" --pipeline NAME
+   pefleet add ID --prompt-file FILE --pipeline NAME
    ```
 
-   The bash 3.2 of macOS can fail here with `unexpected EOF` if the text has an apostrophe or a quote. Do not change the text then. Write it to a file outside the repository, and pass `"$(cat FILE)"`.
+   Otherwise this pefleet takes the brief only in the command, and Claude Code may ask the person about that:
+
+   ```bash
+   pefleet add ID "$(cat FILE)" --pipeline NAME
+   ```
 
 4. Run `pefleet check` and `pefleet list`, and compare them with what you have shown.
 5. Say whether the goals will start by themselves: `pefleet wait --timeout-min 0` says whether a daemon is running, once it has no other news. Call it only if you know that no other session looks after this queue, because it takes the news away from that one. Otherwise say that you have not looked. Do not start a daemon unless the person wants that. The skill `operate` is about this.

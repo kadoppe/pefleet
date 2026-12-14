@@ -5,7 +5,7 @@
 | Command | What it does |
 |---|---|
 | `init` | Create an empty queue |
-| `add <id> <prompt> [options]` | Add a goal |
+| `add <id> <prompt> [options]` | Add a goal. The prompt can also [come from a file](#a-text-from-a-file) |
 | `adopt <id> <prompt> [options]` | Take over work that exists already. See [Taking over existing work](WORKTREES.md#taking-over-existing-work) |
 | `list` | Show all goals. If no daemon runs although there is something to do, it says so on the standard error |
 | `check` | Validate `queue.json`, and print the directory with the state and what of yours [takes the place](TEAM.md#what-wins) of something of the project |
@@ -25,8 +25,8 @@
 | `approve <id>` | Approve a gate. Refused during an errand |
 | `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](GATES.md#gates-that-open-by-themselves). There is no way back |
 | `opened [--since 12h\|2d\|"YYYY-MM-DD HH:MM"] [--json]` | Show [which gates opened](GATES.md#what-has-opened) without a person, the newest last |
-| `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. `-` reads the feedback from standard input |
-| `continue <id> [text]` | Resume a parked goal |
+| `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. The feedback can [come from a file](#a-text-from-a-file), and `-` reads it from standard input |
+| `continue <id> [text]` | Resume a parked goal. The text can [come from a file](#a-text-from-a-file) |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
 | `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
@@ -45,6 +45,7 @@ Options of `add`:
 
 | Option | Meaning |
 |---|---|
+| `--prompt-file FILE` | Read the prompt from a file, in place of `<prompt>`. See [A text from a file](#a-text-from-a-file) |
 | `--after a,b@STEP` | Dependencies, separated by commas. Repeatable |
 | `--resources r,s` | Resources, separated by commas. Repeatable |
 | `--steps-file JSON` | File with the steps |
@@ -62,6 +63,29 @@ Options of `add`:
 | `--first`, `--ahead-of ID` | Put it ahead of all others, or of this one. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
+
+### A text from a file
+
+A long text is easier to pass in a file, because the shell then changes nothing in it, and an agent need not put all of it into a command:
+
+```bash
+pefleet add search --prompt-file brief.md --pipeline full-pr
+
+# From standard input
+gh issue view 12 --json body --jq .body | pefleet add fix-import --prompt-file -
+```
+
+| Command | `--prompt-file FILE` takes the place of |
+|---|---|
+| `add`, `adopt` | `<prompt>` |
+| `change` | `--prompt TEXT` |
+| `reject` | `<feedback>` |
+| `continue` | `[text]` |
+
+- The path starts where you are. pefleet reads the file once, so you can change or delete it afterwards. This is not the `prompt_file` of a [step](PIPELINES.md#steps-and-gates), which is read when the step begins.
+- The text has to be in UTF-8. If the file is missing, empty or not text, the command says so and changes nothing. Empty lines at the end do not count.
+- A prompt that only begins with these words, such as `"--prompt-file is slow"`, is still a prompt.
+- pefleet 0.8.0 and older do not have this option. There, `add` refuses it, but `continue` sends the word `--prompt-file` to the worker.
 
 ### `check` or `doctor`?
 

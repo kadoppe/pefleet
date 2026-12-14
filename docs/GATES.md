@@ -14,7 +14,8 @@ pefleet reject search "Include tags in the search"
 # Go back to a step you name
 pefleet reject search "Compare the options again" --to design
 
-# Read the feedback from standard input
+# Read the feedback from a file, or from standard input
+pefleet reject search --prompt-file review.txt
 pefleet reject search - < review.txt
 ```
 

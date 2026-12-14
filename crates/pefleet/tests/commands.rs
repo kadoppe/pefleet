@@ -40,7 +40,10 @@ fn mistakes_in_the_arguments_are_explained() {
             &["add", "b", "x", "--timeout-min", "\"soon\""],
             "cannot read queue.json: b: timeout_min: not a number",
         ),
-        (&["reject", "a", "-"], "the feedback is empty"),
+        (
+            &["reject", "a", "-"],
+            "the feedback is empty: standard input",
+        ),
         (
             &["opened", "--since", "yesterday"],
             "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]",
@@ -75,6 +78,152 @@ fn mistakes_in_the_arguments_are_explained() {
         ),
     ] {
         assert_eq!(ask(&stage, words), (Some(1), format!("pefleet: {why}\n")));
+    }
+    assert_eq!(read(&stage.queue()), before);
+}
+
+/// The prompt that a goal has in the queue
+fn prompt(stage: &Stage, id: &str) -> Value {
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let mut goals = queue["goals"].as_array().unwrap().iter();
+    goals.find(|goal| goal["id"] == id).unwrap()["prompt"].clone()
+}
+
+#[test]
+fn a_prompt_comes_from_a_file_or_the_standard_input() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let brief = "# Don't \"guess\"\n\n$(x) `y`\n--first\n";
+    let wanted = json!(brief.trim_end());
+    write(&stage.dir.join("notes/brief.md"), brief);
+    write(
+        &stage.dir.join("marked.md"),
+        &format!("\u{feff}{brief}\r\n"),
+    );
+    for (id, words, input) in [
+        ("file", &["--prompt-file", "DIR/notes/brief.md"][..], "no"),
+        ("marked", &["--prompt-file", "DIR/marked.md"], ""),
+        ("input", &["--prompt-file", "-"], brief),
+        // Without a prompt in between, the options can have any order.
+        (
+            "last",
+            &["--ask-person", "--setup", "", "--prompt-file", "-"],
+            brief,
+        ),
+    ] {
+        let words = [&["add", id], words].concat();
+        let outcome = run(&stage, "herdr", &words, input);
+        assert_eq!(outcome.code, Some(0), "{words:?}: {}", outcome.err);
+        assert_eq!(prompt(&stage, id), wanted, "{words:?}");
+    }
+
+    // The path starts where the person is, and not at the top of the repository.
+    let mut command = stage.command(executable(), "herdr");
+    let notes = stage.dir.join("notes");
+    command.current_dir(&notes).env("PWD", &notes);
+    command.args(["add", "here", "--prompt-file", "brief.md"]);
+    let outcome = outcome(&stage, command, "");
+    assert_eq!(outcome.code, Some(0), "{}", outcome.err);
+    assert_eq!(prompt(&stage, "here"), wanted);
+
+    assert_eq!(ask(&stage, &["add", "other", "x"]).0, Some(0));
+    let change = ["change", "other", "--prompt-file", "DIR/notes/brief.md"];
+    assert_eq!(ask(&stage, &change).0, Some(0));
+    assert_eq!(prompt(&stage, "other"), wanted);
+}
+
+#[test]
+fn a_prompt_can_begin_like_the_option_for_a_file() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    for (id, text) in [
+        ("a", "--prompt-file is refused for a directory. Repair that"),
+        ("b", "--prompt-file\nis refused"),
+        ("c", "--prompt-file=x is refused"),
+        ("d", "--prompt-files"),
+        ("e", "-"),
+    ] {
+        assert_eq!(ask(&stage, &["add", id, text]).0, Some(0), "{text}");
+        assert_eq!(prompt(&stage, id), text);
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_a_prompt_changes_nothing() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([
+            {"id": "new", "prompt": "x", "status": "pending"},
+            {"id": "stuck", "prompt": "x", "status": "park", "step": 0, "steps": [{"name": "one", "prompt": "x"}]},
+        ]),
+    );
+    let before = read(&stage.queue());
+    write(&stage.dir.join("good"), "x");
+    write(&stage.dir.join("empty"), "");
+    write(&stage.dir.join("blank"), " \n\n");
+    std::fs::write(stage.dir.join("latin"), b"caf\xe9").unwrap();
+    std::fs::write(stage.dir.join("utf-16"), b"a\0b\0").unwrap();
+    for (command, what) in [
+        (&["add", "b"][..], "prompt"),
+        (&["adopt", "b", "--branch", "x"], "prompt"),
+        (&["change", "new"], "prompt"),
+        (&["reject", "stuck"], "feedback"),
+        (&["continue", "stuck"], "text"),
+    ] {
+        for (file, why) in [
+            (
+                "DIR/gone",
+                "cannot read the {}: DIR/gone: No such file or directory (os error 2)",
+            ),
+            ("DIR/empty", "the {} is empty: DIR/empty"),
+            ("DIR/blank", "the {} is empty: DIR/blank"),
+            ("-", "the {} is empty: standard input"),
+            ("DIR/latin", "the {} is not text in UTF-8: DIR/latin"),
+            ("DIR/utf-16", "the {} is not text in UTF-8: DIR/utf-16"),
+            ("", "--prompt-file needs the name of a file"),
+        ] {
+            let words = [command, &["--prompt-file", file]].concat();
+            let why = format!("pefleet: {}\n", why.replace("{}", what));
+            assert_eq!(ask(&stage, &words), (Some(1), why), "{words:?}");
+        }
+    }
+    let file = ["--prompt-file", "DIR/good"];
+    let missing = "unknown option, or one without a value: --prompt-file";
+    for (words, why) in [
+        (
+            [&["add", "b", "y"], &file[..]].concat(),
+            "use either a prompt or --prompt-file",
+        ),
+        (
+            [&["change", "new", "--prompt", "y"], &file[..]].concat(),
+            "use either --prompt or --prompt-file",
+        ),
+        (
+            [&["reject", "stuck", "-"], &file[..]].concat(),
+            "use either feedback or --prompt-file",
+        ),
+        (
+            [&["continue", "stuck", "y"], &file[..]].concat(),
+            "use either a text or --prompt-file",
+        ),
+        (
+            [&["add", "b"], &file[..], &file[..]].concat(),
+            "option given twice: --prompt-file",
+        ),
+        (vec!["add", "b", "--prompt-file"], missing),
+        (vec!["continue", "stuck", "--prompt-file"], missing),
+        (
+            vec!["add", "b", "--prompt-file=DIR/good"],
+            "unknown option: --prompt-file=DIR/good",
+        ),
+        (
+            vec!["continue", "stuck", "--prompt-file=DIR/good"],
+            "unknown option: --prompt-file=DIR/good",
+        ),
+    ] {
+        let why = format!("pefleet: {why}\n");
+        assert_eq!(ask(&stage, &words), (Some(1), why), "{words:?}");
     }
     assert_eq!(read(&stage.queue()), before);
 }

@@ -1,7 +1,7 @@
 //! The commands, except for `adopt`.
 
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::sync::mpsc;
 use std::thread;
@@ -20,8 +20,9 @@ use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, explained, failure, finish, need_queue, no_queue, read_pipeline,
-    read_steps, separated, told, unused, with_terminals,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, either, explained, failure, finish, need_queue,
+    no_queue, read_pipeline, read_steps, read_text, separated, text_and_options, told, unused,
+    with_terminals,
 };
 use crate::settings::Settings;
 use crate::store::Store;
@@ -35,10 +36,11 @@ pub fn usage() -> String {
     with_terminals(include_str!("usage.txt"))
 }
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
-const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
+const REJECT_USAGE: &str =
+    "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
@@ -240,10 +242,14 @@ fn change(engine: &Engine, event: &Event) -> Done {
 // --- Adding -----------------------------------------------------------------------
 
 fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), Failure> {
-    let (id, prompt, options) = match words {
-        [id, prompt, options @ ..] if !id.is_empty() && !prompt.is_empty() => (id, prompt, options),
+    let (id, (written, options)) = match words {
+        [id, rest @ ..] if !id.is_empty() => (id, text_and_options(rest)),
         _ => return told(with_terminals(ADD_USAGE)),
     };
+    if written == Some("") {
+        return told(with_terminals(ADD_USAGE));
+    }
+    let mut from_file = None;
     let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = ("", "", "");
     let (mut branch, mut agent_args) = ("", "");
@@ -253,6 +259,10 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), 
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
         let simple = match option {
+            PROMPT_FILE => {
+                from_file = Some(read_text(settings, options.value_of(option)?, "prompt")?);
+                continue;
+            }
             "--timeout-min" => &mut timeout,
             "--cwd" => &mut cwd,
             "--base" => &mut base,
@@ -304,6 +314,9 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), 
         };
         *simple = options.value_of(option)?;
     }
+    let Some(prompt) = either(written, from_file, "a prompt")? else {
+        return told(with_terminals(ADD_USAGE));
+    };
     let Ok(timeout) = serde_json::from_str::<Value>(timeout) else {
         return told(CANNOT_PARSE);
     };
@@ -701,29 +714,30 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
 /// The working tree is left alone. The worker addresses the feedback on top of its earlier results.
 fn reject(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let (id, feedback, options) = match words {
-        [id, text, options @ ..] if !id.is_empty() && !text.is_empty() => (id, text, options),
+    let (id, (written, options)) = match words {
+        [id, rest @ ..] if !id.is_empty() => (id, text_and_options(rest)),
         _ => return told(REJECT_USAGE),
     };
-    let mut to = None;
+    if written == Some("") {
+        return told(REJECT_USAGE);
+    }
+    let settings = &engine.settings;
+    let (mut to, mut from_file) = (None, None);
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
         match option {
             "--to" => to = Some(options.value_of(option)?),
+            PROMPT_FILE => {
+                from_file = Some(read_text(settings, options.value_of(option)?, "feedback")?);
+            }
             _ => return told(format!("unknown option: {option}")),
         }
     }
-    let mut feedback = feedback.to_string();
-    if feedback == "-" {
-        let mut bytes = Vec::new();
-        let read = std::io::stdin().read_to_end(&mut bytes);
-        read.map_err(|error| format!("cannot read the feedback: {error}"))?;
-        feedback = String::from_utf8_lossy(&bytes)
-            .trim_end_matches('\n')
-            .into();
-    }
-    if feedback.is_empty() {
-        return told("the feedback is empty");
+    let Some(mut feedback) = either(written, from_file, "feedback")? else {
+        return told(REJECT_USAGE);
+    };
+    if written == Some("-") {
+        feedback = read_text(settings, "-", "feedback")?;
     }
     change_and_warn(
         engine,
@@ -884,11 +898,33 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
     finish(engine, engine.follow(settled)).map(drop)
 }
 
+/// The text for a goal that is resumed, or an empty one
+fn more_to_say(settings: &Settings, words: &[&str]) -> Result<String, Failure> {
+    let (written, options) = text_and_options(words);
+    // Other words after the text have never counted.
+    if let Some(written) = written.filter(|_| !options.contains(&PROMPT_FILE)) {
+        return Ok(written.into());
+    }
+    let (mut options, mut from_file) = (Options::of(options), None);
+    while let Some(option) = options.pop() {
+        match option {
+            PROMPT_FILE => {
+                from_file = Some(read_text(settings, options.value_of(option)?, "text")?);
+            }
+            _ => return told(format!("unknown option: {option}")),
+        }
+    }
+    Ok(either(written, from_file, "a text")?.unwrap_or_default())
+}
+
 /// Resume a parked goal at the step where it stopped, with a new token.
 fn resume(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let id = first(words, "usage: continue <id> [extra instructions]")?;
-    let text = words.get(1).copied().unwrap_or_default();
+    let id = first(
+        words,
+        "usage: continue <id> [extra instructions | --prompt-file FILE]",
+    )?;
+    let text = more_to_say(&engine.settings, &words[1..])?;
     recover_check(engine, &id);
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
@@ -911,7 +947,7 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     };
     let asked = engine.ask(Some(&id), &|known| Event::Continue {
         goal: id.clone(),
-        text: text.into(),
+        text: text.clone(),
         alive,
         token: known.token.clone(),
     });

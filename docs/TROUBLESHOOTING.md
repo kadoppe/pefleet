@@ -8,7 +8,7 @@ Look at the worker in its terminal, then choose:
 
 | Command | What it does |
 |---|---|
-| `continue <id> [text]` | Resumes the same step, with extra instructions if you give any |
+| `continue <id> [text]` | Resumes the same step, with extra instructions if you give any, also [from a file](REFERENCE.md#a-text-from-a-file) |
 | `accept <id>` | Checks the completion conditions again. If they hold, moves on to the next step, or finishes the goal after the last one. Otherwise changes nothing |
 | `reject <id> <feedback>` | Sends the goal back to an earlier work step |
 | `done <id>` | Marks the whole goal as done without checking anything. Remaining steps are skipped |

@@ -1,6 +1,8 @@
 //! What the commands share: how they read their arguments, and how they end.
 
 use std::collections::VecDeque;
+use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use pefleet_kernel::event::Spot;
@@ -11,7 +13,7 @@ use crate::chain::{Chain, Halt};
 use crate::drivers::terminals;
 use crate::engine::{Engine, Failure};
 use crate::settings::Settings;
-use crate::{files, stop};
+use crate::{files, stop, store};
 
 pub type Done = Result<(), Failure>;
 
@@ -148,6 +150,63 @@ impl<'a> Options<'a> {
         }
         Ok(Spot::AheadOf(self.value_of(option)?.into()))
     }
+}
+
+/// The option that takes the place of a text in the command line
+pub const PROMPT_FILE: &str = "--prompt-file";
+
+/// The text that follows the ID of a goal, and the options. Without a text, the options can have any order.
+///
+/// A text may begin like an option. It is taken for one only if it is exactly `--prompt-file`, if that comes later, or
+/// if it is `--prompt-file=...` in one word, which is a mistake and not something to send to a worker.
+pub fn text_and_options<'a, 'b>(words: &'b [&'a str]) -> (Option<&'a str>, &'b [&'a str]) {
+    let Some((word, rest)) = words.split_first() else {
+        return (None, words);
+    };
+    let value = word.strip_prefix(PROMPT_FILE);
+    let glued =
+        value.is_some_and(|value| value.starts_with('=') && !value.contains(char::is_whitespace));
+    if glued || word.starts_with("--") && words.contains(&PROMPT_FILE) {
+        return (None, words);
+    }
+    (Some(word), rest)
+}
+
+/// The text in the command line or the one from a file. `what` is the name of the first.
+pub fn either(
+    written: Option<&str>,
+    file: Option<String>,
+    what: &str,
+) -> Result<Option<String>, Failure> {
+    match (written, file) {
+        (Some(_), Some(_)) => told(format!("use either {what} or {PROMPT_FILE}")),
+        (written, file) => Ok(file.or(written.map(String::from))),
+    }
+}
+
+/// The text in a file, or with `-` the standard input. `what` says what it is for. As with `$(cat FILE)`, the ends of
+/// lines at its end do not count.
+pub fn read_text(settings: &Settings, file: &str, what: &str) -> Result<String, Failure> {
+    let shown = match file {
+        "" => return told(format!("{PROMPT_FILE} needs the name of a file")),
+        "-" => "standard input",
+        file => file,
+    };
+    let mut bytes = Vec::new();
+    let read = match file {
+        "-" => io::stdin().read_to_end(&mut bytes).map(drop),
+        file => fs::read(settings.here.join(file)).map(|read| bytes = read),
+    };
+    read.map_err(|error| format!("cannot read the {what}: {shown}: {error}"))?;
+    let text = str::from_utf8(store::without_mark(&bytes)).ok();
+    // UTF-16 can look like UTF-8 with these in between, and no program takes them in an argument.
+    let Some(text) = text.filter(|text| !text.contains('\0')) else {
+        return told(format!("the {what} is not text in UTF-8: {shown}"));
+    };
+    if text.trim().is_empty() {
+        return told(format!("the {what} is empty: {shown}"));
+    }
+    Ok(text.trim_end_matches(['\n', '\r']).into())
 }
 
 pub const CANNOT_PARSE: &str = "cannot parse the arguments";
