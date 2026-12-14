@@ -68,14 +68,21 @@ pefleet reject help-remove "Say that remove needs an address too" --to impl
 pefleet continue same-twice "Do nothing, say that it is there already, and end with 0"
 ```
 
-The last two come back to the gate, and you look again. Once you have approved all three, they are on `main`, and `pefleet clean` removes their worktrees:
+The last two come back to the gate, and you look again. Once you have approved all three, they are on `main`:
+
+```bash
+git log --oneline --no-merges main
+```
 
 ```text
-ID           STATUS  STEP      QUIET  WAITING-ON  NOTE
-same-twice   done    4/4 land  -      -           -
-empty-list   done    4/4 land  -      -           -
-help-remove  done    4/4 land  -      -           -
+abbeb9b Say what remove needs
+6aeee13 Keep each address once
+31458bc Name remove in the help
+2cb959d Print nothing for an empty list
+c37b4e0 Keep bookmarks in a file
 ```
+
+`pefleet list` is empty then, because pefleet [cleans up](WORKTREES.md#cleaning-up) after a goal whose work is merged. That deletes its worktree and its branch.
 
 ## A feature whose design you approve
 
@@ -182,7 +189,7 @@ Then `tags-list` works while the table still waits for you, and `tags-add` waits
 
 ```text
 ID           STATUS   STEP              QUIET  WAITING-ON         NOTE
-tags-schema  gate     3/4 await-review  -      -                  waiting for review for 2s: review the changes. Approving puts them on the trunk
+tags-schema  gate     3/4 await-review  -      -                  waiting for review for 1s: review the changes. Approving puts them on the trunk
 tags-add     pending  1/4 impl          -      after:tags-schema  -
 tags-list    running  1/4 impl          0s     -                  -
 ```
@@ -190,7 +197,7 @@ tags-list    running  1/4 impl          0s     -                  -
 This saves time if you approve the table. If you reject it, `tags-list` goes on with the old one. When we approved `tags-list` before the new table was there, pefleet did not let it land, and asked:
 
 ```text
-the check trunk/land needs a person: Look again, then accept (at a gate: approve) or reject. It would also bring commits that are not from this goal and not on main: 40c4d0c Add a table for tags.
+the check trunk/land needs a person: Look again, then accept (at a gate: approve) or reject. It would also bring commits that are not from this goal and not on main: ed70e3b Add a table for tags.
 ```
 
 [Starting at a reached step](CONCEPTS.md#starting-at-a-reached-step) has the details.
@@ -219,10 +226,10 @@ The line for `pefleet.conf` gives checks 10 minutes, because a check is stopped 
 
 ```text
 Running .pefleet/extensions/suite/ran in /home/me/app, as a check of a goal made up for this run
-  branch main, compared with main at aae68c9: 0 commits, 0 files not committed
+  branch main, compared with main at c37b4e0: 0 commits, 0 files not committed
   There is no difference at all, and most checks pass then. To compare with something else: --base REF
 
-It ended with 0 after 0.3s: all is fine.
+It ended with 0 after 0.2s: all is fine.
 
 What pefleet would do: go on.
 Nothing in pefleet has changed.
@@ -238,8 +245,8 @@ pefleet start
 **What you see:** here, the worker wrote that all tests had passed, and that was wrong. The check noticed, as `.pefleet/pefleet.log` says:
 
 ```text
-2026-12-14 12:03:28 CHECK shout: suite/ran asks for a fix: The tests fail. Repair the cause, and commit:
-2026-12-14 12:03:31 GATE shout: waiting for a person at 3/4 await-review
+2026-12-14 12:11:37 CHECK shout: suite/ran asks for a fix: The tests fail. Repair the cause, and commit:
+2026-12-14 12:11:39 GATE shout: waiting for a person at 3/4 await-review
 ```
 
 The worker got the output of the tests, and its next try passed. If the tests fail a second time, the goal is parked, and `pefleet list` shows why.
