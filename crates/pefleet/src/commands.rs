@@ -89,8 +89,9 @@ fn not_one_goal(settings: &Settings, id: &str) -> String {
     let id = quoted(Path::new(id));
     let done = settings.command(&format!("done {id}"));
     let rm = settings.command(&format!("rm {id}"));
+    let clean = settings.command(&format!("clean {id}"));
     format!(
-        "stop is for the daemon and not for a single goal, so nothing was done. To end only this goal: {done}. Goals that wait for it go on then. To remove it, if it has not started: {rm}. pefleet cannot interrupt a worker, so stop that in its terminal\nusage: stop"
+        "stop is for the daemon and not for a single goal, so nothing was done. To end only this goal: {done}. Goals that wait for it go on then. To remove it, if it has not started: {rm}. If it is done already, this ends what still goes on for it: {clean}. pefleet cannot interrupt a worker, so stop that in its terminal\nusage: stop"
     )
 }
 
@@ -271,10 +272,18 @@ fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Resul
     let id = first(words, usage)?;
     let more = words[1..].iter().copied();
     let more: Vec<&str> = more.filter(|word| !word.is_empty()).collect();
-    if more.is_empty() {
+    let is_odd = id.starts_with('-');
+    if more.is_empty() && !is_odd {
         return Ok(id);
     }
     let queue = engine.store.read()?;
+    // No ID begins like this, unless somebody has written it into the queue. Then these commands have to repair that.
+    if is_odd && queue.goal(&id).is_none() {
+        return told(usage);
+    }
+    if more.is_empty() {
+        return Ok(id);
+    }
     let instead = match queue.goal(&id).map(Goal::status) {
         _ if command == "rm" => None,
         Some(Status::Gate { .. }) => Some(("To have something changed first", "reject")),
@@ -290,10 +299,10 @@ fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Resul
     ))
 }
 
-/// The first argument, the ID of a goal. None begins like an option.
+/// The first argument, which must not be empty
 fn first(words: &[&str], why: &str) -> Result<String, Failure> {
     match words.first() {
-        Some(word) if !word.is_empty() && !word.starts_with('-') => Ok(word.to_string()),
+        Some(word) if !word.is_empty() => Ok(word.to_string()),
         _ => told(why),
     }
 }
@@ -1073,6 +1082,9 @@ fn more_to_say(settings: &Settings, id: &str, words: &[&str]) -> Result<String, 
 fn resume(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, CONTINUE_USAGE)?;
+    if id.starts_with('-') {
+        return told(CONTINUE_USAGE);
+    }
     let text = more_to_say(&engine.settings, &id, &words[1..])?;
     recover_check(engine, &id);
     let queue = engine.store.read()?;
@@ -1136,7 +1148,10 @@ fn accept(engine: &Engine, words: &[&str]) -> Done {
 fn clean(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
-    if words.iter().any(|word| word.starts_with('-')) {
+    // An ID never has a blank.
+    let named = words.iter().flat_map(|word| word.split_whitespace());
+    let named: Vec<String> = named.map(String::from).collect();
+    if named.iter().any(|id| id.starts_with('-')) {
         return told(CLEAN_USAGE);
     }
     let queue = engine.store.read()?;
@@ -1145,9 +1160,7 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
         let goals = goals.filter(|goal| !goal.get("worktree").is_null());
         goals.map(|goal| goal.id().into()).collect()
     } else {
-        // An ID never has a blank.
-        let words = words.iter().flat_map(|word| word.split_whitespace());
-        words.map(String::from).collect()
+        named
     };
     let (mut kept, mut gone) = (false, false);
     for id in ids {

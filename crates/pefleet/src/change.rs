@@ -10,7 +10,7 @@ use crate::engine::{Engine, Failure, Refused, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text, need_queue,
+    Done, Options, PROMPT_FILE, explained, failure, finish, is_option, need_one_text, need_queue,
     pipeline_file, read_pipeline, separated, text_from, told, until_option,
 };
 use crate::place::logical;
@@ -88,7 +88,11 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
             "--after" => after.extend(names(options.value_of(option)?)),
             "--not-after" => not_after.extend(names(options.value_of(option)?)),
             "--prompt" => {
-                prompt = Some(options.value_of(option)?);
+                let text = options.value_of(option)?;
+                if is_option(text) {
+                    return options.without_value(option);
+                }
+                prompt = Some(text);
                 let (before, rest) = words.split_at(words.len() - options.left() - 1);
                 let (text, rest) = until_option(rest);
                 let before = [&["change"], before].concat();

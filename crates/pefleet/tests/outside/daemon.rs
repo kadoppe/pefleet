@@ -42,6 +42,7 @@ fn stop_with_a_goal_leaves_the_daemon_alone() {
         let said = s.refused("stop a");
         assert!(said.contains("pefleet done a."), "{said}");
         assert!(said.contains("pefleet rm a."), "{said}");
+        assert!(said.contains("pefleet clean a."), "{said}");
         assert!(said.ends_with("\nusage: stop\n"), "{said}");
         assert!(daemon.is_running());
         assert!(s.run("stop").contains("Stopped the daemon"));

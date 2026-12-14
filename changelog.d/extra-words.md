@@ -5,5 +5,5 @@
 ### Changed
 
 - Every command refuses a word too many and an option that it does not know before it does anything, and shows its usage or the right command. `pefleet stop ID` used to stop the whole daemon, and `pefleet init --help` created a queue. Now `stop ID` names the commands that end a single goal.
-- A single word that begins with `--` is no longer taken for the text of `add`, `adopt`, `reject` and `continue`. `pefleet continue ID --force` used to send `--force` to the worker.
+- What is nothing but an option, such as `--force` or `-h`, is no longer taken for the text of `add`, `adopt`, `change --prompt`, `reject` and `continue`. `pefleet continue ID --force` used to send `--force` to the worker.
 - `pefleet clean ID --force` no longer cleans up the goal before it refuses the rest.

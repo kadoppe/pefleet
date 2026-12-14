@@ -151,13 +151,18 @@ impl<'a> Options<'a> {
         Ok(true)
     }
 
+    /// Refuse an option that nothing comes after.
+    pub fn without_value<T>(&self, option: &str) -> Result<T, Failure> {
+        let usage = with_terminals(self.usage);
+        told(format!(
+            "unknown option, or one without a value: {option}\n{usage}"
+        ))
+    }
+
     /// The value after an option. A second one must not silently replace the first.
     pub fn value_of(&mut self, option: &'a str) -> Result<&'a str, Failure> {
         let Some(value) = self.pop() else {
-            let usage = with_terminals(self.usage);
-            return told(format!(
-                "unknown option, or one without a value: {option}\n{usage}"
-            ));
+            return self.without_value(option);
         };
         if self.given.contains(&option) && !REPEATABLE.contains(&option) {
             return told(format!("option given twice: {option}"));
@@ -178,16 +183,27 @@ impl<'a> Options<'a> {
 /// The option that takes the place of a text in the command line
 pub const PROMPT_FILE: &str = "--prompt-file";
 
+/// Is all of this an option, such as `-h`, `--force` or `--to=impl`? Not every language has blanks between its words, so
+/// a name has only the characters that names of options have.
+pub fn is_option(word: &str) -> bool {
+    let name = word.strip_prefix("--").or_else(|| word.strip_prefix('-'));
+    let (name, value) = name.map_or(("", ""), |it| it.split_once('=').unwrap_or((it, "")));
+    name.starts_with(|c: char| c.is_ascii_alphabetic())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && !value.contains(char::is_whitespace)
+}
+
 /// The text that follows the ID of a goal, and the options. Without a text, the options can have any order.
 ///
-/// A text may begin like an option. It is taken for one if `--prompt-file` is among the words, or if it is a single
-/// word, such as `--force`: that is a mistake, and not something to send to a worker.
+/// A text may begin like an option. It is taken for one if `--prompt-file` is among the words, or if it looks like one
+/// as a whole, such as `--force`: that is a mistake, and not something to send to a worker.
 pub fn text_and_options<'a, 'b>(words: &'b [&'a str]) -> (Option<&'a str>, &'b [&'a str]) {
     let Some((word, rest)) = words.split_first() else {
         return (None, words);
     };
-    let one_word = !word.contains(char::is_whitespace);
-    if word.starts_with("--") && (one_word || words.contains(&PROMPT_FILE)) {
+    if is_option(word) || word.starts_with("--") && words.contains(&PROMPT_FILE) {
         return (None, words);
     }
     (Some(word), rest)

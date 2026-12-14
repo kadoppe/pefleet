@@ -146,6 +146,8 @@ fn a_prompt_can_begin_like_the_option_for_a_file() {
         ("b", "--prompt-file\nis refused"),
         ("c", "--prompt-file=x is refused"),
         ("d", "--force is missing in the help"),
+        ("e", "--forcé"),
+        ("f", "-1"),
     ] {
         assert_eq!(ask(&stage, &["add", id, text]).0, Some(0), "{text}");
         assert_eq!(prompt(&stage, id), text);
@@ -240,6 +242,11 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
         (vec!["add", "b", "--nope"], &nope),
         (vec!["reject", "stuck", "--nope"], &nope),
         (vec!["continue", "stuck", "--nope"], &nope),
+        (vec!["add", "b", "-h"], "unknown option: -h"),
+        (
+            vec!["change", "new", "--prompt", "--nope"],
+            "unknown option, or one without a value: --prompt",
+        ),
         (vec!["add", "b", "--prompt-file"], missing),
         (vec!["continue", "stuck", "--prompt-file"], missing),
         (vec!["add", "b", "--prompt-file=DIR/good"], &glued),
@@ -409,6 +416,20 @@ fn clean_looks_at_all_words_first() {
     );
     let refused = (Some(1), "pefleet: usage: clean [id...]\n".to_string());
     assert_eq!(ask(&stage, &["clean", "a", "--force"]), refused);
+    assert_eq!(ask(&stage, &["clean", "a --force"]), refused);
+}
+
+/// Nothing else repairs a queue that somebody has written by hand.
+#[test]
+fn a_goal_with_an_odd_id_can_be_removed() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([{"id": "-x", "prompt": "x", "status": "pending"}]),
+    );
+    let refused = (Some(1), "pefleet: usage: rm <id>\n".to_string());
+    assert_eq!(ask(&stage, &["rm", "-y"]), refused);
+    assert_eq!(ask(&stage, &["rm", "-x"]).0, Some(0));
 }
 
 #[test]
