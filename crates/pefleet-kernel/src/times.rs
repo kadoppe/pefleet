@@ -402,7 +402,7 @@ fn name_of(was: Option<&Goal>, goal: &Goal, to: Option<&Place>, event: &Event) -
 }
 
 /// How long a goal has spent where, up to a moment. In JSON, this is what `pefleet times --json` prints, so
-/// keys must keep their meaning.
+/// docs/STABILITY.md promises the keys.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Times {
     /// When the record begins. None if nothing is known

@@ -602,6 +602,24 @@ pub fn time(at: i64) -> String {
     format!("2026-12-13T{hour:02}:{minute:02}:{second:02}.000Z")
 }
 
+/// The files in `promised/` whose names begin and end like this, with their texts. They are what people have written who
+/// use pefleet, and none of them changes after a release. docs/STABILITY.md has the promise.
+pub fn promised(begin: &str, end: &str) -> Vec<(String, String)> {
+    let dir = root().join("crates/pefleet/tests/promised");
+    let names = fs::read_dir(&dir).unwrap();
+    let names = names.map(|file| file.unwrap().file_name().into_string().unwrap());
+    let mut names: Vec<String> = names
+        .filter(|name| name.starts_with(begin) && name.ends_with(end))
+        .collect();
+    names.sort();
+    assert!(!names.is_empty(), "no {begin}*{end} in {}", dir.display());
+    let with_text = names.into_iter().map(|name| {
+        let text = read(&dir.join(&name));
+        (name, text)
+    });
+    with_text.collect()
+}
+
 // --- Running commands -------------------------------------------------------------
 
 pub fn now() -> i64 {

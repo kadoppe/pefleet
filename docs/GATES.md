@@ -151,7 +151,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
    {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
 
-   If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, `note` begins with that text. [Placeholders](PIPELINES.md#prompt-files-and-rules) in the note of the pipeline are replaced already.
+   [What these keys mean](#the-keys-of-gates) is below.
 
 2. Write the verdict to a file in `$PEFLEET_HOME/verdicts/`. Use another name first, then rename it to `*.json` with `mv`, so that pefleet never reads half a file.
 
@@ -162,7 +162,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 
 3. The next round applies it. While `errand` is `true`, an approval waits until the [errand](EXTENSIONS.md#watching-goals-that-wait) has ended.
 
-`conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](PIPELINES.md#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at, or what an [errand](EXTENSIONS.md#watching-goals-that-wait) has made of it since.
+A verdict has these keys:
 
 | Key | Meaning |
 |---|---|
@@ -182,3 +182,21 @@ While pefleet applies a file, it is called `.taking.<PID>.<name>`. If that proce
 Any program that can write to this directory can pass a gate, and its feedback goes into the worker's prompt. Decide in your adapter whose verdicts to forward.
 
 [examples/verdict-adapter.sh](../examples/verdict-adapter.sh) is an adapter for a made-up review tool. For a real one, change the part that reads the result. It names no `commit`, because its tool does not say which one was reviewed.
+
+### The keys of gates
+
+| Key | Meaning |
+|---|---|
+| `goal`, `gate` | The ID of the goal, and the name of the gate |
+| `since` | When the goal came to this gate, in seconds since 1970 |
+| `from` | The address of the [issue](ISSUES.md) that the goal was made from, or `null` |
+| `note` | What the pipeline says about this gate, with the values in place of the [placeholders](PIPELINES.md#prompt-files-and-rules), or `null`. If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, it begins with that text |
+| `hold` | `true` if the goal [keeps its resources](CONCEPTS.md#how-long-resources-are-held) at this gate |
+| `branch`, `worktree` | Where the work is. Both are `null` without a worktree |
+| `commit` | Where the goal arrived, or where an errand that succeeded has left it. `null` if that is not known |
+| `errand` | `true` while the worker is on an [errand](EXTENSIONS.md#watching-goals-that-wait) |
+| `conditions`, `ask_person`, `look` | See below |
+
+All of them are always there, and later versions can add some, so ignore what you do not know. They [keep their meaning](STABILITY.md), except for the last three, which can still change.
+
+`conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](PIPELINES.md#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at, or what an [errand](EXTENSIONS.md#watching-goals-that-wait) has made of it since.

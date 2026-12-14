@@ -51,7 +51,7 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 | `starting` | The part of `working` before the request had arrived, with the setup |
 | `waiting`, `parked`, `gate`, `errand` | As the columns above |
 
-`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change. Goals that have left the queue are not listed. Their record is in `goals/<goal ID>/goal.json`.
+`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys [keep their meaning](STABILITY.md), but not yet those of [`--tokens`](#tokens). Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change. Goals that have left the queue are not listed. Their record is in `goals/<goal ID>/goal.json`, whose form can change too.
 
 `.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. [`pefleet state`](#the-whole-queue-for-other-programs) shows it, and [`pefleet insights`](#finding-the-bottleneck) says what follows from it. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
 
@@ -157,7 +157,7 @@ In `steps`:
 | `fixes` | Each `check` that asked for a fix here, and how many `times` |
 | `sent_back` | How often a goal was sent back from here |
 
-These keys keep their meaning, and all of them are always there. Later versions can add keys, and values of `why_not`, `kind` and `holder`, so ignore what you do not know. What is missing in the history stays unknown: whether a goal at a gate with `hold` kept its resources, whether parked goals held theirs (today's setting counts), and changes of prompts, checks and pipelines. The numbers from which on there is a line or a suggestion can change.
+All of these keys are always there. They can still change, because they are [not promised yet](STABILITY.md#not-yet). What is missing in the history stays unknown: whether a goal at a gate with `hold` kept its resources, whether parked goals held theirs (today's setting counts), and changes of prompts, checks and pipelines. The numbers from which on there is a line or a suggestion can change.
 
 ## The queue on the whole screen
 
@@ -280,7 +280,7 @@ A goal has these keys:
 
 There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it. This is about the present. [`insights`](#finding-the-bottleneck) is about a period.
 
-These keys keep their meaning, and all of them are always there, also if there is nothing to say. Later versions can add keys, and values of `kind`, `why`, `state`, `event` and `busy_with`, so ignore what you do not know. The wording of texts and the order of `goals` can change.
+These keys [keep their meaning](STABILITY.md), and all of them are always there, also if there is nothing to say. Later versions can add keys, and values of `kind`, `why`, `state`, `event` and `busy_with`, so ignore what you do not know. The wording of texts and the order of `goals` can change.
 
 ## Tokens
 

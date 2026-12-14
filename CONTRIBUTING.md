@@ -105,6 +105,8 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
 - **The documentation**, if something in it is no longer true or is missing. Each subject has one page in `docs/`, and the table in the [README](README.md#documentation) says which. Commands, options, settings and keys of `queue.json` are in [docs/REFERENCE.md](docs/REFERENCE.md), and a new one also needs a word on the page about its subject. Change the README only if the installation, the quick start or what pefleet is in a sentence has changed, or for a new page. Do not rename a heading without need, because links and the skills use it. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
+- **Nothing that breaks what people use in scripts.** [docs/STABILITY.md](docs/STABILITY.md) says what may not change. The files in `crates/pefleet/tests/promised/` stand for these people: **one that was in a release is never edited.** Something new that is promised gets a new one, whose name begins like that of another file of its kind, such as `check-` or `names-`. `cargo test` tries all of them, and `packaging/promised.sh` compares them with the newest release. CI runs both.
+- **A look at the skills** in `claude-plugin/skills/`, if you change a command or a key. They also use some that are not promised: `list`, `next`, `issues`, `allow`, and `base_commit` and the text of a goal in `queue.json`.
 - **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).
 
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough.
@@ -115,6 +117,7 @@ When you review the change, look for these:
 - a daemon that stops halfway
 - GitHub, the terminal or the worker giving no answer
 - a dependency that points outwards
+- a key, an exit code or a setting that keeps its name and means something else. Not every test notices that
 
 ## The changelog
 

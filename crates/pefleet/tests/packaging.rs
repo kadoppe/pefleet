@@ -1,5 +1,5 @@
-//! What a release consists of: the archives and packages that the workflow builds, and the formula that takes the
-//! archives.
+//! What a release consists of: the archives and packages that the workflow builds, the formula that takes the
+//! archives, and the files that may not change after it.
 
 mod common;
 
@@ -206,4 +206,134 @@ fn a_version_before_a_release_is_older_for_the_package_too() {
     let dir = common::Temp::new();
     let package = package("1.2.3-rc.1", "x86_64-unknown-linux-musl", &dir);
     assert_eq!(field(&package, "Version"), "1.2.3~rc.1");
+}
+
+const PROMISED: &str = "crates/pefleet/tests/promised";
+
+/// A repository with `packaging/promised.sh`, and another one as its `origin`
+struct Promised {
+    dir: common::Temp,
+}
+
+impl Promised {
+    fn new() -> Self {
+        let dir = common::Temp::new();
+        common::repository(&dir.join("origin"));
+        let new = Promised { dir };
+        new.git("origin", &["checkout", "-q", "-b", "work"]);
+        new.version("0.1.0");
+        let script = common::read(&repository().join("packaging/promised.sh"));
+        std::fs::create_dir(new.dir.join("mine/packaging")).unwrap();
+        common::script(&new.dir.join("mine/packaging/promised.sh"), &script);
+        new.git("mine", &["init", "-q"]);
+        let origin = new.dir.join("origin");
+        let words = ["remote", "add", "origin", origin.to_str().unwrap()];
+        new.git("mine", &words);
+        new
+    }
+
+    fn git(&self, repository: &str, words: &[&str]) {
+        common::run_git(&self.dir.join(repository), words);
+    }
+
+    fn version(&self, version: &str) {
+        let text = format!("[workspace.package]\nversion = \"{version}\"\n");
+        common::write(&self.dir.join("mine/Cargo.toml"), &text);
+    }
+
+    /// A release that has these files in the directory, with their names as their texts
+    fn release(&self, tag: &str, files: &[&str]) {
+        let origin = self.dir.join("origin");
+        for file in files {
+            common::commit(&origin, &format!("{PROMISED}/{file}"));
+        }
+        self.git("origin", &["tag", "-a", "-m", tag, tag]);
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.dir.join("mine").join(PROMISED).join(name)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        common::write(&self.file(name), text);
+    }
+
+    /// Whether the script is content, and what it says
+    fn ask(&self) -> (bool, String) {
+        let mut command = Command::new(self.dir.join("mine/packaging/promised.sh"));
+        for (name, value) in common::git_env() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        let output = command.current_dir(&*self.dir).output().unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        (output.status.success(), String::from_utf8(said).unwrap())
+    }
+
+    #[track_caller]
+    fn passes(&self, why: &str) {
+        let (fine, said) = self.ask();
+        assert!(fine && said.contains(why), "{said}");
+    }
+
+    #[track_caller]
+    fn fails(&self, why: &str) {
+        let (fine, said) = self.ask();
+        assert!(!fine && said.contains(why), "{said}");
+    }
+}
+
+#[test]
+fn what_was_promised_in_a_release_does_not_change() {
+    let here = Promised::new();
+    here.passes("There is no release yet");
+    here.release("v0.9.0", &[]);
+    here.passes("Nothing that was promised in v0.9.0 has changed");
+
+    // 0.10.0 is newer than 0.9.0, and a version before a release is older than that.
+    here.release("v0.10.0-rc.1", &["old.sh"]);
+    here.release("v0.10.0", &["a.sh", "b.sh"]);
+    let path = |name: &str| format!("{PROMISED}/{name}");
+    for name in ["old.sh", "a.sh", "b.sh"] {
+        here.write(name, &path(name));
+    }
+    here.write("new.sh", "something new");
+    here.passes("Nothing that was promised in v0.10.0 has changed");
+
+    here.write("a.sh", "another text");
+    here.fails(&format!("{} has changed", path("a.sh")));
+    here.write("a.sh", &path("a.sh"));
+    std::fs::rename(here.file("b.sh"), here.file("c.sh")).unwrap();
+    here.fails(&format!("{} is gone", path("b.sh")));
+
+    // 1.0 removes nothing.
+    here.version("1.0.0");
+    here.fails("b.sh is gone");
+    here.release("v1.4.0", &[]);
+    here.fails("b.sh is gone");
+    here.version("2.0.0");
+    here.passes("The promise of v1.4.0 ends with 2.0.0");
+}
+
+#[test]
+fn the_comparison_changes_nothing_in_the_repository() {
+    let here = Promised::new();
+    here.release("v0.9.0", &["a.sh"]);
+    // The history of somebody who has the release too must not be cut off there.
+    here.git("mine", &["fetch", "-q", "origin"]);
+    here.write("a.sh", &format!("{PROMISED}/a.sh"));
+    here.passes("Nothing that was promised in v0.9.0");
+    assert!(!here.dir.join("mine/.git/shallow").exists());
+}
+
+#[test]
+fn without_an_answer_about_the_newest_release_nothing_is_fine() {
+    let here = Promised::new();
+    here.git(
+        "mine",
+        &["remote", "set-url", "origin", "/no/such/repository"],
+    );
+    assert!(!here.ask().0);
 }

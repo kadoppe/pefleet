@@ -40,6 +40,10 @@ jobs:
       - run: cargo test --workspace --locked --no-fail-fast
         env:
           FAKE_CLOCK: required
+      # Not a part of the tests, because it asks GitHub for the newest release
+      - name: Compare what was promised with the newest release
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: packaging/promised.sh
 
   # The shipped scripts are programs of their own, so nothing has to be built. ubuntu-22.04 is there for jq 1.6, the
   # oldest one that docs/INSTALL.md promises. GitHub removes this image on 2027-04-17, and lets its jobs fail on some

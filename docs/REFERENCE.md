@@ -117,6 +117,8 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 
 To change what a goal waits for, its prompt, its steps or its place, use [`change`](OPERATING.md#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](../examples/queue.sample.json) shows a complete queue.
 
+**The form of this file belongs to the version that you use,** and [can change with any other](STABILITY.md#never). Programs should read [`state`](REPORTS.md#the-whole-queue-for-other-programs) or [`gates`](GATES.md#gate-verdicts-from-other-tools) instead.
+
 | Key | Meaning |
 |---|---|
 | `id` | Up to 29 lowercase letters, digits and hyphens, starting with a letter |

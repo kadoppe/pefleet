@@ -4,8 +4,10 @@
 //! that can fail have `track_caller`, so that a failure names the line of the test.
 #![allow(dead_code)] // tests that are still to come need some of it
 
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -259,6 +261,28 @@ impl Scene {
         command
     }
 
+    /// Run a script of somebody who has `pefleet` in their `PATH`. It has to succeed.
+    #[track_caller]
+    pub fn run_script(&self, text: &str, words: &[&str]) -> String {
+        let bin = self.stage.dir.join("script-bin");
+        if fs::create_dir(&bin).is_ok() {
+            symlink(&self.program, bin.join("pefleet")).unwrap();
+        }
+        let file = bin.join("script.sh");
+        write(&file, text);
+        let mut command = self.command("bash".into());
+        command.arg(file).args(words);
+        let mut variables = command.get_envs();
+        let path = variables.find(|(name, _)| *name == "PATH").unwrap();
+        let mut all = OsString::from(bin);
+        all.push(":");
+        all.push(path.1.unwrap());
+        command.env("PATH", all);
+        let (code, said) = self.said(command);
+        assert_eq!(code, Some(0), "{said}");
+        said
+    }
+
     fn pefleet(&self, line: &str) -> Command {
         let mut command = self.command(self.program.clone());
         command.args(words(line));
@@ -413,6 +437,14 @@ exec git \"$@\"",
         let path = self.stage.home().join("extensions").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         script(&path, &format!("#!/usr/bin/env bash\n{text}"));
+    }
+
+    /// The same with the whole text, as somebody has written it
+    #[track_caller]
+    pub fn extension_as_it_is(&self, name: &str, text: &str) {
+        let path = self.stage.home().join("extensions").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        script(&path, text);
     }
 
     /// The same in C, for a test that cannot have a program of the system in between
