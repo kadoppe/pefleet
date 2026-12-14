@@ -114,6 +114,7 @@ fn work(
         program: Program {
             path: path.into(),
             env: environment(settings, goal, places.state, &dir),
+            patience: None,
         },
         dir,
         out: places.out,

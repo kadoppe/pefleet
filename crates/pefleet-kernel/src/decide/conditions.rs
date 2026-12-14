@@ -132,6 +132,7 @@ impl Work<'_> {
             goal: &goal,
             facts,
             config: self.config,
+            sleeps: self.queue.sleeps(),
             now: self.now,
         };
         let (commit, head) = (look.commit()?, look.head()?);

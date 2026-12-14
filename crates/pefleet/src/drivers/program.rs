@@ -23,6 +23,8 @@ use super::Probe;
 pub struct Program {
     pub path: OsString,
     pub env: Vec<(OsString, Option<OsString>)>,
+    /// A time limit for short calls, with a directory for their output. One that takes longer counts as failed.
+    pub patience: Option<(PathBuf, Duration)>,
 }
 
 impl Program {
@@ -30,7 +32,25 @@ impl Program {
         Program {
             path: path.into(),
             env: Vec::new(),
+            patience: None,
         }
+    }
+
+    /// The same program for calls that others wait for
+    pub fn within(&self, limit: Duration, scratch: &Path) -> Self {
+        Program {
+            patience: Some((scratch.into(), limit)),
+            ..self.clone()
+        }
+    }
+
+    fn patience(&self) -> Option<Probe<'_>> {
+        let (scratch, limit) = self.patience.as_ref()?;
+        Some(Probe {
+            scratch,
+            limit: *limit,
+            stop: None,
+        })
     }
 
     /// Start the program with `go`. A script without a "#!" line is given to bash. Some systems refuse
@@ -87,6 +107,10 @@ impl Program {
 
     /// The same, with the line breaks at the end.
     pub(super) fn bytes<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, Vec<u8>) {
+        if let Some(probe) = self.patience() {
+            let said = self.outputs(args, &probe);
+            return (said.end == End::Exited(0), said.out);
+        }
         let run = |mut command: Command| apart(&mut command).stderr(Stdio::null()).output();
         match self.start(args, run) {
             Ok(output) => (output.status.success(), output.stdout),
@@ -114,6 +138,9 @@ impl Program {
     }
 
     pub fn succeeds<S: AsRef<OsStr>>(&self, args: &[S]) -> bool {
+        if let Some(probe) = self.patience() {
+            return self.finish(args, &probe) == End::Exited(0);
+        }
         self.status(args).is_ok_and(|status| status.success())
     }
 
@@ -249,6 +276,14 @@ impl Program {
         };
         let Err(error) = self.start(args, run);
         self.cannot_run(&error)
+    }
+
+    /// Let the program have the terminal until it ends, with every key and the job control of the shell, as after a
+    /// direct call. Ctrl-C reaches this process too, so the caller has to be ready for that.
+    pub(super) fn on_terminal<S: AsRef<OsStr>>(&self, args: &[S]) -> Result<ExitStatus, String> {
+        let run = |mut command: Command| command.stdin(Stdio::inherit()).status();
+        self.start(args, run)
+            .map_err(|error| self.cannot_run(&error))
     }
 
     fn cannot_run(&self, error: &io::Error) -> String {

@@ -428,6 +428,33 @@ impl Terminal for Herdr {
         found(&self.process_info(pane), group)?.parse().ok()
     }
 
+    /// The name of an agent goes away when it ends or when a person renames it, a person can have another agent next to
+    /// it, and an agent can be moved to another workspace. So this looks at all agents.
+    fn stranger(&self, worker: &Worker) -> Result<Option<String>, NoAnswer> {
+        let Some(place) = worker.place.workspace() else {
+            return Ok(None);
+        };
+        let said = self
+            .program
+            .outputs(&["agent", "list"], &self.limits.question());
+        let answer = json(&text(&said.out), "/result/agents");
+        let agents = answer.pointer("/result/agents").and_then(Value::as_array);
+        for agent in agents.ok_or(NoAnswer)? {
+            let is_worker = agent["name"] == worker.name;
+            let now = agent["workspace_id"].as_str().ok_or(NoAnswer)?;
+            if is_worker && now != place {
+                return Ok(Some(format!(
+                    "its worker is in another workspace now ({now})"
+                )));
+            }
+            if !is_worker && now == place {
+                let pane = agent["pane_id"].as_str().unwrap_or(now);
+                return Ok(Some(format!("another agent is in its place ({pane})")));
+            }
+        }
+        Ok(None)
+    }
+
     fn close(&self, workspace: &str) -> bool {
         let args = ["workspace", "close", workspace];
         self.program.finish(&args, &self.limits.change()) == End::Exited(0)

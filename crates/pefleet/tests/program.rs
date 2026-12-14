@@ -267,3 +267,16 @@ fn limited_call_can_leave_something_in_the_background() {
     assert!(kill("-0", child.trim()));
     assert!(kill("-KILL", child.trim()));
 }
+
+#[test]
+fn a_short_call_with_patience_ends_and_counts_as_failed() {
+    let t = Temp::new();
+    let patient = |secs: f64| Program::new("bash").within(Duration::from_secs_f64(secs), &t);
+    let slow = ["-c", "echo begun; sleep 30"];
+    let start = Instant::now();
+    assert!(!patient(0.2).output(&slow).0);
+    assert!(!patient(0.2).succeeds(&slow));
+    assert!(start.elapsed() < Duration::from_secs(10));
+    let answer = patient(30.0).output(&["-c", "echo yes"]);
+    assert_eq!(answer, (true, "yes".into()));
+}

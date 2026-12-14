@@ -1,9 +1,11 @@
 //! Questions to git about a repository. Nothing here changes one.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::program::Program;
 
@@ -37,6 +39,19 @@ pub struct Listed {
     pub branch: Option<String>,
     /// The commit that is checked out. A bare repository has none.
     pub head: Option<String>,
+    /// Somebody has told git to leave it alone (`git worktree lock`).
+    pub locked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ref {
+    /// The full name, such as `refs/heads/main`
+    pub name: String,
+    pub commit: String,
+    /// The full name of the ref that this one stands for. Empty for a ref with a commit of its own.
+    pub symbolic: String,
+    /// The full name of the upstream of a branch. Empty if there is none.
+    pub upstream: String,
 }
 
 /// Something in a tree
@@ -58,7 +73,59 @@ pub struct Lead {
     pub commit: Option<String>,
 }
 
+/// If the pager ends faster than this, the person has not read anything yet. Many pagers end by themselves if
+/// everything fits on the screen.
+const GLANCE: Duration = Duration::from_secs(2);
+
 impl Repo<'_> {
+    /// Show a person on the terminal what has changed between two commits, such as `main...branch`, in the pager that
+    /// they have set for git. This returns once they have closed it. If there is something left to read on the terminal,
+    /// it returns a text to put below that, which can be empty.
+    pub fn show_diff(&self, between: &str) -> Option<String> {
+        let mut git = self.git.clone();
+        let gone = ABOUT_ANOTHER.iter().map(|name| (name.into(), None));
+        git.env.extend(gone);
+        // A worker may be using git there at this moment.
+        git.env
+            .push(("GIT_OPTIONAL_LOCKS".into(), Some("0".into())));
+        let run = |options: &[&str]| {
+            // Files in a project can look like a bare repository, with settings that start programs. A worktree is none.
+            let first = [
+                "-c",
+                "safe.bareRepository=explicit",
+                "diff",
+                "--no-ext-diff",
+            ];
+            let args = [&first, options, &[between, "--"]].concat();
+            git.on_terminal(&self.args(&args))
+        };
+        // A pager with nothing in it would not say why.
+        match run(&["--quiet"]).map(|status| status.code()) {
+            Ok(Some(0)) => {
+                return Some(format!(
+                    "{between} has no changes. Nothing is committed yet, or it is merged already."
+                ));
+            }
+            Ok(Some(1)) => {}
+            // git has said why.
+            Ok(Some(_)) => return Some(String::new()),
+            // Somebody did not want to wait any longer.
+            Ok(None) => return None,
+            Err(why) => return Some(why),
+        }
+        let begun = Instant::now();
+        match run(&[]) {
+            // Without a code, a signal has ended it: Ctrl-C, or the end of the pager before it had read everything.
+            Ok(status)
+                if begun.elapsed() > GLANCE && status.code().is_none_or(|code| code == 0) =>
+            {
+                None
+            }
+            Ok(_) => Some(String::new()),
+            Err(why) => Some(why),
+        }
+    }
+
     pub(super) fn args(&self, args: &[&str]) -> Vec<OsString> {
         let mut all = vec!["-C".into(), self.dir.into()];
         all.extend(args.iter().map(OsString::from));
@@ -100,11 +167,13 @@ impl Repo<'_> {
         self.worktrees().into_iter().next().map(|first| first.path)
     }
 
-    /// All worktrees, beginning with the main checkout.
+    /// All worktrees, beginning with the main checkout. Empty if git does not get to the end: half a list would hide
+    /// who uses a branch.
     pub fn worktrees(&self) -> Vec<Listed> {
-        let list = self
-            .git
-            .stdout(&self.args(&["worktree", "list", "--porcelain"]));
+        let list = self.args(&["worktree", "list", "--porcelain"]);
+        let (true, list) = self.git.output(&list) else {
+            return Vec::new();
+        };
         let mut worktrees: Vec<Listed> = Vec::new();
         for line in list.lines() {
             if let Some(path) = line.strip_prefix("worktree ") {
@@ -112,6 +181,7 @@ impl Repo<'_> {
                     path: path.into(),
                     branch: None,
                     head: None,
+                    locked: false,
                 });
             } else if let Some(head) = line.strip_prefix("HEAD ")
                 && let Some(last) = worktrees.last_mut()
@@ -121,6 +191,10 @@ impl Repo<'_> {
                 && let Some(last) = worktrees.last_mut()
             {
                 last.branch = Some(branch.into());
+            } else if (line == "locked" || line.starts_with("locked "))
+                && let Some(last) = worktrees.last_mut()
+            {
+                last.locked = true;
             }
         }
         worktrees
@@ -140,6 +214,67 @@ impl Repo<'_> {
             .stdout(&self.args(&refs))
             .lines()
             .any(|line| line == wanted)
+    }
+
+    /// The refs with these full names, and those below them. `None` if git does not answer.
+    pub fn refs(&self, names: &[&str]) -> Option<Vec<Ref>> {
+        let format = "--format=%(refname) %(objectname) %(symref) %(upstream)";
+        let args = [&["for-each-ref", format], names].concat();
+        let (known, list) = self.git.output(&self.args(&args));
+        let refs = list.lines().filter_map(|line| {
+            // A name has no blanks.
+            let mut words = line.split(' ').map(String::from);
+            Some(Ref {
+                name: words.next()?,
+                commit: words.next()?,
+                symbolic: words.next()?,
+                upstream: words.next()?,
+            })
+        });
+        known.then(|| refs.collect())
+    }
+
+    /// Which of these refs, given by their full names, the commit contains. `None` if git does not answer.
+    pub fn merged_into(&self, commit: &str, names: &[&str]) -> Option<BTreeSet<String>> {
+        let merged = format!("--merged={commit}");
+        let args = [&["for-each-ref", &merged, "--format=%(refname)"], names].concat();
+        let (known, list) = self.git.output(&self.args(&args));
+        known.then(|| list.lines().map(String::from).collect())
+    }
+
+    /// Has somebody committed something on the branch after this time? git writes down what moves a branch, and for
+    /// how long and whether at all is a setting. So no means that nothing shows it.
+    pub fn has_commits_since(&self, branch: &str, time: i64) -> bool {
+        let branch = format!("refs/heads/{branch}");
+        let show = [
+            "reflog",
+            "show",
+            "--date=unix",
+            "--format=%gd %gs",
+            &branch,
+            "--",
+        ];
+        let log = self.ask(&show).unwrap_or_default();
+        log.lines().any(|line| {
+            // refs/heads/search@{1797170530} commit (amend): Find more
+            let Some((at, what)) = line
+                .split_once("@{")
+                .and_then(|(_, rest)| rest.split_once("} "))
+            else {
+                return false;
+            };
+            // Not a merge, which can bring the work of others only.
+            let made = [
+                "commit:",
+                "commit (amend):",
+                "commit (initial):",
+                "cherry-pick:",
+                "revert:",
+                "am:",
+            ];
+            at.parse::<i64>().is_ok_and(|at| at > time)
+                && made.iter().any(|made| what.starts_with(made))
+        })
     }
 
     pub fn commit(&self, reference: &str) -> Option<String> {
@@ -212,21 +347,39 @@ impl Repo<'_> {
 
     /// The branches in the middle of a rebase, in any worktree. git does not list them as checked out,
     /// but does not let anybody else check them out either.
-    pub fn rebasing(&self) -> Vec<String> {
-        let Some(common) = self.ask(&["rev-parse", "--git-common-dir"]) else {
-            return Vec::new();
-        };
+    pub fn rebasing(&self) -> Option<Vec<String>> {
+        let common = self.ask(&["rev-parse", "--git-common-dir"])?;
         let common = self.dir.join(common);
         let entries = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten();
         let mut places = vec![common.clone()];
         places.extend(entries(&common.join("worktrees")).map(|entry| entry.path()));
-        places
+        let found = places
             .iter()
             .flat_map(|place| entries(place))
             .filter(|entry| entry.file_name().to_string_lossy().starts_with("rebase-"))
             .filter_map(|entry| fs::read_to_string(entry.path().join("head-name")).ok())
-            .filter_map(|name| name.trim_end().strip_prefix("refs/heads/").map(Into::into))
-            .collect()
+            .filter_map(|name| name.trim_end().strip_prefix("refs/heads/").map(Into::into));
+        Some(found.collect())
+    }
+
+    /// Files that are there although git was told not to look at them (`skip-worktree`, `assume-unchanged`). It does
+    /// not say if they have changed. `sparse-checkout` marks files that are not there, and those do not count.
+    /// `None` if git does not answer.
+    pub fn hidden_files(&self) -> Option<Vec<PathBuf>> {
+        let (known, list) = self.git.bytes(&self.args(&["ls-files", "-v", "-z"]));
+        let hidden = list.split(|byte| *byte == 0).filter_map(|entry| {
+            let (tag, path) = entry.split_at_checked(2)?;
+            let path = self.dir.join(OsStr::from_bytes(path));
+            let is_hidden = tag[0] == b'S' || tag[0].is_ascii_lowercase();
+            (is_hidden && path.symlink_metadata().is_ok()).then_some(path)
+        });
+        known.then(|| hidden.collect())
+    }
+
+    /// Has somebody initialised submodules in this worktree?
+    pub fn has_submodules(&self) -> bool {
+        let modules = self.ask(&["rev-parse", "--git-path", "modules"]);
+        modules.is_some_and(|path| self.dir.join(path).is_dir())
     }
 
     /// Uncommitted changes and untracked files, one per line of `git status --porcelain`.

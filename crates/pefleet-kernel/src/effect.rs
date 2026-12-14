@@ -55,6 +55,9 @@ pub enum Effect {
         worktree: String,
         repo: Value,
         workspace: Value,
+        /// Nobody has asked for it, so a worktree that stays is no failure. `Cleaned` says why.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        tidying: bool,
     },
     /// Remove the directory in which a goal keeps its files
     RemoveState { goal: String },

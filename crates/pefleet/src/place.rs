@@ -143,6 +143,7 @@ fn git(given: &Given) -> Program {
     Program {
         path: "git".into(),
         env,
+        patience: None,
     }
 }
 

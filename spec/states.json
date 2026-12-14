@@ -966,6 +966,37 @@
         "text": "the worker of a is on an errand from w/x, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
       }
     },
+    {"event": {"type": "cleaned", "removed": true}, "states": ["pending"], "refuse": {"kind": "stale"}},
+    {
+      "event": {"type": "keep", "why": "files are there"},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park"],
+      "refuse": {"kind": "no", "text": "a: nothing is cleaned up"}
+    },
+    {
+      "event": {"type": "keep", "why": "files are there"},
+      "states": ["done", "done+errand"],
+      "change": {"a": {"set": {"kept": {"why": "files are there", "at": 10000}}}},
+      "do": [
+        {"log": "KEEP a: files are there"},
+        {"notify": {"title": "pefleet: a cannot be cleaned up", "body": "files are there"}}
+      ]
+    },
+    {
+      "event": {"type": "retire"},
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "done, check cancelled"
+      ],
+      "refuse": {"kind": "no", "text": "a: its entry has to stay"}
+    },
     {
       "event": {"type": "urgent", "on": true},
       "states": ["pending", "waiting"],

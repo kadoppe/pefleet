@@ -1,5 +1,5 @@
 //! `top`: the queue on the whole screen. It shows an object again and again, which comes from the caller or from a file.
-//! It only looks and changes nothing.
+//! It only looks and changes nothing. The caller also says how to show what a goal has changed.
 //!
 //! Below the size of the full view, it is a small one with words. Both can open a goal, or the help.
 //!
@@ -82,11 +82,20 @@ pub struct Wishes {
     pub ascii: bool,
 }
 
+/// Shows the person what has changed in a directory between two commits, such as `main...branch`, while the terminal is
+/// as it was before the view. What it returns is for [`Screen::lend`].
+pub type ShowDiff<'a> = &'a dyn Fn(&Path, &str) -> Option<String>;
+
 /// Show the object until the person leaves, and get it again each second. `local` is the time where the person is, as
 /// `YYYY-MM-DD hh:mm:ss`.
-pub fn run(from: From, wishes: &Wishes, local: fn(i64) -> String) -> Result<End, String> {
+pub fn run(
+    from: From,
+    wishes: &Wishes,
+    local: fn(i64) -> String,
+    show_diff: ShowDiff,
+) -> Result<End, String> {
     let mut source = Source::open(from)?;
-    let end = show(&mut source, wishes, local)?;
+    let end = show(&mut source, wishes, local, show_diff)?;
     match source.broken {
         Some(why) if end == End::Left => Err(format!("top could not look any more: {why}")),
         _ => Ok(end),
@@ -139,7 +148,12 @@ fn signs(screen: &mut Screen, ascii: bool, env: impl Fn(&str) -> Option<String>)
     Signs::of(screen.widths(&SAMPLES).as_deref())
 }
 
-fn show(source: &mut Source, wishes: &Wishes, local: fn(i64) -> String) -> Result<End, String> {
+fn show(
+    source: &mut Source,
+    wishes: &Wishes,
+    local: fn(i64) -> String,
+    show_diff: ShowDiff,
+) -> Result<End, String> {
     let env = |name: &str| std::env::var(name).ok();
     let depth = Depth::of(env);
     // Over SSH, each byte has a longer way.
@@ -183,11 +197,7 @@ fn show(source: &mut Source, wishes: &Wishes, local: fn(i64) -> String) -> Resul
         };
         let Picture { grid, mut choices } = draw(&seen.object, &look, &person.pages);
         if screen.show(grid).is_err() {
-            return Ok(if screen.is_told_to_end() {
-                End::Signal
-            } else {
-                End::Left
-            });
+            return Ok(why_gone(&screen));
         }
         // What is left until the next picture. If this one took longer, the next one shows how things are by then.
         let pace = if still {
@@ -215,6 +225,19 @@ fn show(source: &mut Source, wishes: &Wishes, local: fn(i64) -> String) -> Resul
                     source.choose_next();
                     choices.clear();
                 }
+                Key::Char('d') => {
+                    let (seen, _) = source.picture();
+                    let goal = person.goal(&choices);
+                    let goal = goal.and_then(|goal| object::goal(&seen.object, goal));
+                    if let Some((dir, between)) = goal.and_then(object::diff) {
+                        let lent = screen.lend(|| show_diff(Path::new(dir), between));
+                        if lent.is_err() {
+                            return Ok(why_gone(&screen));
+                        }
+                        // The other keys are from before the diff.
+                        break;
+                    }
+                }
                 key => {
                     let open = person.pages.len();
                     person.press(key, &choices);
@@ -226,6 +249,15 @@ fn show(source: &mut Source, wishes: &Wishes, local: fn(i64) -> String) -> Resul
             }
         }
         source.want(SPANS[span].0);
+    }
+}
+
+/// Why nothing can be shown any more
+fn why_gone(screen: &Screen) -> End {
+    if screen.is_told_to_end() {
+        End::Signal
+    } else {
+        End::Left
     }
 }
 

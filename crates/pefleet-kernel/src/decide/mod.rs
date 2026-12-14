@@ -14,6 +14,7 @@ use crate::effect::{Decision, Effect, Kind, Refusal, What};
 use crate::event::{By, Event};
 use crate::queue::{Goal, Queue, Stamp};
 use crate::status::Time;
+use crate::text::fmt_secs;
 use crate::waits::in_words;
 use crate::{problems, text, times, usage};
 
@@ -37,6 +38,7 @@ pub fn decide(
     work.check_queue(event)?;
     match event {
         Event::Start {} => work.start(),
+        Event::Slept { secs } => work.slept(*secs),
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
         Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,
@@ -227,8 +229,15 @@ pub fn decide(
             work.unmoved_for_person(goal, seen.as_ref())?;
             work.remove(goal)?
         }
-        Event::Clean { goal } => work.clean(goal)?,
-        Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
+        Event::Clean { goal, seen } => work.clean(goal, seen.as_ref())?,
+        Event::Cleaned {
+            goal,
+            seen,
+            removed,
+            why,
+        } => work.cleaned(goal, seen, *removed, why.as_deref())?,
+        Event::Keep { goal, seen, why } => work.keep(goal, seen, why)?,
+        Event::Retire { goal, seen } => work.retire(goal, seen)?,
         Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
     work.queue.end_counts();
@@ -326,6 +335,27 @@ impl Work<'_> {
             }),
             None if self.queue.goal(id).is_some() => Err(Refusal::no("seen is missing")),
             None => Ok(()),
+        }
+    }
+
+    /// How long the machine was awake since then. Every limit for a program at work counts this. What a person takes is
+    /// real time.
+    fn awake_since(&self, then: Time) -> i64 {
+        self.queue.sleeps().awake(then, self.now)
+    }
+
+    fn slept(&mut self, secs: i64) {
+        if secs <= 0 {
+            return;
+        }
+        let config = self.config;
+        let silence = config.idle_grace_secs.max(config.stall_command_secs);
+        self.queue.add_sleep(secs, self.now, silence);
+        if self.queue.oldest_request().is_some() {
+            let secs = fmt_secs(secs);
+            self.log(format!(
+                "INFO the machine was asleep for {secs}, which counts for no limit of a worker or a check"
+            ));
         }
     }
 

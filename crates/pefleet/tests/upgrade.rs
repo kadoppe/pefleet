@@ -5,8 +5,8 @@
 
 mod common;
 
-use common::{Stage, now, read, root, run, script, write};
-use serde_json::Value;
+use common::{Stage, commit, now, put, read, repository, root, run, run_git, script, write};
+use serde_json::{Value, json};
 
 fn goal(stage: &Stage, id: &str) -> Value {
     let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
@@ -99,4 +99,39 @@ fn goals_that_pefleet_sh_began_go_on() {
     }
     // Only the goal that had not begun got a worker.
     assert_eq!(stage.count("calls.log", "agent start"), 1);
+}
+
+/// An older version did not write down where the work of a goal belongs. So nothing proves that it is merged, and
+/// nobody waits for it either.
+#[test]
+fn done_goals_without_a_target_stay() {
+    let stage = Stage::new();
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    let base = run_git(&repo, &["rev-parse", "HEAD"]);
+    let done = |id: &str| {
+        let (place, branch) = (stage.dir.join(id), format!("pefleet/{id}"));
+        let path = place.to_str().unwrap();
+        run_git(&repo, &["worktree", "add", "-q", "-b", &branch, path]);
+        commit(&place, &format!("{id}.txt"));
+        run_git(&repo, &["merge", "-q", "--no-ff", "-m", "m", &branch]);
+        json!({"id": id, "prompt": "x", "status": "done", "done_at": now() - 5, "branch": branch, "repo": repo,
+            "worktree": place, "workdir": place, "base_commit": base, "base_ref": "main"})
+    };
+    let (old, mut older) = (done("old"), done("older"));
+    older.as_object_mut().unwrap().remove("repo");
+    older["target"] = "main".into();
+    let mut new = done("new");
+    new["target"] = "main".into();
+    put(&stage, &json!([old, older, new]));
+    let settings = "PEFLEET_WAIT_HUMAN=1 PEFLEET_TICK_SECS=1\n";
+    write(&stage.home().join("pefleet.conf"), settings);
+    pefleet(&stage, &["run"]);
+    for (id, stays) in [("old", true), ("older", true), ("new", false)] {
+        assert_eq!(stage.dir.join(id).exists(), stays, "{id}");
+        let branches = run_git(&repo, &["branch", "--list", &format!("pefleet/{id}")]);
+        assert_eq!(!branches.is_empty(), stays, "{id}");
+    }
+    goal(&stage, "old");
+    goal(&stage, "older");
 }

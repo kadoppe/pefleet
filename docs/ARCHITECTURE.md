@@ -64,6 +64,7 @@ This is what keeps it free of input and output:
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
+| `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
@@ -75,12 +76,13 @@ This is what keeps it free of input and output:
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid, whether the files and terminals it names exist, and whether its extensions are executable |
 | `stop.rs` | Being told to end |
+| `asleep.rs` | Whether the machine has been asleep. Only the daemon looks, and the engine tells the kernel before each decision |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
 Four things hold for all of them:
 
-- **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Only `init`
-  writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
+- **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Before that,
+  the daemon writes in the same way that the machine has slept. Only `init` writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
   whether that works again.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.
@@ -102,7 +104,7 @@ Four things hold for all of them:
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
 | A command | `commands::run`, `usage.txt`, [REFERENCE.md](REFERENCE.md#commands) and the page about its subject. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
-| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `commands.rs` gives `top.rs` the `Watcher` of `state.rs` as a function that looks at the queue, one for each queue. Several objects become one in `top/all.rs`, so a panel seldom has to know how many queues there are. `screen.rs` is the terminal of the person, with its keys |
+| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `commands.rs` gives `top.rs` the `Watcher` of `state.rs` as a function that looks at the queue, one for each queue, and another function that shows a diff with `drivers/git.rs`. Several objects become one in `top/all.rs`, so a panel seldom has to know how many queues there are. `screen.rs` is the terminal of the person, with its keys. It can lend the terminal to another program |
 | Something that a program wants to show about the queue | A key in `state.rs`, with its meaning in [REPORTS.md](REPORTS.md#the-whole-queue-for-other-programs). What follows from the queue alone is worked out in the kernel, like who waits for whom in `waits.rs` |
 | Something that follows from the past | A finding in the kernel's `insights.rs`, with a case in `spec/insights.json`. It gets the history as `past.rs` has read it. The words for it, and the names of settings, are in the command `insights.rs` |
 | A setting | `DEFAULTS` and `Settings` in `settings.rs`, or the `KIND` of the terminal if only that one has it. Also [REFERENCE.md](REFERENCE.md#settings), the page about its subject, and `crates/pefleet/tests/texts/environment.txt`. If a rule needs it, it also goes into the kernel's `Config` |
@@ -123,7 +125,7 @@ Do not take these as examples.
 - `adopt.rs` asks the terminal and git while it holds the lock. Only the terminal has a time limit there.
 - `Settings::harness` and `Settings::worktrees` return the drivers themselves and not the traits, and
   `launch.rs` names the workspace without a worktree.
-- Only preparing, inspecting and removing a worktree is behind the trait `Workspace`. For other questions,
-  several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
+- Only preparing, inspecting and removing a worktree, the proof that a branch is merged, and deleting it
+  are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue.
