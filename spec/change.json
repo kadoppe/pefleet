@@ -4442,5 +4442,23 @@
       {"reply": "a: impl"},
       {"reply": "Its worker does not get your text for main. Put it into the prompt with --prompt if it still counts"}
     ]
+  },
+  {
+    "name": "what went with a step that is gone already is not told again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "steps": [{"name": "impl", "prompt": "do impl"}],
+          "instructions": [{"step": "plan", "text": "x", "at": 9000}]
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "steps": [{"name": "impl", "prompt": "do it"}], "pipeline": "small"},
+    "change": {"a": {"set": {"steps": [{"name": "impl", "prompt": "do it"}]}}},
+    "do": [{"log": "CHANGE a: steps impl (changed: impl)"}, {"reply": "a: impl (changed: impl)"}]
   }
 ]

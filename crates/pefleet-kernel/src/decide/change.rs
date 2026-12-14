@@ -312,14 +312,14 @@ impl Work<'_> {
         }
 
         // Only a goal without a worker can lose a step like this. It may have been sent back there by a person.
+        let only = ["main".to_string()];
+        let left: &[String] = if old.is_empty() { &only } else { &gone };
+        let is_lost = |step: &String| left.contains(step) && !new_names.contains(step);
         for (key, what) in [("feedback", "feedback"), ("instructions", "text")] {
             let lost = items(goal.get(key)).iter();
             let lost = lost.filter(|it| get(it, "delivered_at").is_null());
             let lost = unique(lost.map(|it| text(get(it, "step"))).collect());
-            let lost: Vec<String> = lost
-                .into_iter()
-                .filter(|s| !new_names.contains(s))
-                .collect();
+            let lost: Vec<String> = lost.into_iter().filter(is_lost).collect();
             if !lost.is_empty() {
                 let lost = lost.join(", ");
                 self.reply(format!(

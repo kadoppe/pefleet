@@ -333,7 +333,7 @@
     "event": {"type": "continue", "goal": "a", "alive": true, "token": "t2"},
     "change": {"a": {"set": {"status": "launching", "token": "t2", "nudges": 0}, "unset": ["park_reason"]}},
     "do": [
-      {"reply": "a: the worker also gets what you said before, because that did not arrive"},
+      {"reply": "a: the worker also gets what you said before, because it is not certain that it arrived"},
       {"send": {"goal": "a", "what": "carry_on", "text": "use the other one"}}
     ]
   },
@@ -370,7 +370,7 @@
       }
     },
     "do": [
-      {"reply": "a: the worker also gets what you said before, because that did not arrive"},
+      {"reply": "a: the worker also gets what you said before, because it is not certain that it arrived"},
       {"send": {"goal": "a", "what": "carry_on", "text": "use the other one\n\nand test it"}}
     ]
   },
@@ -491,6 +491,87 @@
       }
     },
     "do": [{"log": "ACCEPT a: a person accepted the completion reached while parked"}, {"log": "DONE a"}]
+  },
+  {
+    "name": "an entry without a text says nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "token": "t1", "prompted_step": 0, "instructions": [{"step": "main"}]}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "alive": true, "token": "t2"},
+    "change": {"a": {"set": {"status": "launching", "token": "t2", "nudges": 0}}},
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}]
+  },
+  {
+    "name": "rejected: what a person said before about that step, and did not arrive, comes before the new feedback",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 1,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}],
+          "instructions": [{"step": "one", "text": "other step", "at": 8000}, {"step": "two", "text": "x", "at": 8500}]
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "no, y", "to": "two", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "nudges": 0,
+          "instructions": [{"step": "one", "text": "other step", "at": 8000}],
+          "feedback": [
+            {"step": "two", "from": "two", "text": "x", "at": 8500},
+            {"step": "two", "from": "two", "text": "no, y", "at": 10000, "source": "human", "via": "cli"}
+          ]
+        },
+        "unset": ["prompted_step", "park_reason"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 2/2 two"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "done by a person: nobody has to hear any more what was to be done, also after a reset",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "instructions": [
+            {"step": "main", "text": "had", "at": 7000, "delivered_at": 7001},
+            {"step": "main", "text": "x", "at": 8500}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "marked_by_human_at": 10000,
+          "instructions": [{"step": "main", "text": "had", "at": 7000, "delivered_at": 7001}]
+        }
+      }
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
   },
   {
     "name": "the instruction to carry on has arrived",

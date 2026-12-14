@@ -446,7 +446,10 @@ impl Goal {
     /// is no feedback: nobody has rejected anything, so the gates of the goal can still open by themselves.
     pub(crate) fn pending_instructions(&self) -> Vec<String> {
         let pending = self.undelivered("instructions").into_iter();
-        pending.map(|it| text(get(it, "text"))).collect()
+        let said = pending.filter_map(|it| get(it, "text").as_str());
+        said.filter(|said| !said.is_empty())
+            .map(String::from)
+            .collect()
     }
 
     /// The entries for the current step in one of the lists of what people have said
@@ -481,12 +484,30 @@ impl Goal {
         }
     }
 
-    /// A person is content with the current step, so nobody needs to hear any more what was to be done in it.
-    pub(crate) fn drop_instructions(&mut self) {
-        let step = self.step_name();
+    /// A person is content with this step, or with the whole goal. Nobody needs to hear any more what was to be done.
+    pub(crate) fn drop_instructions(&mut self, step: Option<&str>) {
         if let Some(Value::Array(said)) = self.0.get_mut("instructions") {
-            said.retain(|it| get(it, "step") != &step || !get(it, "delivered_at").is_null());
+            said.retain(|it| {
+                let other = step.is_some_and(|step| get(it, "step") != step);
+                other || !get(it, "delivered_at").is_null()
+            });
         }
+    }
+
+    /// What a person has said about the step that a rejection leads to, and no worker has yet, becomes feedback. It is
+    /// older than the rejection, so the worker has to read it before that.
+    fn instructions_to_feedback(&mut self, step: &str) {
+        let said: Vec<Value> = items(self.get("instructions"))
+            .iter()
+            .filter(|it| get(it, "step") == step && get(it, "delivered_at").is_null())
+            .filter(|it| get(it, "text").is_string())
+            .cloned()
+            .collect();
+        for mut it in said {
+            it["from"] = step.into();
+            self.push("feedback", it);
+        }
+        self.drop_instructions(Some(step));
     }
 
     /// Nobody wants the answer of the check any more. Its program may still be alive, so the record of a running
@@ -1005,6 +1026,7 @@ impl Queue {
             let kept = g.holds(config.park_holds);
             let target = g.step(to).map_or("null".into(), |s| s.name());
             let from = g.step_name();
+            g.instructions_to_feedback(&target);
             g.push(
                 "feedback",
                 json!({"step": target, "from": from, "text": feedback, "at": now,

@@ -42,7 +42,7 @@
 | `help` | Show the usage |
 | `--version` | Print the version |
 
-`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else. With more words, as in `pefleet approve search but rename it first`, they change nothing and say what to use instead. `ask-person` and `clean` take several IDs.
+`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
 
 Options of `add`:
 

@@ -246,7 +246,7 @@ impl Work<'_> {
         let earlier = goal.pending_instructions();
         if earlier.iter().any(|it| it != message) {
             self.reply(format!(
-                "{id}: the worker also gets what you said before, because that did not arrive"
+                "{id}: the worker also gets what you said before, because it is not certain that it arrived"
             ));
         }
         self.update(id, |g| g.instruct(message, now));
@@ -343,7 +343,7 @@ impl Work<'_> {
         let kept = goal.holds(self.config.park_holds);
         let next = goal.step_idx() + 1;
         let taken = self.queue.taken_at(&goal, next, self.config);
-        self.update(id, Goal::drop_instructions);
+        self.update(id, |g| g.drop_instructions(Some(&goal.step_name())));
         self.queue.advance(id, self.config, now);
         self.update(id, |g| {
             g.mark_reached(commit, now);
@@ -510,6 +510,7 @@ impl Work<'_> {
             g.del_in("adopted", "note");
             if status == "done" {
                 g.del(&["urgent_at"]);
+                g.drop_instructions(None);
             }
             if status == "pending" {
                 g.leave_stop();

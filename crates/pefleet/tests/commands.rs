@@ -325,7 +325,8 @@ fn words_that_a_command_would_ignore_are_refused() {
         ("approve a b", Some("reject a b")),
         ("accept b use it", Some("continue b 'use it'")),
         ("done a but rename it", Some("reject a 'but rename it'")),
-        ("reset b use it", Some("reject b 'use it'")),
+        ("reset b use it", Some("continue b 'use it'")),
+        ("approve nobody x", None),
         ("rm a b", None),
         ("rm gone a", None),
     ] {

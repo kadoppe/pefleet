@@ -211,27 +211,25 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
     Ok(eyes)
 }
 
-/// The only argument, the ID of a goal. Whatever else a person says would be ignored, and it can be a condition.
-/// `instead` is the command that takes such words, if there is one, and what it is for.
-fn only_id(
-    settings: &Settings,
-    command: &str,
-    words: &[&str],
-    usage: &str,
-    instead: Option<(&str, &[&str])>,
-) -> Result<String, Failure> {
+/// The only argument, the ID of a goal. Whatever else a person says would be ignored, and it can be a condition. The
+/// answer names the command that takes such words, if the goal is where one does.
+fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Result<String, Failure> {
     let id = first(words, usage)?;
-    let more: Vec<&str> = words[1..]
-        .iter()
-        .copied()
-        .filter(|w| !w.is_empty())
-        .collect();
+    let more = words[1..].iter().copied();
+    let more: Vec<&str> = more.filter(|word| !word.is_empty()).collect();
     if more.is_empty() {
         return Ok(id);
     }
-    let instead = instead.map_or(String::new(), |(purpose, before)| {
-        let before = [before, &[&id]].concat();
-        format!(". {purpose}: {}", with_text(settings, &before, &more))
+    let queue = engine.store.read()?;
+    let instead = match queue.goal(&id).map(Goal::status) {
+        _ if command == "rm" => None,
+        Some(Status::Gate { .. }) => Some(("To have something changed first", "reject")),
+        Some(Status::Park { .. }) => Some(("To tell its worker something", "continue")),
+        _ => None,
+    };
+    let instead = instead.map_or(String::new(), |(purpose, other)| {
+        let right = with_text(&engine.settings, &[other, &id], &more);
+        format!(". {purpose}: {right}")
     });
     told(format!(
         "{command} takes the ID of one goal and nothing else, so nothing was done. Several goals need a command each{instead}"
@@ -778,14 +776,7 @@ fn by_cli() -> Origin {
 
 fn approve(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let instead = "An approval with a condition is none. To have something changed first";
-    let id = only_id(
-        &engine.settings,
-        "approve",
-        words,
-        "usage: approve <id>",
-        Some((instead, &["reject"])),
-    )?;
+    let id = only_id(engine, "approve", words, "usage: approve <id>")?;
     let queue = engine.store.read()?;
     let commit = match queue.goal(&id) {
         Some(goal) if matches!(goal.status(), Status::Gate { .. }) => {
@@ -851,18 +842,7 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
 
 fn mark(engine: &Engine, command: &str, words: &[&str], event: impl Fn(String) -> Event) -> Done {
     need_queue(engine)?;
-    let instead = match command {
-        "done" => "To have something changed first, if it is at a gate or parked",
-        _ => "To send it back with what is wrong, if it is at a gate or parked",
-    };
-    let instead = Some((instead, &["reject"][..]));
-    let id = only_id(
-        &engine.settings,
-        command,
-        words,
-        "an ID is required",
-        instead,
-    )?;
+    let id = only_id(engine, command, words, "an ID is required")?;
     change_and_warn(engine, &id, &event(id.clone()))
 }
 
@@ -989,7 +969,7 @@ fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
 
 fn remove(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let id = only_id(&engine.settings, "rm", words, "usage: rm <id>", None)?;
+    let id = only_id(engine, "rm", words, "usage: rm <id>")?;
     if remove_left_behind(engine, &id)? {
         return Ok(());
     }
@@ -1075,14 +1055,7 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
 /// only if they hold. The command `done` ignores them.
 fn accept(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let instead = "To tell the worker something and let it go on";
-    let id = only_id(
-        &engine.settings,
-        "accept",
-        words,
-        "usage: accept <id>",
-        Some((instead, &["continue"])),
-    )?;
+    let id = only_id(engine, "accept", words, "usage: accept <id>")?;
     recover_check(engine, &id);
     let seen = engine.store.read()?.stamp(&id);
     let asked = engine.ask(Some(&id), &|known| Event::Accept {
