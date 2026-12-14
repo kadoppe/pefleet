@@ -20,8 +20,7 @@ use crate::request::Requests;
 use crate::scratch::Scratch;
 use crate::{allow, conf, daemon, facts, files, launch, queue_check, stop, tracker};
 
-/// How long a terminal, an agent or another program may take to answer. Only the questions about a repository have no
-/// limit, as in a launch.
+/// How long a terminal, an agent, git or another program may take to answer
 const LIMIT: Duration = Duration::from_secs(10);
 
 pub fn run(engine: &Engine) -> Done {
@@ -333,11 +332,6 @@ fn look_at_places(
     if let Some(look) = tool {
         report.look(Scope::Every, look);
     }
-    let git = settings.git();
-    let requests = Requests {
-        settings,
-        git: &git,
-    };
     // Others are there already. A pending goal can have a worktree from an earlier attempt, and is launched again.
     let new = |goal: &&&Goal| goal.status() == Status::Pending || goal.text("worktree").is_none();
     let mut specs: Vec<(Option<&Goal>, WorkspaceSpec)> = Vec::new();
@@ -362,9 +356,15 @@ fn look_at_places(
     let mut branches = BTreeSet::new();
     for (goal, spec) in specs {
         dirs.insert(spec.cwd.clone());
-        if !works {
+        // Each goal can take a while if its repository does not answer, and nobody reads the rest then.
+        if !works || settings.stopped() {
             continue;
         }
+        let git = settings.git().within(probe.limit, probe.scratch);
+        let requests = Requests {
+            settings,
+            git: &git,
+        };
         let only = |own: bool| match goal {
             Some(goal) if own => Scope::goal(goal),
             _ => Scope::Every,
@@ -377,7 +377,7 @@ fn look_at_places(
             cannot_commit,
             merges,
             from: _,
-        } = workspace.foresee(&spec);
+        } = workspace.foresee(&spec, probe);
         match start {
             Look::Fine(text) => found = Some(text),
             trouble => {
@@ -415,6 +415,14 @@ fn look_at_places(
         // A goal gets its branch and its starting commit with its worktree.
         let gaps = goal.filter(|_| !settings.kernel.worktree);
         let gaps = gaps.map_or(Vec::new(), |goal| requests.gaps(goal));
+        if git.was_silent() {
+            // Then a target can be missing only because of that.
+            all_found = false;
+            let (secs, dir) = (probe.limit.as_secs(), spec.cwd.display());
+            let why = format!("git did not answer within {secs}s in {dir}");
+            report.look(Scope::Every, Look::Unclear(why));
+            continue;
+        }
         if !gaps.is_empty() {
             let gaps: Vec<String> = gaps.iter().map(|name| format!("{{{{{name}}}}}")).collect();
             let gaps = gaps.join(" and ");
@@ -445,19 +453,24 @@ fn look_at_logins(
     mut answers: bool,
     report: &mut Report,
 ) {
-    let (harness, git) = (engine.settings.harness(), engine.settings.git());
+    let harness = engine.settings.harness();
     let own: Vec<&str> = goals.iter().filter_map(|g| g.text("agent_args")).collect();
     let own = own.join(" ");
     let mut found = Vec::new();
     for dir in dirs {
         let login = match answers {
             true => {
+                let git = engine.settings.git().within(probe.limit, probe.scratch);
                 let repo = Repo {
                     git: &git,
                     dir: &dir,
                 };
                 let main = repo.main_checkout();
-                harness.login(&dir, main.as_deref(), &own, probe)
+                match git.was_silent() {
+                    // A key for the whole repository could be in the main checkout.
+                    true => Login::Unknown,
+                    false => harness.login(&dir, main.as_deref(), &own, probe),
+                }
             }
             false => Login::Unknown,
         };

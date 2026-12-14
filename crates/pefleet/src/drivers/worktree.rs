@@ -968,6 +968,65 @@ impl Worktrees {
         }
     }
 
+    /// What [`Workspace::foresee`] says. This is for a [`Worktrees::patient`].
+    fn foresee_now(&self, spec: &WorkspaceSpec) -> Foresight {
+        if !spec.cwd.is_dir() {
+            return no_directory(&spec.cwd).into();
+        }
+        let cwd = self.repo(&spec.cwd);
+        let places = cwd.toplevel().and_then(|top| {
+            let worktrees = self.repo(&top).worktrees();
+            let main = worktrees.first()?.path.clone();
+            Some((top, main, worktrees))
+        });
+        let Some((top, main, worktrees)) = places else {
+            let place = spec.cwd.display();
+            if self.git.was_silent() {
+                return Look::Unclear(format!("git does not answer in {place}")).into();
+            }
+            let (_, why) = self.git_in(&spec.cwd, &["rev-parse", "--show-toplevel"]);
+            return Look::obstacle(
+                format!("no repository with files to work on: {place} ({})", why.lines().next().unwrap_or_default()),
+                "run `git init` there and commit something, or set PEFLEET_WORKTREE=0 to work without worktrees",
+            )
+            .into();
+        };
+        let (start, own) = self.foresee_start(spec, &top, &main, &worktrees);
+        let from = match &start {
+            Look::Obstacle(_) => None,
+            _ if own => Some(StartsFrom::Own),
+            _ => Some(self.starts_from(spec, &top)),
+        };
+        let target = self
+            .target_of(spec)
+            .filter(|target| !target.is_empty())
+            .ok_or_else(|| match self.base_of(spec) {
+                // `prepare` does not look again.
+                _ if spec.target.is_some() => {
+                    "there was no branch to aim at when the goal first got its worktree".into()
+                }
+                "HEAD" => format!("no branch is checked out in {}", top.display()),
+                base => format!("{base} is not a branch"),
+            });
+        let cannot_commit = cwd.identity().err().map(|why| Obstacle {
+            why: format!(
+                "git does not know who commits in {}: {}",
+                top.display(),
+                last_words(&why)
+            ),
+            repair: "git config --global user.name \"Your Name\", and the same with user.email"
+                .into(),
+        });
+        Foresight {
+            target: matches!(start, Look::Fine(_)).then_some(target),
+            start,
+            own,
+            cannot_commit,
+            merges: self.merges(spec),
+            from,
+        }
+    }
+
     /// Prepare the place of a goal. This is for a [`Worktrees::patient`].
     fn prepare_now(&self, spec: &WorkspaceSpec, tell: Tell) -> Result<Prepared, String> {
         let cwd = self.repo(&spec.cwd);
@@ -1157,58 +1216,22 @@ impl Workspace for Worktrees {
         })
     }
 
-    fn foresee(&self, spec: &WorkspaceSpec) -> Foresight {
-        if !spec.cwd.is_dir() {
-            return no_directory(&spec.cwd).into();
-        }
-        let cwd = self.repo(&spec.cwd);
-        let places = cwd.toplevel().and_then(|top| {
-            let worktrees = self.repo(&top).worktrees();
-            let main = worktrees.first()?.path.clone();
-            Some((top, main, worktrees))
-        });
-        let Some((top, main, worktrees)) = places else {
-            let place = spec.cwd.display();
-            let (_, why) = self.git_in(&spec.cwd, &["rev-parse", "--show-toplevel"]);
-            return Look::obstacle(
-                format!("no repository with files to work on: {place} ({})", why.lines().next().unwrap_or_default()),
-                "run `git init` there and commit something, or set PEFLEET_WORKTREE=0 to work without worktrees",
-            )
-            .into();
+    fn foresee(&self, spec: &WorkspaceSpec, probe: &Probe) -> Foresight {
+        // Not with the scratch directory of the settings: before `init`, it does not exist.
+        let patient = Worktrees {
+            git: self.git.within(probe.limit, probe.scratch),
+            scratch: probe.scratch.into(),
+            limit: probe.limit,
+            ..self.clone()
         };
-        let (start, own) = self.foresee_start(spec, &top, &main, &worktrees);
-        let from = match &start {
-            Look::Obstacle(_) => None,
-            _ if own => Some(StartsFrom::Own),
-            _ => Some(self.starts_from(spec, &top)),
-        };
-        let target = self
-            .target_of(spec)
-            .filter(|target| !target.is_empty())
-            .ok_or_else(|| match self.base_of(spec) {
-                // `prepare` does not look again.
-                _ if spec.target.is_some() => {
-                    "there was no branch to aim at when the goal first got its worktree".into()
-                }
-                "HEAD" => format!("no branch is checked out in {}", top.display()),
-                base => format!("{base} is not a branch"),
-            });
-        let cannot_commit = cwd.identity().err().map(|why| Obstacle {
-            why: format!(
-                "git does not know who commits in {}: {}",
-                top.display(),
-                last_words(&why)
-            ),
-            repair: "git config --global user.name \"Your Name\", and the same with user.email"
-                .into(),
-        });
-        Foresight {
-            target: matches!(start, Look::Fine(_)).then_some(target),
-            start,
-            own,
-            cannot_commit,
-            merges: self.merges(spec),
-            from,
+        let found = patient.foresee_now(spec);
+        match patient.git.was_silent() {
+            // What was made of a missing answer says nothing.
+            true => {
+                let (secs, dir) = (probe.limit.as_secs(), spec.cwd.display());
+                Look::Unclear(format!("git did not answer within {secs}s in {dir}")).into()
+            }
+            false => found,
         }
     }
 
@@ -1390,7 +1413,7 @@ impl Workspace for PlainDirectory {
         None
     }
 
-    fn foresee(&self, spec: &WorkspaceSpec) -> Foresight {
+    fn foresee(&self, spec: &WorkspaceSpec, _probe: &Probe) -> Foresight {
         match spec.cwd.is_dir() {
             true => Look::Fine("working directory".into()).into(),
             false => no_directory(&spec.cwd).into(),

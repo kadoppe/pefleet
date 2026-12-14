@@ -15,8 +15,8 @@ use pefleet::drivers::include::{self, Include};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::worktree::{PlainDirectory, UNFINISHED, Worktrees};
 use pefleet::drivers::{
-    Fact, Inspection, Landed, Level, Look, Made, Predecessor, Prepared, Proof, Reached, StartsFrom,
-    Work, Workspace, WorkspaceSpec,
+    Fact, Foresight, Inspection, Landed, Level, Look, Made, Predecessor, Prepared, Probe, Proof,
+    Reached, StartsFrom, Work, Workspace, WorkspaceSpec,
 };
 
 static STOP: AtomicBool = AtomicBool::new(true);
@@ -64,6 +64,18 @@ impl Fixture {
             branch: format!("pefleet/{id}"),
             ..WorkspaceSpec::default()
         }
+    }
+
+    fn probe(&self, secs: u64) -> Probe<'_> {
+        Probe {
+            scratch: &self.t,
+            limit: Duration::from_secs(secs),
+            stop: None,
+        }
+    }
+
+    fn foresee(&self, spec: &WorkspaceSpec) -> Foresight {
+        self.worktrees.foresee(spec, &self.probe(60))
     }
 
     fn prepare(&self, spec: &WorkspaceSpec) -> (Result<Prepared, String>, Vec<Fact>) {
@@ -304,7 +316,7 @@ fn what_a_goal_will_start_from() {
         let base = base.into();
         Some(StartsFrom::Base { base, merging_off })
     };
-    let from = |f: &Fixture, spec: &WorkspaceSpec| f.worktrees.foresee(spec).from;
+    let from = |f: &Fixture, spec: &WorkspaceSpec| f.foresee(spec).from;
 
     let mut spec = f.spec("a");
     assert_eq!(from(&f, &spec), base("main", false));
@@ -339,7 +351,10 @@ fn what_a_goal_will_start_from() {
     assert_eq!(from(&f, &spec), Some(StartsFrom::Own));
     write(&f.root.join("b/file"), "in the way");
     assert_eq!(from(&f, &f.spec("b")), None);
-    assert_eq!(PlainDirectory.foresee(&f.spec("a")).from, None);
+    assert_eq!(
+        PlainDirectory.foresee(&f.spec("a"), &f.probe(60)).from,
+        None
+    );
 }
 
 #[test]
@@ -1569,7 +1584,7 @@ fn git_is_asked_once_before_a_worktree_is_made() {
     ];
     assert_eq!(before, expected);
 
-    f.worktrees.foresee(&f.spec("b"));
+    f.foresee(&f.spec("b"));
     let lists = asked(&file).into_iter();
     let lists = lists.filter(|it| it.starts_with("worktree list"));
     assert_eq!(lists.count(), 1);
@@ -1756,10 +1771,7 @@ fn an_unfinished_worktree_is_neither_used_nor_deleted_with_something_in_it() {
     for part in ["is no whole worktree", "untracked files", "delete this"] {
         assert!(why.contains(part), "{why}");
     }
-    assert!(matches!(
-        f.worktrees.foresee(&spec).start,
-        Look::Obstacle(_)
-    ));
+    assert!(matches!(f.foresee(&spec).start, Look::Obstacle(_)));
     assert!(wt.join("draft").exists() && !wt.join(".env").exists());
 
     // What the person is told to do is enough.
@@ -1932,4 +1944,18 @@ fn a_tag_with_the_name_of_the_branch_changes_nothing() {
     assert_eq!(branch, Ok(Some("pefleet/a".into())));
     run_git(&made.path, &["switch", "-q", "--detach"]);
     assert_eq!(f.ask(&made.path).hear_current_branch(), Ok(None));
+}
+
+/// No answer is neither a base that does not exist nor somebody who cannot commit.
+#[test]
+fn what_git_does_not_say_in_time_nobody_can_foresee() {
+    let mut f = fixture();
+    for question in ["--show-toplevel", "HEAD^{commit}", "GIT_COMMITTER_IDENT"] {
+        f.worktrees.git = busy_git(&f, question, "sleep 60");
+        let begun = Instant::now();
+        let found = f.worktrees.foresee(&f.spec("a"), &f.probe(1));
+        assert!(begun.elapsed() < Duration::from_secs(30), "{question}");
+        let why = format!("git did not answer within 1s in {}", f.repo.display());
+        assert_eq!(found, Look::Unclear(why).into(), "{question}");
+    }
 }
