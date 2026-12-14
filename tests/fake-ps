@@ -10,6 +10,8 @@ set -u
 STUB="${STUB:?STUB is not set}"
 case "$*" in *args=*) ;; *) cat "$STUB/ps" 2>/dev/null; exit ;; esac
 [ ! -f "$STUB/no-ps" ] || exit 1
+# The real one of macOS would write other characters for letters that are not ASCII
+[ "${LC_ALL:-}" = C.UTF-8 ] || { echo "stub: LC_ALL is not C.UTF-8" >&2; exit 1; }
 echo "    1     1    0 Ss   /sbin/launchd"
 for terminal in "$STUB"/orca/* "$STUB"/lost/*; do
   { read -r name < "$terminal/agent" && read -r pid < "$terminal/pid" && read -r launch < "$terminal/launch"; } 2>/dev/null || continue

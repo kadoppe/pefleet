@@ -664,7 +664,7 @@ The differences between the terminals stay inside the backend functions.
   the worker to another session. Herdr finds an agent by its name, which is derived from the goal ID.
   In tmux neither would do. A new server gives out the same pane IDs again, and a person can rename a
   session. So the pane gets a mark of pefleet's own when it is opened, and only the mark counts.
-  Orca gives all its terminals new names when it starts again, and the agents go on meanwhile. So the
+  Orca may give its terminals new names when it starts again, and the agents go on meanwhile. So the
   driver also stores the ID of the pseudo terminal, which stays, and looks for the process of the
   agent, which has the path of its own hooks in its arguments. A worker is gone only if both its
   terminal and its process are. If one is left, a new agent could be the second.

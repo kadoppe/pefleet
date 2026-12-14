@@ -1254,14 +1254,16 @@ Orca is an app, and pefleet calls its `orca` command. You set up three things yo
 
 What a worker does is learned as [in tmux](#workers-in-tmux): from hooks in a file of pefleet's own and from `claude agents --json`. So the same version of Claude Code is needed, and `--settings` is refused. Whether the worker runs comes from the list of processes.
 
-To look at a worker, take the command from the log, such as `orca terminal switch --terminal term_...`, or click the terminal `pf-<id>` in Orca. The name in the command is valid until Orca is started again.
+To look at a worker, take the command from the log, such as `orca terminal switch --terminal term_...`, or click the terminal `pf-<id>` in Orca. Orca may give its terminals other names when it starts again, and then the command does not work any more.
 
 What is different from the other terminals:
 
-- **If you quit Orca, the workers go on**, and pefleet waits. It starts no second agent and sends nothing, `continue` is refused, and only the timeout of the step counts. When Orca runs again, pefleet finds the workers again.
+- **If you quit Orca, the workers go on** (not with *Quit Completely*, which ends them), and pefleet waits. It starts no second agent and sends nothing, `continue` is refused, and only the timeout of the step counts. When Orca runs again, pefleet finds the workers again.
+- Start Orca before you use `clean`. Without it, `clean` removes the worktree, but cannot end the worker that is still in it, and does not say so. Look for `workers/<id>` in the output of `ps -e -ww -o pid=,args=` to find one that was left.
+- After a restart of the Mac, Orca can show the terminal of a worker with a new shell in it. pefleet types nothing there, and parks the goal as if the worker were waiting for an answer. Close that terminal in Orca, and use `continue`.
 - **Nothing is sent while there is text in the input line of a worker.** The goal is parked, and the log says that nothing was sent. Send or delete your text, and use `continue`.
-- Nothing is sent either if the agent is not in front in its terminal, for example after `Ctrl-Z`. The text would be a command for the shell.
-- A worker gets the environment of a login shell that Orca starts. It gets neither that of pefleet nor what `pefleet.conf` exports, except `CLAUDE_CONFIG_DIR`.
+- Nothing is sent either if the agent is not in front in its terminal, for example after `Ctrl-Z`, or if Orca cannot show the screen. The text could be a command for the shell.
+- A worker gets the environment of a login shell that Orca starts. It gets neither that of pefleet nor what `pefleet.conf` exports, except `CLAUDE_CONFIG_DIR`. The suggestions of Claude Code for the next request are off for workers, because Orca can take one for text that you have begun to write.
 - Orca types the command into your login shell, and bash, zsh and fish have to read it in the same way. So the arguments of the agent, and the paths of the worktree, of the agent and of `PEFLEET_HOME`, cannot contain a single quote, a backslash or a control character. With fish, a goal that starts below the top of its worktree needs fish 3.0 or later.
 - When a worker ends, its terminal closes. pefleet keeps what the agent has reported.
 - Leave *Agent hibernation* off in the experimental settings of Orca, as it is by default, and do not put a worktree with a worker to sleep. Both end idle agents, and a worker at a gate is idle.

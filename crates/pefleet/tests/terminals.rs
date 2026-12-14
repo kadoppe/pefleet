@@ -1223,7 +1223,7 @@ fn orca_line_means_the_same_in_every_shell() {
     // The same line with an agent that tells what it got
     let said = stage.dir.join("said");
     let tells = format!(
-        "#!/bin/bash\nprintf '%s|' \"$CLAUDE_CONFIG_DIR\" \"${{TMUX-none}}\" \"${{@:3}}\" > '{}'",
+        "#!/bin/bash\nprintf '%s|' \"$CLAUDE_CONFIG_DIR\" \"${{TMUX-none}}\" \"${{PEFLEET_HOME-none}}\" \"$CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION\" \"${{@:3}}\" > '{}'",
         said.display()
     );
     script(&stage.dir.join("tells"), &tells);
@@ -1250,12 +1250,13 @@ fn orca_line_means_the_same_in_every_shell() {
         let mut command = std::process::Command::new(shell);
         command.stdin(fs::File::open(&input).unwrap());
         command.env("TMUX", "x").env("HOME", &*stage.dir);
+        command.env("PEFLEET_HOME", "/elsewhere");
         // Not every machine has all of them.
         let Ok(output) = command.output() else {
             continue;
         };
         shells += 1;
-        let expected = "/my own ~|none|--model|a b|!x $(y) ; #z & \"q\"|-é|";
+        let expected = "/my own ~|none|none|false|--model|a b|!x $(y) ; #z & \"q\"|-é|";
         assert_eq!(read(&said), expected, "{shell}: {text}");
         assert_eq!(output.stdout, b"", "{shell} has to end: {text}");
         fs::remove_file(&said).unwrap();
@@ -1407,6 +1408,20 @@ fn orca_request_does_not_go_with_a_draft() {
         (Delivery::NotSent, Some(why))
     );
     assert_eq!(typed_in_orca(&stage), 0);
+    fs::remove_file(&draft).unwrap();
+    // Nobody knows whether there is one. In the second case, it would be a command of the person.
+    let line = "─".repeat(20);
+    let screen = stage.stub.join("screen").join(place.pane.as_ref().unwrap());
+    for rows in [
+        r#"{"source": "screen-unavailable", "tail": ["words"]}"#.to_string(),
+        format!(r#"{{"source": "screen", "tail": ["{line}", "! make", "{line}"]}}"#),
+    ] {
+        write(&screen, &rows);
+        assert_eq!(give(&orca, &place).0, Delivery::NotSent, "{rows}");
+        assert_eq!(typed_in_orca(&stage), 0);
+    }
+    fs::remove_file(&screen).unwrap();
+    write(&draft, "half a draft");
     // The person sends it meanwhile.
     orca.reports.pause = Duration::from_secs(2);
     let looks = || stage.count("orca-calls.log", "terminal read");
@@ -1495,11 +1510,36 @@ fn orca_starts_no_second_agent() {
     }
     assert_eq!(stage.count("orca-calls.log", "terminal create"), 1);
     assert!(reports_in_orca(&stage, &place).exists());
+    // `PEFLEET_HOME` was moved after the agent was started.
+    let launch = read(&lost.join("launch"));
+    let name = launch.trim().rsplit_once('/').unwrap().1;
+    write(&lost.join("launch"), &format!("/before/workers/a/{name}\n"));
+    assert_eq!(start(&orca, &stage, &NOWHERE).0, Err(why.into()));
+    write(&lost.join("launch"), &launch);
 
     stage.end_agent(NAME);
     assert_eq!(orca.state(&at(&place)), Presence::Gone);
     start(&orca, &stage, &place).0.unwrap();
     assert!(!reports_in_orca(&stage, &place).exists());
+}
+
+/// It may not know for a moment which terminals there are.
+#[test]
+fn orca_may_be_silent_twice_while_an_agent_starts() {
+    for (times, expected) in [
+        (2, Ok(())),
+        (
+            3,
+            Err("cannot start the agent: Orca does not answer".into()),
+        ),
+    ] {
+        let stage = Stage::new();
+        let trouble = format!(
+            "echo >> \"$STUB/asked\"; [ \"$(wc -l < \"$STUB/asked\")\" -gt {times} ] || exit 1"
+        );
+        let t = troubled(Kind::Orca, &stage, "'terminal list'*", &trouble);
+        assert_eq!(start(&*t, &stage, &NOWHERE).0.map(drop), expected);
+    }
 }
 
 #[test]
@@ -1549,7 +1589,7 @@ fn orca_tells_what_became_of_a_request() {
             SendAnswer::AtDialog,
         ),
         (
-            refuses("terminal_not_writable", "null"),
+            refuses("terminal_not_writable", r#"{"effectsApplied": false}"#),
             SendAnswer::CannotType,
         ),
         (
@@ -1557,6 +1597,9 @@ fn orca_tells_what_became_of_a_request() {
             SendAnswer::CannotType,
         ),
         (refuses("runtime_timeout", "null"), SendAnswer::NoSign),
+        // Orca has typed the text, and then it found the dialog or lost the terminal.
+        (refuses("agent_prompt_blocked", "null"), SendAnswer::NoSign),
+        (refuses("terminal_not_writable", "null"), SendAnswer::NoSign),
         ("echo what; exit 1".into(), SendAnswer::NoSign),
     ] {
         let stage = Stage::new();
@@ -1627,7 +1670,6 @@ fn orca_worker_that_has_ended_leaves_its_last_words() {
     assert!(said.ends_with("\nPEFLEET_DONE: a 0a1b"), "{said}");
 }
 
-/// The caller removes the worktree next.
 #[test]
 fn orca_place_is_not_closed_before_the_agent_has_ended() {
     let stage = Stage::new();

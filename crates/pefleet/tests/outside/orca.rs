@@ -33,6 +33,23 @@ fn quitting_orca_stops_no_goal_and_starts_no_second_agent() {
     });
 }
 
+/// `rm` forgets the worker and its reports, and the agent goes on.
+#[test]
+fn removed_and_added_again_a_goal_gets_no_second_agent() {
+    play_only_on("orca", |s| {
+        s.repository();
+        s.run("add a 'Do it'");
+        s.behave("a", "working");
+        s.run("tick");
+        s.edit("a", "status", json!("park"));
+        s.run("rm a");
+        s.run("add a 'Do it again'");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.opened(), 1);
+    });
+}
+
 /// Orca closes what one of its own workers has opened together with that worker. `tests/fake-orca` refuses to answer
 /// a call with these variables.
 #[test]

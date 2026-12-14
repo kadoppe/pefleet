@@ -166,7 +166,7 @@ case "$what" in
     draft=""; [ ! -f "$STUB/draft/$handle" ] || draft=$(<"$STUB/draft/$handle")
     rows=$(cat "$STUB/screen/$handle" 2>/dev/null || jq -Rsc 'rtrimstr("\n") | split("\n")
       | {tail: ., tailRows: map({wrapped: false, trailingSpaces: 0})}' "$STUB/out/$NAME")
-    done_with "{\"terminal\": $(jq -c --arg draft "$draft" '. + {status: "running", source: "screen"}
+    done_with "{\"terminal\": $(jq -c --arg draft "$draft" '{status: "running", source: "screen"} + .
       + if $draft == "" then {} else {draft: $draft} end' <<< "$rows")}" ;;
   "terminal send") send ;;
   "terminal close")

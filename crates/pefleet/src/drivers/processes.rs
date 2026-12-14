@@ -85,6 +85,9 @@ pub(super) fn find(
 ) -> Result<Option<Found>, NoAnswer> {
     // The arguments come last, because they can have blanks. `-ww`: as long as they are.
     let columns = "pid=,pgid=,tpgid=,stat=,args=";
+    // Without that, macOS writes other characters for letters that are not ASCII.
+    let mut ps = ps.clone();
+    ps.env.push(("LC_ALL".into(), Some("C.UTF-8".into())));
     let said = ps.outputs(&["-e", "-ww", "-o", columns], probe);
     if said.end != End::Exited(0) || said.out.is_empty() {
         return Err(NoAnswer);
