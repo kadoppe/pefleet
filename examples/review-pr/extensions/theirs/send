@@ -18,7 +18,7 @@ for word in "$@"; do
   esac
 done
 [ -n "$goal" ] || fail "$usage"
-here=$(cd "$(dirname "$0")" && pwd) || exit 1
+here=$(cd "$(dirname "$0")" >/dev/null && pwd) || exit 1
 
 stop=$(pefleet gates | jq -c --arg goal "$goal" 'select(.goal == $goal)') || exit 1
 [ -n "$stop" ] || fail "$goal is not at a gate. Nothing was sent."
@@ -27,7 +27,8 @@ worktree=$(jq -er .worktree <<<"$stop") || fail "$goal has no worktree. Nothing 
 cd "$worktree" || fail "Nothing was sent."
 
 # The agent has chosen this address, so look at it closely, and say where the review goes.
-url=$(cat "$(git rev-parse --git-path theirs-url)") || fail "It is not known which pull request $goal is about. Nothing was sent."
+url=$(cat "$(git rev-parse --git-path theirs-url)" 2>/dev/null) || fail "It is not known which pull request $goal is about. Nothing was sent." \
+  "The agent has to get it once more: pefleet reject $goal \"Get the pull request again, and see whether the review is still right\""
 [[ $url =~ ^https://([A-Za-z0-9.-]+)/([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)/pull/([0-9]+)$ ]] ||
   fail "The goal has another address than https://HOST/OWNER/REPOSITORY/pull/NUMBER. Nothing was sent."
 host=${BASH_REMATCH[1]} pull="repos/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}/pulls/${BASH_REMATCH[4]}"
@@ -40,8 +41,8 @@ cp "$home/goals/$goal/comments.json" "$scratch/comments.json" || exit 1
 PEFLEET_GOAL_STATE=$scratch "$here/comments" >"$scratch/said" 2>&1 ||
   fail "Nothing was sent. The check of comments.json says:" "$(cat "$scratch/said")"
 # Key by key, and never an "event": that would submit the review, or approve.
-review=$(jq '{commit_id, body, comments: [.comments[] | {path, line, side, body}
-  + (if has("start_line") then {start_line, start_side} else {} end)]}' "$scratch/comments.json") || exit 1
+review=$(jq '{commit_id, body, comments: [.comments[] | {path, line: (.line | floor), side, body}
+  + (if has("start_line") then {start_line: (.start_line | floor), start_side} else {} end)]}' "$scratch/comments.json") || exit 1
 commit=$(jq -r .commit_id <<<"$review")
 
 newest=$(gh api --hostname "$host" "$pull" | jq -er '.head.sha | strings') ||
@@ -60,6 +61,7 @@ pending=$(gh api --hostname "$host" --paginate "$pull/reviews?per_page=100" |
 [ "$pending" = 0 ] || fail "You have a pending review on this pull request already. Nothing was sent." \
   "Submit or delete that one in the browser first: $url"
 
+echo "Sending it. If this stops before it says more, look at the pull request before you try again."
 if ! answer=$(gh api --hostname "$host" --method POST "$pull/reviews" --input - <<<"$review"); then
   jq -c '{message, errors}' <<<"$answer" >&2 2>/dev/null
   fail "GitHub did not take the review, or its answer got lost. Look at the pull request before you try again."

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Stand-in for the GitHub CLI. The pull requests are in $STUB/gh.json, and calls go to $STUB/gh-calls.log.
-# If $STUB/gh-logged-out exists, auth status fails. If $STUB/gh-down exists, every call fails. If $STUB/gh-answer exists, api graphql prints it as it is.
+# If $STUB/gh-logged-out exists, auth status fails. If $STUB/gh-down exists, every call fails. If $STUB/gh-answer exists, api graphql prints it as it is, and so does the call that creates a review.
 # Calls that begin with the text in $STUB/gh-silent succeed and print nothing to stdout.
 #
 # Optional fields of a pull request, for api graphql:
@@ -99,6 +99,7 @@ rest() {
       if [ -e "$STUB/gh-refuses" ] || jq -e 'any(.[]; .state == "PENDING")' "$reviews" >/dev/null; then
         echo '{"message":"Unprocessable Entity","errors":["refused by fake-gh"]}'; echo "gh: Unprocessable Entity (HTTP 422)" >&2; exit 1
       fi
+      [ ! -e "$STUB/gh-answer" ] || { cat "$STUB/gh-answer"; return; }
       jq -c '{id: 1, state: ({APPROVE: "APPROVED", COMMENT: "COMMENTED", REQUEST_CHANGES: "CHANGES_REQUESTED"}[.event // ""] // "PENDING"), commit_id, body}' <<<"$input" |
         tee "$reviews.new"
       jq --slurpfile new "$reviews.new" '. + $new' "$reviews" > "$reviews.tmp" && mv "$reviews.tmp" "$reviews" ;;

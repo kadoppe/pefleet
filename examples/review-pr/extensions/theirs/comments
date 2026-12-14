@@ -16,13 +16,27 @@ base=$(git rev-parse --verify --quiet 'refs/worktree/base^{commit}')
 
 jq -e -s 'length == 1 and (.[0] | type == "object")' "$file" >/dev/null 2>&1; rc=$?
 [ "$rc" -le 128 ] || { echo "jq was killed" >&2; exit 1; }
-[ "$rc" -eq 0 ] || { echo "$file has to be one JSON object."; exit 10; }
+[ "$rc" -eq 0 ] || { echo "comments.json has to be one JSON object."; exit 10; }
 
 # The lines that the diff shows, with three around each change as on GitHub: side, first, last and path of each hunk.
-# Every line of a file begins with a blank, + or - there, so it cannot be taken for a header.
-shown=$(git -c core.quotePath=false diff-tree -r -p -M -U3 --no-color --no-ext-diff --no-textconv \
+# Every line of a file begins with a blank, + or - there, so it cannot be taken for a header. Your own settings for git
+# must not change the answer.
+shown=$(env -u GIT_DIFF_OPTS git -c core.quotePath=false -c core.attributesFile=/dev/null diff-tree -r -p -M -U3 --no-color --no-ext-diff --no-textconv \
   --src-prefix=a/ --dst-prefix=b/ "$base" "$theirs" | LC_ALL=C awk '
-  function name(line) { line = substr(line, 5); sub(/\t$/, "", line); return line == "/dev/null" ? "" : substr(line, 3) }
+  function name(line) {
+    line = substr(line, 5); sub(/\t$/, "", line)
+    if (line ~ /^"/) line = plain(substr(line, 2, length(line) - 2))
+    return line == "/dev/null" ? "" : substr(line, 3)
+  }
+  # git writes a quote, a backslash and a tab in a name as \" \\ and \t. Other such characters stay as git writes them.
+  function plain(quoted, done, at, next_one) {
+    while (at = index(quoted, "\\")) {
+      next_one = substr(quoted, at + 1, 1)
+      done = done substr(quoted, 1, at - 1) (next_one == "t" ? "\t" : next_one ~ /["\\]/ ? next_one : "\\" next_one)
+      quoted = substr(quoted, at + 2)
+    }
+    return done quoted
+  }
   function hunk(side, range, part) {
     if (split(substr(range, 2), part, ",") < 2) part[2] = 1
     if (part[2] > 0) printf "%s\t%d\t%d\t%s\n", side, part[1], part[1] + part[2] - 1, path
@@ -37,7 +51,7 @@ shown=$(git -c core.quotePath=false diff-tree -r -p -M -U3 --no-color --no-ext-d
 problems=$(jq -R -s -r --slurpfile review "$file" --arg theirs "$theirs" --argjson words "$words" '
   def number: type == "number" and . > 0 and . == floor;
   def text: type == "string" and test("\\S");
-  [split("\n")[] | select(. != "") | split("\t") | {side: .[0], from: (.[1] | tonumber), to: (.[2] | tonumber), path: .[3]}] as $shown
+  [split("\n")[] | select(. != "") | split("\t") | {side: .[0], from: (.[1] | tonumber), to: (.[2] | tonumber), path: (.[3:] | join("\t"))}] as $shown
   | def problem:
       if type != "object" then "has to be an object"
       elif (keys - ["path", "line", "side", "start_line", "start_side", "body"]) != [] then
@@ -51,7 +65,7 @@ problems=$(jq -R -s -r --slurpfile review "$file" --arg theirs "$theirs" --argjs
         "needs a body that begins with one of these, and goes on after it: \($words | join(" "))"
       elif . as $one | any($shown[]; .path == $one.path and .side == $one.side
         and .from <= ($one.start_line // $one.line) and .to >= $one.line) | not then
-        "is not about lines that the diff shows in one piece for this path and side. Correct it, or move it to review.md"
+        "is not about lines that the diff shows in one piece for this path and side. Correct it, or take it out. If the author has to know it, say it in the summary"
       else empty end;
   $review[0]
   | (if (keys - ["commit_id", "body", "comments"]) != [] then "It may only have the keys commit_id, body and comments." else empty end),
@@ -61,6 +75,6 @@ problems=$(jq -R -s -r --slurpfile review "$file" --arg theirs "$theirs" --argjs
      else .comments | to_entries[] | .key as $at | .value | problem | "Comment \($at + 1), counted from 1, \(.)." end)
 ' <<<"$shown" 2>/dev/null) || { echo "jq could not look at $file" >&2; exit 1; }
 [ -n "$problems" ] || exit 0
-echo "GitHub would not take $file, or the author would not understand it:"
+echo "GitHub would not take comments.json, or the author would not understand it:"
 printf '%s\n' "$problems"
 exit 10

@@ -339,7 +339,7 @@ pr-123  gate    2/2 pick  -      -           waiting for review for 2s: read /ho
   pefleet reject pr-123 "There are new commits. Look at what is new"
   ```
 
-  If you have sent a review already, submit or delete it first, and say in the sentence that the comments were posted.
+  If you have sent a review already, submit or delete it first. If you have submitted it, also say in the sentence that the comments were posted.
 - **Do you have a pending review there already,** for example one that you began in the browser? Then the script says so and sends nothing. Submit or delete it yourself. GitHub is said to allow only one for each person and pull request. Its [documentation](https://docs.github.com/en/rest/pulls/reviews) does not say that, nor whether its list of reviews shows yours while it is pending. If the list does not, GitHub has to refuse the second one, and the script shows its answer.
 - **Is the review over?** Then `pefleet approve pr-123`, whether you have posted anything or not. That approves nothing on GitHub. Both files stay, so another review later needs another ID, such as `pr-123-2`. Send before you approve, because the script needs the worktree.
 

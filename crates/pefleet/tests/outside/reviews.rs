@@ -38,6 +38,7 @@ fn reviewing(s: &mut Scene) {
     );
     s.git("mv 'old name.txt' 'né w.txt'");
     write(&repo.join("né w.txt"), &lines(&[(1, "one\n")]));
+    write(&repo.join("a\\\"\\t.txt"), "odd\n");
     write(&repo.join("new.txt"), "$(touch ran)\n2\n");
     s.git("rm -q gone.txt");
     s.git("add .");
@@ -144,6 +145,7 @@ fn the_comments_have_to_be_what_github_takes_before_a_person_sees_them() {
             ("new.txt", "RIGHT", 2, 2, true),
             ("new.txt", "LEFT", 1, 1, false),
             ("gone.txt", "LEFT", 2, 2, true),
+            ("a\\\"\\t.txt", "RIGHT", 1, 1, true),
             ("README.txt", "RIGHT", 1, 1, false),
         ] {
             let mut one = good.clone();
@@ -305,7 +307,7 @@ fn a_review_is_sent_as_a_pending_one_and_nothing_else() {
         refused(&["pr-1"], "no longer the newest one");
         assert!(sent(s).is_empty());
 
-        // GitHub refuses. Only this one has reached it so far.
+        // GitHub refuses.
         newest(s, reviewed);
         let refuses = s.stage.stub.join("gh-refuses");
         write(&refuses, "");
@@ -317,6 +319,14 @@ fn a_review_is_sent_as_a_pending_one_and_nothing_else() {
         );
         fs::remove_file(refuses).unwrap();
 
+        // It has taken it, but as something else.
+        let answer = s.stage.stub.join("gh-answer");
+        write(&answer, r#"{"state": "COMMENTED"}"#);
+        let said = send(&["pr-1"]);
+        assert!(said.contains("DOES NOT SAY THAT IT IS PENDING"), "{said}");
+        assert!(said.ends_with("ends with 1\n"), "{said}");
+        fs::remove_file(answer).unwrap();
+
         newest(s, &"c".repeat(40));
         let said = send(&["pr-1", "--anyway"]);
         assert!(
@@ -326,7 +336,7 @@ fn a_review_is_sent_as_a_pending_one_and_nothing_else() {
         assert!(said.contains("no longer the newest one"), "{said}");
         assert!(said.ends_with("ends with 0\n"), "{said}");
         // As it was written, with the same keys and no other ones
-        assert_eq!(sent(s), [good.clone(), good.clone()]);
+        assert_eq!(sent(s), [good.clone(), good.clone(), good.clone()]);
         let calls = read(&s.stage.stub.join("gh-calls.log"));
         let writing = calls.lines().filter(|call| call.contains("--method"));
         let expected =
@@ -335,7 +345,7 @@ fn a_review_is_sent_as_a_pending_one_and_nothing_else() {
             writing.clone().all(|call| call.trim() == expected),
             "{calls}"
         );
-        assert_eq!(writing.count(), 2);
+        assert_eq!(writing.count(), 3);
 
         // A second start finds the first one.
         newest(s, reviewed);
