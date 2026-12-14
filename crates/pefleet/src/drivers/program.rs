@@ -464,6 +464,8 @@ pub enum End {
     Stopped,
     /// There is no such directory to run in, or none for the output.
     NoDirectory,
+    /// The system did not start the program, because its arguments are too long, alone or with the environment.
+    ArgumentsTooLong,
 }
 
 impl End {
@@ -479,6 +481,7 @@ impl End {
             End::TimedOut => 124,
             End::Stopped => 143,
             End::NoDirectory => 1,
+            End::ArgumentsTooLong => 126,
         }
     }
 }
@@ -515,8 +518,11 @@ impl<'a> Run<'a> {
             Ok(child) => child,
             Err(error) => {
                 let _ = writeln!(err, "{}", self.program.cannot_run(&error));
-                let missing = error.kind() == io::ErrorKind::NotFound;
-                return End::Exited(if missing { 127 } else { 126 });
+                return match error.kind() {
+                    io::ErrorKind::NotFound => End::Exited(127),
+                    io::ErrorKind::ArgumentListTooLong => End::ArgumentsTooLong,
+                    _ => End::Exited(126),
+                };
             }
         };
         let written = self.input.and_then(|input| write(&mut child, input));

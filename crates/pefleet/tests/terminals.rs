@@ -125,7 +125,7 @@ fn gone_worker(kind: Kind) {
     assert_eq!(t.state(&at(&place)), Presence::Gone);
     let (delivery, facts) = give(&*t, &place);
     let why = "the agent does not run in its terminal any more (prompt not sent): error: 'auto' is invalid";
-    assert_eq!(delivery.failure().unwrap().trim_end(), why);
+    assert_eq!(delivery.failure("Do it").unwrap().trim_end(), why);
     assert_eq!(facts, []);
     assert_eq!(stage.count("calls.log", "agent prompt"), 0);
 }
@@ -195,7 +195,7 @@ fn nothing_is_typed_into_a_dialog(kind: Kind) {
     let (delivery, _) = give(&*t, &place);
     let why = "the agent is waiting for an approval or an answer (prompt not sent)";
     assert_eq!(
-        (&delivery, delivery.failure().as_deref()),
+        (&delivery, delivery.failure("Do it").as_deref()),
         (&Delivery::Blocked, Some(why))
     );
     assert_eq!(stage.count("calls.log", "agent prompt"), 0);
@@ -220,7 +220,7 @@ fn prompt_that_does_not_arrive(kind: Kind) {
             1,
         ),
     };
-    assert_eq!(delivery.failure().as_deref(), Some(why));
+    assert_eq!(delivery.failure("Do it").as_deref(), Some(why));
     assert_eq!(delivery, expected);
     let line = |n| {
         warn(&format!(
@@ -586,6 +586,27 @@ fn herdr_agent_that_is_slow_to_read_is_waited_for() {
     write(&stage.stub.join("unread"), "9");
     let why = "the agent did not accept input within 3s";
     assert_eq!(start(&herdr, &stage, &NOWHERE).0, Err(why.into()));
+}
+
+/// Herdr gets a request as an argument, and its server has a limit too.
+#[test]
+fn herdr_says_that_a_request_is_too_long() {
+    let stage = Stage::new();
+    let mut herdr = stage.herdr();
+    let place = start(&herdr, &stage, &NOWHERE).0.unwrap();
+    // On macOS, the environment counts too.
+    let filler = ("FILLER".into(), Some("x".repeat(8 * 1024).into()));
+    herdr.program.env.push(filler);
+    for text in [
+        // The server would take it, but the system does not start the command.
+        "x".repeat(1024 * 1024 - 1100),
+        // The other way round on macOS: each line break takes two bytes on the way to the server.
+        "\n".repeat(600 * 1024),
+    ] {
+        let answer = herdr.send(&at(&place), &text);
+        assert!(matches!(answer, SendAnswer::TooLong(_)), "{answer:?}");
+    }
+    assert_eq!(stage.count("calls.log", "agent prompt"), 0);
 }
 
 /// The agent is there for Herdr, but stopped with Ctrl-Z for example.
@@ -1162,7 +1183,7 @@ fn tmux_says_so_if_it_cannot_type() {
     let (delivery, facts) = give(&tmux, &place);
     let why = "cannot type the prompt into the terminal of the worker (nothing was sent)";
     assert_eq!(
-        (&delivery, delivery.failure().as_deref()),
+        (&delivery, delivery.failure("Do it").as_deref()),
         (&Delivery::NotSent, Some(why))
     );
     assert_eq!(facts, []);

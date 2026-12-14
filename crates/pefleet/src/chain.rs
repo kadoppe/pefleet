@@ -501,8 +501,9 @@ impl Engine {
             | Delivery::NotSent
             | Delivery::NoAnswer
             | Delivery::NotInFront { .. }
-            | Delivery::Refused(_) => {
-                let why = delivery.failure().unwrap_or_default();
+            | Delivery::Refused(_)
+            | Delivery::TooLong(_) => {
+                let why = delivery.failure(&prompt).unwrap_or_default();
                 self.answer(queue, id, &|_| failed(&why))
             }
         }

@@ -49,6 +49,7 @@ test_split_check() {
   goal_with_work
   run_ext split/check; answers 10 "There is no"
   echo '{"segments": []}' > "$S/segments.json"; run_ext split/check; answers 10 "non-empty array"
+  echo > "$S/segments.json"; run_ext split/check; answers 10 "non-empty array"
   segments '{"name": "x"}'; run_ext split/check; answers 10 "segments[0] has no branch"
   segments "$(segment all pefleet/a main)"; run_ext split/check; answers 0
   git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a
@@ -144,6 +145,17 @@ test_github_pr_closes_stale_drafts_only_if_asked() {
   eq "CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$STUB/gh.json")"
 }
 
+# With jq 1.6, jq -e ends with 0 if there is no value. Only there, these two can fail.
+test_github_pr_check_after_a_merge_with_a_blank_list() {
+  goal_with_work; pull pefleet/a 1 MERGED; ( cd "$WT/a" && git commit -q --allow-empty -m more )
+  echo > "$S/prs.json"; run_ext github/pr; answers 10 "was merged without"
+}
+test_github_pr_closes_nothing_without_an_answer() {
+  goal_with_work; pull pefleet/a 1; echo '[{"url": "https://github.invalid/pull/9"}]' > "$S/prs.json"
+  export PEFLEET_GITHUB_CLOSE_STALE=1; run_ext github/pr; answers 0
+  eq 1 "$(gh_calls "pr view https://github.invalid/pull/9")"; eq 0 "$(gh_calls "pr close")"
+}
+
 test_github_screenshots_check() {
   goal_with_work; pull pefleet/a 1 OPEN "text"; run_ext github/pr
   run_ext github/screenshots; answers 0
@@ -163,7 +175,7 @@ test_github_watchers_without_pull_requests() {
   local w bad; goal_with_work
   for w in conflicts ci; do
     run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
-    for bad in '' '{}' '[{"url": 1}]' 'no json'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
+    for bad in '' '{}' '[{"url": 1}]' 'no json' '[] []'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
     rm "$S/prs.json"
   done
 }

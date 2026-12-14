@@ -7,7 +7,8 @@ file="$PEFLEET_GOAL_STATE/segments.json"
 fix() { printf '%s\n' "$*"; exit 10; }
 
 [ -s "$file" ] || fix "There is no $file. Write it as described in the request."
-jq -e '.segments | type == "array" and length > 0 and all(.[]; type == "object")' "$file" >/dev/null 2>&1 \
+# A blank file is a good one for jq -e before 1.7, but not with -s.
+jq -s -e 'length == 1 and (.[0].segments | type == "array" and length > 0 and all(.[]; type == "object"))' "$file" >/dev/null 2>&1 \
   || fix "$file has to be a JSON object with a non-empty array \"segments\"."
 gaps=$(jq -r '.segments | to_entries[] | .key as $i | .value as $s | ("name", "branch", "base", "releasable_why")
   | select(($s[.] | type) != "string" or $s[.] == "") | "segments[\($i)] has no \(.)"' "$file")

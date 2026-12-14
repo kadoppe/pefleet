@@ -21,9 +21,9 @@ use crate::drivers::git::Repo;
 use crate::drivers::{self, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_queue, no_queue,
-    read_pipeline, read_steps, separated, text_and_options, text_from, told, unused,
-    with_terminals,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text,
+    need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
+    until_option, unused, with_terminals,
 };
 use crate::settings::Settings;
 use crate::store::Store;
@@ -275,6 +275,8 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     if written == Some("") {
         return told(with_terminals(ADD_USAGE));
     }
+    let (text, rest) = until_option(&words[1..]);
+    need_one_text(settings, &["add", id], text, rest, "prompt")?;
     let mut from_file = None;
     let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = ("", "", "");
@@ -780,6 +782,8 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
         return told(REJECT_USAGE);
     }
     let settings = &engine.settings;
+    let (text, rest) = until_option(&words[1..]);
+    need_one_text(settings, &["reject", id], text, rest, "feedback")?;
     let (mut to, mut from_file) = (None, None);
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
@@ -958,11 +962,15 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
 }
 
 /// The text for a goal that is resumed, or an empty one
-fn more_to_say(settings: &Settings, words: &[&str]) -> Result<String, Failure> {
+fn more_to_say(settings: &Settings, id: &str, words: &[&str]) -> Result<String, Failure> {
     let (written, options) = text_and_options(words);
-    // Other words after the text have never counted.
-    let counts = written.is_none() || options.contains(&PROMPT_FILE);
-    let (mut options, mut from_file) = (Options::of(if counts { options } else { &[] }), None);
+    // The only option is the one for a file. Without it, all words are meant for the worker.
+    let has_options = written.is_none() || options.contains(&PROMPT_FILE);
+    if !has_options {
+        need_one_text(settings, &["continue", id], words, &[], "text")?;
+    }
+    let mut options = Options::of(if has_options { options } else { &[] });
+    let mut from_file = None;
     while let Some(option) = options.pop() {
         match option {
             PROMPT_FILE => from_file = Some(options.value_of(option)?),
@@ -979,7 +987,7 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
         words,
         "usage: continue <id> [extra instructions | --prompt-file FILE]",
     )?;
-    let text = more_to_say(&engine.settings, &words[1..])?;
+    let text = more_to_say(&engine.settings, &id, &words[1..])?;
     recover_check(engine, &id);
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });

@@ -372,6 +372,9 @@ pub enum SendAnswer {
     NoAnswer,
     /// Nothing was typed for this reason, and it has been waited for long enough.
     Refused(&'static str),
+    /// Nothing was typed, because the text is longer than what this terminal takes. Says how much that is, to follow
+    /// the words "the request has ... bytes, but".
+    TooLong(&'static str),
 }
 
 impl SendAnswer {

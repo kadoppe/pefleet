@@ -37,9 +37,10 @@ while IFS=$'\t' read -r branch base; do
   here=$(git rev-parse -q --verify "refs/heads/$branch"); head=$(jq -r .headRefOid <<<"$pr")
   # Somebody else may have added commits before the merge. Nothing is missing then if the branch here is part
   # of what was merged, or has not changed since the last time. prs.json keeps the commit that was here.
+  # If that file is blank, jq -e before 1.7 says yes to everything, but not with -s.
   if [ "$state" = MERGED ] && [ -n "$here" ] && [ "$head" != "$here" ] \
     && { git merge-base --is-ancestor "$here" "$head" 2>/dev/null \
-      || jq -e --arg u "$url" --arg c "$here" 'any(.[]; .url == $u and .headRefOid == $c)' "$prs" >/dev/null 2>&1; }; then
+      || jq -s -e --arg u "$url" --arg c "$here" 'any(.[][]; .url == $u and .headRefOid == $c)' "$prs" >/dev/null 2>&1; }; then
     head="$here"; pr=$(jq -c --arg c "$here" '.headRefOid = $c' <<<"$pr")
   fi
   found=$(jq -c --argjson p "$pr" '. + [$p]' <<<"$found")
@@ -64,8 +65,8 @@ if [ -n "$problems" ]; then printf 'The pull requests are not complete:%s\n' "$p
 if [ "$PEFLEET_GITHUB_CLOSE_STALE" = 1 ] && [ -s "$prs" ]; then
   for url in $(jq -r --argjson now "$found" '.[].url | select(IN($now[].url) | not)' "$prs"); do
     out=$("$PEFLEET_GH" pr view "$url" --json state,isDraft 2>&1) || later "$out"
-    # One that is ready for review is left to a person.
-    jq -e '.state == "OPEN" and .isDraft' <<<"$out" >/dev/null || continue
+    # One that is ready for review is left to a person, and so is one about which there is no answer.
+    jq -s -e '.[0] | .state == "OPEN" and .isDraft' <<<"$out" >/dev/null || continue
     out=$("$PEFLEET_GH" pr close "$url" --comment "Closed because this work was split differently. It is now in $(jq -r 'map(.url) | join(" ")' <<<"$found")" 2>&1) || later "$out"
   done
 fi

@@ -278,3 +278,30 @@ fn a_goal_that_loses_its_terminal_does_not_lose_its_worker() {
         assert_eq!(s.opened(), 1, "it goes on with the same worker");
     });
 }
+
+#[test]
+fn a_request_that_is_too_long_parks_its_goal_with_its_size() {
+    play(|s| {
+        // Longer than what any system takes in an argument. The stand-ins get nothing out of it either.
+        let rules = s.home().join("rules");
+        fs::create_dir_all(&rules).unwrap();
+        fs::write(rules.join("all.md"), "x".repeat(1_200_000)).unwrap();
+        s.run("add a A");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let why = s.goal("a")["park_reason"].as_str().unwrap().to_string();
+        assert!(why.contains("he request has 12"), "{why}");
+        assert!(
+            why.ends_with("Keep the long part in a file, and let the text only name that file"),
+            "{why}"
+        );
+        assert!(why.len() < 400, "{why}");
+        assert_eq!(s.prompts("a"), 0);
+
+        fs::write(rules.join("all.md"), "short").unwrap();
+        s.run("continue a");
+        assert_eq!(s.prompts("a"), 1);
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
