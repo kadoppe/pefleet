@@ -71,6 +71,10 @@ impl Engine {
             let why = format!("the working directory does not exist: {}", cwd.display());
             return self.failed(queue, id, &seen, &why);
         }
+        // Before the worktree and its setup, which can take long
+        if let Some(why) = facts::without_terminal(&self.settings, goal) {
+            return self.failed(queue, id, &seen, &why);
+        }
         match facts::presence(&self.settings, goal) {
             Presence::Alive { .. } => {
                 let name = Handle::of(goal).name;

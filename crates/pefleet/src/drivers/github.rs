@@ -8,6 +8,10 @@ pub struct Gh {
 }
 
 impl Tool for Gh {
+    fn missing(&self) -> Option<String> {
+        self.program.missing()
+    }
+
     /// Is it there and logged in? The question is about the accounts in use. It fails if one of them has trouble, on
     /// any host.
     fn look(&self, probe: &Probe) -> Look {

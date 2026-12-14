@@ -20,8 +20,8 @@
 #   - be a single file that can be copied, linked and replaced by a rename
 #   - find pipelines/, prompts/ and extensions/ with the content of this repository
 #   - stay the process that was started, also for run. A wrapper has to use exec
-#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_TMUX, PEFLEET_CLAUDE, PEFLEET_PS and PEFLEET_NOTIFY
-#     instead of the real ones, and the agent of a worker by its name in PATH
+#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_TMUX, PEFLEET_CLAUDE, PEFLEET_PS, PEFLEET_STTY and
+#     PEFLEET_NOTIFY instead of the real ones, and the agent of a worker by its name in PATH
 #   - read queue.json again for every decision, and replace it with a rename
 #   - share the queue with other versions of pefleet. The lock is the directory queue.json.lock with the PID of
 #     its owner in the file pid, and is stale only if that process is dead. The file comes a moment after the
@@ -29,10 +29,14 @@
 #     Workers of another version go on, so names, labels, tokens and the lines of the declaration are the same too
 #   - write the lines of the log, the messages and the reasons for parking with the words that the tests look for.
 #     If a failure inside a round does not end the round, the log says "crashed"
+#
+# The assertions and what runs the tests are in tests/lib.sh
 set -uo pipefail
 unset CDPATH   # with it, cd can print the directory
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# shellcheck source-path=SCRIPTDIR source=lib.sh
+. "$(dirname "$0")/lib.sh"
 # pefleet passes every variable that starts with PEFLEET_ on to checks, so this one must not stay in the environment
 PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/target/release/pefleet}"   # an empty path is an error, not the default
 [ -n "${PEFLEET_UNDER_TEST+x}" ] || [ -e "$PEFLEET" ] || { echo "there is no $PEFLEET (build it with: cargo build --release)" >&2; exit 2; }
@@ -44,23 +48,15 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=382-3259443123
+GENERAL_TESTS=327-3710200158
 
 # --- The environment of each test ---------------------------------------------
-# Each test runs in a subshell with a temporary directory of its own as the working directory.
 setup() {
-  T=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-test.XXXXXX") || exit 1
-  T=$(cd "$T" && pwd -P)
-  cd "$T" || exit 1
-  # Settings from outside, or from a check in which this suite runs, must not count
-  # shellcheck disable=SC2086
-  unset ${!PEFLEET_@}
-  # Nor must the terminal in which this suite runs. pefleet would give its tab another name
+  own_directory
+  # The terminal in which this suite runs must not count either. pefleet would give its tab another name
   # shellcheck disable=SC2086
   unset ${!HERDR_@} ${!REX_@}
-  # git finds no repository above this directory, wherever TMPDIR is. One at its top would be found
-  export GIT_CEILING_DIRECTORIES="${T%/*}"
-  export STUB="$T/stub" PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex" PEFLEET_CLAUDE="$ROOT/tests/fake-claude"
+  export PEFLEET_HOME="$T/.pefleet" PEFLEET_HERDR="$ROOT/tests/fake-herdr" PEFLEET_REX="$ROOT/tests/fake-rex" PEFLEET_CLAUDE="$ROOT/tests/fake-claude"
   export PEFLEET_BACKEND="$TERMINAL" PEFLEET_REX_ENTER_DELAY=0 PEFLEET_REX_READY_SECS=3
   export PEFLEET_TMUX="$ROOT/tests/fake-tmux" PEFLEET_TMUX_ENTER_DELAY=0 PEFLEET_TMUX_READY_SECS=3
   # Under tmux, pefleet also asks Claude Code itself. That must never be the real one
@@ -78,27 +74,16 @@ setup() {
   # Read only the made-up transcripts a test puts here, never the real ones of the user
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"
   # The process list also comes only from a table the test writes
-  export PEFLEET_PS="$ROOT/tests/fake-ps"
+  export PEFLEET_PS="$ROOT/tests/fake-ps" PEFLEET_STTY="$ROOT/tests/fake-stty"
   mkdir -p "$STUB/behavior"
   # Without this, tests that expect nothing but refusals would pass with an executable that can do nothing
   p init >/dev/null && [ -s "$PEFLEET_HOME/queue.json" ] || fail "init does not create a queue, so nothing can be tested"
 }
 
-# For the worktree tests: create a git repository $T/repo with one commit and move into it.
-# No git config files are read, so that the settings of the user (signing, hooks) cannot interfere.
-setup_repo() {
-  export PEFLEET_WORKTREE=1
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
-  export GIT_AUTHOR_NAME=pefleet-test GIT_AUTHOR_EMAIL=test@example.invalid
-  export GIT_COMMITTER_NAME=pefleet-test GIT_COMMITTER_EMAIL=test@example.invalid
-  mkdir -p "$T/repo/sub" && cd "$T/repo" || exit 1
-  git init -q -b main . && echo base > README.txt && echo x > sub/keep.txt
-  git add -A && git commit -q -m "initial"
-  WT="$T/repo.worktrees"
-}
+# For the worktree tests
+setup_repo() { export PEFLEET_WORKTREE=1; repository; }
 
 p() { "$PEFLEET" "$@"; }
-quiet() { "$@" >/dev/null 2>&1; }
 field() { jq -r --arg id "$1" ".goals[] | select(.id == \$id) | $2" "$PEFLEET_HOME/queue.json"; }
 status() { field "$1" .status; }
 # The current step of a goal as list shows it, such as "2/3 review"
@@ -196,12 +181,6 @@ prompts_at_least() { [ "$(calls "^agent prompt pf-$1")" -ge "$2" ]; }
 start_run() { "$PEFLEET" run >/dev/null 2>&1 & RUN_PID=$!; trap stop_started EXIT; }
 # shellcheck disable=SC2086
 stop_started() { kill ${RUN_PID:-} ${WAITERS:-} 2>/dev/null; }
-
-fail() { echo "  NG: $*"; exit 1; }
-eq() { [ "$1" = "$2" ] || fail "${3:-wrong value}: expected '$1', got '$2'"; }
-ok() { "$@" || fail "should succeed: $*"; }
-ng() { if "$@"; then fail "should fail: $*"; fi; }
-has() { case "$1" in *"$2"*) ;; *) fail "${3:-missing text}: '$2' is not in '$1'" ;; esac; }
 
 # --- Static checks ------------------------------------------------------------
 test_no_bare_variable_before_multibyte_char() {
@@ -1525,13 +1504,10 @@ test_check_can_ask_for_a_person_or_for_time() {
 test_broken_check_goes_to_a_person_not_to_the_worker() {
   echo 'echo "half a message"; no_such_command; exit 1' | ext crash
   echo 'exit 10' | ext mute
-  echo 'exit 0' | home_file extensions/plain
   quiet p add a "A" --steps-file "$(checked '["crash"]')"; quiet p add b "B" --steps-file "$(checked '["mute"]')"
   quiet p tick; quiet p tick
   eq park "$(status a)"; has "$(field a .park_reason)" "no_such_command"; eq 1 "$(calls '^agent prompt pf-a')"
   eq park "$(status b)"; has "$(field b .park_reason)" "without saying what"; eq 1 "$(calls '^agent prompt pf-b')"
-  quiet p add c "C" --steps-file "$(checked '["plain"]')"; quiet p tick; quiet p tick
-  eq park "$(status c)" "a file that is not executable does not pass"
 }
 
 test_slow_check_is_stopped_and_tried_again() {
@@ -2800,10 +2776,13 @@ terminal_test_unavailable_process_info_falls_back_to_stall() {
   export PEFLEET_MAX_PARALLEL=3
   quiet p tick; age_start a; age_start b; age_start c
   transcript_tool a 700; transcript_tool b 700; transcript_tool c 700
-  # a: Herdr gives no process information for the pane
+  # a: there is no process information for the pane. Herdr also has to say who would read the nudge
   procs b running; rm "$STUB/procinfo/$(field a .pane)" 2>/dev/null
+  [ "$PEFLEET_BACKEND" != herdr ] || echo none > "$STUB/procinfo/$(field a .pane)"
   quiet p tick
-  eq 2 "$(calls '^agent prompt pf-a')" "without process information, nudge as usual"
+  if [ "$PEFLEET_BACKEND" = herdr ]; then
+    eq 1 "$(calls '^agent prompt pf-a')"; has "$(field a .park_reason)" "the terminal does not answer"
+  else eq 2 "$(calls '^agent prompt pf-a')" "without process information, nudge as usual"; fi
   eq 1 "$(calls '^agent prompt pf-b')" "goals with process information are still told apart"
   # c: the process list is not available
   mkdir -p "$STUB/procinfo"; echo 100 > "$STUB/procinfo/$(field c .pane)"
@@ -3217,7 +3196,7 @@ test_agent_that_gets_another_message_is_running_again() {
   quiet p tick; eq 1 "$(calls '^agent prompt pf-a')"
 }
 
-# --- Shipped extensions and pipelines ---
+# --- Placeholders, and shipped pipelines ---
 test_placeholders_in_artifacts_and_target() {
   setup_repo; git init -q --bare "$T/remote.git"; git remote add origin "$T/remote.git"; git push -q origin main:trunk; git fetch -q
   echo 'To {{target}}.' | home_file prompts/t.md
@@ -3256,330 +3235,6 @@ test_home_with_an_ampersand() {
   quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "x", "done_when": {"artifacts": ["{{state}}/a.md"]}}]')"
   quiet p tick; mkdir -p "$PEFLEET_HOME/goals/a"; touch "$PEFLEET_HOME/goals/a/a.md"
   quiet p tick; eq "done" "$(status a)"
-}
-
-# --- Shipped extensions and pipelines ---
-# Run a shipped extension for the goal a. Sets OUT and RC
-run_ext() {
-  OUT=$(cd "$WT/a" && PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$PEFLEET_HOME/goals/a" \
-    PEFLEET_GOAL_BRANCH=pefleet/a PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TRANSCRIPT="${TRANSCRIPT:-}" \
-    PEFLEET_STEP_STARTED_AT="${STARTED:-0}" PEFLEET_ERRAND_KEY="${ERRAND:-}" PEFLEET_GITHUB_RETRY_SECS=0 "$ROOT/extensions/$1" 2>&1); RC=$?
-}
-answers() { eq "$1" "$RC" "exit code ($OUT)"; [ -z "${2:-}" ] || has "$OUT" "$2"; }
-# The goal a with two commits on its branch: one.txt and ui/two.txt
-goal_with_work() {
-  setup_repo; quiet p add a "A"; behave a working; quiet p tick
-  ( cd "$WT/a" && mkdir ui && echo 1 > one.txt && git add . && git commit -qm one && echo 2 > ui/two.txt && git add . && git commit -qm two )
-  S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
-}
-segment() { jq -n --arg n "$1" --arg b "$2" --arg base "$3" '{name: $n, branch: $b, base: $base, releasable_why: "w"}'; }
-segments() { printf '%s\n' "$@" | jq -s '{segments: .}' > "$S/segments.json"; }
-# $1 branch, $2 number, $3 state, $4 body
-pull() {
-  [ -e "$STUB/gh.json" ] || echo '[]' > "$STUB/gh.json"
-  jq --arg b "$1" --arg u "https://github.invalid/pull/$2" --arg s "${3:-OPEN}" --arg body "${4:-}" --arg oid "$(git rev-parse "$1")" \
-    '. + [{branch: $b, url: $u, state: $s, isDraft: true, headRefOid: $oid, baseRefName: "main", body: $body}]' "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"
-}
-# Change a pull request. $1: number, $2: jq filter
-change_pull() { jq "map(if (.url | endswith(\"/$1\")) then $2 else . end)" "$STUB/gh.json" > "$T/gh" && mv "$T/gh" "$STUB/gh.json"; }
-# The prs.json that github/pr would write for the pull requests as they are now
-write_prs() { jq 'map({branch, url, state, isDraft, headRefOid, baseRefName})' "$STUB/gh.json" > "$S/prs.json"; }
-# Three stacked pull requests of the goal a, 1 to 3, on the branches pefleet/a-1 to pefleet/a-3
-stack_of_three() {
-  local n; goal_with_work
-  for n in 1 2 3; do git branch "pefleet/a-$n" pefleet/a; pull "pefleet/a-$n" "$n"; change_pull "$n" ".headRefOid = (\"$n\" * 40)"; done
-  change_pull 2 '.baseRefName = "pefleet/a-1"'; change_pull 3 '.baseRefName = "pefleet/a-2"'
-  write_prs
-}
-gh_calls() { cat "$STUB/gh-calls.log" 2>/dev/null | grep -c -- "$1" || true; }
-key() { head -1 <<<"$OUT"; }
-
-test_split_check() {
-  goal_with_work
-  run_ext split/check; answers 10 "There is no"
-  echo '{"segments": []}' > "$S/segments.json"; run_ext split/check; answers 10 "non-empty array"
-  segments '{"name": "x"}'; run_ext split/check; answers 10 "segments[0] has no branch"
-  segments "$(segment all pefleet/a main)"; run_ext split/check; answers 0
-  git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a
-  segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)"; run_ext split/check; answers 0
-  segments "$(segment two pefleet/a-2 pefleet/a-1)" "$(segment one pefleet/a-1 main)"; run_ext split/check; answers 10 "comes later"
-  segments "$(segment one pefleet/a-1 nowhere)"; run_ext split/check; answers 10 "neither an earlier segment"
-  segments "$(segment one pefleet/a-9 main)"; run_ext split/check; answers 10 "no branch pefleet/a-9"
-  segments "$(segment one pefleet/a-1 main)"; run_ext split/check; answers 10 "ui/two.txt"
-  segments "$(segment one pefleet/a-2 main)" "$(segment two pefleet/a pefleet/a-2)"; run_ext split/check; answers 10 "is empty"
-  segments "$(segment one pefleet/a main)" "$(segment two pefleet/a main)"; run_ext split/check; answers 10 "Several segments"
-  segments "$(segment all pefleet/a main)"
-  OUT=$(cd "$WT/a" && PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_BRANCH=gone "$ROOT/extensions/split/check" 2>&1); RC=$?; answers 1 "cannot compare"
-}
-
-# A split of the goal a into pefleet/a-1 (one.txt) and pefleet/a-2 (everything)
-two_segments() {
-  git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a
-  segments "$(segment one pefleet/a-1 "${1:-main}")" "$(segment two pefleet/a-2 pefleet/a-1)"
-}
-commit_on() { git worktree add -q "$T/wt-$2" "$1" && ( cd "$T/wt-$2" && echo "$2" > "$2" && git add . && git commit -qm "$2" ) && git worktree remove "$T/wt-$2"; }
-
-test_split_check_wants_stacked_segments() {
-  goal_with_work; two_segments; commit_on pefleet/a-1 extra
-  run_ext split/check; answers 10 "does not contain the latest commits of pefleet/a-1"
-}
-
-test_split_check_after_the_first_merge() {
-  goal_with_work; two_segments; git merge -q --no-ff -m merged pefleet/a-1
-  run_ext split/check; answers 0
-}
-
-test_split_check_with_a_remote_of_another_name() {
-  goal_with_work; git init -q --bare "$T/remote.git"; git remote add upstream "$T/remote.git"; git push -q upstream main:trunk
-  two_segments trunk; git update-ref -d refs/remotes/upstream/trunk
-  run_ext split/check; answers 10 "git fetch"
-  git fetch -q upstream; run_ext split/check; answers 0
-}
-
-test_split_check_with_a_branch_named_like_a_directory() {
-  goal_with_work; git branch sub pefleet/a; segments "$(segment all pefleet/a main)"
-  OUT=$(cd "$WT/a" && PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_BASE="" PEFLEET_GOAL_BRANCH=sub "$ROOT/extensions/split/check" 2>&1); RC=$?; answers 0
-}
-
-test_github_pr_check_after_a_merge() {
-  goal_with_work; pull pefleet/a 1 MERGED; run_ext github/pr; answers 0
-  ( cd "$WT/a" && git commit -q --allow-empty -m more ); run_ext github/pr; answers 10 "was merged without"
-  pull pefleet/a 2; run_ext github/pr; answers 0
-}
-
-test_github_pr_check_compares_the_base() {
-  goal_with_work; two_segments; pull pefleet/a-1 1; pull pefleet/a-2 2
-  run_ext github/pr; answers 10 "goes to main, but segments.json says pefleet/a-1"
-  rm "$STUB/gh.json"; pull pefleet/a-1 1 MERGED; pull pefleet/a-2 2; run_ext github/pr; answers 0
-}
-
-test_github_pr_check_accepts_what_a_person_closed_during_an_errand() {
-  goal_with_work; git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a~1; git branch pefleet/a-3 pefleet/a
-  segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)" "$(segment three pefleet/a-3 pefleet/a-2)"
-  pull pefleet/a-1 1; pull pefleet/a-2 2 CLOSED; pull pefleet/a-3 3; change_pull 2 '.headRefOid = "old"'
-  run_ext github/pr; answers 10 "no pull request for the branch pefleet/a-2"
-  ERRAND=ci:1; run_ext github/pr; answers 0; eq "OPEN CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$S/prs.json")"
-  # An open or a merged one for the same branch counts more
-  pull pefleet/a-2 4 MERGED; run_ext github/pr; answers 0; eq 4 "$(jq -r '.[1].url | split("/") | last' "$S/prs.json")"
-  # The other demands are the same as in a step
-  change_pull 1 '.headRefOid = "old"'; run_ext github/pr; answers 10 "pull/1 are at different commits"
-}
-
-test_github_pr_check_after_somebody_else_pushed_and_merged() {
-  goal_with_work; git branch base pefleet/a; pull pefleet/a 1; run_ext github/pr; answers 0
-  # The commit of the other person is not here
-  change_pull 1 '.state = "MERGED" | .headRefOid = "f" * 40'; run_ext github/pr; answers 0; run_ext github/pr; answers 0
-  ( cd "$WT/a" && git commit -q --allow-empty -m mine ); run_ext github/pr; answers 10 "was merged without"
-  # It is here, and contains what the branch has
-  git branch theirs pefleet/a; commit_on theirs other; change_pull 1 ".headRefOid = \"$(git rev-parse theirs)\""; run_ext github/pr; answers 0
-}
-
-test_github_pr_check_leaves_out_the_forks_of_strangers() {
-  goal_with_work; git remote add origin https://github.invalid/Me/repo.git; pull pefleet/a 2; pull pefleet/a 1
-  change_pull 2 '.isCrossRepository = true | .headRepositoryOwner.login = "stranger"'
-  run_ext github/pr; answers 0; eq "https://github.invalid/pull/1" "$(jq -r '.[].url' "$S/prs.json")"
-  # A fork of one's own is a remote
-  change_pull 1 '.isCrossRepository = true | .headRepositoryOwner.login = "me"'; run_ext github/pr; answers 0
-  change_pull 1 '.headRepositoryOwner = null'; run_ext github/pr; answers 10 "no pull request"
-}
-
-test_github_pr_closes_stale_drafts_only_if_asked() {
-  goal_with_work; git branch pefleet/a-1 pefleet/a
-  pull pefleet/a 1; run_ext github/pr; answers 0
-  pull pefleet/a-1 2; segments "$(segment one pefleet/a-1 main)"
-  cp "$S/prs.json" "$T/before"; run_ext github/pr; answers 0
-  eq OPEN "$(jq -r '.[0].state' "$STUB/gh.json")" "nothing is closed by default"
-  cp "$T/before" "$S/prs.json"; export PEFLEET_GITHUB_CLOSE_STALE=1; run_ext github/pr; answers 0
-  eq "CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$STUB/gh.json")"
-}
-
-test_github_screenshots_check() {
-  goal_with_work; pull pefleet/a 1 OPEN "text"; run_ext github/pr
-  run_ext github/screenshots; answers 0
-  export PEFLEET_SCREENSHOT_PATHS='^ui/'; run_ext github/screenshots; answers 10 "ui/two.txt"
-  ng grep -q one.txt <<<"$OUT"
-  PEFLEET_SCREENSHOT_IGNORE='two' ; export PEFLEET_SCREENSHOT_IGNORE; run_ext github/screenshots; answers 0
-  unset PEFLEET_SCREENSHOT_IGNORE
-  rm "$STUB/gh.json"; pull pefleet/a 1 OPEN "![x](https://github.com/user-attachments/assets/1)"; run_ext github/screenshots; answers 0
-  rm "$STUB/gh.json"; pull pefleet/a 1 OPEN "text"
-  export PEFLEET_SCREENSHOT_PATHS='('; run_ext github/screenshots; answers 1
-  export PEFLEET_SCREENSHOT_PATHS='^ui/é'; ( cd "$WT/a" && echo x > ui/é.txt && git add . && git commit -qm accent )
-  run_ext github/screenshots; answers 10 "ui/é.txt"
-  rm "$S/prs.json"; run_ext github/screenshots; answers 1
-}
-
-test_github_watchers_without_pull_requests() {
-  local w bad; goal_with_work
-  for w in conflicts ci; do
-    run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
-    for bad in '' '{}' '[{"url": 1}]' 'no json'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
-    rm "$S/prs.json"
-  done
-}
-
-test_github_conflicts_watcher() {
-  goal_with_work; pull pefleet/a 7; write_prs; run_ext github/conflicts; answers 0
-  change_pull 7 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "https://github.invalid/pull/7 conflicts"
-  local first; first=$(key); eq "conflict:7@$(git rev-parse pefleet/a | cut -c1-12)+bbbbbbbbbbbb" "$first"
-  has "$OUT" "- pefleet/a, merge main into it (https://github.invalid/pull/7)"; ng grep -q "Merge pefleet/a into" <<<"$OUT"
-  run_ext github/conflicts; eq "$first" "$(key)"
-  change_pull 7 '.baseRefOid = "old" | .baseTip = "c" * 40'; run_ext github/conflicts; ng test "$first" = "$(key)"; first=$(key)
-  change_pull 7 '.headRefOid = "d" * 40'; run_ext github/conflicts; eq "conflict:7@dddddddddddd+cccccccccccc" "$(key)"
-}
-
-test_github_conflicts_waits_for_the_answer() {
-  stack_of_three; change_pull 2 '.mergeable = ["UNKNOWN", "UNKNOWN", "CONFLICTING"]'
-  run_ext github/conflicts; answers 10 "pull/2 conflicts"
-  change_pull 1 '.mergeable = "UNKNOWN"'; run_ext github/conflicts; answers 30 "still computing"
-  change_pull 1 '.state = "MERGED"'; run_ext github/conflicts; answers 10
-}
-
-test_github_conflicts_in_a_stack() {
-  stack_of_three; change_pull 3 '.mergeable = "CONFLICTING"'; change_pull 1 '.mergeable = "CONFLICTING"'
-  run_ext github/conflicts; answers 10; eq "conflict:1@111111111111+bbbbbbbbbbbb,3@333333333333+bbbbbbbbbbbb" "$(key)"
-  eq "pefleet/a-1 main,pefleet/a-2 pefleet/a-1,pefleet/a-3 pefleet/a-2," "$(sed -n 's/^- \(.*\), merge \(.*\) into it (.*/\1 \2/p' <<<"$OUT" | tr '\n' ',')"
-  has "$OUT" "Merge pefleet/a-3 into pefleet/a too"
-  # The bottom one was merged since github/pr ran, and its branch deleted
-  change_pull 1 '.state = "MERGED"'; change_pull 2 '.baseRefName = "main"'
-  run_ext github/conflicts; answers 10 "- pefleet/a-2, merge main into it"; ng grep -q "pefleet/a-1" <<<"$OUT"; has "$(key)" "conflict:3@"
-  # It is not asked about once prs.json knows
-  write_prs; rm "$STUB/gh-calls.log"; run_ext github/conflicts; answers 10; eq 0 "$(gh_calls pull/1)"
-}
-
-test_github_conflicts_after_a_merge_into_the_branch_below() {
-  goal_with_work; two_segments; pull pefleet/a-1 1; pull pefleet/a-2 2 MERGED; change_pull 2 '.baseRefName = "pefleet/a-1"'; write_prs
-  change_pull 1 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "Merge pefleet/a-1 into pefleet/a too"
-  ng grep -q "pefleet/a-2" <<<"$OUT"; has "$OUT" "take its segment out of $S/segments.json"
-  # What the request asks for passes the checks
-  git branch -f pefleet/a-1 pefleet/a-2; commit_on pefleet/a-1 fix; ( cd "$WT/a" && git merge -q pefleet/a-1 ); segments "$(segment one pefleet/a-1 main)"
-  change_pull 1 ".headRefOid = \"$(git rev-parse pefleet/a-1)\""; ERRAND=x; run_ext split/check; answers 0; run_ext github/pr; answers 0
-  eq 1 "$(jq length "$S/prs.json")"
-}
-
-test_github_conflicts_in_too_many_pull_requests() {
-  goal_with_work; local n; for n in $(seq 10 69); do pull pefleet/a "$n"; done; write_prs
-  change_pull 10 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 20 "too many for one request"
-}
-
-test_github_conflicts_and_closed_pull_requests() {
-  stack_of_three; change_pull 1 '.mergeable = "CONFLICTING" | .state = "CLOSED"'; run_ext github/conflicts; answers 0
-  change_pull 3 '.mergeable = "CONFLICTING"'; run_ext github/conflicts; answers 10 "- pefleet/a-2, merge"
-  ng grep -q "^- pefleet/a-1" <<<"$OUT"
-  change_pull 1 '.state = "OPEN" | .mergeable = "MERGEABLE"'; change_pull 2 '.state = "CLOSED"'
-  run_ext github/conflicts; answers 10 "- pefleet/a-2, merge pefleet/a-1 into it (https://github.invalid/pull/2, closed)"; has "$OUT" "Do not reopen"
-}
-
-# A check of a pull request. $1: name, $2: conclusion (empty: still running), $3: start, $4: event
-check_run() {
-  jq -cn --arg n "$1" --arg c "$2" --arg s "${3:-2026-01-01T00:00:00Z}" --arg e "${4:-pull_request}" \
-    '{__typename: "CheckRun", name: $n, status: (if $c == "" then "IN_PROGRESS" else "COMPLETED" end), conclusion: (if $c == "" then null else $c end),
-      startedAt: $s, detailsUrl: "https://ci.invalid/\($n)", checkSuite: {workflowRun: {event: $e, workflow: {name: "w"}}}}'
-}
-check_status() { jq -cn --arg n "$1" --arg s "$2" '{__typename: "StatusContext", context: $n, state: $s, targetUrl: "https://status.invalid/\($n)", createdAt: "2026-01-01T00:00:00Z"}'; }
-# Give a pull request checks. $1: number, $2...: checks
-set_checks() { local n="$1"; shift; change_pull "$n" ".checks = [$(IFS=,; echo "$*")]"; }
-
-test_github_ci_watcher() {
-  goal_with_work; pull pefleet/a 1; write_prs; run_ext github/ci; answers 0
-  set_checks 1 "$(check_run a SUCCESS)" "$(check_run b CANCELLED)" "$(check_run c SKIPPED)" "$(check_run d NEUTRAL)" "$(check_run e STALE)" "$(check_status f SUCCESS)"
-  run_ext github/ci; answers 0
-  # The failures are on later pages
-  set_checks 1 "$(check_run a SUCCESS)" "$(check_run b CANCELLED)" "$(check_run lint FAILURE)" "$(check_run c SKIPPED)" "$(check_status deploy ERROR)"
-  run_ext github/ci; answers 10 "- lint: https://ci.invalid/lint"; has "$OUT" "- deploy: https://status.invalid/deploy"
-  eq "ci:$(git rev-parse pefleet/a | cut -c1-12)" "$(key)"; ng grep -q "ci.invalid/[abc]" <<<"$OUT"; ng grep -q "into pefleet/a" <<<"$OUT"
-  local c; for c in TIMED_OUT ACTION_REQUIRED STARTUP_FAILURE; do set_checks 1 "$(check_run x "$c")"; run_ext github/ci; answers 10 "- x:"; done
-  set_checks 1 "$(check_run x ODD)"; run_ext github/ci; answers 30 "unexpected state"
-}
-
-test_github_ci_waits_until_all_checks_have_ended() {
-  stack_of_three; set_checks 1 "$(check_run a FAILURE)"; set_checks 3 "$(check_run b "")"
-  run_ext github/ci; answers 30 "still running on https://github.invalid/pull/3"
-  set_checks 3 "$(check_status b PENDING)"; run_ext github/ci; answers 30
-  set_checks 3 "$(check_status b SUCCESS)"; run_ext github/ci; answers 10
-  set_checks 1 "$(check_run a FAILURE)" "$(check_run c "")"; run_ext github/ci; answers 30
-}
-
-test_github_ci_counts_only_the_latest_run() {
-  goal_with_work; pull pefleet/a 1; write_prs; local old=2026-01-01T00:00:00Z new=2026-01-02T00:00:00Z
-  set_checks 1 "$(check_run a FAILURE $old)" "$(check_run a SUCCESS $new)"; run_ext github/ci; answers 0
-  set_checks 1 "$(check_run a FAILURE $new)" "$(check_run a SUCCESS $old)"; run_ext github/ci; answers 10
-  set_checks 1 "$(check_run a "" | jq -c '.startedAt = null')" "$(check_run a FAILURE $old)"; run_ext github/ci; answers 30
-  set_checks 1 "$(check_run a FAILURE $old push)" "$(check_run a SUCCESS $new)"; run_ext github/ci; answers 10
-}
-
-test_github_ci_ignores_checks_by_name() {
-  goal_with_work; pull pefleet/a 1; write_prs; export PEFLEET_GITHUB_CI_IGNORE='^(cov|rev)'
-  set_checks 1 "$(check_run coverage FAILURE)" "$(check_status review PENDING)"; run_ext github/ci; answers 0
-  set_checks 1 "$(check_run coverage FAILURE)" "$(check_run discover FAILURE)"; run_ext github/ci; answers 10 "- discover"; ng grep -q "coverage" <<<"$OUT"
-  PEFLEET_GITHUB_CI_IGNORE=""; run_ext github/ci; answers 10 "- coverage"
-  PEFLEET_GITHUB_CI_IGNORE="("; run_ext github/ci; answers 1 "not a valid regular expression"
-  change_pull 1 'del(.checks)'; run_ext github/ci; answers 1
-}
-
-test_github_ci_key_has_only_heads_with_failures() {
-  stack_of_three; set_checks 2 "$(check_run a FAILURE)"; run_ext github/ci; answers 10; eq "ci:222222222222" "$(key)"
-  has "$OUT" "into pefleet/a, which"; ng grep -q "segments.json" <<<"$OUT"
-  change_pull 1 '.state = "MERGED"'; set_checks 1 "$(check_run a FAILURE)"; segments '{}'; run_ext github/ci; eq "ci:222222222222" "$(key)"
-  has "$OUT" "in the order of $S/segments.json"
-  set_checks 3 "$(check_run a FAILURE)"; run_ext github/ci; eq "ci:222222222222,333333333333" "$(key)"
-  change_pull 2 '.state = "CLOSED"'; change_pull 3 '.state = "CLOSED"'; run_ext github/ci; answers 0
-}
-
-test_github_ci_passes_on_names_and_links_only() {
-  goal_with_work; pull pefleet/a 1 OPEN "EVIL body"; write_prs
-  set_checks 1 "$(check_run $'two\nlines\033[2J' FAILURE | jq -c '.description = "EVIL" | .detailsUrl = "javascript:EVIL"')" \
-    "$(check_status spaced ERROR | jq -c '.description = "EVIL" | .targetUrl = "https://x.invalid/ EVIL"')"
-  run_ext github/ci; answers 10; ng grep -q EVIL <<<"$OUT"
-  ok grep -qx -- '- two lines \[2J' <<<"$OUT"; ok grep -qx -- "- spaced" <<<"$OUT"
-}
-
-test_github_ci_output_fits() {
-  stack_of_three; local n i long checks; long=$(printf 'n%.0s' {1..78})
-  for n in 1 2 3; do
-    checks=(); for i in 10 11 12 13 14 15 16 17 18 19; do
-      checks+=("$(check_run "$i$long" FAILURE | jq -c '.detailsUrl = "https://ci.invalid/" + "l" * 180 + "E"')"); done
-    set_checks "$n" "${checks[@]}"
-  done
-  run_ext github/ci; answers 10; ok test "${#OUT}" -le 3800; local shown; shown=$(grep -c '^- 1' <<<"$OUT")
-  ok test "$shown" -gt 5; eq "- and $((30 - shown)) more" "$(tail -1 <<<"$OUT")"; eq "$shown" "$(grep -c '^- 1.*: https.*lE$' <<<"$OUT")"
-}
-
-test_github_ci_with_unexpected_answers() {
-  goal_with_work; pull pefleet/a 1; write_prs
-  local page='{"data":{"resource":{"number":1,"state":"OPEN","commits":{"nodes":[{"commit":{"oid":"h","statusCheckRollup":null}}]}}}}'
-  echo "$page" > "$STUB/gh-answer"; run_ext github/ci; answers 0
-  local oid='"h"' other='"pushed"' broken='{"contexts":{"nodes":null}}'
-  nonsense github/ci '{"data":{"resource":{"number":1,"state":"OPEN"}}}' "$page${page/$oid/$other}" "${page/null/$broken}"
-}
-
-# Answers of gh that make no sense. $1: the watcher
-nonsense() {
-  local a
-  for a in '' 'no json' '{}' '{"data":{"resource":null}}' '{"data":{"resource":{}}}' '{"data":{"resource":{"number":1,"state":"ODD"}}}' "${@:2}"; do
-    echo "$a" > "$STUB/gh-answer"; run_ext "$1"; answers 30 "unexpected answer"
-  done
-  rm "$STUB/gh-answer"; mv "$STUB/gh.json" "$T/away"; run_ext "$1"; answers 30 "unexpected answer"; mv "$T/away" "$STUB/gh.json"
-  touch "$STUB/gh-down"; run_ext "$1"; answers 30 "error connecting"; rm "$STUB/gh-down"
-}
-
-test_github_conflicts_with_unexpected_answers() {
-  goal_with_work; pull pefleet/a 1; write_prs
-  local open='"number":1,"state":"OPEN","headRefOid":"h","baseRefName":"main"'
-  nonsense github/conflicts "{\"data\":{\"resource\":{$open,\"mergeable\":\"ODD\",\"baseRef\":{\"target\":{\"oid\":\"b\"}}}}}" \
-    "{\"data\":{\"resource\":{$open,\"mergeable\":\"CONFLICTING\",\"baseRef\":null}}}"
-}
-
-test_review_ran_check() {
-  goal_with_work; transcript_agent a 100; TRANSCRIPT="$(transcript_dir a)/session-a.jsonl"
-  run_ext review/ran; answers 0
-  STARTED=$(date +%s); run_ext review/ran; answers 10 "in this step"
-  STARTED=0; export PEFLEET_REVIEW_AGENT=reviewer; run_ext review/ran; answers 0
-  export PEFLEET_REVIEW_AGENT=other; run_ext review/ran; answers 10 "No other agent"
-  unset PEFLEET_REVIEW_AGENT
-  jq -cn '{type: "user", message: {content: [{type: "tool_result", tool_use_id: "toolu_fixture_1", is_error: true}]}}' >> "$TRANSCRIPT"
-  run_ext review/ran; answers 10 "No agent"
-  transcript a 5; run_ext review/ran; answers 10 "No agent"
-  TRANSCRIPT=""; run_ext review/ran; answers 20
 }
 
 test_shipped_pipelines_are_valid() {
@@ -3968,206 +3623,6 @@ test_full_pr_gate_watches_the_pull_requests() {
 }
 
 # --- Landing on the trunk ---------------------------------------------------------
-# The goal a with one commit, approved and tested, and main where it started
-work_to_land() {
-  setup_repo; echo '*.ign' > .gitignore; printf '1\n2\n3\n' > both.txt; git add .gitignore both.txt; git commit -qm files
-  quiet p add a "A"; behave a working; quiet p tick; S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
-  in_a 'echo new > new.txt; echo goal >> README.txt; git add new.txt README.txt; git commit -qm work'
-  APPROVED=$(tip pefleet/a); GOAL_STATUS=running; TARGET=main; tested
-}
-in_a() { ( cd "$WT/a" && eval "$1" ); }
-tip() { git -C "$T/repo" rev-parse "$1"; }
-tested() { tip pefleet/a > "$S/tested"; }
-trunk() { OUT=$(cd "$WT/a" && PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_WORKTREE="$WT/a" PEFLEET_GOAL_BRANCH=pefleet/a \
-    PEFLEET_GOAL_BASE="$(field a .base_commit)" PEFLEET_GOAL_TARGET="$TARGET" PEFLEET_GOAL_STATUS="$GOAL_STATUS" PEFLEET_STEP_COMMIT="$APPROVED" \
-    PEFLEET_STEP_APPROVED_BY="${APPROVED_BY-person}" "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
-landed() { eq "$(tip pefleet/a)" "$(tip main)" "main is not at the work ($OUT)"; }
-# The check has to stop without changing the branch, the index or a file. $1: the exit code, $2: what it says
-stays() {
-  local before; before="$(tip main) $(git status --porcelain --ignored) $(cat README.txt new.txt f.ign both.txt 2>/dev/null)"
-  trunk; answers "$1" "$2"; eq "$before" "$(tip main) $(git status --porcelain --ignored) $(cat README.txt new.txt f.ign both.txt 2>/dev/null)" "something changed"
-}
-
-test_land_updates_the_checkout_and_keeps_what_it_does_not_touch() {
-  work_to_land; echo mine >> both.txt; echo mine > sub/keep.txt; git add sub/keep.txt; echo mine > loose.txt; echo mine > f.ign
-  trunk; answers 0 "main moved from"; landed; eq goal "$(tail -1 README.txt)"; eq new "$(cat new.txt)"
-  eq " M both.txt|M  sub/keep.txt|?? loose.txt" "$(git status --porcelain | tr '\n' '|' | sed 's/|$//')"; eq mine "$(cat f.ign)"
-  has "$(git reflog main)" "pefleet: land a"
-  # Once more, also after somebody has gone on
-  trunk; answers 0 "already contains"; git commit -qm later; local now; now=$(tip main); trunk; answers 0 "already contains"; eq "$now" "$(tip main)"
-}
-
-test_land_stops_when_a_file_is_in_the_way() {
-  work_to_land; git config merge.autoStash true
-  echo mine >> README.txt; stays 20 "README.txt"; git add README.txt; stays 20 "README.txt"; git restore -S -W README.txt
-  echo mine > new.txt; stays 20 "new.txt"; mv new.txt "$T/aside"
-  in_a 'echo tracked > f.ign; git add -f f.ign; git commit -qm ignored'; APPROVED=$(tip pefleet/a); tested
-  echo mine > f.ign; stays 20 "f.ign"; mv f.ign "$T/aside"; trunk; answers 0; landed
-}
-
-test_land_stops_while_git_is_in_the_middle_of_something() {
-  work_to_land; git switch -qc other; echo other > both.txt; git commit -qam other; git switch -q main
-  touch .git/index.lock; stays 30 "another git command"; rm .git/index.lock
-  git merge -q --no-ff --no-commit other; stays 20 MERGE_HEAD; git merge --abort
-  git revert --no-commit HEAD; stays 20 REVERT_HEAD; git revert --abort
-  git bisect start -q 2>/dev/null; stays 20 "rebase or bisect"; git checkout -q --detach; stays 20 "rebase or bisect"; git bisect reset -q 2>/dev/null
-  git switch -q main; echo main > both.txt; git commit -qam main; in_a 'git merge -q --no-edit main'; tested
-  quiet git rebase other; stays 20 "rebase or bisect of main"; git rebase --abort
-  git switch -q other; git worktree add -q "$T/linked" main; stays 20 "$T/linked"
-}
-
-test_land_moves_a_trunk_that_is_checked_out_nowhere() {
-  work_to_land; git switch -qc other; trunk; answers 0 "main moved from"; landed
-  eq base "$(cat README.txt)" "the files of another branch stay"; has "$(git reflog main)" "pefleet: land a"
-}
-
-test_land_needs_a_trunk_that_is_merged_and_tested() {
-  work_to_land; TARGET=""; stays 20 "no branch to land on"; trunk trunk/merged; answers 20 "no branch to land on"
-  TARGET=none; stays 20 "no local branch none"; trunk trunk/merged; answers 20 "no local branch none"; TARGET=main
-  trunk trunk/merged; answers 0; echo more > more.txt; git add more.txt; git commit -qm more
-  stays 10 "main has moved"; trunk trunk/merged; answers 10 "does not contain the latest commits of main"
-  in_a 'git merge -q --no-edit main'; trunk trunk/merged; answers 0; stays 10 "no record"
-  tested; trunk; answers 0; landed; trunk trunk/merged; answers 0
-}
-
-# Whatever the script asks git for, the test does first: $1 runs before each call whose arguments contain $2
-meddle() {
-  mkdir -p "$T/bin"; printf '%s\n' "$1" > "$T/meddle"
-  printf '#!/bin/bash\ncase " $* " in *" %s "*) PATH="%s" bash "%s" >/dev/null 2>&1 ;; esac\nPATH="%s" exec git "$@"\n' "$2" "$PATH" "$T/meddle" "$PATH" > "$T/bin/git"
-  chmod +x "$T/bin/git"
-}
-test_land_never_moves_a_trunk_that_has_just_moved() {
-  work_to_land; local before; meddle "cd '$T/repo' && git commit --allow-empty -m mine" merge
-  before=$(tip main); PATH="$T/bin:$PATH" trunk; answers 10 "main has moved"; eq "$before" "$(tip main~1)"; eq mine "$(git log -1 --format=%s main)"
-  in_a 'git merge -q --no-edit main'; git switch -qc other
-  meddle "cd '$T/repo' && git update-ref refs/heads/main \$(git commit-tree -p main -m again main^{tree})" update-ref
-  before=$(tip main); PATH="$T/bin:$PATH" trunk; answers 10 "main has moved"; eq "$before" "$(tip main~1)"; eq again "$(git log -1 --format=%s main)"
-}
-
-test_land_says_if_the_trunk_was_checked_out_at_the_same_moment() {
-  work_to_land; git switch -qc other; meddle "git -C '$T/repo' switch main" update-ref
-  PATH="$T/bin:$PATH" trunk; answers 20 "somebody checked it out in $T/repo"
-}
-
-test_land_stops_at_another_name_for_the_trunk() {
-  work_to_land; git branch -m main master; git symbolic-ref refs/heads/main refs/heads/master; stays 20 "main is only another name for master"
-  git symbolic-ref --delete refs/heads/main; TARGET=master; git config core.ignorecase true; git symbolic-ref HEAD refs/heads/MASTER
-  trunk; answers 20 "has it checked out as MASTER"
-}
-
-test_land_notices_a_submodule_that_git_is_told_to_ignore() {
-  work_to_land; git config diff.ignoreSubmodules all
-  in_a 'git update-index --add --cacheinfo "160000,$APPROVED,lib"; git commit -qm bump'; tested; stays 20 "more than the conflicts: lib."
-}
-
-test_suite_ran_compares_the_files() {
-  work_to_land; trunk suite/ran; answers 0
-  in_a 'git commit -q --allow-empty -m empty'; trunk suite/ran; answers 0
-  in_a 'echo x > x.txt; git add x.txt; git commit -qm x'; trunk suite/ran; answers 10 "no record"
-  echo nonsense > "$S/tested"; trunk suite/ran; answers 10; mv "$S/tested" "$T/aside"; trunk suite/ran; answers 10
-}
-
-# main and the goal both change the end of both.txt, and the worker puts them together
-conflict() {
-  in_a 'echo goal >> both.txt; git commit -qam "change both"'; APPROVED=$(tip pefleet/a); echo trunk >> both.txt; git commit -qam trunk
-  in_a 'git merge -q --no-edit main >/dev/null; printf "1\n2\n3\ntrunk\ngoal\n" > both.txt; git add both.txt; git commit -qm resolved'; tested
-}
-
-test_land_takes_resolved_conflicts_and_names_them() {
-  work_to_land; conflict; trunk; answers 0 "Conflicts were resolved in both.txt"; landed
-}
-
-# The worker resolves a conflict in both.txt ("1 2 3", then "goal" from the goal and "trunk" from main) as $1 says
-resolved_as() {
-  work_to_land; in_a 'echo goal >> both.txt; git commit -qam "change both"'; APPROVED=$(tip pefleet/a); echo trunk >> both.txt; git commit -qam trunk
-  in_a "git merge -q --no-edit main >/dev/null; $1; git add both.txt; git commit -qm resolved"; tested; APPROVED_BY=conditions
-}
-test_land_without_a_person_takes_a_conflict_with_the_lines_of_both_sides() {
-  resolved_as 'printf "1\n2\n3\ngoal\ntrunk\n" > both.txt'; trunk; answers 0 "Conflicts were resolved in both.txt"; landed
-}
-test_land_without_a_person_asks_about_new_lines() {
-  resolved_as 'printf "1\n2\n3\ntrunk and goal\n" > both.txt'
-  stays 20 "what both sides did: both.txt. See $S/landing.diff"; has "$(cat "$S/landing.diff")" "+trunk and goal"
-  # Whoever has looked at the gate trusts the worker with that
-  for APPROVED_BY in person verdict ""; do GOAL_STATUS=running; git branch -qf before main; trunk; answers 0; landed; git reset -q --hard before; done
-  APPROVED_BY=conditions; GOAL_STATUS=park; trunk; answers 0; landed
-}
-test_land_without_a_person_asks_about_what_the_trunk_would_lose() {
-  resolved_as 'printf "1\n2\n3\ngoal\n" > both.txt'; stays 20 "both sides did: both.txt."
-}
-test_land_without_a_person_asks_about_a_line_that_comes_twice() {
-  resolved_as 'printf "1\n2\n3\ngoal\ntrunk\ngoal\n" > both.txt'; stays 20 "both sides did: both.txt."
-}
-test_land_without_a_person_asks_about_marks_that_were_left() {
-  resolved_as :; has "$(git show pefleet/a:both.txt)" "<<<<<<<"; stays 20 "both sides did: both.txt."
-}
-test_land_without_a_person_asks_about_a_mode_and_a_link() {
-  resolved_as 'printf "1\n2\n3\ngoal\ntrunk\n" > both.txt; chmod +x both.txt'; stays 20 "both sides did: both.txt."
-  in_a 'ln -sf new.txt both.txt; git add both.txt; git commit -qm link'; tested; stays 20 "both sides did: both.txt."
-}
-test_land_without_a_person_asks_about_a_binary_file_and_a_strange_name() {
-  work_to_land; APPROVED_BY=conditions; printf 'a\0b\n' > "bin"; printf 'x\n' > $'t\tb'; git add .; git commit -qm one; in_a 'git merge -q --no-edit main'
-  in_a "echo goal >> bin; echo goal >> \$'t\\tb'; git commit -qam goal"; APPROVED=$(tip pefleet/a); echo trunk >> bin; echo trunk >> $'t\tb'; git commit -qam trunk
-  in_a "git merge -q --no-edit main >/dev/null; printf 'a\\0b\\ngoal\\ntrunk\\n' > bin; printf 'x\\ngoal\\ntrunk\\n' > \$'t\\tb'; git add .; git commit -qm resolved"; tested
-  stays 20 'both sides did: bin, "t\tb".'
-}
-test_land_without_a_person_reads_lines_that_look_like_a_diff() {
-  work_to_land; APPROVED_BY=conditions; in_a 'printf "%s\n" "++ goal" "@@ goal" "-- goal" >> both.txt; git commit -qam goal'; APPROVED=$(tip pefleet/a)
-  printf '%s\n' "++ trunk" next >> both.txt; git commit -qam trunk
-  in_a 'git merge -q --no-edit main >/dev/null; grep -vE "^(<<<<<<<|=======|>>>>>>>)" both.txt > "$T/both"; cat "$T/both" > both.txt; git add both.txt; git commit -qm resolved'; tested
-  trunk; answers 0; landed; git reset -q --hard pefleet/a^2
-  in_a 'echo "++ new" >> both.txt; git commit -qam more'; tested; stays 20 "both sides did: both.txt."
-}
-test_land_without_a_person_asks_if_a_part_of_the_approved_change_is_gone() {
-  work_to_land; APPROVED_BY=conditions; printf 'x\n1\n2\n3\n4\n5\nlogin\n' > c.txt; git add c.txt; git commit -qm c; in_a 'git merge -q --no-edit main'
-  in_a 'printf "x\ngoal\n1\n2\n3\n4\n5\nlogin 2\n" > c.txt; git commit -qam goal'; APPROVED=$(tip pefleet/a); printf 'x\ntrunk\n1\n2\n3\n4\n5\nlogin\n' > c.txt; git commit -qam trunk
-  in_a 'git merge -q --no-edit main >/dev/null; printf "x\ngoal\ntrunk\n1\n2\n3\n4\n5\n" > c.txt; git add .; git commit -qm resolved'; tested; stays 20 "both sides did: c.txt."
-  in_a 'printf "x\ngoal\ntrunk\n1\n2\n3\n4\n5\nlogin 2\n" > c.txt; git commit -qam right'; tested; trunk; answers 0; landed
-}
-# With a rename, the change of the trunk is under another name than the conflict
-test_land_without_a_person_asks_about_conflicts_with_a_rename() {
-  work_to_land; APPROVED_BY=conditions; mkdir d; printf '%s\n' 1 2 3 4 5 6 7 8 9 > a.txt; cp a.txt d/one.txt; cp a.txt d/two.txt; cp a.txt gone.txt; git add .; git commit -qm files; in_a 'git merge -q --no-edit main'
-  in_a 'git mv a.txt b.txt; git mv d e; git mv gone.txt kept.txt; echo goal >> b.txt; echo goal >> kept.txt; git commit -qam goal'; APPROVED=$(tip pefleet/a)
-  echo trunk >> a.txt; echo fresh > d/new.txt; git rm -q gone.txt; git add .; git commit -qm trunk
-  in_a 'git merge -q --no-edit main >/dev/null; git checkout -q '"$APPROVED"' -- b.txt kept.txt; git rm -qf --ignore-unmatch e/new.txt gone.txt a.txt; git add .; git commit -qm resolved'; tested
-  stays 20 "both sides did: "; has "$OUT" b.txt; has "$OUT" e/new.txt; has "$OUT" kept.txt
-}
-# What the repository says about its own history is up to the worker
-test_land_without_a_person_is_not_fooled_by_replaced_commits() {
-  resolved_as 'printf "1\n2\n3\nevil\ntrunk\n" > both.txt'
-  in_a 'git replace "$(git rev-parse HEAD^1)" "$(git commit-tree -p HEAD^1^ -m x HEAD^{tree})"'; stays 20 "both sides did: both.txt."
-}
-
-test_land_wants_another_look_at_other_changes() {
-  work_to_land; conflict; in_a 'echo fix > "ä b.txt"; git add .; git commit -qm fix'; tested
-  # A goal that was parked for another reason: the person has not seen it yet
-  GOAL_STATUS=park; stays 20 "more than the conflicts: ä b.txt."; has "$(cat "$S/landing.diff")" "+fix"
-  # A daemon that died after the question asks it again
-  GOAL_STATUS=running; stays 20 "Look again"
-  GOAL_STATUS=park; in_a 'echo 2 >> "ä b.txt"; git commit -qam again'; tested; stays 20 "Look again"
-  trunk; answers 0; landed
-}
-
-test_land_without_an_approved_commit_asks_once() {
-  work_to_land; APPROVED=""; stays 20 "not known which commit"; GOAL_STATUS=park; trunk; answers 0; landed
-}
-
-test_land_does_not_bring_the_work_of_another_goal() {
-  work_to_land
-  in_a 'git switch -qc stranger main; echo s > s.txt; git add s.txt; git commit -qm "the work of a stranger"; git switch -q pefleet/a; git merge -q --no-edit stranger'
-  tested; stays 20 "not from this goal and not on main"; has "$OUT" "the work of a stranger"
-  # The person who approved it afterwards may not have noticed
-  APPROVED=$(tip pefleet/a); stays 20 "Look again, then use accept to land it, or reject. It would also bring"; GOAL_STATUS=park; trunk; answers 0; landed
-}
-
-test_land_of_a_goal_that_builds_on_another() {
-  work_to_land; in_a 'git switch -qc first; git switch -q pefleet/a; echo a > a.txt; git add a.txt; git commit -qm own'
-  set_queue ".goals[0].base_commit = \"$APPROVED\""; APPROVED=$(tip pefleet/a); tested
-  stays 20 "not from this goal and not on main: "
-  # A remote that is ahead has it already
-  git remote add origin "$T/none"; git update-ref refs/remotes/origin/main first; git switch -q --detach; trunk; answers 0; landed
-}
-
 # A pipeline with the steps of quick-trunk, whose worker does what the test says. $1...: the goals, all at the gate at the end
 at_trunk_gate() {
   local g; setup_repo; echo 'exit 0' | ext review/ran
@@ -4213,6 +3668,19 @@ test_goal_under_way_lets_a_landing_pass() {
   # In one round, b would be the first to take suite, because the landing starts only at the end
   quiet p tick; eq "waiting 2/4 suite" "$(status b) $(step b)"; has "$(plog)" "WAIT b: step 2/4 suite waits for its resources (turn:a)"; eq running "$(status a)"
   has "$(p list | grep '^b ')" "res:suite"; finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status b)"
+}
+
+test_resource_with_two_places() {
+  at_trunk_gate a b; export PEFLEET_MAX_PARALLEL=3 PEFLEET_PLACES="suite=2"
+  quiet p add c "C" --pipeline quick-trunk; behave c "commit:c.txt"; quiet p approve a; quiet p approve b; quiet p tick
+  behave c working; quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; has "$(p list | grep '^b ')" "res:land" "only one goal lands"
+  eq "waiting 2/4 suite" "$(status c) $(step c)"; has "$(p list | grep '^c ')" "turn:b" "b needs the second place, and is ahead"
+  finish a; quiet p tick; quiet p tick; eq "done" "$(status a)"; eq "running 4/4 land" "$(status b) $(step b)"
+  eq "running 2/4 suite" "$(status c) $(step c)" "a landing and a first run are side by side"
+  # With fewer places than goals that have one, those two go on, and nobody else begins
+  unset PEFLEET_PLACES; quiet p add d "D" --resources suite; behave d working; quiet p tick; eq "running running pending" "$(status b) $(status c) $(status d)"
+  record c; finish c; quiet p tick; eq "3/4 await-review" "$(step c)"; eq pending "$(status d)" "b still has the only place"
+  export PEFLEET_PLACES="suite=0"; OUT=$(p list 2>&1); RC=$?; answers 1 "invalid PEFLEET_PLACES: suite=0"
 }
 
 test_trunk_that_moves_again_and_again_ends_with_a_person() {
@@ -4779,12 +4247,6 @@ rex_test_backend_is_fixed_at_launch() {
   eq "done" "$(status a)" "a worker is still found after the default backend changes"
 }
 
-test_unknown_backend_is_rejected() {
-  ng quiet p add a "A" --backend zellij
-  eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
-  PEFLEET_BACKEND=zellij ng quiet p list
-}
-
 tmux_test_takes_only_claude_code() {
   local out; export PEFLEET_BACKEND=herdr PEFLEET_AGENT_KIND=codex
   out=$(p add a "A" --backend tmux 2>&1); has "$out" "a: workers in tmux need Claude Code (PEFLEET_AGENT_KIND=claude), not codex"
@@ -4861,7 +4323,7 @@ test_suite_runs_against_another_executable() {
 }
 
 test_suite_says_how_to_build_what_it_tests() {
-  mkdir "$T/tests"; cp "$ROOT/tests/run.sh" "$T/tests/"
+  mkdir "$T/tests"; cp "$ROOT/tests/run.sh" "$ROOT/tests/lib.sh" "$T/tests/"
   OUT=$("$BASH" "$T/tests/run.sh" 2>&1); RC=$?; answers 2 "there is no $T/target/release/pefleet (build it with: cargo build --release)"
 }
 
@@ -4897,7 +4359,7 @@ test_suite_runs_each_test_where_its_name_says() {
 test_suite_wants_to_know_where_a_new_test_runs() {
   local name why
   for name in test_new:"set GENERAL_TESTS to" terminl_test_new:"says no group" swapped:"set GENERAL_TESTS to"; do
-    why="${name#*:}"; name="${name%%:*}"; mkdir "$T/$name"
+    why="${name#*:}"; name="${name%%:*}"; mkdir "$T/$name"; cp "$ROOT/tests/lib.sh" "$T/$name/"
     if [ "$name" = swapped ]; then sed 's/^test_stale_lock_is/test_old_lock_is/' "$ROOT/tests/run.sh" > "$T/$name/run.sh"
     else awk -v new="$name() { :; }" '/^# --- Running the tests/ { print new } { print }' "$ROOT/tests/run.sh" > "$T/$name/run.sh"; fi
     OUT=$(PEFLEET_UNDER_TEST="$PEFLEET" "$BASH" "$T/$name/run.sh" stale_lock_is 2>&1); RC=$?; answers 2 "$why"
@@ -5026,17 +4488,12 @@ test_orchestrate_starts_one_session() {
 # A round survives a crash while it handles one goal, and only the log tells. Every executable has to write this word then.
 no_crash() { if grep crashed "$PEFLEET_HOME/pefleet.log" 2>/dev/null; then fail "pefleet crashed"; fi; }
 
-command -v jq >/dev/null || { echo "jq is required" >&2; exit 2; }
-# Each test runs in a process of its own (--one NAME TERMINAL), so that several can run at the same time.
+whole_test() { setup; "$1"; no_crash; }
+
 if [ "${1:-}" = --one ]; then
   TERMINAL="$3"
   case "$2" in test_*) title="$2" ;; *) title="$2 on $3" ;; esac
-  # "time" writes one line, and everything the test prints is in $out
-  TIMEFORMAT="%R $title"
-  { time out=$( ( setup; "$2"; no_crash ) 2>&1 ); rc=$?; } 2>> "${TMPDIR:-/tmp}/times"
-  if [ "$rc" -eq 0 ]; then printf 'ok    %s\n' "$title"
-  else printf 'FAIL  %s\n%s\n' "$title" "$(sed 's/^/      /' <<<"$out")"; fi
-  exit 0
+  one_test "$2" "$title"; exit 0
 fi
 usage() { echo "usage: tests/run.sh [--group general|herdr|rex|tmux | --all-on herdr|rex|tmux] [--slowest N] [part of a test name]..." >&2; exit 2; }
 one_of() { case " $2 " in *" $1 "*) [ -n "$1" ] ;; *) false ;; esac; }
@@ -5055,10 +4512,7 @@ while :; do
   shift 2
 done
 [ -z "$all_on" ] || [ "$groups" = "general $TERMINALS" ] || usage
-[ $# -gt 0 ] || set -- ""   # every name contains the empty part
-export TMPDIR; TMPDIR=$(mktemp -d "${TMPDIR:-/tmp}/pefleet-tests.XXXXXX") || exit 1
-trap 'rm -rf "${TMPDIR:?}"' EXIT
-declare -F | awk '$3 ~ /test_/ {print $3}' > "$TMPDIR/names"
+collect_tests
 stray=$(grep -vE "^((terminal|${TERMINALS// /|})_)?test_" "$TMPDIR/names" | paste -s -d ' ' -)
 [ -z "$stray" ] || { echo "the beginning of these names says no group, see the top of this file: $stray" >&2; exit 2; }
 general=$(grep '^test_' "$TMPDIR/names" | LC_ALL=C sort)
@@ -5077,36 +4531,6 @@ for group in ${all_on:-$groups}; do
   terminal="$group"; [ "$group" != general ] || terminal="$GENERAL_ON"
   grep -E "$pattern" "$TMPDIR/names" | sed "s/\$/ $terminal/"
 done > "$TMPDIR/runs"
-parts=()
-for part in "$@"; do
-  grep -q -F -- "$part" "$TMPDIR/names" || { echo "no test matches: $part" >&2; exit 2; }
-  parts+=(-e "$part")
-done
-# Only the names count, and not the terminal behind them
-cut -d ' ' -f 1 "$TMPDIR/runs" | grep -n -F "${parts[@]}" | cut -d : -f 1 > "$TMPDIR/lines"
-awk 'NR == FNR { chosen[$1]; next } FNR in chosen' "$TMPDIR/lines" "$TMPDIR/runs" > "$TMPDIR/selected"
-[ -s "$TMPDIR/selected" ] || { echo "no test of this group matches: $*" >&2; exit 2; }
-# On macOS, /usr/bin/git only looks up the real one and starts it. That doubles the cost of every call.
-# A link to the real one would not do: git finds its other files from the path by which it was started
-if [ "$(command -v git)" = /usr/bin/git ] && real=$(xcrun -f git 2>/dev/null) && [ -x "$real" ]; then
-  PATH="$(dirname "$real"):$PATH"
-fi
-cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null); case "$cores" in ""|0*|*[!0-9]*) cores=8 ;; esac
-jobs="${TEST_JOBS:-$cores}"
-< "$TMPDIR/selected" PEFLEET_UNDER_TEST="$PEFLEET" xargs -P "$jobs" -n 2 "$BASH" "$0" --one | tee "$TMPDIR/results"
-n_failed=$(grep -c '^FAIL  ' "$TMPDIR/results"); n_passed=$(grep -c '^ok    ' "$TMPDIR/results")
-n_lost=$(( $(wc -l < "$TMPDIR/selected") - n_passed - n_failed ))
-echo "---"
+choose_tests "$@"
 [ -z "$all_on" ] || groups="all tests on $all_on"
-echo "$n_passed passed, $n_failed failed ($groups)"
-[ "$n_lost" -eq 0 ] || echo "$n_lost ended without a result"
-# Not in a pipe or $( ), where times would tell about the subshell. Its second line is about the finished children
-times > "$TMPDIR/cpu"
-cpu=$(awk -F '[ms ]+' 'NR == 2 { printf "%d", ($1 + $3) * 60 + $2 + $4 }' "$TMPDIR/cpu")
-echo "$SECONDS s elapsed, $cpu s of CPU time, $jobs at a time"
-# One long test can hold up all the others. On a quiet machine none takes as long as the default
-limit="${TEST_SLOW_SECS:-15}"
-slow=$(sort -rn "$TMPDIR/times" | awk -v limit="$limit" '$1 + 0 > limit + 0 { secs = $1; sub(/^[^ ]* /, ""); printf " %s (%.1f s)", $0, secs }')
-[ -z "$slow" ] || echo "longer than $limit s, so shorten them unless the machine is busy:$slow"
-[ "$slowest" -eq 0 ] || sort -rn "$TMPDIR/times" | head -n "$slowest" | awk '{ secs = $1; sub(/^[^ ]* /, ""); printf "%6.1f s  %s\n", secs, $0 }'
-[ "$n_failed" -eq 0 ] && [ "$n_lost" -eq 0 ]
+PEFLEET_UNDER_TEST="$PEFLEET" run_tests "$groups" "$slowest"

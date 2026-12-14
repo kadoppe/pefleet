@@ -44,6 +44,7 @@ fn defaults_that_a_stage_replaces() {
         ("PEFLEET_HERDR", "herdr"),
         ("PEFLEET_REX", "rex"),
         ("PEFLEET_PS", "ps"),
+        ("PEFLEET_STTY", "stty"),
         ("PEFLEET_NOTIFY", ""),
         ("PEFLEET_AGENT_ARGS", ""),
         ("PEFLEET_REX_ENTER_DELAY", "1"),
@@ -141,7 +142,14 @@ fn numbers_are_checked() {
     assert_eq!(settings.tick, Duration::from_millis(500));
     assert_eq!(settings.kernel.max_parallel, 0);
     assert!(!settings.kernel.worktree);
-    for (name, value) in [("PEFLEET_STALL_SECS", "5m"), ("PEFLEET_TICK_SECS", "-1")] {
+    for (name, value) in [
+        ("PEFLEET_STALL_SECS", "5m"),
+        ("PEFLEET_TICK_SECS", "-1"),
+        ("PEFLEET_READ_LINES", "all"),
+        // Also those of terminals that nobody uses here
+        ("PEFLEET_REX_READY_SECS", "soon"),
+        ("PEFLEET_TMUX_ENTER_DELAY", "-1"),
+    ] {
         let why = format!("invalid {name}: {value} (a number is needed)");
         assert_eq!(Start::new(&[(name, value)]).stop(), Stop::Failure(why));
     }
@@ -153,6 +161,35 @@ fn numbers_are_checked() {
         let why = format!(
             "invalid PEFLEET_TMUX_SERVER: {server} (letters, digits, - and _, and not \"default\")"
         );
+        assert_eq!(start.stop(), Stop::Failure(why));
+    }
+}
+
+#[test]
+fn a_resource_can_have_several_places() {
+    let places = |value: &str| {
+        let settings = Start::new(&[("PEFLEET_PLACES", value)]).load().settings;
+        let places = settings.kernel.places.into_iter();
+        places.map(|(name, n)| (name, n.get())).collect::<Vec<_>>()
+    };
+    assert_eq!(places(""), []);
+    let several = [("db-schema".to_string(), 1), ("suite".to_string(), 2)];
+    assert_eq!(places(" suite=2\n  db-schema=1 "), several);
+    for value in [
+        "suite",
+        "suite=",
+        "suite=0",
+        "suite=-1",
+        "suite=two",
+        "suite= 2",
+        "=2",
+        "suite=2,land=1",
+        "suite=2 suite=3",
+    ] {
+        let why = format!(
+            "invalid PEFLEET_PLACES: {value} (resources with a number from 1 are needed, each of them once, such as suite=2)"
+        );
+        let start = Start::new(&[("PEFLEET_PLACES", value)]);
         assert_eq!(start.stop(), Stop::Failure(why));
     }
 }

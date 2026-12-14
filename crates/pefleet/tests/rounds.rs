@@ -261,6 +261,10 @@ fn that_may_be_silent(settings: &Settings, _: &str) -> Option<Box<dyn Terminal>>
         handover_limit: Duration::from_secs(10),
         stop: None,
         inside: true,
+        ps: settings.ps(),
+        stty: Program::new(&settings.values()["PEFLEET_STTY"]),
+        ready_secs: 3,
+        second: Duration::from_millis(5),
     }))
 }
 
