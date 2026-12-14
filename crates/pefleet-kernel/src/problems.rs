@@ -2,7 +2,7 @@
 //! values of a wrong type too.
 
 use crate::json::{alt, get, items, order, same, text, truthy};
-use crate::queue::minutes;
+use crate::queue::{check_version, minutes};
 use crate::rules::dependency;
 use serde_json::{Value, json};
 
@@ -16,6 +16,7 @@ type PerGoal<'a> = dyn Fn(&Value, &str, &mut Vec<String>) -> Result<(), String> 
 /// The problems of a queue, one per line. Fails on values that are too far from what is expected to say
 /// anything about them.
 pub fn problems(queue: &Value) -> Result<Vec<String>, String> {
+    check_version(queue)?;
     let goals = each(field(queue, "goals")?)?;
     let ids = goals
         .iter()
@@ -301,6 +302,52 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
     Ok(())
 }
 
+/// Everything that a step can have. A new key has to be added here, or nobody can use it.
+const STEP_KEYS: [&str; 17] = [
+    "name",
+    "type",
+    "prompt",
+    "prompt_file",
+    "done_when",
+    "resources",
+    "past_limit",
+    "gate_again_min",
+    "checks",
+    "timeout_min",
+    "push",
+    "any_branch",
+    "hold",
+    "note",
+    "approve_if",
+    "watch",
+    "watch_checks",
+];
+
+/// The keys of steps that nothing here reads, one line for each. Such a key is misspelled, belongs to a newer version,
+/// or is somebody's own. `problems` does not look for them, because it stops the rounds, and the queue may have been
+/// written by a newer version. What is no step or no check is for `problems` to report.
+pub fn unknown_keys(steps: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for (i, step) in items(steps).iter().enumerate() {
+        let name = get(step, "name").as_str().map(String::from);
+        let name = name.unwrap_or_else(|| (i + 1).to_string());
+        let mut look = |value: &Value, known: &[&str], place: &str| {
+            let keys = value.as_object().into_iter().flat_map(|map| map.keys());
+            for key in keys.filter(|key| !known.contains(&key.as_str())) {
+                out.push(format!("step {name}: unknown key {}{place}", json!(key)));
+            }
+        };
+        look(step, &STEP_KEYS, "");
+        look(get(step, "done_when"), &["artifacts"], " in done_when");
+        for key in ["checks", "watch_checks"] {
+            for check in items(get(step, key)) {
+                look(check, &["run", "on_fail"], &format!(" in {key}"));
+            }
+        }
+    }
+    out
+}
+
 /// Whichever step a dependency names, the other goal has to have started. A cycle between steps therefore
 /// always shows up as a cycle between goals.
 fn cycle(goals: &[&Value]) -> Result<Option<String>, String> {
@@ -483,6 +530,21 @@ fn is_in_git(s: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_no_step_has_no_unknown_keys() {
+        for steps in [
+            json!(null),
+            json!("x"),
+            json!({"x": 1}),
+            json!([null, 5, "x", ["x"]]),
+            json!([{"name": "a", "done_when": ["x"], "checks": {"x": 1}, "watch_checks": [5, null]}]),
+        ] {
+            assert!(unknown_keys(&steps).is_empty(), "{steps}");
+        }
+        let nameless = json!([{"prompt": "x"}, {"nmae": "b"}]);
+        assert_eq!(unknown_keys(&nameless), ["step 2: unknown key \"nmae\""]);
+    }
 
     #[test]
     fn patterns_allow_one_newline_at_the_end() {

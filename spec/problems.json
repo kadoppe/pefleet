@@ -437,5 +437,65 @@
       "zero: step land: gate_again_min must be a number of minutes above 0",
       "value: step land: gate_again_min must be a number of minutes above 0"
     ]
+  },
+  {
+    "name": "the version that there is",
+    "queue": {"version": 1, "goals": [{"id": "a"}]},
+    "problems": []
+  },
+  {
+    "name": "no version counts as the first one",
+    "queue": {"version": null, "goals": [{"id": "a"}]},
+    "problems": []
+  },
+  {
+    "name": "the version of a newer program, whatever else has changed",
+    "queue": {"version": 2, "work": {}},
+    "problems": null,
+    "unreadable": "version 2 is of a newer pefleet, and this one knows only 1"
+  },
+  {
+    "name": "a version that there has never been",
+    "queue": {"version": "1", "goals": [{"id": "a"}]},
+    "problems": null,
+    "unreadable": "the version has to be 1, and not \"1\""
+  },
+  {
+    "name": "keys of steps that nobody knows are no problem, because the rounds have to go on",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "steps": [
+            {"name": "one", "prompt": "x", "chekcs": ["tests"], "done_when": {"artefacts": ["x"]}, "checks": [{"run": "c", "on_fial": "warn"}]},
+            {"name": "look", "type": "gate", "watch": ["w"], "watch_checks": [{"run": "c", "why": "x"}]}
+          ]
+        }
+      ]
+    },
+    "problems": [],
+    "unknown_keys": [
+      "step one: unknown key \"chekcs\"",
+      "step one: unknown key \"artefacts\" in done_when",
+      "step one: unknown key \"on_fial\" in checks",
+      "step look: unknown key \"why\" in watch_checks"
+    ]
+  },
+  {
+    "name": "every key that a step can have",
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "steps": [
+            {"name": "one", "type": "agent", "prompt": "x", "done_when": {"artifacts": ["x"]}, "checks": ["c", {"run": "c", "on_fail": "warn"}], "timeout_min": 5, "push": true, "any_branch": true},
+            {"name": "look", "type": "gate", "hold": true, "note": "x", "approve_if": ["gate/x"], "watch": ["w"], "watch_checks": ["c"]},
+            {"name": "land", "prompt_file": "x.md", "resources": ["land"], "past_limit": true, "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "problems": [],
+    "unknown_keys": []
   }
 ]

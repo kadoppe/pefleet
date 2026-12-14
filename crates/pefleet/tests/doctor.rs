@@ -1063,6 +1063,34 @@ fn a_setting_that_has_its_value_is_no_mistake() {
     assert!(doctor.contains("\nFine: settings and queue (0 goals); "));
 }
 
+#[test]
+fn a_key_in_the_queue_that_nobody_knows_is_only_a_hint() {
+    let stage = scene();
+    let steps = json!([{"name": "one", "prompt": "x", "chekcs": ["x"], "why": "x"}]);
+    let done = json!({"steps": steps, "status": "done"});
+    put(
+        &stage,
+        &json!([goal("a", json!({"steps": steps})), goal("b", done)]),
+    );
+    let why = "a: step one: unknown key \"chekcs\"; step one: unknown key \"why\". pefleet ignores such a key. It is misspelled, or needs a newer pefleet";
+    let repair = "stop the daemon, correct it in DIR/home/queue.json, and start the daemon again. A key of your own can stay";
+    let check = pefleet(&stage, "check", "herdr", &[]);
+    let expected = format!("OK: DIR/home\n{why}. Repair: {repair}\n");
+    assert_eq!((check.code, check.out), (Some(0), expected));
+    let doctor = says(&stage, 0, &[]);
+    assert_eq!(later(&doctor), format!("- {why}\n  Repair: {repair}"));
+}
+
+/// A newer pefleet can read it, and an edit could damage it.
+#[test]
+fn a_queue_of_a_newer_pefleet_is_not_to_be_edited() {
+    let stage = scene();
+    write(&stage.queue(), r#"{"version": 2, "goals": []}"#);
+    let doctor = says(&stage, 1, &[]);
+    let expected = "- cannot read queue.json: version 2 is of a newer pefleet, and this one knows only 1\n  Repair: update pefleet, and leave the queue as it is";
+    assert!(every(&doctor).contains(expected), "{doctor}");
+}
+
 /// Looking for the mistake must not run the file once more.
 #[test]
 fn the_file_runs_once() {

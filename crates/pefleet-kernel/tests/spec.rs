@@ -3,7 +3,7 @@
 use pefleet_kernel::insights::{Period, find};
 use pefleet_kernel::json::same;
 use pefleet_kernel::past::Past;
-use pefleet_kernel::problems::{branch_clashes, problems};
+use pefleet_kernel::problems::{branch_clashes, problems, unknown_keys};
 use pefleet_kernel::tidying::{BranchUse, Next};
 use pefleet_kernel::waits::in_words;
 use pefleet_kernel::*;
@@ -143,6 +143,8 @@ struct Unsound {
     queue: Value,
     problems: Option<Vec<String>>,
     branch_clashes: Option<Vec<String>>,
+    /// Those of the first goal
+    unknown_keys: Option<Vec<String>>,
     unreadable: Option<String>,
 }
 
@@ -549,6 +551,10 @@ fn problem_data() {
         if let Some(clashes) = &case.branch_clashes {
             let prefix = Config::default().branch_prefix;
             assert_eq!(&branch_clashes(&case.queue, &prefix), clashes, "{name}");
+        }
+        if let Some(unknown) = &case.unknown_keys {
+            let steps = &case.queue["goals"][0]["steps"];
+            assert_eq!(&unknown_keys(steps), unknown, "{name}");
         }
         let queue = Queue::from_json(case.queue);
         let read = queue.and_then(|queue| queue.check_types());

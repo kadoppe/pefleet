@@ -305,3 +305,21 @@ fn a_request_that_is_too_long_parks_its_goal_with_its_size() {
         assert_eq!(s.status("a"), "done");
     });
 }
+
+/// It is there from an older version, or a newer one has written it.
+#[test]
+fn a_goal_with_a_key_that_nobody_knows_goes_on() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([{"name": "one", "prompt": "x"}, {"name": "two", "prompt": "x"}]));
+        s.run("add a A --steps-file steps.json");
+        let mut steps = s.goal("a")["steps"].clone();
+        steps[1]["chekcs"] = json!(["tests"]);
+        s.edit("a", "steps", steps);
+        s.run("add b B --after a");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.step("a"), "2/2 two");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}

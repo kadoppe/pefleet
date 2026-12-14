@@ -343,7 +343,12 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
                 steps = if option == "--pipeline" {
                     read_pipeline(settings, name)?
                 } else {
-                    read_steps(&settings.here.join(name), "step definitions", name)?
+                    read_steps(
+                        settings,
+                        &settings.here.join(name),
+                        "step definitions",
+                        name,
+                    )?
                 };
                 continue;
             }
@@ -474,8 +479,9 @@ fn check(engine: &Engine) -> Done {
         say(&line);
     }
     // The queue is fine all the same, and nobody can be quite sure what a script means.
-    for slip in conf::slips(&engine.settings) {
-        say(&slip.to_string());
+    let hints = conf::slips(&engine.settings).into_iter();
+    for hint in hints.chain(queue_check::ignored(engine, &queue)) {
+        say(&hint.to_string());
     }
     Ok(())
 }

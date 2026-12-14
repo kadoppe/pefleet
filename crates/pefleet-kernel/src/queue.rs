@@ -17,9 +17,35 @@ pub struct Queue {
     pub(crate) goals: Vec<Goal>,
 }
 
+/// The only form of the queue that there has been so far
+const VERSION: f64 = 1.0;
+
+/// Fails if this pefleet does not know the form of the queue, because it could misread anything in there. A queue
+/// without a version has the first one: people and tests leave it out.
+pub(crate) fn check_version(queue: &Value) -> Result<(), String> {
+    let version = get(queue, "version");
+    if version.is_null() || version.as_f64() == Some(VERSION) {
+        return Ok(());
+    }
+    Err(match is_of_newer(queue) {
+        true => {
+            format!("version {version} is of a newer pefleet, and this one knows only {VERSION}")
+        }
+        false => format!("the version has to be {VERSION}, and not {version}"),
+    })
+}
+
+/// Does the queue say that a newer pefleet has written it? Then nobody should repair it by hand.
+pub fn is_of_newer(queue: &Value) -> bool {
+    let version = get(queue, "version").as_f64();
+    version.is_some_and(|version| version > VERSION)
+}
+
 impl Queue {
-    /// Fails only if there are no goals to be found. `problems` reports everything else.
+    /// Fails only if the queue has another version, or if there are no goals to be found. `problems` reports everything
+    /// else.
     pub fn from_json(value: Value) -> Result<Queue, String> {
+        check_version(&value)?;
         let Value::Object(mut top) = value else {
             return Err("the queue is not an object".into());
         };

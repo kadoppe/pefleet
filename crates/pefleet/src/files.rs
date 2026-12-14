@@ -375,7 +375,7 @@ pub fn is_executable(path: &Path) -> bool {
 
 /// How a person can make an extension executable
 pub fn make_executable(settings: &Settings, path: &Path) -> String {
-    match origin(settings, path) {
+    match origin(settings, "extensions", path) {
         // The copy has to stay as it was allowed.
         Some((Origin::Project, name)) => format!(
             "git update-index --chmod=+x {}/extensions/{}, commit that to the base branch, and use allow",
@@ -388,7 +388,7 @@ pub fn make_executable(settings: &Settings, path: &Path) -> String {
 
 /// An extension as a message names it. Where the copies of pefleet are says nothing to a person.
 pub fn called(settings: &Settings, path: &Path) -> String {
-    let Some((origin, name)) = origin(settings, path) else {
+    let Some((origin, name)) = origin(settings, "extensions", path) else {
         return path.display().to_string();
     };
     let whose = match origin {
@@ -399,7 +399,20 @@ pub fn called(settings: &Settings, path: &Path) -> String {
     format!("extensions/{}{whose}", name.display())
 }
 
-/// Who an extension comes from
+/// Where a person can correct a pipeline
+pub fn correct_pipeline(settings: &Settings, path: &Path) -> String {
+    match origin(settings, "pipelines", path) {
+        // The copy has to stay as it was allowed.
+        Some((Origin::Project, name)) => format!(
+            "in {}/pipelines/{}, commit that to the base branch, and use allow",
+            project::DIR,
+            name.display()
+        ),
+        _ => "in the file".into(),
+    }
+}
+
+/// Who a file comes from
 enum Origin {
     Own,
     Project,
@@ -407,8 +420,8 @@ enum Origin {
 }
 
 /// The name that goals use comes with it. `None` for a file that is in none of the places.
-fn origin<'a>(settings: &Settings, path: &'a Path) -> Option<(Origin, &'a Path)> {
-    let below = |dir: &Path| path.strip_prefix(dir.join("extensions")).ok();
+fn origin<'a>(settings: &Settings, kind: &str, path: &'a Path) -> Option<(Origin, &'a Path)> {
+    let below = |dir: &Path| path.strip_prefix(dir.join(kind)).ok();
     let project = settings.project.dir.as_deref().and_then(below);
     let project = project.map(|name| (Origin::Project, name));
     let own = || below(&settings.home).map(|name| (Origin::Own, name));
