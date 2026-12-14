@@ -52,10 +52,20 @@ fn ends(mut command: Command, code: i32) -> String {
     said
 }
 
+/// The workspaces that the stand-in for Herdr has
+fn open_in_herdr(s: &Scene) -> Vec<String> {
+    let open = fs::read_dir(s.stage.stub.join("open"))
+        .into_iter()
+        .flatten();
+    open.map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
 /// What the script makes outside of its directory is gone, and the queue of the person is as it was.
 #[track_caller]
 fn nothing_else_is_left(s: &Scene) {
     assert_eq!(s.closed(), s.opened(), "places of workers");
+    assert_eq!(open_in_herdr(s), [""; 0]);
     let notes = s.stage.dir.join("state-home/pefleet/queues");
     assert_eq!(fs::read_dir(notes).map_or(0, Iterator::count), 0);
     assert!(!place(s).join("repo.worktrees").join(GOAL).exists());
@@ -110,11 +120,46 @@ fn a_worker_that_does_not_get_on_is_a_no_with_the_reason() {
         assert!(said.contains("\nNO: pefleet "), "{said}");
         assert_eq!((s.opened(), s.closed()), (1, 0));
 
+        // The next run opens another workspace for the repository if somebody has closed this one.
+        let _ = fs::remove_file(s.stage.stub.join("open/r1"));
         let said = ends(s.real_run(&[]), 1);
         assert!(said.contains("\nNO: pefleet "), "{said}");
         assert_eq!((s.opened(), s.closed()), (2, 2));
         nothing_else_is_left(s);
         assert!(place(s).join("repo/.pefleet/pefleet.log").exists());
+    });
+}
+
+/// A workspace for the repository of the script, as a person or `worktree open` makes it
+fn workspace_of_the_repository(s: &Scene, id: &str, panes: u32) {
+    let worktree = json!({"checkout_path": place(s).join("repo"), "is_linked_worktree": false});
+    let workspace = json!({"workspace_id": id, "pane_count": panes, "worktree": worktree});
+    let file = s.stage.stub.join("open").join(id);
+    write(&file, &format!("{workspace}\n"));
+}
+
+#[test]
+fn a_workspace_of_the_repository_that_was_there_before_stays() {
+    play_only_on("herdr", |s| {
+        prepared(s);
+        workspace_of_the_repository(s, "mine", 1);
+        ends(s.real_run(&[]), 0);
+        assert_eq!(open_in_herdr(s), ["mine"]);
+    });
+}
+
+/// Somebody has begun to use it. The script says that it is still there.
+#[test]
+fn a_workspace_of_the_repository_with_another_pane_stays() {
+    play_only_on("herdr", |s| {
+        prepared(s);
+        s.on_close("sed -i.old 's/\"pane_count\":1/\"pane_count\":2/' \"$STUB/open/r1\"; rm \"$STUB/open/r1.old\"");
+        let said = ends(s.real_run(&[]), 0);
+        assert!(
+            said.contains("Close it yourself: r1 (it has 2 panes)"),
+            "{said}"
+        );
+        assert_eq!(open_in_herdr(s), ["r1"]);
     });
 }
 

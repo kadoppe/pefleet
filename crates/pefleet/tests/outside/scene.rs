@@ -514,9 +514,9 @@ impl Scene {
             + self.stage.count("orca-calls.log", "terminal create ")
     }
 
-    /// How many places of workers were closed
+    /// How many places of workers were closed. In Herdr, the repository can have one too, whose name begins differently.
     pub fn closed(&self) -> usize {
-        self.stage.count("calls.log", "workspace close")
+        self.stage.count("calls.log", "workspace close w")
             + self.stage.count("rex-calls.log", "kill ")
             + self.stage.count("tmux-calls.log", "kill-pane ")
             + self.stage.count("orca-calls.log", "terminal close ")

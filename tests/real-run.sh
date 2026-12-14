@@ -5,7 +5,7 @@
 #
 # For a maintainer, before a release or after an update of one of them. All other tests use stand-ins. This starts a
 # real agent in the real terminal, with one tiny goal that has two steps and a gate, approves the gate, and merges the
-# result. It takes a few minutes and costs a few cents. It ends with YES and 0, with NO and 1, or with 2 if there is no
+# result. It takes about a minute and costs a few cents. It ends with YES and 0, with NO and 1, or with 2 if there is no
 # answer, because something is missing, somebody has to do something first, or the run was cut off.
 #
 #   --trusted  do not look whether Claude Code trusts the directory. Use it if that answer is wrong
@@ -15,7 +15,10 @@
 # remember repositories by their paths, so a person has to prepare it only once. What is in it is new in each run.
 #
 # It tests target/release/pefleet, or the executable in PEFLEET_UNDER_TEST. Of the other settings in the environment,
-# only those that say where a program is count, such as PEFLEET_TMUX. It waits for each of the steps for REAL_RUN_LIMIT_SECS at most, which is 300. One run at a time.
+# only those that say where a program is count, such as PEFLEET_TMUX. It waits for each of the steps for
+# REAL_RUN_LIMIT_SECS at most, which is 300. One run at a time.
+#
+# If the server of Rex does not run, it starts for this, and brings back the old sessions of the person. They stay.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 say() { printf '%s\n' "$@" 2>/dev/null; }   # each argument is a line. Nobody may be there to read it
@@ -158,6 +161,38 @@ close_worker() {
   [ "$?" -eq 1 ]
 }
 
+# Herdr lists the worker under its repository, and opens a workspace for that if there is none. pefleet leaves it open,
+# because people work there. Here, nobody does. Print the ID and the number of panes of each, or fail without an answer
+repository_places() {
+  limited "${PEFLEET_HERDR:-herdr}" workspace list &&
+    jq -er --arg repo "$REPO" '.result.workspaces | arrays | (.[] | select(.worktree.checkout_path? == $repo)
+      | "\(.workspace_id) \(.pane_count)"), ""' "$DIR/answer.txt" 2>/dev/null
+}
+PLACES="$DIR/opened.txt"   # those that this run has opened, also for the next run if this one is killed
+opened_before=""
+note_places() {
+  local id found
+  [ "$TERMINAL" = herdr ] && [ ! -e "$PLACES" ] || return 0
+  found=$(repository_places) || return 1
+  while read -r id _; do
+    case " $opened_before " in *" $id "*) ;; *) [ -z "$id" ] || echo "$id" >> "$PLACES" ;; esac
+  done <<< "$found"
+}
+close_repository() {
+  local id panes left="" found
+  [ -s "$PLACES" ] || return 0
+  if found=$(repository_places); then
+    while read -r id panes; do
+      grep -qxF -e "$id" "$PLACES" || continue
+      if [ "$panes" != 1 ]; then left="$left $id (it has $panes panes)"
+      elif limited "${PEFLEET_HERDR:-herdr}" workspace close "$id"; then say "      closed the workspace of the repository in Herdr ($id)"
+      else left="$left $id"; fi
+    done <<< "$found"
+  else left=" $(tr '\n' ' ' < "$PLACES")(Herdr does not answer)"; fi
+  rm -f "$PLACES"
+  [ -z "$left" ] || say "" "Herdr has opened a workspace for $REPO, and it is still there. Close it yourself:$left"
+}
+
 # Each daemon leaves a note about its queue, for `pefleet top --all`
 forget_queue() {
   local note state="$HOME/.local/state"
@@ -182,6 +217,7 @@ say "pefleet with the real $TERMINAL and the real Claude Code, in $DIR"
 if [ -e "$QUEUE" ]; then
   close_worker || not_ready "something of an earlier run is still there. Close its worker in $TERMINAL, remove $DIR/repo and $DIR/repo.worktrees, and try again"
 fi
+close_repository
 forget_queue
 new_repository || not_ready "cannot make a repository in $DIR"
 
@@ -245,6 +281,8 @@ finish() {
   elif ! close_worker; then
     say "" "The worker could not be closed. Close it in $TERMINAL: $(goal agent) (its place: $(goal workspace))"
   fi
+  note_places
+  [ "$failed" -ne 0 ] && [ -n "$keep" ] || close_repository
   forget_queue
   if [ "$failed" -ne 0 ]; then
     say "" "The last lines of the log:"; tail -n 8 "$LOG" 2>/dev/null | sed 's/^/  /'
@@ -272,7 +310,7 @@ cut_off() {
 trap cut_off INT TERM HUP PIPE
 
 say "  $pefleet_version, $terminal_version, $claude_version, $(uname -s)" \
-  "  One agent (haiku) works for a few minutes, for a few cents. Nothing more is needed from you."
+  "  One agent (haiku) works for about a minute, for a few cents. Nothing more is needed from you."
 # After an update, the server of Herdr can still be the old one, and then that does the work
 if [ "$TERMINAL" = herdr ] && limited "${PEFLEET_HERDR:-herdr}" status; then
   grep -i version "$DIR/answer.txt" | sed 's/^ */  herdr status: /'
@@ -297,12 +335,18 @@ is() { [ "$(goal status)" = "$1" ]; }
 # shellcheck disable=SC2329
 started() { [ -n "$(goal prompted_step)" ]; }
 
+if [ "$TERMINAL" = herdr ]; then
+  out=$(repository_places) || not_ready "Herdr does not answer"
+  opened_before=$(cut -d ' ' -f 1 <<< "$out" | tr '\n' ' ')
+fi
+
 starting=1
 "$PEFLEET" run > "$PEFLEET_HOME/run.txt" 2>&1 &
 daemon=$!; starting=""
 
 wait_for "the agent starts and gets its first request" started
 good "the agent has started and got its first request ($took s)"
+note_places
 
 wait_for "the first step" is gate
 n=$(commits); [ "$n" -eq 1 ]

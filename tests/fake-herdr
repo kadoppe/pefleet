@@ -20,7 +20,8 @@
 #   unreachable      if this file exists, every call fails. The stand-ins for the other terminals know it too
 #   on-prompt        a script of the test that runs when a request has arrived, in the directory of the agent and with the token as
 #                    its argument. It plays what the agent does before it goes on as in behavior/<name>
-#   open/<workspace> a workspace that was made and not closed
+#   open/<workspace> a workspace that was made and not closed, as it is in workspace list. Those of workers are w1, w2 and so
+#                    on. worktree open makes one for the repository itself, r1 and so on, if it has none yet, and that stays
 #   on-close         a script of the test that runs before a place is closed. If it fails, the place stays. The same
 #   hang             if this file exists, workspace list never answers
 #   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
@@ -62,6 +63,12 @@ behavior() { if first_line "$STUB/behavior/$1"; then echo "$LINE"; else echo "do
 bump() { # bump <name> <status> <increment>
   local st seq; read -r st seq < "$STUB/agents/$1"; echo "$2 $((seq + $3))" > "$STUB/agents/$1"
 }
+workspace() { # workspace <id> <worktree, as JSON>: write what workspace list says about it
+  echo "{\"workspace_id\":\"$1\",\"tab_count\":1,\"pane_count\":1,\"worktree\":$2}" > "$STUB/open/$1"
+}
+checkout() { # checkout <path> <is it a linked worktree?>: print the JSON for it
+  echo "{\"checkout_path\":\"${1//\"/\\\"}\",\"is_linked_worktree\":$2}"
+}
 resolve() { # resolve <name or pane>: print what the agent is stored under
   local f
   [ ! -f "$STUB/agents/$1" ] || { echo "$1"; return; }
@@ -80,19 +87,34 @@ case "${1:-} ${2:-}" in
     [ ! -f "$STUB/hang" ] || exec sleep 60
     [ ! -f "$STUB/down" ] || err server_unavailable
     spaces=""
-    for f in "$STUB"/open/*; do [ ! -e "$f" ] || spaces="$spaces,{\"workspace_id\":\"${f##*/}\"}"; done
+    for f in "$STUB"/open/*; do
+      if first_line "$f" && [ -n "$LINE" ]; then spaces="$spaces,$LINE"
+      elif [ -e "$f" ]; then spaces="$spaces,{\"workspace_id\":\"${f##*/}\"}"; fi
+    done
     echo "{\"result\":{\"workspaces\":[${spaces#,}]}}" ;;
   "workspace create")
     n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
     cwd=""; shift 2
     while [ $# -gt 0 ]; do case "$1" in --cwd) cwd="$2"; shift 2 ;; --label) shift 2 ;; *) shift ;; esac; done
-    echo "$cwd" > "$STUB/panes/w$n:p1"; : > "$STUB/open/w$n"
+    echo "$cwd" > "$STUB/panes/w$n:p1"; workspace "w$n" null
     echo "{\"result\":{\"workspace\":{\"workspace_id\":\"w$n\"},\"root_pane\":{\"pane_id\":\"w$n:p1\"}}}" ;;
   "worktree open")
     [ ! -f "$STUB/no-worktree-open" ] || err worktree_not_supported
+    repo=""; tree=""; shift 2
+    while [ $# -gt 0 ]; do case "$1" in --cwd) repo="$2"; shift 2 ;; --path) tree="$2"; shift 2 ;; --label) shift 2 ;; *) shift ;; esac; done
+    for f in "$STUB"/open/w*; do
+      first_line "$STUB/panes/${f##*/}:p1" || continue
+      case "$LINE/" in "$tree"/*) workspace "${f##*/}" "$(checkout "$tree" true)" ;; esac
+    done
+    main=$(checkout "$repo" false)
+    if ! grep -qsF "$main" "$STUB"/open/*; then
+      n=1; while [ -e "$STUB/panes/r$n" ]; do n=$((n + 1)); done   # no name is used twice
+      : > "$STUB/panes/r$n"; workspace "r$n" "$main"
+    fi
     echo '{"result":{"already_open":true}}' ;;
   "workspace close")
     [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || err close_failed
+    case "$3" in r*) ! grep -qsF '"is_linked_worktree":true' "$STUB"/open/* || err workspace_group_close_required ;; esac
     rm -f "$STUB/open/$3" 2>/dev/null
     echo '{"result":{"type":"ok"}}' ;;
   "tab rename")
