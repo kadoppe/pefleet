@@ -24,6 +24,8 @@ pub struct Config {
     pub branch_prefix: String,
     pub watch_secs: i64,
     pub max_errands: usize,
+    /// May an errand start a new worker if the one of a goal at a gate is gone?
+    pub errand_new_worker: bool,
     pub verify_secs: i64,
     /// May the conditions of a gate open it? Otherwise nobody asks them.
     pub approve_if: bool,
@@ -49,6 +51,7 @@ impl Default for Config {
             branch_prefix: "pefleet/".into(),
             watch_secs: 300,
             max_errands: 2,
+            errand_new_worker: false,
             verify_secs: 15,
             approve_if: true,
             goal_state: String::new(),

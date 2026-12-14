@@ -33,7 +33,7 @@ use crate::values::Values;
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 39] = [
+const DEFAULTS: [(&str, &str); 40] = [
     ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),
@@ -68,6 +68,7 @@ const DEFAULTS: [(&str, &str); 39] = [
     ("PEFLEET_EXTENSION_TIMEOUT_SECS", "60"),
     ("PEFLEET_WATCH_SECS", "300"),
     ("PEFLEET_MAX_ERRANDS", "2"),
+    ("PEFLEET_ERRAND_NEW_WORKER", "0"),
     ("PEFLEET_TIDY", "1"),
     ("PEFLEET_APPROVE_IF", "1"),
     ("PEFLEET_TRACKER", ""),
@@ -599,6 +600,7 @@ impl Settings {
                 branch_prefix: read.text("PEFLEET_BRANCH_PREFIX"),
                 watch_secs: read.number("PEFLEET_WATCH_SECS")?,
                 max_errands: read.count("PEFLEET_MAX_ERRANDS")?,
+                errand_new_worker: read.on("PEFLEET_ERRAND_NEW_WORKER"),
                 verify_secs: read.number("PEFLEET_VERIFY_SECS")?,
                 approve_if: read.on("PEFLEET_APPROVE_IF"),
                 goal_state: files::goal_state_pattern(&home),

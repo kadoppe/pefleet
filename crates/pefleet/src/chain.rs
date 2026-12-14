@@ -580,7 +580,10 @@ impl Engine {
             };
             // The first line is the key.
             let text = message.split_once('\n').map_or("", |(_, text)| text);
-            let body = requests.errand_body(goal, name, text);
+            // Nobody knows yet who gets it. The longer form fails wherever the other one does.
+            let new_worker =
+                *goal.get("new_worker") == true || goal.may_get_new_worker(&self.settings.kernel);
+            let body = requests.errand_body(goal, name, text, new_worker);
             body.err().map(|why| last_line(&why).to_string())
         });
         let body_error = body_error.flatten();

@@ -14,7 +14,7 @@ use crate::facts::{self, Handle};
 use crate::settings::Settings;
 
 impl Engine {
-    /// A launch that cannot go on parks the goal. Only a crash leaves it in `launching`, where no round would
+    /// A launch that cannot go on parks the goal, or gives the errand up that it was for. Only a crash leaves it in `launching`, where no round would
     /// look at it again, so it is parked here. If the queue cannot be used, the launch waits (see
     /// [`Engine::ask`]). When it gives that up, parking would fail too, and the next daemon does it.
     pub fn launch(&self, queue: Queue, id: &str) -> Chain<Queue> {
@@ -210,10 +210,10 @@ pub fn refusal(settings: &Settings, goal: &Goal) -> Option<String> {
     Some(format!("{}: {why}", goal.id()))
 }
 
-/// The stamp of a goal that is being launched
+/// The stamp of a goal whose worker is being started, for a step or for an errand
 fn launching(queue: &Queue, id: &str) -> Option<Stamp> {
     let goal = queue.goal(id)?;
-    (*goal.get("status") == "launching").then(|| goal.stamp())
+    goal.is_launching().then(|| goal.stamp())
 }
 
 fn shown(path: &Path) -> String {

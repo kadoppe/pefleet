@@ -127,6 +127,20 @@ fn gates() -> Value {
     ])
 }
 
+/// What becomes of a goal without its worker, if errands may start a new one
+fn lost() -> Value {
+    let watch = json!({"watch": ["github/ci"]});
+    let failed = json!({"key": "k", "at": now(), "new_worker": true, "result": "failed"});
+    let errand =
+        json!({"key": "k", "watcher": "github/ci", "text": "fix", "at": 5, "launched_at": null});
+    json!([
+        gate("lost", watch.clone(), json!({})),
+        gate("failed", watch.clone(), json!({"errands": [failed]})),
+        gate("starting", watch.clone(), json!({"errand": errand})),
+        gate("done", watch, json!({"status": "done", "done_at": 5}))
+    ])
+}
+
 /// Workers that are silent, with and without something to wait for
 fn running() -> Value {
     let goal = |id: &str, more: Value| {
@@ -161,6 +175,7 @@ fn what_people_see_of_a_queue() {
         ("an empty queue", json!([])),
         ("goals that wait", waiting()),
         ("gates", gates()),
+        ("goals without their workers", lost()),
         ("running goals", running()),
     ] {
         let stage = Stage::new();
@@ -168,7 +183,14 @@ fn what_people_see_of_a_queue() {
         worker(&stage, "pf-there", "block:there");
         worker(&stage, "pf-queued", "block:queued");
         let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
-        write(&stage.home().join("pefleet.conf"), limits);
+        let new = match title {
+            "goals without their workers" => "PEFLEET_ERRAND_NEW_WORKER=1\n",
+            _ => "",
+        };
+        write(
+            &stage.home().join("pefleet.conf"),
+            &format!("{limits}{new}"),
+        );
         for id in ["a", "b", "c", "d", "e", "asks"] {
             let record =
                 json!({"timestamp": "2020-01-01T00:00:00.000Z", "text": format!("`{id}0a`")});
@@ -1280,6 +1302,9 @@ fn what_a_worker_is_sent() {
     let adopted = json!({"step": 3, "status": "gate", "errand": errand});
     let done =
         json!({"step": 4, "status": "done", "errand": errand, "workdir": "/w", "attempts": {}});
+    let new = json!({"step": 3, "status": "gate", "errand": errand, "attempts": {"impl": 1}, "new_worker": true});
+    let nowhere = json!({"id": "a", "prompt": "Do it", "token": TOKEN, "status": "gate", "errand": errand,
+        "new_worker": true, "step": 1, "steps": [{"name": "impl"}, {"name": "review", "type": "gate", "watch": ["w"]}]});
     let found = "Merge main.\n\n  Then push.\n";
     let mut text = String::new();
     for (title, goal, what, words) in [
@@ -1299,6 +1324,18 @@ fn what_a_worker_is_sent() {
             scene.goal(adopted),
             What::Errand,
             found,
+        ),
+        (
+            "an errand for a new worker",
+            scene.goal(new),
+            What::Errand,
+            found,
+        ),
+        (
+            "an errand for a new worker, and no worktree",
+            nowhere,
+            What::Errand,
+            "Fix it",
         ),
         (
             "an errand after the end",

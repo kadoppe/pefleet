@@ -49,6 +49,7 @@ Each takes the ID of one goal, where it is about a goal.
 These can still change. They get the promise once they have proved themselves.
 
 - [Conditions](GATES.md#gates-that-open-by-themselves) with `approve_if`, the way [back to the gate](PIPELINES.md#back-to-the-gate) with `gate_again_min`, the keys `conditions`, `ask_person` and `look` of `gates`, and the event `opened`
+- When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
 - [Trackers](ISSUES.md#another-tracker), and the key `from` in `gates` and of a goal in `state`
 - The JSON of `insights`, `issues`, `opened` and `times --tokens`
 - What [`.pefleet-project`](TEAM.md#sharing-with-a-team) can contain

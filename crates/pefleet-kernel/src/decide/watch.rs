@@ -2,7 +2,7 @@
 
 use super::round::Look;
 use super::{Done, Work, stale};
-use crate::effect::{Effect, Refusal, What};
+use crate::effect::{Effect, Need, Refusal, What};
 use crate::event::{Answer, Facts, Worker};
 use crate::json::{Map, get, items};
 use crate::queue::{Stamp, object_at};
@@ -28,9 +28,18 @@ enum Trouble {
     Broken,
 }
 
+/// Who would take an errand now
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Taker {
+    Worker,
+    /// The worker is gone, and another one may start.
+    NewWorker,
+    Nobody,
+}
+
 impl Work<'_> {
-    /// Can the worker take a request now? One that only looks busy can.
-    fn worker_free(&self, id: &str, facts: &Facts) -> Result<bool, Refusal> {
+    /// Who can take a request now? A worker that only looks busy can.
+    fn taker(&self, id: &str, facts: &Facts) -> Result<Taker, Refusal> {
         let look = Look {
             goal: self.goal(id),
             facts,
@@ -39,17 +48,24 @@ impl Work<'_> {
             now: self.now,
         };
         match look.worker()? {
-            Worker::Gone | Worker::NoAnswer | Worker::Blocked => return Ok(false),
-            Worker::Working if !look.settled()? => return Ok(false),
+            Worker::Gone if look.goal.may_get_new_worker(self.config) => {
+                return Ok(Taker::NewWorker);
+            }
+            Worker::Gone | Worker::NoAnswer | Worker::Blocked => return Ok(Taker::Nobody),
+            Worker::Working if !look.settled()? => return Ok(Taker::Nobody),
             _ => {}
         }
-        Ok(!look.agent_running()?)
+        Ok(match look.agent_running()? {
+            true => Taker::Nobody,
+            false => Taker::Worker,
+        })
     }
 
     pub fn look(&mut self, id: &str, seen: &Stamp, facts: &Facts) -> Done {
         self.unmoved(id, seen)?;
         let goal = self.goal(id);
-        if !self.queue.look_due(goal, self.config, self.now) || !self.worker_free(id, facts)? {
+        let due = self.queue.look_due(goal, self.config, self.now);
+        if !due || self.taker(id, facts)? == Taker::Nobody {
             return Ok(());
         }
         let waited = *goal.get("errand_wait") == true;
@@ -101,7 +117,7 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// Send the worker an errand. False if that does not happen, so that the next watcher can have its turn.
+    /// Send the worker an errand, or start a new worker for it. False if that does not happen, so that the next watcher can have its turn.
     fn fix_wanted(&mut self, turn: &Turn, message: &str) -> Result<bool, Refusal> {
         let &Turn { id, name, .. } = turn;
         // The first line is the key, the rest the request.
@@ -126,7 +142,8 @@ impl Work<'_> {
             return Ok(false);
         }
         // The watcher may have taken a while, so ask again whether the worker is free.
-        let blocked = !self.worker_free(id, turn.facts)?
+        let taker = self.taker(id, turn.facts)?;
+        let blocked = taker == Taker::Nobody
             || !self
                 .queue
                 .errand_blockers(self.goal(id), self.config)
@@ -137,6 +154,22 @@ impl Work<'_> {
                 self.log(format!("WAIT {id}: an errand from {name} has to wait"));
             }
             return Ok(false);
+        }
+        let new_worker = taker == Taker::NewWorker;
+        if new_worker {
+            let missing = Refusal::need(Need::Uncommitted);
+            let uncommitted = turn.facts.uncommitted.ok_or(missing)?;
+            if turn.facts.git_silent {
+                return Ok(false);
+            }
+            // A person may be at work there, and a new worker does not know whose changes these are.
+            if uncommitted > 0 {
+                let why = format!(
+                    "found something to fix, but the worker is gone and its worktree has uncommitted changes ({uncommitted}). Commit or remove them, then a new worker starts"
+                );
+                self.tell_once(id, name, Trouble::Person, &why);
+                return Ok(false);
+            }
         }
         self.use_token(id, turn.token)?;
         let errand: Map = [
@@ -149,9 +182,23 @@ impl Work<'_> {
         .into_iter()
         .map(|(k, v): (&str, Value)| (k.to_string(), v))
         .collect();
-        self.update(id, |g| g.open_errand(errand.clone(), turn.token));
+        self.update(id, |g| {
+            g.open_errand(errand.clone(), turn.token, new_worker)
+        });
         self.log(format!("ERRAND {id}: from {name} ({key}): {first}"));
-        self.send(id, What::Errand, text);
+        if new_worker {
+            self.log(format!(
+                "INFO {id}: its worker is gone, so a new one starts for this errand"
+            ));
+            let first: String = first.trim().chars().take(300).collect();
+            self.notify(
+                format!("pefleet: {id} gets a new worker"),
+                format!("Its worker was gone, and {name} found something to fix: {first}"),
+            );
+            self.effects.push(Effect::Launch { goal: id.into() });
+        } else {
+            self.send(id, What::Errand, text);
+        }
         Ok(true)
     }
 
