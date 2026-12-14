@@ -99,6 +99,8 @@ impl Work<'_> {
             Some("the gate has no conditions any more".into())
         } else if !self.config.approve_if {
             Some("the settings turn conditions off".into())
+        } else if let Some(look) = goal.look_again() {
+            Some(look)
         } else if goal.asks_person() {
             Some("a person wants to decide".into())
         } else if !items(goal.get("feedback")).is_empty() {

@@ -8,9 +8,9 @@ use crate::effect::{Effect, Refusal, What};
 use crate::event::{Answer, Facts, Over};
 use crate::json::{get, int};
 use crate::queue::{Check, Goal, object_at};
-use crate::status::{CheckRun, Phase};
+use crate::status::{CheckRun, Phase, Time};
 use crate::text::{brief, first_line};
-use serde_json::json;
+use serde_json::{Value, json};
 
 /// What the caller has found after a check
 pub(super) struct Checked<'a> {
@@ -30,6 +30,11 @@ pub(super) const GIT_IS_SILENT: &str = "git does not say at which commit the wor
 fn is_silent(record: &CheckRun, commit: &str, head: &str) -> bool {
     let gone = |before: &str, now: &str| !before.is_empty() && now.is_empty();
     gone(&record.commit, commit) || gone(&record.head, head)
+}
+
+/// What a check has asked a person to look at, for the key `look`
+fn asked_about(check: &str, message: &str, commit: &str, now: Time) -> Value {
+    json!({"check": check, "text": brief(message).trim_end(), "commit": commit, "at": now})
 }
 
 /// The check that a record is about. `None` if a person has changed the checks of the goal.
@@ -90,6 +95,8 @@ impl Work<'_> {
     pub(super) fn begin_checks(&mut self, id: &str, look: &Look) -> Done {
         let commit = look.commit()?;
         let duty = look.goal.duty();
+        // It had nothing to do with the work, which is finished.
+        self.update(id, |g| g.del(&["dialog_since"]));
         let Some(first) = duty.check(0) else {
             self.complete(id, commit);
             return Ok(());
@@ -150,7 +157,10 @@ impl Work<'_> {
         let check = duty.check(index);
         let check = check.ok_or_else(|| Refusal::no(format!("{id} has no check {index}")))?;
         let now = self.now;
-        self.update(id, |g| g.set("check_run", json!({"since": now})));
+        self.update(id, |g| {
+            g.set("check_run", json!({"since": now}));
+            g.is_looked_at(now);
+        });
         self.run_check(id, run, index, check.name);
         Ok(())
     }
@@ -244,6 +254,11 @@ impl Work<'_> {
             Answer::Person => {
                 let why = format!("the check {name} needs a person: {}", brief(message));
                 self.give_up(id, &why, true);
+                // A failed errand leaves the goal where it is.
+                if !goal.has_errand() {
+                    let asked = asked_about(name, message, &record.commit, now);
+                    self.update(id, |g| g.set("look", asked.clone()));
+                }
                 return Ok(());
             }
             Answer::Broken => {
@@ -380,8 +395,19 @@ impl Work<'_> {
                 self.put_check(id, Phase::Queued, &CheckRun { lost, ..record });
             }
             // From here on, it was cancelled or belongs to `accept`, so nobody runs it again.
-            Over::Answered { answer, message } => {
-                self.update(id, |g| g.del(&["check_run"]));
+            Over::Answered {
+                answer,
+                message,
+                commit,
+            } => {
+                let asked = asked_about(name, message, commit, self.now);
+                self.update(id, |g| {
+                    g.del(&["check_run"]);
+                    // The work may have changed since the goal was parked, and then there is more to look at.
+                    if *answer == Answer::Person && !g.get("look").is_null() {
+                        g.set("look", asked.clone());
+                    }
+                });
                 self.log_end(id, name, *answer, message, !record.cancelled);
             }
             Over::Stopped | Over::Crashed => {
@@ -391,6 +417,9 @@ impl Work<'_> {
                 ));
             }
         }
+        // It may have taken long, and the person who uses `accept` is still there.
+        let now = self.now;
+        self.update(id, |g| g.is_looked_at(now));
         Ok(())
     }
 

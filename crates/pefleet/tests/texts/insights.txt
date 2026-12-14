@@ -1,0 +1,128 @@
+$ pefleet insights
+Cannot tell: nothing is recorded for this time. What goals do is written to DIR/home/history.jsonl
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 21:00
+Cannot tell: nothing is recorded for this time. What goals do is written to DIR/home/history.jsonl
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 21:00
+50m00s, 2 goals done after `look`, 1 after `land`
+The history begins at 2026-12-12 20:10:00
+
+GOALS UNDER WAY WAITED FOR            TIME    GOALS
+db, while step test used it           1h15m   9
+a slot                                20m00s  3
+db, which a goal parked at land held  15m00s  3
+db, while an errand at look used it   14m30s  3
+other                                 5m30s   -
+total                                 2h10m   10     in line: 9 at the start, 0 at the end of this time
+
+SLOTS   all taken 60% of the time (limit 2): work 83%, test 16%, land 2%
+PERSON  2h40m at gates, 18m20s parked. Goals under way waited 15m00s for what parked goals held. For 14m20s, nobody worked while goals were there
+AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
+
+TRY
+- Drop the step test. land has all of its resources and checks, and test has changed no commit in 10 of 10 runs.
+  Then an error shows only in land, after the steps in between. Look whether a later request needs what test writes.
+- Set "past_limit": true for the step land. Goals waited 20m00s before it for nothing but a slot.
+  Then one more goal can work at a time.
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:26
+16m00s, no goal done
+The history begins at 2026-12-12 20:10:00
+
+GOALS UNDER WAY WAITED FOR   TIME   GOALS
+db, while step test used it  1h15m  9
+total                        1h15m  9      in line: 9 at the start, 0 at the end of this time
+
+SLOTS   all taken 100% of the time (limit 2): work 50%, test 50%
+PERSON  1h09m at gates, 0s parked. No goal under way waited for what parked goals held
+AGAIN   lint asked for a fix 3 times in work
+
+NOT NOW
+- A higher PEFLEET_MAX_PARALLEL: goals under way already wait, and more of them would join the line.
+$ pefleet insights --since 2026-12-12 20:11 --until 2026-12-12 20:26
+15m00s, no goal done
+
+GOALS UNDER WAY WAITED FOR   TIME   GOALS
+db, while step test used it  1h06m  9
+total                        1h06m  9      in line: 9 at the start, 0 at the end of this time
+
+SLOTS   all taken 100% of the time (limit 2): work 50%, test 50%
+PERSON  1h09m at gates, 0s parked. No goal under way waited for what parked goals held
+
+NOT NOW
+- A higher PEFLEET_MAX_PARALLEL: goals under way already wait, and more of them would join the line.
+$ pefleet insights --since 2026-12-12 20:59 --until 2026-12-12 21:00:30
+Cannot tell: 2 of at least 5 goals came to another step or state in 1m30s. Try a longer time with --since
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:00
+! pefleet: the time of --since has to be before that of --until, and not in the future
+(exit code 1)
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-02-30 20:00
+! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+(exit code 1)
+$ pefleet insights --since yesterday
+! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+(exit code 1)
+$ pefleet insights --json --json
+! pefleet: option given twice: --json
+(exit code 1)
+$ pefleet insights a
+! pefleet: usage: insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+(exit code 1)
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:30:00
+20m00s, no goal done
+The history begins at 2026-12-12 20:10:00
+
+No goal under way waited for anything
+
+SLOTS   all taken 100% of the time (limit 2): work 100%
+PERSON  0s at gates, 3m00s parked. No goal under way waited for what parked goals held
+
+TRY
+- A higher PEFLEET_MAX_PARALLEL than 2. Others waited for a slot to start, and goals under way hardly waited.
+  Look whether the resources of these goals are free. The numbers also do not show what the limit protects, such as your tokens, this machine and your own time.
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:30:00
+20m00s, no goal done
+The history begins at 2026-12-12 20:10:00
+
+No goal under way waited for anything
+
+SLOTS   all taken 100% of the time (limit 2): work 100%. Whether more goals were ready is not recorded
+PERSON  0s at gates, 3m00s parked. No goal under way waited for what parked goals held
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:30:00
+20m00s, no goal done
+The history begins at 2026-12-12 20:10:00
+
+No goal under way waited for anything
+
+SLOTS   all taken 0% of the time (limit 7, 3): nobody worked
+PERSON  0s at gates, 1h40m parked. No goal under way waited for what parked goals held. For 10m00s, nobody worked while goals were there
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:59
+Cannot tell what to change: for 11% of the time of goals under way, nobody knows where they were
+49m00s, no goal done
+The history begins at 2026-12-12 20:10:00
+
+GOALS UNDER WAY WAITED FOR           TIME    GOALS
+db, while step test used it          1h15m   9
+db, while an errand at look used it  14m30s  3
+other                                30s     -
+total                                1h30m   10     in line: 9 at the start, 0 at the end of this time
+
+SLOTS   all taken 0% of the time (limit 2): test 91%, land 9%
+PERSON  1h36m at gates, 5m00s parked. No goal under way waited for what parked goals held
+AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
+$ pefleet insights --since 2026-12-12 20:00 --until 2026-12-12 20:43
+33m00s, no goal done
+The history begins at 2026-12-12 20:10:00
+Incomplete: for 5% of the time of goals under way, nobody knows where they were
+
+GOALS UNDER WAY WAITED FOR           TIME    GOALS
+db, while step test used it          1h15m   9
+db, while an errand at look used it  14m30s  3
+other                                30s     -
+total                                1h30m   10     in line: 9 at the start, 0 at the end of this time
+
+SLOTS   all taken 0% of the time (limit 2): test 91%, land 9%
+PERSON  1h36m at gates, 5m00s parked. No goal under way waited for what parked goals held
+AGAIN   lint asked for a fix 3 times in work, goals were sent back 3 times from look
+
+TRY
+- Drop the step test. land has all of its resources and checks, and test has changed no commit in 10 of 10 runs.
+  Then an error shows only in land, after the steps in between. Look whether a later request needs what test writes.

@@ -689,7 +689,8 @@
           "status": "park",
           "park_reason": "the check c/a needs a person: is this right? ",
           "parked_at": 10000,
-          "parked_by": "check"
+          "parked_by": "check",
+          "look": {"check": "c/a", "text": "is this right?", "commit": "abc", "at": 10000}
         },
         "unset": ["check_run"]
       }

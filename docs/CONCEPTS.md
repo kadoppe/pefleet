@@ -6,7 +6,7 @@ A **goal** is a piece of work with a prompt. The [**daemon**](OPERATING.md#the-d
 
 1. applies gate verdicts that arrived from outside,
 2. checks the errands and the running goals: finished, waiting for an answer, timed out or stalled,
-3. checks whether parked goals have met their completion conditions since,
+3. checks whether parked goals have met their completion conditions since, and sends those that nobody has looked at [back to their gate](PIPELINES.md#back-to-the-gate), if their step says so,
 4. runs the checks of goals and errands whose other conditions are met. See [Checks](EXTENSIONS.md#checks),
 5. asks the conditions of gates that goals have just reached. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves),
 6. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time, and some beyond that. See [Who goes first](#who-goes-first),
@@ -103,7 +103,7 @@ Within each group, the order is that of the queue.
 
 Some things are outside of this order:
 
-- A goal that waits for something that another goal holds at a gate or parked is not in line. Only you can end that, so nobody keeps clear for it.
+- A goal that waits for something that another goal holds at a gate or parked is not in line. Nobody knows when that ends, so nobody keeps clear for it.
 - `continue`, errands and a gate with `hold` that gets its resources back take what is free.
 - A goal that has reserved its resources keeps them until it resumes, also if a landing or an urgent goal needs them.
 - A new goal can be passed by goals that are under way. If you keep adding goals, one that needs a busy resource can wait for long. `list` shows `turn:` then.
@@ -148,6 +148,7 @@ An urgent goal is ahead of all others in line, with every step until it is done.
 - If another goal holds what the next step needs, or needs it too and is ahead in line, the goal becomes `waiting` and releases everything, including its own `resources`. This avoids deadlocks.
 - At a gate, everything is released. A gate with `"hold": true` keeps the goal's resources and those of the work step before it.
 - A goal can reach a gate with `hold` after it released its resources: when the step before is a gate without `hold`, or when you `accept` it with `PEFLEET_PARK_HOLDS=0`. It gets them back if all of them are free. If another goal has one of them, it stops at the gate without any, and the log, the notification and `list` say so. It does not get them later at that gate, except for an [errand](EXTENSIONS.md#watching-goals-that-wait). The next work step waits until what it needs is free.
+- A goal that goes [back to its gate](PIPELINES.md#back-to-the-gate) gives up everything, also if the gate has `hold`.
 - A parked goal keeps its resources, unless `PEFLEET_PARK_HOLDS=0`. With that setting, `continue` refuses while another goal has them, and so does `accept` if the step has checks.
 - When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, or is ahead in line and needs a part that this goal does not hold yet, it releases everything and waits.
 - `done` and `reset` free the resources at once, or at the end of a [check](EXTENSIONS.md#checks) that still runs, even if the worker is still busy, and so does `reject` with those that the earlier step does not need. pefleet cannot interrupt the worker, so another goal may then start and use the same resources. The command warns you about that right away, also if the worker is blocked, for example at a dialog. Stop the worker, or let it finish before another goal that needs them starts. There is no warning if the terminal does not answer.

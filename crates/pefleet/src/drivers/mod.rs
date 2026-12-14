@@ -205,6 +205,18 @@ impl Look {
     }
 }
 
+/// Is somebody logged in to the agent?
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Login {
+    /// Also with an API key or at another provider
+    Done,
+    Missing(Obstacle),
+    /// Nobody can tell from here.
+    Unknown,
+    /// The agent took too long, so it is better not to ask it again.
+    NoAnswer,
+}
+
 /// A program that an extension needs.
 pub trait Tool {
     /// What is missing, to follow the words "it needs". Asked before each run of an extension, so it only looks for the
@@ -448,7 +460,12 @@ pub trait Terminal: Send + Sync {
     /// Close a place by its workspace.
     fn close(&self, workspace: &str) -> bool;
 
-    fn notify(&self, title: &str, body: &str);
+    /// Show a notification. An error says in a few words why it may not have been seen. The same trouble has to give
+    /// the same words each time.
+    fn notify(&self, title: &str, body: &str) -> Result<(), String>;
+
+    /// What keeps it from showing notifications, if that is known without trying, such as a missing program
+    fn cannot_notify(&self) -> Option<Obstacle>;
 
     /// The command with which a person gets to see a worker, if the terminal does not show it by itself.
     fn how_to_look(&self, _place: &Place) -> Option<String> {
@@ -493,20 +510,44 @@ pub struct FoundAgent {
 }
 
 /// Show a notification with the user's own command, or else with the terminal of the setting, which
-/// need not be the one a goal runs in. Nobody learns whether it worked. The command may take as long as a question
-/// to a terminal.
+/// need not be the one a goal runs in. The command may take as long as a question to a terminal. The error is that of
+/// [`Terminal::notify`].
 pub fn notify(
     custom: Option<&Program>,
     terminal: &dyn Terminal,
     limits: &Limits,
     title: &str,
     body: &str,
-) {
+) -> Result<(), String> {
     match custom {
-        Some(program) => {
-            program.finish(&[title, body], &limits.question());
-        }
+        Some(program) => tell(program, &[title, body], &limits.question()),
         None => terminal.notify(title, body),
+    }
+}
+
+/// Run a program that shows a notification. What it prints is not read: it may leave something running that goes on
+/// printing.
+fn tell(program: &Program, args: &[&str], probe: &Probe) -> Result<(), String> {
+    told(program, program.finish(args, probe), probe)
+}
+
+/// What the end of such a program says
+fn told(program: &Program, end: End, probe: &Probe) -> Result<(), String> {
+    let name = program.path.to_string_lossy();
+    match end {
+        End::Exited(0) => Ok(()),
+        End::TimedOut => Err(format!(
+            "{name} took longer than {}s and was stopped",
+            probe.limit.as_secs()
+        )),
+        // The exit code of a script can also mean that something in it is missing.
+        _ if program.find().is_none() => {
+            Err(match name.contains('/') && Path::new(&*name).exists() {
+                true => format!("{name} is not executable"),
+                false => not_found(&name),
+            })
+        }
+        end => Err(format!("{name} failed with exit code {}", end.code())),
     }
 }
 
@@ -544,9 +585,13 @@ pub trait Harness: Send + Sync {
     /// Is the agent there? Starts no session.
     fn look(&self, probe: &Probe) -> Look;
 
-    /// What nobody but a person can find out before the first goal: whether the agent is logged in, trusts the
-    /// directory and may do the work. Says where to look.
-    fn to_look_at(&self, dir: &Path) -> String;
+    /// Would an agent in this directory find a login? `main` is the main checkout of its repository, and `own_args` are
+    /// the arguments of all goals that count. Starts no session.
+    fn login(&self, dir: &Path, main: Option<&Path>, own_args: &str, probe: &Probe) -> Login;
+
+    /// What nobody but a person can find out before the first goal: whether the agent trusts the directory and may do
+    /// the work, and also whether it is logged in if that is not known. Says where to look.
+    fn to_look_at(&self, dir: &Path, login: &Login) -> String;
 
     /// The arguments of the setting, and after them those of the goal, so that these win.
     fn launch(&self, own_args: Option<&str>) -> LaunchSpec;
@@ -612,6 +657,14 @@ pub struct Call {
 /// How far the records of a session have been read. The default is the beginning.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mark(BTreeMap<PathBuf, u64>);
+
+impl Mark {
+    /// Is every file at least as far as it was then? If not, it is another file by now, and was read from its beginning.
+    pub fn is_after(&self, before: &Mark) -> bool {
+        let mut files = before.0.iter();
+        files.all(|(file, end)| self.0.get(file) >= Some(end))
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
@@ -699,6 +752,21 @@ pub struct Foresight {
     pub cannot_commit: Option<Obstacle>,
     /// Is there a commit to make before the worker starts? Then nothing works without being able to.
     pub merges: bool,
+    /// What the branch starts from, as far as it is there now. `None` without branches, or if something is in the way.
+    pub from: Option<StartsFrom>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartsFrom {
+    /// The branch of the goal is there already.
+    Own,
+    /// The results of others: their positions in [`WorkspaceSpec::after`]. Those that are not there are left out.
+    Results(Vec<usize>),
+    Base {
+        base: String,
+        /// Is there more than one result, and merging them is switched off?
+        merging_off: bool,
+    },
 }
 
 impl From<Look> for Foresight {
@@ -709,6 +777,7 @@ impl From<Look> for Foresight {
             target: None,
             cannot_commit: None,
             merges: false,
+            from: None,
         }
     }
 }

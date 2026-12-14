@@ -70,6 +70,17 @@ impl Queue {
         }
     }
 
+    /// For each goal here, the same one in an earlier queue. A change can give goals another place. If several have an
+    /// id, the first belongs to the first.
+    pub(crate) fn pairs<'a>(&self, before: &'a Queue) -> Vec<Option<&'a Goal>> {
+        let mut left: Vec<&Goal> = before.goals.iter().collect();
+        let mut take = |id: &str| {
+            let at = left.iter().position(|was| was.id() == id)?;
+            Some(left.remove(at))
+        };
+        self.goals.iter().map(|goal| take(goal.id())).collect()
+    }
+
     /// The gates that had opened without a person in goals that have been removed since: entries of `approvals`, each
     /// with the ID and the repository of its goal in `goal` and `repo`, the oldest removal first
     pub(crate) fn opened_before(&self) -> &[Value] {
@@ -162,6 +173,12 @@ const CONDITIONS_KEYS: &[(&str, Type)] = &[
     ("name", Type::Text),
     ("why", Type::Text),
 ];
+const LOOK_KEYS: &[(&str, Type)] = &[
+    ("check", Type::Text),
+    ("text", Type::Text),
+    ("commit", Type::Text),
+    ("at", Type::Number),
+];
 const APPROVALS: &[(&str, Type)] = &[("approvals", Type::List(&[("at", Type::Number)]))];
 const OPENED: &[(&str, Type)] = &[(
     "opened",
@@ -172,6 +189,7 @@ const STEP_KEYS: &[(&str, Type)] = &[
     ("type", Type::Text),
     ("resources", Type::Texts),
     ("timeout_min", Type::Minutes),
+    ("gate_again_min", Type::Minutes),
     ("done_when", Type::Keys(&[("artifacts", Type::Texts)])),
     ("checks", Type::Checks),
     ("watch", Type::Texts),
@@ -191,6 +209,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("nudged_at", Type::Number),
     ("nudges", Type::Number),
     ("idle_since", Type::Number),
+    ("dialog_since", Type::Number),
     ("watched_at", Type::Number),
     ("done_ready_at", Type::Number),
     ("prompted_step", Type::Number),
@@ -210,11 +229,12 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("check_run", Type::Keys(CHECK_RUN_KEYS)),
     ("check_moves", Type::Number),
     ("conditions", Type::Keys(CONDITIONS_KEYS)),
+    ("look", Type::Keys(LOOK_KEYS)),
     ("adopted", Type::Object),
     ("urgent_at", Type::Number),
 ];
 
-/// A time limit
+/// A time limit, or another number of minutes
 pub(crate) fn minutes(value: &Value) -> Option<f64> {
     let digits = |s: &&str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     match value {

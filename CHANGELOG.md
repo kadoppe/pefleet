@@ -4,6 +4,50 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-14
+
+### What you have to do
+
+- **A check or watcher with `# pefleet-needs:` no longer runs if something in that line is missing.** It counts as broken, so a check parks the goal, and a condition leaves the gate to you. Before, only `doctor` read the line. `pefleet doctor` says what is missing. If your program finds what it needs outside of the `PATH` of pefleet, take that out of the line. The same goes for anything other than names with blanks between them, whole paths and `pefleet>=VERSION`.
+- **Let the program in `PEFLEET_NOTIFY` end with 0 when all went well.** The log now warns you about any other exit code.
+
+### Added
+
+- Each release has a package for Ubuntu 22.04 and 24.04 and Debian 13, for arm64 and amd64: `sudo apt install ./pefleet_<version>_<arch>.deb`. It does not update itself, because there is no apt repository. To update, install the package of the new version, then run `pefleet stop` and `pefleet start`. See "Install" in the documentation.
+- A check or watcher can name the version of pefleet that it needs: `# pefleet-needs: jq pefleet>=0.7`.
+- `pefleet insights` looks at a period, by default the last 24 hours, and shows what goals under way waited for, which step had it, and how full the slots were. Where the answer is known, it suggests a change: drop a step that a later one repeats, let the last step begin beyond the limit, or raise the limit or leave it. `--json` is for agents and other programs. See "Finding the bottleneck" in `docs/REPORTS.md`.
+- `.pefleet/history.jsonl` says with which `PEFLEET_PLACES` a daemon began.
+- A goal that is parked in `land` so that you look again no longer has to keep all others from landing. With `"gate_again_min": 10` in the step, it goes back to the gate before it if nobody looks within 10 minutes, and gives up its resources. `list` says what to look at, and `approve` also approves what the worker has added. No shipped pipeline has the key. An older version ignores it. See "Back to the gate" in `docs/PIPELINES.md`.
+- `pefleet gates` has the key `look`: why a goal has come back to its gate, or `null`.
+- The log has a warning when a notification may not have reached you, because the program for it is missing, fails or takes longer than 5 seconds, or because Herdr says that it has shown nothing. Before, a goal on a machine without a desktop waited and nobody was told. The warning comes once for each reason until the daemon is restarted. `PEFLEET_NOTIFY` can name a program that reaches you.
+- `pefleet doctor` says if the program is missing with which the terminal shows notifications: Herdr, or `osascript` and `notify-send` for Rex and tmux.
+- Several goals can hold the same resource at a time: `PEFLEET_PLACES="suite=2"` lets two goals run all tests at the same moment. Use it for what your machine can bear, not for things that exist once, such as a port or a database. Without the setting, nothing changes. An older daemon ignores it, so restart yours.
+- `pefleet state` prints everything about the queue as one JSON object: the goals with what each waits for, which goals it holds up and what its worker is doing, what most goals wait for, and the last hours from `.pefleet/history.jsonl`. It is for programs that show a queue. What the workers run is only in there with `--work`. See "The whole queue for other programs" in the documentation.
+- Forms for bugs and ideas on GitHub, and `SECURITY.md`, which says how to report a vulnerability privately, and what counts as one in a program that starts agents.
+- `pefleet top` shows the queue on the whole screen and keeps up with it: the workers, what needs you, who waits for what, and the last hours or days. It only looks and changes nothing. It also shows what the workers run, unless you give `--no-text`. See "The queue on the whole screen" in the documentation.
+- `pefleet top --from FILE` shows a queue from a file with what `pefleet state` has printed.
+- pefleet reads `.worktreeinclude`, as Claude Code and other tools do: a file at the top of the repository that names ignored files, such as `.env.local`, for each new worktree. It has the syntax of `.gitignore`. Nothing is copied because of it until you have allowed it with `pefleet allow`, and no work stops until then. `PEFLEET_WORKTREE_COPY` and `--copy` add to it. See "Copying untracked files" in the documentation.
+
+### Changed
+
+- A goal is no longer parked at once when its worker asks for an approval or an answer. You get a notification, and the goal is parked only if the dialog is still there after 3 minutes. Claude Code refuses some commands by itself after 2 minutes, and the worker then goes on. If you answer in time, you do not need `continue`. `PEFLEET_DIALOG_SECS` sets another limit, and `0` parks at once as before. A dialog at the start of a worker, or in front of the next request, still parks the goal at once.
+- `list` shows `at a dialog for 1m20s`, and `wait` has a new event, `dialog`. `pefleet top` marks such a goal with `?`.
+- `pefleet doctor` asks Claude Code whether you are logged in (`claude auth status`). If not, this is among the things that stop every goal, and `doctor` ends with 1. An API key or another provider counts as a login. If it cannot tell, for example because Claude Code is older than 2.1.325, it tells you to look yourself, as before.
+- If an agent in tmux has not reported in time, the reason of the parked goal also names the first-run screen and the login of Claude Code, not only the question about trusting the directory.
+- `add`, `adopt` and `check` refuse a goal with a check, watcher or condition that is not executable, and say how to repair it. Before, the goal was parked after the worker had done its work. Goals that are in the queue already go on.
+- The message about a broken check or watcher names the file and where its output is. If the program wrote no errors, it quotes the standard output. `no such file` says where pefleet has looked, and a program that took too long names the setting for its limit.
+- The README is short now, and the reference is in `docs/`, a page for each subject. Old links into the README lead to its table of pages.
+- A goal whose `backend` names a terminal that does not exist no longer stops `run`, `start` and `tick` for the whole queue. It is parked when its turn comes, and the others go on. If it is running already, it stays as it is until you repair the name or it times out, and `continue` refuses meanwhile, so that no second agent starts beside its worker. `add`, `adopt` and `check` refuse such a name as before, with another message: `there is no terminal called ...`.
+
+### Fixed
+
+- If you move or remove `.pefleet` while the daemon runs, what the daemon still writes to its log and its history no longer creates the directory again.
+- On Herdr, pefleet no longer types a request into the shell of a worker whose agent ends right after its start. Herdr can call such an agent ready while it is still starting, and the shell then ran every line of the request as a command. pefleet now types only if the agent is in the foreground and reads its terminal. It asks `ps` and `stty` for that, and types nothing if they do not work.
+- If the agent of a worker has ended, the reason for the park says so and has its last words, such as an error about an argument. Before, it said that the prompt was sent twice, or only `timeout`.
+- If the queue cannot be written, for example because the disk is full, the goals go on by themselves once it can be. Until now, a goal that was being launched at that moment stayed `launching`, and kept its slot and its resources. You are notified once, and the log says it once and not in every round.
+- If pefleet cannot remove its lock of the queue, for example on a full disk, it tries again. Until now, the lock stayed without an owner, and no goal went on until a person removed it.
+- When an errand did not fix a problem, `list` shows only the first line of the request, and no longer nearly the whole text. That is in `queue.json` now, as `request` under `watching`.
+
 ## 0.7.0 - 2026-12-14
 
 ### What you have to do

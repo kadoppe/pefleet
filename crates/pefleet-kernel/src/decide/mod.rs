@@ -1,5 +1,6 @@
 //! What each event does to the queue, and what has to be done after that.
 
+mod change;
 mod check;
 mod conditions;
 mod goals;
@@ -181,9 +182,26 @@ pub fn decide(
         } => work.accept(goal, seen.as_ref(), facts, checks)?,
         Event::AskPerson { goal } => work.ask_person(goal)?,
         Event::Finish { goal } => work.mark(goal, "done")?,
-        Event::Reset { goal } => work.mark(goal, "pending")?,
+        Event::Reset { goal } => work.reset(goal)?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
-        Event::Add { goal } => work.add(goal)?,
+        Event::Add { goal, place } => work.add(goal, place.as_ref())?,
+        Event::Change {
+            goal,
+            after,
+            not_after,
+            prompt,
+            place,
+            steps,
+            pipeline,
+        } => work.change(&change::Wish {
+            id: goal,
+            after,
+            not_after,
+            prompt: prompt.as_deref(),
+            place: place.as_ref(),
+            steps: steps.as_ref(),
+            pipeline,
+        })?,
         Event::Adopt {
             goal,
             at,
@@ -211,6 +229,7 @@ pub fn decide(
         Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
         Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
+    work.queue.end_counts();
     let sent_back = matches!(event, Event::Reject { .. });
     times::record(queue, &mut work.queue, sent_back, now);
     usage::record(queue, &mut work.queue);
@@ -331,7 +350,7 @@ impl Work<'_> {
         }
         self.update(id, |g| {
             g.set("token", token);
-            g.del(&["check_moves"]);
+            g.del(&["check_moves", "dialog_since"]);
         });
         Ok(())
     }
@@ -355,7 +374,13 @@ impl Work<'_> {
             g.set("status", "park");
             g.set("park_reason", reason);
             g.set("parked_at", now);
-            g.del(&["idle_since", "done_ready_at", "parked_by"]);
+            g.del(&[
+                "idle_since",
+                "dialog_since",
+                "done_ready_at",
+                "parked_by",
+                "look",
+            ]);
             if by_check {
                 g.set("parked_by", "check");
             }
@@ -393,6 +418,7 @@ impl Work<'_> {
                 "nudged_at",
                 "command_wait",
                 "check_state",
+                "look",
             ]);
         });
         self.send(id, what, extra);
@@ -452,7 +478,9 @@ impl Work<'_> {
             body += &format!("  ({warned})");
         }
         let mut place = label;
-        if *goal.get("released") == true {
+        let again = goal.look_again();
+        // If it has come back to look again, the log says what it has given up.
+        if *goal.get("released") == true && again.is_none() {
             // The person may count on them, for example to try the result out.
             let held = self.queue.held_except(id, self.config);
             let mut taken = goal.needs_after_work();
@@ -461,7 +489,9 @@ impl Work<'_> {
             place += &format!(" (another goal has {taken})");
             body += &format!("  (another goal has {taken})");
         }
-        if let Some(reason) = goal.conditions().and_then(|c| c.reason()) {
+        // The conditions of the gate say the same then.
+        let reason = again.or_else(|| goal.conditions().and_then(|c| c.reason()));
+        if let Some(reason) = reason {
             place += &format!(" ({reason})");
             body += &format!("  ({reason})");
         }

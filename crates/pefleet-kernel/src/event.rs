@@ -227,6 +227,29 @@ pub enum Event {
     // --- The queue ---
     Add {
         goal: Map,
+        #[serde(default)]
+        place: Option<Spot>,
+    },
+    /// A person changes a goal that is in the queue, all of it or nothing. It has no stamp: whoever gets the lock first
+    /// wins, so a goal that is being launched by then refuses what comes too late.
+    Change {
+        goal: String,
+        /// Entries for `after`. One for a goal that is there already takes the place of that entry.
+        #[serde(default)]
+        after: Vec<String>,
+        /// Goals without a step. All entries for them go.
+        #[serde(default)]
+        not_after: Vec<String>,
+        #[serde(default)]
+        prompt: Option<String>,
+        #[serde(default)]
+        place: Option<Spot>,
+        /// A whole pipeline. The rules decide which of its steps the goal gets.
+        #[serde(default)]
+        steps: Option<Value>,
+        /// What a person calls that pipeline
+        #[serde(default)]
+        pipeline: String,
     },
     Adopt {
         /// Without the keys that say where the goal is
@@ -273,12 +296,27 @@ pub enum Event {
     },
 }
 
+/// Where a goal is put in the queue. The order of all others stays. In JSON: `"first"` or `{"ahead_of": "b"}`
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Spot {
+    /// Directly in front of the first one that is not done
+    First,
+    AheadOf(String),
+}
+
 /// What has become of the program of a check
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Over {
     /// `accept` has its answer.
-    Answered { answer: Answer, message: String },
+    Answered {
+        answer: Answer,
+        message: String,
+        /// The commit of the branch after the check, or nothing
+        #[serde(default)]
+        commit: String,
+    },
     /// pefleet was told to end, and has ended it.
     Stopped,
     /// It has lost its pefleet, and has ended since.
@@ -455,6 +493,48 @@ pub enum By<'a> {
     Verdict(&'a str),
     /// The conditions of the gate
     Conditions,
+}
+
+impl Event {
+    /// Does this tell of something that has happened outside of the queue, and that nobody can find out again? If it
+    /// gets lost, a goal stays where it is without end, or a worker gets something twice. The other events come from
+    /// a person, or the next round asks again.
+    pub fn is_answer(&self) -> bool {
+        match self {
+            Event::Learned { .. }
+            | Event::Launched { .. }
+            | Event::LaunchFailed { .. }
+            | Event::LaunchPutOff { .. }
+            | Event::Delivered { .. }
+            | Event::NotDelivered { .. }
+            // Only the start of a daemon looks for launches that were interrupted.
+            | Event::Recovered { .. }
+            | Event::CheckAnswered { .. }
+            | Event::WatchAnswered { .. }
+            | Event::ConditionsAnswered { .. }
+            | Event::Cleaned { .. } => true,
+            Event::CheckOver { why, .. } => !matches!(why, Over::Crashed | Over::Stuck(_)),
+            Event::Start { .. }
+            | Event::Observed { .. }
+            | Event::StartCheck { .. }
+            | Event::Look { .. }
+            | Event::AskConditions { .. }
+            | Event::Approve { .. }
+            | Event::Reject { .. }
+            | Event::Continue { .. }
+            | Event::Accept { .. }
+            | Event::AskPerson { .. }
+            | Event::Finish { .. }
+            | Event::Reset { .. }
+            | Event::Urgent { .. }
+            | Event::Change { .. }
+            | Event::Add { .. }
+            | Event::Adopt { .. }
+            | Event::Remove { .. }
+            | Event::Clean { .. }
+            | Event::Counted { .. } => false,
+        }
+    }
 }
 
 impl Origin {

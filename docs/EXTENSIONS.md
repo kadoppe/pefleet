@@ -309,7 +309,7 @@ A watcher is found, run and limited in time like a [check](#checks), and gets th
 
 The [table above](#exit-codes) says what its exit codes mean.
 
-The **key** names the problem, for example `conflict:` and the commits involved. A goal never gets an errand for the same key twice, not even after a failure, a rejection or a `reset`. If the key comes up again, you are notified, once. The keys of all watchers of a goal share one list, so start them with what they are about.
+The **key** names the problem, for example `conflict:` and the commits involved. A goal never gets an errand for the same key twice, not even after a failure, a rejection or a `reset`. If the key comes up again, you are notified, once. NOTE in `list` then has the first line of the request, and `request` under [`watching`](REFERENCE.md#queuejson) in `queue.json` the whole text. The keys of all watchers of a goal share one list, so start them with what they are about.
 
 ```bash
 #!/usr/bin/env bash

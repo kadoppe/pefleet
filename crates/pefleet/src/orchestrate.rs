@@ -1,9 +1,9 @@
 //! The command `orchestrate`: the session in which a person talks to an agent about the queue. It has a name by
 //! which it can be found, and there is one for each queue.
 
-use crate::commands::{Done, need_queue, told};
 use crate::drivers::{Conversation, Harness};
 use crate::engine::{Engine, complain};
+use crate::options::{Done, need_queue, told};
 use crate::settings::Settings;
 
 /// `words` are arguments for the agent. This returns only if no agent was started, because pefleet becomes it.
@@ -44,9 +44,10 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 /// How to look after a queue is not part of it.
 fn briefing(settings: &Settings) -> String {
     format!(
-        "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in {}. `{}` lists the commands.",
+        "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in {}. `{}` lists the commands. If the person asks what slows them down, run `{}`.",
         settings.home.display(),
-        settings.command("help")
+        settings.command("help"),
+        settings.command("insights --json")
     )
 }
 

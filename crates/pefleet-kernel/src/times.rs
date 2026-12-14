@@ -203,12 +203,11 @@ fn has_moved(was: Option<&Goal>, goal: &Goal) -> bool {
     was.and_then(Place::of) != to || again()
 }
 
-/// Record what a decision has changed. Goals keep their order, and new ones are at the end. `sent_back` says that
-/// the event was a rejection, which can lead to the same step again.
+/// Record what a decision has changed. `sent_back` says that the event was a rejection, which can lead to the same step
+/// again.
 pub(crate) fn record(before: &Queue, after: &mut Queue, sent_back: bool, now: Time) {
-    let mut old = before.goals().iter();
-    for goal in &mut after.goals {
-        let was = old.find(|was| was.id() == goal.id());
+    let old = after.pairs(before);
+    for (goal, was) in after.goals.iter_mut().zip(old) {
         // Without a new time, a goal that is parked again would look like the work of an older pefleet.
         if !has_moved(was, goal) {
             continue;
@@ -319,7 +318,9 @@ pub fn present(goal: &Goal, now: Time) -> Option<Move> {
 
 /// The commit at which a goal has come to another step just now. A rejection leaves the record of an earlier arrival.
 fn arrival(was: Option<&Goal>, goal: &Goal, now: Time) -> Option<String> {
-    if was.is_some_and(|was| was.step_idx() == goal.step_idx()) {
+    // With another pipeline, another step can have the same position.
+    let place = |goal: &Goal| (goal.step_idx(), goal.step_name());
+    if was.is_some_and(|was| place(was) == place(goal)) {
         return None;
     }
     let reached = get(goal.get("reached"), &goal.step_name());
@@ -340,19 +341,15 @@ fn asked_for_fix(was: Option<&Goal>, goal: &Goal, event: &Event) -> Option<Strin
     check.filter(|_| same && was.get("token") != goal.get("token"))
 }
 
-/// What a decision has done to the goals, in the order of the queue
+/// What a decision has done to the goals: first those that are gone, then the others, each in the order of their queue.
+/// Another place in the queue is no move, so whoever is looked for is found by the ID.
 pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Move> {
-    let mut moves = Vec::new();
-    let mut old = before.goals().iter();
-    let gone = |was: &Goal| Move::new("remove", Some(was), was, None, now);
-    for goal in after.goals() {
-        // Goals keep their order, so those that this passes are gone.
-        let was = loop {
-            match old.next() {
-                Some(was) if was.id() != goal.id() => moves.push(gone(was)),
-                found => break found,
-            }
-        };
+    let old = after.pairs(before);
+    let stays = |was: &Goal| old.iter().flatten().any(|old| std::ptr::eq(*old, was));
+    let gone = before.goals().iter().filter(|was| !stays(was));
+    let gone = gone.map(|was| Move::new("remove", Some(was), was, None, now));
+    let mut moves: Vec<Move> = gone.collect();
+    for (goal, &was) in after.goals().iter().zip(&old) {
         // `reset` of a done goal, and `done` of one that has not started
         let marked = was.is_some_and(|was| was.get("status") != goal.get("status"));
         if marked || has_moved(was, goal) {
@@ -366,7 +363,6 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
             });
         }
     }
-    moves.extend(old.map(gone));
     let ready =
         |goal: &&Goal| goal.status() == Status::Pending && after.unmet_after(goal).is_empty();
     let ready = (!moves.is_empty()).then(|| after.goals().iter().filter(ready).count());
@@ -490,6 +486,37 @@ impl StepTimes {
             parked: number("parked"),
             gate: number("gate"),
             errand: number("errand"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// No event does both at the moment, so the data in `spec/` cannot say this.
+    #[test]
+    fn a_goal_that_is_gone_leaves_a_line_and_one_that_only_moves_does_not() {
+        let goal = |id: &str| {
+            json!({"id": id, "prompt": "x", "status": "running", "started_at": 5, "times":
+                {"since": 1, "at": 5, "step": "main", "state": "working", "steps": {}}})
+        };
+        let queue = |ids: &[&str]| {
+            let goals: Vec<Value> = ids.iter().map(|id| goal(id)).collect();
+            Queue::from_json(json!({"goals": goals})).unwrap()
+        };
+        let lines = |before: &[&str], after: &[&str]| -> Vec<(String, String)> {
+            let moves = moves(&queue(before), &queue(after), &Event::Start {}, 9);
+            let lines = moves.into_iter().map(|line| (line.event, line.goal));
+            lines.collect()
+        };
+        assert_eq!(lines(&["a", "b", "c"], &["c", "a", "b"]), []);
+        for gone in ["a", "b", "d"] {
+            let mut left = vec!["d", "a", "c", "b"];
+            left.retain(|id| *id != gone);
+            let found = lines(&["a", "b", "c", "d"], &left);
+            assert_eq!(found, [("remove".to_string(), gone.to_string())]);
         }
     }
 }

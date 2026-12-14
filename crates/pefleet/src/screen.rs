@@ -9,7 +9,7 @@ use std::panic;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
-use std::thread::{self, ThreadId};
+use std::thread::{self, JoinHandle, ThreadId};
 
 use crate::stop;
 
@@ -418,6 +418,17 @@ struct Open {
     thread: ThreadId,
 }
 
+pub fn is_terminal(file: RawFd) -> bool {
+    // SAFETY: isatty looks at any number, also at one that is no open file.
+    unsafe { libc::isatty(file) == 1 }
+}
+
+/// Start a thread next to the one that has the screen. All signals go to that one: while it writes to a terminal that
+/// takes nothing, only a signal can end that.
+pub fn beside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
+    stop::without_signals(|| thread::spawn(work))
+}
+
 /// The second screen of a terminal, for as long as this exists
 pub struct Screen {
     input: RawFd,
@@ -430,8 +441,7 @@ pub struct Screen {
 impl Screen {
     /// Both have to be the terminal and stay open. The reason if they are none is for the person.
     pub fn open(input: RawFd, output: RawFd, depth: Depth) -> Result<Screen, String> {
-        // SAFETY: isatty looks at any number, also at one that is no open file.
-        let terminals = unsafe { libc::isatty(input) == 1 && libc::isatty(output) == 1 };
+        let terminals = is_terminal(input) && is_terminal(output);
         // `select` cannot wait for higher numbers.
         if !terminals || input >= libc::FD_SETSIZE as RawFd {
             return Err("this needs a terminal to show something in".into());

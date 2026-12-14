@@ -111,11 +111,10 @@ fn added(sum: &mut Usage, more: &Usage) {
     }
 }
 
-/// Record the requests that a decision leads to. Goals keep their order, and new ones are at the end.
+/// Record the requests that a decision leads to.
 pub(crate) fn record(before: &Queue, after: &mut Queue) {
-    let mut old = before.goals().iter();
-    for goal in &mut after.goals {
-        let was = old.find(|was| was.id() == goal.id());
+    let old = after.pairs(before);
+    for (goal, was) in after.goals.iter_mut().zip(old) {
         let had = was.and_then(|was| was.text("token"));
         let Some(token) = goal.text("token").filter(|token| Some(*token) != had) else {
             continue;
