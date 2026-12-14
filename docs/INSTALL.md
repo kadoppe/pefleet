@@ -92,7 +92,7 @@ If Claude Code asks something after all, such as whether you trust the folder, o
 pefleet continue hello
 ```
 
-In tmux, the log says [how to look at the worker](TERMINALS.md#workers-in-tmux). The daemon exits when every goal is done.
+In tmux, the log says [how to look at the worker](TERMINALS.md#workers-in-tmux). The daemon exits when every goal is done and its work is merged.
 
 ## In a repository of your own
 

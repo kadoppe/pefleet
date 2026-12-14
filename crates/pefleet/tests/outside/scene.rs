@@ -219,10 +219,28 @@ impl Scene {
         run_git(&self.dir(), &words)
     }
 
+    /// Work that somebody has begun without pefleet: a branch with one commit, in a worktree beside the repository. Gives
+    /// back the path of that.
+    #[track_caller]
+    pub fn existing_work(&self, branch: &str) -> String {
+        let place = format!("../{branch}");
+        self.git(&format!("worktree add -q -b {branch} {place}"));
+        write(&self.dir().join(&place).join("old.txt"), "old\n");
+        self.git(&format!("-C {place} add old.txt"));
+        self.git(&format!("-C {place} commit -q -m old"));
+        place
+    }
+
     /// The commit that a branch is at
     #[track_caller]
     pub fn tip(&self, branch: &str) -> String {
         self.git(&format!("rev-parse --verify refs/heads/{branch}"))
+    }
+
+    #[track_caller]
+    pub fn has_branch(&self, name: &str) -> bool {
+        let found = self.git(&format!("for-each-ref refs/heads/{name}"));
+        !found.is_empty()
     }
 
     /// Write `steps.json`, for `add ... --steps-file steps.json`.
@@ -323,6 +341,51 @@ impl Scene {
         self.stage.count("calls.log", &call)
     }
 
+    /// The program of the worker ends. Its place may still be there.
+    pub fn worker_exits(&self, id: &str) {
+        self.stage.end_agent(&format!("pf-{id}"));
+    }
+
+    /// From now on, the terminal answers every question with an error, or it answers again.
+    pub fn terminal_answers(&self, yes: bool) {
+        let silence = self.stage.stub.join("unreachable");
+        if yes {
+            fs::remove_file(silence).unwrap();
+        } else {
+            write(&silence, "");
+        }
+    }
+
+    /// A script that runs before the terminal closes a place, with `$STUB` for the files of the stand-ins, `$PEFLEET`
+    /// for pefleet and the directory of the queue as its environment. If it fails, the place stays.
+    pub fn on_close(&self, script: &str) {
+        let (pefleet, home) = (under_test(), self.home());
+        let known = format!(
+            "PEFLEET='{}'; export PEFLEET_HOME='{}'\n",
+            pefleet.display(),
+            home.display()
+        );
+        write(&self.stage.stub.join("on-close"), &(known + script));
+    }
+
+    /// In Herdr, a person gives the agent of a goal another name, or moves it to another place.
+    pub fn agent_is_now(&self, id: &str, name: &str, pane: &str) {
+        let stub = &self.stage.stub;
+        for part in ["agents", "cwd", "out"] {
+            let part = stub.join(part);
+            fs::rename(part.join(format!("pf-{id}")), part.join(name)).unwrap();
+        }
+        fs::remove_file(stub.join("pane").join(format!("pf-{id}"))).unwrap();
+        write(&stub.join("pane").join(name), pane);
+    }
+
+    /// Another agent, in this pane of Herdr
+    pub fn agent_comes(&self, name: &str, pane: &str) {
+        let stub = &self.stage.stub;
+        write(&stub.join("agents").join(name), "working 1");
+        write(&stub.join("pane").join(name), pane);
+    }
+
     /// What the stand-in for Herdr was asked so far
     pub fn terminal_calls(&self) -> Vec<String> {
         self.stage.calls("calls.log")
@@ -362,6 +425,14 @@ impl Scene {
     #[track_caller]
     pub fn status(&self, id: &str) -> String {
         self.goal(id)["status"].as_str().unwrap().into()
+    }
+
+    /// Was the goal done and merged, so that pefleet has cleaned up after it?
+    pub fn has_left(&self, id: &str) -> bool {
+        let entry = read(&self.goal_dir(id).join("goal.json"));
+        let queue: Value = serde_json::from_str(&read(&self.stage.queue())).unwrap();
+        let mut goals = queue["goals"].as_array().unwrap().iter();
+        entry.contains("\"done\"") && goals.all(|goal| goal["id"] != id)
     }
 
     /// The step that a goal is at, as `list` shows it, such as `2/3 review`

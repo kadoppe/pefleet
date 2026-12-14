@@ -18,6 +18,7 @@ pub mod queue;
 pub mod rules;
 pub mod status;
 pub mod text;
+pub mod tidying;
 pub mod times;
 pub mod usage;
 pub mod waits;
@@ -29,5 +30,5 @@ pub use event::{
     Answer, By, Event, Fact, Facts, Origin, Over, Record, Screen, Spot, Transcript, Worker,
 };
 pub use queue::{Check, Duty, Goal, Queue, Stamp, Step};
-pub use rules::Opening;
+pub use rules::{ForPerson, Opening};
 pub use status::{CheckRun, Conditions, Phase, Status, Time};

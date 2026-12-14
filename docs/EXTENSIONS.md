@@ -305,7 +305,7 @@ A goal can wait at a gate for days. Meanwhile its pull requests can get conflict
 { "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci"], "watch_checks": ["github/pr"] }
 ```
 
-A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until `clean`, with the last gate the goal passed. Two watchers [come with pefleet](#shipped-watchers), and you can write your own.
+A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](WORKTREES.md#cleaning-up), with the last gate the goal passed. Two watchers [come with pefleet](#shipped-watchers), and you can write your own.
 
 The [table above](#exit-codes) says what its exit codes mean.
 

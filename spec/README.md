@@ -8,7 +8,7 @@ Three rules that are easy to miss:
 - The result of a launch is dropped if a person has used `done` or `reset` in the meantime.
 - A refused `accept` changes nothing, not even the warnings of the checks that had already run.
 - If a key of any goal has a value of the wrong type, or two goals have the same ID, most events are refused. `finish`, `reset` and `remove` always work,
-  and what a launch or `clean` reports needs only its own goal to be readable.
+  and what a launch or a removed worktree (`cleaned`) reports needs only its own goal to be readable.
   So does `check_over`, and not even that if nobody needs the check any more.
 
 ## A case
@@ -38,6 +38,7 @@ Every file except `states.json`, `views.json`, `problems.json` and `insights.jso
 | `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
+| `own` | Whether the event is a command, so that whoever gave it has read what went into the log. Cases that do not name it say nothing about it |
 | `refuse` | In place of the keys above, from `change` on: the event is refused, and the queue stays as it is |
 
 Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
@@ -51,7 +52,7 @@ Numbers are equal if their values are (`1` and `1.0`). The order of the keys in 
 
 An event is an object with `type`. `src/event.rs` in the crate describes the fields of each one.
 
-Some events answer something that took time, such as a launch or a check, or are commands that look something up first (`approve`, `accept`, `remove`). They carry `seen`, which describes the goal at the time when that began:
+Some events answer something that took time, such as a launch or a check, or are commands that look something up first (`approve`, `accept`, `remove`). `cleaned`, `keep` and `retire`, which belong to cleaning up, do too, and `clean` if no person asked for it. They carry `seen`, which describes the goal at the time when that began:
 
 ```json
 ["running", "t1", null, null, null, false]
@@ -132,10 +133,17 @@ and at least one of these:
 |---|---|
 | `duty` | For each goal named: what its current request demands of the worker. `push` and `any_branch` say what the worker may do. `name` is the step, or the gate during an errand. `timeout_min` is `null` if the default setting applies |
 | `may_stray` | For each goal named: may its worktree be on another branch than that of the goal by now? |
+| `tidy_next` | For each goal named: what cleaning up has to do next. `worktree` and `entry` are what may go, `nothing` is for goals that it leaves alone, `adopted` for work that was taken over. An object says why not now: `later` with the reason, or `needed` with the goals that name this one in `after` |
+| `branch_use` | For each goal named: which other goal uses its branch, `unfinished` or `done` |
+| `approved_at_the_end` | For each goal named: was the approval of a person its end, with nothing after it? |
+| `may_have_pushed` | For each goal named: was a step that it got to allowed to push? |
+| `kept_for_now` | For each goal named: was cleaning up tried too short a time ago to try it again? |
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |
 | `claimable` | The goals that can start or resume as far as resources go, in the order of the line. This does not count slots |
 | `waits_for` | For each goal named that has not started or waits for its turn: what it waits for, as `list` shows it. Empty if the next round starts it |
 | `waits` | For each goal named: the same as objects, as `pefleet state` prints them. `waits_for` has a text only once, for example if a goal waits behind the same one for two resources |
+| `for_person` | For each goal named: what it waits for that only a person can do, and since when: `dialog`, `gate`, `park` or `ready`, with a time or `null`. The whole is `null` if there is nothing |
+| `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step |
 | `holds_up` | For each goal named: the others that cannot go on before it does, also because of goals in between. In the order of the queue |
 | `order` | The goals that wait for their turn, the next one first, without those that need something that only a person can free. Others have to come first for some of them, or a slot is missing |
 | `bottleneck` | What most goals in line wait for in the end, as `pefleet state` prints it, or `null` |

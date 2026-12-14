@@ -381,9 +381,11 @@ impl Player {
                 token,
                 sender: 1,
             },
-            Effect::RemoveWorktree { goal, .. } => Event::Cleaned {
+            Effect::RemoveWorktree { goal, tidying, .. } => Event::Cleaned {
                 goal,
+                seen,
                 removed: self.rng.chance(70),
+                why: tidying.then(|| "a file".into()),
             },
             Effect::RunConditions { .. }
             | Effect::Notify { .. }
@@ -602,6 +604,21 @@ impl Player {
                     arrived: None,
                 }
             }
+            Status::Done { .. } if !goal.get("cleaned_at").is_null() && self.rng.chance(80) => {
+                Event::Retire { goal: id, seen }
+            }
+            Status::Done { .. } if self.rng.chance(60) => match self.rng.below(5) {
+                0 => Event::Keep {
+                    goal: id,
+                    seen,
+                    why: "a file".into(),
+                },
+                1..3 => Event::Retire { goal: id, seen },
+                _ => Event::Clean {
+                    goal: id,
+                    seen: Some(seen),
+                },
+            },
             Status::Gate { .. } if self.rng.chance(80) && goal.asks_conditions() => {
                 match goal.conditions()? {
                     Conditions::Asking { .. } if self.rng.chance(90) => return None,
@@ -746,7 +763,10 @@ impl Player {
                 },
                 1 => Event::Reset { goal: id },
                 2 => self.adopt(),
-                _ => Event::Clean { goal: id },
+                _ => Event::Clean {
+                    goal: id,
+                    seen: None,
+                },
             },
             _ if self.calm && self.rng.chance(90) => return None,
             _ => match self.rng.below(8) {
@@ -907,11 +927,15 @@ impl Player {
                       {"name": "review", "type": "gate", "hold": self.rng.chance(50), "watch": ["w/one"], "approve_if": ["gate/one"]},
                       {"name": "land", "prompt": "p", "resources": ["port"], "past_limit": true}],
         });
+        let at = self.rng.below(3);
+        let why = self.rng.chance(40).then(|| "look at it first".to_string());
+        let (note, park) = if at == 1 { (why, None) } else { (None, why) };
         Event::Adopt {
             goal: goal.as_object().unwrap().clone(),
-            at: self.rng.below(3),
+            at,
             commit: "c0ffee".into(),
-            park: self.rng.chance(40).then(|| "look at it first".into()),
+            park,
+            note,
             asked: ["k2", "k1", "k2"][..self.rng.below(4)]
                 .iter()
                 .map(|key| Asked {

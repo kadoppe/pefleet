@@ -459,14 +459,20 @@ impl Work<'_> {
                 "park_reason",
                 "done_ready_at",
                 "released",
+                "kept",
                 "conditions",
                 "look",
             ]);
+            g.del_in("adopted", "note");
             if status == "done" {
                 g.del(&["urgent_at"]);
             }
             if status == "pending" {
                 g.leave_stop();
+                // What was committed before says nothing about the work that begins now.
+                if !g.get("base_commit").is_null() {
+                    g.set("reset_at", now);
+                }
                 g.del(&[
                     "step",
                     "prompted_step",
@@ -474,6 +480,9 @@ impl Work<'_> {
                     "attempts",
                     "check_state",
                     "warnings",
+                    "cleaned_at",
+                    "cleaning",
+                    "tidied",
                 ]);
             } else {
                 g.forget_later_arrivals();

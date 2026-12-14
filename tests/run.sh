@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=245-2778595757
+GENERAL_TESTS=275-4201564146
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -61,7 +61,7 @@ setup() {
   export PEFLEET_TMUX="$ROOT/tests/fake-tmux" PEFLEET_TMUX_ENTER_DELAY=0 PEFLEET_TMUX_READY_SECS=3
   # Under tmux, pefleet also asks Claude Code itself. That must never be the real one
   mkdir "$T/agents"; ln -s "$ROOT/tests/fake-claude" "$T/agents/claude"; export PATH="$T/agents:$PATH"
-  unset CLAUDECODE CLAUDE_CONFIG_DIR
+  unset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR
   # Every backend reports through the stub, so that no test raises a real desktop notification
   export PEFLEET_NOTIFY="$ROOT/tests/fake-notify"
   export PEFLEET_VERIFY_SECS=1 PEFLEET_IDLE_GRACE_SECS=0 PEFLEET_TICK_SECS=1
@@ -2755,7 +2755,7 @@ test_worker_that_gets_busy_while_the_watcher_runs() {
 }
 
 test_clean_while_the_watcher_runs() {
-  setup_repo; at_watched_gate a; quiet p approve a
+  export PEFLEET_TIDY=0; setup_repo; at_watched_gate a; quiet p approve a
   echo "touch '$T/started'; until [ -e '$T/go' ]; do sleep 0.1; done; printf 'k\nFix it\n'; exit 10" | ci
   during_check tick p clean a
   ng test -d "$WT/a"; eq null "$(field a .errands)"; eq 1 "$(prompts a)"
@@ -2778,7 +2778,7 @@ test_number_of_errands_is_limited() {
 }
 
 test_done_goal_is_watched_until_it_is_cleaned() {
-  setup_repo; at_watched_gate a; quiet p approve a; eq "done" "$(status a)"
+  export PEFLEET_TIDY=0; setup_repo; at_watched_gate a; quiet p approve a; eq "done" "$(status a)"
   broken_build; behave a working; quiet p tick
   eq "done" "$(status a)"; has "$(last_request a)" "The goal is done"; has "$(p list)" "working on an errand from ci"
   has "$(p clean a 2>&1)" "on an errand"; ok test -d "$WT/a"; ng quiet p rm a
@@ -2827,6 +2827,7 @@ at_trunk_gate() {
 record() { local s="$PEFLEET_HOME/goals/$1"; echo "make test" > "$s/suite.md"; tip "pefleet/$1" > "$s/tested"; }
 
 test_approved_goals_land_one_after_the_other() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a b; quiet p approve a; quiet p approve b; quiet p tick
   eq running "$(status a)"; eq waiting "$(status b)"; has "$(p list)" "res:suite"
   finish a; quiet p tick; eq "done" "$(status a)"; quiet p tick; eq running "$(status b)"
@@ -2837,6 +2838,7 @@ test_approved_goals_land_one_after_the_other() {
 }
 
 test_landing_goes_beyond_the_limit() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a; export PEFLEET_MAX_PARALLEL=1
   quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working; quiet p approve a
   has "$(p list | grep '^a ')" "(ready)"; has "$(p list | grep '^more ')" " slot "
@@ -2857,6 +2859,7 @@ test_one_urgent_goal_goes_beyond_the_limit() {
 }
 
 test_goal_under_way_lets_a_landing_pass() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a; quiet p add b "B" --pipeline quick-trunk; behave b "commit:b.txt"; quiet p tick; quiet p approve a
   # In one round, b would be the first to take suite, because the landing starts only at the end
   quiet p tick; eq "waiting 2/4 suite" "$(status b) $(step b)"; has "$(plog)" "WAIT b: step 2/4 suite waits for its resources (turn:a)"; eq running "$(status a)"
@@ -2864,6 +2867,7 @@ test_goal_under_way_lets_a_landing_pass() {
 }
 
 test_resource_with_two_places() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a b; export PEFLEET_MAX_PARALLEL=3 PEFLEET_PLACES="suite=2"
   quiet p add c "C" --pipeline quick-trunk; behave c "commit:c.txt"; quiet p approve a; quiet p approve b; quiet p tick
   behave c working; quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; has "$(p list | grep '^b ')" "res:land" "only one goal lands"
@@ -2877,6 +2881,7 @@ test_resource_with_two_places() {
 }
 
 test_trunk_that_moves_again_and_again_ends_with_a_person() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a; quiet p approve a; quiet p tick; git commit -q --allow-empty -m one; finish a; quiet p tick
   has "$(last_request a)" "does not contain the latest commits"; ( cd "$WT/a" && git merge -q --no-edit main ); git commit -q --allow-empty -m two
   finish a; quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "trunk/merged still fails"
@@ -2954,7 +2959,6 @@ test_adopt_refuses_bad_arguments() {
   refused usage p adopt x "X" --steps-file "$T/steps.json" --branch feature/x
   refused usage p adopt x "X" --branch feature/x --at review
   refused "there is no step zzz" adopt zzz
-  refused "is a gate" adopt review --park "because"
   refused "needs a reason" adopt impl --park ""
   refused "unknown option: --after" adopt impl --after a
   refused "without a value: --base" adopt impl --base
@@ -3225,7 +3229,7 @@ herdr_test_clean_of_an_adopted_goal_leaves_its_terminal() {
 herdr_test_clean_closes_the_worker_that_replaced_an_adopted_agent() {
   with_agent; quiet adopt final --worktree "$OLD" --agent searcher; agent_exits pf-x
   quiet p reject x "again"; quiet p tick; eq 1 "$(opened)"; eq "$OLD" "$(cat "$STUB/cwd/pf-x")"
-  quiet p "done" x; eq "" "$(p clean x 2>/dev/null)"; eq 1 "$(closed)"; ng test -e "$OLD"
+  quiet p "done" x; eq 0 "$(p clean x 2>/dev/null | grep -c "agent rename")"; eq 1 "$(closed)"; ng test -e "$OLD"
 }
 
 test_adopted_goal_starts_over_after_clean() {
@@ -3591,6 +3595,301 @@ test_adopt_from_inside_the_worktree() {
   local out; out=$(in_dir elsewhere/below adopt x "X" --steps-file ../../steps.json --branch feature/x --at impl --worktree .. 2>&1)
   has "$out" "worktree  $OLD"; has "$out" "To go back: pefleet rm x"
   eq "$T/repo" "$(field x .cwd)"; eq "$OLD" "$(field x .worktree)"
+}
+
+# --- Cleaning up after goals that are over -------------------------------------
+# Goals that are done, each with a commit. $1...: their IDs
+finished() {
+  local g; [ -d "$T/repo" ] || setup_repo
+  # A round stops cleaning up after a tick. Here it has to get to the end also on a busy computer
+  export PEFLEET_WATCH_SECS=0 PEFLEET_MAX_PARALLEL=9 PEFLEET_TICK_SECS=60
+  for g in "$@"; do quiet p add "$g" "goal $g"; behave "$g" "commit:$g.txt"; done
+  quiet p tick; quiet p tick
+  for g in "$@"; do eq "done" "$(status "$g")"; note "$g"; done
+}
+note() { mkdir -p "$PEFLEET_HOME/goals/$1"; echo "a note" > "$PEFLEET_HOME/goals/$1/design.md"; }
+merged() { git -C "$T/repo" merge -q --no-ff -m "merge $1" "pefleet/$1"; }
+has_branch() { quiet git -C "$T/repo" show-ref --verify "refs/heads/$1"; }
+log() { cat "$PEFLEET_HOME/pefleet.log"; }
+# Nothing of the goal is left but its notes
+gone() {
+  eq "" "$(status "$1")" "$1 is still in the queue"; ng test -e "$WT/$1"; ng has_branch "pefleet/$1"
+  eq "a note" "$(cat "$PEFLEET_HOME/goals/$1/design.md")"; eq "$1 done" "$(jq -r '"\(.id) \(.status)"' "$PEFLEET_HOME/goals/$1/goal.json")"
+  ok quiet p check
+}
+# Nothing has changed. $1: the goal, $2: what list says
+whole() {
+  eq "done" "$(status "$1")"; ok test -d "$WT/$1"; ok has_branch "pefleet/$1"; has "$(p list)" "$2"
+  eq "a note" "$(cat "$PEFLEET_HOME/goals/$1/design.md")"; ng test -e "$PEFLEET_HOME/goals/$1/goal.json"
+}
+
+test_tidy_takes_a_merged_goal_and_leaves_the_others() {
+  finished a b c; local was; was=$(git rev-parse --short=12 pefleet/a)
+  whole a "not in main yet"; eq 0 "$(closed)"
+  merged a; git merge -q --squash pefleet/b; git commit -qm "b in one commit"
+  has "$(p list)" "in main, cleaned up in the next round"; quiet p tick
+  gone a; whole b "not in main yet"; whole c "not in main yet"; eq 1 "$(closed)"; eq 0 "$(notices)"
+  has "$(log)" "TIDY a: deleted the branch pefleet/a (was $was, in main)"
+  has "$(log)" "TIDY a: removed from the queue. Its notes are in $PEFLEET_HOME/goals/a"; eq 0 "$(log | grep -c KEEP)"
+  # A person says that this one is over. Nothing proves that, so its branch stays
+  has "$(p clean b)" "What was cleaned leaves the queue in the next round (or now: PEFLEET_HOME=$PEFLEET_HOME pefleet tidy)"
+  quiet p tick; eq "" "$(status b)"; ok has_branch pefleet/b; ng test -e "$WT/b"
+  has "$(log)" "TIDY b: the branch pefleet/b is kept: it is not in main. To delete it: git branch -D pefleet/b"
+}
+
+test_tidy_by_hand_says_why_goals_stay() {
+  export PEFLEET_TIDY=0; finished a b; git merge -q --ff-only pefleet/a
+  quiet p tick; eq 0 "$(p list | grep -c "not in main")"; eq "$WT/a" "$(field a .worktree)" "the rounds leave it alone"
+  ng p tidy a; eq "b: not in main yet" "$(p tidy 2>/dev/null)"; gone a; whole b ""
+  git merge -q --no-edit pefleet/b; echo x > "$WT/b/draft"
+  local out; ng quiet p tidy; out=$(p tidy 2>/dev/null); eq "b: kept: uncommitted or untracked files in $WT/b" "$out"
+  rm "$WT/b/draft"; eq "" "$(p tidy 2>/dev/null)"; gone b
+}
+
+test_tidy_keeps_what_is_not_committed_and_says_so_once() {
+  finished a; merged a; git config status.showUntrackedFiles no; echo x > "$WT/a/draft"
+  quiet p tick; quiet p tick; quiet p tick
+  whole a "kept: uncommitted or untracked files in $WT/a"; ok test -e "$WT/a/draft"; eq 0 "$(closed)"; ok has_field a .workdir
+  eq 1 "$(log | grep -c "KEEP a: ")"; eq 1 "$(notices "pefleet: a cannot be cleaned up")"
+  rm "$WT/a/draft"; quiet p tick; gone a
+}
+
+test_tidy_tries_again_later() {
+  finished a; merged a; echo x > "$WT/a/draft"; quiet p tick
+  export PEFLEET_WATCH_SECS=300; rm "$WT/a/draft"; quiet p tick; whole a "kept: "
+  set_queue '.goals[0].kept.at -= 301'; quiet p tick; gone a
+}
+
+test_tidy_after_a_merge_on_the_remote() {
+  finished a; git update-ref refs/remotes/origin/pefleet/a pefleet/a; git update-ref refs/remotes/origin/main pefleet/a
+  quiet p tick; whole a "not in main yet"
+  git config remote.origin.url "$T/none"; git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  git config branch.main.remote origin; git config branch.main.merge refs/heads/main
+  quiet p tick; gone a; has "$(log)" "in origin/main)"; ok quiet git show-ref --verify refs/remotes/origin/pefleet/a
+}
+
+test_tidy_needs_a_look_at_a_goal_without_commits() {
+  setup_repo; export PEFLEET_REQUIRE_COMMIT=0 PEFLEET_MAX_PARALLEL=9; local g gates final
+  final=', {"name": "final", "type": "gate"}]'
+  gates='[{"name": "design", "prompt": "D"}, {"name": "look", "type": "gate"}, {"name": "impl", "prompt": "I"}'
+  quiet p add a "A"; quiet p add b "B" --steps-file "$(steps_file "$gates]")"
+  quiet p add c "C" --steps-file "$(steps_file "$gates$final")"; quiet p add d "D" --steps-file "$T/steps.json"
+  quiet p tick; quiet p tick; for g in b c d; do quiet p approve "$g"; done; quiet p tick; quiet p tick; quiet p tick
+  sleep 1   # the approval has to be later than the work, in seconds
+  for g in c d; do eq gate "$(status "$g")"; quiet p approve "$g"; done
+  quiet p reset d; quiet p "done" d
+  for g in a b c d; do eq "done" "$(status "$g")"; note "$g"; done
+  quiet p tick; gone c; for g in a b d; do whole "$g" "it has no commits: clean it yourself"; done
+}
+
+test_tidy_looks_only_at_done_goals() {
+  setup_repo; local g; echo 'exit 0' | ci; export PEFLEET_MAX_PARALLEL=9 PEFLEET_WATCH_SECS=0
+  for g in gate parked running; do
+    quiet p add "$g" "$g" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "final", "type": "gate"}]')"; behave "$g" "commit:$g.txt"
+  done
+  behave parked human; behave running working; quiet p tick; quiet p tick
+  git merge -q pefleet/gate; quiet p tick; quiet p tidy
+  for g in gate parked running; do ok test -d "$WT/$g"; ok has_branch "pefleet/$g"; done
+  eq "gate park running" "$(status gate) $(status parked) $(status running)"
+}
+
+terminal_test_tidy_leaves_a_busy_worker_alone() {
+  finished a; merged a
+  echo "working 50" > "$STUB/agents/pf-a"; quiet p tick; whole a "in main, its worker is working"
+  echo "blocked 51" > "$STUB/agents/pf-a"; quiet p tick; whole a "in main, its worker is at a dialog"; eq 0 "$(closed)"
+  echo "idle 52" > "$STUB/agents/pf-a"; quiet p tick; gone a
+}
+
+test_tidy_waits_for_an_errand() {
+  setup_repo; export PEFLEET_WATCH_SECS=0; echo 'exit 0' | ci
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "final", "type": "gate", "watch": ["ci"]}]')"
+  behave a commit:a.txt; quiet p tick; quiet p tick; eq gate "$(status a)"; note a
+  quiet p approve a; eq "done" "$(status a)"; broken_build; behave a working; quiet p tick; ok has_field a .errand; merged a; echo "idle 50" > "$STUB/agents/pf-a"; quiet p tidy; whole a "its worker is on an errand"
+}
+
+test_tidy_keeps_work_that_was_taken_over() {
+  existing_work; quiet adopt final --worktree "$OLD"; quiet p approve x; git merge -q feature/x
+  quiet p tick; eq "x: taken over: clean it yourself" "$(p tidy 2>/dev/null)"; ok test -d "$OLD"; eq "done" "$(status x)"
+  ok quiet p clean x; quiet p tick; eq "" "$(status x)"; ok has_branch feature/x
+  has "$(log)" "the branch feature/x is kept: pefleet did not create it"
+}
+
+test_tidy_keeps_branches_that_others_use() {
+  setup_repo; git branch mine; git branch shared; finished a b
+  quiet p add c "C" --branch mine; behave c commit:c.txt; quiet p tick; quiet p tick; eq "done" "$(status c)"
+  merged a; merged b; git merge -q --no-edit mine
+  quiet p add d "D" --cwd "$WT/a"; export PEFLEET_WORKTREE=0; behave d working; quiet p tick; export PEFLEET_WORKTREE=1
+  eq running "$(status d)"; whole a "d works in its worktree"
+  eq "" "$(status b)$(status c)"; ng has_branch pefleet/b; ok has_branch mine; ng test -e "$WT/c"
+  has "$(log)" "the branch mine is kept: pefleet did not create it"
+  finish d; quiet p tick; quiet p tick; eq "" "$(status a)"
+}
+
+test_tidy_keeps_the_branch_that_other_goals_start_from() {
+  finished a; merged a; export PEFLEET_BASE=pefleet/a; quiet p tick; eq "" "$(status a)"; ok has_branch pefleet/a
+  has "$(log)" "the branch pefleet/a is kept: other goals start from it (PEFLEET_BASE)"
+}
+
+test_tidy_keeps_goals_without_a_target() {
+  # As pefleet.sh left them
+  finished a b; merged a; merged b; set_queue 'del(.goals[0].target) | .goals[1].target = "gone"'; quiet p tick
+  whole a "it has no target branch: clean it yourself"; whole b "its target branch gone does not exist: clean it yourself"
+}
+
+test_tidy_keeps_a_worktree_that_others_work_in_under_another_name() {
+  finished a; merged a; ln -s "$WT" "$T/link"
+  PEFLEET_WORKTREE=0 quiet p add d "D" --cwd "$T/link/a"; behave d working; PEFLEET_WORKTREE=0 quiet p tick
+  eq running "$(status d)"; whole a "d works in its worktree"
+  # A goal that a person has set to done can still have a busy worker
+  quiet p "done" d; quiet p tick; whole a "d works in its worktree"
+  echo "idle 50" > "$STUB/agents/pf-d"; quiet p tick; gone a
+}
+
+test_tidy_takes_a_goal_that_has_landed() {
+  at_trunk_gate a; note a; quiet p approve a; quiet p tick; finish a; quiet p tick
+  has "$(log)" "trunk/land: main moved from"; gone a; ok test -f a.txt
+}
+
+test_tidy_does_not_take_commits_of_others_for_the_work() {
+  setup_repo; export PEFLEET_WATCH_SECS=0; quiet p add a "A"; behave a working; quiet p tick
+  git commit -q --allow-empty -m "by somebody else"; git -C "$WT/a" merge -q --ff-only main
+  finish a; quiet p tick; eq "done" "$(status a)"; note a; whole a "it has no commits: clean it yourself"
+  # Work from before a reset says nothing about what comes after it
+  quiet p reset a; behave a commit:a.txt; sleep 1; quiet p tick; quiet p tick; eq "done" "$(status a)"; merged a
+  has "$(p list)" "in main, cleaned up in the next round"
+  quiet p reset a; behave a "done"; quiet p tick; quiet p tick; eq "done" "$(status a)"; whole a "it has no commits: clean it yourself"
+}
+
+test_tidy_takes_a_chain_from_its_end() {
+  finished a; quiet p add b "B" --after a; behave b working; merged a; quiet p tick; eq running "$(status b)"
+  # The worktree is of no use to b, but the queue names a, and b may start from its branch
+  eq "done" "$(status a)"; ng test -e "$WT/a"; ok has_branch pefleet/a; has "$(p list)" "in main, needed by b"; finish b; ( cd "$WT/b" && git commit -q --allow-empty -m more )
+  quiet p tick; eq "done" "$(status b)"; eq "done" "$(status a)"; ok has_branch pefleet/a
+  note b; merged b; quiet p tick; gone b; gone a
+}
+
+test_tidy_does_not_follow_targets_from_goal_to_goal() {
+  finished a; quiet p add b "B" --base pefleet/a; behave b commit:b.txt; quiet p tick; quiet p tick; eq "done" "$(status b)"
+  note b; merged a; merged b; quiet p tick
+  whole b "not in pefleet/a yet"
+  quiet p clean b; quiet p tick; eq "" "$(status a)$(status b)"; ok has_branch pefleet/b
+}
+
+test_tidy_goes_on_after_a_crash() {
+  finished a b c d; local g; for g in a b c d; do merged "$g"; done
+  # git is done, and the queue does not know it yet
+  set_queue '.goals[0] |= (.cleaning = .workdir | del(.workdir))'; git worktree remove "$WT/a"
+  # The branch is still there, with and without the entry on the disk
+  export PEFLEET_TIDY=0; quiet p clean b c
+  jq '.goals[] | select(.id == "b")' "$PEFLEET_HOME/queue.json" > "$PEFLEET_HOME/goals/b/goal.json"
+  git branch -q -D pefleet/c
+  # Half of the files are gone
+  rm "$WT/d/README.txt"
+  ng quiet p tidy; gone a; gone b; gone c; whole d ""; has "$(field d .kept.why)" "$WT/d"
+}
+
+test_tidy_keeps_a_file_that_is_not_its_own() {
+  finished a; merged a; echo '{"id": "a"}' > "$PEFLEET_HOME/goals/a/goal.json"; quiet p tick; quiet p tick
+  eq "done" "$(status a)"; ok has_branch pefleet/a; eq '{"id": "a"}' "$(cat "$PEFLEET_HOME/goals/a/goal.json")"
+  has "$(p list)" "goal.json is not from pefleet"; eq 1 "$(notices "cannot be cleaned up")"
+  rm "$PEFLEET_HOME/goals/a/goal.json"; quiet p tick; gone a
+}
+
+test_ids_of_goals_that_have_left() {
+  existing_work; rm -f "$T/steps.json"; finished a; merged a; quiet p tick; gone a
+  local out; out=$(p add a "again" 2>&1); eq "" "$(status a)"
+  has "$out" "a was finished before, and its notes are in $PEFLEET_HOME/goals/a. Use another ID, or delete them with: PEFLEET_HOME=$PEFLEET_HOME pefleet rm a"
+  steps_file '[{"name": "impl", "prompt": "I"}]' > /dev/null
+  out=$(p adopt a "A" --steps-file "$T/steps.json" --branch feature/x --at impl --worktree "$OLD" 2>&1); has "$out" "a was finished before"; eq "" "$(status a)"
+  out=$(p add b "B" --after a 2>&1); eq "" "$(status b)"
+  has "$out" "b: unknown goal in after: a"; has "$out" "a is finished and has left the queue (see $PEFLEET_HOME/goals/a/goal.json)"
+  eq "Deleted the notes of a, which had left the queue" "$(p rm a)"; ng test -e "$PEFLEET_HOME/goals/a"; ng quiet p rm a
+  ok quiet p add a "again"
+}
+
+test_run_stays_until_local_work_is_merged() {
+  export PEFLEET_WAIT_HUMAN=1; finished a; export PEFLEET_TICK_SECS=1; start_run
+  ok wait_until grep -q "not in their target branch yet: a. If they were squashed or rebased: PEFLEET_HOME=$PEFLEET_HOME pefleet clean a" "$PEFLEET_HOME/pefleet.log"
+  sleep 2; eq 1 "$(log | grep -c "not in their target")"; merged a; ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
+}
+
+test_run_stays_while_git_does_not_answer() {
+  export PEFLEET_WAIT_HUMAN=1; finished a; export PEFLEET_TICK_SECS=1; mv "$T/repo/.git" "$T/aside"; start_run
+  ok wait_until grep -q "cannot be cleaned up yet: a (git does not list the branches of $T/repo). To take a goal out of the queue as it is: PEFLEET_HOME=$PEFLEET_HOME pefleet rm ID" "$PEFLEET_HOME/pefleet.log"
+  sleep 2; eq 1 "$(log | grep -c "cannot be cleaned up yet")"; mv "$T/aside" "$T/repo/.git"; merged a
+  ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
+}
+
+test_run_does_not_stay_for_work_that_was_pushed() {
+  export PEFLEET_WAIT_HUMAN=1; setup_repo
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "pr", "prompt": "P", "push": true}]')"
+  behave a commit:a.txt; start_run; ok wait_until is_status a "running"; ok wait_until test -e "$WT/a/a.txt"; behave a "done"
+  ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"
+  has "$(log)" "TIDY not cleaned up, because pefleet does not see them in their target branch: a. If they are merged: PEFLEET_HOME=$PEFLEET_HOME pefleet clean a"
+}
+
+# Something happens right before git is called like this, once. $1: part of the arguments, $2: what happens
+before_git() {
+  local path="$PATH"; mkdir -p "$T/bin"; printf '%s\n' "$2" > "$T/happens"
+  { echo '#!/usr/bin/env bash'
+    echo "export PATH='$path' PEFLEET_TIDY=0"
+    echo "case \"\$*\" in *'$1'*) [ -e '$T/happened' ] || { touch '$T/happened'; ( unset GIT_DIR; . '$T/happens' ) > '$T/happens.log' 2>&1 < /dev/null; } ;; esac"
+    echo 'exec git "$@"'; } > "$T/bin/git"
+  chmod +x "$T/bin/git"; export PATH="$T/bin:$PATH"
+}
+
+terminal_test_tidy_notices_a_reset_while_the_worktree_goes() {
+  finished a; merged a; before_git "worktree remove" "'$PEFLEET' reset a"; behave a working
+  quiet p tick; ok test -e "$T/happened"
+  has "$(log)" "INFO a: its worktree was removed, but a person has changed the goal in the meantime"
+  eq pending "$(status a)"; ok has_branch pefleet/a; eq 1 "$(closed)"
+  # Unlike the stand-in, a real terminal ends the worker with its place
+  [ "$PEFLEET_BACKEND" = rex ] || agent_exits pf-a
+  quiet p tick; eq running "$(status a)"; ok test -e "$WT/a/a.txt"; eq 0 "$(log | grep -c TIDY)"
+}
+
+test_tidy_notices_a_goal_that_builds_on_this_one() {
+  # While git says what is merged, and the worktree has gone already
+  finished a; merged a; PEFLEET_TIDY=0 quiet p clean a
+  before_git "--merged" "'$PEFLEET' add b B --after a"; behave b working
+  quiet p tidy; eq "done" "$(status a)"; ok has_branch pefleet/a; ng test -e "$PEFLEET_HOME/goals/a/goal.json"; ok quiet p check
+  quiet p rm b; quiet p tidy; gone a
+}
+
+test_tidy_notices_a_goal_that_starts_from_the_branch() {
+  finished a; merged a; PEFLEET_TIDY=0 quiet p clean a
+  before_git "--merged" "'$PEFLEET' add b B --base pefleet/a"; behave b working
+  quiet p tidy; ok test -e "$T/happened"; eq "done" "$(status a)"; ok has_branch pefleet/a
+}
+
+test_tidy_notices_a_worker_that_starts_meanwhile() {
+  finished a b; merged a; merged b; before_git "worktree remove" "echo 'working 50' > '$STUB/agents/pf-b'"
+  quiet p tick; gone a; whole b "in main, its worker is working"
+}
+
+test_tidy_that_takes_long_goes_on_in_the_next_round() {
+  finished a b; merged a; merged b; export PEFLEET_TICK_SECS=1; before_git "worktree remove" "sleep 2"
+  quiet p tick; ng test -e "$WT/a"; whole b "cleaned up in the next round"; rm "$T/happened"
+  quiet p run; gone a; gone b
+}
+
+test_tidy_notices_a_commit_at_the_last_moment() {
+  finished a; merged a; PEFLEET_TIDY=0 quiet p clean a; git checkout -q pefleet/a; git commit -q --allow-empty -m late; local late; late=$(git rev-parse HEAD)
+  git switch -q main; git branch -q -f pefleet/a "$late~1"
+  before_git "update-ref" "git -C '$T/repo' branch -f pefleet/a $late"
+  quiet p tidy; ok test -e "$T/happened"; eq "$late" "$(git rev-parse pefleet/a)"; eq "done" "$(status a)"; eq 0 "$(notices)"
+  # Nothing proves that the new commit is merged. A person has cleaned the goal, so it leaves, and the branch stays
+  quiet p tidy; eq "$late" "$(git rev-parse pefleet/a)"; eq "" "$(status a)"
+}
+
+test_tidy_without_git_does_nothing() {
+  finished a; merged a; mkdir "$T/bin"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/git"; chmod +x "$T/bin/git"
+  PATH="$T/bin:$PATH" quiet p tick; whole a "cleaned up in the next round"; eq 0 "$(log | grep -c "KEEP\|TIDY")"
+}
+
+test_wait_reports_what_cannot_be_cleaned_up() {
+  finished a; quiet p wait --timeout-min 0; merged a; echo x > "$WT/a/draft"; quiet p tick
+  eq kept "$(p wait --json --timeout-min 0 | jq -r '.. | .event? // .kind? // empty' | head -1)"
 }
 
 # --- The session for a person ---------------------------------------------------
