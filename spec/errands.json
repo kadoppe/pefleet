@@ -106,6 +106,32 @@
     "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": true}}]
   },
   {
+    "name": "an errand needs no slot, so it can also start while running goals take all of them",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "watched_at": 9999,
+          "errand_wait": true
+        },
+        {"id": "b", "prompt": "do b", "status": "running"}
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "change": {"a": {"set": {"watched_at": 10000}, "unset": ["errand_wait"]}},
+    "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": true}}]
+  },
+  {
     "name": "an errand had to wait, and still has to",
     "now": 10000,
     "queue": {

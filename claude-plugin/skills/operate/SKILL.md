@@ -12,9 +12,9 @@ You do the looking, and the person decides. A goal that waits for a person block
 1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
 2. Run `pefleet help`.
    - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
-   - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the README. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
+   - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
 3. Run `pefleet check`. It prints the directory with the state, called STATE here. If there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
-4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the README of the installed version. Find its sections with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If there is none for that version, take `main` in place of `v<version>`.
+4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
 5. Talk to the person in the language that they use.
 
 ## Take over
@@ -30,7 +30,7 @@ If `pefleet help` lists `orchestrate`, the person can use it to start a session 
 ## The daemon
 
 - **Start it if the person wants the queue to run.** It starts an agent for every goal that can go, up to the limit in the settings. A question about the state is no such wish. Say that it is not running, and offer it.
-- If `pefleet help` lists `start`, use that. **Otherwise ask the person to run `pefleet run` in a terminal that stays open**, and say which kind, see "Requirements" in the README. Do not run it as a background command of yours. It may end with your session.
+- If `pefleet help` lists `start`, use that. **Otherwise ask the person to run `pefleet run` in a terminal that stays open**, and say which kind, see "Requirements" in the documentation. Do not run it as a background command of yours. It may end with your session.
 - `pefleet stop` ends only the daemon. Workers and the queue stay. Do not use it while a goal is `launching`. If somebody else has started the daemon, ask first.
 - `stop` can return before the daemon has ended. If a start then says `already running`, try that again a little later. **Do not call `stop` a second time.** That kills the daemon in the middle of what it is finishing.
 - A change of the settings needs a stop and a start.
@@ -43,7 +43,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 - Use `--timeout-min` if the person wants to be reminded, or if your session limits how long background commands may run.
 - `no_daemon`: tell the person, and do not wait again before one runs. `wait` says this only once and is silent after that. If somebody is about to start a daemon, look with a short `--timeout-min` until `timeout` says that it runs. `run_finished` is the normal end.
 - If the same `error` comes again, it lasts, and would end every call. Report it, and wait again only when its cause is gone.
-- "Letting an agent look after the queue" in the README has all events.
+- "Letting an agent look after the queue" in the documentation has all events.
 - Not every event is worth a message. If a goal is done and nobody has to do anything, one line is enough.
 - Stop your own `wait` when somebody else takes over.
 
@@ -90,7 +90,7 @@ If the goal has passed that point, do not send it back for this. All later steps
 - If it is parked for the same reason again, do not try the same again. Find the cause, or ask.
 - `done` skips every check and all steps that are left. `reset` begins from the first step. Both only if the person wants that.
 
-"Dealing with a parked goal" in the README has the details.
+"Dealing with a parked goal" in the documentation has the details.
 
 ## Not without being told
 
