@@ -19,7 +19,7 @@ use std::sync::{PoisonError, RwLock, RwLockWriteGuard};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use crate::drivers::program::apart;
+use crate::drivers::program::{apart, before_fork};
 use crate::engine;
 use crate::files::{self, lock_file, pid_file, read_pid};
 use crate::settings::Given;
@@ -252,6 +252,7 @@ pub fn start(given: &Given, home: &Path, log: &Path) -> Result<Started, String> 
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err);
+    before_fork();
     let mut child = apart(&mut command).spawn().map_err(|error| {
         failed(format!(
             "cannot run {}: {error}",

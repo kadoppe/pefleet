@@ -140,6 +140,49 @@ fn whoever_takes_work_over_can_say_what_the_person_has_to_decide() {
 }
 
 #[test]
+fn a_note_of_a_gate_names_the_same_things_as_the_request_of_a_step() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        const NAMES: &str = "{{id}} {{branch}} {{base}} {{target}} {{state}}/design.md";
+        let note = format!("{NAMES} {{{{other}}}}");
+        let prompts = s.home().join("prompts");
+        fs::create_dir_all(&prompts).unwrap();
+        fs::write(prompts.join("work.md"), NAMES).unwrap();
+        s.steps(&json!([
+            {"name": "impl", "prompt_file": "work.md"},
+            {"name": "look", "type": "gate", "note": note},
+        ]));
+        let notify = s.home().join("extensions/notify");
+        s.extension("notify", "printf '%s' \"$2\" > \"$0.said\"");
+        s.set("PEFLEET_NOTIFY", notify.to_str().unwrap());
+
+        s.run("add a A --steps-file steps.json");
+        let base = s.tip("main").trim().to_string();
+        let file = s.goal_dir("a").join("design.md");
+        let names = format!("a pefleet/a {base} main {}", file.display());
+        s.behave("a", "commit:work.txt");
+        s.run("tick");
+        let request = s.last_request("a");
+        assert!(request.contains(&format!("\n{names}\n")), "{request}");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+
+        let shown = format!("{names} {{{{other}}}}");
+        let list = s.run("list");
+        assert!(list.contains(&format!("s: {shown}\n")), "{list}");
+        let gate: Value = serde_json::from_str(&s.run("gates")).unwrap();
+        assert_eq!(gate["note"], json!(shown));
+        // `top` draws this object.
+        let state: Value = serde_json::from_str(&s.run("state")).unwrap();
+        let need = &state["goals"][0]["needs_person"];
+        assert_eq!(need["text"], json!(shown));
+        let said = fs::read_to_string(notify.with_extension("said")).unwrap();
+        assert_eq!(said, format!("2/2 look  {shown}"));
+        assert_eq!(s.goal("a")["steps"][1]["note"], json!(note));
+    });
+}
+
+#[test]
 fn a_change_of_documents_opens_a_gate_and_anything_else_waits() {
     play_on_one_terminal(|s| {
         s.repository();

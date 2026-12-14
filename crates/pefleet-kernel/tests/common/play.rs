@@ -789,9 +789,14 @@ impl Player {
             goal["steps"] =
                 json!([{"name": "land", "prompt": "p", "resources": ["port"], "past_limit": true}]);
         }
+        if self.rng.chance(80) {
+            let item = format!("x:{}", self.rng.below(2));
+            goal["from"] = json!({"url": format!("https://x.invalid/{item}"), "item": item});
+        }
         let goal = goal.as_object().unwrap().clone();
         let place = self.rng.chance(50).then(|| self.spot()).flatten();
-        Event::Add { goal, place }
+        let again = self.rng.chance(50);
+        Event::Add { goal, place, again }
     }
 
     /// A place in the queue, possibly a senseless one

@@ -1,0 +1,108 @@
+{
+  "issue": {
+    "item": "x:67",
+    "url": "https://x.invalid/67",
+    "open": true,
+    "title": "a title",
+    "text": "a text",
+    "author": {"id": "x:1", "name": "ada"},
+    "edits": [],
+    "accepted": null
+  },
+  "cases": [
+    {
+      "name": "a person on the list has written it",
+      "people": ["x:1", "x:2"],
+      "written": "ada"
+    },
+    {
+      "name": "a person on the list has written it, and another one has changed it",
+      "people": ["x:1", "x:2"],
+      "issue": {"edits": [{"by": {"id": "x:2", "name": "bob"}, "at": 5000}]},
+      "written": "ada"
+    },
+    {
+      "name": "it is closed",
+      "people": ["x:1", "x:2"],
+      "issue": {"open": false, "accepted": {"by": {"id": "x:1", "name": "ada"}, "at": 9000}},
+      "refuse": "it is closed"
+    },
+    {
+      "name": "nobody is on the list: that means nobody and not everybody",
+      "people": [],
+      "issue": {"accepted": {"by": {"id": "x:1", "name": "ada"}, "at": 9000}},
+      "refuse": "the list of people whose issues count is empty"
+    },
+    {
+      "name": "a stranger has written it",
+      "people": ["x:1", "x:2"],
+      "issue": {"author": {"id": "x:9", "name": "eve"}},
+      "refuse": "nobody on the list of people has accepted it, and eve (x:9), who is not on it, has written or changed it"
+    },
+    {
+      "name": "the list has IDs, so a name does not count",
+      "people": ["ada", "x:10"],
+      "refuse": "nobody on the list of people has accepted it, and ada (x:1), who is not on it, has written or changed it"
+    },
+    {
+      "name": "a stranger has changed the issue of a person on the list",
+      "people": ["x:1", "x:2"],
+      "issue": {"edits": [{"by": {"id": "x:1", "name": "ada"}, "at": 4000}, {"by": {"id": "x:9", "name": "eve"}, "at": 5000}]},
+      "refuse": "nobody on the list of people has accepted it, and eve (x:9), who is not on it, has written or changed it"
+    },
+    {
+      "name": "a person on the list has accepted the issue of a stranger",
+      "people": ["x:1", "x:2"],
+      "issue": {"author": {"id": "x:9", "name": "eve"}, "accepted": {"by": {"id": "x:2", "name": "bob"}, "at": 9000}},
+      "accepted": "bob"
+    },
+    {
+      "name": "a stranger has accepted the issue of a stranger",
+      "people": ["x:1", "x:2"],
+      "issue": {"author": {"id": "x:9", "name": "eve"}, "accepted": {"by": {"id": "x:9", "name": "eve"}, "at": 9000}},
+      "refuse": "nobody on the list of people has accepted it, and eve (x:9), who is not on it, has written or changed it"
+    },
+    {
+      "name": "a stranger has accepted the issue of a person on the list, which needs that of nobody",
+      "people": ["x:1", "x:2"],
+      "issue": {"accepted": {"by": {"id": "x:9", "name": "eve"}, "at": 9000}},
+      "written": "ada"
+    },
+    {
+      "name": "the author has changed the text after it was accepted",
+      "people": ["x:1", "x:2"],
+      "issue": {"author": {"id": "x:9", "name": "eve"}, "edits": [{"by": {"id": "x:9", "name": "eve"}, "at": 9001}], "accepted": {"by": {"id": "x:1", "name": "ada"}, "at": 9000}},
+      "refuse": "eve (x:9) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again"
+    },
+    {
+      "name": "the author has changed the text while the person may have read it",
+      "people": ["x:1", "x:2"],
+      "issue": {"author": {"id": "x:9", "name": "eve"}, "edits": [{"by": {"id": "x:9", "name": "eve"}, "at": 8401}], "accepted": {"by": {"id": "x:1", "name": "ada"}, "at": 9000}},
+      "refuse": "eve (x:9) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again"
+    },
+    {
+      "name": "the author has changed the text 10 minutes before",
+      "people": ["x:1", "x:2"],
+      "issue": {"author": {"id": "x:9", "name": "eve"}, "edits": [{"by": {"id": "x:9", "name": "eve"}, "at": 8400}], "accepted": {"by": {"id": "x:1", "name": "ada"}, "at": 9000}},
+      "accepted": "ada"
+    },
+    {
+      "name": "one late change is enough, wherever it is in the list",
+      "people": ["x:1", "x:2"],
+      "issue": {"author": {"id": "x:9", "name": "eve"}, "edits": [{"by": {"id": "x:9", "name": "eve"}, "at": 9500}, {"by": {"id": "x:9", "name": "eve"}, "at": 2000}, {"by": {"id": "x:2", "name": "bob"}, "at": 9600}], "accepted": {"by": {"id": "x:1", "name": "ada"}, "at": 9000}},
+      "refuse": "eve (x:9) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again"
+    },
+    {
+      "name": "people on the list can change the text after it was accepted",
+      "people": ["x:1", "x:2"],
+      "issue": {"author": {"id": "x:9", "name": "eve"}, "edits": [{"by": {"id": "x:2", "name": "bob"}, "at": 9500}], "accepted": {"by": {"id": "x:1", "name": "ada"}, "at": 9000}},
+      "accepted": "ada"
+    },
+    {
+      "name": "somebody has changed the issue of a person on the list after it was accepted",
+      "people": ["x:1", "x:2"],
+      "issue": {"edits": [{"by": {"id": "x:9", "name": "eve"}, "at": 9500}], "accepted": {"by": {"id": "x:1", "name": "ada"}, "at": 9000}},
+      "refuse": "eve (x:9) has changed the text after it was accepted, or less than 10 minutes before. Read it and accept it again"
+    }
+  ]
+}

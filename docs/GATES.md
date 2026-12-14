@@ -14,7 +14,8 @@ pefleet reject search "Include tags in the search"
 # Go back to a step you name
 pefleet reject search "Compare the options again" --to design
 
-# Read the feedback from standard input
+# Read the feedback from a file, or from standard input
+pefleet reject search --prompt-file review.txt
 pefleet reject search - < review.txt
 ```
 
@@ -147,10 +148,10 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
    ```
 
    ```json
-   {"goal":"search","gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
+   {"goal":"search","from":null,"gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
 
-   If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, `note` begins with that text.
+   If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, `note` begins with that text. [Placeholders](PIPELINES.md#prompt-files-and-rules) in the note of the pipeline are replaced already.
 
 2. Write the verdict to a file in `$PEFLEET_HOME/verdicts/`. Use another name first, then rename it to `*.json` with `mv`, so that pefleet never reads half a file.
 

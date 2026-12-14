@@ -36,7 +36,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
 | `any_branch` | `true` lets the step end on a branch other than that of the goal, for example to split the work. Everything still has to be committed |
 | `hold` | For a gate: `true` keeps resources while it waits |
-| `note` | For a gate: a short note shown to the person |
+| `note` | For a gate: a short note shown to the person. It can contain [placeholders](#prompt-files-and-rules), such as `read {{state}}/design.md` |
 | `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves) |
 | `watch`, `watch_checks` | For a gate: programs that look after the goal while it waits. See [Watching goals that wait](EXTENSIONS.md#watching-goals-that-wait) |
 
@@ -55,6 +55,8 @@ A prompt file is read when the step starts, so an edit of your own files applies
 | `{{base}}` | The commit the branch started from. For a branch that already existed, the commit it shares with the starting point of the goal |
 | `{{target}}` | The branch the work is meant for, for example as the base of a pull request: the goal's `base` or `PEFLEET_BASE`, without the name of the remote. With `HEAD`, the branch that is checked out in `cwd` when the worktree is created. Tags and commits are not branches, so the goal has none then |
 | `{{state}}` | `$PEFLEET_HOME/goals/<goal ID>`, a directory for files that do not belong in the repository |
+
+The same placeholders count in the `note` of a gate, so it can say where a file of the goal is. They are replaced when pefleet shows the note, also in notifications and for other programs, and `queue.json` keeps the note as you wrote it. A request with a placeholder that has no value is not sent, but a note shows such a placeholder as it is. It also shows `{{target}}` as it is if the goal has no worktree. The notes of the shipped pipelines use this: those of `full-pr` and `full-trunk` name the file with the design, and those of `full-trunk` and `quick-trunk` the branch that the work goes to.
 
 Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
 
@@ -130,6 +132,7 @@ Good to know:
 - If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on. If it was `accept` that ran it, the goal stays parked. Use `accept` again, or `approve` if it is [back at its gate](#back-to-the-gate) by then.
 - `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it, or until it goes [back to its gate](#back-to-the-gate). If `suite` has [several places](CONCEPTS.md#several-places), it blocks only one of them, and other goals can still run their `suite`. See [How long resources are held](CONCEPTS.md#how-long-resources-are-held).
 - A goal with `--after` starts when the other one has landed, from that result. If you use `done` on the other goal instead, the new one starts from work that is not on the trunk, and you are asked before it lands.
+- If a goal started at a step of another one, as with `--after ID@await-review`, and you rejected that one later, do not use `accept`: it lands what you have rejected. The reason names the command to use instead. See [When the other goal is rejected](CONCEPTS.md#when-the-other-goal-is-rejected).
 - A goal that started from a tag, a commit or a detached HEAD has no branch to land on, and is parked when `land` begins. Stop the daemon, set `target` of the goal in `queue.json`, start the daemon, and use `continue`.
 
 #### Back to the gate

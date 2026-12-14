@@ -165,7 +165,7 @@ pefleet adopt tags "Add tags to bookmarks" --pipeline quick-pr --at impl --branc
 
 `--at` names a gate or a work step:
 
-- At a gate, the goal waits there for you. With `--note TEXT`, you also get a notification with that text, and the text stands before the note of the gate in `list`, `gates` and `state`. It is about this one stop: after `approve` or `reject`, it is gone, also if the goal comes back to the gate.
+- At a gate, the goal waits there for you. With `--note TEXT`, you also get a notification with that text, and the text stands before the note of the gate in `list`, `gates` and `state`. pefleet shows it as you typed it, without replacing placeholders. It is about this one stop: after `approve` or `reject`, it is gone, also if the goal comes back to the gate.
 - At a work step, it is `waiting`, and the next round gives that step to the worker.
 - At a work step with `--park REASON`, it is parked there. `list` shows the reason. `continue` gives the whole step to the worker. `accept` works only after that, because the worker has not declared anything to pefleet yet.
 
@@ -175,6 +175,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 |---|---|
 | `--pipeline NAME`, `--steps-file JSON` | The steps. One of the two is required |
 | `--at STEP` | Where the goal is. Required |
+| `--prompt-file FILE` | Read the prompt [from a file](REFERENCE.md#a-text-from-a-file), in place of `<prompt>` |
 | `--branch NAME` | The branch, which has to exist locally. Required. `adopt` never creates one, and neither does pefleet later if this one is deleted |
 | `--worktree PATH` | The worktree of the work. It is used where it is. Without it, the next work step creates one at the usual place |
 | `--agent NAME\|PANE` | A running agent in that worktree, by its name or its pane ID. Herdr only. pefleet renames it to `pf-<goal ID>`. Without it, the next work step starts a new worker. Until then, there is nobody for errands, so the watchers of a gate do not run |
@@ -189,7 +190,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 Before you use it:
 
 - Stop whatever has driven the work so far. pefleet cannot see another orchestrator.
-- Put files that earlier steps would have left outside the repository, such as `design.md` or `prs.json`, into `$PEFLEET_HOME/goals/<goal ID>/`. Do it first: a running daemon can start the step within seconds.
+- Put files that earlier steps would have left outside the repository, such as `design.md` or `prs.json`, into `$PEFLEET_HOME/goals/<goal ID>/`. The note of a shipped gate can name `design.md` too, whether it is there or not. Do it first: a running daemon can start the step within seconds.
 - If you have updated pefleet, restart the daemon. An old one does not know that a goal can have its worktree elsewhere.
 
 `adopt` checks everything before it changes anything. Among other things, it refuses

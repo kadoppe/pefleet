@@ -489,6 +489,8 @@ pub fn beside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> J
 pub struct Screen {
     input: RawFd,
     output: RawFd,
+    /// How the terminal was before all of this
+    before: libc::termios,
     depth: Depth,
     shown: Option<Grid>,
     stop: &'static AtomicBool,
@@ -529,34 +531,88 @@ impl Screen {
         // Whoever ends this from outside must not find a changed terminal, so this comes first.
         let stop = stop::listen_all();
         give_back_on_panic();
-        *open() = Some(Open {
-            input,
-            output,
-            before,
-            thread: thread::current().id(),
-        });
         let screen = Screen {
             input,
             output,
+            before,
             depth,
             shown: None,
             stop,
             typed: Vec::new(),
         };
-        let mut raw = before;
+        screen.take_keys_at_once()?;
+        screen.begin()?;
+        Ok(screen)
+    }
+
+    /// From now on, the terminal has to be given back.
+    fn take_keys_at_once(&self) -> Result<(), String> {
+        *open() = Some(Open {
+            input: self.input,
+            output: self.output,
+            before: self.before,
+            thread: thread::current().id(),
+        });
+        let mut raw = self.before;
         // No echo, no waiting for the end of a line. Ctrl-C and the like come as keys.
         raw.c_lflag &= !(libc::ECHO | libc::ICANON | libc::ISIG | libc::IEXTEN);
         raw.c_iflag &= !(libc::IXON | libc::ICRNL);
         raw.c_cc[libc::VMIN] = 1;
         raw.c_cc[libc::VTIME] = 0;
         // SAFETY: the pointer is valid for the time of the call.
-        if unsafe { libc::tcsetattr(input, libc::TCSANOW, &raw) } != 0 {
-            return Err(cannot("set up"));
+        if unsafe { libc::tcsetattr(self.input, libc::TCSANOW, &raw) } != 0 {
+            let error = io::Error::last_os_error();
+            return Err(format!("cannot set up the terminal: {error}"));
         }
-        // The second screen, without a cursor and without a break at the end of a line
-        send(output, "\x1b[?1049h\x1b[?25l\x1b[?7l", Some(stop))
-            .map_err(|error| format!("cannot write to the terminal: {error}"))?;
-        Ok(screen)
+        Ok(())
+    }
+
+    /// The second screen, without a cursor and without a break at the end of a line
+    fn begin(&self) -> Result<(), String> {
+        self.write("\x1b[?1049h\x1b[?25l\x1b[?7l")
+    }
+
+    fn write(&self, text: &str) -> Result<(), String> {
+        send(self.output, text, Some(self.stop))
+            .map_err(|error| format!("cannot write to the terminal: {error}"))
+    }
+
+    /// Give the terminal back for as long as `work` takes, for a program that the person wants to see, and then take it
+    /// again. If `work` returns a text, it goes below what the program has left there, and the person presses a key when
+    /// they have read it. What was typed before that counts for nobody.
+    ///
+    /// The program may leave the terminal in any state. A signal to end is noticed when `work` is over.
+    pub fn lend(&mut self, work: impl FnOnce() -> Option<String>) -> Result<(), String> {
+        let deaf = stop::Deaf::to_keys();
+        give_back();
+        let text = work();
+        // Somebody has stopped this together with the program, and has ended both from the shell. The terminal is that of
+        // the shell then, and to touch it would stop this again.
+        if self.is_told_to_end() && !self.is_in_front() {
+            return Err("told to end".into());
+        }
+        self.take_keys_at_once()?;
+        drop(deaf);
+        // SAFETY: this takes plain numbers.
+        unsafe { libc::tcflush(self.input, libc::TCIFLUSH) };
+        self.typed.clear();
+        self.shown = None;
+        self.write(USUAL)?;
+        if let Some(text) = text {
+            let text = text.replace(char::is_control, " ");
+            let between = if text.is_empty() { "" } else { "\r\n" };
+            self.write(&format!(
+                "\r\n{text}{between}\x1b[7mPress any key to go back\x1b[0m"
+            ))?;
+            while self.typed.is_empty() {
+                if self.is_told_to_end() || !self.read(1000) {
+                    return Err("the terminal is gone".into());
+                }
+            }
+            self.typed.clear();
+            self.write("\r\n")?;
+        }
+        self.begin()
     }
 
     /// Columns and lines, as they are now
@@ -659,6 +715,13 @@ impl Screen {
         }
     }
 
+    /// Does the terminal listen to this process, and not to another job of the shell? Also true if the shell has no jobs.
+    fn is_in_front(&self) -> bool {
+        // SAFETY: both only return a number.
+        let (front, own) = unsafe { (libc::tcgetpgrp(self.input), libc::getpgrp()) };
+        front == -1 || front == own
+    }
+
     /// Has a signal told pefleet to end?
     pub fn is_told_to_end(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
@@ -746,14 +809,17 @@ fn open() -> std::sync::MutexGuard<'static, Option<Open>> {
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Takes back what this or a pager that was killed has changed: colors, the keys, the mouse, the end of a line, the cursor
+const USUAL: &str = "\x1b[0m\x1b[?1l\x1b>\x1b[?1000l\x1b[?1006l\x1b[?7h\x1b[?25h";
+
 /// Make the terminal as it was. Does nothing the second time.
 fn give_back() {
     let Some(open) = open().take() else { return };
     // SAFETY: these take plain numbers. If the terminal does not take what is still on its way to it, that has to go, or
     // the next lines would wait for it forever.
     unsafe { libc::tcflush(open.output, libc::TCOFLUSH) };
-    let end = "\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
-    let _ = send(open.output, end, None);
+    let end = format!("\x1b[?2026l{USUAL}\x1b[?1049l");
+    let _ = send(open.output, &end, None);
     // What was typed and not read goes away, so that it does not end up in the shell.
     // SAFETY: the pointer is valid for the time of the call, and the system has filled in what is behind it.
     unsafe {

@@ -49,6 +49,7 @@ const LAYERS: &[&[&str]] = &[
         "setup",
         "tidy",
         "tokens",
+        "tracker",
         "verdicts",
     ],
     // Commands: what a person types and reads. First what other commands may use
@@ -61,6 +62,7 @@ const LAYERS: &[&[&str]] = &[
         "author",
         "change",
         "doctor",
+        "issues",
         "orchestrate",
         "top",
     ],

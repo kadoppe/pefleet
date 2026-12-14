@@ -36,6 +36,7 @@ pefleet cannot tell an agent from a person, so this is an agreement and not a lo
 - `--first` and `--ahead-of` take the turn of somebody else's goal. An agent uses them, also with `add`, only if you have said what comes first.
 - `--pipeline` can drop a check that somebody relies on, such as a run of the tests. An agent uses it only after you have changed the pipeline or said so.
 - It reads the answer of the command, and tells you which goals have been passed or wait longer.
+- It makes a goal from [an issue](ISSUES.md) with `--from`, and uses `--again` only if you have said so. It does not set the label that accepts an issue.
 - Workers do not change the queue, unless their goal says so.
 
 If you want to be asked each time, have the settings of your agent ask for `pefleet change`. `pefleet.log` has every change.
@@ -82,7 +83,7 @@ The daemon can go on meanwhile. All options of one call are done together, or no
 |---|---|---|
 | `--after a,b@STEP` | The goal waits for these too. For a goal that is in `after` already, the new entry takes the place of the old one: `--after a@review` waits only until `a` is at `review` | It starts |
 | `--not-after a,b` | It no longer waits for these | Always. Once the goal has started, this only tidies `queue.json` |
-| `--prompt TEXT` | Another prompt. The answer has the old one, because the log does not | It starts |
+| `--prompt TEXT`, `--prompt-file FILE` | Another prompt, or one [from a file](REFERENCE.md#a-text-from-a-file). The answer has the old one, because the log does not | It starts |
 | `--pipeline NAME` | The steps that it has not begun, from this [pipeline](PIPELINES.md#shipped-pipelines-and-checks) | It is done, or has begun a step with `past_limit` |
 | `--first` | Ahead of all others that are not done | It is done |
 | `--ahead-of ID` | Directly ahead of this one, unless it is ahead already | It is done |

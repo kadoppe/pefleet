@@ -399,6 +399,7 @@ fn keys(grid: &mut Grid, look: &Look, y: usize) {
     for (key, what) in [
         ("↑↓", "select"),
         ("enter", "open"),
+        ("d", "diff"),
         ("t", "longer"),
         ("T", "shorter"),
         ("m", movement),

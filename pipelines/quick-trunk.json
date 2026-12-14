@@ -2,7 +2,7 @@
   { "name": "impl", "prompt_file": "impl.md", "timeout_min": 180, "checks": ["review/ran"] },
   { "name": "suite", "prompt_file": "suite.md", "timeout_min": 180, "resources": ["suite"],
     "done_when": { "artifacts": ["{{state}}/suite.md"] }, "checks": ["suite/ran"] },
-  { "name": "await-review", "type": "gate", "note": "review the changes. Approving puts them on the trunk" },
+  { "name": "await-review", "type": "gate", "note": "review the changes. Approving puts them on {{target}}" },
   { "name": "land", "prompt_file": "land.md", "timeout_min": 180, "resources": ["suite", "land"], "past_limit": true,
     "checks": ["trunk/merged", "suite/ran", "trunk/land"] }
 ]

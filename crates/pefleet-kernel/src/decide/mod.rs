@@ -186,7 +186,7 @@ pub fn decide(
         Event::Finish { goal } => work.mark(goal, "done")?,
         Event::Reset { goal } => work.reset(goal)?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
-        Event::Add { goal, place } => work.add(goal, place.as_ref())?,
+        Event::Add { goal, place, again } => work.add(goal, place.as_ref(), *again)?,
         Event::Change {
             goal,
             after,
@@ -512,14 +512,21 @@ impl Work<'_> {
         let goal = self.goal(id);
         let label = goal.step_label();
         let mut body = label.clone();
-        if let Some(note) = goal.gate_note() {
+        if let Some(note) = goal.gate_note(self.config) {
             body += &format!("  {note}");
+        }
+        let rejected = self.queue.rejected_base_note(goal);
+        if let Some(rejected) = &rejected {
+            body += &format!("  ({rejected})");
         }
         let warned = goal.warned();
         if !warned.is_empty() {
             body += &format!("  ({warned})");
         }
         let mut place = label;
+        if let Some(rejected) = rejected {
+            place += &format!(" ({rejected})");
+        }
         let again = goal.look_again();
         // If it has come back to look again, the log says what it has given up.
         if *goal.get("released") == true && again.is_none() {
