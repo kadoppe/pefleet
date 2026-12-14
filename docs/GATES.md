@@ -1,0 +1,174 @@
+# Gates
+
+## Approving and rejecting
+
+```bash
+# Go on to the next step
+pefleet approve search
+
+# Go back to the work step before the gate
+pefleet reject search "Include tags in the search"
+
+# Go back to a step you name
+pefleet reject search "Compare the options again" --to design
+
+# Read the feedback from standard input
+pefleet reject search - < review.txt
+```
+
+- Both commands only change the queue. The next round gives the work to the worker, so you can run them while the daemon is running.
+- The feedback is saved in the queue and goes into the next request to the worker.
+- A rejection leaves the files and commits alone. The worker addresses the feedback on top of its earlier work.
+- The goal goes through all steps after that point again, including the gates.
+- `reject` also works on a parked goal. Without `--to` it goes back to the work step before the current one.
+
+## Gates that open by themselves
+
+A gate can name **conditions**, programs that look at the result in your place. If all of them agree, pefleet opens the gate and the goal goes on without you. In every other case it waits for you as usual. No shipped pipeline does this.
+
+**First, what can go wrong.** Nobody reads what passes such a gate, and with `trunk/land` after it, the work is on your branch when you wake up.
+
+- **A program cannot know whether a change is right.** A document can say something wrong. One line can switch off a login. A small change can remove the assertion that would have noticed a mistake.
+- **The shipped conditions look at the result, and not at the commits on the way to it.** If the worker commits a password and removes it again, it is still in the history that lands.
+- **Some documents are instructions.** Agents follow `CLAUDE.md`, prompts and everything that these name, and some programs read Markdown files or have them built in. pefleet knows only the usual names. You have to name the others in `PEFLEET_GATE_PROTECTED`.
+- **What a worker says is no evidence.** That all tests passed, or that users have to do nothing, is its own word. `suite/ran` only looks for a note of the worker. If it matters, let a [check](EXTENSIONS.md#checks) of your own run the tests in the step before the gate.
+- **This is no protection against a hostile agent.** There is no sandbox. A worker without permission checks can run `pefleet approve`, write a verdict, or change `queue.json` and the conditions. What this does is keep the normal work of a worker, such as edits, commits and merges, from opening a gate that should stay shut.
+
+**To switch it on,** name the conditions in the gate. For example, copy `quick-trunk.json` to `.pefleet/pipelines/` and change its gate, to let documents land while code waits for you:
+
+```json
+{ "name": "await-review", "type": "gate", "note": "review the changes", "approve_if": ["gate/docs"] }
+```
+
+Name the documents that agents and programs follow in `pefleet.conf`, and restart the daemon:
+
+```bash
+PEFLEET_GATE_PROTECTED='^(prompts|rules)/|(^|/)(skills|commands|agents)/|^CONTRIBUTING\.md$'
+```
+
+The gate is the only place to switch it on. Goals get a copy of their steps from `add`, so those in the queue stay as they are. Put the gate right before the step that lands. If there is another work step in between, nobody looks at what that one does. In the `-pr` pipelines, an opening merges nothing: the goal is done, goals that wait for it with `--after` start, and the pull request still waits for you.
+
+### Shipped conditions
+
+| Condition | Agrees if | Settings |
+|---|---|---|
+| `gate/docs` | only documents have changed, none of them is protected, and none can be run as a program | `PEFLEET_GATE_DOCS`: regular expression for the paths of documents. By default `\.(md\|markdown\|rst\|adoc)$` |
+| `gate/small` | at most 50 lines were added and deleted, taken together, no new line has more than 500 characters, and no changed file is protected | `PEFLEET_GATE_LINES`: another number. `PEFLEET_GATE_PROTECTED` is required here |
+
+- **`PEFLEET_GATE_PROTECTED`** is an extended regular expression for paths. Upper and lower case are the same, except for letters such as `Ä`. Use it also for what is dangerous in your project, such as `(^|/)(Cargo\.(toml|lock)|package(-lock)?\.json|Makefile)$|^(migrations|src/login)/`. Always protected are `CLAUDE.md`, `AGENTS.md`, `GEMINI.md` and `SKILL.md`, also as `CLAUDE.local.md` and the like, and every path with a name in it that begins with a dot, such as `.github/`. If one of these is a link, name the file behind it too.
+- Both compare the commit at the gate with the place where it has left `{{target}}`, so a merge of the trunk does not count as a change of the goal. If the branch that your `{{target}}` tracks (or that of `origin`, if it tracks none), or the one in `PEFLEET_BASE`, has the same name and more of the goal's commits, they take that one. What is already there lands too, and they do not count it. Branches of other remotes, such as a fork, do not matter.
+- Both leave it to you if lines do not show the change: binary files, files in Git LFS, links, submodules, a changed mode, and names with unusual characters. Also if the goal started from work that is not on `{{target}}` yet.
+- To try one on a goal that is at a gate, use `pefleet extension run gate/docs --goal ID`. It words the answer as for a check.
+
+### Conditions of your own
+
+A condition is an executable file below `$PEFLEET_HOME/extensions/gate/`, and its name in `approve_if` begins with `gate/`. No other extension is accepted there, because the `0` of a check does not mean that nobody has to look. It is run and limited in time like a check, and gets [the same variables](EXTENSIONS.md#checks). `PEFLEET_STEP` is the gate, and `PEFLEET_STEP_COMMIT` the commit to judge.
+
+| Exit code | Meaning |
+|---|---|
+| `0` | It agrees. The first line of the output says why, for the log |
+| `20` | A person decides. The first line says why |
+| Any other, or too slow | A person decides too. The worker never hears of it, also not with `10` |
+
+```bash
+#!/usr/bin/env bash
+# .pefleet/extensions/gate/nothing-to-do: the changelog must not ask users to do something
+# Without this variable and --text, the repository of the worker could hide a change.
+export GIT_NO_REPLACE_OBJECTS=1
+changes=$(git diff-tree -p --text --no-textconv "$PEFLEET_GOAL_BASE" "$PEFLEET_STEP_COMMIT" -- changelog.d) || exit 1
+if grep -q '^+.*What you have to do' <<<"$changes"; then echo "users have to do something"; exit 20; fi
+echo "the changelog asks for nothing"
+```
+
+This one is only useful as a veto next to another one, as in `["gate/small", "gate/nothing-to-do"]`: a worker can forget to write it down.
+
+- **Never run or trust what the worker controls:** scripts, hooks and configuration in the worktree, its Makefile, files in `PEFLEET_GOAL_STATE`, the transcript. Look at commits and not at files.
+- They are asked in the order of the list, and the first that does not agree ends it. For "one or the other", write a condition that calls both. `$PEFLEET_DIR` is the directory with what comes with pefleet:
+
+  ```bash
+  #!/usr/bin/env bash
+  # .pefleet/extensions/gate/docs-or-small
+  if said=$("$PEFLEET_DIR/extensions/gate/docs"); then echo "$said"; exit 0; fi
+  exec "$PEFLEET_DIR/extensions/gate/small"
+  ```
+
+- A condition must change nothing. If there are uncommitted changes afterwards, or the branch has moved, the gate stays shut.
+- `$PEFLEET_DIR/extensions/changes/list` prints the changed files as the shipped conditions see them, and `changes/protected` picks the protected ones out of a list of paths. Their first lines say more.
+
+### When they are asked
+
+Once, in the round in which the goal arrives. If CI is still running then, the gate does not open later by itself. All rounds wait meanwhile. The conditions are not asked at all, and you decide, if:
+
+- you have switched them off, see below,
+- the goal has been rejected before, at any gate,
+- a check has left a warning,
+- nobody knows the commit, for example because the goal has no branch of its own,
+- you have used `adopt` to bring the goal to this gate. Later gates of the goal are asked.
+
+If the daemon ends while they are asked, you decide as well. `approve`, `reject` and `done` work at any time, also in this moment, and then the answers no longer count.
+
+### Switching it off
+
+| For | Use |
+|---|---|
+| One goal | `add --ask-person`, `adopt --ask-person`, or later `pefleet ask-person <id>` |
+| All goals in the queue, at once | `pefleet ask-person --all`. The daemon can go on running |
+| Everything, also goals to come | `PEFLEET_APPROVE_IF=0` in `pefleet.conf`. Restart the daemon |
+
+`ask-person` applies to all gates that the goal has still to reach, and there is no way back. It does not stop a goal that has passed its gate already, but says so. Use `done` to keep that from landing. A [verdict from another tool](#gate-verdicts-from-other-tools) still counts, because that is how some people answer.
+
+### What has opened
+
+You get **no notification** for a gate that opened, because a notification means that you are needed. If you use this, look at `opened` from time to time:
+
+```text
+$ pefleet opened --since 12h
+2026-12-14 02:10  help-typo (done)
+  await-review (gate/docs: 3 lines in 1 document)
+  git diff 5fe98feb31...3f2a9c1b7e
+```
+
+It also has goals that you have removed or reset since. Without `--since`, it shows all, and `--since` also takes `2d` or a local time such as `"2026-12-13 22:00"`. The command in the last line shows the work of the goal, and also what came in if the worker merged the trunk before the gate.
+
+`--json` prints one object per line, with `goal`, `status` (that of now, or `removed`), `gate`, `at` (seconds since 1970), `source` (the names of the conditions), `said`, `commit`, `base` and `repo`. The last four can be `null`.
+
+If conditions did not agree, the notification, the log and `list` say why.
+
+## Gate verdicts from other tools
+
+A review tool can approve or reject a gate by writing a file. pefleet does not know or call any particular tool.
+
+1. Read which gates are waiting. `gates` prints one JSON object per line:
+
+   ```bash
+   pefleet gates
+   ```
+
+   ```json
+   {"goal":"search","gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false}
+   ```
+
+2. Write the verdict to a file in `$PEFLEET_HOME/verdicts/`. Use another name first, then rename it to `*.json` with `mv`, so that pefleet never reads half a file.
+
+   ```json
+   {"goal": "search", "gate": "design-review", "since": 1795400000, "verdict": "reject",
+    "feedback": "The note does not say how the index is updated", "to": "design", "source": "example-review"}
+   ```
+
+3. The next round applies it. While `errand` is `true`, an approval waits until the [errand](EXTENSIONS.md#watching-goals-that-wait) has ended.
+
+`conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself.
+
+| Key | Meaning |
+|---|---|
+| `goal`, `gate`, `since` | Which stop the verdict is for. Copy them from `gates`. Required |
+| `verdict` | `approve` or `reject`. Required |
+| `feedback` | What to fix. Required for `reject` |
+| `to` | The work step to go back to. Defaults to the one before the gate |
+| `source` | Who decided. Kept in the queue and the log |
+
+A verdict has the same effect as the `approve` and `reject` commands. Applied files move to `verdicts/applied/`. A file that is malformed, or is for another gate or an earlier stop at the same gate, changes nothing. It moves to `verdicts/ignored/`, with the reason in a `.reason` file next to it.
+
+Any program that can write to this directory can pass a gate, and its feedback goes into the worker's prompt. Decide in your adapter whose verdicts to forward.
+
+[examples/verdict-adapter.sh](../examples/verdict-adapter.sh) is an adapter for a made-up review tool. For a real one, change the part that reads the result.
