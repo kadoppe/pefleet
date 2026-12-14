@@ -859,9 +859,17 @@ impl Player {
 
     /// A person changes the pipeline of a goal that waits for its next step, or for a new worker.
     pub fn turn_about_waiting_steps(&mut self) -> Option<Turn> {
-        let goals = self.queue.goals().iter();
-        let mut goals = goals.filter(|g| waits(g));
-        let goal = goals.next()?.id().to_string();
+        self.other_steps(waits)
+    }
+
+    /// A person changes the pipeline of a goal while the conditions of its gate are asked.
+    pub fn turn_about_asked_steps(&mut self) -> Option<Turn> {
+        self.other_steps(Goal::asks_conditions)
+    }
+
+    fn other_steps(&mut self, of: fn(&Goal) -> bool) -> Option<Turn> {
+        let mut goals = self.queue.goals().iter();
+        let goal = goals.find(|g| of(g))?.id().to_string();
         let steps = Some(self.pipeline(&goal));
         Some(self.play(Event::Change {
             goal,

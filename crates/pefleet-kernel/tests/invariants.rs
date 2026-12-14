@@ -54,11 +54,15 @@ fn counts_as(goal: &Goal) -> Option<&'static str> {
 #[test]
 fn invariants_hold_in_random_sequences() {
     let mut witness = Witness::default();
-    for seed in 0..300 {
+    for seed in 0..360 {
         let mut player = Player::new(seed);
         witness.begin(&player);
         for i in 0..80 {
-            let turn = player.turn();
+            let asked = player
+                .rng
+                .chance(3)
+                .then(|| player.turn_about_asked_steps());
+            let turn = asked.flatten().unwrap_or_else(|| player.turn());
             witness.look(&player, turn, &format!("seed {seed}, event {i}"));
         }
         player.end_well();
@@ -99,6 +103,7 @@ fn invariants_hold_in_random_sequences() {
         "other steps for a goal that stays where it is",
         "a place for a new goal",
         "a goal is passed twice",
+        "other steps while conditions are asked",
         "add",
         "adopt",
         "remove",
@@ -134,7 +139,7 @@ fn invariants_hold_in_random_sequences() {
 #[test]
 fn invariants_hold_while_goals_land() {
     let mut witness = Witness::default();
-    for seed in 0..90 {
+    for seed in 0..110 {
         let mut player = Player::landing(seed);
         witness.begin(&player);
         for i in 0..100 {
@@ -163,6 +168,7 @@ fn invariants_hold_while_goals_land() {
         "another work step",
         "other resources for the same step",
         "a goal without its worker keeps its first step",
+        "other steps for an urgent goal",
         "SIDE BY SIDE",
         "TOO MANY",
         "line fix",
@@ -447,7 +453,10 @@ impl Witness {
         *self.seen.entry(kind).or_default() += 1;
         let queue = &decision.queue;
 
-        self.note_lines(times::moves(&turn.before, queue, event, player.now));
+        let lines = times::moves(&turn.before, queue, event, player.now);
+        let has_place = matches!(event, Event::Change { steps: None, .. } | Event::Add { .. });
+        assert!(!has_place || lines.is_empty(), "another place is no move");
+        self.note_lines(lines);
         self.note_evidence(event, &id, &turn.before);
         for goal in queue.goals() {
             let before = turn.before.goal(goal.id());
@@ -745,6 +754,12 @@ impl Witness {
         }
         let at = was.step_idx();
         assert_eq!(old[..at], new[..at], "a step that was done has changed");
+        if urgent(was) {
+            self.saw("other steps for an urgent goal");
+        }
+        if was.asks_conditions() {
+            self.saw("other steps while conditions are asked");
+        }
         let status = |g: &Goal| g.get("status").as_str().unwrap().to_string();
         if old[at] == new[at] {
             assert_eq!(status(was), status(goal));
@@ -786,7 +801,12 @@ impl Witness {
             }
         }
         if let Event::Reject { goal, .. } = event {
-            self.asked.insert(goal.clone());
+            // Nothing was done by a goal that never got a worker. A launch can fail again and again.
+            let was = before.goal(goal).unwrap();
+            let traces = ["token", "adopted"];
+            if traces.iter().any(|key| !was.get(key).is_null()) {
+                self.asked.insert(goal.clone());
+            }
         }
         if let Event::Adopt { goal, .. } = event {
             self.asked.insert(goal["id"].as_str().unwrap().into());
