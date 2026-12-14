@@ -112,6 +112,7 @@ It waits for a person at 2/3 await-review
 - **A gate that the goal has come to stays, with its own [conditions](GATES.md#gates-that-open-by-themselves).** If they are being asked, the answer still counts. The goal then goes on with the new steps.
 - **The checks of a step go with it.** Without `suite`, nobody runs all tests.
 - **Later steps must not need what a step that is gone would have written.** The request of `land` can name a file of `suite`, for example. pefleet cannot see that, so look at the requests of the pipeline.
+- **A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) goes with the step that it was for,** if no worker has it yet. The answer says so. The text is still in `queue.json`, under `instructions`.
 - If another goal waits for a step that would go, the change is refused. The answer says what to change first.
 - The first line says which file was read. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
 - A changed request in `prompts/` needs no command. It is read when the step begins.
@@ -173,7 +174,7 @@ With less than 5 GB free, no new goal starts, and you are notified once. Goals u
 
 ## When a goal waits for a person
 
-You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
+You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, when a watcher or a failed errand needs you, and when an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone).
 
 **On a machine without a desktop, such as a server, `notify-send` cannot show anything**, and pefleet needs it there for workers in Rex and tmux. Herdr shows notifications itself, but its pop-ups can be switched off in its configuration. In both cases, set `PEFLEET_NOTIFY` to [a program of your own](TERMINALS.md#terminals-and-agents) that reaches you, for example by mail or chat. If the program for notifications is missing, fails or takes too long, or Herdr says that it has shown nothing, the log has a warning with the reason, once for each reason until the daemon is restarted. The goal waits all the same, and `list` shows it.
 

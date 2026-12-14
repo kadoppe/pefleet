@@ -774,8 +774,9 @@ pub trait Workspace: Send + Sync {
     /// Is the tool there that this needs? `None` if it needs none.
     fn look(&self, probe: &Probe) -> Option<Look>;
 
-    /// What would stop `prepare`, as far as that can be told without doing it. Changes nothing, and asks no remote.
-    fn foresee(&self, spec: &WorkspaceSpec) -> Foresight;
+    /// What would stop `prepare`, as far as that can be told without doing it. Changes nothing, and asks no remote. If the
+    /// tool does not answer in time, all of it is unclear.
+    fn foresee(&self, spec: &WorkspaceSpec, probe: &Probe) -> Foresight;
 
     fn prepare(&self, spec: &WorkspaceSpec, tell: Tell) -> Result<Prepared, String>;
 

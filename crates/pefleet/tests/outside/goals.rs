@@ -4,7 +4,7 @@ use std::fs;
 
 use serde_json::json;
 
-use crate::scene::{play, play_on_one_terminal};
+use crate::scene::{Scene, play, play_on_one_terminal};
 
 #[test]
 fn a_goal_is_done_once_it_is_declared_and_its_file_is_there() {
@@ -293,6 +293,55 @@ fn a_terminal_that_does_not_exist_stops_only_its_own_goal() {
             said.contains("b: there is no terminal called nosuch"),
             "{said}"
         );
+    });
+}
+
+/// The goal at its gate, with a step after that
+fn at_a_gate(s: &Scene) {
+    s.steps(&json!([
+        {"name": "impl", "prompt": "I"},
+        {"name": "look", "type": "gate"},
+        {"name": "land", "prompt": "L"},
+    ]));
+    s.run("add a A --steps-file steps.json");
+    s.run("tick");
+    s.run("tick");
+    assert_eq!(s.status("a"), "gate");
+}
+
+#[test]
+fn a_new_worker_gets_what_a_person_has_said_with_an_approval() {
+    play(|s| {
+        at_a_gate(s);
+        let said = s.run("approve a --tell 'rename it first'");
+        assert!(said.contains("gets your text with step 3/3 land"), "{said}");
+        s.worker_exits("a");
+        s.run("tick");
+        assert_eq!(s.step("a"), "3/3 land");
+        let request = s.last_request("a");
+        assert!(request.contains("rename it first"), "{request}");
+        assert!(!s.goal("a")["instructions"][0]["delivered_at"].is_null());
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn what_a_person_has_said_with_an_approval_is_sent_again_if_it_did_not_arrive() {
+    play(|s| {
+        at_a_gate(s);
+        fs::write(s.dir().join("remark"), "rename it first\n").unwrap();
+        s.run("approve a --prompt-file remark");
+        s.behave("a", "nodeliver");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+
+        s.behave("a", "done");
+        s.run("continue a");
+        let request = s.last_request("a");
+        assert!(request.contains("rename it first"), "{request}");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
     });
 }
 

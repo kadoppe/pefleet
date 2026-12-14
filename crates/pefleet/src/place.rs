@@ -511,7 +511,9 @@ fn has_queue(state: &Path) -> bool {
 /// or tracks them, whatever else in the directory is part of a repository: some people commit their rules, for example.
 /// And it says nothing if git cannot tell, or if the directory is not in the repository in which pefleet works.
 pub fn not_ignored(settings: &Settings, others: &[&Path]) -> Option<Obstacle> {
+    // There may be no home yet for the answers.
     let git = settings.git_for_project();
+    let git = git.within(settings.git_limit, &std::env::temp_dir());
     let repo = Repo {
         git: &git,
         dir: &settings.cwd,

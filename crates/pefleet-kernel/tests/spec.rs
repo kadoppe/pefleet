@@ -717,13 +717,14 @@ fn refusal_json(refusal: &Refusal, expected: &Value) -> Value {
     actual
 }
 
-const STATES: [&str; 9] = [
+const STATES: [&str; 10] = [
     "pending",
     "waiting",
     "launching",
     "running",
     "gate",
     "gate+errand",
+    "gate+errand, launching",
     "park",
     "done",
     "done+errand",
@@ -791,7 +792,11 @@ fn states_of(case: &Case) -> Vec<(String, String)> {
         return Vec::new();
     };
     let status = goal.get("status").as_str().unwrap_or_default();
-    let errand = if goal.has_errand() { "+errand" } else { "" };
+    let errand = match goal.has_errand() {
+        true if goal.errand_launching() => "+errand, launching",
+        true => "+errand",
+        false => "",
+    };
     let check = goal.check_run().map(|check| match check {
         CheckRun {
             cancelled: true, ..

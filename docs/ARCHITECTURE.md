@@ -130,7 +130,7 @@ Do not take these as examples.
 
 - The kernel's `decide/check.rs` names a lock file of the orchestrator in a message.
 - `usage.txt` says that an agent can be taken over in Herdr, although `Terminal::handover` decides that.
-- `adopt.rs` asks the terminal and git while it holds the lock. Only the terminal has a time limit there.
+- `adopt.rs` asks the terminal and git while it holds the lock, each with a time limit.
 - `Settings::harness` and `Settings::worktrees` return the drivers themselves and not the traits, and
   `launch.rs` names the workspace without a worktree.
 - Only preparing, inspecting and removing a worktree, the proof that a branch is merged, and deleting it

@@ -116,6 +116,12 @@ In an entry, `step` is the step that the request was for, or the gate if it was 
 
 In the event `counted`, `answers` has what the caller knows about each request: `{"used": {...}}`, `"not_there"` if the agent has records without this request, or `"unknown"`.
 
+## `new-worker.json`
+
+This file is about an errand of a goal at a gate whose worker is gone, with `errand_new_worker` in `config`. The goal stays at its gate while the worker starts.
+Then `launched_at` of its `errand` is `null`. It is the time at which the worker was there afterwards, and missing in an errand that needed no new one.
+`new_worker` is on the goal until a request has arrived there, and stays in the entry of `errands`.
+
 ## Refusals
 
 | `kind` | Meaning | Also given |
@@ -124,7 +130,7 @@ In the event `counted`, `answers` has what the caller knows about each request: 
 | `damaged` | A key of a goal has a value of the wrong type, or two goals have the same ID. An answer about something that has happened has to be kept until that is repaired | `text` |
 | `wait` | Not now. The verdict has to be tried again later | `text` |
 | `stale` | The goal has moved on | `text` in some cases |
-| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `arrival`, or `{"check": 1}` for the second check |
+| `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `uncommitted`, `arrival`, or `{"check": 1}` for the second check |
 
 ## `states.json`
 

@@ -103,6 +103,7 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
   - A driver or another part of the program: `crates/pefleet/tests/parts/`, or next to the code if it is private. A new file there needs a `mod` in `main.rs`. Each file directly in `crates/pefleet/tests/` is a program of its own, and all of pefleet is linked into it again after every change. So only a test that needs a process for itself belongs there.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
+  - What pefleet does with a goal from round to round, if neither the terminal nor what a command prints is the subject: `crates/pefleet/tests/parts/stories.rs`. It looks like a test from outside and costs a quarter of the CPU time, because nothing starts pefleet or a stand-in for a terminal. Its top says what does not work there.
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
 - **The documentation**, if something in it is no longer true or is missing. Each subject has one page in `docs/`, and the table in the [README](README.md#documentation) says which. Commands, options, settings and keys of `queue.json` are in [docs/REFERENCE.md](docs/REFERENCE.md), and a new one also needs a word on the page about its subject. Change the README only if the installation, the quick start or what pefleet is in a sentence has changed, or for a new page. Do not rename a heading without need, because links and the skills use it. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **Nothing that breaks what people use in scripts.** [docs/STABILITY.md](docs/STABILITY.md) says what may not change. The files in `crates/pefleet/tests/promised/` stand for these people: **one that was in a release is never edited.** A version before a release, such as `1.2.3-rc.1`, does not count. Something new that is promised gets a new one, whose name begins like that of another file of its kind, such as `check-` or `names-`. `cargo test` tries all of them, and `packaging/promised.sh` compares them with the newest release. CI runs both.
@@ -139,7 +140,7 @@ If your branch still has lines under "Unreleased" in `CHANGELOG.md`, move them i
 
 ## Writing a test from outside
 
-Test at the cheapest place that can notice the fault. A rule needs no process, and most parts can be tested alone. A test from outside is for what only the whole program shows: commands, rounds, the daemon, git and extensions together. It looks like this:
+Test at the cheapest place that can notice the fault. A rule needs no process, most parts can be tested alone, and what happens to a goal from round to round can be a story in `parts/stories.rs`. A test from outside is for what only the whole program shows: what commands print, the daemon, several processes, git and extensions together. It looks like this:
 
 ```rust
 #[test]
@@ -259,6 +260,7 @@ changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 examples/crit-adapter.sh     one for a real tool, crit, that a person starts for one goal
+examples/crit-story.md       a rule that lets the worker write a story for crit, which that adapter shows
 packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian.
                              promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side

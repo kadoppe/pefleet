@@ -70,7 +70,15 @@ impl Work<'_> {
         Ok(())
     }
 
-    pub fn approve(&mut self, id: &str, by: &Origin, stop: Option<&Stop>, commit: &str) -> Done {
+    /// Open a gate. What the person says with it is kept for the next step that a worker does, in the same write.
+    pub fn approve(
+        &mut self,
+        id: &str,
+        said: &str,
+        by: &Origin,
+        stop: Option<&Stop>,
+        commit: &str,
+    ) -> Done {
         match by.kind() {
             By::Person => {}
             By::Verdict(_) => self.at_stop(id, stop)?,
@@ -96,10 +104,21 @@ impl Work<'_> {
         // After the errand, which can still change the commit
         Self::at_commit(id, stop, commit)?;
         let (label, gate) = (goal.step_label(), goal.step_name());
+        let next = goal.next_work();
+        if next.is_none() && !said.is_empty() {
+            return Err(Refusal::no(format!(
+                "{id} has no step for a worker after {label}, so nobody would read your text. Nothing was approved. Use approve without a text, or reject to have something changed"
+            )));
+        }
         let rejected = self.queue.rejected_base_note(goal);
         let now = self.now;
         self.queue.approve(id, self.config, now, by, &Value::Null);
-        self.update(id, |g| g.mark_reached(commit, now));
+        self.update(id, |g| {
+            g.mark_reached(commit, now);
+            if let Some(next) = next {
+                g.instruct(next, said, now);
+            }
+        });
         self.log(match by.kind() {
             By::Person | By::Conditions => format!("APPROVE {id}: approved {label}"),
             By::Verdict(file) => {
@@ -122,7 +141,33 @@ impl Work<'_> {
                 }
             }
         }
+        if let Some(next) = next.filter(|_| by.kind() == By::Person) {
+            self.reply_who_reads(id, next, said);
+        }
         Ok(())
+    }
+
+    /// Say which step gets the text that came with an approval, and that older ones for it are still there. They can be
+    /// from before a rejection.
+    fn reply_who_reads(&mut self, id: &str, step: usize, said: &str) {
+        let goal = self.goal(id);
+        let label = goal.label_of(step);
+        let later = match goal.step_idx() == step {
+            true => "",
+            false => ", which comes after another gate",
+        };
+        let older = goal.instructions_for(step);
+        let older = older.iter().any(|it| it != said);
+        if !said.is_empty() {
+            self.reply(format!(
+                "{id}: the worker gets your text with step {label}{later}"
+            ));
+        }
+        if older {
+            self.reply(format!(
+                "{id}: with step {label}, the worker also gets what you said before, because it has not arrived yet"
+            ));
+        }
     }
 
     pub fn reject(
@@ -220,7 +265,7 @@ impl Work<'_> {
         self.not_checked(goal)?;
         let now = self.now;
         if !alive {
-            self.update(id, |g| g.instruct(message, now));
+            self.update(id, |g| g.instruct(g.step_idx(), message, now));
             // The next round starts a new worker. At the first step, that equals a fresh start.
             if goal.step_idx() == 0 {
                 self.mark(id, "pending")?;
@@ -249,7 +294,7 @@ impl Work<'_> {
                 "{id}: the worker also gets what you said before, because it is not certain that it arrived"
             ));
         }
-        self.update(id, |g| g.instruct(message, now));
+        self.update(id, |g| g.instruct(g.step_idx(), message, now));
         let goal = self.goal(id);
         // If the worker was never given this step (parked before that) or there is undelivered feedback, send
         // the whole request for the step. Otherwise send only the instruction to continue.

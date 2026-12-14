@@ -252,14 +252,30 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Ve
         let request = text(get(errand, "text"));
         let line = request.split('\n').find(|line| !line.trim().is_empty());
         let line: String = line.unwrap_or("null").chars().take(100).collect();
-        notes.push(format!("working on an errand from {watcher}: {line}"));
+        let doing = match goal.errand_launching() {
+            true => "a new worker starts for",
+            false => "working on",
+        };
+        notes.push(format!("{doing} an errand from {watcher}: {line}"));
         notes.extend(dialog(goal, now));
     }
     notes.extend(found_by_watchers(settings, queue, goal));
     if !goal.has_errand() {
         match facts::presence(settings, goal) {
             Presence::Alive { .. } => {}
-            Presence::Gone => notes.push("not watched, because its worker is gone".into()),
+            Presence::Gone => {
+                let at_gate = matches!(goal.status(), Status::Gate { .. });
+                let note = match at_gate && settings.kernel.errand_new_worker {
+                    true if goal.new_worker_failed() => {
+                        "not watched, because its worker is gone, and a new one has failed at this gate"
+                    }
+                    true => {
+                        "its worker is gone. A new one starts if a watcher finds something to fix"
+                    }
+                    false => "not watched, because its worker is gone",
+                };
+                notes.push(note.into());
+            }
             Presence::NoAnswer => {
                 notes.push("not watched, because its terminal does not answer".into());
             }

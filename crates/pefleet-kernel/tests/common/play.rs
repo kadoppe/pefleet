@@ -56,6 +56,7 @@ impl Player {
             watch_secs: 50,
             dialog_secs: [0, 60, 180][rng.below(3)],
             max_errands: 1 + rng.below(2),
+            errand_new_worker: rng.chance(60),
             approve_if: rng.chance(90),
             ..Config::default()
         };
@@ -520,6 +521,7 @@ impl Player {
                     goal: id,
                     seen,
                     by,
+                    text: String::new(),
                     stop: None,
                     commit,
                 }
@@ -595,6 +597,8 @@ impl Player {
                 facts,
                 token,
             },
+            // Only a daemon that starts looks at these, and that seldom meets one that somebody is at.
+            _ if goal.errand_launching() && sending && self.rng.chance(90) => return None,
             Status::Gate { .. } | Status::Done { .. } if goal.has_errand() => {
                 let sender_alive = sending;
                 Event::Recovered {
@@ -722,6 +726,7 @@ impl Player {
                         goal: id,
                         seen: None,
                         by,
+                        text: String::new(),
                         stop,
                         commit,
                     }
@@ -738,6 +743,7 @@ impl Player {
                     goal: id,
                     seen: Some(goal.stamp()),
                     by,
+                    text: String::new(),
                     stop: None,
                     commit: String::new(),
                 },
@@ -1029,6 +1035,12 @@ impl Player {
         };
         match need {
             Need::Worker if self.good => facts.worker = Some(Worker::Idle),
+            // At a gate, the worker waits for long, and gets lost more often than while it works.
+            Need::Worker
+                if matches!(event_kind, "look" | "watch_answered") && self.rng.chance(40) =>
+            {
+                facts.worker = Some(Worker::Gone);
+            }
             Need::Record if self.good => facts.record = Some(Record::None),
             Need::Screen if self.good => facts.screen = Some(Screen::Done),
             Need::Unmet if self.good => facts.unmet = Some(Vec::new()),
@@ -1081,6 +1093,10 @@ impl Player {
                 facts.commit = Some(if asks { moved } else { "c0ffee".into() });
             }
             Need::Head => facts.head = Some("c0ffee".into()),
+            Need::Uncommitted => {
+                facts.uncommitted = Some(self.rng.chance(10).into());
+                facts.git_silent |= self.rng.chance(5);
+            }
             Need::Check(_) | Need::Arrival => panic!("{need:?} has no place in {event:?}"),
         }
     }

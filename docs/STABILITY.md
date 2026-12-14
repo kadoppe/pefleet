@@ -15,7 +15,7 @@ pefleet changes fast, and most of it can change with any version. This page is t
 | Files of your own | That they are in `prompts/`, `rules/`, `pipelines/` and `extensions/` in [`$PEFLEET_HOME`](REFERENCE.md#where-the-state-is), that prompts, pipelines and extensions win over the shipped ones of the same name, and that your [rules](PIPELINES.md#prompt-files-and-rules) are added to the requests |
 | [Shipped pipelines](PIPELINES.md#shipped-pipelines-and-checks) | The names `full-pr`, `full-trunk`, `quick-pr` and `quick-trunk`. That `full` begins with a design and `quick` with the implementation, that `pr` ends in pull requests and `trunk` on the branch that the work is meant for, and that nothing lands before its gate was approved. Their steps and requests can change. Copy one if you need it as it is |
 | Commands | The ones [below](#commands), with exit code `0` if they did it, and another one if they refused it or failed |
-| [Settings](REFERENCE.md#settings) | Their names, also of the documented ones that a shipped extension reads, and what their values mean. A default can change. Of a setting for something under [Not yet](#not-yet), only the name stays. One for a single terminal or agent can lose its effect if that program changes |
+| [Settings](REFERENCE.md#settings) | Their names, also of the documented ones that a shipped extension reads, and what their values mean. A default can change. Of a setting for something under [Not yet](#not-yet), only the name stays. `PEFLEET_GITHUB_RETRY_SECS` is not promised at all. One for a single terminal or agent can lose its effect if that program changes |
 | [Updating](INSTALL.md#updating) | A newer pefleet goes on with the queue of an older one from 0.4.0 on, whatever state its goals are in. Two things can happen: a goal that was just being given a request can end up parked, and an errand that was just being sent can be given up. Stop the daemon and start it again, and the workers stay. From a version that did not have this page yet, you may have to do more: the [changelog](../CHANGELOG.md) says it at the beginning of each version. The way back to an older version is not promised |
 
 **And one thing that a new version does not do:** delete, push or land by default what the version before has left alone. Such a thing begins switched off.
@@ -49,9 +49,11 @@ Each takes the ID of one goal, where it is about a goal.
 These can still change. They get the promise once they have proved themselves.
 
 - [Conditions](GATES.md#gates-that-open-by-themselves) with `approve_if`, the way [back to the gate](PIPELINES.md#back-to-the-gate) with `gate_again_min`, the keys `conditions`, `ask_person` and `look` of `gates`, and the event `opened`
+- When an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone), and what follows from it, with `PEFLEET_ERRAND_NEW_WORKER`
 - [Trackers](ISSUES.md#another-tracker), and the key `from` in `gates` and of a goal in `state`
 - The JSON of `insights`, `issues`, `opened` and `times --tokens`
 - What [`.pefleet-project`](TEAM.md#sharing-with-a-team) can contain
+- The setting [`PEFLEET_GITHUB_RETRY_SECS`](EXTENSIONS.md#shipped-watchers), also its name
 - All other commands and options
 
 ## Never

@@ -179,6 +179,11 @@ pub fn supply(
             facts.commit = Some(tip.unwrap_or_default());
         }
         Need::Head => facts.head = Some(head(settings, goal)),
+        Need::Uncommitted => {
+            let found = uncommitted(settings, goal);
+            facts.git_silent |= found.is_err();
+            facts.uncommitted = Some(found.unwrap_or_default());
+        }
         Need::Check(_) | Need::Arrival => return Err(format!("{need:?} is no fact")),
     }
     Ok(())

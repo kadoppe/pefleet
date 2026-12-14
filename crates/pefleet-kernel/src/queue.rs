@@ -235,6 +235,7 @@ const ERRAND_KEYS: &[(&str, Type)] = &[
     ("watcher", Type::Text),
     ("text", Type::Text),
     ("at", Type::Number),
+    ("launched_at", Type::Number),
     ("sent_at", Type::Number),
     ("sender", Type::Number),
 ];
@@ -562,6 +563,22 @@ impl Goal {
     /// Is the worker on an errand whose prompt has arrived?
     pub fn errand_sent(&self) -> bool {
         !get(self.get("errand"), "sent_at").is_null()
+    }
+
+    /// Is a new worker being started for the errand? Then `launched_at` is null. It is missing if the worker was there.
+    pub fn errand_launching(&self) -> bool {
+        let errand = self.get("errand").as_object();
+        errand
+            .and_then(|errand| errand.get("launched_at"))
+            .is_some_and(Value::is_null)
+    }
+    /// Is a worker being started, for a step or for an errand?
+    pub fn is_launching(&self) -> bool {
+        self.status() == Status::Launching || self.errand_launching()
+    }
+    /// Is an errand on its way to a worker that is there?
+    pub fn errand_sending(&self) -> bool {
+        self.has_errand() && !self.errand_sent() && !self.errand_launching()
     }
 
     /// The record of the check that is due, or whose program may still be alive

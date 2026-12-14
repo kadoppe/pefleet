@@ -9,6 +9,7 @@ mod space;
 
 mod change;
 mod daemon;
+mod errands;
 mod extensions;
 mod gates;
 mod goals;

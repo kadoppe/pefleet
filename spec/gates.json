@@ -1197,5 +1197,180 @@
       {"log": "REJECT a: sent back to step 1/3 impl"},
       {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
     ]
+  },
+  {
+    "name": "what the person says with an approval is kept for the next step",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "text": "rename it first", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "instructions": [{"step": "two", "text": "rename it first", "at": 10000}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"},
+      {"reply": "a: the worker gets your text with step 3/3 two"}
+    ]
+  },
+  {
+    "name": "if another gate comes first, the text waits for the step after that",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "again", "type": "gate"},
+            {"name": "two", "prompt": "do two"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "text": "rename it first", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "instructions": [{"step": "two", "text": "rename it first", "at": 10000}]
+        }
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/4 look"},
+      {"log": "GATE a: waiting for a person at 3/4 again"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/4 again"}},
+      {"reply": "a: the worker gets your text with step 4/4 two, which comes after another gate"}
+    ]
+  },
+  {
+    "name": "an approval says that an older text for the next step has not arrived, and one that did arrive does not count",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "instructions": [{"step": "two", "text": "had", "at": 500, "delivered_at": 600}, {"step": "two", "text": "rename it first", "at": 900}]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"},
+      {"reply": "a: with step 3/3 two, the worker also gets what you said before, because it has not arrived yet"}
+    ]
+  },
+  {
+    "name": "a text that no worker would read is refused, and nothing is approved",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "again", "type": "gate"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "text": "rename it first", "by": {"source": "human", "via": "cli"}},
+    "refuse": {"kind": "no", "text": "a has no step for a worker after 2/3 look, so nobody would read your text. Nothing was approved. Use approve without a text, or reject to have something changed"}
+  },
+  {
+    "name": "a rejection to an earlier step leaves the text for the step that it was for",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "again", "type": "gate"},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "instructions": [{"step": "two", "text": "rename it first", "at": 900}]
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "no", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "again", "text": "no", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/4 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
   }
 ]

@@ -159,13 +159,14 @@ pub fn decide(
             goal,
             seen,
             by,
+            text,
             stop,
             commit,
         } => {
             if by.kind() == By::Person {
                 work.unmoved_for_person(goal, seen.as_ref())?;
             }
-            work.approve(goal, by, stop.as_ref(), commit)?
+            work.approve(goal, text, by, stop.as_ref(), commit)?
         }
         Event::Reject {
             goal,

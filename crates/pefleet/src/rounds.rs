@@ -24,10 +24,6 @@ const INTERRUPTED: i32 = 130;
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
 const OVERTIME_SECS: u64 = 60;
 
-fn is_sending(goal: &Goal) -> bool {
-    goal.has_errand() && !goal.errand_sent()
-}
-
 fn is_running(goal: &Goal) -> bool {
     matches!(goal.status(), Status::Running { .. })
 }
@@ -38,10 +34,6 @@ fn is_parked(goal: &Goal) -> bool {
 
 fn has_running_check(goal: &Goal) -> bool {
     goal.running_check().is_some()
-}
-
-fn is_launching(goal: &Goal) -> bool {
-    goal.status() == Status::Launching
 }
 
 impl Engine {
@@ -55,8 +47,8 @@ impl Engine {
         }
         self.write_sleep();
         verdicts::apply(self);
-        self.each(is_sending, "recovering the errand", |id| {
-            self.recover(id, is_sending)
+        self.each(Goal::errand_sending, "recovering the errand", |id| {
+            self.recover(id, Goal::errand_sending)
         });
         let errands = self.each(
             Goal::errand_sent,
@@ -306,7 +298,7 @@ impl Engine {
     fn give_up_errand(&self, id: &str) -> Chain<()> {
         let queue = self.read()?;
         let ours = |goal: &&Goal| {
-            is_sending(goal) && is_sent_by(goal, |pid| pid == i64::from(process::id()))
+            goal.errand_sending() && is_sent_by(goal, |pid| pid == i64::from(process::id()))
         };
         let Some(seen) = queue.goal(id).filter(ours).map(Goal::stamp) else {
             return Ok(());
@@ -354,8 +346,8 @@ impl Engine {
         if self.look().is_none() {
             return false;
         }
-        self.each(is_launching, "recovering the launch", |id| {
-            self.recover(id, is_launching)
+        self.each(Goal::is_launching, "recovering the launch", |id| {
+            self.recover(id, Goal::is_launching)
         });
         true
     }

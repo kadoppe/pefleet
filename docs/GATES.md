@@ -8,6 +8,9 @@ How to put a gate into a pipeline is in [Steps, pipelines and landing](PIPELINES
 # Go on to the next step
 pefleet approve search
 
+# The same, and tell the worker something for its next step
+pefleet approve search --tell "Yes, but leave the old index alone"
+
 # Go back to the work step before the gate
 pefleet reject search "Include tags in the search"
 
@@ -20,6 +23,11 @@ pefleet reject search - < review.txt
 ```
 
 - Both commands only change the queue. The next round gives the work to the worker, so you can run them while the daemon is running.
+- **With `--tell`, the gate opens at once,** and the text becomes a part of the request for the next step that has a worker. If another gate comes before that step, the text waits until that one has opened too. The answer names the step. If no such step follows, nobody would read the text, so pefleet refuses and approves nothing.
+- The text is no condition, and nothing checks whether the worker has followed it. If you want to see the result before the goal goes on, use `reject`.
+- **Before a step that [lands the work](PIPELINES.md#landing-on-the-trunk), use `reject --to impl` if the code has to change.** With `--tell`, the worker would make the change while it lands, and `trunk/land` then parks the goal so that you look again. Until you have, no other goal lands.
+- `--prompt-file FILE` takes the text [from a file](REFERENCE.md#a-text-from-a-file).
+- The text is kept until a worker has it, and not for one that takes over from that worker later. It is like [that of `continue`](TROUBLESHOOTING.md#dealing-with-a-parked-goal) in this. If you reject the goal before that, it stays for its step, and the next approval says so.
 - The feedback is saved in the queue and goes into the next request to the worker.
 - A rejection leaves the files and commits alone. The worker addresses the feedback on top of its earlier work.
 - The goal goes through all steps after that point again, including the gates.
@@ -169,7 +177,7 @@ A verdict has these keys:
 | `goal`, `gate`, `since` | Which stop the verdict is for. Copy them from `gates`. `PEFLEET_STEP_STARTED_AT` in a watcher is another time, and a verdict with it is ignored. Required |
 | `commit` | The commit that was reviewed, with its full name as in `gates`. If the branch of the goal is at another one when the verdict is applied, or git cannot say where it is, the verdict changes nothing. If git does not answer at all within 60 seconds, the verdict waits for the next round. Without it, or with `null`, the verdict counts for whatever is on the branch by then |
 | `verdict` | `approve` or `reject`. Required |
-| `feedback` | What to fix. Required for `reject` |
+| `feedback` | What to fix. Required for `reject`. With `approve`, nobody gets it: only the command `approve` can [tell the worker something](#approving-and-rejecting) |
 | `to` | The work step to go back to. Defaults to the one before the gate |
 | `source` | Who decided. Kept in the queue and the log |
 
@@ -196,7 +204,26 @@ path/to/crit-adapter.sh search
 - crit shows all files that have changed, also those that your configuration of crit ignores, because the worker could have changed the one in the worktree.
 - The verdict names the commit that you have seen. If the branch has moved on since, it does not count. If that happens during the review, the script prints your comments instead of passing them on.
 
-It was written for crit 0.25.1 and needs `jq`. Everything about crit is in one function, `review`. To use another tool, replace that one, and keep the rest.
+It was written for crit 0.25.1 and needs `jq`. Everything about crit is in the functions `review` and `add_story`, and only the first one matters for another tool. Replace that one, leave the other out, and keep the rest.
+
+#### With a story
+
+crit can show the same changes as a story: in chapters by subject, with a short introduction. [examples/crit-story.md](../examples/crit-story.md) is a rule that lets the worker write one before the goal comes to the gate. Add it to the [rules](PIPELINES.md#prompt-files-and-rules) of the last work step before the gate, and to those of the gate itself, for [errands](EXTENSIONS.md#watching-goals-that-wait). For `quick-trunk` and `full-trunk`:
+
+```bash
+mkdir -p .pefleet/rules
+cat path/to/crit-story.md >> .pefleet/rules/suite.md
+cat path/to/crit-story.md >> .pefleet/rules/await-review.md
+```
+
+In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule counts from the next request on, also for goals that are in the queue already. The worker needs crit in its `PATH`, and the goal a branch that it is meant for. Without one, pefleet cannot fill in the rule, and does not send the request. Then start the script as before. It gives the story to crit and opens the review.
+
+- **A story is only shown with the commits that it is about.** The worker puts it into `crit-story/` in the directory of the goal, under the names of both commits. If the branch has another commit by then, or you compare with another one by `--base`, the script says that there is no story about these, and opens the review without it. After a rejection or an errand, the worker writes a new one.
+- If crit does not take the story, the script prints the reason, and the review opens without it.
+- **It is the worker that explains its own work here.** Read it as that, and not as a review. It can leave out changed lines, but crit then shows them under "Support", and the script says how many places that are. Changes without lines, such as binary files, new names and other modes, are in no story. The script lists them, and the files are in crit's view of the whole diff.
+- Comments and the approval work as without a story.
+
+`crit story` can also have one written when you ask for it, by the program in its setting `agent_cmd`. You wait for that, and pay another agent for reading the change, which does not know what was decided on the way. It is the better choice if you want to hear it from somebody who has not written the code. The script would put the story of the worker in its place, so delete that file first.
 
 ### The keys of gates
 

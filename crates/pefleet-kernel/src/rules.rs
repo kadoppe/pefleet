@@ -64,15 +64,16 @@ impl Opening<'_> {
 
 impl Goal {
     pub fn step_label(&self) -> String {
+        self.label_of(self.step_idx())
+    }
+
+    /// The same for any step, by its position
+    pub(crate) fn label_of(&self, step: usize) -> String {
         if !self.has_steps() {
             return "-".into();
         }
-        format!(
-            "{}/{} {}",
-            self.step_idx() + 1,
-            self.step_count(),
-            self.step_name()
-        )
+        let name = self.step(step).map_or("null".into(), |step| step.name());
+        format!("{}/{} {name}", step + 1, self.step_count())
     }
 
     pub fn warned(&self) -> String {
@@ -402,6 +403,23 @@ impl Goal {
         errands.any(|e| get(e, "key") == key)
     }
 
+    /// May a new worker start for an errand if the one of this goal is gone? Once that has failed at this stop, no other
+    /// one starts until a worker has done an errand. The key of an errand is no limit, because each commit can change it.
+    pub fn may_get_new_worker(&self, config: &Config) -> bool {
+        config.errand_new_worker
+            && matches!(self.status(), Status::Gate { .. })
+            && !self.new_worker_failed()
+    }
+
+    /// Has an errand for a new worker failed at this stop, and has no worker done one since?
+    pub fn new_worker_failed(&self) -> bool {
+        let since = self.int("gate_since");
+        let errands = items(self.get("errands")).iter().rev();
+        let mut here = errands.take_while(|e| int(get(e, "at")) >= since);
+        let last = here.find(|e| *get(e, "new_worker") == true || get(e, "result") == "done");
+        last.is_some_and(|e| get(e, "result") == "failed")
+    }
+
     /// For how long the worker has been silent. Counts from the last record, the request or the nudge,
     /// whichever is newest. Otherwise the age of older records would count as a stall right after a request.
     /// The time that the machine slept is no silence.
@@ -439,22 +457,34 @@ impl Goal {
 
     /// Feedback for the current step that the worker has not been given yet
     pub fn pending_feedback(&self) -> Vec<&Value> {
-        self.undelivered("feedback")
+        self.undelivered("feedback", self.step_idx())
     }
 
-    /// What a person has said with `continue` about the current step, as far as the worker has not been given it yet. This
-    /// is no feedback: nobody has rejected anything, so the gates of the goal can still open by themselves.
+    /// What a person has said about the current step, as far as the worker has not been given it yet: with `continue`, or
+    /// when they approved a gate before it. This is no feedback: nobody has rejected anything, so the gates of the goal can
+    /// still open by themselves.
     pub(crate) fn pending_instructions(&self) -> Vec<String> {
-        let pending = self.undelivered("instructions").into_iter();
+        self.instructions_for(self.step_idx())
+    }
+
+    /// The same for any step, by its position
+    pub(crate) fn instructions_for(&self, step: usize) -> Vec<String> {
+        let pending = self.undelivered("instructions", step).into_iter();
         let said = pending.filter_map(|it| get(it, "text").as_str());
         said.filter(|said| !said.is_empty())
             .map(String::from)
             .collect()
     }
 
-    /// The entries for the current step in one of the lists of what people have said
-    fn undelivered(&self, key: &str) -> Vec<&Value> {
-        let step = self.cur_step();
+    /// The position of the next step after the current one that a worker does, also if gates come before it
+    pub fn next_work(&self) -> Option<usize> {
+        let mut later = self.step_idx() + 1..self.step_count();
+        later.find(|i| self.step(*i).is_some_and(|step| step.is_work()))
+    }
+
+    /// The entries for a step in one of the lists of what people have said
+    fn undelivered(&self, key: &str, step: usize) -> Vec<&Value> {
+        let step = self.step(step);
         let name = step.as_ref().map_or(&Value::Null, |s| s.get("name"));
         let said = items(self.get(key)).iter();
         said.filter(|it| same(get(it, "step"), name) && get(it, "delivered_at").is_null())
@@ -463,11 +493,12 @@ impl Goal {
 
     // --- Changes ---
 
-    /// Keep what a person says about the current step until a worker has been given it. Whoever repeats a text that did
-    /// not arrive does not want to say it twice.
-    pub(crate) fn instruct(&mut self, said: &str, now: Time) {
-        if !said.is_empty() && !self.pending_instructions().iter().any(|it| it == said) {
-            let entry = json!({"step": self.step_name(), "text": said, "at": now});
+    /// Keep what a person says about a step until a worker has been given it. Whoever repeats a text that did not arrive
+    /// does not want to say it twice.
+    pub(crate) fn instruct(&mut self, step: usize, said: &str, now: Time) {
+        if !said.is_empty() && !self.instructions_for(step).iter().any(|it| it == said) {
+            let step = self.step(step).map_or("null".into(), |step| step.name());
+            let entry = json!({"step": step, "text": said, "at": now});
             self.push("instructions", entry);
         }
     }
@@ -535,8 +566,9 @@ impl Goal {
         }
     }
 
-    /// The key is recorded before anything is sent, and stays for good.
-    pub(crate) fn open_errand(&mut self, errand: Map, token: &str) {
+    /// The key is recorded before anything is started or sent, and stays for good. With `new_worker`, a worker has to be
+    /// started first. The goal keeps that until a request has told the worker what it is about.
+    pub(crate) fn open_errand(&mut self, errand: Map, token: &str, new_worker: bool) {
         let gate = self.watch_gate_name();
         let (key, watcher, at) = (
             errand.get("key").cloned().unwrap_or_default(),
@@ -545,10 +577,14 @@ impl Goal {
         );
         self.set("errand", errand);
         self.object("errand").insert("sent_at".into(), Value::Null);
-        self.push(
-            "errands",
-            json!({"key": key, "watcher": watcher, "gate": gate, "at": at}),
-        );
+        let mut entry = json!({"key": key, "watcher": watcher, "gate": gate, "at": at});
+        if new_worker {
+            let errand = self.object("errand");
+            errand.insert("launched_at".into(), Value::Null);
+            entry["new_worker"] = true.into();
+            self.set("new_worker", true);
+        }
+        self.push("errands", entry);
         self.set("token", token);
         self.set("started_at", at);
         self.set("nudges", 0);

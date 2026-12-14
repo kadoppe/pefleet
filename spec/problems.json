@@ -505,5 +505,18 @@
     },
     "problems": [],
     "unknown_keys": []
+  },
+  {
+    "name": "nothing in a problem can change what a terminal shows, or look like another line",
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "x", "status": "pending",
+          "steps": [{"name": "one\u001b[8m\nOK: ‮all's \"fine\" é", "type": "agent", "prompt": "x", "new‮": 1}]
+        }
+      ]
+    },
+    "problems": ["a: malformed step name: one\\u{1b}[8m\\nOK: \\u{202e}all's \"fine\" é"],
+    "unknown_keys": ["step one\\u{1b}[8m\\nOK: \\u{202e}all's \"fine\" é: unknown key \"new\\u{202e}\""]
   }
 ]

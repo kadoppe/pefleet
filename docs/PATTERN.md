@@ -1333,6 +1333,16 @@ the commit that was seen (see "Landing"). Nothing compares if the gate ends a pi
 pushes nothing, but a later errand can push such a commit, and the pull request then shows it. A pipeline of your own
 that pushes after a gate, or works between the gate and the landing, has no such comparison either.
 
+A person often means "yes, but do this in the next step". Without a place for the second half, they had to reject work
+that was fine, or to wait for the next step and type into the terminal of the worker. So an approval can have a text. It
+is written together with the approval, for the next step that a worker does, and goes the way of the text that comes
+with resuming a parked goal: it stays in the queue until a worker has it. It is no feedback, because nothing was
+rejected. Gates in between do not get it, since nobody works there. If no work step follows, the approval is refused as
+a whole. Opening the gate and dropping the text would lose the half that the person cared to type.
+
+The text has an option of its own. A bare word after the ID could be a second goal or a condition, and pefleet would
+have opened the gate on a guess.
+
 A rejection sends the goal back to an earlier work step with feedback. By default that is the work
 step right before the gate, and an earlier one can be named. All steps after it run again in order.
 If the goal goes back to the design, it passes through the implementation and the gates in between
@@ -1390,7 +1400,8 @@ looking at. If it cannot be done safely, the goal is parked, like everything tha
 has moved on. Asking again every time would make the approval worthless. Never asking would let code in
 that nobody has seen. What git makes of the approved commit and the trunk without help needs no new
 look. Neither do files in which git found a conflict, since resolving these is what the worker was asked
-to do. Everything else does. The check repeats the merge on its own and compares, so this does not
+to do. Everything else does, also what the person has asked for along with the approval: the worker may do that while it
+lands the work, but nobody has seen the result. The check repeats the merge on its own and compares, so this does not
 depend on what the worker says. For the same reason, the commits of another goal that has not landed
 need a look, even if they came in before the approval: the person who approved one goal may not know
 that it brings another one. If that other goal was rejected after this one had started from it, the check
@@ -1630,6 +1641,24 @@ nothing from then on.
 
 A goal that is done is watched too, until it is cleaned up. Its pull requests can get conflicts
 until they are merged. This is also why the daemon keeps running for such a goal.
+
+**The worker can be gone by then.** Watching needs none, only the repair does. So a watcher may look at a goal at
+a gate without its worker, and a new one starts only once there is something to do. Four things keep that in bounds:
+
+- **It is switched off by default.** A repair can push. Nobody can tell a worker that a person has closed from one
+  that was lost, so the person has to say beforehand that they want this. They hear of each new worker.
+- **One failure is enough.** The key is no limit here, because every commit on the main branch makes a new one. So
+  after an errand with a new worker has failed, no other one starts at this stop, for whatever reason it failed, unless a worker has done one since.
+  That follows from the list of errands alone, and needs no counter.
+- **Not beside uncommitted changes.** The old worker knew whose they were. The new one could commit or remove
+  what a person is doing by hand.
+- **Not for a goal that is done.** There, closing the worker is how a person ends the watching, and the daemon
+  would otherwise never end.
+
+The errand is open before the worker starts, with its key, and the goal does not leave its gate meanwhile. So after a
+crash in the middle, the next daemon finds an errand that has failed, and not a goal in a state of its own. The new worker does not take up
+the old session, as it does not after `continue` either. "Gone" can be wrong, and two processes in one session would
+damage it. The session can also be the reason why the worker ended.
 
 ### Where the time goes
 

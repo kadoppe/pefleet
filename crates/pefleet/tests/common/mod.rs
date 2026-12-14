@@ -235,6 +235,24 @@ impl Drop for Started {
     }
 }
 
+/// The words of a line as a shell would take them. Only single quotes hold some together.
+pub fn words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quoted) = (vec![], None::<String>, false);
+    for c in line.chars() {
+        if c == '\'' {
+            quoted = !quoted;
+            word.get_or_insert_default();
+        } else if c.is_whitespace() && !quoted {
+            words.extend(word.take());
+        } else {
+            word.get_or_insert_default().push(c);
+        }
+    }
+    assert!(!quoted, "a quote is not closed: {line}");
+    words.extend(word);
+    words
+}
+
 pub fn args(words: &[&str]) -> Vec<OsString> {
     words.iter().map(OsString::from).collect()
 }
