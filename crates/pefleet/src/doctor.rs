@@ -182,7 +182,10 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
 
-    if let Some(Obstacle { why, repair }) = cannot_notify(engine) {
+    // If goals use the terminal too, its own trouble has been said.
+    let said = |why: &str| report.obstacles.iter().any(|(_, known)| known.why == why);
+    if let Some(Obstacle { why, repair }) = cannot_notify(engine).filter(|found| !said(&found.why))
+    {
         let why = format!("{why}. Nobody would be told when a goal waits for a person");
         report.add(Scope::Later, Obstacle { why, repair });
     }

@@ -424,6 +424,38 @@ fn a_terminal_says_why_a_notification_was_not_shown() {
     let herdr = troubled(Kind::Herdr, &stage, "notification*", "exit 3");
     let why = herdr.notify("title", "body").unwrap_err();
     assert!(why.ends_with(" failed with exit code 3"), "{why}");
+    // This answer is a success, as the schema of Herdr 0.9.5 has it.
+    let answer = r#"{"result":{"type":"notification_show","shown":false,"reason":"disabled"}}"#;
+    let quiet = format!("echo '{answer}'; exit");
+    let herdr = troubled(Kind::Herdr, &stage, "notification*", &quiet);
+    let why = "Herdr has not shown it (disabled)";
+    assert_eq!(herdr.notify("title", "body"), Err(why.into()));
+}
+
+/// The directory for short-lived files is that of the queue, and somebody may have moved it.
+#[test]
+fn herdr_shows_a_notification_without_a_place_for_its_answer() {
+    let stage = Stage::new();
+    let mut herdr = stage.herdr();
+    herdr.limits.scratch = stage.dir.join("gone");
+    assert_eq!(herdr.notify("title", "body"), Ok(()));
+    assert_eq!(stage.calls("notify.log"), ["title"]);
+}
+
+#[test]
+fn a_program_for_notifications_that_is_not_executable_is_not_called_missing() {
+    let stage = Stage::new();
+    let path = stage.dir.join("notify");
+    write(&path, "#!/bin/bash");
+    let why = format!("{} is not executable", path.display());
+    let shown = notify(
+        Some(&Program::new(&path)),
+        &stage.herdr(),
+        &stage.limits(),
+        "title",
+        "body",
+    );
+    assert_eq!(shown, Err(why));
 }
 
 // --- Herdr ------------------------------------------------------------------

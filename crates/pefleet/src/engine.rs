@@ -156,16 +156,23 @@ impl Engine {
         if let Some(terminal) = self.settings.terminal(&self.settings.backend) {
             let limits = self.settings.limits();
             if let Err(why) = drivers::notify(own.as_ref(), &*terminal, &limits, title, body) {
-                self.warn_unheard(why);
+                let way_out = match (own, self.settings.notifier()) {
+                    (Some(_), _) => "Repair the program in PEFLEET_NOTIFY, or name another one",
+                    (None, Some(_)) => {
+                        "The program in PEFLEET_NOTIFY was not used, because it is in the directory of the queue"
+                    }
+                    (None, None) => "PEFLEET_NOTIFY can name a program that reaches you",
+                };
+                self.warn_unheard(why, way_out);
             }
         }
     }
 
-    fn warn_unheard(&self, why: String) {
+    fn warn_unheard(&self, why: String, way_out: &str) {
         let mut said = self.unheard.lock().unwrap_or_else(PoisonError::into_inner);
         if said.insert(why.clone()) {
             self.log(&format!(
-                "WARN a notification may not have reached you, and later ones may not either: {why}. PEFLEET_NOTIFY can name a program that reaches you"
+                "WARN a notification may not have reached you, and later ones may not either: {why}. {way_out}"
             ));
         }
     }

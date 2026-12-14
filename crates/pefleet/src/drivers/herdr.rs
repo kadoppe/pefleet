@@ -8,9 +8,9 @@ use std::time::Duration;
 use super::program::{End, Program};
 use super::terminals::{Kind, Needs};
 use super::{
-    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, Opening, Place, Presence, Probe,
-    SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json, not_found,
-    program::text, tell, too_late, with_version,
+    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, Obstacle, Opening, Place,
+    Presence, Probe, SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json,
+    not_found, program::text, told, too_late, with_version,
 };
 
 pub const KIND: Kind = Kind {
@@ -212,7 +212,30 @@ impl Terminal for Herdr {
     fn notify(&self, title: &str, body: &str) -> Result<(), String> {
         let args = ["notification", "show", title, "--body", body];
         let args = [&args[..], &["--sound", "request"]].concat();
-        tell(&self.program, &args, &self.limits.question())
+        let probe = self.limits.question();
+        let (end, out) = match self.program.limited(&args, &probe) {
+            // It has not run, because its answer has no place. The notification matters more.
+            (End::NoDirectory, _) => (self.program.finish(&args, &probe), String::new()),
+            answer => answer,
+        };
+        told(&self.program, end, &probe)?;
+        // It is a success for Herdr too if pop-ups are switched off, or if nobody looks at it.
+        let answer = json(&out, "/result/reason");
+        let shown = answer
+            .pointer("/result/shown")
+            .and_then(|shown| shown.as_bool());
+        if shown == Some(false) {
+            let reason = found(&answer, "/result/reason").unwrap_or_default();
+            return Err(format!("Herdr has not shown it ({reason})"));
+        }
+        Ok(())
+    }
+
+    fn cannot_notify(&self) -> Option<Obstacle> {
+        self.program.find().is_none().then(|| Obstacle {
+            why: not_found(&self.program.path.to_string_lossy()),
+            repair: "install Herdr (https://herdr.dev)".into(),
+        })
     }
 
     fn name_tab(

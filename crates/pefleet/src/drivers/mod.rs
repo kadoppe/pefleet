@@ -437,11 +437,8 @@ pub trait Terminal: Send + Sync {
     /// the same words each time.
     fn notify(&self, title: &str, body: &str) -> Result<(), String>;
 
-    /// What keeps it from showing notifications, if that is known without trying. Trouble with the terminal itself is
-    /// for [`Terminal::look`].
-    fn cannot_notify(&self) -> Option<Obstacle> {
-        None
-    }
+    /// What keeps it from showing notifications, if that is known without trying, such as a missing program
+    fn cannot_notify(&self) -> Option<Obstacle>;
 
     /// The command with which a person gets to see a worker, if the terminal does not show it by itself.
     fn how_to_look(&self, _place: &Place) -> Option<String> {
@@ -504,7 +501,11 @@ pub fn notify(
 /// Run a program that shows a notification. What it prints is not read: it may leave something running that goes on
 /// printing.
 fn tell(program: &Program, args: &[&str], probe: &Probe) -> Result<(), String> {
-    let end = program.finish(args, probe);
+    told(program, program.finish(args, probe), probe)
+}
+
+/// What the end of such a program says
+fn told(program: &Program, end: End, probe: &Probe) -> Result<(), String> {
     let name = program.path.to_string_lossy();
     match end {
         End::Exited(0) => Ok(()),
@@ -513,7 +514,12 @@ fn tell(program: &Program, args: &[&str], probe: &Probe) -> Result<(), String> {
             probe.limit.as_secs()
         )),
         // The exit code of a script can also mean that something in it is missing.
-        _ if program.find().is_none() => Err(not_found(&name)),
+        _ if program.find().is_none() => {
+            Err(match name.contains('/') && Path::new(&*name).exists() {
+                true => format!("{name} is not executable"),
+                false => not_found(&name),
+            })
+        }
         end => Err(format!("{name} failed with exit code {}", end.code())),
     }
 }

@@ -9,8 +9,8 @@ use common::{Stage, pace, root, script, warn, write};
 use pefleet::drivers::delivery::{Delivery, deliver};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Fact, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
-    Terminal, Worker,
+    Fact, LaunchSpec, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer, StartError,
+    Status, Terminal, Worker,
 };
 
 /// The answers that are left, whether the agent starts to work after a `send`, and the calls so far
@@ -60,6 +60,9 @@ impl Terminal for Scripted {
         unreachable!()
     }
     fn notify(&self, _: &str, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+    fn cannot_notify(&self) -> Option<Obstacle> {
         unreachable!()
     }
 }

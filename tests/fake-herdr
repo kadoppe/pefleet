@@ -147,6 +147,7 @@ case "${1:-} ${2:-}" in
   "agent read")
     cat "$STUB/out/$3" 2>/dev/null ;;
   "notification show")
-    echo "$3" >> "$STUB/notify.log" ;;
+    echo "$3" >> "$STUB/notify.log"
+    echo '{"result":{"type":"notification_show","shown":true,"reason":"shown"}}' ;;
   *) echo "stub: unsupported call: $*" >&2; exit 2 ;;
 esac

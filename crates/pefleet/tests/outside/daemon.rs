@@ -3,7 +3,7 @@
 use std::thread::sleep;
 use std::time::Duration;
 
-use crate::common::script;
+use crate::common::{read, script};
 use crate::scene::{Scene, play_on_one_terminal};
 
 #[test]
@@ -27,9 +27,9 @@ fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
     });
 }
 
-/// Let goals park while notifications go to this program, and expect one line about it in the log.
+/// Let goals park while notifications go to this program, and expect one line in the log for each of these reasons.
 #[track_caller]
-fn says_once_that_nobody_hears(s: &mut Scene, goals: &[&str], program: &str, why: &str) {
+fn warns_that_nobody_hears(s: &mut Scene, goals: &[&str], program: &str, reasons: &[&str]) {
     s.set("PEFLEET_NOTIFY", program);
     for id in goals {
         s.run(&format!("add {id} A"));
@@ -40,32 +40,37 @@ fn says_once_that_nobody_hears(s: &mut Scene, goals: &[&str], program: &str, why
         assert_eq!(s.status(id), "park");
     }
     let log = s.log();
-    let warnings: Vec<_> = log.lines().filter(|line| line.contains(" WARN ")).collect();
-    let [warning] = warnings[..] else {
-        panic!("not one warning: {warnings:?}");
-    };
-    let text = format!(
-        " WARN a notification may not have reached you, and later ones may not either: {why}. PEFLEET_NOTIFY can name a program that reaches you"
-    );
-    assert!(warning.ends_with(&text), "{warning}");
+    let warnings = log.lines().filter_map(|line| line.split_once(" WARN "));
+    let mut warnings: Vec<_> = warnings.map(|(_, text)| text.to_string()).collect();
+    warnings.sort();
+    let expected: Vec<_> = reasons.iter().map(|why| format!(
+        "a notification may not have reached you, and later ones may not either: {why}. Repair the program in PEFLEET_NOTIFY, or name another one"
+    )).collect();
+    assert_eq!(warnings, expected);
 }
 
 #[test]
 fn a_missing_program_for_notifications_is_in_the_log_once() {
     play_on_one_terminal(|s| {
         let why = "no-such-notifier is not in the PATH";
-        says_once_that_nobody_hears(s, &["a", "b"], "no-such-notifier", why);
+        warns_that_nobody_hears(s, &["a", "b"], "no-such-notifier", &[why]);
     });
 }
 
 #[test]
-fn a_program_for_notifications_that_fails_is_in_the_log_once() {
+fn a_program_for_notifications_that_fails_is_in_the_log_once_for_each_reason() {
     play_on_one_terminal(|s| {
-        let path = s.dir().join("fails");
-        script(&path, "#!/usr/bin/env bash\nexit 3");
+        let (path, calls) = (s.dir().join("fails"), s.dir().join("calls"));
+        let text = format!(
+            "#!/usr/bin/env bash\necho \"$1\" >> '{}'\ncase \"$1\" in *' c '*) exit 4 ;; esac\nexit 3",
+            calls.display()
+        );
+        script(&path, &text);
         let path = path.to_str().unwrap();
-        let why = format!("{path} failed with exit code 3");
-        says_once_that_nobody_hears(s, &["a", "b"], path, &why);
+        let reasons = [3, 4].map(|code| format!("{path} failed with exit code {code}"));
+        let reasons = [&*reasons[0], &*reasons[1]];
+        warns_that_nobody_hears(s, &["a", "b", "c"], path, &reasons);
+        assert_eq!(read(&calls).lines().count(), 3);
     });
 }
 
@@ -76,6 +81,6 @@ fn a_program_for_notifications_that_hangs_is_in_the_log() {
         script(&path, "#!/usr/bin/env bash\nsleep 60");
         let path = path.to_str().unwrap();
         let why = format!("{path} took longer than 5s and was stopped");
-        says_once_that_nobody_hears(s, &["a"], path, &why);
+        warns_that_nobody_hears(s, &["a"], path, &[&why]);
     });
 }
