@@ -11,6 +11,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::ops::Deref;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -161,8 +162,7 @@ impl Stage {
     pub fn agents(&self) -> PathBuf {
         let dir = self.stub.join("bin");
         if fs::create_dir(&dir).is_ok() {
-            std::os::unix::fs::symlink(root().join("tests/fake-claude"), dir.join("claude"))
-                .unwrap();
+            symlink(root().join("tests/fake-claude"), dir.join("claude")).unwrap();
         }
         dir
     }
@@ -255,16 +255,14 @@ impl Stage {
     /// Settings with stand-ins that know this stage by themselves. The others find it through the environment,
     /// which a test cannot set for its own process.
     pub fn settings_for_rounds(&self, more: &[(&str, &str)]) -> Settings {
+        let tests = root().join("tests");
+        if !self.dir.join("tests").exists() {
+            symlink(&tests, self.dir.join("tests")).unwrap();
+        }
         let fakes = ["HERDR", "REX", "PS", "STTY", "NOTIFY"].map(|name| {
-            let program = format!("fake-{}", name.to_lowercase());
-            let path = self.dir.join(&program);
+            let path = self.dir.join(format!("fake-{}", name.to_lowercase()));
             if !path.exists() {
-                let (stub, real) = (self.stub.display(), root().join("tests").join(program));
-                let real = real.display();
-                script(
-                    &path,
-                    &format!("#!/bin/bash\nSTUB='{stub}' exec '{real}' \"$@\""),
-                );
+                symlink(tests.join("fake-on-stage"), &path).unwrap();
             }
             (format!("PEFLEET_{name}"), path.display().to_string())
         });
@@ -364,6 +362,10 @@ pub fn git_env() -> Vec<(OsString, Option<OsString>)> {
         ("GIT_AUTHOR_EMAIL", "test@example.invalid"),
         ("GIT_COMMITTER_NAME", "pefleet-test"),
         ("GIT_COMMITTER_EMAIL", "test@example.invalid"),
+        // Otherwise git starts another one after each commit and merge, which finds nothing to tidy up.
+        ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_KEY_0", "maintenance.auto"),
+        ("GIT_CONFIG_VALUE_0", "false"),
     ]
     .map(|(name, value)| (name.into(), Some(value.into())));
     let own = own.into_iter();

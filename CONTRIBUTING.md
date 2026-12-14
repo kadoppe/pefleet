@@ -20,7 +20,7 @@ You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The tests n
 # The parts of the program
 cargo test --workspace
 
-# The same, but four test programs side by side, in about a third of the time
+# The same, but eight test programs side by side, which takes much less time
 tests/cargo.sh
 
 # Only one crate, one file of tests, or tests with "lock" in their name
@@ -255,5 +255,6 @@ tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system
 tests/fake-stty              stand-in for stty
+tests/fake-on-stage          starts one of these for a test that cannot tell it where its state is
 tests/fake-notify            stand-in for the notification program
 ```
