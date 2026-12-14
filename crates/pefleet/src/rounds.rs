@@ -150,7 +150,7 @@ impl Engine {
 
     /// Deal with what another process has left unfinished.
     fn recover(&self, id: &str, like: fn(&Goal) -> bool) -> Chain<()> {
-        let queue = self.read()?;
+        let queue = self.read_goal_at_last(id)?;
         let Some(goal) = queue.goal(id).filter(|goal| like(goal)) else {
             return Ok(());
         };

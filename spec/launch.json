@@ -412,7 +412,7 @@
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "token": "t1", "step": "one"}]},
     "event": {"type": "delivered", "goal": "a", "what": "step", "sends": 1},
-    "refuse": {"kind": "no", "text": "cannot read queue.json: a: step: not a position"}
+    "refuse": {"kind": "damaged", "text": "cannot read queue.json: a: step: not a position"}
   },
   {
     "name": "nobody knows whether the prompt has arrived",

@@ -97,6 +97,17 @@ impl Queue {
         }
     }
 
+    /// Can the rules read this goal, and does its ID stand for no other? Enough for what has already happened to it. One
+    /// that is gone is fine too.
+    pub fn check_goal(&self, id: &str) -> Result<(), String> {
+        let mut same = self.goals.iter().filter(|goal| goal.id() == id);
+        match (same.next(), same.next()) {
+            (Some(_), Some(_)) => Err(format!("duplicate ID: {id}")),
+            (Some(goal), None) => goal.check_types(),
+            (None, _) => Ok(()),
+        }
+    }
+
     /// For each goal here, the same one in an earlier queue. A change can give goals another place. If several have an
     /// id, the first belongs to the first.
     pub(crate) fn pairs<'a>(&self, before: &'a Queue) -> Vec<Option<&'a Goal>> {

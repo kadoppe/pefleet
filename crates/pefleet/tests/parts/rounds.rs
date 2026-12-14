@@ -806,6 +806,56 @@ fn a_launch_goes_on_when_its_damaged_goal_is_repaired() {
     }
 }
 
+/// The crash comes while nobody can tell where the goal is. Nobody else would ever look at it again.
+#[test]
+fn a_launch_that_crashes_is_parked_when_its_damaged_goal_is_repaired() {
+    let its_step: Terminals = |settings, backend| {
+        trap(settings, backend, |home| {
+            edit_queue(home, |goals| goals[0]["step"] = json!("one"));
+            panic!("the terminal broke");
+        })
+    };
+    let a_twin: Terminals = |settings, backend| {
+        trap(settings, backend, |home| {
+            edit_queue(home, add_a_twin);
+            panic!("the terminal broke");
+        })
+    };
+    for terminals in [its_step, a_twin] {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let (engine, _) = impatient(&stage, terminals);
+        tick_in_outage(&stage, &engine, || {
+            edit_queue(&stage.home(), |goals| {
+                goals.retain(|goal| goal["status"] == "launching");
+                goals[0]["step"] = json!(0);
+            });
+        });
+        let a = goal(&stage, "a");
+        assert_eq!(a["park_reason"], "the launch crashed", "{}", log(&stage));
+    }
+}
+
+#[test]
+fn nobody_hears_of_a_damage_that_is_gone_a_moment_later() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    let sound = read(&stage.queue());
+    edit_queue(&stage.home(), add_a_twin);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            sleep(Duration::from_millis(200));
+            write(&stage.queue(), &sound);
+        });
+        engine.tick();
+    });
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["status"], "running");
+    assert!(!log(&stage).contains("ERROR"), "{}", log(&stage));
+    assert_eq!(notices(&stage), 0);
+}
+
 /// What a launch has made gets into the queue next to a damaged goal. That does not mean that all is well again.
 #[test]
 fn a_launch_ends_next_to_a_damaged_goal() {

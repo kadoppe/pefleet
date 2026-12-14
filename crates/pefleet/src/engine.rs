@@ -305,6 +305,13 @@ impl Engine {
         let about = |outage: &Outage| (outage.trouble, outage.why.clone());
         let known = self.outage().as_ref().map(about);
         let mut now = self.unusable();
+        // As for a file that cannot be read, nobody hears of a damage that is gone a moment later.
+        if known.is_none() && matches!(now, Some((Trouble::Damaged, _))) {
+            now = self.pause(SECOND_LOOK).then(|| self.unusable()).flatten();
+            if now.is_none() {
+                return true;
+            }
+        }
         // One outage can turn into another, such as when a person edits the queue while the disk is full, or repairs one
         // of two damaged goals.
         let is_other = |now: &Option<(Trouble, String)>| match (&known, now) {
@@ -381,6 +388,19 @@ impl Engine {
             match self.read() {
                 Err(Refused::NoQueue(why)) if self.outlast(&why) => {}
                 found => return found,
+            }
+        }
+    }
+
+    /// The same for an answer about a goal, which also waits until that goal can be read. Where a damaged goal is says
+    /// nothing about where it will be after the repair.
+    pub fn read_goal_at_last(&self, id: &str) -> Result<Queue, Refused> {
+        loop {
+            let queue = self.read_at_last()?;
+            match queue.check_goal(id) {
+                Err(why) if !self.outlast(&why) => return Err(Refused::NoQueue(why)),
+                Err(_) => {}
+                Ok(()) => return Ok(queue),
             }
         }
     }

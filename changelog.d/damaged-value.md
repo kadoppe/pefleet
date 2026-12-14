@@ -1,6 +1,7 @@
 ### Changed
 
 - `tick`, `run`, `start` and `tidy` refuse a queue with a value of the wrong type, such as `"timeout_min": "1h"`, as they refuse other problems of the queue. Before, they began, and no goal went on.
+- `queue.problem` in `pefleet state` also says if a value in the queue is wrong or two goals have the same ID. The goals are there all the same then, and the exit code is 0. If the queue cannot be read at all, everything is as before.
 
 ### Fixed
 
