@@ -1007,6 +1007,10 @@ fn questions_about_a_repository() {
     assert_eq!(linked.toplevel(), Some(wt.clone()));
     let found = linked.toplevel_and_prefix();
     assert_eq!(found, Some((wt.clone(), "sub".into())));
+    let odd = f.repo.join("a\nb");
+    fs::create_dir(&odd).unwrap();
+    let found = f.ask(&odd).toplevel_and_prefix();
+    assert_eq!(found, Some((f.repo.clone(), "a\nb".into())));
     let found = main.toplevel_and_prefix();
     assert_eq!(found, Some((f.repo.clone(), "".into())));
     assert_eq!(linked.main_checkout(), Some(f.repo.clone()));
@@ -1557,7 +1561,7 @@ fn git_is_asked_once_before_a_worktree_is_made() {
         .position(|it| it.starts_with("worktree add"));
     let before = &questions[..made.unwrap()];
     let expected = [
-        "rev-parse --show-prefix --show-toplevel",
+        "rev-parse --show-prefix --is-inside-work-tree --show-toplevel",
         "worktree list --porcelain",
         "rev-parse -q --verify refs/heads/pefleet/a^{commit}",
         "rev-parse -q --verify HEAD^{commit}",

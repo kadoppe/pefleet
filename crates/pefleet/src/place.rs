@@ -310,7 +310,7 @@ impl Place {
         }
         // While git changes a working tree, the new files are there already, but only this file beside the index
         // tells. It goes away when the new index appears. So look for it after the question and not before. Where it
-        // would be does not change.
+        // would be is known from before, as a path that does not lead through the home: git may be replacing that.
         match self.lock_of_git(trees) {
             Err(why) => Standing::Unknown(why),
             Ok(Some(lock)) => Standing::Busy(lock),
@@ -395,6 +395,8 @@ impl Place {
             "rev-parse",
             "--show-toplevel",
             "--git-common-dir",
+            // It says true here. The paths around it can have line breaks.
+            "--is-inside-work-tree",
             "--git-path",
             "index.lock",
         ];
@@ -407,13 +409,18 @@ impl Place {
             Some(common.starts_with(self.common.as_ref()?))
         };
         let parts = || {
-            let (trees, lock) = answer.rsplit_once('\n')?;
+            let (trees, lock) = answer.rsplit_once("\ntrue\n")?;
             let (top, common) = trees.split_once('\n')?;
             Some((top, common, lock))
         };
         let ours =
             parts().filter(|(_, common, _)| code == Some(0) && is_ours(common) == Some(true));
-        Ok(ours.map(|(top, _, lock)| (top.into(), Some(dir.join(lock)))))
+        Ok(ours.map(|(top, _, lock)| {
+            // git has named it as seen from this directory, which can be a link a moment later.
+            let lock = dir.join(lock);
+            let place = lock.parent().and_then(|place| place.canonicalize().ok());
+            (top.into(), place.map(|place| place.join("index.lock")))
+        }))
     }
 
     /// What a person calls the project of this queue. It is the same from everywhere in a repository.

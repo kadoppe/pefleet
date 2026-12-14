@@ -213,7 +213,8 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
     let here = repo(&cwd);
     let not_git = || Failure::Told(format!("not a git repository: {}", cwd.display()));
     let (top, prefix) = here.at().toplevel_and_prefix().ok_or_else(not_git)?;
-    let main = here.at().main_checkout().ok_or_else(not_git)?;
+    let listed = here.at().worktrees();
+    let main = listed.first().ok_or_else(not_git)?.path.clone();
     let in_main = repo(&main);
     let in_main = in_main.at();
     let branch = wish.branch;
@@ -222,7 +223,6 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
             "there is no local branch {branch} (adopt never creates one)"
         ));
     }
-    let listed = in_main.worktrees();
     let place = listed.iter().find(|w| w.branch.as_deref() == Some(branch));
     let place = place.map(|listed| listed.path.clone());
     let is_listed = |path: &Path| listed.iter().any(|listed| listed.path == path);

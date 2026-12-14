@@ -165,8 +165,15 @@ impl Repo<'_> {
 
     /// The top of the working tree as above, and the path from there to the directory, without a slash at the end
     pub fn toplevel_and_prefix(&self) -> Option<(PathBuf, String)> {
-        let both = self.ask(&["rev-parse", "--show-prefix", "--show-toplevel"])?;
-        let (prefix, top) = both.split_once('\n')?;
+        // The one in the middle says true here. The paths around it can have line breaks.
+        let words = [
+            "rev-parse",
+            "--show-prefix",
+            "--is-inside-work-tree",
+            "--show-toplevel",
+        ];
+        let both = self.ask(&words)?;
+        let (prefix, top) = both.split_once("\ntrue\n")?;
         let prefix = prefix.strip_suffix('/').unwrap_or(prefix);
         Some((top.into(), prefix.into()))
     }

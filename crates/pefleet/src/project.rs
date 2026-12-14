@@ -537,6 +537,7 @@ pub fn standing(repo: Repo, base: &str, allowed: Option<&Allowed>) -> Standing {
     // To have agreed that there is nothing is not to have allowed what comes later.
     let allowed = allowed.filter(|allowed| allowed.version.is_some());
     // Most projects bring nothing. If nobody has allowed anything either, this one question is enough.
+    // Otherwise the answer below has to be about one commit, so git is asked for everything again.
     if allowed.is_none() {
         match repo.at_top(&format!("{base}^{{commit}}"), &[DIR, INCLUDE]) {
             Ok(entries) if entries.is_empty() => return Standing::None,

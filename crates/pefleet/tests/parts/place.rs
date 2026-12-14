@@ -832,21 +832,39 @@ fn git_is_asked_once_whose_the_queue_is() {
     assert_eq!(format!("{:?}", place.standing()), "Own");
     let found = asked(&file);
     let expected = [
-        "rev-parse --show-toplevel --git-common-dir --git-path index.lock",
+        "rev-parse --show-toplevel --git-common-dir --is-inside-work-tree --git-path index.lock",
         "ls-files -z",
     ];
     assert_eq!(found, expected);
+}
 
-    // Another git can begin while this one answers the second question. So the file is looked for after that.
-    let text = format!(
-        "#!/bin/bash
-case \"$*\" in *ls-files*) touch '{}' ;; esac
+/// A pull can put something else in the place of an ignored directory. Until it ends, only the lock tells.
+#[test]
+fn a_git_that_begins_during_the_question_is_noticed() {
+    for replace in ["true", "ln -s a/b .pefleet", "touch .pefleet"] {
+        let mut start = scene();
+        let repo = start.dir.join("repo");
+        queue(&repo.join(".pefleet"));
+        queue(&repo.join("a/b"));
+        let bin = start.dir.join("busy");
+        fs::create_dir(&bin).unwrap();
+        let text = format!(
+            "#!/bin/bash
+case \"$*\" in *ls-files*)
+  [ ! -e '{0}/../begin' ] || (cd '{0}' && touch .git/index.lock && mv .pefleet ../old && {1}) ;;
+esac
 PATH=\"${{PATH#*:}}\" exec git \"$@\"",
-        start.dir.join("repo/.git/index.lock").display()
-    );
-    script(&bin.join("git"), &text);
-    let standing = format!("{:?}", place.standing());
-    assert!(standing.starts_with("Busy"), "{standing}");
+            repo.display(),
+            replace.replace("true", "mv ../old .pefleet")
+        );
+        script(&bin.join("git"), &text);
+        let path = start.given.environment.get_mut(OsStr::new("PATH")).unwrap();
+        *path = format!("{}:{}", bin.display(), path.display()).into();
+        let place = at(&mut start, "repo").settings.place.unwrap();
+        write(&start.dir.join("begin"), "");
+        let expected = format!("Busy({:?})", repo.join(".git/index.lock"));
+        assert_eq!(format!("{:?}", place.standing()), expected, "{replace}");
+    }
 }
 
 /// Every round asks this first.
