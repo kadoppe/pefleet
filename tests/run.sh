@@ -3669,10 +3669,11 @@ test_tidy_after_a_merge_on_the_remote() {
 }
 
 test_tidy_needs_a_look_at_a_goal_without_commits() {
-  setup_repo; export PEFLEET_REQUIRE_COMMIT=0 PEFLEET_MAX_PARALLEL=9; local g gates
+  setup_repo; export PEFLEET_REQUIRE_COMMIT=0 PEFLEET_MAX_PARALLEL=9; local g gates final
+  final=', {"name": "final", "type": "gate"}]'
   gates='[{"name": "design", "prompt": "D"}, {"name": "look", "type": "gate"}, {"name": "impl", "prompt": "I"}'
   quiet p add a "A"; quiet p add b "B" --steps-file "$(steps_file "$gates]")"
-  quiet p add c "C" --steps-file "$(steps_file "$gates, {\"name\": \"final\", \"type\": \"gate\"}]")"; quiet p add d "D" --steps-file "$T/steps.json"
+  quiet p add c "C" --steps-file "$(steps_file "$gates$final")"; quiet p add d "D" --steps-file "$T/steps.json"
   quiet p tick; quiet p tick; for g in b c d; do quiet p approve "$g"; done; quiet p tick; quiet p tick; quiet p tick
   sleep 1   # the approval has to be later than the work, in seconds
   for g in c d; do eq gate "$(status "$g")"; quiet p approve "$g"; done
