@@ -27,7 +27,7 @@ use std::path::Path;
 const LAYERS: &[&[&str]] = &[
     // Base: needs nothing else of pefleet
     &[
-        "flock", "history", "scratch", "shown", "stop", "store", "values",
+        "flock", "history", "scratch", "screen", "shown", "stop", "store", "values",
     ],
     // Drivers: carry out what they are told. What they need to know comes from the caller
     &["drivers"],
@@ -51,9 +51,15 @@ const LAYERS: &[&[&str]] = &[
         "verdicts",
     ],
     // Commands: what a person types and reads. First what other commands may use
-    &["list", "opened", "options", "times", "wait"],
-    &["adopt", "allow", "author", "doctor", "orchestrate"],
+    &["list", "opened", "options", "state", "times", "wait"],
+    &["adopt", "allow", "author", "doctor", "orchestrate", "top"],
     &["commands"],
+];
+
+/// Modules that may use less than their row says: the module, and all that it may use of pefleet.
+const ONLY: &[(&str, &[&str])] = &[
+    // It shows an object that anybody can read. What a view needs has to be in there, so that others can build one too
+    ("top", &["screen", "state"]),
 ];
 
 /// The files in `drivers/` that know one tool each. A directory with the same name belongs to the file.
@@ -168,6 +174,7 @@ fn check(
             let module: Vec<&str> = inside.trim_end_matches(".rs").split('/').collect();
             check_place(file, &module, &mut problems);
             check_uses(file, &module, &text, exceptions, &mut needed, &mut problems);
+            check_only(file, &module, &text, &mut problems);
             if module[0] == "drivers" && module.get(1).is_some_and(|name| DRIVERS.contains(name)) {
                 continue;
             }
@@ -308,6 +315,26 @@ fn check_uses<'a>(
                 "{file}:{line} uses `{to}`{also}, but `{to}` is further out than `{from}`: it may use `{from}`, and not the other way round. Move what both need into a module that is further in and about that subject, or let the caller pass it in. If this has to wait, add it to EXCEPTIONS in {HERE}, with the reason."
             ));
         }
+    }
+}
+
+/// Does a module that is in [`ONLY`] use nothing else of pefleet?
+fn check_only(file: &str, module: &[&str], text: &str, problems: &mut Vec<String>) {
+    let Some((name, only)) = ONLY.iter().find(|(name, _)| *name == module[0]) else {
+        return;
+    };
+    let mut found = BTreeSet::new();
+    for (line, path) in paths_from_the_top(module, text) {
+        let part = path.first().filter(|part| *part != name);
+        found.extend(part.filter(|part| !only.contains(part)).map(|p| (line, *p)));
+    }
+    let kernel = paths(text, "pefleet_kernel");
+    found.extend(kernel.iter().map(|(line, _)| (*line, "pefleet_kernel")));
+    for (line, what) in found {
+        let only = only.join("` and `");
+        problems.push(format!(
+            "{file}:{line} uses `{what}`, but `{name}` may only use `{only}` of pefleet. It shows what is in the object, so put what it needs there, or let the caller pass it in."
+        ));
     }
 }
 
@@ -557,6 +584,24 @@ fn a_module_does_not_use_what_is_further_out() {
     assert_told(&told(file, after_the_tests), &["src/facts.rs:4"]);
     let in_another_file = "#[cfg(test)]\nmod tests;\nuse crate::rounds;";
     assert_told(&told(file, in_another_file), &["src/facts.rs:3"]);
+}
+
+#[test]
+fn the_view_knows_only_the_object_and_the_screen() {
+    let file = "crates/pefleet/src/top/panels.rs";
+    for (text, what) in [
+        ("\nuse crate::engine::now;", "`engine`"),
+        ("\nuse crate::{screen::Grid, store::Store};", "`store`"),
+        ("\nuse super::super::settings;", "`settings`"),
+        ("\nuse pefleet_kernel::Queue;", "`pefleet_kernel`"),
+    ] {
+        assert_told(
+            &told(file, text),
+            &["top/panels.rs:2", what, "`screen` and `state`"],
+        );
+    }
+    let fine = "use super::object::text;\nuse crate::{screen::Grid, state::Watcher, top::full};";
+    assert!(told(file, fine).is_empty());
 }
 
 #[test]

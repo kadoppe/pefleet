@@ -6,42 +6,18 @@ mod common;
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::Path;
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
 use common::{Session, outcome, worker, write};
 use common::{
-    Stage, executable, git, now, plain, put, read, repository, root, run, run_git, script,
+    Stage, executable, expect, git, now, plain, put, read, repository, root, run, run_git, script,
 };
 use pefleet::request::Requests;
 use pefleet::settings::Settings;
 use pefleet::{commands, extension};
 use pefleet_kernel::{Answer, Goal, Queue, What};
 use serde_json::{Value, json};
-
-/// Compare a text with a file in `texts/`.
-fn expect(name: &str, actual: &str) {
-    let file = root().join("crates/pefleet/tests/texts").join(name);
-    let expected = read(&file);
-    if actual == expected {
-        return;
-    }
-    let new = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
-    write(&new, actual);
-    let differs = |(a, b): &(&str, &str)| a != b;
-    let (old, now) = (expected.lines(), actual.lines());
-    let same = old.zip(now).take_while(|pair| !differs(pair)).count();
-    let line = |text: &str| text.lines().nth(same).unwrap_or("(the end)").to_string();
-    panic!(
-        "texts/{name} differs at line {}. See: diff {} {}\nexpected: {}\nactual:   {}",
-        same + 1,
-        file.display(),
-        new.display(),
-        line(&expected),
-        line(actual)
-    );
-}
 
 /// Run commands one after the other, and write down what each of them prints. Lines of the standard error
 /// begin with "! ".

@@ -9,6 +9,7 @@ use crate::queue::{Check, Goal, Stamp};
 use crate::rules::dependency;
 use crate::status::Status;
 use crate::text;
+use crate::waits::{Wait, in_words};
 use serde_json::Value;
 
 const ANYWAY: &str = "(use done to finish it anyway, or continue to resume the work)";
@@ -177,7 +178,7 @@ impl Work<'_> {
             return Ok(());
         }
         let id = goal.id();
-        let taken = self.queue.waiting_on(goal, self.config).join(",");
+        let taken = in_words(&self.queue.waiting_on(goal, self.config));
         Err(Refusal::no(format!(
             "{id} needs resources that another goal holds ({taken}). Try again when they are free"
         )))
@@ -394,31 +395,34 @@ impl Work<'_> {
         }
         let mut waits = Vec::new();
         for on in reasons {
-            let more = if let Some(dep) = on.strip_prefix("after:") {
-                let first = queue.goal(dependency(dep).0);
-                let urgent = first.is_some_and(Goal::is_urgent);
-                if urgent { "urgent" } else { "not urgent" }.to_string()
-            } else if let Some(name) = on.strip_prefix("res:") {
-                let has = |names: Vec<String>| names.iter().any(|n| n == name);
-                let others = queue.goals().iter().filter(|g| g.id() != goal.id());
-                // With several places, there can be more than one.
-                let holders = others.filter(|g| has(g.holds(park_holds)));
-                let holders: Vec<String> = holders
-                    .map(|g| match has(g.holds_for_a_person(park_holds)) {
-                        true => format!("{}, which waits for a person", g.id()),
-                        false => g.id().into(),
-                    })
-                    .collect();
-                match holders.is_empty() {
-                    true => "held by another goal".into(),
-                    false => format!("held by {}", holders.join(", and by ")),
+            let more = match &on {
+                Wait::After(dep) => {
+                    let first = queue.goal(dependency(dep).0);
+                    let urgent = first.is_some_and(Goal::is_urgent);
+                    if urgent { "urgent" } else { "not urgent" }.to_string()
                 }
-            } else if on == "check" {
-                "its own, which has not ended yet".into()
-            } else if on == "slot" && self.config.max_parallel > 0 {
-                "only one urgent goal at a time goes beyond the limit".into()
-            } else {
-                continue; // `turn` and a limit of 0 follow
+                // With several places, more than one goal can hold it.
+                Wait::Resource { name, held_by } => {
+                    let for_a_person = |id: &String| {
+                        let holder = queue.goal(id);
+                        let names = holder.map(|g| g.holds_for_a_person(park_holds));
+                        names.is_some_and(|names| names.contains(name))
+                    };
+                    let holders = held_by.iter().map(|id| match for_a_person(id) {
+                        true => format!("{id}, which waits for a person"),
+                        false => id.clone(),
+                    });
+                    let holders: Vec<String> = holders.collect();
+                    match holders.is_empty() {
+                        true => "held by another goal".into(),
+                        false => format!("held by {}", holders.join(", and by ")),
+                    }
+                }
+                Wait::Check => "its own, which has not ended yet".into(),
+                Wait::Slot if self.config.max_parallel > 0 => {
+                    "only one urgent goal at a time goes beyond the limit".into()
+                }
+                Wait::Turn { .. } | Wait::Slot => continue, // These and a limit of 0 follow
             };
             waits.push(format!("{on} ({more})"));
         }

@@ -2,6 +2,7 @@
 
 use pefleet_kernel::json::same;
 use pefleet_kernel::problems::{branch_clashes, problems};
+use pefleet_kernel::waits::in_words;
 use pefleet_kernel::*;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -83,6 +84,14 @@ struct View {
     claimable: Option<Vec<String>>,
     #[serde(default)]
     waits_for: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    waits: BTreeMap<String, Value>,
+    #[serde(default)]
+    holds_up: BTreeMap<String, Vec<String>>,
+    order: Option<Vec<String>>,
+    /// `null` stands for none.
+    #[serde(default, deserialize_with = "given")]
+    bottleneck: Option<Value>,
     #[serde(default)]
     times: BTreeMap<String, Value>,
     #[serde(default)]
@@ -214,8 +223,30 @@ fn wrong_views(case: &View) -> Vec<String> {
     }
     for (id, reasons) in &case.waits_for {
         let next_round = queue.next_round(&case.config);
-        let answer = json!(queue.waits_for(goal(id), &next_round, &case.config));
-        answers.push((format!("waits_for of {id}"), json!(reasons), answer));
+        let answer = in_words(&queue.waits_for(goal(id), &next_round, &case.config));
+        answers.push((
+            format!("waits_for of {id}"),
+            json!(reasons.join(",")),
+            json!(answer),
+        ));
+    }
+    let waits = queue.waits(&case.config);
+    for (id, expected) in &case.waits {
+        let (_, on) = waits.all().find(|(goal, _)| goal.id() == id).expect(id);
+        answers.push((format!("waits of {id}"), expected.clone(), json!(on)));
+    }
+    for (id, others) in &case.holds_up {
+        let answer = json!(waits.holds_up(id));
+        answers.push((format!("holds_up of {id}"), json!(others), answer));
+    }
+    if let Some(order) = &case.order {
+        let order_found = queue.order(&case.config).into_iter();
+        let answer: Vec<&str> = order_found.map(Goal::id).collect();
+        answers.push(("order".into(), json!(order), json!(answer)));
+    }
+    if let Some(bottleneck) = &case.bottleneck {
+        let answer = json!(waits.bottleneck(case.now));
+        answers.push(("bottleneck".into(), bottleneck.clone(), answer));
     }
     for (id, times) in &case.times {
         let answer = json!(goal(id).times(case.now));
