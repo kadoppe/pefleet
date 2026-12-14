@@ -1327,7 +1327,7 @@ fn what_a_worker_is_sent() {
 #[test]
 fn words_of_a_person_never_come_first() {
     let scene = Scene::new();
-    for words in ["!echo hello > marker", "/clear", "  !ls"] {
+    for words in ["!echo hello > marker", "/clear", "# One", "  !ls"] {
         let goal = scene.goal(json!({"prompt": words}));
         let bare = json!({"id": "a", "prompt": words, "token": TOKEN});
         for (goal, what, text) in [
