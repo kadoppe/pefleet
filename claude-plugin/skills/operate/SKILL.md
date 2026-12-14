@@ -89,6 +89,7 @@ If the goal has passed that point, do not send it back for this. All later steps
 | It stopped halfway, or on the wrong track within the step | `continue` with what to do differently |
 | The mistake was made in an earlier step | `reject --to` that step, with what is wrong and what right looks like. Without `--to` it goes back one work step |
 
+- **If the text for `reject` or `continue` is long or has quotes,** write it with your tool for files to a file in the temporary directory of your session, or elsewhere outside the repository. If `pefleet help` lists `--prompt-file`, pass `--prompt-file FILE` in place of the text. Otherwise use `pefleet reject ID - < FILE` and `pefleet continue ID "$(cat FILE)"`. Do not try the option on a version without it: `continue` would send its name to the worker.
 - If it is parked for the same reason again, do not try the same again. Find the cause, or ask.
 - `done` skips every check and all steps that are left. `reset` begins from the first step. Both only if the person wants that.
 

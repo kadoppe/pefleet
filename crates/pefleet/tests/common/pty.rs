@@ -6,7 +6,7 @@ use std::mem;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::process::{Child, Command, Stdio};
 use std::ptr;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -84,6 +84,9 @@ impl Pty {
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
+        // On macOS, it can fail if two threads call it at once.
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
         // SAFETY: the pointers are valid for the time of the call, and it takes null for what it need not set.
         let (outside, inside) = unsafe {
             let name = ptr::null_mut();
@@ -112,8 +115,12 @@ impl Pty {
     }
 
     pub fn wait_for(&self, what: &str) {
+        self.wait_for_times(what, 1);
+    }
+
+    pub fn wait_for_times(&self, what: &str, times: usize) {
         let end = Instant::now() + Duration::from_secs(20);
-        while !self.text().contains(what) {
+        while self.text().matches(what).count() < times {
             assert!(Instant::now() < end, "no {what:?} in {:?}", self.text());
             thread::sleep(Duration::from_millis(10));
         }

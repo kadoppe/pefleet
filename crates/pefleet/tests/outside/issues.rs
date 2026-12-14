@@ -1,0 +1,307 @@
+//! Goals from the issues of a tracker. The tracker is a program of the test, which says what is in a file.
+
+use serde_json::{Value, json};
+use std::fs;
+use std::thread;
+
+use crate::common::{read, write};
+use crate::scene::{Scene, play_on_one_terminal};
+
+const ADD: &str = "--from https://x.invalid/1";
+
+/// The issue 1, which ada, who is on the list, has written
+fn issue(more: &Value) -> Value {
+    let mut issue = json!({"item": "x:i1", "url": "https://x.invalid/1", "open": true, "title": "Broken", "text": "It is broken",
+        "author": {"id": "x:1", "name": "ada"}, "edits": [], "accepted": null});
+    let more = more.as_object().unwrap().clone();
+    issue.as_object_mut().unwrap().extend(more);
+    issue
+}
+
+/// What the tracker says to `find` or `look`
+fn says(s: &Scene, what: &str, answer: &str) {
+    write(&s.home().join(what), answer);
+}
+
+fn tracker(s: &mut Scene) {
+    s.extension(
+        "tracker/x",
+        r#"printf '%s %s\n' "$1" "$(cat)" >> "$PEFLEET_HOME/asked"
+env | grep '^PEFLEET_GOAL_' >> "$PEFLEET_HOME/asked"
+cat "$PEFLEET_HOME/$1"
+"#,
+    );
+    s.set("PEFLEET_TRACKER", "tracker/x");
+    s.set("PEFLEET_TRACKER_PEOPLE", "x:1 x:2");
+    says(s, "find", &issue(&json!({})).to_string());
+}
+
+fn queue(s: &Scene) -> Value {
+    serde_json::from_str(&read(&s.home().join("queue.json"))).unwrap()
+}
+
+#[test]
+fn a_goal_from_an_issue_says_so_everywhere() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        // As if a worker or a check had called
+        s.set("PEFLEET_GOAL_ID", "other");
+        let steps = json!([{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate"}]);
+        s.steps(&steps);
+        let said = s.run(&format!("add a A {ADD} --steps-file steps.json"));
+        assert_eq!(said.trim(), "Added a, from https://x.invalid/1");
+        let asked = read(&s.home().join("asked"));
+        assert_eq!(asked, "find {\"url\":\"https://x.invalid/1\"}\n");
+        let from = json!({"item": "x:i1", "url": "https://x.invalid/1"});
+        assert_eq!(s.goal("a")["from"], from);
+        assert_eq!(queue(s)["taken"]["x:i1"]["goals"], json!(["a"]));
+
+        s.run("tick");
+        let request = s.last_request("a");
+        assert!(
+            request.contains("This goal comes from https://x.invalid/1. Work from this request"),
+            "{request}"
+        );
+        assert!(s.run("list").contains("from https://x.invalid/1"));
+        assert!(
+            s.run("state")
+                .contains(r#""goal":"a","from":"https://x.invalid/1""#)
+        );
+        s.run("tick");
+        assert!(
+            s.run("gates")
+                .contains(r#""goal":"a","from":"https://x.invalid/1""#)
+        );
+    });
+}
+
+#[test]
+fn an_issue_is_taken_once_whatever_happens_to_its_goal() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        s.run(&format!("add a A {ADD}"));
+        let said = s.refused(&format!("add b B {ADD}"));
+        assert!(
+            said.contains("this issue was taken before, by a (pending)"),
+            "{said}"
+        );
+        s.run("rm a");
+        let said = s.refused(&format!("add b B {ADD}"));
+        assert!(said.contains("by a (no longer in the queue)"), "{said}");
+        let said = s.run(&format!("add b B {ADD} --again"));
+        assert_eq!(said.trim(), "Added b, from https://x.invalid/1");
+        assert_eq!(queue(s)["taken"]["x:i1"]["goals"], json!(["a", "b"]));
+    });
+}
+
+/// What pefleet does by itself when the work is merged takes the goal out of the queue, too.
+#[test]
+fn an_issue_stays_taken_when_its_goal_was_cleaned_up() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        s.repository();
+        s.run(&format!("add a A {ADD}"));
+        s.behave("a", "commit:a.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        s.git("merge -q pefleet/a");
+        s.run("tick");
+        s.run("tick");
+        assert!(s.has_left("a"), "{}", s.log());
+        let said = s.refused(&format!("add b B {ADD}"));
+        assert!(said.contains("by a (no longer in the queue)"), "{said}");
+    });
+}
+
+#[test]
+fn of_several_that_take_an_issue_at_once_one_gets_it() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        let s = &*s;
+        let added = thread::scope(|scope| {
+            let tries =
+                (0..4).map(|i| scope.spawn(move || s.try_run(&format!("add g{i} A {ADD}"))));
+            let tries: Vec<_> = tries.collect();
+            tries
+                .into_iter()
+                .map(|one| one.join().unwrap())
+                .filter(|code| *code == Some(0))
+                .count()
+        });
+        assert_eq!(added, 1);
+        assert_eq!(queue(s)["goals"].as_array().unwrap().len(), 1);
+    });
+}
+
+#[test]
+fn a_text_that_nobody_on_the_list_wrote_or_accepted_is_refused() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        let eve = json!({"id": "x:9", "name": "eve\u{1b}[2J"});
+        says(s, "find", &issue(&json!({"author": eve})).to_string());
+        let said = s.refused(&format!("add a A {ADD}"));
+        assert!(
+            said.contains("nobody on the list of people has accepted it, and eve"),
+            "{said}"
+        );
+        assert!(said.contains("(x:9)") && !said.contains('\u{1b}'), "{said}");
+
+        let accepted = json!({"by": {"id": "x:2", "name": "bob"}, "at": 9000});
+        let more = json!({"author": eve, "accepted": accepted});
+        says(s, "find", &issue(&more).to_string());
+        s.set("PEFLEET_TRACKER_PEOPLE", "");
+        let said = s.refused(&format!("add a A {ADD}"));
+        assert!(said.contains("is empty (PEFLEET_TRACKER_PEOPLE)"), "{said}");
+        assert_eq!(queue(s)["goals"], json!([]));
+        assert!(queue(s).get("taken").is_none());
+
+        s.set("PEFLEET_TRACKER_PEOPLE", "x:1 x:2");
+        s.run(&format!("add a A {ADD}"));
+    });
+}
+
+#[test]
+fn a_tracker_without_a_proper_answer_adds_nothing() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        for (code, answer, expected) in [
+            (
+                "exit 30",
+                "",
+                "cannot be asked now. Try again later: no net",
+            ),
+            ("exit 3", "", "has no answer (exit code 3): no net"),
+            ("exit 0", "", "is broken"),
+            ("exit 0", "{}", "is broken"),
+            (
+                "exit 0",
+                &issue(&json!({"url": "javascript:1"})).to_string(),
+                "its url is no address",
+            ),
+            (
+                "exit 0",
+                &issue(&json!({"item": ""})).to_string(),
+                "an issue has no item",
+            ),
+        ] {
+            says(s, "find", answer);
+            let script = format!("cat \"$PEFLEET_HOME/find\"; echo no net >&2; {code}\n");
+            s.extension("tracker/x", &script);
+            let said = s.refused(&format!("add a A {ADD}"));
+            assert!(said.contains(expected), "{code} {answer}: {said}");
+        }
+        s.set("PEFLEET_TRACKER", "tracker/none");
+        let said = s.refused(&format!("add a A {ADD}"));
+        assert!(said.contains("there is no such extension"), "{said}");
+        assert_eq!(queue(s)["goals"], json!([]));
+    });
+}
+
+#[test]
+fn without_a_tracker_there_are_no_issues() {
+    play_on_one_terminal(|s| {
+        for line in [&format!("add a A {ADD}"), "issues"] {
+            let said = s.refused(line);
+            assert!(said.contains("pefleet knows no tracker here"), "{said}");
+        }
+        let said = s.refused("add a A --again");
+        assert!(said.contains("--again is for another goal"), "{said}");
+        s.run("add a A");
+        assert!(s.goal("a").get("from").is_none() && queue(s).get("taken").is_none());
+    });
+}
+
+/// Somebody has edited it by hand. To guess what was taken would be to take it again.
+#[test]
+fn a_record_that_cannot_be_read_stops_only_goals_from_issues() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        let mut broken = queue(s);
+        broken["taken"] = json!({"x:i1": {"goals": "a"}});
+        write(&s.home().join("queue.json"), &broken.to_string());
+        for line in [&format!("add a A {ADD} --again"), "issues", "check"] {
+            let said = s.refused(line);
+            assert!(said.contains("taken: goals: not an array"), "{said}");
+        }
+        s.run("add b B");
+        s.run("tick");
+        assert_eq!(s.status("b"), "running");
+        assert_eq!(queue(s)["taken"], broken["taken"]);
+    });
+}
+
+#[test]
+fn the_issues_that_are_accepted_or_taken() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        s.run(&format!("add a A {ADD}"));
+        fs::remove_file(s.home().join("asked")).unwrap();
+        let (eve, bob) = (
+            json!({"id": "x:9", "name": "eve"}),
+            json!({"id": "x:2", "name": "bob"}),
+        );
+        let other = |n: u32, more: Value| {
+            let mut other = issue(&more);
+            other["item"] = json!(format!("x:i{n}"));
+            other["url"] = json!(format!("https://x.invalid/{n}"));
+            other
+        };
+        let by = |who: &Value| json!({"by": who, "at": 9000});
+        let edits = json!([{"by": eve, "at": 9001}]);
+        let issues = [
+            issue(&json!({})),
+            other(
+                2,
+                json!({"author": eve, "accepted": by(&bob), "title": "a\u{1b}b"}),
+            ),
+            other(
+                3,
+                json!({"author": eve, "accepted": by(&bob), "edits": edits}),
+            ),
+            other(4, json!({"open": false})),
+        ];
+        let answer = json!({"me": bob, "issues": issues});
+        says(s, "look", &answer.to_string());
+        let before = queue(s);
+        let said = s.run("issues");
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines.len(), 3, "{said}");
+        assert_eq!(
+            lines[0],
+            "https://x.invalid/1  taken by a (pending)  Broken"
+        );
+        assert!(
+            lines[1].starts_with("https://x.invalid/2  accepted by bob"),
+            "{said}"
+        );
+        assert!(!said.contains('\u{1b}'), "{said}");
+        assert!(
+            lines[2].contains("not accepted  ")
+                && lines[2].contains("  eve (x:9) has changed the text after"),
+            "{said}"
+        );
+        assert_eq!(
+            read(&s.home().join("asked")),
+            "look {\"items\":[\"x:i1\"],\"accepted\":true}\n"
+        );
+        let states = s.run("issues --json");
+        let states: Vec<Value> = states
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(
+            states[0]["goals"],
+            json!([{"goal": "a", "status": "pending"}])
+        );
+        let states: Vec<&Value> = states.iter().map(|one| &one["state"]).collect();
+        assert_eq!(states, ["taken", "accepted", "refused"]);
+        assert_eq!(queue(s), before);
+
+        // Half an answer would look as if the rest did not exist.
+        says(s, "look", &json!({"issues": issues}).to_string());
+        assert!(s.refused("issues").contains("missing field `me`"));
+        says(s, "look", &json!({"me": bob, "issues": []}).to_string());
+        assert!(s.run("issues").contains("No open issue is accepted"));
+    });
+}

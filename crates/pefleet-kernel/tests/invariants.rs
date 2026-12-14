@@ -102,6 +102,7 @@ fn invariants_hold_in_random_sequences() {
         "other steps for a goal that has not started",
         "other steps for a goal that stays where it is",
         "a place for a new goal",
+        "another goal from an issue",
         "a goal is passed twice",
         "other steps while conditions are asked",
         "add",
@@ -608,8 +609,28 @@ impl Witness {
         self.check_resources(&turn.before, queue, config);
         self.check_line(event, &turn.before, queue, config);
         check_openings(&turn.before, queue);
+        self.check_taken(event, &turn.before, queue);
         assert_eq!(queue.to_json()["later"], json!([1, null]));
         assert_eq!(Queue::from_json(queue.to_json()).unwrap(), *queue);
+    }
+
+    /// 14. An issue that was taken stays taken, whatever happens to its goal, and only `again` makes another goal of it.
+    fn check_taken(&mut self, event: &Event, before: &Queue, after: &Queue) {
+        let mut expected = taken(before);
+        if let Event::Add { goal, again, .. } = event
+            && let Some(item) = goal.get("from").map(|from| from["item"].as_str().unwrap())
+        {
+            let first = expected.iter().all(|(known, _)| known != item);
+            assert!(first || *again, "a second goal from {item}");
+            if !first {
+                self.saw("another goal from an issue");
+            }
+            expected.push((item.into(), goal["id"].as_str().unwrap().into()));
+        }
+        let mut found = taken(after);
+        expected.sort();
+        found.sort();
+        assert_eq!(found, expected, "the issues that were taken");
     }
 
     /// 12. A person changes one goal and nothing else, a goal starts only if what it waits for is there, and only a
@@ -1196,6 +1217,16 @@ fn check_openings(before: &Queue, after: &Queue) {
         let kept = now.iter().position(|o| *o == opening);
         now.swap_remove(kept.unwrap_or_else(|| panic!("forgotten: {opening}")));
     }
+}
+
+/// The issues that were taken, each with one of its goals
+fn taken(queue: &Queue) -> Vec<(String, String)> {
+    let all = queue.taken().unwrap();
+    let pairs = all.iter().flat_map(|taken| {
+        let goals = taken.goals.iter();
+        goals.map(|by| (taken.item.to_string(), by.goal.to_string()))
+    });
+    pairs.collect()
 }
 
 /// 8. Each request is in the record of usage once, and what has been stored stays.

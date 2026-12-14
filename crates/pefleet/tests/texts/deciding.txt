@@ -47,7 +47,7 @@ $ pefleet reject g x --nope
 ! pefleet: unknown option: --nope
 (exit code 1)
 $ pefleet reject g
-! pefleet: usage: reject <id> <feedback, or - to read standard input> [--to STEP]
+! pefleet: usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]
 (exit code 1)
 $ pefleet continue nobody
 ! pefleet: nobody is not parked
