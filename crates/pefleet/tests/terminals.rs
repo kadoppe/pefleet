@@ -20,6 +20,8 @@ use pefleet::drivers::{
     Terminal, Worker, notify,
 };
 
+use serde_json::json;
+
 static STOP: AtomicBool = AtomicBool::new(true);
 const NAME: &str = "pf-a";
 const PROMPT: &str = "Do it. Declare with `a` and `0a1b`";
@@ -425,11 +427,19 @@ fn a_terminal_says_why_a_notification_was_not_shown() {
     let why = herdr.notify("title", "body").unwrap_err();
     assert!(why.ends_with(" failed with exit code 3"), "{why}");
     // This answer is a success, as the schema of Herdr 0.9.5 has it.
-    let answer = r#"{"result":{"type":"notification_show","shown":false,"reason":"disabled"}}"#;
-    let quiet = format!("echo '{answer}'; exit");
-    let herdr = troubled(Kind::Herdr, &stage, "notification*", &quiet);
-    let why = "Herdr has not shown it (disabled)";
-    assert_eq!(herdr.notify("title", "body"), Err(why.into()));
+    let answers = |reason: &str| {
+        let answer = json!({"type": "notification_show", "shown": false, "reason": reason});
+        let quiet = format!("echo '{}'; exit", json!({"result": answer}));
+        let herdr = troubled(Kind::Herdr, &stage, "notification*", &quiet);
+        herdr.notify("title", "body")
+    };
+    for reason in ["disabled", "no_foreground_client"] {
+        let why = format!("Herdr has not shown it ({reason})");
+        assert_eq!(answers(reason), Err(why));
+    }
+    for reason in ["rate_limited", "busy"] {
+        assert_eq!(answers(reason), Ok(()), "{reason} passes");
+    }
 }
 
 /// The directory for short-lived files is that of the queue, and somebody may have moved it.

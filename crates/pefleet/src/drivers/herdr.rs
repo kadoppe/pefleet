@@ -224,8 +224,10 @@ impl Terminal for Herdr {
         let shown = answer
             .pointer("/result/shown")
             .and_then(|shown| shown.as_bool());
-        if shown == Some(false) {
-            let reason = found(&answer, "/result/reason").unwrap_or_default();
+        let reason = found(&answer, "/result/reason").unwrap_or_default();
+        // These two pass: another notification was there just before, and the next one can be shown.
+        let passes = ["rate_limited", "busy"].contains(&&*reason);
+        if shown == Some(false) && !passes {
             return Err(format!("Herdr has not shown it ({reason})"));
         }
         Ok(())

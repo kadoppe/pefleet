@@ -3,7 +3,7 @@
 use std::thread::sleep;
 use std::time::Duration;
 
-use crate::common::{read, script};
+use crate::common::{read, root, script};
 use crate::scene::{Scene, play_on_one_terminal};
 
 #[test]
@@ -27,7 +27,8 @@ fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
     });
 }
 
-/// Let goals park while notifications go to this program, and expect one line in the log for each of these reasons.
+/// Let goals park while notifications go to this program, or to the terminal if it is empty. Expect one line in the log
+/// for each of these reasons.
 #[track_caller]
 fn warns_that_nobody_hears(s: &mut Scene, goals: &[&str], program: &str, reasons: &[&str]) {
     s.set("PEFLEET_NOTIFY", program);
@@ -43,8 +44,12 @@ fn warns_that_nobody_hears(s: &mut Scene, goals: &[&str], program: &str, reasons
     let warnings = log.lines().filter_map(|line| line.split_once(" WARN "));
     let mut warnings: Vec<_> = warnings.map(|(_, text)| text.to_string()).collect();
     warnings.sort();
+    let way_out = match program {
+        "" => "PEFLEET_NOTIFY can name a program that reaches you",
+        _ => "Repair the program in PEFLEET_NOTIFY, or name another one",
+    };
     let expected: Vec<_> = reasons.iter().map(|why| format!(
-        "a notification may not have reached you, and later ones may not either: {why}. Repair the program in PEFLEET_NOTIFY, or name another one"
+        "a notification may not have reached you, and later ones may not either: {why}. {way_out}"
     )).collect();
     assert_eq!(warnings, expected);
 }
@@ -82,5 +87,22 @@ fn a_program_for_notifications_that_hangs_is_in_the_log() {
         let path = path.to_str().unwrap();
         let why = format!("{path} took longer than 5s and was stopped");
         warns_that_nobody_hears(s, &["a"], path, &[&why]);
+    });
+}
+
+#[test]
+fn a_terminal_that_cannot_show_notifications_is_in_the_log_once() {
+    play_on_one_terminal(|s| {
+        let path = s.dir().join("herdr");
+        let real = root().join("tests/fake-herdr");
+        let text = format!(
+            "#!/usr/bin/env bash\n[ \"$1\" != notification ] || exit 3\nexec '{}' \"$@\"",
+            real.display()
+        );
+        script(&path, &text);
+        let path = path.to_str().unwrap();
+        s.set("PEFLEET_HERDR", path);
+        let why = format!("{path} failed with exit code 3");
+        warns_that_nobody_hears(s, &["a", "b"], "", &[&why]);
     });
 }
