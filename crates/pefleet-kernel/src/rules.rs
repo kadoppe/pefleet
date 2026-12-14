@@ -402,6 +402,23 @@ impl Goal {
         errands.any(|e| get(e, "key") == key)
     }
 
+    /// May a new worker start for an errand if the one of this goal is gone? Once that has failed at this stop, no other
+    /// one starts until a worker has done an errand. The key of an errand is no limit, because each commit can change it.
+    pub fn may_get_new_worker(&self, config: &Config) -> bool {
+        config.errand_new_worker
+            && matches!(self.status(), Status::Gate { .. })
+            && !self.new_worker_failed()
+    }
+
+    /// Has an errand for a new worker failed at this stop, and has no worker done one since?
+    pub fn new_worker_failed(&self) -> bool {
+        let since = self.int("gate_since");
+        let errands = items(self.get("errands")).iter().rev();
+        let mut here = errands.take_while(|e| int(get(e, "at")) >= since);
+        let last = here.find(|e| *get(e, "new_worker") == true || get(e, "result") == "done");
+        last.is_some_and(|e| get(e, "result") == "failed")
+    }
+
     /// For how long the worker has been silent. Counts from the last record, the request or the nudge,
     /// whichever is newest. Otherwise the age of older records would count as a stall right after a request.
     /// The time that the machine slept is no silence.
@@ -535,8 +552,9 @@ impl Goal {
         }
     }
 
-    /// The key is recorded before anything is sent, and stays for good.
-    pub(crate) fn open_errand(&mut self, errand: Map, token: &str) {
+    /// The key is recorded before anything is started or sent, and stays for good. With `new_worker`, a worker has to be
+    /// started first. The goal keeps that until a request has told the worker what it is about.
+    pub(crate) fn open_errand(&mut self, errand: Map, token: &str, new_worker: bool) {
         let gate = self.watch_gate_name();
         let (key, watcher, at) = (
             errand.get("key").cloned().unwrap_or_default(),
@@ -545,10 +563,14 @@ impl Goal {
         );
         self.set("errand", errand);
         self.object("errand").insert("sent_at".into(), Value::Null);
-        self.push(
-            "errands",
-            json!({"key": key, "watcher": watcher, "gate": gate, "at": at}),
-        );
+        let mut entry = json!({"key": key, "watcher": watcher, "gate": gate, "at": at});
+        if new_worker {
+            let errand = self.object("errand");
+            errand.insert("launched_at".into(), Value::Null);
+            entry["new_worker"] = true.into();
+            self.set("new_worker", true);
+        }
+        self.push("errands", entry);
         self.set("token", token);
         self.set("started_at", at);
         self.set("nudges", 0);

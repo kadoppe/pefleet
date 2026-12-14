@@ -3,9 +3,10 @@
 use super::{Done, Work, stale};
 use crate::effect::{Effect, Need, Refusal, What};
 use crate::event::Fact;
-use crate::json::{get, int};
+use crate::json::{get, int, text};
 use crate::queue::Stamp;
 use crate::status::Status;
+use crate::text::agent_name;
 
 impl Work<'_> {
     /// Pick one goal that can start or resume. Picking and marking are one decision: otherwise two processes
@@ -76,15 +77,26 @@ impl Work<'_> {
     /// Is the goal still being launched by whoever sends this answer?
     fn launching(&self, id: &str, seen: &Stamp) -> Done {
         self.unmoved(id, seen)?;
-        match self.goal(id).status() {
-            Status::Launching => Ok(()),
-            _ => Err(stale(id)),
+        match self.goal(id).is_launching() {
+            true => Ok(()),
+            false => Err(stale(id)),
         }
     }
 
     pub fn launched(&mut self, id: &str, seen: &Stamp, token: &str) -> Done {
         self.launching(id, seen)?;
-        self.start_step(id, token, What::Step)
+        if !self.goal(id).errand_launching() {
+            return self.start_step(id, token, What::Step);
+        }
+        // The errand has its token already.
+        let now = self.now;
+        self.update(id, |g| {
+            g.set("agent", agent_name(id));
+            g.object("errand").insert("launched_at".into(), now.into());
+        });
+        let request = text(get(self.goal(id).get("errand"), "text"));
+        self.send(id, What::Errand, &request);
+        Ok(())
     }
 
     pub fn launch_failed(&mut self, id: &str, seen: &Stamp, reason: &str) -> Done {
@@ -93,9 +105,15 @@ impl Work<'_> {
         Ok(())
     }
 
-    /// The goal is under way, so it waits for its turn and does not become pending again. It keeps its resources.
+    /// The goal is under way, so it waits for its turn and does not become pending again. It keeps its resources. An
+    /// errand has no turn to wait for, and its key is used up.
     pub fn launch_put_off(&mut self, id: &str, seen: &Stamp) -> Done {
         self.launching(id, seen)?;
+        if self.goal(id).errand_launching() {
+            let why = "pefleet had to stop before it was sent";
+            self.give_up(id, why, false);
+            return Ok(());
+        }
         let (goal, park_holds) = (self.goal(id), self.config.park_holds);
         let taken = self.queue.held_from(goal, self.config);
         self.update(id, |g| {
@@ -113,7 +131,7 @@ impl Work<'_> {
         let fits = match what {
             What::Step | What::ResumedStep | What::CarryOn => goal.status() == Status::Launching,
             What::Nudge | What::DeclareAgain | What::Fix => goal.is_busy(),
-            What::Errand => goal.has_errand() && !goal.errand_sent(),
+            What::Errand => goal.errand_sending(),
         };
         if fits { Ok(()) } else { Err(stale(id)) }
     }
@@ -133,6 +151,7 @@ impl Work<'_> {
                     g.set("prompted_step", position);
                     g.mark_delivered("feedback", now);
                     g.mark_delivered("instructions", now);
+                    g.del(&["new_worker"]);
                 }
                 What::CarryOn => {
                     g.mark_delivered("instructions", now);
@@ -144,6 +163,7 @@ impl Work<'_> {
                 What::Errand => {
                     g.object("errand").insert("sent_at".into(), now.into());
                     g.set("started_at", now);
+                    g.del(&["new_worker"]);
                 }
             }
         });
@@ -153,7 +173,7 @@ impl Work<'_> {
                 true => format!(" (step {})", goal.step_label()),
                 false => String::new(),
             };
-            self.log(format!("START {id}: {}{step}", crate::text::agent_name(id)));
+            self.log(format!("START {id}: {}{step}", agent_name(id)));
         }
         if matches!(what, What::ResumedStep | What::CarryOn) {
             self.log(format!("CONTINUE {id}"));
@@ -182,11 +202,21 @@ impl Work<'_> {
             self.give_up(id, why, false);
             return Ok(());
         }
-        if !goal.has_errand() || goal.errand_sent() {
+        // As with a launch for a step, whoever asks knows that nobody is at it any more.
+        if goal.errand_launching() {
+            let why =
+                "pefleet stopped while it started a new worker for the errand (nothing was sent)";
+            self.give_up(id, why, false);
             return Ok(());
         }
-        // Long after any delivery has ended, the PID can only belong to another program.
-        let age = self.awake_since(int(get(goal.get("errand"), "at")));
+        if !goal.errand_sending() {
+            return Ok(());
+        }
+        // Long after any delivery has ended, the PID can only belong to another program. Starting a worker for it can
+        // have taken longer than that.
+        let errand = goal.get("errand");
+        let sending_since = int(get(errand, "at")).max(int(get(errand, "launched_at")));
+        let age = self.awake_since(sending_since);
         if sender_alive && age <= 2 * self.config.verify_secs + 300 {
             return Ok(());
         }
@@ -195,6 +225,7 @@ impl Work<'_> {
             self.update(id, |g| {
                 g.object("errand").insert("sent_at".into(), now.into());
                 g.set("started_at", now);
+                g.del(&["new_worker"]);
                 g.request_arrived();
             });
             self.log(format!(

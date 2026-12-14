@@ -185,7 +185,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 | `--prompt-file FILE` | Read the prompt [from a file](REFERENCE.md#a-text-from-a-file), in place of `<prompt>` |
 | `--branch NAME` | The branch, which has to exist locally. Required. `adopt` never creates one, and neither does pefleet later if this one is deleted |
 | `--worktree PATH` | The worktree of the work. It is used where it is. Without it, the next work step creates one at the usual place |
-| `--agent NAME\|PANE` | A running agent in that worktree, by its name or its pane ID. Herdr only. pefleet renames it to `pf-<goal ID>`. Without it, the next work step starts a new worker. Until then, there is nobody for errands, so the watchers of a gate do not run |
+| `--agent NAME\|PANE` | A running agent in that worktree, by its name or its pane ID. Herdr only. pefleet renames it to `pf-<goal ID>`. Without it, the next work step starts a new worker. Until then, there is nobody for errands, so the watchers of a gate do not run, unless an errand [may start a worker](EXTENSIONS.md#if-the-worker-is-gone) |
 | `--park REASON` | Park the goal at the work step |
 | `--note TEXT` | At a gate: what the person has to decide, or why the work was taken over |
 | `--base REF` | The branch the work is meant for, such as `origin/main`. Defaults to `PEFLEET_BASE`. With `HEAD`, that is the branch checked out in the main checkout |
