@@ -906,7 +906,7 @@ fn a_check_after_which_git_does_not_answer_is_asked_again() {
         "a",
         json!({"repo": repo, "worktree": repo, "branch": "main"}),
     );
-    engine.settings.git_limit = Duration::from_secs(1);
+    engine.settings.git_limit = Duration::from_secs(3);
     engine.tick();
     let said = log(&stage);
     assert_eq!(goal(&stage, "a")["status"], "running", "{said}");

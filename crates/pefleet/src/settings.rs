@@ -794,7 +794,7 @@ impl Settings {
         git.env.push(("GIT_NO_LAZY_FETCH".into(), Some("1".into())));
         // Rounds ask it too. Before there is a home, only commands do, and there is no place for the answers.
         if self.home.is_dir() {
-            git = git::for_questions(&git, self.git_limit, &self.home);
+            git = git.within(self.git_limit, &self.home);
         }
         let repo = Repo {
             git: &git,
@@ -841,7 +841,7 @@ impl Settings {
 
     /// For questions that a round waits for
     pub fn git_for_questions(&self) -> Program {
-        git::for_questions(&self.git(), self.git_limit, &self.home)
+        self.git().within(self.git_limit, &self.home)
     }
 
     pub fn ps(&self) -> Program {

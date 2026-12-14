@@ -130,11 +130,11 @@ fn git_that_does_not_answer_does_not_say_that_the_work_is_finished() {
     s.settings.git_limit = Duration::from_millis(300);
     let queue = s.queue();
     let goal = &queue.goals()[0];
-    let unmet = |s: &Scene| supply(&s.settings, goal, Need::Unmet, &mut Facts::default());
     let silence = Silence::new(&s.dir);
     let why = format!("git does not answer in {}", s.dir.display());
-    assert_eq!(unmet(&s), Err(why.clone()));
-    assert_eq!(uncommitted(&s.settings, goal), Err(why.clone()));
+    assert!(s.facts(Need::Unmet).git_silent);
+    assert!(s.facts(Need::Commit).git_silent);
+    assert_eq!(uncommitted(&s.settings, goal), Err(why));
     assert_eq!(changes(&s.settings, goal), None);
     assert_eq!(branch_tip(&s.settings, goal), "");
     assert_eq!(head(&s.settings, goal), "");
@@ -150,8 +150,15 @@ fn git_that_does_not_answer_does_not_say_that_the_work_is_finished() {
         &["config", "core.fsmonitor", hook.to_str().unwrap()],
     );
     let start = Instant::now();
-    assert_eq!(unmet(&s), Err(why));
+    assert!(s.facts(Need::Unmet).git_silent);
     assert!(start.elapsed() < Duration::from_secs(15));
+    run_git(&s.dir, &["config", "--unset", "core.fsmonitor"]);
+    s.settings.git_limit = Duration::from_secs(60);
+    assert_eq!(s.unmet(), ["uncommitted changes: 1"]);
+
+    // It answers, but cannot tell.
+    write(&s.dir.join(".git/index"), "no index");
+    assert!(s.facts(Need::Unmet).git_silent);
 }
 
 #[test]

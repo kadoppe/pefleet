@@ -220,6 +220,9 @@ impl Engine {
             Need::Arrival => known.arrived = Some(facts::arrived(settings, goal)),
             _ => facts::supply(settings, goal, need, &mut known.facts)?,
         }
+        if matches!(need, Need::Unmet | Need::Commit) && known.facts.git_silent {
+            self.note(goal.id(), Level::Warn, "git does not answer about the work");
+        }
         Ok(())
     }
 

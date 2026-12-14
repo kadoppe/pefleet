@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use super::git::{Listed, Repo, for_questions};
+use super::git::{Listed, Repo};
 use super::include::{self, Include};
 use super::program::{End, Program, Run};
 use super::{
@@ -59,7 +59,7 @@ impl Worktrees {
     }
 
     fn for_questions(&self) -> Program {
-        for_questions(&self.git, self.limit, &self.scratch)
+        self.git.within(self.limit, &self.scratch)
     }
 
     /// Both outputs of git in a directory, and whether it succeeded.
@@ -775,9 +775,16 @@ impl Workspace for Worktrees {
     fn inspect(&self, dir: &Path) -> Result<Option<Inspection>, String> {
         let git = &self.for_questions();
         let repo = Repo { git, dir };
+        let branch = repo.hear_current_branch()?;
+        let uncommitted = match repo.hear_status() {
+            Ok(changes) => changes.len(),
+            // There is nothing to commit in a directory that is gone.
+            Err(_) if !dir.exists() => 0,
+            Err(why) => return Err(why),
+        };
         Ok(Some(Inspection {
-            branch: repo.hear_current_branch()?,
-            uncommitted: repo.hear_status()?.len(),
+            branch,
+            uncommitted,
         }))
     }
 

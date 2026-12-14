@@ -167,9 +167,17 @@ pub fn supply(
             }
             facts.screen = Some(screen.unwrap_or(Screen::Nothing));
         }
-        Need::Unmet => facts.unmet = Some(unmet(settings, goal)?),
+        Need::Unmet => {
+            let unmet = unmet(settings, goal)?;
+            facts.git_silent |= unmet.is_none();
+            facts.unmet = Some(unmet.unwrap_or_default());
+        }
         Need::Commands => facts.commands = Some(commands(settings, goal).unwrap_or(false)),
-        Need::Commit => facts.commit = Some(branch_tip(settings, goal)),
+        Need::Commit => {
+            let tip = hear_branch_tip(settings, goal);
+            facts.git_silent |= tip.is_err();
+            facts.commit = Some(tip.unwrap_or_default());
+        }
         Need::Head => facts.head = Some(head(settings, goal)),
         Need::Check(_) | Need::Arrival => return Err(format!("{need:?} is no fact")),
     }
@@ -244,8 +252,8 @@ fn screen(settings: &Settings, goal: &Goal) -> Option<Screen> {
     })
 }
 
-/// The completion conditions that are not met
-fn unmet(settings: &Settings, goal: &Goal) -> Result<Vec<String>, String> {
+/// The completion conditions that are not met. `None` if git does not answer.
+fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String> {
     let git = settings.git_for_questions();
     let artifacts = Requests {
         settings,
@@ -261,10 +269,12 @@ fn unmet(settings: &Settings, goal: &Goal) -> Result<Vec<String>, String> {
         .map(|path| format!("missing artifact: {}", path.display()))
         .collect();
     let Some(worktree) = goal.text("worktree").filter(|_| settings.require_commit) else {
-        return Ok(unmet);
+        return Ok(Some(unmet));
     };
-    let Some(found) = settings.worktrees().inspect(Path::new(worktree))? else {
-        return Ok(unmet);
+    let found = match settings.worktrees().inspect(Path::new(worktree)) {
+        Ok(Some(found)) => found,
+        Ok(None) => return Ok(Some(unmet)),
+        Err(_) => return Ok(None),
     };
     // Later goals start from this branch. They cannot see uncommitted changes.
     let branch = goal.text("branch").unwrap_or_default();
@@ -278,7 +288,7 @@ fn unmet(settings: &Settings, goal: &Goal) -> Result<Vec<String>, String> {
     if found.uncommitted > 0 {
         unmet.push(format!("uncommitted changes: {}", found.uncommitted));
     }
-    Ok(unmet)
+    Ok(Some(unmet))
 }
 
 /// Is a process alive that the agent started? `None` if that is unknown.

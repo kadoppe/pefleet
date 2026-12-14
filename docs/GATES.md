@@ -177,7 +177,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 
 A verdict has the same effect as the `approve` and `reject` commands. Applied files move to `verdicts/applied/`. A file that is malformed, or is for another gate, an earlier stop at the same gate or another commit, changes nothing. It moves to `verdicts/ignored/`, with the reason in a `.reason` file next to it.
 
-While pefleet applies a file, it is called `.taking.<PID>.<name>`. If that process ends before it is done, the next round takes the file up again, and the log says so. If the verdict had been applied by then, the goal is not at that stop any more, so nothing happens twice, and the file goes to `verdicts/ignored/`. It goes there too if there is a newer file with the same name.
+While pefleet applies a file, it is called `.taking.<PID>.<name>`. If that process ends before it is done, the next round takes the file up again, and the log says so. If another program has that PID by now, such as after a restart of the machine, the file waits until that program ends. If the verdict had been applied by then, the goal is not at that stop any more, so nothing happens twice, and the file goes to `verdicts/ignored/`. It goes there too if there is a newer file with the same name.
 
 Any program that can write to this directory can pass a gate, and its feedback goes into the worker's prompt. Decide in your adapter whose verdicts to forward.
 

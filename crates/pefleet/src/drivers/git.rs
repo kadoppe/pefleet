@@ -81,15 +81,6 @@ const GLANCE: Duration = Duration::from_secs(2);
 /// good, and in a very large repository `git status` may take a while.
 pub const LIMIT: Duration = Duration::from_secs(60);
 
-/// The same git for questions that others wait for. It is ended if it takes too long, so it must not hold a lock of the
-/// repository, which could stay behind: `git status` takes one to write down what it has seen.
-pub fn for_questions(git: &Program, limit: Duration, scratch: &Path) -> Program {
-    let mut git = git.within(limit, scratch);
-    let no_locks = ("GIT_OPTIONAL_LOCKS".into(), Some("0".into()));
-    git.env.push(no_locks);
-    git
-}
-
 impl Repo<'_> {
     /// Show a person on the terminal what has changed between two commits, such as `main...branch`, in the pager that
     /// they have set for git. This returns once they have closed it. If there is something left to read on the terminal,
@@ -420,10 +411,15 @@ impl Repo<'_> {
         self.hear_status().unwrap_or_default()
     }
 
-    /// The same. Fails if git gives no answer, because no lines would mean that there are no changes.
+    /// The same. Fails if git does, because no lines would mean that there are no changes.
     pub fn hear_status(&self) -> Result<Vec<String>, String> {
-        let status = self.hear(&["status", "--porcelain"])?.unwrap_or_default();
-        Ok(status.lines().map(String::from).collect())
+        match self.git.output(&self.args(&["status", "--porcelain"])) {
+            (true, status) => Ok(status.lines().map(String::from).collect()),
+            (false, _) => Err(format!(
+                "git status does not answer in {}",
+                self.dir.display()
+            )),
+        }
     }
 
     /// How many uncommitted changes and untracked files there are, whatever the settings of the repository hide.
@@ -467,16 +463,20 @@ impl Repo<'_> {
     pub fn tracked(&self) -> Result<Vec<PathBuf>, String> {
         let files = self.paths(&["ls-files", "-z"])?;
         // While a clone is being checked out, and after that has failed, there are files but no index.
-        if files.is_empty() && self.commit("HEAD").is_some() {
+        if files.is_empty()
+            && self
+                .hear(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])?
+                .is_some()
+        {
             return self.paths(&["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
         }
         Ok(files)
     }
 
     /// The file that is there while git changes the index, and with it the files of the working tree
-    pub fn index_lock(&self) -> Option<PathBuf> {
-        let lock = self.ask(&["rev-parse", "--git-path", "index.lock"])?;
-        Some(self.dir.join(lock))
+    pub fn index_lock(&self) -> Result<Option<PathBuf>, String> {
+        let lock = self.hear(&["rev-parse", "--git-path", "index.lock"])?;
+        Ok(lock.map(|lock| self.dir.join(lock)))
     }
 
     /// What git ignores and does not track, as it prints it: from the top of the working tree, which this directory has

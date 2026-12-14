@@ -6,6 +6,7 @@
 //! process ends while it has one, the next round of another one puts the file back. The verdict may have been applied
 //! by then, and the goal is not at that stop any more. So the rules refuse it the second time.
 
+use std::cmp::Reverse;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -70,7 +71,14 @@ fn put_back_left(engine: &Engine, dir: &Path) {
     let left = files.iter().filter_map(|file| claimed_by(file));
     let mut left: Vec<(u32, &str)> = left.filter(|(pid, _)| is_gone(*pid)).collect();
     // Its own first, because the others get such a name in between.
-    left.sort_by_key(|(pid, name)| (*pid != own, *pid, *name));
+    // Then the newest, which counts if several have the same name.
+    let written = |pid, name| {
+        claim(dir, pid, name)
+            .metadata()
+            .and_then(|it| it.modified())
+            .ok()
+    };
+    left.sort_by_cached_key(|(pid, name)| (*pid != own, Reverse(written(*pid, name))));
     for (pid, name) in left {
         let (file, claimed) = (dir.join(name), claim(dir, own, name));
         // Only one process succeeds with this. The others do not touch the claim of a process that lives.
