@@ -444,8 +444,8 @@ fn start_says_why_there_is_no_daemon() {
     // With nothing to do, it ends like `run`. Whether `start` still sees it run is a matter of chance.
     put(&s.0, &json!([]));
     let said = s.fine(&["start"]);
-    let ended =
-        said == "The daemon has ended again, because nothing is left to do without a person\n";
+    let ended = said
+        == "The daemon has ended again, because nothing is left to do without a person, or because somebody has stopped it\n";
     assert!(ended || said.starts_with("Started the daemon"), "{said}");
     s.wait_until("it has ended", || s.pid().is_none());
     assert!(s.log().contains("RUN finished"), "{}", s.log());

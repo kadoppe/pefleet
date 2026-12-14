@@ -30,6 +30,47 @@ fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
     });
 }
 
+/// A service manager goes by this when it decides whether to start `run` again.
+#[test]
+fn the_exit_code_of_run_tells_a_stop_from_a_signal() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.behave("a", "human");
+        s.run("add a A");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let begin = |s: &Scene| {
+            let before = s.log().matches("RUN waiting").count();
+            let daemon = s.daemon();
+            s.wait_until("run waits", || {
+                s.log().matches("RUN waiting").count() > before
+            });
+            daemon
+        };
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            let mut daemon = begin(s);
+            daemon.signal(signal);
+            assert_eq!(daemon.ends(), Some(130), "signal {signal}");
+        }
+        let mut daemon = begin(s);
+        s.run("stop");
+        assert_eq!(daemon.ends(), Some(0), "stop");
+        assert!(
+            s.log()
+                .contains("RUN stopped: told to end by `pefleet stop`")
+        );
+
+        let mut daemon = begin(s);
+        fs::rename(s.home(), s.stage.dir.join("moved")).unwrap();
+        assert_eq!(daemon.ends(), Some(1), "the home is gone");
+        fs::rename(s.stage.dir.join("moved"), s.home()).unwrap();
+
+        s.run("done a");
+        assert_eq!(s.try_run("run"), Some(0), "nothing is left to do");
+    });
+}
+
 #[test]
 fn stop_with_a_goal_leaves_the_daemon_alone() {
     play_on_one_terminal(|s| {

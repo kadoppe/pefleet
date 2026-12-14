@@ -1,16 +1,26 @@
 //! Being told to end. A signal only sets a flag here. Whoever waits for something looks at the flag, ends what it
 //! waits for, and decides nothing from an answer that was cut off.
 
+use std::io;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 const SIGNALS: [libc::c_int; 3] = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM];
 
+/// `pefleet stop` sends this right before SIGTERM, so that the daemon knows who tells it to end. It ends nothing by
+/// itself, and a program that does not know it, such as an older daemon, ignores it.
+const FROM_STOP: libc::c_int = libc::SIGURG;
+
 static STOP: AtomicBool = AtomicBool::new(false);
+static BY_STOP: AtomicBool = AtomicBool::new(false);
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 extern "C" fn note(signal: libc::c_int) {
     SIGNAL.store(signal, Ordering::Relaxed);
     STOP.store(true, Ordering::Relaxed);
+}
+
+extern "C" fn note_stop(_: libc::c_int) {
+    BY_STOP.store(true, Ordering::Relaxed);
 }
 
 extern "C" fn ignore(_: libc::c_int) {}
@@ -44,6 +54,7 @@ impl Action {
 /// From now on, the first signal sets the flag that this returns. A second one of the same kind ends pefleet at
 /// once. What was ignored at the start stays ignored, as with `nohup`.
 pub fn listen() -> &'static AtomicBool {
+    handle(FROM_STOP, note_stop, libc::SA_RESTART);
     for signal in SIGNALS {
         listen_to(signal, libc::SA_RESTART | libc::SA_RESETHAND);
     }
@@ -83,6 +94,22 @@ pub fn without_signals<T>(work: impl FnOnce() -> T) -> T {
     // SAFETY: `before` is what the system said about this thread.
     unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &before, std::ptr::null_mut()) };
     result
+}
+
+/// Tell the daemon to end, as `pefleet stop` does. A signal that arrives without the first one is from somebody else.
+pub fn tell(pid: libc::pid_t) -> io::Result<()> {
+    for signal in [FROM_STOP, libc::SIGTERM] {
+        // SAFETY: kill touches no memory.
+        if unsafe { libc::kill(pid, signal) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
+/// Is it `pefleet stop` that has told this process to end?
+pub fn is_by_stop() -> bool {
+    BY_STOP.load(Ordering::Relaxed)
 }
 
 /// What a shell reports for a program that the signal has ended

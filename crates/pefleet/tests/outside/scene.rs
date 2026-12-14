@@ -785,6 +785,12 @@ impl Daemon {
     pub fn is_running(&mut self) -> bool {
         self.0.try_wait().unwrap().is_none()
     }
+
+    pub fn signal(&mut self, signal: libc::c_int) {
+        assert!(self.is_running(), "it has ended already");
+        // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
+        unsafe { libc::kill(self.0.id().cast_signed(), signal) };
+    }
 }
 
 impl Drop for Daemon {
