@@ -13,6 +13,7 @@ mod errands;
 mod extensions;
 mod gates;
 mod goals;
+mod inbox;
 mod issues;
 mod landing;
 mod orca;

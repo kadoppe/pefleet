@@ -125,3 +125,108 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
     }
     lines
 }
+
+/// No line begins with one of these, and none ends with one of the others. The numbers are the small kana of Japanese.
+const CLOSING: &str = "、。，．・：；？！」』）］｝〉》〕】〟’”…‥ーゝゞ々\u{3041}\u{3043}\u{3045}\u{3047}\u{3049}\u{3063}\u{3083}\u{3085}\u{3087}\u{308e}\u{30a1}\u{30a3}\u{30a5}\u{30a7}\u{30a9}\u{30c3}\u{30e3}\u{30e5}\u{30e7}\u{30ee}\u{30f5}\u{30f6},.:;?!)]}%";
+const OPENING: &str = "「『（［｛〈《〔【〝‘“([{";
+
+/// A text in lines of this width, as its author has written it: empty lines stay, and so does what a line is moved to
+/// the right. Between wide characters, a line can end anywhere, because Japanese has no blanks between words.
+pub fn flow(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for part in text.trim_end().lines() {
+        let part = part.replace('\t', "    ");
+        let words = part.trim_start();
+        let indent = columns(&part) - columns(words);
+        // With hardly any room, the text needs it more.
+        let indent = " ".repeat(indent.min(width / 3));
+        let room = width.saturating_sub(indent.len()).max(2);
+        let mut line = String::new();
+        for (blanks, unit) in units(words) {
+            if !line.is_empty() && columns(&line) + blanks + columns(&unit) > room {
+                lines.push(format!("{indent}{}", std::mem::take(&mut line)));
+            }
+            if !line.is_empty() {
+                line.push_str(&" ".repeat(blanks));
+            }
+            // Only what is longer than a line is taken apart, such as an address.
+            for ch in unit.chars() {
+                if columns(&line) + crate::screen::width(ch) > room {
+                    lines.push(format!("{indent}{}", std::mem::take(&mut line)));
+                }
+                line.push(ch);
+            }
+        }
+        lines.push(match line.is_empty() {
+            true => line,
+            false => indent + &line,
+        });
+    }
+    lines
+}
+
+/// What has to stay together on a line, each with the number of blanks before it
+fn units(text: &str) -> Vec<(usize, String)> {
+    let mut units: Vec<(usize, String)> = Vec::new();
+    let mut blanks = 0;
+    for ch in text.chars() {
+        if ch == ' ' {
+            blanks += 1;
+            continue;
+        }
+        let is_narrow = |ch: char| crate::screen::width(ch) < 2;
+        let last = units.last_mut().filter(|_| blanks == 0);
+        let last = last.filter(|(_, unit)| {
+            let before = unit.chars().next_back().unwrap_or(' ');
+            (is_narrow(ch) && is_narrow(before))
+                || crate::screen::width(ch) == 0
+                || CLOSING.contains(ch)
+                || OPENING.contains(before)
+        });
+        match last {
+            Some((_, unit)) => unit.push(ch),
+            None => units.push((blanks, ch.into())),
+        }
+        blanks = 0;
+    }
+    units
+}
+
+#[cfg(test)]
+mod tests {
+    use super::flow;
+
+    #[test]
+    fn a_text_without_blanks_fills_its_lines() {
+        // `wrap` would put all of it on the next line, because there is no blank in it.
+        let text = "pefleet ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰ。";
+        let lines = flow(text, 20);
+        assert_eq!(
+            lines,
+            ["pefleet ＡＢＣＤＥＦ", "ＧＨＩＪＫＬＭＮＯ", "Ｐ。"]
+        );
+        assert_eq!(flow("a word and another", 10), ["a word and", "another"]);
+    }
+
+    #[test]
+    fn no_line_begins_with_what_closes_or_ends_with_what_opens() {
+        assert_eq!(flow("ＡＢＣＤＥ。Ｆ", 10), ["ＡＢＣＤ", "Ｅ。Ｆ"]);
+        assert_eq!(flow("ＡＢＣ（ＤＥ）", 8), ["ＡＢＣ", "（ＤＥ）"]);
+        assert_eq!(flow("ＡＢＣＤ\u{30c3}Ｅ", 8), ["ＡＢＣ", "Ｄ\u{30c3}Ｅ"]);
+    }
+
+    #[test]
+    fn empty_lines_and_indents_stay() {
+        let text = "1. one\n\n   - two three\n";
+        assert_eq!(flow(text, 11), ["1. one", "", "   - two", "   three"]);
+        assert_eq!(flow("", 10), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_is_longer_than_a_line_is_taken_apart() {
+        let lines = flow("see https://example.com/a/b", 10);
+        assert_eq!(lines, ["see", "https://ex", "ample.com/", "a/b"]);
+        // Also with no room at all, this ends.
+        assert_eq!(flow("ＡＢ", 0), ["Ａ", "Ｂ"]);
+    }
+}

@@ -15,23 +15,42 @@ use serde_json::{Value, json};
 use crate::place::{self, is_same};
 use crate::settings::{self, Given, Kept, Settings, Stop};
 
-/// Where the notes are. A relative `XDG_STATE_HOME` does not count, as its specification says.
-fn dir(given: &Given) -> Option<PathBuf> {
+/// Where pefleet keeps what belongs to this user and to no queue. A relative `XDG_STATE_HOME` does not count, as its
+/// specification says.
+pub fn dir_of_user(given: &Given) -> Option<PathBuf> {
     let absolute = |name| {
         let path = given.variable(name).map(PathBuf::from);
         path.filter(|path| path.is_absolute())
     };
     let state = absolute("XDG_STATE_HOME");
     let state = state.or_else(|| Some(absolute("HOME")?.join(".local/state")));
-    Some(state?.join("pefleet/queues"))
+    Some(state?.join("pefleet"))
 }
 
-/// FNV-1a with 64 bits, so that each home has one file, whichever version writes it
-fn name_of(home: &str) -> String {
-    let hash = home.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
+/// Why there is no such directory
+pub const NO_DIR: &str = "neither XDG_STATE_HOME nor HOME is an absolute path";
+
+/// Where the notes are
+fn dir(given: &Given) -> Option<PathBuf> {
+    Some(dir_of_user(given)?.join("queues"))
+}
+
+/// FNV-1a with 64 bits, so that the same always has the same name, whichever version writes it
+pub fn fingerprint(bytes: &[u8]) -> String {
+    let hash = bytes.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3)
     });
-    format!("{hash:016x}.json")
+    format!("{hash:016x}")
+}
+
+/// Each home has one file.
+fn name_of(home: &str) -> String {
+    format!("{}.json", fingerprint(home.as_bytes()))
+}
+
+/// The directory with the state of a queue, with links resolved, so that it has one name whichever way leads there
+pub fn home_of(settings: &Settings) -> Result<PathBuf, std::io::Error> {
+    settings.cwd.join(&settings.home).canonicalize()
 }
 
 /// Leave the note about the queue of this daemon. Settings that were not loaded for a process leave none.
@@ -39,11 +58,9 @@ pub fn note(settings: &Settings) -> Result<(), String> {
     let Some(given) = &settings.given else {
         return Ok(());
     };
-    let dir = dir(given).ok_or("neither XDG_STATE_HOME nor HOME is an absolute path")?;
+    let dir = dir(given).ok_or(NO_DIR)?;
     let failed = |error| format!("cannot write into {}: {error}", dir.display());
-    let home = settings.cwd.join(&settings.home);
-    // With links resolved, so that there is one note whichever way leads there
-    let home = home.canonicalize().map_err(failed)?;
+    let home = home_of(settings).map_err(failed)?;
     let text = |path: &Path| {
         let text = path.to_str().map(String::from);
         text.ok_or_else(|| format!("{} is not UTF-8", path.display()))

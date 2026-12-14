@@ -60,7 +60,7 @@ pub fn merged(objects: &[&Value], now: i64) -> Value {
 }
 
 /// How the view calls each goal of a queue
-fn in_queue(queue: &str, goal: &str) -> String {
+pub fn in_queue(queue: &str, goal: &str) -> String {
     format!("{queue}/{goal}")
 }
 
@@ -83,7 +83,7 @@ pub fn turns<'a>(
 const NAME: usize = 10;
 
 /// A name for each queue. Long ones are cut if they are still different then.
-fn names(objects: &[&Value]) -> Vec<String> {
+pub fn names(objects: &[&Value]) -> Vec<String> {
     let whole = whole_names(objects);
     let short: Vec<String> = whole.iter().map(|name| cut(name, NAME)).collect();
     let is_alone = |name: &String| short.iter().filter(|other| *other == name).count() == 1;

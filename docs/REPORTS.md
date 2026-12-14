@@ -169,7 +169,7 @@ All of these keys are always there. They can still change, because they are [not
 
 ## The queue on the whole screen
 
-`pefleet top` shows how the queue is: who works on what, what needs you, who waits for whom, and how it came to that. It looks again each second, whether or not a daemon runs. It only looks: it changes nothing, takes no lock and asks no terminal.
+`pefleet top` shows how the queue is: who works on what, what needs you, who waits for whom, and how it came to that. It looks again each second, whether or not a daemon runs. It only looks: it changes nothing, takes no lock and asks no terminal. If you want to know what you have to decide and why, [`pefleet inbox`](OPERATING.md#everything-that-needs-you-in-one-place) shows that.
 
 **It also shows what the workers run.** Such a command can contain a secret, so use `--no-text` if others can see your screen. Reasons and notes stay, and they can quote a worker or the output of a command.
 

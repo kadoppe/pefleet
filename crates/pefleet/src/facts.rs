@@ -3,15 +3,18 @@
 //! These are facts. Whether a worker that looks busy has settled, whether its declaration counts, and what its
 //! silence means are questions for the kernel, so there is no limit and no judgement here.
 
+use std::fs;
 use std::path::{Path, PathBuf};
 
-use pefleet_kernel::json::alt;
+use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Facts, Goal, Need, Queue, Record, Screen, Time, Transcript, Worker as State};
 
 use crate::drivers::git::Repo;
 use crate::drivers::processes::Processes;
 use crate::drivers::{Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace};
+use crate::files;
+use crate::queues::fingerprint;
 use crate::request::{DONE_MARK, HUMAN_MARK, Requests};
 use crate::settings::Settings;
 
@@ -294,6 +297,49 @@ fn unmet(settings: &Settings, goal: &Goal) -> Result<Option<Vec<String>>, String
         unmet.push(format!("uncommitted changes: {}", found.uncommitted));
     }
     Ok(Some(unmet))
+}
+
+/// A file that is longer counts by its size and its time. Nobody reads it before they decide.
+const LONGEST: u64 = 4 << 20;
+
+/// A fingerprint of the files that the last work step of a goal had to write, such as a design. They need not be on its
+/// branch, so a commit does not say whether they are still the same. Empty if there are none. Changes nothing, also if the
+/// goal has no directory of its own yet.
+pub fn artifacts(settings: &Settings, goal: &Goal) -> String {
+    // To look for the last work step before a place that does not exist could take for ever.
+    if goal.step_idx() > goal.step_count() {
+        return String::new();
+    }
+    let last = goal.agent_idxs_before(goal.step_idx() + 1).pop();
+    let Some(step) = last.and_then(|at| goal.step(at)) else {
+        return String::new();
+    };
+    let Ok(state) = files::goal_state_path(settings, goal.id()) else {
+        return String::new();
+    };
+    let dir = alt(goal.get("workdir"), goal.get("cwd"));
+    let dir = Path::new(dir.as_str().unwrap_or("."));
+    let content = |path: &Path| {
+        // Not a pipe, for which this would wait
+        let about = fs::metadata(path).ok().filter(|about| about.is_file())?;
+        if about.len() > LONGEST {
+            return Some(format!("{} {:?}", about.len(), about.modified().ok()));
+        }
+        Some(fingerprint(&fs::read(path).ok()?))
+    };
+    let all = items(get(step.get("done_when"), "artifacts")).iter();
+    let all: Vec<String> = all
+        .map(|path| {
+            let path = text(path)
+                .replace("{{state}}", &state.to_string_lossy())
+                .replace("{{id}}", goal.id());
+            format!("{path}\n{}", content(&dir.join(&path)).unwrap_or_default())
+        })
+        .collect();
+    match all.is_empty() {
+        true => String::new(),
+        false => fingerprint(all.join("\n").as_bytes()),
+    }
 }
 
 /// Is a process alive that the agent started? `None` if that is unknown.

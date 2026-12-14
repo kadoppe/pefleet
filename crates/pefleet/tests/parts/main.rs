@@ -17,6 +17,7 @@ use common::{Started, Temp, within};
 
 mod allow;
 mod author;
+mod cards;
 mod checks;
 mod claude;
 mod collect;
