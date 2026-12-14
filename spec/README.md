@@ -1,6 +1,6 @@
 # The rules of pefleet as data
 
-Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means.
+Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means, and `issues.json` whether goals may be made from an issue.
 The cases belong to no programming language, so that another implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
 Three rules that are easy to miss:
@@ -13,7 +13,7 @@ Three rules that are easy to miss:
 
 ## A case
 
-Every file except `states.json`, `views.json`, `problems.json` and `insights.json` is an array of cases:
+Every file except `states.json`, `views.json`, `problems.json`, `insights.json` and `issues.json` is an array of cases:
 
 ```json
 {
@@ -29,7 +29,7 @@ Every file except `states.json`, `views.json`, `problems.json` and `insights.jso
 
 | Key | Meaning |
 |---|---|
-| `config` | Settings that differ from the defaults. Can be missing. `places` says for a resource how many goals can hold it at the same time: `{"suite": 2}`. Without that, it is one |
+| `config` | Settings that differ from the defaults. Can be missing. `places` says for a resource how many goals can hold it at the same time: `{"suite": 2}`. Without that, it is one. `goal_state` is the directory for the files of a goal, with `{{id}}` for its ID. The notes of gates show it for `{{state}}` |
 | `now` | The time, in seconds since 1970 |
 | `queue` | `queue.json` before the event |
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
@@ -146,7 +146,7 @@ and at least one of these:
 | `waits_for` | For each goal named that has not started or waits for its turn: what it waits for, as `list` shows it. Empty if the next round starts it |
 | `waits` | For each goal named: the same as objects, as `pefleet state` prints them. `waits_for` has a text only once, for example if a goal waits behind the same one for two resources |
 | `for_person` | For each goal named: what it waits for that only a person can do, and since when: `dialog`, `gate`, `park` or `ready`, with a time or `null`. The whole is `null` if there is nothing |
-| `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step |
+| `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step with its placeholders replaced |
 | `holds_up` | For each goal named: the others that cannot go on before it does, also because of goals in between. In the order of the queue |
 | `order` | The goals that wait for their turn, the next one first, without those that need something that only a person can free. Others have to come first for some of them, or a slot is missing |
 | `bottleneck` | What most goals in line wait for in the end, as `pefleet state` prints it, or `null` |
@@ -181,6 +181,20 @@ A line is an object as in the file, or short: `[100, "a", "launch", "one", "star
 | `as_of` | When the queue was read. What the history says after that is right, and not the queue. If it is missing, that is all of the history |
 | `expect` | What `pefleet insights --json` prints. Keys that are not named here are not compared, but an array has to have all of its entries |
 | `causes` | The causes that are worth a line of their own, and the seconds of all others |
+
+## `issues.json`
+
+This file is about whose text may become a goal. `issue` is an issue as a [tracker](../docs/ISSUES.md#another-tracker) reports it, and `cases` has what differs:
+
+| Key of a case | Meaning |
+|---|---|
+| `people` | The IDs of those whose texts and whose acceptance count |
+| `issue` | The keys that the issue has instead of those at the top. Can be missing |
+| `accepted` | The issue may be used, because the person with this name has accepted it |
+| `written` | It may be used, because only people on the list have written it. This is the name of the author |
+| `refuse` | It may not be used, and why |
+
+That an issue is taken only once is in `goals.json`.
 
 ## Do the cases notice a broken rule?
 

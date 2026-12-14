@@ -3,7 +3,8 @@
 use super::{Done, Work, stale};
 use crate::effect::{Effect, Refusal};
 use crate::event::{AdoptedAgent, Asked, Spot};
-use crate::json::{Map, text};
+use crate::issues::Taken;
+use crate::json::{Map, get, text};
 use crate::problems::branch_clashes;
 use crate::queue::{Goal, Stamp};
 use crate::status::Status;
@@ -33,7 +34,9 @@ impl Work<'_> {
         Ok(id.to_string())
     }
 
-    pub fn add(&mut self, goal: &Map, place: Option<&Spot>) -> Done {
+    pub fn add(&mut self, goal: &Map, place: Option<&Spot>, again: bool) -> Done {
+        // Before the goal is there, because an earlier one from the same issue can have had its ID
+        let earlier = self.earlier_from(goal);
         let id = self.put_in(goal)?;
         let mut problems = self.check_problems()?;
         problems.extend(branch_clashes(
@@ -44,12 +47,51 @@ impl Work<'_> {
             return Err(Refusal::problems(&problems));
         }
         self.queue.check_types().map_err(Refusal::no)?;
-        self.reply(format!("Added {id}"));
+        match self.take_issue(&id, earlier, again)? {
+            Some(url) => self.reply(format!("Added {id}, from {url}")),
+            None => self.reply(format!("Added {id}")),
+        }
         if let Some(spot) = place {
             self.put_ahead(&id, spot, true)?;
             self.reply_what_now(&id, true);
         }
         Ok(())
+    }
+
+    /// Which goals were made from the issue of this one before, for a person. `None` if there are none.
+    fn earlier_from(&self, goal: &Map) -> Result<Option<String>, String> {
+        let Some(from) = goal.get("from").filter(|from| !from.is_null()) else {
+            return Ok(None);
+        };
+        let taken = self.queue.taken()?;
+        let mut taken = taken.iter().filter(|taken| get(from, "item") == taken.item);
+        Ok(taken.next().map(Taken::in_words))
+    }
+
+    /// The goal and the note that its issue was taken get into the queue together, so a crash leaves both or neither.
+    /// Returns the address of the issue, if there is one.
+    fn take_issue(
+        &mut self,
+        id: &str,
+        earlier: Result<Option<String>, String>,
+        again: bool,
+    ) -> Result<Option<String>, Refusal> {
+        let from = self.goal(id).get("from");
+        if from.is_null() {
+            return Ok(None);
+        }
+        let of = |key| get(from, key).as_str().filter(|text| !text.is_empty());
+        let (Some(item), Some(url)) = (of("item"), of("url")) else {
+            return Err(Refusal::no(format!("{id}: from needs an item and a url")));
+        };
+        if let Some(by) = earlier.map_err(Refusal::no)?.filter(|_| !again) {
+            return Err(Refusal::no(format!(
+                "this issue was taken before, by {by}. For another goal from it: --again"
+            )));
+        }
+        let (item, url) = (item.to_string(), url.to_string());
+        self.queue.take(&item, &url, id, self.now);
+        Ok(Some(url))
     }
 
     /// Put the work into the queue at a later step, as if pefleet had brought it there.

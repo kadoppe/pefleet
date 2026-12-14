@@ -71,7 +71,10 @@ fn row(
     // Once is what happens to everybody.
     let passed = Some(goal.passed()).filter(|times| *times > 1);
     let passed = passed.map(|times| format!("passed {times} times"));
-    let notes: Vec<String> = urgent.chain(passed).chain(notes).chain(opened).collect();
+    let from = get(goal.get("from"), "url").as_str();
+    let from = from.map(|url| format!("from {url}"));
+    let notes = urgent.chain(passed).chain(notes).chain(opened).chain(from);
+    let notes: Vec<String> = notes.collect();
     [
         goal.id().into(),
         if status.is_null() {
@@ -147,7 +150,7 @@ fn note(
             if let Some(look) = &look {
                 note += &format!(": {look}");
             }
-            if let Some(own) = goal.gate_note() {
+            if let Some(own) = goal.gate_note(&settings.kernel) {
                 let mark = if look.is_some() { ";" } else { ":" };
                 note += &format!("{mark} {own}");
             }
@@ -197,7 +200,7 @@ pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<S
         Some(why) => return Some(why),
         None => [
             goal.look_again(),
-            goal.gate_note(),
+            goal.gate_note(&settings.kernel),
             queue.rejected_base_note(goal),
         ]
         .into_iter()

@@ -159,7 +159,14 @@ fn rule_data() {
     files.sort();
     for file in files {
         let name = file.file_name().unwrap().to_str().unwrap().to_string();
-        if ["views.json", "problems.json", "insights.json"].contains(&name.as_str()) {
+        if [
+            "views.json",
+            "problems.json",
+            "insights.json",
+            "issues.json",
+        ]
+        .contains(&name.as_str())
+        {
             continue; // these have a test of their own
         }
         let text = std::fs::read_to_string(&file).unwrap();
@@ -297,7 +304,7 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push((format!("for_person of {id}"), expected.clone(), answer));
     }
     for (id, note) in &case.gate_note {
-        let answer = json!(goal(id).gate_note());
+        let answer = json!(goal(id).gate_note(&case.config));
         answers.push((format!("gate_note of {id}"), note.clone(), answer));
     }
     let waits = queue.waits(&case.config);
@@ -335,6 +342,80 @@ fn wrong_views(case: &View) -> Vec<String> {
         format!("{name}: {what}\nexpected: {expected}\nactual:   {actual}")
     };
     answers.into_iter().map(report).collect()
+}
+
+/// `issues.json`: may goals be made from an issue?
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Admission {
+    name: String,
+    /// The list of people
+    people: Vec<String>,
+    /// What differs from the issue that the first entry of the file has
+    #[serde(default)]
+    issue: Map<String, Value>,
+    #[serde(flatten)]
+    expected: Admitted,
+}
+
+#[derive(Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Admitted {
+    /// The name of who has accepted it
+    Accepted(String),
+    /// The name of the author
+    Written(String),
+    Refuse(String),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Admissions {
+    issue: Map<String, Value>,
+    cases: Vec<Admission>,
+}
+
+#[test]
+fn issue_data() {
+    let text = std::fs::read_to_string(format!("{SPEC}/issues.json")).unwrap();
+    let file: Admissions = serde_json::from_str(&text).expect("issues.json");
+    assert!(!file.cases.is_empty(), "issues.json has no cases");
+    let mut wrong = Vec::new();
+    for case in &file.cases {
+        let mut issue = file.issue.clone();
+        issue.extend(case.issue.clone());
+        let issue = serde_json::from_value(issue.into()).expect(&case.name);
+        let found = match issues::admit(&issue, &case.people) {
+            Ok(issues::Grounds::Accepted(by)) => Admitted::Accepted(by.name.clone()),
+            Ok(issues::Grounds::Written(by)) => Admitted::Written(by.name.clone()),
+            Err(why) => Admitted::Refuse(why),
+        };
+        if found != case.expected {
+            let (name, expected) = (&case.name, &case.expected);
+            wrong.push(format!(
+                "{name}\nexpected: {expected:?}\nactual:   {found:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "issues.json:\n{}", wrong.join("\n\n"));
+}
+
+/// A tracker that forgets a key must not seem to say something with that.
+#[test]
+fn an_issue_needs_all_of_its_keys() {
+    let text = std::fs::read_to_string(format!("{SPEC}/issues.json")).unwrap();
+    let file: Admissions = serde_json::from_str(&text).expect("issues.json");
+    let read = |issue: &Map<String, Value>| {
+        serde_json::from_value::<issues::Issue>(issue.clone().into()).is_ok()
+    };
+    let mut more = file.issue.clone();
+    more.insert("later".into(), json!(1));
+    assert!(read(&more), "a key that only a later version knows");
+    for key in file.issue.keys() {
+        let mut less = file.issue.clone();
+        less.remove(key);
+        assert!(!read(&less), "without {key}");
+    }
 }
 
 /// `insights.json`: what a history means

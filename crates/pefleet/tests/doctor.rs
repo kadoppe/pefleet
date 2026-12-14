@@ -843,6 +843,50 @@ fn tools_are_named_only_if_something_here_needs_them() {
     assert!(!says(&stage, 1, &gh).contains("executable"));
 }
 
+/// No goal that is here needs it, so it is only worth knowing.
+#[test]
+fn the_tracker_for_issues() {
+    let stage = scene();
+    let tracker = |name: &'static str, people: &'static str| {
+        says(
+            &stage,
+            0,
+            &[
+                ("PEFLEET_TRACKER", name),
+                ("PEFLEET_TRACKER_PEOPLE", people),
+            ],
+        )
+    };
+    assert!(!tracker("", "").contains("TRACKER"));
+    let text = tracker("no/where", "x:1");
+    assert!(
+        later(&text).contains("PEFLEET_TRACKER is no/where, but there is no such extension"),
+        "{text}"
+    );
+    write(&stage.home().join("extensions/mine"), "");
+    script(
+        &stage.home().join("extensions/mine"),
+        "#!/bin/bash\n# pefleet-needs: no-such-tool\n",
+    );
+    let text = tracker("mine", "");
+    assert!(
+        later(&text).contains("no-such-tool is not in the PATH (needed by mine)"),
+        "{text}"
+    );
+    assert!(
+        later(&text).contains("PEFLEET_TRACKER_PEOPLE is empty"),
+        "{text}"
+    );
+    assert!(!tracker("mine", "x:1").contains("PEFLEET_TRACKER_PEOPLE"));
+    let broken = json!({"goals": [], "taken": {"x:1": {"goals": "a"}}});
+    write(&stage.queue(), &broken.to_string());
+    let text = tracker("", "");
+    assert!(
+        later(&text).contains("taken: goals: not an array"),
+        "{text}"
+    );
+}
+
 #[test]
 fn the_shipped_extensions_say_what_they_are_and_need() {
     let mut seen = 0;
@@ -857,7 +901,12 @@ fn the_shipped_extensions_say_what_they_are_and_need() {
             seen += 1;
             let text = fs::read_to_string(file.path()).unwrap();
             let first = text.lines().nth(1).unwrap();
-            let kinds = ["# Check: ", "# Watcher: ", "# A condition for a gate: "];
+            let kinds = [
+                "# Check: ",
+                "# Watcher: ",
+                "# A condition for a gate: ",
+                "# Tracker: ",
+            ];
             // What is in changes/ only helps conditions.
             let says_kind = kinds.iter().any(|kind| first.starts_with(kind));
             assert!(says_kind || kind.file_name() == "changes", "{first}");
