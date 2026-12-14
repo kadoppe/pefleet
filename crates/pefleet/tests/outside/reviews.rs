@@ -311,8 +311,16 @@ fn a_review_is_sent_as_a_pending_one_and_nothing_else() {
         newest(s, reviewed);
         let refuses = s.stage.stub.join("gh-refuses");
         write(&refuses, "");
+        // Even if somebody has taken the check away, no other key gets there.
+        let check = s.home().join("extensions/theirs/comments");
+        let shipped = read(&check);
+        write(&check, "#!/bin/sh\n");
+        approving["comments"][0]["event"] = json!("APPROVE");
+        write(&file(s), &approving.to_string());
         let said = send(&["pr-1"]);
         assert!(said.contains("refused by fake-gh"), "{said}");
+        write(&check, &shipped);
+        write(&file(s), &good.to_string());
         assert!(
             said.contains("before you try again.\nends with 1\n"),
             "{said}"
