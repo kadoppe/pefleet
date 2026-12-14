@@ -119,9 +119,6 @@ fn a_worker_that_does_not_get_on_is_a_no_with_the_reason() {
         assert!(said.contains("please choose an approach"), "{said}");
         assert!(said.contains("\nNO: pefleet "), "{said}");
         assert_eq!((s.opened(), s.closed()), (1, 0));
-
-        // The next run opens another workspace for the repository if somebody has closed this one.
-        let _ = fs::remove_file(s.stage.stub.join("open/r1"));
         let said = ends(s.real_run(&[]), 1);
         assert!(said.contains("\nNO: pefleet "), "{said}");
         assert_eq!((s.opened(), s.closed()), (2, 2));
@@ -130,21 +127,23 @@ fn a_worker_that_does_not_get_on_is_a_no_with_the_reason() {
     });
 }
 
-/// A workspace for the repository of the script, as a person or `worktree open` makes it
-fn workspace_of_the_repository(s: &Scene, id: &str, panes: u32) {
-    let worktree = json!({"checkout_path": place(s).join("repo"), "is_linked_worktree": false});
-    let workspace = json!({"workspace_id": id, "pane_count": panes, "worktree": worktree});
-    let file = s.stage.stub.join("open").join(id);
-    write(&file, &format!("{workspace}\n"));
-}
-
+/// Herdr takes a workspace that is open in the repository, and lists it as that of the repository from then on.
 #[test]
-fn a_workspace_of_the_repository_that_was_there_before_stays() {
+fn a_workspace_that_was_there_before_stays() {
     play_only_on("herdr", |s| {
         prepared(s);
-        workspace_of_the_repository(s, "mine", 1);
+        let stub = &s.stage.stub;
+        let open = json!({"workspace_id": "mine", "pane_count": 1, "worktree": null});
+        write(&stub.join("open/mine"), &format!("{open}\n"));
+        let repo = place(s).join("repo");
+        write(
+            &stub.join("panes/mine:p1"),
+            &format!("{}\n", repo.display()),
+        );
         ends(s.real_run(&[]), 0);
         assert_eq!(open_in_herdr(s), ["mine"]);
+        let mine = read(&stub.join("open/mine"));
+        assert!(mine.contains("checkout_path"), "not taken: {mine}");
     });
 }
 
@@ -155,10 +154,7 @@ fn a_workspace_of_the_repository_with_another_pane_stays() {
         prepared(s);
         s.on_close("sed -i.old 's/\"pane_count\":1/\"pane_count\":2/' \"$STUB/open/r1\"; rm \"$STUB/open/r1.old\"");
         let said = ends(s.real_run(&[]), 0);
-        assert!(
-            said.contains("Close it yourself: r1 (it has 2 panes)"),
-            "{said}"
-        );
+        assert!(said.contains("still there: r1 (it has 2 panes)"), "{said}");
         assert_eq!(open_in_herdr(s), ["r1"]);
     });
 }
@@ -196,6 +192,14 @@ fn a_terminal_that_is_silent_at_the_end_is_a_no() {
         s.on_close(": > \"$STUB/hang\"");
         let said = ends(s.real_run(&[]), 1);
         assert!(said.contains("did not answer whether"), "{said}");
+
+        // The next run closes what Herdr may have kept.
+        assert!(said.contains("Herdr does not answer"), "{said}");
+        assert_eq!(open_in_herdr(s), ["r1"]);
+        fs::remove_file(s.stage.stub.join("hang")).unwrap();
+        prepared(s);
+        ends(s.real_run(&[]), 0);
+        assert_eq!(open_in_herdr(s), [""; 0]);
     });
 }
 

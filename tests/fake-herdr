@@ -21,7 +21,7 @@
 #   on-prompt        a script of the test that runs when a request has arrived, in the directory of the agent and with the token as
 #                    its argument. It plays what the agent does before it goes on as in behavior/<name>
 #   open/<workspace> a workspace that was made and not closed, as it is in workspace list. Those of workers are w1, w2 and so
-#                    on. worktree open makes one for the repository itself, r1 and so on, if it has none yet, and that stays
+#                    on. worktree open makes one for the repository itself, r1 and so on, unless one is open there, and that stays
 #   on-close         a script of the test that runs before a place is closed. If it fails, the place stays. The same
 #   hang             if this file exists, workspace list never answers
 #   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
@@ -107,6 +107,10 @@ case "${1:-} ${2:-}" in
       case "$LINE/" in "$tree"/*) workspace "${f##*/}" "$(checkout "$tree" true)" ;; esac
     done
     main=$(checkout "$repo" false)
+    # One that somebody has opened there becomes that of the repository
+    for f in "$STUB"/open/*; do
+      if first_line "$STUB/panes/${f##*/}:p1" && [ "$LINE" = "$repo" ]; then workspace "${f##*/}" "$main"; break; fi
+    done
     if ! grep -qsF "$main" "$STUB"/open/*; then
       n=1; while [ -e "$STUB/panes/r$n" ]; do n=$((n + 1)); done   # no name is used twice
       : > "$STUB/panes/r$n"; workspace "r$n" "$main"

@@ -161,36 +161,36 @@ close_worker() {
   [ "$?" -eq 1 ]
 }
 
-# Herdr lists the worker under its repository, and opens a workspace for that if there is none. pefleet leaves it open,
-# because people work there. Here, nobody does. Print the ID and the number of panes of each, or fail without an answer
-repository_places() {
+# Herdr lists the worker under its repository. For that, it takes a workspace that is open there, or opens one, which
+# stays. pefleet leaves it, because people work there. Here, nobody does.
+# The IDs of all workspaces before the run. The file is there until that of the repository is closed, so the next run
+# can do it if this one is killed
+BEFORE="$DIR/workspaces-before.txt"
+# $1: what to print of which workspaces, in jq. Fails without an answer
+workspaces() {
   limited "${PEFLEET_HERDR:-herdr}" workspace list &&
-    jq -er --arg repo "$REPO" '.result.workspaces | arrays | (.[] | select(.worktree.checkout_path? == $repo)
-      | "\(.workspace_id) \(.pane_count)"), ""' "$DIR/answer.txt" 2>/dev/null
+    jq -er --arg repo "$REPO" ".result.workspaces | arrays | (.[] | $1), \"\"" "$DIR/answer.txt" 2>/dev/null
 }
-PLACES="$DIR/opened.txt"   # those that this run has opened, also for the next run if this one is killed
-opened_before=""
-note_places() {
-  local id found
-  [ "$TERMINAL" = herdr ] && [ ! -e "$PLACES" ] || return 0
-  found=$(repository_places) || return 1
-  while read -r id _; do
-    case " $opened_before " in *" $id "*) ;; *) [ -z "$id" ] || echo "$id" >> "$PLACES" ;; esac
-  done <<< "$found"
-}
+# Fails if the next run has to try again
 close_repository() {
-  local id panes left="" found
-  [ -s "$PLACES" ] || return 0
-  if found=$(repository_places); then
-    while read -r id panes; do
-      grep -qxF -e "$id" "$PLACES" || continue
-      if [ "$panes" != 1 ]; then left="$left $id (it has $panes panes)"
-      elif limited "${PEFLEET_HERDR:-herdr}" workspace close "$id"; then say "      closed the workspace of the repository in Herdr ($id)"
-      else left="$left $id"; fi
-    done <<< "$found"
-  else left=" $(tr '\n' ' ' < "$PLACES")(Herdr does not answer)"; fi
-  rm -f "$PLACES"
-  [ -z "$left" ] || say "" "Herdr has opened a workspace for $REPO, and it is still there. Close it yourself:$left"
+  local id panes why found again=0
+  [ -e "$BEFORE" ] || return 0
+  # shellcheck disable=SC2016  # $repo is a variable of jq
+  if ! found=$(workspaces 'select(.worktree.checkout_path? == $repo) | "\(.workspace_id) \(.pane_count)"'); then
+    say "" "Herdr does not answer. It may still have a workspace for $REPO, which this script has caused. The next run closes it."
+    return 1
+  fi
+  while read -r id panes; do
+    if [ -z "$id" ] || grep -qxF -e "$id" "$BEFORE"; then continue; fi
+    why=""
+    if [ "$id" = "${HERDR_WORKSPACE_ID:-}" ]; then why="this script runs in it"
+    elif [ "$panes" != 1 ]; then why="it has $panes panes"
+    elif limited "${PEFLEET_HERDR:-herdr}" workspace close "$id"; then say "      closed the workspace of the repository in Herdr ($id)"
+    else why="Herdr has not closed it"; again=1; fi
+    [ -z "$why" ] || say "" "Herdr has opened a workspace for $REPO, and it is still there: $id ($why). Close it yourself."
+  done <<< "$found"
+  [ "$again" -ne 0 ] || rm -f "$BEFORE"
+  return "$again"
 }
 
 # Each daemon leaves a note about its queue, for `pefleet top --all`
@@ -217,7 +217,7 @@ say "pefleet with the real $TERMINAL and the real Claude Code, in $DIR"
 if [ -e "$QUEUE" ]; then
   close_worker || not_ready "something of an earlier run is still there. Close its worker in $TERMINAL, remove $DIR/repo and $DIR/repo.worktrees, and try again"
 fi
-close_repository
+close_repository || [ "$TERMINAL" != herdr ] || not_ready "a workspace of an earlier run may still be there"
 forget_queue
 new_repository || not_ready "cannot make a repository in $DIR"
 
@@ -278,10 +278,10 @@ finish() {
   elif [ -n "$keep" ]; then
     stop_daemon
     say "" "The worker is left as it is. To go on by hand: export PEFLEET_HOME='$PEFLEET_HOME'"
+    [ ! -e "$BEFORE" ] || say "Herdr can have a workspace for $REPO too. The next run closes both."
   elif ! close_worker; then
     say "" "The worker could not be closed. Close it in $TERMINAL: $(goal agent) (its place: $(goal workspace))"
   fi
-  note_places
   [ "$failed" -ne 0 ] && [ -n "$keep" ] || close_repository
   forget_queue
   if [ "$failed" -ne 0 ]; then
@@ -336,8 +336,8 @@ is() { [ "$(goal status)" = "$1" ]; }
 started() { [ -n "$(goal prompted_step)" ]; }
 
 if [ "$TERMINAL" = herdr ]; then
-  out=$(repository_places) || not_ready "Herdr does not answer"
-  opened_before=$(cut -d ' ' -f 1 <<< "$out" | tr '\n' ' ')
+  out=$(workspaces .workspace_id) || not_ready "Herdr does not answer"
+  { echo "$out" > "$BEFORE.new" && mv "$BEFORE.new" "$BEFORE"; } || not_ready "cannot write into $DIR"
 fi
 
 starting=1
@@ -346,7 +346,6 @@ daemon=$!; starting=""
 
 wait_for "the agent starts and gets its first request" started
 good "the agent has started and got its first request ($took s)"
-note_places
 
 wait_for "the first step" is gate
 n=$(commits); [ "$n" -eq 1 ]
