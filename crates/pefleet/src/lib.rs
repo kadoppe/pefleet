@@ -2,6 +2,7 @@
 
 mod adopt;
 mod allow;
+mod asleep;
 mod author;
 pub mod chain;
 mod change;
@@ -28,6 +29,7 @@ mod place;
 pub mod preview;
 mod project;
 mod queue_check;
+mod queues;
 pub mod request;
 pub mod rounds;
 mod scratch;
@@ -38,6 +40,7 @@ mod shown;
 pub mod state;
 pub mod stop;
 pub mod store;
+mod tidy;
 mod times;
 mod tokens;
 mod top;

@@ -28,6 +28,35 @@ pub fn numbers(value: &Value, key: &str) -> Vec<f64> {
         .collect()
 }
 
+/// The parts of the object that are about a whole queue. Several queues in one object have one each.
+pub fn queues(object: &Value) -> Vec<&Value> {
+    match object["queues"].as_array() {
+        Some(queues) => queues.iter().collect(),
+        None => vec![object],
+    }
+}
+
+/// How many goals of a queue are not done
+pub fn open(queue: &Value) -> usize {
+    let all = list(queue, "goals").iter();
+    let count = all.filter(|goal| text(goal, "status") != "done").count();
+    let told = number(queue, "open").and_then(|open| usize::try_from(open).ok());
+    told.unwrap_or(count)
+}
+
+/// How many more columns the names of goals get when those of their queues come before them, if there is room
+pub fn more_for_names(object: &Value, width: usize) -> usize {
+    match object["queues"].is_array() && width >= 150 {
+        true => 8,
+        false => 0,
+    }
+}
+
+/// How a person calls pefleet for a queue
+pub fn call(queue: &Value) -> &str {
+    queue["queue"]["call"].as_str().unwrap_or("pefleet")
+}
+
 /// The goals in one of these states
 pub fn goals<'a>(object: &'a Value, states: &[&str]) -> Vec<&'a Value> {
     let goals = list(object, "goals").iter();

@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::common::write;
+use crate::common::{read, write};
 use crate::scene::{Scene, play_on_one_terminal};
 
 /// A goal with the pipeline `quick-trunk` at its gate, with one commit that is tested
@@ -71,6 +71,8 @@ fn quick_trunk_lands_after_the_approval_and_never_pushes() {
 #[test]
 fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land() {
     play_on_one_terminal(|s| {
+        // Cleaning up stops after this time, and here it has to get to the end also on a busy computer.
+        s.set("PEFLEET_TICK_SECS", "60");
         s.repository();
         for id in ["a", "b"] {
             at_the_gate(s, id);
@@ -122,15 +124,15 @@ fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land(
         assert!(s.refused("accept a").contains("use approve or reject"));
 
         land("b", "status");
-        assert_eq!(s.status("b"), "done");
+        assert!(s.has_left("b"), "{}", s.log());
 
         // The approval is also for what the worker had added, so nobody has to look a second time.
         s.behave("a", "working");
         s.run("approve a");
         s.run("tick");
         land("a", "merge -q --no-edit main");
-        assert_eq!(s.status("a"), "done", "{}", s.log());
-        assert_eq!(s.tip("main"), s.tip("pefleet/a"));
+        assert!(s.has_left("a"), "{}", s.log());
+        assert_eq!(s.tip("main"), read(&s.goal_dir("a").join("tested")));
         for file in ["a.txt", "b.txt", "other.txt"] {
             assert!(s.dir().join(file).exists(), "{file}");
         }

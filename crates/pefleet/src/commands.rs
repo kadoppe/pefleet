@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use pefleet_kernel::event::Spot;
 use pefleet_kernel::insights::find;
-use pefleet_kernel::json::{Map, alt, get, text, truthy};
+use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
 use pefleet_kernel::past::Past;
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Effect, Event, Goal, Origin, Queue, Status};
@@ -20,13 +20,14 @@ use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, failure, finish, need_queue, read_pipeline, read_steps, separated,
-    told, with_terminals,
+    CANNOT_PARSE, Done, Options, explained, failure, finish, need_queue, no_queue, read_pipeline,
+    read_steps, separated, told, unused, with_terminals,
 };
 use crate::settings::Settings;
+use crate::store::Store;
 use crate::{
     adopt, allow, author, change, daemon, doctor, facts, files, history, insights, launch, list,
-    opened, orchestrate, queue_check, rounds, state, stop, times, tokens, top, wait,
+    opened, orchestrate, queue_check, queues, rounds, state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -43,7 +44,7 @@ const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept", "doctor", "extension"];
+    let waits = ["tick", "run", "accept", "doctor", "extension", "tidy"];
     if words
         .first()
         .is_some_and(|word| waits.contains(&word.as_str()))
@@ -107,6 +108,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "adopt" => adopt::run(engine, rest),
         "allow" => allow::run(engine, rest),
         "clean" => clean(engine, rest),
+        "tidy" => clean_up(engine, rest),
         "orchestrate" => orchestrate::run(engine, rest),
         "extension" => author::run(engine, rest),
         _ => Err(Failure::Usage),
@@ -114,39 +116,83 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
 }
 
 fn show_top(engine: Engine, rest: &[&str]) -> Done {
-    const USAGE: &str = "usage: top [--from FILE] [--no-text] [--still]";
+    const USAGE: &str = "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii]";
     let mut options = Options::of(rest);
-    let (mut from, mut texts, mut still) = (None, true, false);
+    let (mut from, mut all, mut texts) = (None, false, true);
+    let mut wishes = top::Wishes::default();
     while let Some(option) = options.pop() {
         match option {
-            "--still" => still = true,
+            "--still" => wishes.still = true,
+            "--ascii" => wishes.ascii = true,
+            "--all" => all = true,
             "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
             _ => return told(USAGE),
         }
     }
     let from = match from {
+        Some(_) if all => return told("use either --all or --from"),
         Some(file) => top::From::File {
             path: engine.settings.here.join(file),
             texts,
         },
         None => {
-            need_queue(&engine)?;
-            let state = engine.settings.command("state");
+            let own = need_queue(&engine);
+            if !all {
+                own?;
+            }
+            let state = engine
+                .settings
+                .command(if all { "state --all" } else { "state" });
             if !top::has_terminal() {
                 return told(format!(
                     "top needs a terminal to show something in. For programs, this prints the same as JSON: {state}"
                 ));
             }
-            let mut watcher = state::Watcher::new(engine.settings, texts);
-            top::From::Look(Box::new(move |span| watcher.look(span)))
+            match all {
+                true => top::From::Looks(eyes_for_all(engine, texts)?),
+                false => {
+                    let mut watcher = state::Watcher::new(engine.settings, texts);
+                    top::From::Look(Box::new(move |span| watcher.look(span)))
+                }
+            }
         }
     };
-    match top::run(from, still, local_time) {
+    match top::run(from, &wishes, local_time) {
         Ok(top::End::Left) => Ok(()),
         Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
         Err(why) => told(why),
     }
+}
+
+/// One for each queue, that of this place first. All that can ask or say something happens before there is a view.
+fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
+    let others = other_queues(&engine);
+    let own = need_queue(&engine).is_ok().then_some(engine.settings);
+    let mut eyes = Vec::new();
+    let is_own = own.is_some();
+    for (settings, n) in own.into_iter().chain(others).zip(0..) {
+        let (name, home) = (
+            settings.project_name().into(),
+            settings.home.to_string_lossy().into(),
+        );
+        let mut watcher = state::Watcher::new(settings, texts);
+        let look = move |span| match watcher.look(span) {
+            found if is_own && n == 0 || state::is_alive(&found) => found,
+            _ => Value::Null,
+        };
+        eyes.push(top::Eye {
+            name,
+            home,
+            look: Box::new(look),
+        });
+    }
+    if eyes.is_empty() {
+        return told(
+            "no queue is known. There is none here, and one elsewhere is known once its daemon has started",
+        );
+    }
+    Ok(eyes)
 }
 
 /// The first argument, which must not be empty
@@ -309,6 +355,7 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
     let id = text(get(&Value::Object(goal.clone()), "id"));
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
+        unused(&engine.settings, &id)?;
         let goal = queue.goal(&id);
         let missing = files::missing(&engine.settings, goal).into_iter();
         let mut missing: Vec<String> = missing.map(|flaw| flaw.to_string()).collect();
@@ -318,10 +365,14 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         }
         Err(Failure::Lines(missing.join("\n")))
     };
+    let after: Vec<String> = items(goal.get("after").unwrap_or(&Value::Null))
+        .iter()
+        .map(text)
+        .collect();
     let added = engine.settle(&Event::Add { goal, place }, &mut files_exist);
     let added = added.map_err(|refused| match refused {
         Refused::Failure(failure) => failure,
-        refused => failure(refused),
+        refused => explained(&engine.settings, failure(refused), &after),
     })?;
     finish(engine, engine.follow(added)).map(drop)
 }
@@ -382,7 +433,10 @@ fn gates(engine: &Engine) -> Done {
             "goal": goal.id(),
             "gate": name,
             "since": goal.get("gate_since"),
-            "note": or_null(of_step("note")),
+            "note": match goal.stop_note() {
+                Some(_) => json!(goal.gate_note()),
+                None => or_null(of_step("note")),
+            },
             "hold": *of_step("hold") == true,
             "branch": or_null(goal.get("branch")),
             "worktree": or_null(goal.get("worktree")),
@@ -480,12 +534,14 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
 /// Print how things are in the queue, as one JSON object for programs. If the queue cannot be read, the object says so
 /// too, because a program that asks again and again has nothing else to show.
 fn show_state(engine: &Engine, words: &[&str]) -> Done {
-    const USAGE: &str = "usage: state [--span 3h] [--work]";
+    const USAGE: &str = "usage: state [--span 3h] [--work] [--all]";
     let mut ask = state::Ask::default();
+    let mut all = false;
     let mut words = Options::of(words);
     while let Some(word) = words.pop() {
         match word {
             "--work" => ask.texts = true,
+            "--all" => all = true,
             "--span" => match state::span(words.value_of(word)?) {
                 Some(span) => ask.span = span,
                 None => return told("--span has to be a time such as 30m, 3h or 7d"),
@@ -493,16 +549,44 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
             _ => return told(USAGE),
         }
     }
-    let settings = &engine.settings;
+    if !all {
+        let (found, problem) = state_of(&engine.settings, &ask);
+        say(&found.to_string());
+        return problem.map_or(Ok(()), told);
+    }
+    let own = need_queue(engine).is_ok().then_some(&engine.settings);
+    // In one piece, so that whoever reads it from a file finds all queues or the old file.
+    let mut lines = Vec::new();
+    for (settings, is_own) in own
+        .map(|own| (own, true))
+        .into_iter()
+        .chain(other_queues(engine).iter().map(|other| (other, false)))
+    {
+        // An object that says why it is empty is an answer too.
+        let (found, _) = state_of(settings, &ask);
+        if is_own || state::is_alive(&found) {
+            lines.push(found.to_string());
+        }
+    }
+    if !lines.is_empty() {
+        say(&lines.join("\n"));
+    }
+    Ok(())
+}
+
+/// Everything about a queue, and why that cannot be read, if so
+fn state_of(settings: &Settings, ask: &state::Ask) -> (Value, Option<String>) {
     let past = history::since(&settings.home, 0).unwrap_or_else(|why| {
         complain(&format!("pefleet: {why}. The past is missing"));
         Past::default()
     });
     // After the history, so that a goal that moves meanwhile shows where it is, and not where it was.
-    let queue = match need_queue(engine) {
-        Ok(()) => engine.store.read(),
-        Err(Failure::Told(why)) => Err(why),
-        Err(other) => return Err(other),
+    let queue = match settings.queue.is_file() {
+        true => Store {
+            path: settings.queue.clone(),
+        }
+        .read(),
+        false => Err(no_queue(settings)),
     };
     let daemon = daemon::running(&settings.home);
     let sessions = &mut state::Sessions::default();
@@ -513,10 +597,18 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
         daemon,
         sessions,
         now(),
-        &ask,
+        ask,
     );
-    say(&found.to_string());
-    queue.map(drop).map_err(Failure::Told)
+    (found, queue.err())
+}
+
+/// The queues of this user that a daemon has noted, without the one of this place
+fn other_queues(engine: &Engine) -> Vec<Settings> {
+    let (others, refused) = queues::others(&engine.settings, daemon::kept);
+    for why in refused {
+        complain(&format!("pefleet: {why}"));
+    }
+    others
 }
 
 /// Print what goals under way waited for in a period, and what may be worth a change.
@@ -754,9 +846,31 @@ fn worker_status(settings: &Settings, goal: &Goal) -> Option<drivers::Status> {
     }
 }
 
+/// Delete the files of a goal that is not in the queue any more. False if there is nothing to delete.
+fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
+    // Nobody can add a goal with this ID meanwhile.
+    let lock = engine.store.lock()?;
+    let gone = lock.read()?.goal(id).is_none();
+    if !gone || files::left_behind(&engine.settings, id).is_none() {
+        return Ok(false);
+    }
+    files::remove_goal_state(&engine.settings, id);
+    drop(lock);
+    if let Some(notes) = files::left_behind(&engine.settings, id) {
+        return told(format!("cannot delete {}", notes.display()));
+    }
+    say(&format!(
+        "Deleted the notes of {id}, which had left the queue"
+    ));
+    Ok(true)
+}
+
 fn remove(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let id = first(words, "usage: rm <id>")?;
+    if remove_left_behind(engine, &id)? {
+        return Ok(());
+    }
     recover_check(engine, &id);
     let queue = engine.store.read()?;
     let goal = queue.goal(&id);
@@ -832,7 +946,8 @@ fn accept(engine: &Engine, words: &[&str]) -> Done {
     }
 }
 
-/// Remove the worktrees of finished goals. Branches stay, and so do the results on them.
+/// Remove the worktrees of finished goals. Branches stay, and so do the results on them. Cleaning up takes these goals
+/// out of the queue later.
 fn clean(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
@@ -846,19 +961,22 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
         let words = words.iter().flat_map(|word| word.split_whitespace());
         words.map(String::from).collect()
     };
-    let mut kept = false;
+    let (mut kept, mut gone) = (false, false);
     for id in ids {
         recover_check(engine, &id);
         let queue = engine.store.read()?;
         let goal = queue.goal(&id);
         if goal
             .filter(done)
-            .is_some_and(|goal| goal.text("worktree").is_none())
+            .is_some_and(|goal| goal.text("worktree").is_none() && !goal.tidied())
         {
             say(&format!("{id}: has no worktree"));
             continue;
         }
-        let event = Event::Clean { goal: id.clone() };
+        let event = Event::Clean {
+            goal: id.clone(),
+            seen: None,
+        };
         let settled = engine.settle(&event, &mut |_| Ok(())).map_err(Halt::from);
         let cleaned = settled.and_then(|settled| {
             let note = settled.queue.goal(&id);
@@ -868,6 +986,7 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
         });
         match cleaned {
             Ok(note) => {
+                gone = true;
                 if let Some(note) = note {
                     say(&note);
                 }
@@ -879,6 +998,32 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
             }
             Err(halt) => return Err(failure(halt)),
         }
+    }
+    if gone && engine.settings.tidy {
+        let tidy = engine.settings.command("tidy");
+        say(&format!(
+            "What was cleaned leaves the queue in the next round (or now: {tidy}). Notes stay, and so do branches that are not merged"
+        ));
+    }
+    if kept { Err(Failure::Exit(1)) } else { Ok(()) }
+}
+
+/// Clean up after goals that are over, as a round does it, and say why the others stay.
+fn clean_up(engine: &Engine, words: &[&str]) -> Done {
+    if !words.is_empty() {
+        return told("usage: tidy (for a single goal, use clean)");
+    }
+    need_sound_queue(engine)?;
+    engine.count_done();
+    engine.tidy(true, None);
+    if engine.settings.stopped() {
+        return Err(Failure::Exit(stop::exit_code()));
+    }
+    let queue = engine.store.read()?;
+    let mut kept = false;
+    for (id, why, failed) in tidy::left(&engine.settings, &queue, now()) {
+        say(&format!("{id}: {why}"));
+        kept |= failed;
     }
     if kept { Err(Failure::Exit(1)) } else { Ok(()) }
 }

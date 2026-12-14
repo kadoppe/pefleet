@@ -64,7 +64,7 @@ The gate is the only place to switch it on. Goals get a copy of their steps from
 
 ### Conditions of your own
 
-A condition is an executable file below `$PEFLEET_HOME/extensions/gate/`, and its name in `approve_if` begins with `gate/`. No other extension is accepted there, because the `0` of a check does not mean that nobody has to look. It is run and limited in time like a check, and gets [the same variables](EXTENSIONS.md#checks). `PEFLEET_STEP` is the gate, and `PEFLEET_STEP_COMMIT` the commit to judge.
+A condition is an executable file below `$PEFLEET_HOME/extensions/gate/`, and its name in `approve_if` begins with `gate/`. No other extension is accepted there, because the `0` of a check does not mean that nobody has to look. It is run and limited in time like a check, and gets [the same variables](EXTENSIONS.md#variables). `PEFLEET_STEP` is the gate, and `PEFLEET_STEP_COMMIT` the commit to judge.
 
 | Exit code | Meaning |
 |---|---|
@@ -149,6 +149,8 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
    ```json
    {"goal":"search","gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
+
+   If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, `note` begins with that text.
 
 2. Write the verdict to a file in `$PEFLEET_HOME/verdicts/`. Use another name first, then rename it to `*.json` with `mv`, so that pefleet never reads half a file.
 

@@ -188,6 +188,33 @@ impl Scene {
         command
     }
 
+    // --- The clock ---
+
+    /// From now on, pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move.
+    #[track_caller]
+    pub fn fake_clock(&mut self) {
+        let library = self.stage.dir.join("fake-clock.so");
+        let mut cc = Command::new("cc");
+        let (kind, variable) = match cfg!(target_vendor = "apple") {
+            true => ("-dynamiclib", "DYLD_INSERT_LIBRARIES"),
+            // For `syscall`
+            false => ("-D_GNU_SOURCE", "LD_PRELOAD"),
+        };
+        cc.args([kind, "-shared", "-fPIC", "-Wall", "-Werror", "-o"]);
+        cc.arg(&library).arg(root().join("tests/fake-clock.c"));
+        let (code, said) = self.said(cc);
+        assert_eq!(code, Some(0), "cc: {said}");
+        self.set(variable, library.to_str().unwrap());
+    }
+
+    /// The machine has been asleep for so long in total. Its clocks jump, and nothing else happens.
+    pub fn sleep(&self, secs: u32) {
+        // In one step, so that nobody reads half of it
+        let new = self.stage.stub.join("slept.new");
+        write(&new, &secs.to_string());
+        fs::rename(new, self.stage.stub.join("slept")).unwrap();
+    }
+
     // --- What is there ---
 
     /// Where commands run: the repository if there is one, or else an empty directory
@@ -219,10 +246,28 @@ impl Scene {
         run_git(&self.dir(), &words)
     }
 
+    /// Work that somebody has begun without pefleet: a branch with one commit, in a worktree beside the repository. Gives
+    /// back the path of that.
+    #[track_caller]
+    pub fn existing_work(&self, branch: &str) -> String {
+        let place = format!("../{branch}");
+        self.git(&format!("worktree add -q -b {branch} {place}"));
+        write(&self.dir().join(&place).join("old.txt"), "old\n");
+        self.git(&format!("-C {place} add old.txt"));
+        self.git(&format!("-C {place} commit -q -m old"));
+        place
+    }
+
     /// The commit that a branch is at
     #[track_caller]
     pub fn tip(&self, branch: &str) -> String {
         self.git(&format!("rev-parse --verify refs/heads/{branch}"))
+    }
+
+    #[track_caller]
+    pub fn has_branch(&self, name: &str) -> bool {
+        let found = self.git(&format!("for-each-ref refs/heads/{name}"));
+        !found.is_empty()
     }
 
     /// Write `steps.json`, for `add ... --steps-file steps.json`.
@@ -258,6 +303,23 @@ impl Scene {
     /// What the worker of a goal does with its next request: `done`, `working`, `human`, `commit:FILE`, ...
     pub fn behave(&self, id: &str, behavior: &str) {
         self.stage.behave(&format!("pf-{id}"), behavior);
+    }
+
+    /// Write a transcript for the worker of a goal, whose last record is from now and leaves nothing open.
+    #[track_caller]
+    pub fn transcript(&self, id: &str) {
+        let goal = self.goal(id);
+        let (dir, token) = (goal["workdir"].as_str().unwrap(), &goal["token"]);
+        let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let record = r#"{type: "assistant", timestamp: (now | floor | todate),
+            message: {role: "assistant", content: "I got `\($id)` and `\($token)`"}}"#;
+        let mut jq = Command::new("jq");
+        jq.args(["-cn", "--arg", "id", id, "--arg", "token"]);
+        jq.args([token.as_str().unwrap(), record]);
+        let (code, said) = self.said(jq);
+        assert_eq!(code, Some(0), "jq: {said}");
+        let projects = self.stage.dir.join("projects");
+        write(&projects.join(name).join(format!("{id}.jsonl")), &said);
     }
 
     pub fn has_request(&self, id: &str) -> bool {
@@ -323,6 +385,51 @@ impl Scene {
         self.stage.count("calls.log", &call)
     }
 
+    /// The program of the worker ends. Its place may still be there.
+    pub fn worker_exits(&self, id: &str) {
+        self.stage.end_agent(&format!("pf-{id}"));
+    }
+
+    /// From now on, the terminal answers every question with an error, or it answers again.
+    pub fn terminal_answers(&self, yes: bool) {
+        let silence = self.stage.stub.join("unreachable");
+        if yes {
+            fs::remove_file(silence).unwrap();
+        } else {
+            write(&silence, "");
+        }
+    }
+
+    /// A script that runs before the terminal closes a place, with `$STUB` for the files of the stand-ins, `$PEFLEET`
+    /// for pefleet and the directory of the queue as its environment. If it fails, the place stays.
+    pub fn on_close(&self, script: &str) {
+        let (pefleet, home) = (under_test(), self.home());
+        let known = format!(
+            "PEFLEET='{}'; export PEFLEET_HOME='{}'\n",
+            pefleet.display(),
+            home.display()
+        );
+        write(&self.stage.stub.join("on-close"), &(known + script));
+    }
+
+    /// In Herdr, a person gives the agent of a goal another name, or moves it to another place.
+    pub fn agent_is_now(&self, id: &str, name: &str, pane: &str) {
+        let stub = &self.stage.stub;
+        for part in ["agents", "cwd", "out"] {
+            let part = stub.join(part);
+            fs::rename(part.join(format!("pf-{id}")), part.join(name)).unwrap();
+        }
+        fs::remove_file(stub.join("pane").join(format!("pf-{id}"))).unwrap();
+        write(&stub.join("pane").join(name), pane);
+    }
+
+    /// Another agent, in this pane of Herdr
+    pub fn agent_comes(&self, name: &str, pane: &str) {
+        let stub = &self.stage.stub;
+        write(&stub.join("agents").join(name), "working 1");
+        write(&stub.join("pane").join(name), pane);
+    }
+
     /// What the stand-in for Herdr was asked so far
     pub fn terminal_calls(&self) -> Vec<String> {
         self.stage.calls("calls.log")
@@ -362,6 +469,14 @@ impl Scene {
     #[track_caller]
     pub fn status(&self, id: &str) -> String {
         self.goal(id)["status"].as_str().unwrap().into()
+    }
+
+    /// Was the goal done and merged, so that pefleet has cleaned up after it?
+    pub fn has_left(&self, id: &str) -> bool {
+        let entry = read(&self.goal_dir(id).join("goal.json"));
+        let queue: Value = serde_json::from_str(&read(&self.stage.queue())).unwrap();
+        let mut goals = queue["goals"].as_array().unwrap().iter();
+        entry.contains("\"done\"") && goals.all(|goal| goal["id"] != id)
     }
 
     /// The step that a goal is at, as `list` shows it, such as `2/3 review`

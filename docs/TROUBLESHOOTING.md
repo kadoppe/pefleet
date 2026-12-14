@@ -53,6 +53,15 @@ A stalled worker gets one **nudge**, a message asking it to carry on. Each reque
 
 The timeout applies to each step, and starts again with each new request and with `continue`.
 
+### When the machine sleeps
+
+Workers stand still while the machine is asleep. So that time does not count for the silence of a worker, the timeout of a goal, the wait at a dialog, or the time limit of a check or another program. QUIET in `list` leaves it out too, and the log says how long it was.
+
+- What a person takes is real time: how long a goal has waited at a gate, and `gate_again_min`. The watchers also go by the clock, so they can be due right after the machine has woken up.
+- `pefleet times` and `pefleet insights` count all time, with and without sleep.
+- Only a running daemon notices the sleep. If it was started after that, or if you use `tick` instead, the time counts as before.
+- The daemon writes the sleep down in its next round, or when the check ends that it waits for. Until then, `list` still counts the time, and so does a `tick` beside the daemon.
+
 ## Known limits
 
 - A goal is parked as soon as its worker asks for an approval. Claude Code in auto mode can refuse such a request by itself after a while, and the worker goes on. If it finishes, `accept` moves the goal on.
@@ -75,10 +84,18 @@ The timeout applies to each step, and starts again with each new request and wit
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
 - What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
 - In tmux, a worker whose state nobody knows is treated as if it were waiting for an approval or an answer, even if there is no dialog. You are notified, and the goal is parked if that lasts.
-- In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone.
+- In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone. If its goal is merged, the next round removes its worktree.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
+- Goals that were squashed, rebased or split into several pull requests are not recognised as merged. They stay until `clean`. So does a goal with `--base pefleet/other` if both were merged to `main`, because its target is the branch of the other one.
+- If the terminal of a merged goal does not answer, nothing of the goal is removed, because its worker may still be at work in the worktree. The next rounds try again, and `run` goes on until then. `clean` refuses too. If that terminal never comes back, `pefleet rm ID` takes the goal out of the queue, and the worktree and the branch stay.
+- If you reset a goal while its worktree is being deleted, and it starts again before that has ended, its worker can lose the directory. Wait until `clean` is done.
+- Cleaning up closes the place of an idle worker also if a command that it has started in the background still runs there.
+- Cleaning up also removes a worktree with a merge or a cherry-pick that was begun and has changed no file.
+- If the repository of a goal is gone or git fails there, `run` goes on, and the log says so. Use `rm` if it does not come back.
+- git does not remove a worktree with initialised submodules, so `clean` and the rounds cannot either. You get a notification for each such goal, and the daemon goes on until it is gone. Use `rm` and remove the worktree yourself, or set `PEFLEET_TIDY=0`.
+- All rounds stop while git deletes a large worktree.
 - A command that never ends looks the same as a slow one.
 - `orchestrate` knows a session by its name alone. Two projects in directories of the same name need a setting.
 - If you call `orchestrate` twice within a few seconds, the second call may not see the first session yet. Then there are two sessions, or two processes in the one that was resumed, which can lose messages. Close one of them.

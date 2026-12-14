@@ -25,7 +25,7 @@ use crate::drivers::include::Include;
 use crate::drivers::program::Program;
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{PlainDirectory, Worktrees};
-use crate::drivers::{Limits, Need, Terminal, Tool, Workspace};
+use crate::drivers::{Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
@@ -33,7 +33,7 @@ use crate::values::Values;
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 36] = [
+const DEFAULTS: [(&str, &str); 37] = [
     ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),
@@ -68,6 +68,7 @@ const DEFAULTS: [(&str, &str); 36] = [
     ("PEFLEET_EXTENSION_TIMEOUT_SECS", "60"),
     ("PEFLEET_WATCH_SECS", "300"),
     ("PEFLEET_MAX_ERRANDS", "2"),
+    ("PEFLEET_TIDY", "1"),
     ("PEFLEET_APPROVE_IF", "1"),
     (PROJECT, "1"),
 ];
@@ -224,6 +225,11 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
     let mut settings =
         Settings::with_project(place.cwd.clone(), set, project, values).map_err(Stop::Failure)?;
     settings.executable = lasting(&given.executable, &given.dir);
+    // A daemon lives on, and so may what it starts. A person who answers a notification is not the agent that has
+    // started the daemon. The settings keep what was given, for this command itself.
+    let session = settings.harness().session_variable();
+    let session = session.filter(|name| given.environment.contains_key(OsStr::new(name)));
+    environment.extend(session.map(|name| (name.into(), None)));
     let other = place.other(&settings.home);
     let brought = other.as_ref().map(|it| place.tracked(it));
     let brought = brought.transpose().map_err(Stop::Failure)?.flatten();
@@ -430,6 +436,12 @@ pub enum Setup {
 
 pub type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
 
+/// A queue that a process looks at which was called for another one
+#[derive(Debug)]
+struct Elsewhere {
+    caller_names_home: bool,
+}
+
 #[derive(Debug)]
 pub struct Settings {
     /// `PEFLEET_HOME`
@@ -447,6 +459,8 @@ pub struct Settings {
     linked: Option<PathBuf>,
     /// `PEFLEET_HOME` from the environment, absolute
     given_home: Option<PathBuf>,
+    /// Is this process about several queues, and this one not that of its own directory?
+    elsewhere: Option<Elsewhere>,
     /// What this process was started with, before `pefleet.conf`. `None` if the settings were not loaded from that
     pub given: Option<Given>,
     /// Where the queue was found. `None` only in tests
@@ -474,6 +488,8 @@ pub struct Settings {
     pub extension_limit: Duration,
     pub tick: Duration,
     pub wait_human: bool,
+    /// Do rounds clean up after goals that are over?
+    pub tidy: bool,
     /// Set when pefleet is told to end. `None` if nobody listens to signals
     pub stop: Option<&'static AtomicBool>,
     /// How to get a terminal by its name. Only tests want another one.
@@ -547,6 +563,7 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
+            elsewhere: None,
             given: None,
             place: None,
             refusal: OnceLock::new(),
@@ -580,6 +597,7 @@ impl Settings {
             extension_limit: Duration::from_secs(read.count("PEFLEET_EXTENSION_TIMEOUT_SECS")?),
             tick: read.seconds("PEFLEET_TICK_SECS")?,
             wait_human: read.on("PEFLEET_WAIT_HUMAN"),
+            tidy: read.on("PEFLEET_TIDY"),
             stop: None,
             terminals: Settings::real_terminal,
             merge_after: read.on("PEFLEET_MERGE_AFTER"),
@@ -601,9 +619,39 @@ impl Settings {
     /// everywhere in the repository.
     pub fn command(&self, words: &str) -> String {
         match &self.given_home {
+            _ if self.elsewhere.is_some() => format!("{} {words}", self.call()),
             Some(home) => format!("PEFLEET_HOME={} pefleet {words}", quoted(home)),
             None => format!("pefleet {words}"),
         }
+    }
+
+    /// How to call pefleet for this queue where this process was called, with the same environment
+    pub fn call(&self) -> String {
+        let Some(elsewhere) = &self.elsewhere else {
+            return "pefleet".into();
+        };
+        let home = match &self.given_home {
+            Some(home) => format!("PEFLEET_HOME={} ", quoted(home)),
+            // It would lead to the queue of the caller.
+            None if elsewhere.caller_names_home => "env -u PEFLEET_HOME ".into(),
+            None => String::new(),
+        };
+        format!("cd {} && {home}pefleet", quoted(&self.cwd))
+    }
+
+    /// `PEFLEET_HOME` as it was given, absolute
+    pub fn given_home(&self) -> Option<&Path> {
+        self.given_home.as_deref()
+    }
+
+    /// From now on, these are used in a process that was called for another queue.
+    pub fn look_from(&mut self, caller: &Given) {
+        self.elsewhere = Some(Elsewhere {
+            caller_names_home: caller.variable("PEFLEET_HOME").is_some(),
+        });
+        // `pefleet.conf` may have set relative ones.
+        self.home = self.cwd.join(&self.home);
+        self.transcripts = self.transcripts.take().map(|dir| self.cwd.join(dir));
     }
 
     /// What a person calls the project of this queue
@@ -840,6 +888,7 @@ impl Settings {
             include: self.include(),
             merge_after: self.merge_after,
             base: self.base.clone(),
+            scratch: self.home.clone(),
             fetch_log: self.home.join("fetch.log"),
             fetch_limit: Duration::from_secs(60),
             stop: self.stop,

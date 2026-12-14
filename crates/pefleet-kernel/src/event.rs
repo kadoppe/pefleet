@@ -17,6 +17,11 @@ use serde_json::Value;
 pub enum Event {
     /// There may be room for a goal. Starts one at most.
     Start {},
+    /// The machine has been asleep for so long since the caller last said so, or since it began. When exactly, it does
+    /// not know.
+    Slept {
+        secs: i64,
+    },
 
     // --- Launching ---
     /// Something that exists outside of the queue now. It stays true whatever a person does meanwhile, so
@@ -261,6 +266,9 @@ pub enum Event {
         /// Park the goal there, for this reason
         #[serde(default)]
         park: Option<String>,
+        /// What the person has to know who decides at the gate
+        #[serde(default)]
+        note: Option<String>,
         /// Errands that were tried before
         #[serde(default)]
         asked: Vec<Asked>,
@@ -279,14 +287,34 @@ pub enum Event {
         #[serde(default)]
         seen: Option<Stamp>,
     },
-    /// Remove the worktree of a done goal.
+    /// Remove the worktree of a done goal. A person says with it that the goal is over.
     Clean {
         goal: String,
+        /// For cleaning up without a person, when the caller has found out that the work is merged. Only
+        /// [`Next::Worktree`](crate::tidying::Next::Worktree) allows that.
+        #[serde(default)]
+        seen: Option<Stamp>,
     },
-    /// Like `Learned`, this has no stamp.
+    /// What has become of the worktree. `seen` is the stamp after `Clean`.
     Cleaned {
         goal: String,
+        seen: Stamp,
         removed: bool,
+        /// Why it was kept, if nobody waits for the answer
+        #[serde(default)]
+        why: Option<String>,
+    },
+    /// Cleaning up could not go on, for a reason that a person has to know.
+    Keep {
+        goal: String,
+        seen: Stamp,
+        why: String,
+    },
+    /// Take a goal out of the queue that is over and has no worktree any more. Unlike `Remove`, this leaves its files.
+    /// The caller deletes the branch and writes the entry down before the queue is written.
+    Retire {
+        goal: String,
+        seen: Stamp,
     },
     /// What the requests of a done goal have used. It has no stamp: if there is a new request meanwhile, the
     /// answers lack it.
@@ -294,6 +322,49 @@ pub enum Event {
         goal: String,
         answers: Answers,
     },
+}
+
+impl Event {
+    /// Does somebody who gave a command get the answer? Not if a file or a program has decided. Each new event has to be
+    /// named here, because nobody hears again of what follows from a command of their own.
+    pub(crate) fn is_command(&self) -> bool {
+        match self {
+            Event::Approve { by, .. } | Event::Reject { by, .. } => by.kind() == By::Person,
+            // With a stamp, this is a round that cleans up.
+            Event::Clean { seen, .. } => seen.is_none(),
+            Event::Continue { .. }
+            | Event::Accept { .. }
+            | Event::AskPerson { .. }
+            | Event::Finish { .. }
+            | Event::Reset { .. }
+            | Event::Urgent { .. }
+            | Event::Add { .. }
+            | Event::Change { .. }
+            | Event::Adopt { .. }
+            | Event::Remove { .. } => true,
+            Event::Start {}
+            | Event::Slept { .. }
+            | Event::Learned { .. }
+            | Event::Launched { .. }
+            | Event::LaunchFailed { .. }
+            | Event::LaunchPutOff { .. }
+            | Event::Delivered { .. }
+            | Event::NotDelivered { .. }
+            | Event::Recovered { .. }
+            | Event::Observed { .. }
+            | Event::StartCheck { .. }
+            | Event::CheckAnswered { .. }
+            | Event::CheckOver { .. }
+            | Event::Look { .. }
+            | Event::WatchAnswered { .. }
+            | Event::AskConditions { .. }
+            | Event::ConditionsAnswered { .. }
+            | Event::Cleaned { .. }
+            | Event::Keep { .. }
+            | Event::Retire { .. }
+            | Event::Counted { .. } => false,
+        }
+    }
 }
 
 /// Where a goal is put in the queue. The order of all others stays. In JSON: `"first"` or `{"ahead_of": "b"}`
@@ -515,6 +586,7 @@ impl Event {
             | Event::Cleaned { .. } => true,
             Event::CheckOver { why, .. } => !matches!(why, Over::Crashed | Over::Stuck(_)),
             Event::Start { .. }
+            | Event::Slept { .. }
             | Event::Observed { .. }
             | Event::StartCheck { .. }
             | Event::Look { .. }
@@ -532,6 +604,8 @@ impl Event {
             | Event::Adopt { .. }
             | Event::Remove { .. }
             | Event::Clean { .. }
+            | Event::Keep { .. }
+            | Event::Retire { .. }
             | Event::Counted { .. } => false,
         }
     }

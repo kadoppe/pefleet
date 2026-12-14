@@ -1,12 +1,14 @@
 $ pefleet clean busy none nobody b
 none: has no worktree
+What was cleaned leaves the queue in the next round (or now: PEFLEET_HOME=DIR/home pefleet tidy). Notes stay, and so do branches that are not merged
 ! busy: kept, because it is not done
 ! nobody: kept, because it is not done
-! TIME CLEAN b: removed the worktree DIR/b (branch pefleet/b is kept)
+! TIME CLEAN b: removed the worktree DIR/b (branch pefleet/b)
 (exit code 1)
 $ pefleet clean
+What was cleaned leaves the queue in the next round (or now: PEFLEET_HOME=DIR/home pefleet tidy). Notes stay, and so do branches that are not merged
 ! a: worktree kept (...)
-! TIME CLEAN c: removed the worktree DIR/c (branch pefleet/c is kept)
+! TIME CLEAN c: removed the worktree DIR/c (branch pefleet/c)
 (exit code 1)
 
 === queue.json
@@ -59,5 +61,7 @@ $ pefleet clean
 }
 
 === calls of herdr
+agent list
 workspace close w9
+agent list
 workspace close w9

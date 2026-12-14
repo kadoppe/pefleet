@@ -51,7 +51,7 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 | `starting` | The part of `working` before the request had arrived, with the setup |
 | `waiting`, `parked`, `gate`, `errand` | As the columns above |
 
-`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
+`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change. Goals that have left the queue are not listed. Their record is in `goals/<goal ID>/goal.json`.
 
 `.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. [`pefleet state`](#the-whole-queue-for-other-programs) shows it, and [`pefleet insights`](#finding-the-bottleneck) says what follows from it. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
 
@@ -170,10 +170,18 @@ These keys keep their meaning, and all of them are always there. Later versions 
 - **NEEDS YOU** has the goals that cannot go on without you. For a worker [at a dialog](OPERATING.md#a-worker-at-a-dialog), which has a `?`, answer in its terminal.
 - **TRACE** has a line for each goal, up to the last 3 hours. For longer spans, **FLOW** shows how many goals were in which state. A dotted line means that nothing is known about this time.
 
+On a terminal with less than 110 columns or 38 lines, there is a **small view** with words instead of curves: what needs you, who is at work, who waits for what, and what comes next. The marks after a name are the steps of the goal: `●` is over, `◐` is where the worker is, `○` comes later or waits for its turn, `◆` is a gate that needs you and `◇` a later one, `?` is a worker at a dialog, and `!` is parked. If there is not enough room, names become a number such as `+3`. The terminal needs at least 40 columns and 8 lines.
+
+**To see more of a goal,** select it and press enter: why it needs you, what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands. One that needs several lines has a `\` at their ends, so that a shell takes it as one. A `+3` opens the same way, and shows that part alone.
+
 | Key | What it does |
 |---|---|
-| `t`, `T` | Show a longer or a shorter time: 1, 3, 12 or 24 hours, or 7 days |
+| `↑`, `↓` | Select a goal, or a `+3` |
+| enter, esc | Open what is selected, and go back |
+| `?` | Show the keys, and what the marks mean |
+| `t`, `T` | Show a longer or a shorter time: 1, 3, 12 or 24 hours, or 7 days. Only the large view shows it |
 | `m` | Stop what moves only for decoration, or start it again. `--still` begins without it |
+| `tab` | With [several queues](#several-queues), show the next one alone, and after the last one all of them again |
 | Ctrl-L | Draw everything again |
 | `q`, Ctrl-C | Quit |
 
@@ -181,7 +189,22 @@ If the queue cannot be read, the view stays as it was for up to 3 seconds, becau
 
 `pefleet top --from FILE` shows a file instead, with what [`pefleet state --work`](#the-whole-queue-for-other-programs) has printed, and reads it again each second. [`crates/pefleet/tests/texts/top.json`](../crates/pefleet/tests/texts/top.json) is an example. `t` cannot show more of the past than the file has.
 
-The terminal needs at least 110 columns and 38 lines. If `COLORTERM` is `truecolor` or `24bit`, it gets exact colors, otherwise the nearest of 256.
+**Colors:** if `COLORTERM` is `truecolor` or `24bit`, the terminal gets exact colors, otherwise the nearest of 256. With `NO_COLOR`, or if `TERM` is `linux`, there are only bold, dim and reversed characters. TRACE and FLOW then show a step by its first letter, and FLOW has `.` for waiting and `!` for parked.
+
+**Characters:** some terminals give lines, blocks or marks two columns, for example when they are set up for Japanese. So `top` asks the terminal at its start, and takes others such as `+-|`, `*`, `o` and `!` in place of those. It takes them for everything if the terminal does not answer within 0.2 seconds, which can happen over a slow connection, if the locale (`LC_ALL`, `LC_CTYPE` or `LANG`) is not UTF-8, or with `--ascii`. In names and texts, only these same characters are replaced.
+
+### Several queues
+
+`pefleet top --all` shows all your queues in one view, from every directory in which other commands of pefleet work, and outside of repositories. The name of the queue comes before each goal, as in `web/search`, cut if it is long, and steps of the same name share a column. The first line has the slots of each queue, or `NO DAEMON`. `tab` shows one queue alone.
+
+- **pefleet knows a queue from the first start of its daemon.** The daemon leaves a note about where its queue is in `~/.local/state/pefleet/queues`, or below `XDG_STATE_HOME` if you have set that. If it cannot write the note, the log says so, and the daemon goes on. You can delete a note at any time, and the next start of the daemon writes it again.
+- Shown are the queue of the directory you are in, and those with a daemon or an open goal. If two projects have the same name, the directories above them come before it.
+- **`--all` runs the `pefleet.conf` of each queue that it knows**, as every command in that repository does. If the directory of a queue [has become part of its repository](REFERENCE.md#where-the-state-is), nothing in there is used, and the queue is not shown. Here this also counts for a queue whose daemon was started with `PEFLEET_HOME`. You are told why when `top` starts, and see it again when you quit.
+- `PEFLEET_*` variables in your environment do not count for the other queues. What you have set only in the environment of their daemon is not known, except for `PEFLEET_HOME`.
+- `top` looks for queues when it starts. Start it again to see one that is new.
+- Before there is a view, `top` reads the settings of one queue after the other, so a `pefleet.conf` that takes long holds it up. After that, if one queue gives no answer, the others go on, and the first line says how old it is.
+
+`pefleet state --all` prints the same queues as JSON, one line for each, and `top --from FILE` shows such a file too.
 
 ## The whole queue for other programs
 
@@ -197,13 +220,14 @@ $ pefleet state | jq -c '.goals[] | {goal, status, waits_for}'
 - `--span` is how far back `trace` goes: `30m`, `3h` or `7d`. The default is `3h`.
 - **`--work` adds what the workers use their tools for.** These texts can contain secrets, for example in a command. Without it, they are `null`. No prompts and no feedback are in there in any case. But as in `list`, there are the reasons for which goals are parked and the notes of watchers. Such a reason can quote a worker that asked for a decision, or the output of a command that failed. So do not publish the object without a look.
 - If the queue cannot be read, `queue.problem` says why, `goals` is empty, and the exit code is 1. The message is also on the standard error.
+- `--all` prints one object for each of [your queues](#several-queues), each on a line of its own. The exit code is then 0 even if a queue cannot be read, and there may be no line at all.
 
 All times are in seconds since 1970, and durations in seconds.
 
 | Key | Meaning |
 |---|---|
 | `as_of` | The time at which all of this is right |
-| `queue` | `name` of the project, `home` (the directory with the state) and `problem` |
+| `queue` | `name` of the project, `home` (the directory with the state), `call` (how to call pefleet for this queue in the directory and environment in which you have called `state`: `pefleet`, or with `--all` also such as `cd /path/web && pefleet`) and `problem` |
 | `daemon` | `pid`, `version` and `since` of the daemon, or `null` if none runs. The last two are `null` if the history does not know it |
 | `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` and [urgent goals](CONCEPTS.md#who-goes-first). It is `null` if the queue cannot be read |
 | `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if nobody has it. With several [places](CONCEPTS.md#several-places), it can be free although somebody is in there |
@@ -231,14 +255,15 @@ A goal has these keys:
 | `passed` | How often you have [put another goal ahead of it](OPERATING.md#changing-a-goal-in-the-queue), or `0`. It ends when the goal starts. Being passed because of [who goes first](CONCEPTS.md#who-goes-first) does not count |
 | `holds` | The resources that it holds |
 | `holds_up` | The goals that cannot go on before this one does, also because of others in between. If it shares a resource with several places, another holder can let go of it first |
-| `quiet`, `record_at` | How long the worker has been silent, as QUIET in `list`, and when it wrote its last record. `null` if it is not at work |
+| `quiet`, `record_at` | How long the worker has been silent, as QUIET in `list` and without the time that the machine [slept](TROUBLESHOOTING.md#when-the-machine-sleeps), and when it wrote its last record. `null` if it is not at work |
 | `doing` | What the worker is doing, or `null` if it is not at work: the call of a tool that has not ended, with `open` as `true`, or else the last one since the request: `tool`, `at`, `open` and `text` |
 | `busy_with` | `check` while a check runs for the goal, `errand` while its worker is on one, otherwise `null` |
 | `activity` | The number of records that the worker wrote in each of the last 60 minutes of the clock, the present one included, or `null` if it is not at work |
 | `times` | The keys `since`, `complete`, `now` and `steps` of [`times --json`](#where-the-time-goes) |
 | `branch`, `worktree`, `target` | Where the work is and where it goes |
-| `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is always `null` in this version |
-| `commands`, `diff` | Always `[]` and `null` in this version |
+| `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is the command that shows the worker, or `null` if its terminal shows it by itself, as Herdr and Rex do |
+| `commands` | What you can type as it is to let a goal go on that needs you: `approve` at a gate, `continue` for a parked goal unless another one has a resource that it needs, and `accept` before that if the goal meets its conditions by now. `[]` in all other cases, and for a parked goal also during a check. Rejecting also needs your feedback, so it is not here |
+| `diff` | The program with its arguments that shows what the goal has changed, or `null` if there is no worktree or no branch that the work goes to |
 
 There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it. This is about the present. [`insights`](#finding-the-bottleneck) is about a period.
 

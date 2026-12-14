@@ -476,6 +476,7 @@
       "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9900}]
     },
     "event": {"type": "finish", "goal": "a"},
+    "own": true,
     "change": {"a": {"set": {"status": "done", "marked_by_human_at": 10000}, "unset": ["dialog_since"]}},
     "do": [{"log": "MARK a: set to done by a person"}]
   },

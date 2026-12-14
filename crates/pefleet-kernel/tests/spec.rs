@@ -4,6 +4,7 @@ use pefleet_kernel::insights::{Period, find};
 use pefleet_kernel::json::same;
 use pefleet_kernel::past::Past;
 use pefleet_kernel::problems::{branch_clashes, problems};
+use pefleet_kernel::tidying::{BranchUse, Next};
 use pefleet_kernel::waits::in_words;
 use pefleet_kernel::*;
 use serde::Deserialize;
@@ -39,6 +40,7 @@ struct Expected {
     effects: Vec<Value>,
     refuse: Option<Value>,
     moves: Option<Value>,
+    own: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -84,10 +86,27 @@ struct View {
     #[serde(default, deserialize_with = "given")]
     next_check: Option<Value>,
     outlook: Option<Value>,
+    /// What cleaning up has to do next
+    #[serde(default)]
+    tidy_next: BTreeMap<String, Value>,
+    /// Who else uses the branch
+    #[serde(default)]
+    branch_use: BTreeMap<String, Value>,
+    #[serde(default)]
+    approved_at_the_end: BTreeMap<String, bool>,
+    #[serde(default)]
+    may_have_pushed: BTreeMap<String, bool>,
+    /// Is it too early to try again what did not work?
+    #[serde(default)]
+    kept_for_now: BTreeMap<String, bool>,
     openings: Option<Vec<Value>>,
     claimable: Option<Vec<String>>,
     #[serde(default)]
     waits_for: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    for_person: BTreeMap<String, Value>,
+    #[serde(default)]
+    gate_note: BTreeMap<String, Value>,
     #[serde(default)]
     waits: BTreeMap<String, Value>,
     #[serde(default)]
@@ -212,6 +231,45 @@ fn wrong_views(case: &View) -> Vec<String> {
         });
         answers.push(("outlook".into(), outlook.clone(), answer));
     }
+    for (id, next) in &case.tidy_next {
+        let answer = match queue.tidy_next(goal(id)) {
+            Next::Nothing => json!("nothing"),
+            Next::Worktree => json!("worktree"),
+            Next::Entry => json!("entry"),
+            Next::Later(why) => json!({"later": why}),
+            Next::Needed(by) => json!({"needed": by}),
+            Next::Adopted => json!("adopted"),
+        };
+        answers.push((format!("tidy_next of {id}"), next.clone(), answer));
+    }
+    for (id, by) in &case.branch_use {
+        let answer = match queue.branch_use(goal(id), &case.config) {
+            BranchUse::Free => json!("free"),
+            BranchUse::Unfinished(id) => json!({"unfinished": id}),
+            BranchUse::Done(id) => json!({"done": id}),
+        };
+        answers.push((format!("branch_use of {id}"), by.clone(), answer));
+    }
+    for (what, expected, ask) in [
+        (
+            "approved_at_the_end",
+            &case.approved_at_the_end,
+            &Goal::approved_at_the_end as &dyn Fn(&Goal) -> bool,
+        ),
+        (
+            "may_have_pushed",
+            &case.may_have_pushed,
+            &Goal::may_have_pushed,
+        ),
+        ("kept_for_now", &case.kept_for_now, &|goal| {
+            goal.kept_for_now(&case.config, case.now)
+        }),
+    ] {
+        for (id, expected) in expected {
+            let answer = json!(ask(goal(id)));
+            answers.push((format!("{what} of {id}"), json!(expected), answer));
+        }
+    }
     if let Some(openings) = &case.openings {
         let found = queue.openings().expect(&case.name);
         let found = found.iter().map(|opening| {
@@ -233,6 +291,14 @@ fn wrong_views(case: &View) -> Vec<String> {
             json!(reasons.join(",")),
             json!(answer),
         ));
+    }
+    for (id, expected) in &case.for_person {
+        let answer = json!(goal(id).for_person());
+        answers.push((format!("for_person of {id}"), expected.clone(), answer));
+    }
+    for (id, note) in &case.gate_note {
+        let answer = json!(goal(id).gate_note());
+        answers.push((format!("gate_note of {id}"), note.clone(), answer));
     }
     let waits = queue.waits(&case.config);
     for (id, expected) in &case.waits {
@@ -443,6 +509,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
     let kind = event["type"].as_str().unwrap_or_default();
     let unstamped = [
         "start",
+        "slept",
         "learned",
         "reject",
         "continue",
@@ -453,7 +520,6 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
         "change",
         "adopt",
         "clean",
-        "cleaned",
         "counted",
         "start_check",
         "check_answered",
@@ -530,6 +596,14 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
     if !same(&effects, &wanted) {
         return Err(format!("expected: {wanted}\nactual:   {effects}"));
     }
+    if let Some(own) = expected.own
+        && own != decision.own
+    {
+        return Err(format!(
+            "expected own: {own}\nactual:       {}",
+            decision.own
+        ));
+    }
     if let Some(wanted) = &expected.moves {
         let moves = json!(times::moves(&queue, &decision.queue, &event, case.now));
         if !same(&moves, wanted) {
@@ -566,7 +640,7 @@ const STATES: [&str; 9] = [
     "done+errand",
 ];
 /// The events that are about one goal in the queue
-const EVENTS: [&str; 28] = [
+const EVENTS: [&str; 30] = [
     "learned",
     "launched",
     "launch_failed",
@@ -594,6 +668,8 @@ const EVENTS: [&str; 28] = [
     "remove",
     "clean",
     "cleaned",
+    "keep",
+    "retire",
     "counted",
 ];
 
