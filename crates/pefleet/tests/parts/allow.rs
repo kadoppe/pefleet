@@ -12,7 +12,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::{
-    Outcome, Stage, Start, executable, outcome, read, repository, run_git, script, write,
+    Outcome, Stage, Start, asked, executable, git_that_counts, outcome, read, repository, run_git,
+    script, write,
 };
 use serde_json::{Value, json};
 
@@ -284,6 +285,37 @@ fn a_project_without_the_directory_notices_nothing() {
     let mut command = outside.command(executable(), "herdr");
     command.arg("list");
     assert_eq!(outcome(&outside, command, "").err, "");
+}
+
+/// Every command and every round wants to know it, and most projects bring nothing.
+#[test]
+fn git_is_asked_once_whether_the_project_brings_something() {
+    let s = Scene::new();
+    let outside = Stage::new();
+    let bin = s.stage.dir.join("counts");
+    let (_, file) = git_that_counts(&bin);
+    let list = |stage: &Stage, mut command: Command| {
+        let path = std::env::var("PATH").unwrap();
+        command.env("PATH", format!("{}:{path}", bin.display()));
+        assert_eq!(outcome(stage, command, "").code, Some(0));
+        let mut questions = asked(&file);
+        // Where the queue is, and whether it is the person's own
+        questions.retain(|it| {
+            let place = ["--show-toplevel", "pefleet.home", "ls-files"];
+            !place.iter().any(|word| it.contains(word))
+        });
+        questions
+    };
+    let question = format!("ls-tree -z --full-tree HEAD^{{commit}} {DIR} {INCLUDE}");
+    assert_eq!(list(&s.stage, s.command(&["list"])), [&*question]);
+
+    let outside_command = |word| {
+        let mut command = outside.command(executable(), "herdr");
+        command.arg(word);
+        command
+    };
+    list(&outside, outside_command("init"));
+    assert_eq!(list(&outside, outside_command("list")), [&*question]);
 }
 
 // --- What is shown, and the answer ------------------------------------------------

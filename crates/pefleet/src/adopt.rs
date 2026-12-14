@@ -212,9 +212,8 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
     }
     let here = repo(&cwd);
     let not_git = || Failure::Told(format!("not a git repository: {}", cwd.display()));
-    let top = here.at().toplevel().ok_or_else(not_git)?;
+    let (top, prefix) = here.at().toplevel_and_prefix().ok_or_else(not_git)?;
     let main = here.at().main_checkout().ok_or_else(not_git)?;
-    let prefix = here.at().prefix();
     let in_main = repo(&main);
     let in_main = in_main.at();
     let branch = wish.branch;

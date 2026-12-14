@@ -20,7 +20,7 @@ use pefleet_kernel::Time;
 use pefleet_kernel::json::{get, int};
 use serde_json::{Value, json};
 
-use crate::drivers::git::{Entry, Repo};
+use crate::drivers::git::{Entry, Repo, is_outside};
 
 /// In the repository
 pub const DIR: &str = ".pefleet-project";
@@ -536,6 +536,14 @@ pub enum Standing {
 pub fn standing(repo: Repo, base: &str, allowed: Option<&Allowed>) -> Standing {
     // To have agreed that there is nothing is not to have allowed what comes later.
     let allowed = allowed.filter(|allowed| allowed.version.is_some());
+    // Most projects bring nothing. If nobody has allowed anything either, this one question is enough.
+    if allowed.is_none() {
+        match repo.at_top(&format!("{base}^{{commit}}"), &[DIR, INCLUDE]) {
+            Ok(entries) if entries.is_empty() => return Standing::None,
+            Err(why) if is_outside(&why) => return Standing::None,
+            _ => {}
+        }
+    }
     let look = match look(repo, base) {
         Ok(Some(look)) => look,
         Ok(None) if allowed.is_none() => return Standing::None,

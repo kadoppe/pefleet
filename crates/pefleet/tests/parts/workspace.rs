@@ -7,7 +7,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use common::{
-    Silence, Temp, commit, commit_text, git, info, read, repository, run_git, script, warn, write,
+    Silence, Temp, asked, commit, commit_text, git, git_that_counts, info, read, repository,
+    run_git, script, warn, write,
 };
 use pefleet::drivers::git::{Listed, Repo};
 use pefleet::drivers::include::{self, Include};
@@ -1004,7 +1005,10 @@ fn questions_about_a_repository() {
     let (main, linked) = (f.ask(&f.repo), f.ask(&sub));
 
     assert_eq!(linked.toplevel(), Some(wt.clone()));
-    assert_eq!((linked.prefix(), main.prefix()), ("sub".into(), "".into()));
+    let found = linked.toplevel_and_prefix();
+    assert_eq!(found, Some((wt.clone(), "sub".into())));
+    let found = main.toplevel_and_prefix();
+    assert_eq!(found, Some((f.repo.clone(), "".into())));
     assert_eq!(linked.main_checkout(), Some(f.repo.clone()));
     let listed = |path: &Path, branch: Option<&str>| Listed {
         locked: false,
@@ -1027,6 +1031,7 @@ fn questions_about_a_repository() {
     assert!(main.is_inside_work_tree());
     assert!(!f.ask(&f.repo.join(".git")).is_inside_work_tree());
     assert_eq!(f.ask(&f.t).main_checkout(), None);
+    assert_eq!(f.ask(&f.t).toplevel_and_prefix(), None);
 
     // git does not list the branch during a rebase
     assert_eq!(main.rebasing(), Some(vec![]));
@@ -1051,6 +1056,24 @@ fn plain_directory_is_used_as_it_is() {
 }
 
 // --- What a removal must not lose although git would ---
+
+/// What else git can say about a worktree is no change.
+#[test]
+fn only_changes_are_counted_and_the_branch_has_its_own_name() {
+    let f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    run_git(&f.repo, &["tag", "pefleet/a"]);
+    run_git(&f.repo, &["config", "status.showStash", "true"]);
+    run_git(&f.repo, &["branch", "-q", "-u", "main", "pefleet/a"]);
+    write(&wt.join("README.txt"), "stashed");
+    run_git(&wt, &["stash", "-q"]);
+    run_git(&wt, &["mv", "README.txt", "# branch.head x"]);
+    write(&wt.join("# draft"), "");
+    let found = f.worktrees.inspect(&wt).unwrap().unwrap();
+    assert_eq!(found.branch.as_deref(), Some("pefleet/a"));
+    assert_eq!(found.uncommitted, 2);
+}
 
 #[test]
 fn removing_keeps_files_that_a_setting_hides() {
@@ -1459,24 +1482,20 @@ fn a_branch_that_changes_during_the_look_is_looked_at_again() {
         );
         f.worktrees.git.path = script(&f.t.join("busy-git"), &git).path;
     };
-    for question in ["--merged", "--no-merged"] {
+    // It is asked the second one only about what is not in the first answer, so nobody can tell after either.
+    for question in ["--no-merged", "--merged"] {
         run_git(&f.repo, &["branch", "-f", "done", "a"]);
         before_the_question(&mut f, question, "git update-ref -d refs/heads/done");
         // What has not changed still gets its answer.
         let found = f.worktrees.landed(&f.repo, &["done", "a", "b"].map(work));
         let found = found.unwrap();
-        // Once git has said that it is merged, that stays true.
-        let first_is_fine = match question {
-            "--merged" => found[0] == Ok(Landed::NoBranch),
-            _ => matches!(found[0], Ok(Landed::In(_))),
-        };
-        assert!(first_is_fine, "{question}: {found:?}");
+        assert_eq!(found[0], Ok(Landed::NoBranch), "{question}: {found:?}");
         assert!(matches!(found[1], Ok(Landed::In(_))), "{found:?}");
         assert_eq!(found[2], Ok(not_yet()));
     }
 
     let commit = "git update-ref refs/heads/b $(git commit-tree -p b -m more 'b^{tree}')";
-    before_the_question(&mut f, "--merged", commit);
+    before_the_question(&mut f, "--no-merged", commit);
     let found = f.worktrees.landed(&f.repo, &[work("a"), work("b")]);
     let found = found.unwrap();
     assert!(
@@ -1488,6 +1507,70 @@ fn a_branch_that_changes_during_the_look_is_looked_at_again() {
         why.contains("does not say whether its branch is merged"),
         "{why}"
     );
+}
+
+/// Every round looks at goals that wait for their merge.
+#[test]
+fn git_is_asked_little_as_long_as_nothing_is_merged() {
+    let mut f = fixture();
+    f.branch("a", "a.txt", "a");
+    f.branch("b", "b.txt", "b");
+    run_git(&f.repo, &["remote", "add", "origin", "."]);
+    run_git(&f.repo, &["fetch", "-q", "origin"]);
+    run_git(&f.repo, &["branch", "-q", "-u", "origin/main", "main"]);
+    let (git, file) = git_that_counts(&f.t.join("counts"));
+    f.worktrees.git.path = git.path;
+    let at_remote = |branch| Work {
+        base: Some("origin/main".into()),
+        worktree: Some(f.repo.clone()),
+        ..work(branch)
+    };
+    let commands = |asked: Vec<String>| -> Vec<String> {
+        let command = |line: &String| line.split(' ').next().unwrap().into();
+        asked.iter().map(command).collect()
+    };
+
+    let found = f.worktrees.landed(&f.repo, &[work("a"), work("b")]);
+    assert_eq!(found, Ok(vec![Ok(not_yet()), Ok(not_yet())]));
+    // The upstream of main counts too.
+    let expected = ["for-each-ref"; 3];
+    assert_eq!(commands(asked(&file)), expected);
+
+    let found = f
+        .worktrees
+        .landed(&f.repo, &[at_remote("a"), at_remote("b")]);
+    assert_eq!(found, Ok(vec![Ok(not_yet()), Ok(not_yet())]));
+    let expected = ["for-each-ref", "remote", "for-each-ref"];
+    assert_eq!(commands(asked(&file)), expected);
+}
+
+/// The same question twice while nothing can have changed only takes time.
+#[test]
+fn git_is_asked_once_before_a_worktree_is_made() {
+    let mut f = fixture();
+    let (git, file) = git_that_counts(&f.t.join("counts"));
+    f.worktrees.git.path = git.path;
+    f.prepare(&f.spec("a")).0.unwrap();
+    let questions = asked(&file);
+    let made = questions
+        .iter()
+        .position(|it| it.starts_with("worktree add"));
+    let before = &questions[..made.unwrap()];
+    let expected = [
+        "rev-parse --show-prefix --show-toplevel",
+        "worktree list --porcelain",
+        "rev-parse -q --verify refs/heads/pefleet/a^{commit}",
+        "rev-parse -q --verify HEAD^{commit}",
+    ];
+    assert_eq!(before, expected);
+
+    f.worktrees.foresee(&f.spec("b"));
+    let lists = asked(&file).into_iter();
+    let lists = lists.filter(|it| it.starts_with("worktree list"));
+    assert_eq!(lists.count(), 1);
+
+    f.worktrees.inspect(&f.root.join("a")).unwrap().unwrap();
+    assert_eq!(asked(&file).len(), 1);
 }
 
 /// These questions are only about one goal.
@@ -1538,6 +1621,10 @@ fn without_an_answer_of_git_nothing_is_merged() {
     f.branch("a", "a.txt", "a");
     f.on_main(&["merge", "-q", "a"]);
     let proof = f.proof(&work("a"));
+    let at_remote = Work {
+        base: Some("origin/main".into()),
+        ..work("a")
+    };
     assert!(
         f.worktrees
             .landed(&f.t.join("elsewhere"), &[work("a")])
@@ -1555,7 +1642,9 @@ fn without_an_answer_of_git_nothing_is_merged() {
             format!("#!/bin/sh\ncase \"$*\" in *\"{silent}\"*) echo 'worktree /x'; exit 1 ;; esac\nexec git \"$@\"");
         f.worktrees.git.path = script(&f.t.join("mute-git"), &mute).path;
         assert!(
-            f.worktrees.landed(&f.repo, &[work("a")]).is_err(),
+            f.worktrees
+                .landed(&f.repo, std::slice::from_ref(&at_remote))
+                .is_err(),
             "{silent}"
         );
         if ["worktree list", "refs/heads"].contains(&silent) {

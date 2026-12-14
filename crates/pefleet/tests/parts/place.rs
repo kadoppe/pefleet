@@ -8,7 +8,9 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{Silence, Start, git_env, read, repository, run_git, script, write};
+use common::{
+    Silence, Start, asked, git_env, git_that_counts, read, repository, run_git, script, write,
+};
 use pefleet::daemon;
 use pefleet::settings::{Loaded, Stop, load};
 
@@ -814,6 +816,37 @@ fn no_command_uses_a_queue_that_comes_with_the_repository() {
         let why = "pefleet: DIR/repo/.pefleet is part of the repository";
         assert!(outcome.err.starts_with(why), "{}", outcome.err);
     }
+}
+
+/// Every round asks this, and whoever is about to use something in there.
+#[test]
+fn git_is_asked_once_whose_the_queue_is() {
+    let mut start = scene();
+    queue(&start.dir.join("repo/.pefleet"));
+    let bin = start.dir.join("counts");
+    let (_, file) = git_that_counts(&bin);
+    let path = start.given.environment.get_mut(OsStr::new("PATH")).unwrap();
+    *path = format!("{}:{}", bin.display(), path.display()).into();
+    let place = at(&mut start, "repo").settings.place.unwrap();
+    asked(&file);
+    assert_eq!(format!("{:?}", place.standing()), "Own");
+    let found = asked(&file);
+    let expected = [
+        "rev-parse --show-toplevel --git-common-dir --git-path index.lock",
+        "ls-files -z",
+    ];
+    assert_eq!(found, expected);
+
+    // Another git can begin while this one answers the second question. So the file is looked for after that.
+    let text = format!(
+        "#!/bin/bash
+case \"$*\" in *ls-files*) touch '{}' ;; esac
+PATH=\"${{PATH#*:}}\" exec git \"$@\"",
+        start.dir.join("repo/.git/index.lock").display()
+    );
+    script(&bin.join("git"), &text);
+    let standing = format!("{:?}", place.standing());
+    assert!(standing.starts_with("Busy"), "{standing}");
 }
 
 /// Every round asks this first.
