@@ -452,6 +452,8 @@ fn a_shell_can_stop_the_pager_and_go_on_with_it_or_end_it() {
     let mut shell = stage.command("bash", "herdr");
     shell.args(["--norc", "--noprofile", "-i"]);
     pty.give_to(&mut shell);
+    const PROMPT: &str = "READY> ";
+    shell.env("PS1", PROMPT);
     shell.stderr(pty.inside.try_clone().unwrap());
     // SAFETY: both are allowed between fork and exec, and touch no memory.
     unsafe {
@@ -463,6 +465,7 @@ fn a_shell_can_stop_the_pager_and_go_on_with_it_or_end_it() {
         });
     }
     let mut shell = shell.spawn().unwrap();
+    pty.wait_for(PROMPT);
     let top = format!(
         "{} top --from {}\n",
         common::executable().display(),
@@ -474,14 +477,27 @@ fn a_shell_can_stop_the_pager_and_go_on_with_it_or_end_it() {
     pty.wait_for("THE DIFF");
     pty.keys.write_all(b"\x1a").unwrap();
     pty.wait_for("Stopped");
+    pty.wait_for_times(PROMPT, 2);
     pty.keys.write_all(b"fg\n").unwrap();
-    // It can only be stopped again if it has gone on.
     let end = Instant::now() + Duration::from_secs(20);
+    // Ctrl-Z throws away what was typed and not read. So first, the shell has to say which job goes on.
+    while !pty
+        .text()
+        .rsplit(PROMPT)
+        .next()
+        .unwrap()
+        .contains("top --from")
+    {
+        assert!(Instant::now() < end, "no fg: {:?}", pty.text());
+        thread::sleep(Duration::from_millis(10));
+    }
+    // It can only be stopped again if it has gone on.
     while pty.text().matches("Stopped").count() < 2 {
         assert!(Instant::now() < end, "it does not go on: {:?}", pty.text());
         pty.keys.write_all(b"\x1a").unwrap();
         thread::sleep(Duration::from_millis(100));
     }
+    pty.wait_for_times(PROMPT, 3);
     pty.keys.write_all(b"kill %1\n").unwrap();
     // The shell says how a job has ended before its next prompt.
     let end = Instant::now() + Duration::from_secs(20);
