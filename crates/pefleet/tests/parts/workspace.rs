@@ -1915,3 +1915,21 @@ fn a_removal_that_git_refuses_leaves_no_mark() {
     assert!(why.starts_with("uncommitted or untracked files"), "{why}");
     assert!(!f.prepare(&spec).0.unwrap().worktree.unwrap().fresh);
 }
+
+// --- A tag with the name of a branch ---
+
+/// git calls the branch `heads/pefleet/a` then, if it is asked for a short name.
+#[test]
+fn a_tag_with_the_name_of_the_branch_changes_nothing() {
+    let f = fixture();
+    let spec = f.spec("a");
+    let made = f.prepare(&spec).0.unwrap().worktree.unwrap();
+    f.on_main(&["tag", "pefleet/a"]);
+    let again = f.prepare(&spec).0.unwrap().worktree.unwrap();
+    assert!(!again.fresh);
+    assert_eq!(again.path, made.path);
+    let branch = f.ask(&made.path).hear_current_branch();
+    assert_eq!(branch, Ok(Some("pefleet/a".into())));
+    run_git(&made.path, &["switch", "-q", "--detach"]);
+    assert_eq!(f.ask(&made.path).hear_current_branch(), Ok(None));
+}
