@@ -648,6 +648,13 @@ which takes some hundredths of a second, and Herdr looks at the foreground once 
 What is left is an agent that ends in that moment, or after it without having read the text. Under Rex and in
 tmux, the agent is the command of its place. No shell comes back when it ends, so there is nothing to ask.
 
+**The words of a person never come first in a request.** An agent can take the first character of what is
+typed as a sign. Claude Code 2.1.346 ran a request that began with `!` as a shell command, and the rules
+below it too. One that began with `/` started the command of that name if the terminal did not mark the text
+as pasted. The prompt of a goal and the text of `continue` used to come first. Now every request begins with
+a fixed line from pefleet, whatever the agent is, and the text below it stays as the person wrote it. That
+does not help against a sign that counts anywhere: Claude Code still attaches the file that `@path` names.
+
 If the agent is gone, the goal is parked at once, with the last words of the agent in the reason.
 
 ## Keeping the terminal replaceable

@@ -17,6 +17,11 @@ use crate::settings::Settings;
 pub const DONE_MARK: &str = "PEFLEET_DONE";
 pub const HUMAN_MARK: &str = "PEFLEET_NEED_HUMAN";
 
+/// The first line of every request except for a nudge. An agent can take the first character of what is typed as a
+/// sign of its own: an `!` made the whole request a shell command. So the words of a person never come first. The
+/// line begins with a letter, because that is no such sign.
+const FIRST_LINE: &str = "This is a request from pefleet.";
+
 pub struct Requests<'a> {
     pub settings: &'a Settings,
     pub git: &'a Program,
@@ -28,6 +33,7 @@ impl Requests<'_> {
     /// next request on.
     pub fn prompt(&self, goal: &Goal, what: What, text: &str) -> Result<String, String> {
         let body = match what {
+            // The kernel's own words, which begin with a letter
             What::Nudge => return Ok(text.into()),
             What::CarryOn | What::DeclareAgain | What::Fix => text.into(),
             What::Errand => {
@@ -43,7 +49,7 @@ impl Requests<'_> {
                 }
             }
         };
-        let prompt = format!("{body}\n\n{}", self.ground_rules(goal)?);
+        let prompt = format!("{FIRST_LINE}\n\n{body}\n\n{}", self.ground_rules(goal)?);
         Ok(prompt.trim_end_matches('\n').into())
     }
 
