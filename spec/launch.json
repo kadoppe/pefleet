@@ -337,6 +337,58 @@
     "do": [{"log": "START a: pf-a (step 2/2 two)"}]
   },
   {
+    "name": "a new worker gets what a person has said for this step, and did not arrive",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "two", "prompt": "do two"}],
+          "instructions": [
+            {"step": "one", "text": "other step", "at": 7000},
+            {"step": "two", "text": "x", "at": 8000},
+            {"step": "two", "text": "y", "at": 9000}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "launched", "goal": "a", "token": "t1"},
+    "change": {"a": {"set": {"token": "t1", "agent": "pf-a", "nudges": 0, "attempts": {"two": 1}}}},
+    "do": [{"send": {"goal": "a", "what": "step", "text": "x\n\ny"}}]
+  },
+  {
+    "name": "what a person has said for this step went with the prompt",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "token": "t1",
+          "instructions": [{"step": "main", "text": "x", "at": 9000}]
+        }
+      ]
+    },
+    "event": {"type": "delivered", "goal": "a", "what": "step", "sends": 1},
+    "change": {
+      "a": {
+        "set": {
+          "status": "running",
+          "prompt_sends": 1,
+          "started_at": 10000,
+          "step_started_at": 10000,
+          "prompted_step": 0,
+          "instructions": [{"step": "main", "text": "x", "at": 9000, "delivered_at": 10000}]
+        }
+      }
+    },
+    "do": [{"log": "START a: pf-a"}]
+  },
+  {
     "name": "a launch can end next to a damaged goal, and next to two with one ID",
     "now": 10000,
     "queue": {

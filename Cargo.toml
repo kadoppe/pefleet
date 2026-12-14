@@ -12,3 +12,11 @@ version = "0.9.0"
 # than the kernel takes longer to build. The checks of a debug build, such as those for overflow, stay on.
 [profile.dev.package.pefleet-kernel]
 opt-level = 2
+
+# The tests spend much of their time with JSON, the kernel above all. Each of these is built once and then stays.
+[profile.dev.package.serde_json]
+opt-level = 2
+[profile.dev.package.indexmap]
+opt-level = 2
+[profile.dev.package.hashbrown]
+opt-level = 2

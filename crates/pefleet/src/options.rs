@@ -225,6 +225,21 @@ pub fn need_one_text(
     ))
 }
 
+/// The command that gives these words as one text, for an answer. They are left out if they are too long to repeat, or
+/// if they look like an option.
+pub fn with_text(settings: &Settings, before: &[&str], text: &[&str]) -> String {
+    let joined = text.join(" ");
+    let shown = |word: &&str| quoted(Path::new(word));
+    let mut words: Vec<String> = before.iter().map(shown).collect();
+    words.push(
+        match joined.len() > LONGEST_SHOWN || joined.starts_with('-') {
+            true => "\"...\"".into(),
+            false => quoted(Path::new(&joined)),
+        },
+    );
+    settings.command(&words.join(" "))
+}
+
 /// The text in the command line, or the one from a file. `what` says what it is for. Call this when all options are
 /// read: the standard input can take long to end, and nobody should wait for it to hear of another mistake.
 pub fn text_from(

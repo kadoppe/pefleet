@@ -277,6 +277,13 @@ fn a_short_call_with_patience_ends_and_counts_as_failed() {
     assert!(!patient(0.2).output(&slow).0);
     assert!(!patient(0.2).succeeds(&slow));
     assert!(start.elapsed() < Duration::from_secs(10));
+    assert_eq!(patient(0.2).answer(&slow), (None, String::new()));
+    let late = "bash has not answered within 0s";
+    assert_eq!(patient(0.2).merged(&slow), (false, late.into()));
+    assert!(start.elapsed() < Duration::from_secs(20));
+    let fails = ["-c", "echo no; echo why >&2; exit 128"];
+    assert_eq!(patient(30.0).answer(&fails), (Some(128), "no".into()));
+    assert_eq!(patient(30.0).merged(&fails), (false, "no\nwhy".into()));
     let answer = patient(30.0).output(&["-c", "echo yes"]);
     assert_eq!(answer, (true, "yes".into()));
 }

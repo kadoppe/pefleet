@@ -6,8 +6,9 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use common::{Start, git_env, read, repository, run_git, script, write};
+use common::{Silence, Start, git_env, read, repository, run_git, script, write};
 use pefleet::daemon;
 use pefleet::settings::{Loaded, Stop, load};
 
@@ -813,4 +814,21 @@ fn no_command_uses_a_queue_that_comes_with_the_repository() {
         let why = "pefleet: DIR/repo/.pefleet is part of the repository";
         assert!(outcome.err.starts_with(why), "{}", outcome.err);
     }
+}
+
+/// Every round asks this first.
+#[test]
+fn git_that_does_not_answer_does_not_say_whose_the_queue_is() {
+    let mut start = scene();
+    let repo = start.dir.join("repo");
+    queue(&repo.join(".pefleet"));
+    let mut place = at(&mut start, "repo").settings.place.unwrap();
+    assert_eq!(format!("{:?}", place.standing()), "Own");
+    place.limit(Duration::from_millis(300));
+    let silence = Silence::new(&repo);
+    let standing = format!("{:?}", place.standing());
+    assert!(standing.starts_with("Unknown"), "{standing}");
+    silence.end();
+    place.limit(Duration::from_secs(60));
+    assert_eq!(format!("{:?}", place.standing()), "Own");
 }

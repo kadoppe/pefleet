@@ -62,10 +62,10 @@ impl Engine {
         let emptied = fs::create_dir_all(&dir).and_then(|()| fs::write(&log, ""));
         emptied.map_err(|error| format!("cannot write {}: {error}", log.display()))?;
         let shown: String = one_line(&command).chars().take(200).collect();
-        let git = settings.git();
+        let git = settings.git_for_questions();
         let status = || {
             let dir = worktree;
-            Repo { git: &git, dir }.status()
+            Repo { git: &git, dir }.hear_status()
         };
         let before = status();
         self.log(&format!("SETUP {id}: started (from the {from}): {shown}"));
@@ -96,7 +96,10 @@ impl Engine {
         // (no uncommitted changes). This does not stop the goal, but it leaves a trace.
         let after = status();
         let mut dirty = Vec::new();
-        if code == 0 && before != after {
+        if code == 0
+            && let (Ok(before), Ok(after)) = (before, after)
+            && before != after
+        {
             dirty.extend(after.into_iter().filter(|line| !before.contains(line)));
             dirty.truncate(5);
             self.log(&format!(

@@ -195,6 +195,28 @@ impl Scene {
         (running.0.wait().unwrap().code(), said)
     }
 
+    /// Did a daemon still run for the queue in this directory? It is stopped.
+    #[track_caller]
+    pub fn had_daemon(&self, home: &Path) -> bool {
+        let mut command = self.pefleet("stop");
+        command.env("PEFLEET_HOME", home);
+        let (code, said) = self.said(command);
+        assert_eq!(code, Some(0), "{said}");
+        !said.contains("No daemon is running")
+    }
+
+    /// `tests/real-run.sh` for this terminal, as a person calls it who has settings and a queue of their own. Their home
+    /// is the directory of the test.
+    pub fn real_run(&self, options: &[&str]) -> Command {
+        let mut command = self.command(root().join("tests/real-run.sh"));
+        command.arg(self.terminal).args(options);
+        command
+            .env("PEFLEET_UNDER_TEST", under_test())
+            .env("HERDR_ENV", "1")
+            .env("HOME", &*self.stage.dir);
+        command
+    }
+
     fn pefleet(&self, line: &str) -> Command {
         let mut command = self.command(under_test());
         command.args(words(line));
@@ -523,9 +545,9 @@ exec git \"$@\"",
             + self.stage.count("orca-calls.log", "terminal create ")
     }
 
-    /// How many places of workers were closed
+    /// How many places of workers were closed. In Herdr, the repository can have one too, whose name begins differently.
     pub fn closed(&self) -> usize {
-        self.stage.count("calls.log", "workspace close")
+        self.stage.count("calls.log", "workspace close w")
             + self.stage.count("rex-calls.log", "kill ")
             + self.stage.count("tmux-calls.log", "kill-pane ")
             + self.stage.count("orca-calls.log", "terminal close ")
@@ -634,9 +656,23 @@ exec git \"$@\"",
         }));
         write(&file, &json!(pulls).to_string());
     }
+    /// Change what GitHub says about a pull request, such as `mergeable` or `checks`.
+    #[track_caller]
+    pub fn change_pull(&self, number: u32, key: &str, value: Value) {
+        let file = self.stage.stub.join("gh.json");
+        let mut pulls: Vec<Value> = serde_json::from_str(&read(&file)).unwrap();
+        let url = format!("https://github.invalid/pull/{number}");
+        let pull = pulls.iter_mut().find(|pull| pull["url"] == *url);
+        pull.unwrap()[key] = value;
+        write(&file, &json!(pulls).to_string());
+    }
     /// From now on, every call of the GitHub CLI fails.
     pub fn github_is_down(&self) {
         write(&self.stage.stub.join("gh-down"), "");
+    }
+    /// It works again.
+    pub fn github_is_back(&self) {
+        fs::remove_file(self.stage.stub.join("gh-down")).unwrap();
     }
 }
 

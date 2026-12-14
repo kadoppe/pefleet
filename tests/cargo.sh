@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Everything that "cargo test" runs, but four test programs side by side. cargo runs one after the other.
+# Everything that "cargo test" runs, but eight test programs side by side. cargo runs one after the other.
 #
 # Usage: tests/cargo.sh [OPTION OF CARGO]...    such as --locked or -p pefleet-kernel
 #   To choose tests, or for options behind --, call cargo itself.
@@ -43,7 +43,7 @@ fi
 # The programs are a process group of their own, so that none is left over if this script is told to end. What the
 # unfinished ones have said then shows which test gave no answer.
 set -m
-xargs -0 -n 3 -P 4 "$BASH" "$PWD/tests/cargo.sh" --one "$out" < "$out/arguments" &
+xargs -0 -n 3 -P 8 "$BASH" "$PWD/tests/cargo.sh" --one "$out" < "$out/arguments" &
 programs=$!
 set +m
 # shellcheck disable=SC2329  # the traps call it

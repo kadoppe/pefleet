@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Session, Stage, executable, read, repository, script, write};
+use common::{Session, Silence, Stage, executable, read, repository, script, write};
 use pefleet::chain::Halt;
 use pefleet::checks::Locks;
 use pefleet::commands;
@@ -725,6 +725,193 @@ fn a_verdict_waits_until_another_goal_is_repaired() {
     write(&stage.queue(), &sound);
     engine.tick();
     assert_eq!(goal(&stage, "a")["status"], "done");
+}
+
+/// A goal at the first of two gates, and an approval for that
+fn at_a_gate(stage: &Stage) -> (Engine, Value) {
+    let gate = |name: &str| json!({"name": name, "type": "gate"});
+    let steps = json!([{"name": "one", "prompt": "ONE"}, gate("look"), gate("again")]);
+    add(stage, "a", &steps);
+    let engine = engine(stage);
+    engine.tick();
+    engine.tick();
+    let since = goal(stage, "a")["gate_since"].clone();
+    let verdict = json!({"goal": "a", "gate": "look", "since": since, "verdict": "approve"});
+    (engine, verdict)
+}
+
+/// The number of a process that has ended
+fn ended() -> u32 {
+    let mut child = process::Command::new("true").spawn().unwrap();
+    child.wait().unwrap();
+    child.id()
+}
+
+/// A verdict that this process has
+fn taken(stage: &Stage, pid: u32, verdict: &Value) -> PathBuf {
+    let file = format!("verdicts/.taking.{pid}.v.json");
+    let file = stage.home().join(file);
+    write(&file, &verdict.to_string());
+    file
+}
+
+fn files_in(stage: &Stage, place: &str) -> Vec<String> {
+    let files = std::fs::read_dir(stage.home().join("verdicts").join(place));
+    let files = files.into_iter().flatten().flatten();
+    let files = files.filter(|file| file.path().is_file());
+    files
+        .map(|file| file.file_name().into_string().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_verdict_is_taken_up_again_if_its_process_is_gone() {
+    // This process applies nothing at the moment, so one with its number was another one, or has failed.
+    for pid in [ended(), process::id()] {
+        let stage = Stage::new();
+        let (engine, verdict) = at_a_gate(&stage);
+        taken(&stage, pid, &verdict);
+        engine.tick();
+        assert_eq!(goal(&stage, "a")["step"], 2, "{}", log(&stage));
+        assert_eq!(files_in(&stage, "").len(), 0);
+        assert_eq!(files_in(&stage, "applied").len(), 1);
+        assert_eq!(files_in(&stage, "ignored").len(), 0);
+    }
+}
+
+#[test]
+fn a_verdict_that_another_process_has_is_left_alone() {
+    let stage = Stage::new();
+    let (engine, verdict) = at_a_gate(&stage);
+    let mut other = process::Command::new("sleep").arg("60").spawn().unwrap();
+    let file = taken(&stage, other.id(), &verdict);
+    engine.tick();
+    let left = file.is_file();
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert!(left);
+    assert_eq!(goal(&stage, "a")["step"], 1);
+}
+
+#[test]
+fn a_verdict_that_was_applied_before_its_process_ended_does_nothing_again() {
+    for verdict_is in ["approve", "reject"] {
+        let stage = Stage::new();
+        let (engine, mut verdict) = at_a_gate(&stage);
+        verdict["verdict"] = json!(verdict_is);
+        verdict["feedback"] = json!("Once more");
+        write(&stage.home().join("verdicts/v.json"), &verdict.to_string());
+        engine.tick();
+        taken(&stage, ended(), &verdict);
+        engine.tick();
+        let log = log(&stage);
+        assert_eq!(log.matches("VERDICT a: ").count(), 1, "{log}");
+        assert!(log.contains("VERDICT ignored: v.json (a is "), "{log}");
+        assert_eq!(files_in(&stage, "applied").len(), 1);
+        // With the reason
+        assert_eq!(files_in(&stage, "ignored").len(), 2);
+    }
+}
+
+#[test]
+fn a_newer_verdict_counts_and_not_one_that_was_left_behind() {
+    let stage = Stage::new();
+    let (engine, mut verdict) = at_a_gate(&stage);
+    taken(&stage, ended(), &verdict);
+    verdict["verdict"] = json!("reject");
+    verdict["feedback"] = json!("No");
+    write(&stage.home().join("verdicts/v.json"), &verdict.to_string());
+    engine.tick();
+    let log = log(&stage);
+    assert!(
+        log.contains("VERDICT ignored: v.json (there is a newer verdict with this name)"),
+        "{log}"
+    );
+    assert!(log.contains("VERDICT a: rejected at gate look"), "{log}");
+    assert!(!log.contains("approved"), "{log}");
+}
+
+#[test]
+fn of_two_rounds_only_one_takes_up_a_verdict() {
+    let stage = Stage::new();
+    repository(&stage.dir.join("repo"));
+    let (_, verdict) = at_a_gate(&stage);
+    taken(&stage, ended(), &verdict);
+    for mut round in [round(&stage), round(&stage)] {
+        assert!(round.wait().unwrap().success());
+    }
+    let log = log(&stage);
+    assert_eq!(log.matches("approved gate look").count(), 1, "{log}");
+    assert!(!log.contains("VERDICT ignored"), "{log}");
+    assert_eq!(files_in(&stage, "applied").len(), 1);
+}
+
+/// Change a goal in the queue as an editor would.
+fn edit(stage: &Stage, id: &str, values: Value) {
+    let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let goals = queue["goals"].as_array_mut().unwrap();
+    let goal = goals.iter_mut().find(|goal| goal["id"] == id).unwrap();
+    for (key, value) in values.as_object().unwrap() {
+        goal[key] = value.clone();
+    }
+    write(&stage.queue(), &queue.to_string());
+}
+
+#[test]
+fn git_that_does_not_answer_holds_up_neither_the_round_nor_its_verdict_for_good() {
+    let stage = Stage::new();
+    let (mut engine, verdict) = at_a_gate(&stage);
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    edit(&stage, "a", json!({"repo": repo, "branch": "main"}));
+    add(&stage, "b", &two_steps());
+    let file = stage.home().join("verdicts/v.json");
+    write(&file, &verdict.to_string());
+    engine.settings.git_limit = Duration::from_millis(300);
+    let silence = Silence::new(&repo);
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["step"], 1);
+    assert_eq!(goal(&stage, "b")["status"], "running");
+    assert!(file.is_file());
+    let why = "WARN the verdict v.json has to wait: git does not answer in ";
+    assert!(log(&stage).contains(why), "{}", log(&stage));
+    silence.end();
+    engine.settings.git_limit = Duration::from_secs(60);
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["step"], 2);
+}
+
+#[test]
+fn a_check_after_which_git_does_not_answer_is_asked_again() {
+    let stage = Stage::new();
+    let check = stage.home().join("extensions/look");
+    std::fs::create_dir_all(check.parent().unwrap()).unwrap();
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    let place = repo.display();
+    // From the second question on, only the look at the files hangs.
+    script(
+        &check,
+        &format!(
+            "#!/bin/bash\ncd '{place}' && echo x >> .git/asked && git config core.fsmonitor '{place}/.git/hang'"
+        ),
+    );
+    script(&repo.join(".git/hang"), "#!/bin/bash\nsleep 20");
+    let steps = json!([{"name": "one", "prompt": "ONE", "checks": ["look"]}]);
+    add(&stage, "a", &steps);
+    let mut engine = engine(&stage);
+    engine.tick();
+    edit(
+        &stage,
+        "a",
+        json!({"repo": repo, "worktree": repo, "branch": "main"}),
+    );
+    engine.settings.git_limit = Duration::from_secs(3);
+    engine.tick();
+    let said = log(&stage);
+    assert_eq!(goal(&stage, "a")["status"], "running", "{said}");
+    let why = "look cannot tell yet: git does not say at which commit the work is";
+    assert!(said.contains(why), "{said}");
 }
 
 fn that_breaks_the_queue(settings: &Settings, backend: &str) -> Option<Box<dyn Terminal>> {

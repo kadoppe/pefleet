@@ -207,10 +207,19 @@ impl Work<'_> {
             )));
         }
         self.not_checked(goal)?;
+        let named_by = self.queue.named_by(id);
+        // `change` needs a queue that the rules can read. Without one, the damaged goal has to go first.
+        let can_change = self.queue.check_usable().is_ok();
+        if can_change && !named_by.is_empty() {
+            return Err(Refusal::no(how_to_forget(id, &named_by, "first")));
+        }
         let worktree = goal.text("worktree").map(str::to_string);
         self.take_out(id);
         self.effects.push(Effect::RemoveState { goal: id.into() });
         self.reply(format!("Removed {id}"));
+        if !named_by.is_empty() {
+            self.reply(how_to_forget(id, &named_by, "next"));
+        }
         if let Some(worktree) = worktree {
             self.reply(format!("The worktree and its branch are kept: {worktree}"));
         }
@@ -374,6 +383,15 @@ impl Work<'_> {
         self.update(id, |g| *g = goal.clone());
         Ok(())
     }
+}
+
+fn how_to_forget(id: &str, named_by: &[String], when: &str) -> String {
+    let lines = named_by.iter().map(|other| {
+        format!(
+            "{other} comes after {id}. Change that {when}: pefleet change {other} --not-after {id}"
+        )
+    });
+    lines.collect::<Vec<String>>().join("\n")
 }
 
 /// The name that the agent had before, if it was another one
