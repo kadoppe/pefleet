@@ -97,7 +97,7 @@ In [tmux](TERMINALS.md#workers-in-tmux) and [Orca](TERMINALS.md#workers-in-orca)
 
 ## In a repository of your own
 
-In Claude Code, the skill `setup` does this with you: install the [plugin](OPERATING.md#skills-for-claude-code) and say "Set up pefleet here". By hand, you need only `pefleet init`, `.pefleet/` in `.gitignore`, and `pefleet doctor` before the first `start`. With Rex, tmux or Orca, also put `PEFLEET_BACKEND=rex`, `=tmux` or `=orca` into `.pefleet/pefleet.conf`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
+In Claude Code, the skill `setup` does this with you: install the [plugin](OPERATING.md#skills-for-claude-code) and say "Set up pefleet here". By hand, you need only `.pefleet/` in `.gitignore`, `pefleet init`, which tells you if git does not ignore the directory yet, and `pefleet doctor` before the first `start`. With Rex, tmux or Orca, also put `PEFLEET_BACKEND=rex`, `PEFLEET_BACKEND=tmux` or `PEFLEET_BACKEND=orca` into `.pefleet/pefleet.conf`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
 
 For real work, give a goal a [pipeline](PIPELINES.md#shipped-pipelines-and-checks). `quick-trunk` implements it, runs all tests, waits for your approval and puts the result on your branch. `quick-pr` ends in a pull request instead:
 

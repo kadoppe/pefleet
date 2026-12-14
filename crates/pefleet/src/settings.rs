@@ -712,6 +712,20 @@ impl Settings {
         self.own.contains(name)
     }
 
+    /// Has `pefleet.conf` given this setting a value that was not there before?
+    pub fn is_set_by_conf(&self, name: &str) -> bool {
+        let before = self.given.as_ref();
+        let before = before.and_then(|given| given.environment.get(OsStr::new(name)));
+        self.is_own(name) && self.values.get(name) != before
+    }
+
+    /// Is it one that has a default here or in a terminal?
+    pub fn is_known(name: &str) -> bool {
+        let of_terminals = KINDS.iter().flat_map(|kind| kind.settings);
+        let mut known = DEFAULTS.iter().chain(of_terminals);
+        known.any(|(known, _)| *known == name)
+    }
+
     pub fn setup(&self) -> Setup {
         if self.is_own(SETUP) {
             let command = Values(&self.values).text(SETUP);

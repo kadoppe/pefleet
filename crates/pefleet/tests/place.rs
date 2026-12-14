@@ -519,7 +519,7 @@ fn the_program_works_in_the_main_checkout() {
     let created = run("linked/sub", &["init"]);
     assert_eq!(
         created.out,
-        "Created DIR/repo/mine.json\nTo see whether anything is missing for the first goal: pefleet doctor\n",
+        "Created DIR/repo/mine.json\ngit does not ignore DIR/repo/.pefleet, so a person or a worker can commit what is in it by accident, such as the queue, notes and logs, and these can contain private things. Repair: add this line to DIR/repo/.gitignore: .pefleet/\nTo see whether anything is missing for the first goal: pefleet doctor\n",
         "{}",
         created.err
     );
