@@ -30,6 +30,25 @@ fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
     });
 }
 
+#[test]
+fn stop_with_a_goal_leaves_the_daemon_alone() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A");
+        s.behave("a", "human");
+        let mut daemon = s.daemon();
+        s.wait_until("run waits", || s.log().contains("RUN waiting"));
+
+        let said = s.refused("stop a");
+        assert!(said.contains("pefleet done a."), "{said}");
+        assert!(said.contains("pefleet rm a."), "{said}");
+        assert!(said.ends_with("\nusage: stop\n"), "{said}");
+        assert!(daemon.is_running());
+        assert!(s.run("stop").contains("Stopped the daemon"));
+        daemon.ends();
+    });
+}
+
 /// The queue is written to a file beside it first. A directory in its place is like a full disk.
 const FILLS: &str = r#"echo x >> "$PEFLEET_HOME/runs"
 mkdir -p "$PEFLEET_HOME/queue.json.tmp.$(cat "$PEFLEET_HOME/daemon.pid")/full""#;

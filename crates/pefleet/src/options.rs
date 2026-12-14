@@ -112,13 +112,25 @@ const REPEATABLE: [&str; 6] = [
 pub struct Options<'a> {
     words: VecDeque<&'a str>,
     given: Vec<&'a str>,
+    /// The usage line of the command, for the answer to an option that it does not know
+    usage: &'static str,
 }
 
 impl<'a> Options<'a> {
-    pub fn of(words: &[&'a str]) -> Self {
+    pub fn of(words: &[&'a str], usage: &'static str) -> Self {
         let words = words.iter().copied().collect();
         let given = Vec::new();
-        Self { words, given }
+        Self {
+            words,
+            given,
+            usage,
+        }
+    }
+
+    /// Refuse an option that the command does not have.
+    pub fn unknown<T>(&self, option: &str) -> Result<T, Failure> {
+        let usage = with_terminals(self.usage);
+        told(format!("unknown option: {option}\n{usage}"))
     }
 
     /// How many words are left
@@ -142,7 +154,10 @@ impl<'a> Options<'a> {
     /// The value after an option. A second one must not silently replace the first.
     pub fn value_of(&mut self, option: &'a str) -> Result<&'a str, Failure> {
         let Some(value) = self.pop() else {
-            return told(format!("unknown option, or one without a value: {option}"));
+            let usage = with_terminals(self.usage);
+            return told(format!(
+                "unknown option, or one without a value: {option}\n{usage}"
+            ));
         };
         if self.given.contains(&option) && !REPEATABLE.contains(&option) {
             return told(format!("option given twice: {option}"));
@@ -165,16 +180,14 @@ pub const PROMPT_FILE: &str = "--prompt-file";
 
 /// The text that follows the ID of a goal, and the options. Without a text, the options can have any order.
 ///
-/// A text may begin like an option. It is taken for one only if it is exactly `--prompt-file`, if that comes later, or
-/// if it is `--prompt-file=...` in one word, which is a mistake and not something to send to a worker.
+/// A text may begin like an option. It is taken for one if `--prompt-file` is among the words, or if it is a single
+/// word, such as `--force`: that is a mistake, and not something to send to a worker.
 pub fn text_and_options<'a, 'b>(words: &'b [&'a str]) -> (Option<&'a str>, &'b [&'a str]) {
     let Some((word, rest)) = words.split_first() else {
         return (None, words);
     };
-    let value = word.strip_prefix(PROMPT_FILE);
-    let glued =
-        value.is_some_and(|value| value.starts_with('=') && !value.contains(char::is_whitespace));
-    if glued || word.starts_with("--") && words.contains(&PROMPT_FILE) {
+    let one_word = !word.contains(char::is_whitespace);
+    if word.starts_with("--") && (one_word || words.contains(&PROMPT_FILE)) {
         return (None, words);
     }
     (Some(word), rest)

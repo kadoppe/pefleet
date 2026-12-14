@@ -45,13 +45,13 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 // --- A new one -----------------------------------------------------------------------
 
 fn create(settings: &Settings, words: &[&str]) -> Done {
-    let mut options = Options::of(words);
+    let mut options = Options::of(words, USAGE);
     let (mut name, mut watch, mut python) = ("", false, false);
     while let Some(word) = options.pop() {
         match word {
             "--watch" => watch = options.flag(word)?,
             "--python" => python = options.flag(word)?,
-            _ if word.starts_with('-') => return told(format!("unknown option: {word}")),
+            _ if word.starts_with('-') => return options.unknown(word),
             _ if name.is_empty() => name = word,
             _ => return told(USAGE),
         }
@@ -154,14 +154,14 @@ struct Wish<'a> {
 impl<'a> Wish<'a> {
     fn read(words: &[&'a str]) -> Result<Self, Failure> {
         let mut wish = Wish::default();
-        let mut options = Options::of(words);
+        let mut options = Options::of(words, USAGE);
         while let Some(word) = options.pop() {
             match word {
                 "--watch" => wish.watch = true,
                 "--for-real" => wish.for_real = true,
                 "--goal" => wish.goal = Some(options.value_of(word)?),
                 "--base" => wish.base = Some(options.value_of(word)?),
-                _ if word.starts_with('-') => return told(format!("unknown option: {word}")),
+                _ if word.starts_with('-') => return options.unknown(word),
                 _ if wish.name.is_empty() => wish.name = word,
                 _ => return told(USAGE),
             }

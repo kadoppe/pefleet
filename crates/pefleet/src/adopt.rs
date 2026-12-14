@@ -52,7 +52,7 @@ struct Wish<'a> {
 
 fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failure> {
     let (id, (written, options)) = match words {
-        [id, rest @ ..] if !id.is_empty() => (id, text_and_options(rest)),
+        [id, rest @ ..] if !id.is_empty() && !id.starts_with('-') => (id, text_and_options(rest)),
         _ => return told(with_terminals(USAGE)),
     };
     if written == Some("") {
@@ -65,7 +65,7 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
         id,
         ..Wish::default()
     };
-    let mut options = Options::of(options);
+    let mut options = Options::of(options, USAGE);
     while let Some(option) = options.pop() {
         if option == "--ask-person" {
             wish.ask_person = options.flag(option)?;
@@ -106,7 +106,7 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             "--copy" => wish.copy.push(value),
             "--setup" => wish.setup = Some(value),
             "--backend" => wish.backend = value,
-            _ => return told(format!("unknown option: {option}")),
+            _ => return options.unknown(option),
         }
     }
     let Some(prompt) = text_from(settings, written, from_file, "prompt")? else {

@@ -12,6 +12,10 @@ fn ask(stage: &Stage, words: &[&str]) -> (Option<i32>, String) {
     (outcome.code, outcome.out + &outcome.err)
 }
 
+const CONTINUE_USAGE: &str = "usage: continue <id> [extra instructions | --prompt-file FILE]";
+const REJECT_USAGE: &str =
+    "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
+
 #[test]
 fn mistakes_in_the_arguments_are_explained() {
     let stage = Stage::new();
@@ -23,14 +27,14 @@ fn mistakes_in_the_arguments_are_explained() {
     for (words, why) in [
         (&["approve"][..], "usage: approve <id>"),
         (&["rm", ""], "usage: rm <id>"),
-        (&["done"], "an ID is required"),
-        (
-            &["add", "b", "x", "--after"],
-            "unknown option, or one without a value: --after",
-        ),
+        (&["done"], "usage: done <id>"),
+        (&["reset", "--force"], "usage: reset <id>"),
+        (&["continue", "--force"], CONTINUE_USAGE),
+        (&["reject", "--force", "x"], REJECT_USAGE),
+        (&["clean", "--force"], "usage: clean [id...]"),
         (
             &["reject", "a", "x", "--to"],
-            "unknown option, or one without a value: --to",
+            &format!("unknown option, or one without a value: --to\n{REJECT_USAGE}"),
         ),
         (
             &["add", "b", "x", "--timeout-min", "soon"],
@@ -141,7 +145,7 @@ fn a_prompt_can_begin_like_the_option_for_a_file() {
         ("a", "--prompt-file is refused for a directory. Repair that"),
         ("b", "--prompt-file\nis refused"),
         ("c", "--prompt-file=x is refused"),
-        ("d", "--prompt-files"),
+        ("d", "--force is missing in the help"),
     ] {
         assert_eq!(ask(&stage, &["add", id, text]).0, Some(0), "{text}");
         assert_eq!(prompt(&stage, id), text);
@@ -195,6 +199,8 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
     }
     let file = ["--prompt-file", "DIR/good"];
     let missing = "unknown option, or one without a value: --prompt-file";
+    let unknown = |option: &str| format!("unknown option: {option}");
+    let (nope, glued) = (unknown("--nope"), unknown("--prompt-file=DIR/good"));
     for (words, why) in [
         (
             [&["add", "b", "y"], &file[..]].concat(),
@@ -229,23 +235,25 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
             "to read the text from standard input, use --prompt-file -",
         ),
         // Nobody has to wait for the standard input to hear of this.
-        (
-            vec!["add", "b", "--prompt-file", "-", "--nope"],
-            "unknown option: --nope",
-        ),
+        (vec!["add", "b", "--prompt-file", "-", "--nope"], &nope),
+        // A single word like this is a mistake and no text.
+        (vec!["add", "b", "--nope"], &nope),
+        (vec!["reject", "stuck", "--nope"], &nope),
+        (vec!["continue", "stuck", "--nope"], &nope),
         (vec!["add", "b", "--prompt-file"], missing),
         (vec!["continue", "stuck", "--prompt-file"], missing),
-        (
-            vec!["add", "b", "--prompt-file=DIR/good"],
-            "unknown option: --prompt-file=DIR/good",
-        ),
-        (
-            vec!["continue", "stuck", "--prompt-file=DIR/good"],
-            "unknown option: --prompt-file=DIR/good",
-        ),
+        (vec!["add", "b", "--prompt-file=DIR/good"], &glued),
+        (vec!["continue", "stuck", "--prompt-file=DIR/good"], &glued),
     ] {
-        let why = format!("pefleet: {why}\n");
-        assert_eq!(ask(&stage, &words), (Some(1), why), "{words:?}");
+        let mut why = format!("pefleet: {why}\n");
+        let (code, said) = ask(&stage, &words);
+        if why.contains("unknown option") {
+            why += &format!("usage: {} <id> ", words[0]);
+            assert!(said.starts_with(&why), "{words:?}: {said}");
+        } else {
+            assert_eq!(said, why, "{words:?}");
+        }
+        assert_eq!(code, Some(1), "{words:?}");
     }
     assert_eq!(read(&stage.queue()), before);
 }
@@ -339,9 +347,10 @@ fn words_that_a_command_would_ignore_are_refused() {
         );
         assert!(said.starts_with(&start), "{words:?}: {said}");
         let end = match right {
-            Some(right) => format!(" pefleet {right}\n"),
-            None => "need a command each\n".into(),
+            Some(right) => format!(" pefleet {right}"),
+            None => "need a command each".into(),
         };
+        let end = format!("{end}\nusage: {} <id>\n", words[0]);
         assert!(said.ends_with(&end), "{words:?}: {said}");
         assert_eq!(code, Some(1), "{words:?}");
         assert_eq!(read(&stage.queue()), before, "{words:?}");
@@ -349,6 +358,57 @@ fn words_that_a_command_would_ignore_are_refused() {
     assert!(notes.exists());
     // Nobody has said anything with an empty one, as from `"$REMARK"`.
     assert_eq!(ask(&stage, &["approve", "a", ""]).0, Some(0));
+}
+
+/// `stop a` would stop the daemon, and `init --help` would create a queue.
+#[test]
+fn commands_without_arguments_refuse_all_words() {
+    let stage = Stage::new();
+    let init = |word: &str| ask(&stage, &["init", word]);
+    let refusal = |command: &str| {
+        let why = "takes no arguments, so nothing was done";
+        (
+            Some(1),
+            format!("pefleet: {command} {why}\nusage: {command}\n"),
+        )
+    };
+    assert_eq!(init("--help"), refusal("init"));
+    assert!(!stage.queue().exists());
+
+    // Without goals, so that `run` would end
+    put(&stage, &json!([]));
+    for command in [
+        "list",
+        "ls",
+        "check",
+        "doctor",
+        "next",
+        "gates",
+        "start",
+        "stop",
+        "tick",
+        "run",
+        "help",
+        "--version",
+    ] {
+        // An empty word is what `"$ID"` gives without an ID.
+        for words in [&["--nope"][..], &[""], &["a", "b"]] {
+            let words = [&[command], words].concat();
+            assert_eq!(ask(&stage, &words), refusal(command), "{words:?}");
+        }
+    }
+    assert!(!stage.home().join("pefleet.log").exists());
+}
+
+#[test]
+fn clean_looks_at_all_words_first() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "status": "done"}]),
+    );
+    let refused = (Some(1), "pefleet: usage: clean [id...]\n".to_string());
+    assert_eq!(ask(&stage, &["clean", "a", "--force"]), refused);
 }
 
 #[test]

@@ -82,7 +82,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
     let (mut after, mut not_after) = (Vec::new(), Vec::new());
     let (mut prompt, mut place, mut steps, mut pipeline) = (None, None, None, None);
     let mut from_file = None;
-    let mut options = Options::of(options);
+    let mut options = Options::of(options, USAGE);
     while let Some(option) = options.pop() {
         match option {
             "--after" => after.extend(names(options.value_of(option)?)),
@@ -102,7 +102,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
                 steps = Some(read_pipeline(settings, name)?);
                 pipeline = pipeline_file(settings, name).map(|file| (name.to_string(), file));
             }
-            _ => return told(format!("unknown option: {option}")),
+            _ => return options.unknown(option),
         }
     }
     let prompt = text_from(settings, prompt, from_file, "prompt")?;

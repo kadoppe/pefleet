@@ -2,7 +2,7 @@ use std::ffi::OsString;
 use std::io::Read;
 use std::process::ExitCode;
 
-use pefleet::commands;
+use pefleet::commands::{self, need_nothing};
 use pefleet::daemon;
 use pefleet::drivers::reports;
 use pefleet::engine::{Failure, complain, say};
@@ -31,6 +31,9 @@ fn main() -> ExitCode {
         .first()
         .is_some_and(|word| word == "--version")
     {
+        if let Err(failure) = need_nothing("--version", given.arguments.len() - 1) {
+            return fail(failure);
+        }
         say(concat!("pefleet ", env!("CARGO_PKG_VERSION")));
         return ExitCode::SUCCESS;
     }
@@ -40,6 +43,9 @@ fn main() -> ExitCode {
             .any(|help| word == *help)
     };
     if given.arguments.first().is_none_or(for_help) {
+        if let Err(failure) = need_nothing("help", given.arguments.len().saturating_sub(1)) {
+            return fail(failure);
+        }
         say(commands::usage().trim_end());
         return ExitCode::SUCCESS;
     }

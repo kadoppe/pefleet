@@ -25,6 +25,7 @@ use crate::options::{
     need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
     until_option, unused, with_terminals, with_text,
 };
+use crate::place::quoted;
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{
@@ -41,12 +42,61 @@ pub fn usage() -> String {
 const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
+const CLEAN_USAGE: &str = "usage: clean [id...]";
+const CONTINUE_USAGE: &str = "usage: continue <id> [extra instructions | --prompt-file FILE]";
+const INSIGHTS_USAGE: &str =
+    "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM\"] [--until TIME] [--json]";
 const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
 const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
+const WAIT_USAGE: &str = "usage: wait [--json] [--timeout-min N]";
+
+/// The commands that take no arguments. `help` and `--version` do not either, and `main` looks at those.
+const ALONE: [&str; 11] = [
+    "init", "list", "ls", "check", "doctor", "next", "gates", "start", "stop", "tick", "run",
+];
+
+/// Refuse whatever follows a command that takes no arguments. Somebody who adds an ID means one goal, and the command
+/// is about all of them.
+pub fn need_nothing(command: &str, words: usize) -> Done {
+    if words == 0 {
+        return Ok(());
+    }
+    told(format!(
+        "{command} takes no arguments, so nothing was done\nusage: {command}"
+    ))
+}
+
+/// The same for a command of [`ALONE`]. `stop` says what to use for a goal.
+fn need_alone(settings: &Settings, words: &[String]) -> Done {
+    match words {
+        [command, words @ ..] if ALONE.contains(&command.as_str()) => {
+            if command == "stop"
+                && let [id] = words
+                && !id.is_empty()
+                && !id.starts_with('-')
+            {
+                return told(not_one_goal(settings, id));
+            }
+            need_nothing(command, words.len())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The answer to `stop ID`. It does not look at the queue: `stop` also works where nothing in there may be used.
+fn not_one_goal(settings: &Settings, id: &str) -> String {
+    let id = quoted(Path::new(id));
+    let done = settings.command(&format!("done {id}"));
+    let rm = settings.command(&format!("rm {id}"));
+    format!(
+        "stop is for the daemon and not for a single goal, so nothing was done. To end only this goal: {done}. Goals that wait for it go on then. To remove it, if it has not started: {rm}. pefleet cannot interrupt a worker, so stop that in its terminal\nusage: stop"
+    )
+}
 
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
+    need_alone(&settings, words)?;
     // These run programs with a time limit, which do not get the signals for pefleet.
     let waits = [
         "tick",
@@ -103,8 +153,12 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
         "ask-person" => ask_person(engine, rest),
-        "done" => mark(engine, command, rest, |goal| Event::Finish { goal }),
-        "reset" => mark(engine, command, rest, |goal| Event::Reset { goal }),
+        "done" => mark(engine, command, rest, "usage: done <id>", |goal| {
+            Event::Finish { goal }
+        }),
+        "reset" => mark(engine, command, rest, "usage: reset <id>", |goal| {
+            Event::Reset { goal }
+        }),
         "urgent" => urgent(engine, rest),
         "change" => change::run(engine, rest),
         "rm" => remove(engine, rest),
@@ -131,7 +185,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
 
 fn show_top(engine: Engine, rest: &[&str]) -> Done {
     const USAGE: &str = "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii]";
-    let mut options = Options::of(rest);
+    let mut options = Options::of(rest, USAGE);
     let (mut from, mut all, mut texts) = (None, false, true);
     let mut wishes = top::Wishes::default();
     while let Some(option) = options.pop() {
@@ -232,14 +286,14 @@ fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Resul
         format!(". {purpose}: {right}")
     });
     told(format!(
-        "{command} takes the ID of one goal and nothing else, so nothing was done. Several goals need a command each{instead}"
+        "{command} takes the ID of one goal and nothing else, so nothing was done. Several goals need a command each{instead}\n{usage}"
     ))
 }
 
-/// The first argument, which must not be empty
+/// The first argument, the ID of a goal. None begins like an option.
 fn first(words: &[&str], why: &str) -> Result<String, Failure> {
     match words.first() {
-        Some(word) if !word.is_empty() => Ok(word.to_string()),
+        Some(word) if !word.is_empty() && !word.starts_with('-') => Ok(word.to_string()),
         _ => told(why),
     }
 }
@@ -294,7 +348,7 @@ struct NewGoal {
 
 fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     let (id, (written, options)) = match words {
-        [id, rest @ ..] if !id.is_empty() => (id, text_and_options(rest)),
+        [id, rest @ ..] if !id.is_empty() && !id.starts_with('-') => (id, text_and_options(rest)),
         _ => return told(with_terminals(ADD_USAGE)),
     };
     if written == Some("") {
@@ -310,7 +364,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
     let (mut ask_person, mut place) = (false, None);
     let (mut from, mut again) = (None, false);
-    let mut options = Options::of(options);
+    let mut options = Options::of(options, ADD_USAGE);
     while let Some(option) = options.pop() {
         let simple = match option {
             PROMPT_FILE => {
@@ -377,7 +431,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
                 };
                 continue;
             }
-            _ => return told(format!("unknown option: {option}")),
+            _ => return options.unknown(option),
         };
         *simple = options.value_of(option)?;
     }
@@ -566,7 +620,7 @@ fn gates(engine: &Engine) -> Done {
 fn show_opened(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let (mut json, mut since) = (false, None);
-    let mut words = Options::of(words);
+    let mut words = Options::of(words, OPENED_USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--json" => json = words.flag(word)?,
@@ -641,7 +695,7 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
     const USAGE: &str = "usage: state [--span 3h] [--work] [--all]";
     let mut ask = state::Ask::default();
     let mut all = false;
-    let mut words = Options::of(words);
+    let mut words = Options::of(words, USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--work" => ask.texts = true,
@@ -717,24 +771,22 @@ fn other_queues(engine: &Engine) -> Vec<Settings> {
 
 /// Print what goals under way waited for in a period, and what may be worth a change.
 fn show_insights(engine: &Engine, words: &[&str]) -> Done {
-    const USAGE: &str =
-        "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM\"] [--until TIME] [--json]";
     need_queue(engine)?;
     let (mut json, mut since, mut until) = (false, "24h", None);
-    let mut words = Options::of(words);
+    let mut words = Options::of(words, INSIGHTS_USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--json" => json = words.flag(word)?,
             "--since" => since = words.value_of(word)?,
             "--until" => until = Some(words.value_of(word)?),
-            _ => return told(USAGE),
+            _ => return told(INSIGHTS_USAGE),
         }
     }
     // The queue first: what moves after that is in the history, with its time.
     let now = now();
     let queue = engine.store.read()?;
     let Some(period) = insights::period(since, until, now) else {
-        return told(USAGE);
+        return told(INSIGHTS_USAGE);
     };
     if period.from >= period.to {
         return told("the time of --since has to be before that of --until, and not in the future");
@@ -754,7 +806,7 @@ fn show_insights(engine: &Engine, words: &[&str]) -> Done {
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let (mut json, mut limit) = (false, None);
-    let mut words = Options::of(words);
+    let mut words = Options::of(words, WAIT_USAGE);
     while let Some(word) = words.pop() {
         match word {
             "--json" => json = true,
@@ -764,7 +816,7 @@ fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
                 };
                 limit = Some(Duration::from_secs(u64::from(minutes) * 60));
             }
-            _ => return told("usage: wait [--json] [--timeout-min N]"),
+            _ => return told(WAIT_USAGE),
         }
     }
     wait::wait(engine, limit, json)
@@ -806,7 +858,7 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
 fn reject(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let (id, (written, options)) = match words {
-        [id, rest @ ..] if !id.is_empty() => (id, text_and_options(rest)),
+        [id, rest @ ..] if !id.is_empty() && !id.starts_with('-') => (id, text_and_options(rest)),
         _ => return told(REJECT_USAGE),
     };
     if written == Some("") {
@@ -816,12 +868,12 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
     let (text, rest) = until_option(&words[1..]);
     need_one_text(settings, &["reject", id], text, rest, "feedback")?;
     let (mut to, mut from_file) = (None, None);
-    let mut options = Options::of(options);
+    let mut options = Options::of(options, REJECT_USAGE);
     while let Some(option) = options.pop() {
         match option {
             "--to" => to = Some(options.value_of(option)?),
             PROMPT_FILE => from_file = Some(options.value_of(option)?),
-            _ => return told(format!("unknown option: {option}")),
+            _ => return options.unknown(option),
         }
     }
     // This command has read the standard input in this way before there was an option for it.
@@ -846,9 +898,15 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
     )
 }
 
-fn mark(engine: &Engine, command: &str, words: &[&str], event: impl Fn(String) -> Event) -> Done {
+fn mark(
+    engine: &Engine,
+    command: &str,
+    words: &[&str],
+    usage: &str,
+    event: impl Fn(String) -> Event,
+) -> Done {
     need_queue(engine)?;
-    let id = only_id(engine, command, words, "an ID is required")?;
+    let id = only_id(engine, command, words, usage)?;
     change_and_warn(engine, &id, &event(id.clone()))
 }
 
@@ -1000,12 +1058,12 @@ fn more_to_say(settings: &Settings, id: &str, words: &[&str]) -> Result<String, 
     if !has_options {
         need_one_text(settings, &["continue", id], words, &[], "text")?;
     }
-    let mut options = Options::of(if has_options { options } else { &[] });
+    let mut options = Options::of(if has_options { options } else { &[] }, CONTINUE_USAGE);
     let mut from_file = None;
     while let Some(option) = options.pop() {
         match option {
             PROMPT_FILE => from_file = Some(options.value_of(option)?),
-            _ => return told(format!("unknown option: {option}")),
+            _ => return options.unknown(option),
         }
     }
     Ok(text_from(settings, written, from_file, "text")?.unwrap_or_default())
@@ -1014,10 +1072,7 @@ fn more_to_say(settings: &Settings, id: &str, words: &[&str]) -> Result<String, 
 /// Resume a parked goal at the step where it stopped, with a new token.
 fn resume(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let id = first(
-        words,
-        "usage: continue <id> [extra instructions | --prompt-file FILE]",
-    )?;
+    let id = first(words, CONTINUE_USAGE)?;
     let text = more_to_say(&engine.settings, &id, &words[1..])?;
     recover_check(engine, &id);
     let queue = engine.store.read()?;
@@ -1081,6 +1136,9 @@ fn accept(engine: &Engine, words: &[&str]) -> Done {
 fn clean(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
     let done = |goal: &&Goal| matches!(goal.status(), Status::Done { .. });
+    if words.iter().any(|word| word.starts_with('-')) {
+        return told(CLEAN_USAGE);
+    }
     let queue = engine.store.read()?;
     let ids: Vec<String> = if words.is_empty() {
         let goals = queue.goals().iter().filter(done);
