@@ -238,6 +238,9 @@ pub enum Event {
         /// Park the goal there, for this reason
         #[serde(default)]
         park: Option<String>,
+        /// What the person has to know who decides at the gate
+        #[serde(default)]
+        note: Option<String>,
         /// Errands that were tried before
         #[serde(default)]
         asked: Vec<Asked>,

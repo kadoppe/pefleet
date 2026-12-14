@@ -777,11 +777,15 @@ impl Player {
                       {"name": "review", "type": "gate", "hold": self.rng.chance(50), "watch": ["w/one"], "approve_if": ["gate/one"]},
                       {"name": "land", "prompt": "p", "resources": ["port"], "past_limit": true}],
         });
+        let at = self.rng.below(3);
+        let why = self.rng.chance(40).then(|| "look at it first".to_string());
+        let (note, park) = if at == 1 { (why, None) } else { (None, why) };
         Event::Adopt {
             goal: goal.as_object().unwrap().clone(),
-            at: self.rng.below(3),
+            at,
             commit: "c0ffee".into(),
-            park: self.rng.chance(40).then(|| "look at it first".into()),
+            park,
+            note,
             asked: ["k2", "k1", "k2"][..self.rng.below(4)]
                 .iter()
                 .map(|key| Asked {

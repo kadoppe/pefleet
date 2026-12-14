@@ -96,6 +96,50 @@ fn wait_leaves_out_what_the_same_agent_has_just_decided_and_nothing_else() {
 }
 
 #[test]
+fn whoever_takes_work_over_can_say_what_the_person_has_to_decide() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate", "note": "read the diff"},
+        ]));
+        let place = s.existing_work("old");
+        let adopt = format!("adopt a A --steps-file steps.json --branch old --worktree {place}");
+        assert!(
+            s.refused(&format!("{adopt} --at look --note ''"))
+                .contains("--note is empty")
+        );
+        let said = s.refused(&format!("{adopt} --at look --park why"));
+        assert!(said.contains("Use --note"), "{said}");
+        s.run(&format!("{adopt} --at look --note 'keep the index?'"));
+        assert_eq!(s.notices(), 1);
+
+        let shown = |s: &Scene| {
+            let gate: Value = serde_json::from_str(&s.run("gates")).unwrap();
+            let state: Value = serde_json::from_str(&s.run("state")).unwrap();
+            let need = state["goals"][0]["needs_person"]["text"].clone();
+            (s.run("list"), gate["note"].clone(), need)
+        };
+        let both = "keep the index?; read the diff";
+        let (list, gate, state) = shown(s);
+        assert!(list.contains(&format!("s: {both}\n")), "{list}");
+        assert_eq!((gate, state), (json!(both), json!(both)));
+
+        s.run("reject a 'no, drop it'");
+        s.behave("a", "commit:work.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        let (list, gate, state) = shown(s);
+        assert!(list.contains("s: read the diff\n"), "{list}");
+        assert_eq!(
+            (gate, state),
+            (json!("read the diff"), json!("read the diff"))
+        );
+    });
+}
+
+#[test]
 fn a_change_of_documents_opens_a_gate_and_anything_else_waits() {
     play_on_one_terminal(|s| {
         s.repository();

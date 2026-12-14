@@ -1545,5 +1545,34 @@
       "done": null,
       "done-asks": ["dialog", 9950]
     }
+  },
+  {
+    "name": "the note of whoever took a goal over is about one stop at one gate. Another version can have left it behind",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "here", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "note": "read it"}]
+        },
+        {
+          "id": "silent", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}]
+        },
+        {
+          "id": "later", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9500, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "note": "read it"}]
+        },
+        {
+          "id": "elsewhere", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "other", "type": "gate"}]
+        },
+        {
+          "id": "done", "prompt": "x", "status": "done", "step": 1, "gate_since": 9000, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}]
+        }
+      ]
+    },
+    "gate_note": {"here": "why; read it", "silent": "why", "later": "read it", "elsewhere": null, "done": null}
   }
 ]

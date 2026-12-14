@@ -455,6 +455,7 @@ impl Work<'_> {
                 "conditions",
                 "look",
             ]);
+            g.del_in("adopted", "note");
             if status == "done" {
                 g.del(&["urgent_at"]);
             }

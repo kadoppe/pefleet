@@ -88,6 +88,8 @@ struct View {
     #[serde(default)]
     for_person: BTreeMap<String, Value>,
     #[serde(default)]
+    gate_note: BTreeMap<String, Value>,
+    #[serde(default)]
     waits: BTreeMap<String, Value>,
     #[serde(default)]
     holds_up: BTreeMap<String, Vec<String>>,
@@ -236,6 +238,10 @@ fn wrong_views(case: &View) -> Vec<String> {
     for (id, expected) in &case.for_person {
         let answer = json!(goal(id).for_person());
         answers.push((format!("for_person of {id}"), expected.clone(), answer));
+    }
+    for (id, note) in &case.gate_note {
+        let answer = json!(goal(id).gate_note());
+        answers.push((format!("gate_note of {id}"), note.clone(), answer));
     }
     let waits = queue.waits(&case.config);
     for (id, expected) in &case.waits {

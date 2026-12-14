@@ -412,6 +412,7 @@ impl Goal {
         at: usize,
         commit: &str,
         reason: &str,
+        note: Option<&str>,
         asked: &[Value],
         now: Time,
     ) {
@@ -439,6 +440,10 @@ impl Goal {
         if self.is_gate() {
             // The caller refuses if another goal has what this one would hold.
             self.enter_gate(now, &[]);
+            if let Some(note) = note {
+                let note = json!({"gate": self.step_name(), "text": note});
+                self.object("adopted").insert("note".into(), note);
+            }
         } else if !reason.is_empty() {
             self.set("status", "park");
             self.set("park_reason", reason);
@@ -748,6 +753,7 @@ impl Queue {
             }
             g.push("approvals", approval);
             g.del(&["gate_since", "released", "conditions", "look"]);
+            g.del_in("adopted", "note");
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
@@ -825,6 +831,7 @@ impl Queue {
                 "idle_since",
                 "park_reason",
             ]);
+            g.del_in("adopted", "note");
         });
     }
 

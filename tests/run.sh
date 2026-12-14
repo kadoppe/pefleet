@@ -2952,7 +2952,6 @@ test_adopt_refuses_bad_arguments() {
   refused usage p adopt x "X" --steps-file "$T/steps.json" --branch feature/x
   refused usage p adopt x "X" --branch feature/x --at review
   refused "there is no step zzz" adopt zzz
-  refused "is a gate" adopt review --park "because"
   refused "needs a reason" adopt impl --park ""
   refused "unknown option: --after" adopt impl --after a
   refused "without a value: --base" adopt impl --base

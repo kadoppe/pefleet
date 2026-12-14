@@ -126,7 +126,7 @@ fn note(
             if let Some(look) = &look {
                 note += &format!(": {look}");
             }
-            if let Some(own) = own_note(goal) {
+            if let Some(own) = goal.gate_note() {
                 let mark = if look.is_some() { ";" } else { ":" };
                 note += &format!("{mark} {own}");
             }
@@ -171,7 +171,7 @@ pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<S
     let at_gate = matches!(goal.status(), Status::Gate { .. });
     let mut notes: Vec<String> = match why_parked(goal) {
         Some(why) => return Some(why),
-        None => [goal.look_again(), own_note(goal)]
+        None => [goal.look_again(), goal.gate_note()]
             .into_iter()
             .flatten()
             .filter(|_| at_gate)
@@ -197,12 +197,6 @@ fn why_parked(goal: &Goal) -> Option<String> {
         ));
     }
     truthy(reason).then(|| text(reason))
-}
-
-/// What the pipeline says about the current step
-fn own_note(goal: &Goal) -> Option<String> {
-    let step = goal.cur_step()?;
-    Some(step.get("note")).filter(|note| truthy(note)).map(text)
 }
 
 /// Why the conditions of a gate have left it to a person, unless the warnings or what there is to look at say so already

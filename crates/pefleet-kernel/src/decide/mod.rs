@@ -189,6 +189,7 @@ pub fn decide(
             at,
             commit,
             park,
+            note,
             asked,
             agent,
             uses_place,
@@ -198,6 +199,7 @@ pub fn decide(
             at: *at,
             commit,
             park: park.as_deref(),
+            note: note.as_deref(),
             asked,
             agent: agent.as_ref(),
             uses_place: uses_place.as_deref(),
@@ -447,13 +449,22 @@ impl Work<'_> {
 
     /// Tell a person that a goal waits for them.
     fn announce_gate(&mut self, id: &str) {
+        let (place, body) = self.gate_in_words(id);
+        self.log(format!("GATE {id}: waiting for a person at {place}"));
+        self.notify_gate(id, body);
+    }
+
+    fn notify_gate(&mut self, id: &str, body: String) {
+        self.notify(format!("pefleet: {id} is waiting at a gate"), body);
+    }
+
+    /// The gate of a goal for the log, and for a notification
+    fn gate_in_words(&self, id: &str) -> (String, String) {
         let goal = self.goal(id);
         let label = goal.step_label();
         let mut body = label.clone();
-        if let Some(step) = goal.cur_step()
-            && crate::json::truthy(step.get("note"))
-        {
-            body += &format!("  {}", crate::json::text(step.get("note")));
+        if let Some(note) = goal.gate_note() {
+            body += &format!("  {note}");
         }
         let warned = goal.warned();
         if !warned.is_empty() {
@@ -477,8 +488,7 @@ impl Work<'_> {
             place += &format!(" ({reason})");
             body += &format!("  ({reason})");
         }
-        self.log(format!("GATE {id}: waiting for a person at {place}"));
-        self.notify(format!("pefleet: {id} is waiting at a gate"), body);
+        (place, body)
     }
 
     /// What a command says when the next round goes on with a goal

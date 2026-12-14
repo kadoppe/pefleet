@@ -1552,6 +1552,10 @@ current one. That is not history, but it keeps the promise that goals which buil
 start from a fixed commit. Nothing else is made up: there is no token and no request, so nobody can
 accept a step that the worker was never given.
 
+Whoever takes work over often knows why it needs a person now. At a work step, the goal can be parked with that reason.
+At a gate, it waits for a person anyway, so the reason becomes a note beside the one of the pipeline. It belongs to that
+one stop, and not to the step: once the person has decided, it is answered, and after a rejection the work is another.
+
 An agent is taken over by renaming it, because the orchestrator finds workers by a name that follows
 from the goal ID. The terminal guarantees that the name is unique, so the rename is also the claim.
 It comes before the write to the queue, and both happen under the queue lock. The other way round,
