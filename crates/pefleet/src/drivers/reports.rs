@@ -236,7 +236,7 @@ impl Reports {
 }
 
 /// `2.1.346 (Claude Code)`
-fn version(answer: &str) -> Option<[u32; 3]> {
+pub(super) fn version(answer: &str) -> Option<[u32; 3]> {
     let mut parts = answer.split_whitespace().next()?.split('.');
     let mut next = || parts.next()?.parse().ok();
     Some([next()?, next()?, next()?])
@@ -383,7 +383,7 @@ impl Look {
     pub fn trouble(&self) -> String {
         match (&self.listed, self.has_started()) {
             (Listed::Missing | Listed::Unclear(_), false) => {
-                "nothing has reported it. Maybe it asks whether to trust the directory".into()
+                "nothing has reported it. Maybe it shows its first-run screen, wants a login, or asks whether to trust the directory".into()
             }
             (_, false) => "no hook has reported. Maybe hooks are switched off (disableAllHooks, --bare, managed settings)".into(),
             (Listed::Missing, true) => "claude agents --json does not list it".into(),

@@ -8,7 +8,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use pefleet_kernel::insights::find;
 use pefleet_kernel::json::{Map, alt, get, text, truthy};
+use pefleet_kernel::past::Past;
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
 use serde_json::{Value, json};
@@ -19,8 +21,8 @@ use crate::drivers::{self, Presence, terminals};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, allow, author, daemon, doctor, facts, files, history, launch, list, opened, orchestrate,
-    queue_check, rounds, state, stop, times, tokens, top, wait,
+    adopt, allow, author, daemon, doctor, facts, files, history, insights, launch, list, opened,
+    orchestrate, queue_check, rounds, state, stop, times, tokens, top, wait,
 };
 
 /// The help
@@ -62,6 +64,10 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
+    if *command == "top" {
+        // A thread that nobody waits for at the end takes the settings along.
+        return show_top(engine, rest);
+    }
     let done = run_command(&mut engine, command, rest);
     // Whatever came of it ends for this reason, and the person has to hear it.
     match engine.settings.refusal.get() {
@@ -82,7 +88,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "opened" => show_opened(engine, rest),
         "state" => show_state(engine, rest),
         "times" => show_times(engine, rest),
-        "top" => show_top(engine, rest),
+        "insights" => show_insights(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
@@ -111,22 +117,36 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
     }
 }
 
-fn show_top(engine: &Engine, rest: &[&str]) -> Done {
-    const USAGE: &str = "usage: top --from FILE [--still]";
+fn show_top(engine: Engine, rest: &[&str]) -> Done {
+    const USAGE: &str = "usage: top [--from FILE] [--no-text] [--still]";
     let mut options = Options::of(rest);
-    let (mut from, mut still) = (None, false);
+    let (mut from, mut texts, mut still) = (None, true, false);
     while let Some(option) = options.pop() {
         match option {
             "--still" => still = true,
+            "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
             _ => return told(USAGE),
         }
     }
-    let Some(from) = from else {
-        return told(USAGE);
+    let from = match from {
+        Some(file) => top::From::File {
+            path: engine.settings.here.join(file),
+            texts,
+        },
+        None => {
+            need_queue(&engine)?;
+            let state = engine.settings.command("state");
+            if !top::has_terminal() {
+                return told(format!(
+                    "top needs a terminal to show something in. For programs, this prints the same as JSON: {state}"
+                ));
+            }
+            let mut watcher = state::Watcher::new(engine.settings, texts);
+            top::From::Look(Box::new(move |span| watcher.look(span)))
+        }
     };
-    let from = engine.settings.here.join(from);
-    match top::run(&from, still, local_time) {
+    match top::run(from, still, local_time) {
         Ok(top::End::Left) => Ok(()),
         Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
         Err(why) => told(why),
@@ -237,9 +257,10 @@ pub fn failure(halt: impl Into<Halt>) -> Failure {
             kind: Kind::Problems,
             text,
         }) => Failure::Lines(text),
-        Halt::Refused(Refusal { text: why, .. }) | Halt::Overtaken(why) | Halt::Crash(why) => {
-            Failure::Told(why)
-        }
+        Halt::Refused(Refusal { text: why, .. })
+        | Halt::Overtaken(why)
+        | Halt::NoQueue(why)
+        | Halt::Crash(why) => Failure::Told(why),
         Halt::Stopped => Failure::Exit(stop::exit_code()),
     }
 }
@@ -480,6 +501,11 @@ fn gates(engine: &Engine) -> Done {
             // Also why the gate is up to a person. A record of another stop says nothing about this one.
             "conditions": goal.conditions().map_or(&Value::Null, |_| goal.get("conditions")),
             "ask_person": goal.asks_person(),
+            // What a check of a later step has asked about, if the goal is back here because nobody has looked
+            "look": match goal.get("look") {
+                Value::Null => Value::Null,
+                look => json!({"check": get(look, "check"), "text": get(look, "text")}),
+            },
         });
         say(&line.to_string());
     }
@@ -580,7 +606,7 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
     let settings = &engine.settings;
     let past = history::since(&settings.home, 0).unwrap_or_else(|why| {
         complain(&format!("pefleet: {why}. The past is missing"));
-        history::Past::default()
+        Past::default()
     });
     // After the history, so that a goal that moves meanwhile shows where it is, and not where it was.
     let queue = match need_queue(engine) {
@@ -589,9 +615,54 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
         Err(other) => return Err(other),
     };
     let daemon = daemon::running(&settings.home);
-    let found = state::object(settings, queue.as_ref(), &past, daemon, now(), &ask);
+    let sessions = &mut state::Sessions::default();
+    let found = state::object(
+        settings,
+        queue.as_ref(),
+        &past,
+        daemon,
+        sessions,
+        now(),
+        &ask,
+    );
     say(&found.to_string());
     queue.map(drop).map_err(Failure::Told)
+}
+
+/// Print what goals under way waited for in a period, and what may be worth a change.
+fn show_insights(engine: &Engine, words: &[&str]) -> Done {
+    const USAGE: &str =
+        "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM\"] [--until TIME] [--json]";
+    need_queue(engine)?;
+    let (mut json, mut since, mut until) = (false, "24h", None);
+    let mut words = Options::of(words);
+    while let Some(word) = words.pop() {
+        match word {
+            "--json" => json = words.flag(word)?,
+            "--since" => since = words.value_of(word)?,
+            "--until" => until = Some(words.value_of(word)?),
+            _ => return told(USAGE),
+        }
+    }
+    // The queue first: what moves after that is in the history, with its time.
+    let now = now();
+    let queue = engine.store.read()?;
+    let Some(period) = insights::period(since, until, now) else {
+        return told(USAGE);
+    };
+    if period.from >= period.to {
+        return told("the time of --since has to be before that of --until, and not in the future");
+    }
+    let settings = &engine.settings;
+    let past = history::since(&settings.home, 0)?;
+    let found = find(&past, &queue, &settings.kernel, period, now);
+    if json {
+        say(&json!(found).to_string());
+    } else {
+        let text = insights::in_words(&found, period, &history::path(&settings.home));
+        say(text.trim_end_matches('\n'));
+    }
+    Ok(())
 }
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {

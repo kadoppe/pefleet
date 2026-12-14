@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::common::pty::Pty;
 use crate::common::{Stage, executable, read, repository, root, run_git, script, write};
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
@@ -132,6 +133,17 @@ impl Scene {
         Daemon(start(command, &file.unwrap()))
     }
 
+    /// Start `top` in a terminal of 150 x 44. It ends with the test at the latest.
+    #[track_caller]
+    pub fn top(&self) -> (Pty, Daemon) {
+        let pty = Pty::new();
+        let mut command = self.pefleet("top");
+        pty.give_to(&mut command);
+        command.stderr(File::create(self.stage.stub.join("top.said")).unwrap());
+        let top = Daemon(command.spawn().unwrap());
+        (pty, top)
+    }
+
     /// Why `run` refuses to start is not in the log.
     fn said_by_run(&self) -> PathBuf {
         self.stage.stub.join("run.said")
@@ -248,6 +260,10 @@ impl Scene {
         self.stage.behave(&format!("pf-{id}"), behavior);
     }
 
+    pub fn has_request(&self, id: &str) -> bool {
+        !read(&self.stage.stub.join(format!("token.pf-{id}"))).is_empty()
+    }
+
     /// A worker that was left `working` declares its step done.
     #[track_caller]
     pub fn finish(&self, id: &str) {
@@ -305,6 +321,11 @@ impl Scene {
     pub fn prompts(&self, id: &str) -> usize {
         let call = format!("agent prompt pf-{id} ");
         self.stage.count("calls.log", &call)
+    }
+
+    /// What the stand-in for Herdr was asked so far
+    pub fn terminal_calls(&self) -> Vec<String> {
+        self.stage.calls("calls.log")
     }
 
     /// How many places were opened for workers

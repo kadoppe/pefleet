@@ -16,9 +16,10 @@
 | `tick` | Run a single round |
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
-| `top --from FILE [--still]` | Show the state of a queue on the whole screen. See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
+| `top [--from FILE] [--no-text] [--still]` | Show the queue on the whole screen, and keep up with it. `--no-text` leaves out what the workers run. See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
 | `state [--span 3h] [--work]` | Print everything about the queue as one JSON object. See [The whole queue for other programs](REPORTS.md#the-whole-queue-for-other-programs) |
 | `times [id] [--tokens] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](REPORTS.md#where-the-time-goes). With `--tokens`, show what they have used. See [Tokens](REPORTS.md#tokens) |
+| `insights [--since TIME] [--until TIME] [--json]` | Show what goals under way waited for in a period, who had it, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](TEAM.md#sharing-with-a-team) |
 | `approve <id>` | Approve a gate. Refused during an errand |
@@ -70,9 +71,12 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 - What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. One that nothing here needs is never mentioned.
 - It looks at what the unfinished goals use. Without any, it looks at what the first one would get from the settings.
-- It cannot know whether the agent is logged in, trusts the directory and has enough permissions. It says where to look.
-- The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several.
+- It asks Claude Code whether you are logged in, with `claude auth status`, in each directory that goals start from. An API key, a token, an `apiKeyHelper` and another provider such as Bedrock count as a login. Whether the key is valid, nobody asks. Claude Code may renew its login on this occasion, and create its own configuration file if there is none.
+- It cannot tell about the login, and says so, if Claude Code is older than 2.1.325 or gives another answer. The same goes if Claude Code knows of no login, but a key may come from where `claude auth status` does not look: the `env` of a project's `.claude/settings.json`, or `--settings` in the arguments of the agent.
+- It cannot know whether the agent trusts the directory and has enough permissions. It says where to look.
+- The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several. It may also have another environment, so a login that is only a variable there or here can be missed or mistaken.
 - It calls `gh auth status` if a goal or a pipeline of your own needs the GitHub CLI. That asks GitHub, and it fails if the account in use has trouble on any host.
+- It says if the program for notifications is missing. Whether one that is there can show them, it cannot know: `notify-send` fails without a desktop. This stops no goal.
 - If a setting is invalid, it prints only that, like every other command. Repair it first.
 
 ## queue.json
@@ -109,17 +113,18 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
-| `released` | `true` at a gate with `hold` that the goal reached without its resources |
+| `released` | `true` at a gate with `hold` where the goal does not have its resources |
 | `urgent_at` | When a person marked the goal as [urgent](CONCEPTS.md#putting-a-goal-first). Absent if it is not |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
 | `times` | How long the goal has spent where. See [Where the time goes](REPORTS.md#where-the-time-goes) |
 | `usage` | The requests that the worker was given, with their steps, and what was used for them once the goal is done. See [Tokens](REPORTS.md#tokens) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
-| `watching`, `watched_at` | What the watchers found at this stop, and when they last ran |
+| `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix |
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves), also the commit and what they said |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
+| `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](PIPELINES.md#back-to-the-gate) |
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 
@@ -202,6 +207,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | **Stall detection** | | |
 | `PEFLEET_IDLE_GRACE_SECS` | `120` | Seconds of silence before an idle worker counts as stalled |
 | `PEFLEET_STALL_SECS` | `300` | Seconds of silence before a busy worker counts as stalled. `0` turns this off |
+| `PEFLEET_DIALOG_SECS` | `180` | How long a worker may be [at a dialog](OPERATING.md#a-worker-at-a-dialog) before its goal is parked. `0` parks at once |
 | `PEFLEET_COMMAND_WAIT` | `1` | Tell a worker that waits for a command or the model apart from a stalled one |
 | `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command or the model counts as a stall. `0` means no limit |
 | `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript, and read the [tokens](REPORTS.md#tokens) from it |

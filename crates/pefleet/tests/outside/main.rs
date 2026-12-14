@@ -11,4 +11,5 @@ mod extensions;
 mod gates;
 mod goals;
 mod landing;
+mod top;
 mod worktrees;

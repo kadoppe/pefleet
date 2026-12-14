@@ -2,14 +2,17 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, UNIX_EPOCH};
 
 use common::{DAY, Session, Stage, expect, now, put, read, run, write};
-use pefleet::history::{self, Past};
+use pefleet::history;
 use pefleet::settings::Settings;
-use pefleet::state::{self, Ask};
+use pefleet::state::{self, Ask, Sessions};
 use pefleet_kernel::Queue;
+use pefleet_kernel::past::Past;
 use serde_json::{Value, json};
 
 const NOW: i64 = DAY + 10_000;
@@ -38,7 +41,8 @@ fn goal(id: &str, status: &str, step: usize, place: Option<(&str, i64)>, more: V
 
 fn object(settings: &Settings, goals: &Value, past: &Past, ask: &Ask) -> Value {
     let queue = Queue::from_json(json!({"goals": goals})).unwrap();
-    state::object(settings, Ok(&queue), past, Some(42), NOW, ask)
+    let sessions = &mut Sessions::default();
+    state::object(settings, Ok(&queue), past, Some(42), sessions, NOW, ask)
 }
 
 fn ask(span: i64, texts: bool) -> Ask {
@@ -180,7 +184,7 @@ fn scene(stage: &Stage) -> (Value, Past) {
             ("land", 3, None),
         ),
         moved(DAY + 200, "remove", "gone", None, ("land", 3, None)),
-        history::run(DAY + 8000, 42, "0.7.0", 1),
+        history::run(DAY + 8000, 42, "0.7.0", 1, &BTreeMap::new()),
         moved(
             DAY + 8000,
             "launch",
@@ -235,11 +239,11 @@ fn the_object_is_this_one() {
     assert_eq!(pulse.as_array().unwrap().len(), 720);
     assert_eq!(
         filled(&pulse),
-        "518: 1, 519: 1, 539: 1, 699: 1, 709: 1, 713: 1, 717: 1, 718: 1"
+        "518: 1, 519: 1, 539: 1, 699: 1, 709: 1, 713: 1, 716: 1, 717: 1"
     );
     let busy = &mut found["goals"][1]["activity"];
     assert_eq!(busy.as_array().unwrap().len(), 60);
-    assert_eq!(filled(&busy.take()), "43: 1, 44: 1, 58: 1, 59: 4");
+    assert_eq!(filled(&busy.take()), "43: 1, 44: 1, 58: 2, 59: 3");
 
     // A line for each thing that a person would want to compare
     let mut text = String::new();
@@ -302,6 +306,34 @@ fn a_check_that_does_not_end_needs_a_person() {
 }
 
 #[test]
+fn a_worker_at_a_dialog_needs_a_person_also_on_an_errand() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let errand = json!({"key": "k", "watcher": "w/x", "text": "fix", "at": DAY, "sent_at": DAY});
+    let dialog = json!({"why": "dialog", "since": DAY + 9, "gate": null, "commit": null,
+        "text": "the agent is waiting for an approval or an answer"});
+    for (status, step, more) in [
+        ("running", 0, json!({})),
+        ("gate", 2, json!({"gate_since": DAY, "errand": errand})),
+        (
+            "done",
+            3,
+            json!({"done_at": DAY, "errand": errand, "watching": {"w/x": {"note": "look"}}}),
+        ),
+    ] {
+        let need = |more: Value| {
+            let goals = json!([goal("a", status, step, None, more)]);
+            let found = object(&settings, &goals, &Past::default(), &Ask::default());
+            find(&found, "a")["needs_person"].clone()
+        };
+        assert_eq!(need(more.clone()), Value::Null, "{status}");
+        let mut asks = more;
+        asks["dialog_since"] = json!(DAY + 9);
+        assert_eq!(need(asks), dialog, "{status}");
+    }
+}
+
+#[test]
 fn a_gate_needs_a_person_only_if_its_conditions_leave_it_to_one() {
     let stage = Stage::new();
     let settings = stage.settings(&[]);
@@ -315,6 +347,19 @@ fn a_gate_needs_a_person_only_if_its_conditions_leave_it_to_one() {
     assert_eq!(asking, Value::Null);
     let left = json!({"gate": "review", "since": DAY, "state": "person", "name": "gate/x", "why": "too large"});
     assert_eq!(need(left)["text"], "read the diff; gate/x: too large");
+}
+
+#[test]
+fn a_goal_that_is_back_at_its_gate_says_what_to_look_at() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let why = "look again (c/land): it has changed";
+    let more = json!({"gate_since": DAY, "conditions": {"gate": "review", "since": DAY, "state": "person", "why": why},
+        "look": {"check": "c/land", "text": "it has changed", "commit": "abc", "at": 5}});
+    let goals = json!([goal("a", "gate", 2, None, more)]);
+    let found = object(&settings, &goals, &Past::default(), &Ask::default());
+    let text = &find(&found, "a")["needs_person"]["text"];
+    assert_eq!(*text, format!("{why}; read the diff"));
 }
 
 #[test]
@@ -356,9 +401,9 @@ fn the_limit_is_that_of_the_daemon_that_runs() {
     let settings = stage.settings(&[("PEFLEET_MAX_PARALLEL", "5")]);
     let home = common::Temp::new();
     let lines = [
-        history::run(DAY, 42, "0.6.1", 9),
+        history::run(DAY, 42, "0.6.1", 9, &BTreeMap::new()),
         history::stop(DAY + 1, 42),
-        history::run(DAY + 2, 42, "0.7.0", 0),
+        history::run(DAY + 2, 42, "0.7.0", 0, &BTreeMap::new()),
     ];
     let goals = json!([goal("a", "pending", 0, None, json!({}))]);
     let with = |lines: &[Value]| {
@@ -377,6 +422,134 @@ fn the_limit_is_that_of_the_daemon_that_runs() {
     assert_eq!(with(&lines[..2]), (unknown, json!(5), 0));
     let known = json!({"pid": 42, "version": "0.7.0", "since": DAY + 2});
     assert_eq!(with(&lines[2..]), (known, json!(0), 1));
+}
+
+/// What an object with the goals says at a time, and whether it is the same as if everything had been read anew
+fn look(settings: &Settings, goals: &Value, sessions: &mut Sessions, now: i64) -> Value {
+    let queue = Queue::from_json(json!({"goals": goals})).unwrap();
+    let with = |sessions: &mut Sessions| {
+        let past = &Past::default();
+        state::object(
+            settings,
+            Ok(&queue),
+            past,
+            None,
+            sessions,
+            now,
+            &ask(3600, true),
+        )
+    };
+    let found = with(sessions);
+    assert_eq!(found, with(&mut Sessions::default()), "at {now}");
+    found
+}
+
+#[test]
+fn a_later_look_knows_what_an_earlier_one_has_read() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let file = stage.dir.join("s.jsonl");
+    let goals = |started: i64| {
+        let more = json!({"token": "0a1b", "started_at": DAY + started, "pane": "p",
+            "transcript": file.display().to_string(), "transcript_token": "0a1b"});
+        json!([goal(
+            "a",
+            "running",
+            0,
+            Some(("working", DAY + started)),
+            more
+        )])
+    };
+    let mut sessions = Sessions::default();
+    let mut tool = |goals: &Value, now| {
+        let found = look(&settings, goals, &mut sessions, now);
+        let doing = &find(&found, "a")["doing"];
+        (doing["tool"].clone(), doing["open"].clone())
+    };
+    let command = || json!({"command": "make"});
+    let session = Session::new(5000, "0a1b").calls(5001, "t1", "Bash", command());
+    write(&file, &session.text());
+    assert_eq!(tool(&goals(5000), NOW), (json!("bash"), json!(true)));
+    // The result of a call that was read before
+    let session = session.answers(9000, "t1", json!({}));
+    write(&file, &session.text());
+    assert_eq!(tool(&goals(5000), NOW + 1), (json!("bash"), json!(false)));
+    let agent = Session::new(9100, "0a1b").calls(9101, "t2", "Grep", command());
+    write(&stage.dir.join("s/subagents/agent-1.jsonl"), &agent.text());
+    assert_eq!(tool(&goals(5000), NOW + 2), (json!("grep"), json!(true)));
+    // Another request in the same session
+    assert_eq!(tool(&goals(9500), NOW + 3), (Value::Null, Value::Null));
+    // Another file with the same name, which is shorter
+    let other = Session::new(9600, "0a1b").calls(9601, "t3", "Read", command());
+    write(&file, &other.text());
+    assert_eq!(tool(&goals(9500), NOW + 4), (json!("read"), json!(true)));
+    // Much later, what is old is gone from the last hour.
+    assert_eq!(tool(&goals(9500), NOW + 9000), (json!("read"), json!(true)));
+}
+
+#[test]
+fn a_transcript_that_is_not_there_is_not_searched_for_all_the_time() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let more = json!({"token": "0a1b", "started_at": DAY + 9000, "pane": "p", "workdir": "/w"});
+    let goals = json!([goal("a", "running", 0, Some(("working", DAY + 9000)), more)]);
+    let queue = Queue::from_json(json!({"goals": goals})).unwrap();
+    let mut sessions = Sessions::default();
+    let mut record_at = |now| {
+        let past = &Past::default();
+        let found = state::object(
+            &settings,
+            Ok(&queue),
+            past,
+            None,
+            &mut sessions,
+            now,
+            &Ask::default(),
+        );
+        find(&found, "a")["record_at"].clone()
+    };
+    assert_eq!(record_at(NOW), Value::Null);
+    let file = stage.dir.join("projects/-w/s.jsonl");
+    write(&file, &Session::new(9001, "0a1b").text());
+    assert_eq!(record_at(NOW + 4), Value::Null);
+    assert_eq!(record_at(NOW + 5), DAY + 9001);
+    // Once it is known, every look sees what is new.
+    write(&file, &Session::new(9001, "0a1b").says(9002, "x").text());
+    assert_eq!(record_at(NOW + 6), DAY + 9002);
+}
+
+#[test]
+fn a_record_stays_in_its_part_while_time_goes_on() {
+    let stage = Stage::new();
+    fs::create_dir(stage.home()).unwrap();
+    let settings = stage.settings(&[]);
+    let (goals, _) = scene(&stage);
+    let counts = |now| {
+        let found = look(&settings, &goals, &mut Sessions::default(), now);
+        found["pulse"]["counts"].as_array().unwrap().clone()
+    };
+    let first = counts(NOW);
+    assert_eq!(counts(NOW + 4), first);
+    assert_eq!(counts(NOW + 5)[..719], first[1..]);
+}
+
+#[test]
+fn a_queue_that_could_not_be_read_is_read_again_although_it_is_the_same() {
+    let stage = Stage::new();
+    put(&stage, &json!([goal("a", "pending", 0, None, json!({}))]));
+    let mut watcher = state::Watcher::new(stage.settings(&[]), false);
+    let allow = |mode| {
+        fs::set_permissions(stage.queue(), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o000);
+    if fs::read(stage.queue()).is_ok() {
+        return; // Nothing is forbidden to root.
+    }
+    assert_ne!(watcher.look(3600)["queue"]["problem"], Value::Null);
+    allow(0o644);
+    let found = watcher.look(3600);
+    assert_eq!(found["queue"]["problem"], Value::Null);
+    assert_eq!(find(&found, "a")["status"], "pending");
 }
 
 // --- The command ------------------------------------------------------------------

@@ -44,9 +44,10 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
 /// How to look after a queue is not part of it.
 fn briefing(settings: &Settings) -> String {
     format!(
-        "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in {}. `{}` lists the commands.",
+        "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in {}. `{}` lists the commands. If the person asks what slows them down, run `{}`.",
         settings.home.display(),
-        settings.command("help")
+        settings.command("help"),
+        settings.command("insights --json")
     )
 }
 
