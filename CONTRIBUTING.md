@@ -23,10 +23,10 @@ cargo test --workspace
 # The same, but eight test programs side by side, which takes much less time
 tests/cargo.sh
 
-# Only one crate, one file of tests, or tests with "lock" in their name
+# Only one crate, the tests in one file of tests/parts, or those of the parts with "lock" in their name
 cargo test -p pefleet-kernel
-cargo test -p pefleet --test terminals
-cargo test -p pefleet lock
+cargo test -p pefleet --test parts terminals::
+cargo test -p pefleet --test parts lock
 
 # The whole program from outside, as far as these tests are in Rust
 cargo test -p pefleet --test outside
@@ -35,7 +35,7 @@ cargo test -p pefleet --test outside
 tests/extensions.sh
 
 # The others: those about a terminal on each stand-in, and the general ones once
-cargo build --release
+cargo build
 tests/run.sh
 
 # Only one of the groups: general, herdr, rex, tmux or orca
@@ -54,7 +54,7 @@ tests/run.sh --slowest 10
 TEST_JOBS=1 tests/run.sh
 ```
 
-`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
+`tests/run.sh` tests `target/debug/pefleet` as it is, so build it again after a change. `cargo test -p pefleet` builds it too, so do not call it while `tests/run.sh` runs, which fails then. The tests take as long with a release build, and that one costs far more time to make, so only CI and the release test it. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
 
 `crates/pefleet/tests/outside/update.rs` is about updates: an older pefleet begins with a queue, and yours goes on with it. `PEFLEET_BEFORE` is the absolute path of the older one, in its unpacked archive, because it needs the files beside it. Without the variable, these tests pass without testing anything, and only `--nocapture` shows that. CI runs them on Linux with the newest release. If you change what is in the queue, or what passes between the daemon, its workers and the commands, run them yourself:
 
@@ -100,7 +100,7 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 
 - **Tests that fail without it.** Try that for each new one.
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
-  - A driver or another part of the program: `crates/pefleet/tests/`, or next to the code if it is private.
+  - A driver or another part of the program: `crates/pefleet/tests/parts/`, or next to the code if it is private. A new file there needs a `mod` in `main.rs`. Each file directly in `crates/pefleet/tests/` is a program of its own, and all of pefleet is linked into it again after every change. So only a test that needs a process for itself belongs there.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
@@ -239,9 +239,9 @@ To try the workflow without a release, start it by hand on GitHub. It then build
 
 ```text
 crates/pefleet-kernel/       the rules: what happens to a queue of goals
-crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which,
-                             and tests/outside/ has tests for the whole program. tests/promised/ has what people
-                             use it with, and no file there changes after a release
+crates/pefleet/              the program around them. Its tests/parts/ has tests for the parts, with layers.rs,
+                             which says which module may use which, and tests/outside/ those for the whole program.
+                             tests/promised/ has what people use it with, and no file there changes after a release
 spec/                        the rules as data, for any implementation
 extensions/                  checks, watchers and conditions for gates that come with pefleet
 pipelines/, prompts/         pipelines and their requests

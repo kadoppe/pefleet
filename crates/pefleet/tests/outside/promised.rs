@@ -1,6 +1,6 @@
 //! What docs/STABILITY.md promises, seen by those who use it: the scripts and the steps in `tests/promised/` go on
 //! working as they are. None of those files changes once it was in a release, so if a test here fails, repair pefleet and
-//! not the file. `tests/promised.rs` is about the names.
+//! not the file. `parts/promised.rs` is about the names.
 
 use std::fs;
 

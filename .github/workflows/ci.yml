@@ -93,6 +93,7 @@ jobs:
       - run: tests/run.sh --group "$GROUP"
         env:
           GROUP: ${{ matrix.group }}
+          PEFLEET_UNDER_TEST: target/release/pefleet   # what people get, and not the debug build that is the default
 
   # The newest release begins with a queue, and this version goes on with it. The tests pass without testing anything if
   # PEFLEET_BEFORE is not set, so it is set here, and they fail if nothing is there.

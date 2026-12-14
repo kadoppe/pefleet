@@ -1,0 +1,577 @@
+//! Commands that get wrong arguments, or a queue that cannot be read. `texts.rs` has what they print otherwise,
+//! and `tests/run.sh` what they do.
+
+use crate::common;
+
+use common::{Stage, executable, outcome, put, read, root, run, write};
+use pefleet_kernel::problems::unknown_keys;
+use serde_json::{Value, json};
+
+fn ask(stage: &Stage, words: &[&str]) -> (Option<i32>, String) {
+    let outcome = run(stage, "herdr", words, "");
+    (outcome.code, outcome.out + &outcome.err)
+}
+
+#[test]
+fn mistakes_in_the_arguments_are_explained() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "status": "gate"}]),
+    );
+    let before = read(&stage.queue());
+    for (words, why) in [
+        (&["approve"][..], "usage: approve <id>"),
+        (&["rm", ""], "usage: rm <id>"),
+        (&["done"], "an ID is required"),
+        (
+            &["add", "b", "x", "--after"],
+            "unknown option, or one without a value: --after",
+        ),
+        (
+            &["reject", "a", "x", "--to"],
+            "unknown option, or one without a value: --to",
+        ),
+        (
+            &["add", "b", "x", "--timeout-min", "soon"],
+            "cannot parse the arguments",
+        ),
+        // Decided with the kernel: a limit that nobody can calculate with does not get into the queue.
+        (
+            &["add", "b", "x", "--timeout-min", "\"soon\""],
+            "cannot read queue.json: b: timeout_min: not a number",
+        ),
+        (
+            &["reject", "a", "-"],
+            "the feedback is empty: standard input",
+        ),
+        (
+            &["opened", "--since", "yesterday"],
+            "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]",
+        ),
+        (
+            &["opened", "--since", "1d", "--since", "2d"],
+            "option given twice: --since",
+        ),
+        (
+            &["add", "b", "x", "--base", "main", "--base", "next"],
+            "option given twice: --base",
+        ),
+        (
+            &["add", "b", "x", "--setup", "", "--setup", "make"],
+            "option given twice: --setup",
+        ),
+        (
+            &[
+                "add",
+                "b",
+                "x",
+                "--pipeline",
+                "full-pr",
+                "--pipeline",
+                "quick-pr",
+            ],
+            "option given twice: --pipeline",
+        ),
+        (
+            &["reject", "a", "x", "--to", "one", "--to", "two"],
+            "option given twice: --to",
+        ),
+    ] {
+        assert_eq!(ask(&stage, words), (Some(1), format!("pefleet: {why}\n")));
+    }
+    assert_eq!(read(&stage.queue()), before);
+}
+
+/// The prompt that a goal has in the queue
+fn prompt(stage: &Stage, id: &str) -> Value {
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let mut goals = queue["goals"].as_array().unwrap().iter();
+    goals.find(|goal| goal["id"] == id).unwrap()["prompt"].clone()
+}
+
+#[test]
+fn a_prompt_comes_from_a_file_or_the_standard_input() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let brief = "# Don't \"guess\"\n\n$(x) `y`\n--first\n";
+    let wanted = json!(brief.trim_end());
+    write(&stage.dir.join("notes/brief.md"), brief);
+    write(
+        &stage.dir.join("marked.md"),
+        &format!("\u{feff}{brief}\r\n"),
+    );
+    for (id, words, input) in [
+        ("file", &["--prompt-file", "DIR/notes/brief.md"][..], "no"),
+        ("marked", &["--prompt-file", "DIR/marked.md"], ""),
+        ("input", &["--prompt-file", "-"], brief),
+        // Without a prompt in between, the options can have any order.
+        (
+            "last",
+            &["--ask-person", "--setup", "", "--prompt-file", "-"],
+            brief,
+        ),
+    ] {
+        let words = [&["add", id], words].concat();
+        let outcome = run(&stage, "herdr", &words, input);
+        assert_eq!(outcome.code, Some(0), "{words:?}: {}", outcome.err);
+        assert_eq!(prompt(&stage, id), wanted, "{words:?}");
+    }
+
+    // The path starts where the person is, and not at the top of the repository.
+    let mut command = stage.command(executable(), "herdr");
+    let notes = stage.dir.join("notes");
+    command.current_dir(&notes).env("PWD", &notes);
+    command.args(["add", "here", "--prompt-file", "brief.md"]);
+    let outcome = outcome(&stage, command, "");
+    assert_eq!(outcome.code, Some(0), "{}", outcome.err);
+    assert_eq!(prompt(&stage, "here"), wanted);
+
+    assert_eq!(ask(&stage, &["add", "other", "x"]).0, Some(0));
+    let change = ["change", "other", "--prompt-file", "DIR/notes/brief.md"];
+    assert_eq!(ask(&stage, &change).0, Some(0));
+    assert_eq!(prompt(&stage, "other"), wanted);
+}
+
+#[test]
+fn a_prompt_can_begin_like_the_option_for_a_file() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    for (id, text) in [
+        ("a", "--prompt-file is refused for a directory. Repair that"),
+        ("b", "--prompt-file\nis refused"),
+        ("c", "--prompt-file=x is refused"),
+        ("d", "--prompt-files"),
+    ] {
+        assert_eq!(ask(&stage, &["add", id, text]).0, Some(0), "{text}");
+        assert_eq!(prompt(&stage, id), text);
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_a_prompt_changes_nothing() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([
+            {"id": "new", "prompt": "x", "status": "pending"},
+            {"id": "stuck", "prompt": "x", "status": "park", "step": 0, "steps": [{"name": "one", "prompt": "x"}]},
+        ]),
+    );
+    let before = read(&stage.queue());
+    write(&stage.dir.join("good"), "x");
+    write(&stage.dir.join("empty"), "");
+    write(&stage.dir.join("blank"), " \n\n");
+    write(&stage.dir.join("long"), &"x".repeat(100_001));
+    std::fs::write(stage.dir.join("latin"), b"caf\xe9").unwrap();
+    std::fs::write(stage.dir.join("utf-16"), b"a\0b\0").unwrap();
+    for (command, what) in [
+        (&["add", "b"][..], "prompt"),
+        (&["adopt", "b", "--branch", "x"], "prompt"),
+        (&["change", "new"], "prompt"),
+        (&["reject", "stuck"], "feedback"),
+        (&["continue", "stuck"], "text"),
+    ] {
+        for (file, why) in [
+            (
+                "DIR/gone",
+                "cannot read the {}: DIR/gone: No such file or directory (os error 2)",
+            ),
+            ("DIR/empty", "the {} is empty: DIR/empty"),
+            ("DIR/blank", "the {} is empty: DIR/blank"),
+            (
+                "DIR/long",
+                "the {} is too long: DIR/long (100001 bytes, at most 100000). Keep the long part in a file, and let the text only name that file",
+            ),
+            ("-", "the {} is empty: standard input"),
+            ("DIR/latin", "the {} is not text in UTF-8: DIR/latin"),
+            ("DIR/utf-16", "the {} is not text in UTF-8: DIR/utf-16"),
+            ("", "--prompt-file needs the name of a file"),
+        ] {
+            let words = [command, &["--prompt-file", file]].concat();
+            let why = format!("pefleet: {}\n", why.replace("{}", what));
+            assert_eq!(ask(&stage, &words), (Some(1), why), "{words:?}");
+        }
+    }
+    let file = ["--prompt-file", "DIR/good"];
+    let missing = "unknown option, or one without a value: --prompt-file";
+    for (words, why) in [
+        (
+            [&["add", "b", "y"], &file[..]].concat(),
+            "give the prompt in the command or with --prompt-file, not both",
+        ),
+        (
+            [&["change", "new", "--prompt", "y"], &file[..]].concat(),
+            "give the prompt in the command or with --prompt-file, not both",
+        ),
+        (
+            [&["reject", "stuck", "-"], &file[..]].concat(),
+            "give the feedback in the command or with --prompt-file, not both",
+        ),
+        (
+            [&["continue", "stuck", "y"], &file[..]].concat(),
+            "give the text in the command or with --prompt-file, not both",
+        ),
+        (
+            [&["add", "b"], &file[..], &file[..]].concat(),
+            "option given twice: --prompt-file",
+        ),
+        (
+            vec!["add", "b", "-"],
+            "to read the prompt from standard input, use --prompt-file -",
+        ),
+        (
+            vec!["change", "new", "--prompt", "-"],
+            "to read the prompt from standard input, use --prompt-file -",
+        ),
+        (
+            vec!["continue", "stuck", "-"],
+            "to read the text from standard input, use --prompt-file -",
+        ),
+        // Nobody has to wait for the standard input to hear of this.
+        (
+            vec!["add", "b", "--prompt-file", "-", "--nope"],
+            "unknown option: --nope",
+        ),
+        (vec!["add", "b", "--prompt-file"], missing),
+        (vec!["continue", "stuck", "--prompt-file"], missing),
+        (
+            vec!["add", "b", "--prompt-file=DIR/good"],
+            "unknown option: --prompt-file=DIR/good",
+        ),
+        (
+            vec!["continue", "stuck", "--prompt-file=DIR/good"],
+            "unknown option: --prompt-file=DIR/good",
+        ),
+    ] {
+        let why = format!("pefleet: {why}\n");
+        assert_eq!(ask(&stage, &words), (Some(1), why), "{words:?}");
+    }
+    assert_eq!(read(&stage.queue()), before);
+}
+
+#[test]
+fn a_text_without_quotes_is_refused_with_the_right_command() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([
+            {"id": "new", "prompt": "x", "status": "pending"},
+            {"id": "stuck", "prompt": "x", "status": "park", "step": 0, "steps": [{"name": "one", "prompt": "x"}]},
+        ]),
+    );
+    let before = read(&stage.queue());
+    for (words, what, right) in [
+        ("continue stuck go on", "text", "continue stuck 'go on'"),
+        (
+            "continue stuck don't use --first",
+            "text",
+            r"continue stuck 'don'\''t use --first'",
+        ),
+        (
+            "add b fix it --after new",
+            "prompt",
+            "add b 'fix it' --after new",
+        ),
+        (
+            "adopt b fix it --branch x",
+            "prompt",
+            "adopt b 'fix it' --branch x",
+        ),
+        (
+            "change new --first --prompt fix it --after new",
+            "prompt",
+            "change new --first --prompt 'fix it' --after new",
+        ),
+        (
+            "reject stuck try again --to one",
+            "feedback",
+            "reject stuck 'try again' --to one",
+        ),
+    ] {
+        let words: Vec<&str> = words.split(' ').collect();
+        let (code, said) = ask(&stage, &words);
+        let start = format!("pefleet: the {what} has to be one argument, so put it in quotes");
+        assert!(said.starts_with(&start), "{words:?}: {said}");
+        // An option may be a word of the text, and the command would cut it off.
+        let warns = said.contains("if the words from the first -- on belong to it");
+        assert_eq!(warns, words[0] != "continue", "{said}");
+        assert!(said.ends_with(&format!("pefleet {right}\n")), "{said}");
+        assert_eq!(code, Some(1), "{words:?}");
+    }
+    // As from `$(cat FILE)`
+    let words = [&["add", "b"], &["word"; 200][..]].concat();
+    let why = "pefleet: the prompt has to be one argument, so put it in quotes, as in \"$(cat FILE)\", or use --prompt-file FILE\n";
+    assert_eq!(ask(&stage, &words), (Some(1), why.into()));
+    assert_eq!(read(&stage.queue()), before);
+}
+
+/// `approve a but rename it first` is no approval.
+#[test]
+fn words_that_a_command_would_ignore_are_refused() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([
+            {"id": "a", "prompt": "x", "status": "gate", "steps": [{"name": "look", "type": "gate"}]},
+            {"id": "b", "prompt": "x", "status": "park", "check_run": {"phase": "running", "run": "r", "token": "t"}, "token": "t"},
+        ]),
+    );
+    let before = read(&stage.queue());
+    let notes = stage.home().join("goals/gone/notes.md");
+    write(&notes, "x");
+    for (words, right) in [
+        ("approve a but rename it", Some("reject a 'but rename it'")),
+        ("approve a --force", Some("reject a \"...\"")),
+        ("approve a b", Some("reject a b")),
+        ("accept b use it", Some("continue b 'use it'")),
+        ("done a but rename it", Some("reject a 'but rename it'")),
+        ("reset b use it", Some("continue b 'use it'")),
+        ("approve nobody x", None),
+        ("rm a b", None),
+        ("rm gone a", None),
+    ] {
+        let words: Vec<&str> = words.split(' ').collect();
+        let (code, said) = ask(&stage, &words);
+        let start = format!(
+            "pefleet: {} takes the ID of one goal and nothing else, so nothing was done. Several goals need a command each",
+            words[0]
+        );
+        assert!(said.starts_with(&start), "{words:?}: {said}");
+        let end = match right {
+            Some(right) => format!(" pefleet {right}\n"),
+            None => "need a command each\n".into(),
+        };
+        assert!(said.ends_with(&end), "{words:?}: {said}");
+        assert_eq!(code, Some(1), "{words:?}");
+        assert_eq!(read(&stage.queue()), before, "{words:?}");
+    }
+    assert!(notes.exists());
+    // Nobody has said anything with an empty one, as from `"$REMARK"`.
+    assert_eq!(ask(&stage, &["approve", "a", ""]).0, Some(0));
+}
+
+#[test]
+fn a_text_in_the_command_has_the_same_limit_as_one_from_a_file() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let long = "x".repeat(100_001);
+    let why = "pefleet: the prompt is too long (100001 bytes, at most 100000). Keep the long part in a file, and let the text only name that file\n";
+    assert_eq!(ask(&stage, &["add", "a", &long]), (Some(1), why.into()));
+    assert_eq!(ask(&stage, &["add", "a", &long[1..]]).0, Some(0));
+}
+
+#[test]
+fn lists_add_up_when_their_option_is_repeated() {
+    let stage = Stage::new();
+    let goal = |id: &str| json!({"id": id, "prompt": "x", "status": "pending"});
+    put(&stage, &json!([goal("a"), goal("b"), goal("c")]));
+    let words = [
+        "add",
+        "d",
+        "x",
+        "--after",
+        "a,b",
+        "--resources",
+        "db",
+        "--after",
+        "c",
+        "--resources",
+        "api,x",
+    ];
+    assert_eq!(ask(&stage, &words).0, Some(0));
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    let added = &queue["goals"][3];
+    assert_eq!(added["after"], json!(["a", "b", "c"]));
+    assert_eq!(added["resources"], json!(["db", "api", "x"]));
+}
+
+#[test]
+fn a_queue_that_cannot_be_read_stops_every_command() {
+    let stage = Stage::new();
+    for text in [
+        "{",
+        "",
+        r#"{"goals": 5}"#,
+        r#"{"version": 2, "goals": [{"id": "a", "prompt": "x", "status": "gate"}]}"#,
+    ] {
+        write(&stage.queue(), text);
+        for words in [
+            &["list"][..],
+            &["check"],
+            &["next"],
+            &["gates"],
+            &["times"],
+            &["opened"],
+            &["wait"],
+            &["add", "a", "x"],
+            &["approve", "a"],
+            &["reject", "a", "x"],
+            &["done", "a"],
+            &["rm", "a"],
+            &["continue", "a"],
+            &["accept", "a"],
+            &["clean"],
+            &["tick"],
+            &["run"],
+            &["start"],
+        ] {
+            let (code, said) = ask(&stage, words);
+            assert_eq!(code, Some(1), "{words:?}");
+            assert!(
+                said.starts_with("pefleet: cannot read queue.json: "),
+                "{words:?}: {said}"
+            );
+        }
+        assert_eq!(read(&stage.queue()), text);
+    }
+    assert!(!stage.home().join("queue.json.lock").exists());
+}
+
+#[test]
+fn add_fails_if_the_queue_cannot_be_written() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let before = read(&stage.queue());
+    // The queue is written to a file beside it first, named after the process. Let this one lead nowhere.
+    let mut command = stage.command("bash", "herdr");
+    command.args([
+        "-c",
+        "ln -s no/such/place \"$1.tmp.$$\"; exec \"$0\" add a x",
+    ]);
+    command.arg(executable()).arg(stage.queue());
+    let outcome = outcome(&stage, command, "");
+    assert_eq!((outcome.code, outcome.out.as_str()), (Some(1), ""));
+    let why = "pefleet: cannot write the queue: ";
+    assert!(outcome.err.starts_with(why), "{}", outcome.err);
+    assert_eq!(read(&stage.queue()), before);
+}
+
+#[test]
+fn a_reader_that_goes_away_does_no_harm() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let mut command = stage.command("bash", "herdr");
+    command.args(["-c", "\"$0\" help | true; echo ${PIPESTATUS[0]}"]);
+    command.arg(executable());
+    let outcome = outcome(&stage, command, "");
+    assert_eq!((outcome.out, outcome.err), ("0\n".into(), String::new()));
+}
+
+#[test]
+fn a_goal_with_an_odd_id_does_not_lead_out_of_its_directory() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([{"id": "..", "prompt": "x", "status": "done"}]),
+    );
+    write(&stage.home().join("goals/a/design.md"), "x");
+    assert_eq!(ask(&stage, &["rm", ".."]).0, Some(0));
+    assert!(stage.home().join("goals/a/design.md").exists());
+    assert!(stage.queue().exists());
+}
+
+#[test]
+fn check_reports_what_stops_the_other_commands() {
+    let stage = Stage::new();
+    let goals = json!([
+        {"id": "a", "prompt": "x", "status": "gate"}, {"id": "b", "prompt": "x", "timeout_min": "1h"}
+    ]);
+    put(&stage, &goals);
+    let why = "pefleet: cannot read queue.json: b: timeout_min: not a number\n";
+    assert_eq!(ask(&stage, &["check"]), (Some(1), why.into()));
+    assert_eq!(ask(&stage, &["approve", "a"]), (Some(1), why.into()));
+}
+
+const UNKNOWN: &str = "Such a key is misspelled, or needs a newer pefleet. If it is your own, such as a comment, take it out. Change it in";
+
+#[test]
+fn a_key_that_no_step_has_is_refused() {
+    let stage = Stage::new();
+    put(&stage, &json!([{"id": "a", "prompt": "x"}]));
+    let before = read(&stage.queue());
+    let steps = r#"[{"name": "one", "prompt": "x", "chekcs": ["tests"]}, {"name": "look", "type": "gate", "why": "x"}]"#;
+    write(&stage.dir.join("steps.json"), steps);
+    write(&stage.home().join("pipelines/mine.json"), steps);
+    for (words, file) in [
+        (
+            &["add", "b", "x", "--steps-file", "DIR/steps.json"][..],
+            "DIR/steps.json",
+        ),
+        (
+            &["add", "b", "x", "--pipeline", "mine"],
+            "DIR/home/pipelines/mine.json",
+        ),
+        (
+            &["adopt", "b", "x", "--pipeline", "mine", "--at", "one"],
+            "DIR/home/pipelines/mine.json",
+        ),
+        (
+            &["change", "a", "--pipeline", "mine"],
+            "DIR/home/pipelines/mine.json",
+        ),
+    ] {
+        let expected = format!(
+            "{file}: step one: unknown key \"chekcs\"\n{file}: step look: unknown key \"why\"\n{UNKNOWN} the file\n"
+        );
+        assert_eq!(ask(&stage, words), (Some(1), expected), "{words:?}");
+    }
+    assert_eq!(read(&stage.queue()), before);
+}
+
+/// A new key has to be in the list of the kernel, or nobody can use it.
+#[test]
+fn the_steps_that_come_with_pefleet_have_only_known_keys() {
+    let files = std::fs::read_dir(root().join("pipelines")).unwrap();
+    let mut all: Vec<Value> = files
+        .map(|file| serde_json::from_str(&read(&file.unwrap().path())).unwrap())
+        .collect();
+    assert!(all.len() >= 4);
+    let sample = read(&root().join("examples/queue.sample.json"));
+    let sample: Value = serde_json::from_str(&sample).unwrap();
+    let goals = sample["goals"].as_array().unwrap();
+    all.extend(goals.iter().map(|goal| goal["steps"].clone()));
+    for steps in all {
+        assert_eq!(unknown_keys(&steps), [""; 0], "{steps}");
+    }
+}
+
+#[test]
+fn a_byte_order_mark_is_ignored() {
+    let stage = Stage::new();
+    write(&stage.queue(), "\u{feff}{\"goals\": []}");
+    assert_eq!(ask(&stage, &["check"]), (Some(0), "OK: DIR/home\n".into()));
+}
+
+/// Whoever reads that nothing has opened does not look any further.
+#[test]
+fn opened_does_not_pass_over_what_it_cannot_read() {
+    let stage = Stage::new();
+    let goal = |approvals: Value| json!([{"id": "a", "prompt": "x", "status": "done", "approvals": approvals}]);
+    for (queue, why) in [
+        (
+            json!({"goals": [], "opened": {"a": []}}),
+            "opened: not an array",
+        ),
+        (
+            json!({"goals": [], "opened": [null]}),
+            "opened: not an object",
+        ),
+        (
+            json!({"goals": [], "opened": [{"at": "noon"}]}),
+            "opened: at: not a number",
+        ),
+        (
+            json!({"goals": goal(json!("?"))}),
+            "a: approvals: not an array",
+        ),
+        (
+            json!({"goals": goal(json!([{"via": "conditions", "at": "noon"}]))}),
+            "a: approvals: at: not a number",
+        ),
+    ] {
+        write(&stage.queue(), &queue.to_string());
+        let said = format!("pefleet: cannot read queue.json: {why}\n");
+        assert_eq!(ask(&stage, &["opened"]), (Some(1), said));
+    }
+}
