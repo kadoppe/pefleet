@@ -988,6 +988,9 @@ fn a_setting_without_quotes_runs_a_command() {
         let doctor = says(&stage, 0, &[]);
         assert_eq!(later(&doctor), format!("- {why}\n  Repair: {repair}"));
         assert!(doctor.contains("\nFine: queue (0 goals); "));
+        // What the environment says is not from the file.
+        let given = [("PEFLEET_WORKTREE_SETUP", "make")];
+        assert_eq!(pefleet(&stage, "check", "herdr", &given).out, expected);
     }
 }
 

@@ -169,7 +169,7 @@ git config pefleet.home ../notes/pefleet
 
 Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That file is a bash script that pefleet runs at startup, so restart the daemon after a change.
 
-**Put a value with spaces into quotes,** as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the command `ci` each time you call pefleet, and the setting has no effect. `check` and `doctor` give a hint for such a line if it begins with one of the settings below and has nothing but plain words after it. They do not find every such line, for example not `export PEFLEET_WORKTREE_SETUP=npm ci`, or one with `&&` or quotes in it. If you do want to run a command with such a variable, write `env` before the line.
+**Put a value with spaces into quotes,** as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the command `ci` each time you call pefleet, and the setting has no effect. `check` and `doctor` give a hint for such a line if it begins with the name of a setting and has nothing but plain words after it. This works for most of the settings below. They do not find every such line, for example not `export PEFLEET_WORKTREE_SETUP=npm ci`, one with `&&` or quotes in it, or one whose second word is `exec`, which ends pefleet before it can say anything. If you do want to run a command with such a variable, write `env` before the line.
 
 A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment. A project can bring [values for some of them](TEAM.md#settings-of-a-project), which count where you have set nothing. Relative paths start at the top of the main checkout.
 
