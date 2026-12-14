@@ -88,7 +88,7 @@ pub enum Root<'a> {
     Slot,
     /// Goals at work have these resources.
     Resources(Vec<&'a str>),
-    /// Only a person can let this goal go on.
+    /// Only a person can let this goal go on, or its worker is at a dialog.
     Person(&'a str),
 }
 
@@ -226,7 +226,9 @@ impl<'a> Waits<'a> {
     /// What a resource waits for that this goal has, or gets before others
     fn behind<'b>(&'b self, id: &str, name: &'b str, seen: &mut Vec<String>) -> Option<Root<'b>> {
         match self.of(id)? {
-            (goal, _) if goal.needs_a_person() => Some(Root::Person(goal.id())),
+            (goal, _) if goal.needs_a_person() || goal.at_dialog().is_some() => {
+                Some(Root::Person(goal.id()))
+            }
             // Its own check ends without anybody else.
             (_, on) if on.iter().all(|wait| *wait == Wait::Check) => {
                 Some(Root::Resources(vec![name]))

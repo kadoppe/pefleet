@@ -55,6 +55,11 @@ pub fn under_way(object: &Value) -> Vec<&Value> {
         .collect()
 }
 
+/// Does the worker ask something? On an errand, its goal is at a gate or done.
+pub fn at_dialog(goal: &Value) -> bool {
+    text(&goal["needs_person"], "why") == "dialog"
+}
+
 pub fn holds_up(goal: &Value) -> usize {
     list(goal, "holds_up").len()
 }

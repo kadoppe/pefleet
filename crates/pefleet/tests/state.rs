@@ -304,6 +304,34 @@ fn a_check_that_does_not_end_needs_a_person() {
 }
 
 #[test]
+fn a_worker_at_a_dialog_needs_a_person_also_on_an_errand() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let errand = json!({"key": "k", "watcher": "w/x", "text": "fix", "at": DAY, "sent_at": DAY});
+    let dialog = json!({"why": "dialog", "since": DAY + 9, "gate": null, "commit": null,
+        "text": "the agent is waiting for an approval or an answer"});
+    for (status, step, more) in [
+        ("running", 0, json!({})),
+        ("gate", 2, json!({"gate_since": DAY, "errand": errand})),
+        (
+            "done",
+            3,
+            json!({"done_at": DAY, "errand": errand, "watching": {"w/x": {"note": "look"}}}),
+        ),
+    ] {
+        let need = |more: Value| {
+            let goals = json!([goal("a", status, step, None, more)]);
+            let found = object(&settings, &goals, &Past::default(), &Ask::default());
+            find(&found, "a")["needs_person"].clone()
+        };
+        assert_eq!(need(more.clone()), Value::Null, "{status}");
+        let mut asks = more;
+        asks["dialog_since"] = json!(DAY + 9);
+        assert_eq!(need(asks), dialog, "{status}");
+    }
+}
+
+#[test]
 fn a_gate_needs_a_person_only_if_its_conditions_leave_it_to_one() {
     let stage = Stage::new();
     let settings = stage.settings(&[]);
@@ -317,6 +345,19 @@ fn a_gate_needs_a_person_only_if_its_conditions_leave_it_to_one() {
     assert_eq!(asking, Value::Null);
     let left = json!({"gate": "review", "since": DAY, "state": "person", "name": "gate/x", "why": "too large"});
     assert_eq!(need(left)["text"], "read the diff; gate/x: too large");
+}
+
+#[test]
+fn a_goal_that_is_back_at_its_gate_says_what_to_look_at() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let why = "look again (c/land): it has changed";
+    let more = json!({"gate_since": DAY, "conditions": {"gate": "review", "since": DAY, "state": "person", "why": why},
+        "look": {"check": "c/land", "text": "it has changed", "commit": "abc", "at": 5}});
+    let goals = json!([goal("a", "gate", 2, None, more)]);
+    let found = object(&settings, &goals, &Past::default(), &Ask::default());
+    let text = &find(&found, "a")["needs_person"]["text"];
+    assert_eq!(*text, format!("{why}; read the diff"));
 }
 
 #[test]

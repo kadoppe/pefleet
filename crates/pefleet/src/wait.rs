@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::text::{fmt_secs, one_line};
+use pefleet_kernel::text::{AT_DIALOG, fmt_secs, one_line};
 use pefleet_kernel::{Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
@@ -264,6 +264,7 @@ impl Event {
             "GATE" => "gate",
             "OPEN" => "opened",
             "PARK" => "park",
+            "DIALOG" => "dialog",
             "READY" => "ready",
             "DONE" => "done",
             // A person has taken it over in this state.
@@ -280,7 +281,7 @@ impl Event {
         Some(Event::new(event, goal, at, text))
     }
 
-    /// What outside programs get. The README says what the keys mean, and promises that this stays so.
+    /// What outside programs get. docs/OPERATING.md says what the keys mean, and promises that this stays so.
     fn json(&self) -> Value {
         json!({"event": self.event, "goal": self.goal, "at": self.at, "text": self.text})
     }
@@ -328,6 +329,10 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
             Status::Park { .. } => {
                 let reason = one_line(goal.text("park_reason").unwrap_or_default());
                 ("park", "parked_at", reason.trim_end().into())
+            }
+            // A goal that is done can still have an errand.
+            Status::Running { .. } | Status::Done { .. } if goal.at_dialog().is_some() => {
+                ("dialog", "dialog_since", AT_DIALOG.into())
             }
             _ => return None,
         };
@@ -409,6 +414,7 @@ mod tests {
                 Some("a"),
                 "2/3 look without a person at 3f2a9c1 (gate/small)",
             ),
+            ("DIALOG a: it asks", "dialog", Some("a"), "it asks"),
             ("WARN a: careful", "warning", Some("a"), "careful"),
             (
                 "ERROR a: watching the goal crashed: x",
@@ -422,6 +428,12 @@ mod tests {
                 None,
                 "starting goals crashed: x",
             ),
+            (
+                "ERROR the queue cannot be used: cannot get the lock x (y)",
+                "error",
+                None,
+                "the queue cannot be used: cannot get the lock x (y)",
+            ),
         ] {
             let line = format!("2026-12-13 20:27:29 {entry}\n");
             let expected = (event, goal.map(String::from), text.to_string());
@@ -429,6 +441,7 @@ mod tests {
         }
         for entry in [
             "NUDGE a: PARK b: x",
+            "INFO a: the dialog is gone after 2m05s",
             "CHECK a: tests: GATE b: x",
             "ERRAND a: from ci (k): failed: x",
             "ERRAND a: done",

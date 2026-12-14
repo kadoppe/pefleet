@@ -106,6 +106,32 @@
     "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": true}}]
   },
   {
+    "name": "an errand needs no slot, so it can also start while running goals take all of them",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "workdir": "/w",
+          "token": "t1",
+          "attempts": {"one": 1},
+          "watched_at": 9999,
+          "errand_wait": true
+        },
+        {"id": "b", "prompt": "do b", "status": "running"}
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "change": {"a": {"set": {"watched_at": 10000}, "unset": ["errand_wait"]}},
+    "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": true}}]
+  },
+  {
     "name": "an errand had to wait, and still has to",
     "now": 10000,
     "queue": {
@@ -575,7 +601,7 @@
       "name": "w/x",
       "waited": false,
       "answer": "fix",
-      "message": "key 1\nfix this",
+      "message": "key 1\n\nThe build fails on main: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx and more\nFix it.",
       "facts": {"worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
@@ -584,13 +610,13 @@
       "a": {
         "set": {
           "errands": [{"key": "key 1", "result": "done", "told": true}],
-          "watching": {"w/x": {"note": "an errand did not fix this: fix this "}}
+          "watching": {"w/x": {"note": "an errand did not fix this: The build fails on main: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "request": "\nThe build fails on main: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx and more\nFix it."}}
         }
       }
     },
     "do": [
       {"log": "WATCH a: w/x asks again for key 1"},
-      {"notify": {"title": "pefleet: a needs a person", "body": "w/x: an errand did not fix this: fix this "}},
+      {"notify": {"title": "pefleet: a needs a person", "body": "w/x: an errand did not fix this:  The build fails on main: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx and more Fix it. "}},
       {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
     ]
   },
@@ -629,6 +655,11 @@
       "facts": {"worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
+    },
+    "change": {
+      "a": {
+        "set": {"watching": {"w/x": {"note": "its errand failed: x", "request": "fix this"}}}
+      }
     },
     "do": [{"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}]
   },
@@ -1703,5 +1734,62 @@
       }
     },
     "do": [{"log": "ERRAND a: done"}]
+  },
+  {
+    "name": "an errand fails at a gate to which the goal came back: a person still has to look again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "token": "t1",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate", "watch": ["w/x"]},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "gate_since": 9000,
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix it", "at": 9500, "sent_at": 9500},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "review", "at": 9500}],
+          "started_at": 9500,
+          "nudges": 0
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "gone"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "errands": [
+            {
+              "key": "k1",
+              "watcher": "w/x",
+              "gate": "review",
+              "at": 9500,
+              "result": "failed",
+              "ended_at": 10000,
+              "why": "the worker is gone (pf-a)"
+            }
+          ],
+          "watching": {"w/x": {"note": "its errand failed: the worker is gone (pf-a)"}}
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: the worker is gone (pf-a)"},
+      {"notify": {"title": "pefleet: an errand of a failed", "body": "the worker is gone (pf-a)"}}
+    ]
   }
 ]
