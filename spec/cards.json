@@ -1,0 +1,52 @@
+{
+  "text": {
+    "title": "Let search include tags?",
+    "about": "People cannot find a page by its tag.",
+    "decide": "May this go onto main?",
+    "recommend": "Yes.",
+    "unsure": "Nobody has tried it with many pages."
+  },
+  "added": {
+    "name": "a", "goal": "a", "stop": { "why": "gate", "gate": "review", "since": 900 },
+    "commit": "c1", "files": "f1", "home": "/web/.pefleet", "from": "web", "asked_at": 950
+  },
+  "texts": [
+    { "name": "everything is there", "text": {}, "refuse": [] },
+    { "name": "with what can be missing", "text": { "blocks": "the release", "more": ["https://example.com", "plan.md"] }, "refuse": [] },
+    { "name": "no title", "text": { "title": null }, "refuse": ["title is missing: the question in short"] },
+    { "name": "no about", "text": { "about": null }, "refuse": ["about is missing: what this is about"] },
+    { "name": "no decide", "text": { "decide": null }, "refuse": ["decide is missing: what the person has to decide"] },
+    { "name": "no recommend", "text": { "recommend": null }, "refuse": ["recommend is missing: what you would do"] },
+    { "name": "no unsure", "text": { "unsure": null }, "refuse": ["unsure is missing: what was not checked"] },
+    { "name": "an empty text is none, and all that is missing is named at once", "text": { "about": " \n", "unsure": "" }, "refuse": ["about is missing", "unsure is missing"] },
+    { "name": "another type", "text": { "decide": ["one", "two"], "blocks": 3, "more": "plan.md" }, "refuse": ["decide has to be a text", "blocks has to be a text", "more has to be a list of texts"] },
+    { "name": "a misspelled key, and one that pefleet sets", "text": { "recomend": "Yes.", "stop": {} }, "refuse": ["a card has no key recomend", "a card has no key stop"] },
+    { "name": "what waits for a goal is not up to the author", "goal": true, "text": { "blocks": "b" }, "refuse": ["leave out blocks"] },
+    { "name": "a title of two lines", "text": { "title": "one\ntwo" }, "refuse": ["title has to be one line"] }
+  ],
+  "fits": [
+    { "name": "the same gate, commit and files", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900 }, "tip": "c1", "files": "f1", "fit": "now" },
+    { "name": "nobody knows the commit and the files at the moment", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900 }, "fit": "now" },
+    { "name": "another commit", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900 }, "tip": "c2", "files": "f1", "fit": "changed" },
+    { "name": "other files", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900 }, "tip": "c1", "files": "f2", "fit": "changed" },
+    { "name": "the files are gone", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900 }, "tip": "c1", "files": "", "fit": "changed" },
+    { "name": "no branch and no files, then and now", "card": { "commit": null, "files": null }, "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900 }, "tip": "", "files": "", "fit": "now" },
+    { "name": "the same gate, but a later stop", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 901 }, "tip": "c1", "files": "f1", "fit": "over" },
+    { "name": "another gate", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "final", "type": "gate" }], "gate_since": 900 }, "tip": "c1", "files": "f1", "fit": "over" },
+    { "name": "the gate was passed", "goal": { "id": "a", "status": "pending" }, "tip": "c1", "files": "f1", "fit": "over" },
+    { "name": "the goal has left the queue", "goal": null, "fit": "over" },
+    { "name": "the worker is on an errand at that gate", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900, "errand": { "watcher": "w", "text": "x" } }, "tip": "c1", "files": "f1", "fit": "now" },
+    { "name": "parked", "card": { "stop": { "why": "park", "gate": null, "since": 800 } }, "goal": { "id": "a", "status": "park", "parked_at": 800 }, "tip": "c1", "files": "f1", "fit": "now" },
+    { "name": "parked, and it meets its conditions by now", "card": { "stop": { "why": "park", "gate": null, "since": 800 } }, "goal": { "id": "a", "status": "park", "parked_at": 800, "done_ready_at": 850 }, "tip": "c1", "files": "f1", "fit": "now" },
+    { "name": "parked again", "card": { "stop": { "why": "park", "gate": null, "since": 800 } }, "goal": { "id": "a", "status": "park", "parked_at": 870 }, "tip": "c1", "files": "f1", "fit": "over" },
+    { "name": "a question without a goal stays until it is closed", "card": { "goal": null, "stop": null }, "goal": null, "fit": "now" }
+  ],
+  "ranks": [
+    { "name": "others wait for the goal", "goal": { "id": "a", "status": "gate", "gate_since": 900 }, "holds_up": true, "rank": 1 },
+    { "name": "a person has put it first", "goal": { "id": "a", "status": "gate", "gate_since": 900, "urgent_at": 900 }, "rank": 1 },
+    { "name": "its worker is at a dialog", "goal": { "id": "a", "status": "running", "token": "t", "dialog_since": 900 }, "rank": 1 },
+    { "name": "nothing waits for it", "goal": { "id": "a", "status": "gate", "gate_since": 900 }, "rank": 2 },
+    { "name": "a question that something waits for", "card": { "goal": null, "blocks": "the release" }, "rank": 1 },
+    { "name": "a question that nothing waits for", "card": { "goal": null, "blocks": " " }, "rank": 2 }
+  ]
+}

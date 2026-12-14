@@ -485,7 +485,7 @@ fn line(s: &str) -> &str {
 }
 
 /// `^[a-z][a-z0-9-]{0,MAX-1}$`
-fn is_id(s: &str, max: usize) -> bool {
+pub(crate) fn is_id(s: &str, max: usize) -> bool {
     let s = line(s);
     s.starts_with(|c: char| c.is_ascii_lowercase())
         && s.len() <= max
