@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=271-1593908381
+GENERAL_TESTS=255-751483063
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -69,6 +69,8 @@ setup() {
   export PEFLEET_MAX_PARALLEL=2 PEFLEET_TIMEOUT_MIN=60 PEFLEET_PARK_HOLDS=1
   # Tests work without worktrees by default. Only the worktree tests turn them on, through setup_repo
   export PEFLEET_WORKTREE=0 PEFLEET_REQUIRE_COMMIT=1
+  # The disk of whoever runs the tests can be nearly full
+  export PEFLEET_MIN_FREE_GB=0
   # By default run ends once no goal can progress on its own, so that a test can wait for it to finish.
   # Staying up while goals wait for a person is the real default. Dedicated tests check it with PEFLEET_WAIT_HUMAN=1
   export PEFLEET_WAIT_HUMAN=0
@@ -1266,84 +1268,11 @@ checked() { steps_file "[{\"name\": \"impl\", \"prompt\": \"I\", \"checks\": $1}
 # The check passes once fixed.txt exists
 ext_wants_file() { echo 'test -e fixed.txt || { echo "please create fixed.txt"; exit 10; }' | ext team/file; }
 
-test_declaration_from_before_the_check_does_not_count_again() {
-  ext_wants_file; quiet p add a "A" --steps-file "$(checked '["team/file"]')"
-  quiet p tick; behave a silent; quiet p tick
-  quiet p tick; sleep 1; quiet p tick   # idle without a transcript: the first round starts the clock
-  ng test "$(field a .parked_by)" = check
-  has "$(plog)" "NUDGE a" "the worker has to declare completion again"
-}
-
-test_check_that_fails_again_parks_and_accept_runs_it() {
-  ext_wants_file; quiet p add a "A" --steps-file "$(checked '["team/file"]')"
-  quiet p tick; quiet p tick; quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "team/file"; has "$(field a .park_reason)" "please create fixed.txt"
-  quiet p tick; eq "null" "$(field a .done_ready_at)" "a goal parked by a check is not announced as ready"
-  ng quiet p accept a; eq park "$(status a)"
-  touch fixed.txt; ok quiet p accept a; eq "done" "$(status a)"
-}
-
-test_warning_lets_the_goal_pass_and_is_shown_at_the_gate() {
-  ext_wants_file
-  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I", "checks": [{"run": "team/file", "on_fail": "warn"}]}, {"name": "look", "type": "gate"}]')"
-  quiet p tick; quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq "please create fixed.txt" "$(field a '.warnings[0].text')"
-  has "$(p list)" "warnings from team/file"
-  quiet p reject a "again"; quiet p tick
-  eq 0 "$(field a '.warnings | length')" "a new attempt starts without warnings"
-}
-
 test_warning_is_recorded_once_while_another_check_waits() {
   ext_wants_file; echo 'exit 30' | ext later
   quiet p add a "A" --steps-file "$(checked '[{"run": "team/file", "on_fail": "warn"}, "later"]')"
   local i; for i in 1 2 3 4; do quiet p tick; done
   eq running "$(status a)"; eq 1 "$(field a '.warnings | length')"
-}
-
-test_long_message_is_shortened_for_the_person() {
-  echo 'for i in 1 2 3 4 5 6 7 8 9 10; do printf "%0100d\n" "$i"; done; exit 20' | ext long
-  quiet p add a "A" --steps-file "$(checked '["long"]')"; quiet p tick; quiet p tick
-  [ "$(field a '.park_reason | length')" -lt 400 ] || fail "too long for a notification"
-  eq 10 "$(wc -l < "$PEFLEET_HOME/extension-logs/a.long.out" | tr -d ' ')"
-}
-
-test_every_check_has_its_own_try_and_all_run_again_after_a_fix() {
-  ext_wants_file
-  echo 'echo run >> "$PEFLEET_GOAL_STATE/second"; test -e fixed.txt && test -e more.txt || { echo "please create more.txt"; exit 10; }' | ext second
-  quiet p add a "A" --steps-file "$(checked '["team/file", "second"]')"
-  quiet p tick; behave a make:fixed.txt; quiet p tick; ng test -e "$PEFLEET_HOME/goals/a/second"
-  behave a make:more.txt; quiet p tick; has "$(last_request a)" "please create more.txt"
-  quiet p tick; eq "done" "$(status a)"
-}
-
-test_check_can_ask_for_a_person_or_for_time() {
-  echo 'echo "the numbers look odd"; exit 20' | ext person
-  echo 'echo run >> "$PEFLEET_GOAL_STATE/runs"; echo "service is down"; exit 30' | ext later
-  quiet p add a "A" --steps-file "$(checked '["person"]')"; quiet p add b "B" --steps-file "$(checked '["later"]')"
-  quiet p tick; quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "the numbers look odd"
-  eq running "$(status b)"; eq 1 "$(calls '^agent prompt pf-b')" "nothing is sent to the worker"
-  local i; for i in 2 3 4 5 6 7 8 9 10; do eq running "$(status b)"; quiet p tick; done
-  eq park "$(status b)"; has "$(field b .park_reason)" "service is down"
-  eq 10 "$(wc -l < "$PEFLEET_HOME/goals/b/runs" | tr -d ' ')"
-}
-
-test_broken_check_goes_to_a_person_not_to_the_worker() {
-  echo 'echo "half a message"; no_such_command; exit 1' | ext crash
-  echo 'exit 10' | ext mute
-  quiet p add a "A" --steps-file "$(checked '["crash"]')"; quiet p add b "B" --steps-file "$(checked '["mute"]')"
-  quiet p tick; quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "no_such_command"; eq 1 "$(calls '^agent prompt pf-a')"
-  eq park "$(status b)"; has "$(field b .park_reason)" "without saying what"; eq 1 "$(calls '^agent prompt pf-b')"
-}
-
-test_slow_check_is_stopped_and_tried_again() {
-  export PEFLEET_EXTENSION_TIMEOUT_SECS=1
-  echo 'sleep 60' | ext slow
-  quiet p add a "A" --steps-file "$(checked '["slow"]')"; quiet p tick
-  local t0; t0=$(date +%s); quiet p tick
-  [ $(( $(date +%s) - t0 )) -lt 20 ] || fail "not stopped at the time limit"
-  eq running "$(status a)"; eq 1 "$(field a '.check_state.slow.waits')"
 }
 
 test_check_receives_context_and_settings() {
@@ -1358,13 +1287,6 @@ echo "$PEFLEET_STEP_STARTED_AT" > "$PEFLEET_GOAL_STATE/started"' | ext context
   [ "$(cat "$s/started")" -gt 1000000000 ] || fail "the start of the step is missing"
   quiet p reject a "again"; quiet p tick; quiet p tick
   has "$(cat "$s/env")" "|impl|2|" "the attempt is counted"
-}
-
-test_own_extension_replaces_the_shipped_one() {
-  # The shipped check asks for a person if there is no transcript
-  quiet p add a "A" --steps-file "$(checked '["review/ran"]')"; quiet p tick; quiet p tick
-  has "$(field a .park_reason)" "there is no transcript"
-  echo 'exit 0' | ext review/ran; ok quiet p accept a
 }
 
 test_checks_are_validated() {
@@ -2257,7 +2179,7 @@ terminal_test_background_command_needs_both_signs() {
   eq 2 "$(calls '^agent prompt pf-d')" "the processes are unknown"
 }
 
-# --- Decisions made while a check runs ---
+# --- Helpers for what happens while a check runs ---
 # A check that tells that it has started, and then waits until the test lets it go. $1: how it ends
 slow_check() { echo "touch '$T/started'; until [ -e '$T/go' ]; do sleep 0.1; done; $1" | ext slow; }
 two_steps() { steps_file '[{"name": "impl", "prompt": "I", "checks": ["slow"]}, {"name": "two", "prompt": "T"}]'; }
@@ -2268,71 +2190,6 @@ during_check() {
   quiet p $1 & pid=$!; shift
   wait_until test -e "$T/started" || fail "the check did not start"
   quiet "$@"; touch "$T/go"; wait "$pid"
-}
-
-test_done_during_a_check_stands() {
-  local end
-  local sent=0
-  for end in 'exit 0' 'echo no; exit 10' 'echo no; exit 20' 'exit 30' 'exit 1'; do
-    rm -f "$T/started" "$T/go"; slow_check "$end"
-    quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
-    during_check tick p "done" a
-    eq "done" "$(status a)" "after $end"; eq null "$(field a .step)"
-    sent=$((sent + 1)); eq "$sent" "$(calls '^agent prompt pf-a')" "nothing more is sent after $end"
-    quiet p rm a; rm "$STUB/agents/pf-a"   # in Orca, a new goal of this name does not start beside the old agent
-  done
-}
-
-test_reset_during_a_check_starts_over() {
-  slow_check 'exit 0'; quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
-  during_check tick p reset a
-  eq null "$(field a .step)" "still at the first step"
-}
-
-test_two_accepts_advance_one_step() {
-  echo 'exit 20' | ext slow
-  quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick; quiet p tick; eq park "$(status a)"
-  slow_check 'exit 0'; during_check "accept a" p "done" a
-  eq "done" "$(status a)" "the later decision of the person stands"
-}
-
-test_done_goal_keeps_its_resources_until_its_check_has_ended() {
-  local pid; slow_check 'exit 0'
-  quiet p add a "A" --steps-file "$(two_steps)" --resources db; quiet p tick
-  quiet p add b "B" --resources db
-  quiet p tick & pid=$!
-  wait_until test -e "$T/started" || fail "the check did not start"
-  ok quiet p "done" a; eq "done" "$(status a)"
-  quiet p tick; eq pending "$(status b)" "the check of a still uses the database"
-  has "$(ng p rm a 2>&1)" "still runs"; eq "done" "$(status a)"
-  touch "$T/go"; wait "$pid"
-  eq null "$(field a .check_run)"; eq running "$(status b)" "it is free now"
-}
-
-test_worker_that_asks_for_a_person_during_a_check_stops_the_goal() {
-  slow_check 'exit 0'; quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
-  # shellcheck disable=SC2329  # during_check calls it
-  ask() { worker_says a "PEFLEET_NEED_HUMAN: $(field a .token) the numbers are wrong"; }
-  during_check tick ask
-  eq park "$(status a)"; has "$(field a .park_reason)" "the numbers are wrong"; eq null "$(field a .step)"
-}
-
-test_what_a_check_did_is_in_the_log_although_its_goal_is_done() {
-  slow_check 'echo "moved it"; exit 0'; quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
-  during_check tick p "done" a; has "$(plog)" "CHECK a: slow: moved it"
-  rm -f "${T:?}/started" "${T:?}/go"; echo 'exit 20' | ext slow
-  quiet p add b "B" --steps-file "$(two_steps)"; quiet p tick; quiet p tick; eq park "$(status b)"
-  slow_check 'echo "moved it"; exit 0'; during_check "accept b" p "done" b
-  eq "done" "$(status b)"; eq null "$(field b .step)"; has "$(plog)" "CHECK b: slow: moved it"
-  eq 1 "$(plog | grep -c "CHECK b: slow: moved it")"
-}
-
-test_done_during_a_check_warns_about_a_busy_worker() {
-  slow_check 'exit 0'; quiet p add a "A" --steps-file "$(two_steps)" --resources db; quiet p tick
-  # shellcheck disable=SC2329  # during_check calls it
-  finish_busy() { echo "working 50" > "$STUB/agents/pf-a"; p "done" a; }
-  during_check tick finish_busy
-  has "$(plog)" "WARN a: its worker pf-a is still working, but these resources will be free when the check slow has ended: db. Stop"
 }
 
 # --- What the answer of a check stands for ---

@@ -280,6 +280,12 @@ fn what_is_missing_is_said() {
     find(&grid, "search");
     assert_eq!(ink(&small(&damaged), "QUEUE DAMAGED"), RED);
 
+    let mut full = object();
+    full["disk"] = json!({"text": "no new goal starts until 6 GB are free"});
+    let grid = draw(&full);
+    find(&grid, "✖ little disk space");
+    find(&grid, "no new goal starts until 6 GB are free");
+
     let empty = json!({"as_of": 1797172200, "daemon": {"since": 1797172100}, "goals": []});
     let grid = draw(&empty);
     find(&grid, "no goals. Add one: pefleet add ID");

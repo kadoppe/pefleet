@@ -6,7 +6,7 @@ use crate::event::Spot;
 use crate::queue::{Goal, Queue};
 use crate::rules::full;
 use crate::status::Status;
-use crate::waits::Wait;
+use crate::waits::{Wait, sorted};
 
 /// The place of a goal in the line. The lowest comes first, and within a class, the place in the queue decides.
 type Rank = (Class, usize);
@@ -72,7 +72,8 @@ impl Goal {
 
 impl Queue {
     /// The goals that wait for their turn, in this order. If a goal needs something that only a person can free, it
-    /// is not in line: nobody knows when that will be, so the others do not keep clear for it. As long as one place
+    /// is not in line: nobody knows when that will be, so the others do not keep clear for it. Neither is one that cannot
+    /// start for lack of disk space. As long as one place
     /// is not held like that, it gets free without a person. What `moving` holds does not count there, because it
     /// is about to go on.
     fn in_line(&self, moving: Option<&Goal>, config: &Config) -> Vec<(Rank, &Goal)> {
@@ -81,11 +82,12 @@ impl Queue {
         let stay = goals.clone().filter(stay);
         let held = stay.flat_map(|g| g.holds_for_a_person(config.park_holds));
         let blocked = full(held, config);
+        let has_room = self.shortage().is_none();
         let mut line: Vec<(Rank, &Goal)> = goals
             .enumerate()
             .filter(|(_, g)| match g.status() {
                 Status::Waiting { .. } => true,
-                Status::Pending => self.unmet_after(g).is_empty(),
+                Status::Pending => has_room && self.unmet_after(g).is_empty(),
                 _ => false,
             })
             .filter(|(_, g)| g.running_check().is_none())
@@ -200,9 +202,10 @@ impl Queue {
         let mut elsewhere = full(blocked, config);
         elsewhere.retain(|n| !needs.contains(n));
         let before = goals.take_while(|g| g.id() != goal.id());
+        let has_room = self.shortage().is_none();
         let waits = before.filter(|g| match g.status() {
             Status::Waiting { .. } => true,
-            Status::Pending => self.unmet_after(g).is_empty(),
+            Status::Pending => has_room && self.unmet_after(g).is_empty(),
             _ => false,
         });
         let waits = waits.filter(|g| g.is_urgent() && g.running_check().is_none());
@@ -263,9 +266,14 @@ impl Queue {
     }
 
     /// What a goal waits for that has not started or waits for its turn. Besides what `waiting_on` says, this can be
-    /// a slot. It is empty for the goals in `next_round`, which the caller asks for once.
+    /// a slot or room on the disk. It is empty for the goals in `next_round`, which the caller asks for once.
     pub fn waits_for(&self, goal: &Goal, next_round: &[String], config: &Config) -> Vec<Wait> {
         let mut on = self.waiting_on(goal, config);
+        let is_new = goal.status() == Status::Pending && self.unmet_after(goal).is_empty();
+        if is_new && self.shortage().is_some() {
+            on.push(Wait::Disk);
+            on = sorted(on);
+        }
         if on.is_empty() && !next_round.iter().any(|id| id == goal.id()) {
             on.push(Wait::Slot);
         }

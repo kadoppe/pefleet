@@ -242,6 +242,8 @@ pub fn object(
         "resources": resources(queue, &config),
         "order": order,
         "bottleneck": waits.bottleneck(now),
+        "disk": queue.shortage().map(|shortage| json!({"path": shortage.path, "limit": shortage.limit,
+            "needed": shortage.needed(), "since": shortage.since, "text": shortage.in_words()})),
         "goals": goals,
         "pulse": {"every": PULSE, "counts": counts(acts(), now, PULSE)},
         "quiet_from": (config.stall_secs > 0).then_some(config.stall_secs / 2),

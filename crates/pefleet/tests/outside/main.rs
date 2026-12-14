@@ -5,6 +5,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 mod scene;
+mod space;
 
 mod change;
 mod daemon;

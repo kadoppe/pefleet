@@ -19,7 +19,7 @@ use crate::times::{Move, State, present};
 
 // These come from looking at one day, so the documentation does not promise them.
 
-/// So many goals have to come to another place in a period, or it says nothing.
+/// So many goals have to come to another place in a period, or it suggests nothing.
 pub const GOALS_MIN: usize = 5;
 /// From so many goals and seconds on, a cause of waiting is worth a line, and time without a worker a sentence.
 const CAUSE_GOALS: usize = 3;
@@ -63,6 +63,7 @@ pub struct Insights {
     pub waiting: Vec<Waiting>,
     pub in_line: InLine,
     pub slots: Slots,
+    pub not_started: NotStarted,
     pub person: Person,
     pub steps: Vec<StepInsights>,
     pub suggestions: Vec<Suggestion>,
@@ -141,12 +142,37 @@ pub struct Slots {
     pub ready_secs: Option<i64>,
 }
 
+/// Goals that had not started although their `after` was met. They are not under way, so [`Insights::waiting`] and
+/// [`InLine`] leave them out. The history has only their number, and no names.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct NotStarted {
+    /// How long they waited while all slots were taken. Unlike [`Slots::ready_secs`], this adds up over the goals. None if
+    /// it is not known for all of that time
+    pub waited_secs: Option<i64>,
+    /// How many there were at the end. None if nobody knows
+    pub end: Option<usize>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Person {
     pub gate_secs: i64,
     pub parked_secs: i64,
     /// How long nobody worked although a daemon ran, and a goal was at a gate or parked
     pub alone_secs: i64,
+    /// Where goals were in this time, the longest first. This adds up to `gate_secs` and `parked_secs`.
+    pub waits: Vec<PersonWait>,
+}
+
+/// A goal waited for a person at a step, perhaps more than once.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PersonWait {
+    pub goal: String,
+    pub step: String,
+    /// `gate` or `parked`
+    pub state: State,
+    pub secs: i64,
+    /// Is it there now, whenever the period ended?
+    pub still: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -199,6 +225,15 @@ pub struct Cause {
 impl Insights {
     /// The causes that are worth a line, the largest first, and the seconds of all others
     pub fn causes(&self) -> (Vec<Cause>, i64) {
+        self.causes_if(|cause| counts(cause.secs, &cause.goals))
+    }
+
+    /// The same with all that are known, also small ones. Few goals seldom have a cause that is worth a line.
+    pub fn all_causes(&self) -> (Vec<Cause>, i64) {
+        self.causes_if(|_| true)
+    }
+
+    fn causes_if(&self, fits: impl Fn(&Cause) -> bool) -> (Vec<Cause>, i64) {
         let mut causes: Vec<Cause> = Vec::new();
         for part in &self.waiting {
             let same = |cause: &&mut Cause| {
@@ -220,7 +255,7 @@ impl Insights {
                 }),
             }
         }
-        causes.retain(|cause| cause.kind != Kind::Other && counts(cause.secs, &cause.goals));
+        causes.retain(|cause| cause.kind != Kind::Other && fits(cause));
         causes.sort_by_key(|cause| Reverse(cause.secs));
         let shown: i64 = causes.iter().map(|cause| cause.secs).sum();
         (causes, self.waited() - shown)
@@ -267,7 +302,7 @@ pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: T
         },
         false => asked,
     };
-    let (stays, holes) = places(past, queue, period, as_of);
+    let Places { stays, holes, now } = places(past, queue, period, as_of);
     let runs = limits(past, config, period);
     let mut found = Insights {
         from: period.from,
@@ -282,12 +317,23 @@ pub fn find(past: &Past, queue: &Queue, config: &Config, asked: Period, as_of: T
         waiting: Vec::new(),
         in_line: in_line(&stays, period),
         slots: Slots::default(),
+        not_started: NotStarted::default(),
         person: Person::default(),
         steps: Vec::new(),
         suggestions: Vec::new(),
     };
     let mut steps = Steps::default();
     walk(past, &stays, config, period, &mut found, &mut steps);
+    for wait in &mut found.person.waits {
+        let same = |stay: &Stay| {
+            (&stay.goal, &stay.step, stay.state) == (&wait.goal, &wait.step, wait.state)
+        };
+        wait.still = now.iter().any(same);
+    }
+    if period.to == as_of {
+        // A goal that somebody adds is in no line of the history until another one moves.
+        found.not_started.end = Some(queue.ready_to_start());
+    }
     visits(past, period, &mut found, &mut steps);
     found.steps = steps.in_order();
 
@@ -332,9 +378,18 @@ impl Stay {
     }
 }
 
-/// Where goals were in the period, in the order in which they came there, and when nobody knows it. The end of what the
+struct Places {
+    /// Where goals were in the period, in the order in which they came there
+    stays: Vec<Stay>,
+    /// When nobody knows it
+    holes: Vec<Hole>,
+    /// Where they are now, also if they came there after the period
+    now: Vec<Stay>,
+}
+
+/// Where goals were. The end of what the
 /// history knows last about a goal depends on the queue.
-fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> (Vec<Stay>, Vec<Hole>) {
+fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> Places {
     let mut last: HashMap<&str, Time> = HashMap::new();
     // The same without fixes, after which a goal stays where it is
     let mut arrived: HashMap<&str, Time> = HashMap::new();
@@ -392,6 +447,8 @@ fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> (Vec<Stay>
     let new = open.into_values().filter(|stay| newer(&stay.goal));
     stays.extend(new.cloned());
 
+    let now = stays.iter().filter(|stay| stay.to.is_none());
+    let now = now.cloned().collect();
     stays.retain(|stay| stay.within(period) > 0);
     stays.sort_by(|a, b| (a.from, &a.goal).cmp(&(b.from, &b.goal)));
     for hole in &mut holes {
@@ -399,7 +456,7 @@ fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> (Vec<Stay>
         hole.to = hole.to.min(period.to);
     }
     holes.retain(|hole| hole.from < hole.to);
-    (stays, holes)
+    Places { stays, holes, now }
 }
 
 /// The daemon whose settings counted at a time: the one that runs, or the last one
@@ -501,6 +558,8 @@ fn walk(
     let mut here: Vec<&Stay> = Vec::new();
     let mut ready = None;
     let mut ready_secs = Some(0);
+    let mut not_started_secs = Some(0_i64);
+    let mut for_person: BTreeMap<(&str, &str, State), (i64, Time)> = BTreeMap::new();
     let mut waiting: BTreeMap<Why, (i64, BTreeSet<String>)> = BTreeMap::new();
     for stretch in cuts.windows(2) {
         let (from, secs) = (stretch[0], stretch[1] - stretch[0]);
@@ -519,6 +578,11 @@ fn walk(
             found.slots.full_secs += secs;
             let more = ready.map(|ready| if ready > 0 { secs } else { 0 });
             ready_secs = ready_secs.zip(more).map(|(sum, more)| sum + more);
+            let each =
+                ready.map(|ready| secs.saturating_mul(i64::try_from(ready).unwrap_or(i64::MAX)));
+            not_started_secs = not_started_secs
+                .zip(each)
+                .map(|(sum, each)| sum.saturating_add(each));
         }
         let places = |name: &String| {
             let known = run.and_then(|run| run.places.as_ref());
@@ -535,6 +599,11 @@ fn walk(
                 for name in &stay.resources {
                     *step.held.entry(name.clone()).or_default() += secs;
                 }
+            }
+            if matches!(stay.state, State::Gate | State::Parked) {
+                let place = (stay.goal.as_str(), stay.step.as_str(), stay.state);
+                let (sum, _) = for_person.entry(place).or_insert((0, stay.from));
+                *sum += secs;
             }
             match stay.state {
                 State::Gate => found.person.gate_secs += secs,
@@ -557,6 +626,23 @@ fn walk(
         }
     }
     found.slots.ready_secs = ready_secs;
+    found.not_started = NotStarted {
+        waited_secs: not_started_secs,
+        end: ready,
+    };
+    let mut waits: Vec<_> = for_person.into_iter().collect();
+    // Of those that were there for the whole period, the one that came first has waited longest.
+    waits.sort_by_key(|(_, (secs, since))| (Reverse(*secs), *since));
+    let waits = waits
+        .into_iter()
+        .map(|((goal, step, state), (secs, _))| PersonWait {
+            goal: goal.into(),
+            step: step.into(),
+            state,
+            secs,
+            still: false,
+        });
+    found.person.waits = waits.collect();
     let waiting = waiting.into_iter().map(|(why, (secs, goals))| {
         let (before, kind, name, used_by, holder, slots_full) = why;
         Waiting {

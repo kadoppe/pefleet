@@ -39,6 +39,7 @@ pub mod screen;
 pub mod settings;
 mod setup;
 mod shown;
+mod space;
 pub mod state;
 pub mod stop;
 pub mod store;
