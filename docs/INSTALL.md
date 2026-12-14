@@ -1,0 +1,62 @@
+# Installing and updating pefleet
+
+## Requirements
+
+You need one of these three terminals. The workers run in it.
+
+| Terminal | What must hold |
+|---|---|
+| [Herdr](https://herdr.dev) (default) | Herdr is running. Start pefleet inside one of its panes. It should also work from any other terminal, but that has never been tried, and [a named session](OPERATING.md#the-daemon) has to be set there |
+| [Rex](https://www.superlogical.com/rex) | The `rex` CLI works. You can run pefleet from any terminal |
+| [tmux](https://github.com/tmux/tmux) | Version 3.2 or later, and Claude Code 2.1.335 or later as the agent. You can run pefleet from any terminal |
+
+You also need:
+
+- [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](TERMINALS.md#terminals-and-agents).
+- git, and bash 3.2 or later. The bash that comes with macOS is enough. Workers on Herdr also need `ps` and `stty`, which only very small Linux systems lack.
+- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](PIPELINES.md#shipped-pipelines-and-checks). You need neither if you use only your own. The GitHub CLI 2.4 of Ubuntu 22.04 is too old for `github/pr`, which both `-pr` pipelines use, so [install a current one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) there. The two pipelines that land on the trunk do not use the GitHub CLI.
+- git 2.38 or later, if you use these two. Ubuntu 22.04 has 2.34, so install a newer one there if you need them. bash, jq and tmux are new enough there, and all four are in Ubuntu 24.04 and Debian 13.
+- macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
+
+Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
+
+[`pefleet doctor`](REFERENCE.md#check-or-doctor) says whether the terminal, the agent and git are there, and jq and the GitHub CLI if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux shows when a goal starts.
+
+## Install
+
+Each release has an archive for Macs with Apple silicon, and for Linux on arm64 and x86_64. 0.6.0 was the last version with one for Intel Macs. On an Intel Mac, you can build pefleet from source as shown below, but nobody tests it there.
+
+With Homebrew, on Apple silicon and Linux. This brings jq if your system has none.
+
+```bash
+brew install kadoppe/tap/pefleet
+```
+
+On Ubuntu 22.04 and 24.04 and on Debian 13, with the package of a release, for arm64 and amd64. Download `pefleet_<version>_<arch>.deb` from the [releases](https://github.com/kadoppe/pefleet/releases). `dpkg --print-architecture` says which one is yours.
+
+```bash
+sudo apt install ./pefleet_<version>_<arch>.deb
+```
+
+This brings git, and jq too unless you have switched off recommended packages. tmux and the GitHub CLI are only suggested, so install them yourself if you use them. There is no apt repository, so **this package does not update itself**, and `apt upgrade` never finds a new version. `sudo apt remove pefleet` removes everything but your queues. Run `pefleet stop` for each queue first, because a daemon that runs goes on without it.
+
+Or download the archive for your system from the [releases](https://github.com/kadoppe/pefleet/releases), unpack it, and link `pefleet` into a directory in your `PATH`. Leave the executable next to the directories that come with it. macOS blocks an archive that a browser has downloaded, because pefleet is not notarized. Get it with `curl -LO` or `gh release download` instead.
+
+Or build it from source, with Rust 1.88 or later. Here too, the executable has to stay where it is, because it finds its files from there:
+
+```bash
+git clone https://github.com/kadoppe/pefleet.git
+cd pefleet
+cargo build --release
+ln -s "$PWD/target/release/pefleet" /usr/local/bin/pefleet    # or another directory in your PATH
+```
+
+`pefleet --version` prints the version. [CHANGELOG.md](../CHANGELOG.md) says what is new, and how to change over from `pefleet.sh`, the bash script that pefleet was before.
+
+### Updating
+
+With Homebrew, `brew upgrade pefleet`. On Ubuntu and Debian, install the package of the new version in the same way as the first one.
+
+A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet start`. Workers and the queue stay as they are. If `start` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](OPERATING.md#when-a-goal-waits-for-a-person) at the next start.
+
+The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](REFERENCE.md#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, in `/usr/lib/pefleet` if you have installed the package for Ubuntu and Debian, or next to the executable.
