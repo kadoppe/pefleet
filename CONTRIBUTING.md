@@ -10,7 +10,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change the program.
 
 [Open an issue](https://github.com/kadoppe/pefleet/issues/new/choose). There is a short form for each of the two. Logs and queues can contain private things, so read what you paste. For a vulnerability, follow [SECURITY.md](SECURITY.md) instead.
 
-**The label `accepted`** means that the maintainer has read the issue, and that agents may work on it. The maintainer's agents work only on issues that the maintainer has opened or that have this label, because anybody can open an issue, and its text becomes an instruction to an agent. Only the maintainer gives the label. It stands for the text that the maintainer has read, and not for later edits or what others write below it. An issue without it has not been turned down, and the label does not say when something happens. This is how the maintainer works, and nothing in pefleet checks it.
+**The label `accepted`** means that the maintainer has read the issue, and that agents may work on it. The maintainer's agents work only on issues that the maintainer has opened or that have this label, because anybody can open an issue, and its text becomes an instruction to an agent. Only the maintainer gives the label. It stands for the text that the maintainer has read, and not for later edits or what others write below it. An issue without it has not been turned down, and the label does not say when something happens. This is how the maintainer works. pefleet can [check it](docs/ISSUES.md#whose-text-counts) for goals that are added with `--from`, if it is set up for that.
 
 ## Building and testing
 

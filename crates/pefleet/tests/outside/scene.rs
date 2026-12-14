@@ -121,6 +121,12 @@ impl Scene {
         said
     }
 
+    /// Run a command that may be refused, and give back its exit code.
+    #[track_caller]
+    pub fn try_run(&self, line: &str) -> Option<i32> {
+        self.said(self.pefleet(line)).0
+    }
+
     /// Start `run`. It ends with the test at the latest.
     #[track_caller]
     pub fn daemon(&self) -> Daemon {

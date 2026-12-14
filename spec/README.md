@@ -1,6 +1,6 @@
 # The rules of pefleet as data
 
-Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means.
+Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means, and `issues.json` whether goals may be made from an issue.
 The cases belong to no programming language, so that another implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
 Three rules that are easy to miss:
@@ -13,7 +13,7 @@ Three rules that are easy to miss:
 
 ## A case
 
-Every file except `states.json`, `views.json`, `problems.json` and `insights.json` is an array of cases:
+Every file except `states.json`, `views.json`, `problems.json`, `insights.json` and `issues.json` is an array of cases:
 
 ```json
 {
@@ -178,6 +178,20 @@ A line is an object as in the file, or short: `[100, "a", "launch", "one", "star
 | `as_of` | When the queue was read. What the history says after that is right, and not the queue. If it is missing, that is all of the history |
 | `expect` | What `pefleet insights --json` prints. Keys that are not named here are not compared, but an array has to have all of its entries |
 | `causes` | The causes that are worth a line of their own, and the seconds of all others |
+
+## `issues.json`
+
+This file is about whose text may become a goal. `issue` is an issue as a [tracker](../docs/ISSUES.md#another-tracker) reports it, and `cases` has what differs:
+
+| Key of a case | Meaning |
+|---|---|
+| `people` | The IDs of those whose texts and whose acceptance count |
+| `issue` | The keys that the issue has instead of those at the top. Can be missing |
+| `accepted` | The issue may be used, because the person with this name has accepted it |
+| `written` | It may be used, because only people on the list have written it. This is the name of the author |
+| `refuse` | It may not be used, and why |
+
+That an issue is taken only once is in `goals.json`.
 
 ## Do the cases notice a broken rule?
 

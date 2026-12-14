@@ -312,6 +312,105 @@ test_github_conflicts_with_unexpected_answers() {
     "{\"data\":{\"resource\":{$open,\"mergeable\":\"CONFLICTING\",\"baseRef\":null}}}"
 }
 
+# --- Issues -----------------------------------------------------------------------
+# Ask the tracker for issues. $1: find or look, $2: the question. What it says goes to OUT, and the complaints to ERR
+run_tracker() {
+  OUT=$(PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GITHUB_ISSUES="${ISSUES-o/r}" "$ROOT/extensions/tracker/github" "$1" <<<"$2" 2>"$T/err"); RC=$?
+  ERR=$(cat "$T/err")
+}
+find_issue() { run_tracker find "{\"url\": \"https://github.com/o/r/issues/${1:-1}\"}"; }
+refuses() { eq "$1" "$RC" "exit code ($OUT$ERR)"; eq "" "$OUT"; has "$ERR" "$2"; }
+user() { echo "{\"__typename\":\"User\",\"login\":\"$2\",\"id\":\"U_$1\",\"databaseId\":$1}"; }
+# Put issue number $1 at GitHub, which ada has written. $2: jq filter for what is different
+issue() {
+  [ -e "$STUB/gh-issues.json" ] || echo '[]' > "$STUB/gh-issues.json"
+  jq --arg n "$1" --argjson ada "$(user 1 ada)" --argjson eve "$(user 9 eve)" '. + [{__typename: "Issue", id: "I_\($n)",
+    url: "https://github.com/o/r/issues/\($n)", state: "OPEN", title: "Title \($n)", body: "Text \($n)", createdAt: "2026-01-01T00:00:00Z",
+    lastEditedAt: null, editor: null, repository: {nameWithOwner: "o/r"}, author: $ada, labels: [], userContentEdits: [], timelineItems: []}
+    | '"${2:-.}"']' "$STUB/gh-issues.json" > "$T/gh" && mv "$T/gh" "$STUB/gh-issues.json"
+}
+at() { jq -n --arg at "2026-01-01T$1Z" '$at | fromdateiso8601'; }
+
+test_tracker_github_finds_an_issue() {
+  issue 1; find_issue; eq 0 "$RC" "$ERR"
+  eq '{"item":"github:I_1","url":"https://github.com/o/r/issues/1","open":true,"title":"Title 1","text":"Text 1","author":{"id":"github:1","name":"ada"},"edits":[],"accepted":null}' "$OUT"
+  find_issue 2; refuses 1 "there is no issue at"
+  # It has moved to another repository, where other people can change it.
+  issue 3 '.repository.nameWithOwner = "other/place"'; find_issue 3; refuses 1 "there is no issue at"
+}
+
+test_tracker_github_asks_only_the_host_of_the_settings() {
+  issue 1; local url
+  for url in https://evil.invalid/o/r/issues/1 https://github.com/o/other/issues/1 https://github.com/o/r/pull/1 \
+    https://github.com/o/r/issues/1/2 "https://github.com/o/r/issues/1?x=2" https://github.com@evil.invalid/o/r/issues/1 http://github.com/o/r/issues/1 ""; do
+    run_tracker find "$(jq -n --arg url "$url" '{$url}')"; refuses 1 "this is no issue of o/r"
+  done
+  ISSUES=""; find_issue; refuses 1 "PEFLEET_GITHUB_ISSUES has to be owner/repository"
+  ng test -e "$STUB/gh-calls.log"
+  ISSUES=git.invalid/o/r; issue 5; run_tracker find '{"url": "https://git.invalid/o/r/issues/5"}'; eq 0 "$RC" "$ERR"
+  has "$(cat "$STUB/gh-calls.log")" "--hostname git.invalid"
+}
+
+# GitHub keeps the first version of a text beside the later ones, and says nothing of it until there is a second one.
+test_tracker_github_tells_every_edit() {
+  issue 1 '.lastEditedAt = "2026-01-01T05:00:00Z" | .editor = $eve
+    | .userContentEdits = [["05", $eve], ["04", $ada], ["03", null], ["02", $ada], ["01", $eve], ["00", $ada] | {editedAt: "2026-01-01T\(.[0]):00:00Z", editor: .[1]}]
+    | .timelineItems = [["06", $eve], ["07", $ada], ["08", $eve] | {__typename: "RenamedTitleEvent", createdAt: "2026-01-01T\(.[0]):00:00Z", actor: .[1]}]'
+  find_issue; eq 0 "$RC" "$ERR"
+  local ada=github:1 eve=github:9
+  eq "$eve $(at 01:00:00) $ada $(at 02:00:00) github:deleted $(at 03:00:00) $ada $(at 04:00:00) $eve $(at 05:00:00) $eve $(at 06:00:00) $ada $(at 07:00:00) $eve $(at 08:00:00)" \
+    "$(jq -r '[.edits[] | .by.id, .at] | join(" ")' <<<"$OUT")"
+  # The history can be empty although there was an edit.
+  issue 2 '.lastEditedAt = "2026-01-01T05:00:00Z" | .editor = $eve'; find_issue 2
+  eq "[{\"by\":{\"id\":\"$eve\",\"name\":\"eve\"},\"at\":$(at 05:00:00)}]" "$(jq -c .edits <<<"$OUT")"
+}
+
+test_tracker_github_says_who_has_accepted_an_issue() {
+  local events='.timelineItems = [["01", "Accepted", $eve], ["02", "other", $eve], ["03", "accepted", $ada], ["04", "bug", $eve]
+    | {__typename: "LabeledEvent", createdAt: "2026-01-01T\(.[0]):00:00Z", label: {name: .[1]}, actor: .[2]}]'
+  issue 1 ".labels = [\"bug\", \"Accepted\"] | $events"; find_issue
+  eq "{\"by\":{\"id\":\"github:1\",\"name\":\"ada\"},\"at\":$(at 03:00:00)}" "$(jq -c .accepted <<<"$OUT")"
+  # The label was taken away again, or nobody knows who has set it.
+  issue 2 ".labels = [\"bug\"] | $events"; find_issue 2; eq null "$(jq -c .accepted <<<"$OUT")"
+  issue 3 '.labels = ["accepted"]'; find_issue 3; eq null "$(jq -c .accepted <<<"$OUT")"
+}
+
+# Whoever is no person has another kind of ID, and none can look like the one of a person.
+test_tracker_github_says_who_is_no_person() {
+  issue 1 '.author = {__typename: "Bot", login: "robot", id: "BOT_1"}'; find_issue; eq '{"id":"github:BOT_1","name":"robot"}' "$(jq -c .author <<<"$OUT")"
+  issue 2 '.author = null'; find_issue 2; eq '{"id":"github:deleted","name":"ghost"}' "$(jq -c .author <<<"$OUT")"
+  issue 3 'del(.author.databaseId)'; find_issue 3; refuses 30 "unexpected answer"
+}
+
+test_tracker_github_looks_at_all_accepted_issues_and_at_those_of_goals() {
+  local n; for n in 1 2 3 4 5; do issue "$n" '.labels = ["accepted"]'; done
+  issue 6 '.state = "CLOSED"'; issue 7 '.state = "CLOSED" | .labels = ["accepted"]'; issue 8; issue 9 '.repository.nameWithOwner = "other/place"'
+  run_tracker look '{"items": ["github:I_6", "github:I_2", "github:I_9", "github:I_99", "linear:I_8"], "accepted": true}'
+  eq 0 "$RC" "$ERR"; eq '{"id":"github:1","name":"ada"}' "$(jq -c .me <<<"$OUT")"
+  eq "1 true,2 true,3 true,4 true,5 true,6 false" "$(jq -r '[.issues[] | "\(.item | ltrimstr("github:I_")) \(.open)"] | sort | join(",")' <<<"$OUT")"
+  run_tracker look '{"items": [], "accepted": false}'; eq '[]' "$(jq -c .issues <<<"$OUT")"
+  run_tracker look "$(jq -nc '{items: [range(120) | "github:I_x\(.)"] + ["github:I_8"], accepted: false}')"
+  eq '["github:I_8"]' "$(jq -c '[.issues[].item]' <<<"$OUT")"
+  ISSUES=o/none; run_tracker look '{"items": [], "accepted": true}'; refuses 1 "there is no repository o/none"
+}
+
+# Nothing is written, and what comes from outside is never a word of a command.
+test_tracker_github_only_asks() {
+  issue 1 '.labels = ["accepted"]'; find_issue; run_tracker look '{"items": ["github:I_1"], "accepted": true}'
+  eq "api graphql --hostname github.com -H X-Github-Next-Global-ID: 1 --input -" "$(sed 's/ *$//' "$STUB/gh-calls.log" | sort -u)"
+  eq 0 "$(grep -ci mutation "$STUB/gh-input.log")"
+}
+
+test_tracker_github_without_a_proper_answer() {
+  issue 1; local a
+  for a in '' 'no json' '{}' '{"data":null}' '{"data":{"repository":{"nameWithOwner":"o/r","issue":{"__typename":"Issue","repository":{"nameWithOwner":"o/r"}}}}}' '{"data":{"repository":{"nameWithOwner":"o/r"}},"errors":[{"type":"RATE_LIMITED"}]}'; do
+    echo "$a" > "$STUB/gh-answer"; find_issue; [ "$RC" != 0 ] || fail "accepted: $a"; eq "" "$OUT"
+    run_tracker look '{"items": ["github:I_1"], "accepted": true}'; [ "$RC" != 0 ] || fail "accepted: $a"; eq "" "$OUT"
+  done
+  rm "$STUB/gh-answer"; touch "$STUB/gh-down"; find_issue; refuses 30 "error connecting"
+  run_tracker look '{"items": [], "accepted": true}'; refuses 30 "error connecting"
+}
+
 test_review_ran_check() {
   goal_with_work; TRANSCRIPT="$T/session.jsonl"
   jq -cn '(now - 100 | floor | todate | sub("Z$"; ".000Z")) as $at

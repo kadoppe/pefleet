@@ -247,6 +247,7 @@ A goal has these keys:
 | Key | Meaning |
 |---|---|
 | `goal`, `status`, `step` | The ID, the [status](CONCEPTS.md#goal-status) and the name of the current step |
+| `from` | The address of the [issue](ISSUES.md) that it was made from, or `null` |
 | `steps` | All steps, with `name`, `gate` and `resources` |
 | `since` | Since when the goal has been in its present state, or `null` if that is not known or it is not under way |
 | `done_at` | When it got done |

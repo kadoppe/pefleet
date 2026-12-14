@@ -17,7 +17,7 @@ use crate::options::Done;
 use crate::place::logical;
 use crate::request::Requests;
 use crate::scratch::Scratch;
-use crate::{allow, daemon, facts, files, launch, queue_check, stop};
+use crate::{allow, daemon, facts, files, launch, queue_check, stop, tracker};
 
 /// How long a terminal, an agent or another program may take to answer. Only the questions about a repository have no
 /// limit, as in a launch.
@@ -184,6 +184,7 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     report.look(Scope::Every, agent);
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
+    look_at_tracker(engine, probe, &mut report);
 
     // If goals use the terminal too, its own trouble has been said.
     let said = |why: &str| report.obstacles.iter().any(|(_, known)| known.why == why);
@@ -526,6 +527,36 @@ fn look_at_tools(engine: &Engine, probe: &Probe, goals: &[Goal], report: &mut Re
             Scope::Some(found.goals)
         };
         report.look(scope, look);
+    }
+}
+
+/// The program that asks about issues, if there is one. Goals that are here do not need it, so this stops none.
+fn look_at_tracker(engine: &Engine, probe: &Probe, report: &mut Report) {
+    let settings = &engine.settings;
+    if settings.tracker.is_empty() {
+        return;
+    }
+    let file = match tracker::program(settings) {
+        Ok(file) => file,
+        Err(why) => {
+            let repair = "set PEFLEET_TRACKER to an extension that can run, such as tracker/github, or leave it empty".into();
+            return report.add(Scope::Later, Obstacle { why, repair });
+        }
+    };
+    for tool in files::needs(&file) {
+        let look = match settings.tool(&tool).look(probe) {
+            Look::Obstacle(Obstacle { why, repair }) => {
+                let why = format!("{why} (needed by {})", settings.tracker);
+                Look::Obstacle(Obstacle { why, repair })
+            }
+            look => look,
+        };
+        report.look(Scope::Later, look);
+    }
+    if settings.tracker_people.is_empty() {
+        let why = "PEFLEET_TRACKER_PEOPLE is empty, so no goal can be made from an issue".into();
+        let repair = "set it to the IDs of the people whose issues count, separated by blanks. As long as it is empty, `add` with `--from` and an issue of yours says what your ID is".into();
+        report.add(Scope::Later, Obstacle { why, repair });
     }
 }
 

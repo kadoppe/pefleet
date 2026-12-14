@@ -366,6 +366,7 @@ fn about(
     let last = work.last.filter(|_| work.current);
     json!({
         "goal": goal.id(),
+        "from": get(goal.get("from"), "url"),
         "status": goal.get("status"),
         "step": step.map(|step| step.name()),
         "steps": steps.collect::<Vec<_>>(),

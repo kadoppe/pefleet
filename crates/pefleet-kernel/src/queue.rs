@@ -113,6 +113,37 @@ impl Queue {
         }
     }
 
+    /// The issues that goals were made from: for each `item` its `url`, the IDs of its `goals`, also of those that have
+    /// left the queue, and since when it is here. `None` if there has been none. Fails if it cannot be read.
+    pub(crate) fn taken_record(&self) -> Result<Option<&Map>, String> {
+        match wrong_type(&self.top, TAKEN) {
+            Some(wrong) => Err(format!("cannot read queue.json: {wrong}")),
+            None => Ok(self.top.get("taken").and_then(Value::as_object)),
+        }
+    }
+
+    /// Can the record of the issues that were taken be read? If not, no goal can be made from an issue. Everything else
+    /// goes on.
+    pub fn check_taken(&self) -> Result<(), String> {
+        self.taken_record().map(drop)
+    }
+
+    /// Note that a goal was made from an issue. Nothing ever takes that back. The caller has seen that the record can
+    /// be read.
+    pub(crate) fn take(&mut self, item: &str, url: &str, goal: &str, now: Time) {
+        let about = object_at(object_at(&mut self.top, "taken"), item);
+        about.insert("url".into(), url.into());
+        match about.get_mut("goals") {
+            // One that was removed can have had the same ID.
+            Some(Value::Array(goals)) if goals.iter().any(|known| known == goal) => {}
+            Some(Value::Array(goals)) => goals.push(goal.into()),
+            _ => {
+                about.insert("goals".into(), vec![goal].into());
+            }
+        }
+        about.entry("at").or_insert(now.into());
+    }
+
     /// Change a goal. If several have the id, this changes all of them.
     pub(crate) fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
         self.goals
@@ -184,6 +215,14 @@ const OPENED: &[(&str, Type)] = &[(
     "opened",
     Type::List(&[("goal", Type::Text), ("at", Type::Number)]),
 )];
+const TAKEN: &[(&str, Type)] = &[(
+    "taken",
+    Type::Table(&[
+        ("url", Type::Text),
+        ("goals", Type::Texts),
+        ("at", Type::Number),
+    ]),
+)];
 const STEP_KEYS: &[(&str, Type)] = &[
     ("name", Type::Text),
     ("type", Type::Text),
@@ -237,6 +276,10 @@ const GOAL_KEYS: &[(&str, Type)] = &[
         Type::Keys(&[("why", Type::Text), ("at", Type::Number)]),
     ),
     ("urgent_at", Type::Number),
+    (
+        "from",
+        Type::Keys(&[("item", Type::Text), ("url", Type::Text)]),
+    ),
 ];
 
 /// A time limit, or another number of minutes

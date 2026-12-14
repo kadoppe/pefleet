@@ -107,5 +107,7 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
 
    The bash 3.2 of macOS can fail here with `unexpected EOF` if the text has an apostrophe or a quote. Do not change the text then. Write it to a file outside the repository, and pass `"$(cat FILE)"`.
 
+   If a goal is about an issue, and `pefleet help` knows `--from`, add `--from URL`. Then pefleet notes that the issue is taken, and refuses one that nobody who counts has written or accepted. That needs a setting: if pefleet says that it knows no tracker, leave `--from` out. **If it refuses the issue, do not add the goal without `--from` instead.** Say why it was refused, and let the person decide. Use `--again`, and the label that accepts an issue, only if the person says so. `pefleet issues` shows what is accepted or taken.
+
 4. Run `pefleet check` and `pefleet list`, and compare them with what you have shown.
 5. Say whether the goals will start by themselves: `pefleet wait --timeout-min 0` says whether a daemon is running, once it has no other news. Call it only if you know that no other session looks after this queue, because it takes the news away from that one. Otherwise say that you have not looked. Do not start a daemon unless the person wants that. The skill `operate` is about this.

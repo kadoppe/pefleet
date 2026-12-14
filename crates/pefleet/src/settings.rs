@@ -33,7 +33,7 @@ use crate::values::Values;
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 37] = [
+const DEFAULTS: [(&str, &str); 39] = [
     ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),
@@ -70,6 +70,8 @@ const DEFAULTS: [(&str, &str); 37] = [
     ("PEFLEET_MAX_ERRANDS", "2"),
     ("PEFLEET_TIDY", "1"),
     ("PEFLEET_APPROVE_IF", "1"),
+    ("PEFLEET_TRACKER", ""),
+    ("PEFLEET_TRACKER_PEOPLE", ""),
     (PROJECT, "1"),
 ];
 
@@ -490,6 +492,10 @@ pub struct Settings {
     pub wait_human: bool,
     /// Do rounds clean up after goals that are over?
     pub tidy: bool,
+    /// The extension that asks the tracker about issues. Without one, there are no issues for pefleet.
+    pub tracker: String,
+    /// The IDs of the people whose issues count, and who can accept those of others
+    pub tracker_people: Vec<String>,
     /// Set when pefleet is told to end. `None` if nobody listens to signals
     pub stop: Option<&'static AtomicBool>,
     /// How to get a terminal by its name. Only tests want another one.
@@ -598,6 +604,11 @@ impl Settings {
             tick: read.seconds("PEFLEET_TICK_SECS")?,
             wait_human: read.on("PEFLEET_WAIT_HUMAN"),
             tidy: read.on("PEFLEET_TIDY"),
+            tracker: read.text("PEFLEET_TRACKER"),
+            tracker_people: {
+                let people = read.text("PEFLEET_TRACKER_PEOPLE");
+                people.split_whitespace().map(String::from).collect()
+            },
             stop: None,
             terminals: Settings::real_terminal,
             merge_after: read.on("PEFLEET_MERGE_AFTER"),
