@@ -57,7 +57,8 @@ ask() {
     || jq -e '(.data | type) == "object" and all(.errors[]; .type == "NOT_FOUND")' "$dir/answer" >/dev/null 2>&1 || later
   jq -e '(.data | type) == "object"' "$dir/answer" >/dev/null 2>&1 || later "unexpected answer"
 }
-variables() { jq -cn --arg owner "$owner" --arg name "$name" --arg label "$PEFLEET_GITHUB_ACCEPTED" '{$owner, $name} + '"$1" "${@:2}"; }
+# jq 1.6 takes no variable whose name is a keyword, such as $label.
+variables() { jq -cn --arg owner "$owner" --arg name "$name" --arg wanted "$PEFLEET_GITHUB_ACCEPTED" '{$owner, $name} + '"$1" "${@:2}"; }
 # Add issues from the answer to those in the file found, one per line. $1: where they are. Those of another repository,
 # or what is no issue, do not count.
 keep() {
@@ -90,7 +91,7 @@ case "${1:-}" in
     page=null
     while :; do
       # shellcheck disable=SC2016
-      ask "$labeled" "$(variables '{$label, $page}' --argjson page "$page")"
+      ask "$labeled" "$(variables '{label: $wanted, $page}' --argjson page "$page")"
       jq -c '.data.viewer' "$dir/answer" >"$dir/me"
       [ "$(jq '.accepted == true' <<<"$question")" = true ] || break
       keep '.repository.issues.nodes[]'
@@ -133,12 +134,12 @@ def issue: .createdAt as $created | {
     (select(.lastEditedAt != null) | {by: (.editor | who), at: (.lastEditedAt | time)}),
     (.timelineItems.nodes[] | select(.__typename == "RenamedTitleEvent") | {by: (.actor | who), at: (.createdAt | time)})]
     | unique | sort_by(.at)),
-  accepted: (if any(.labels.nodes[]; .name | ascii_downcase == $label) then
-      [.timelineItems.nodes[] | select(.__typename == "LabeledEvent" and (.label.name | ascii_downcase) == $label)]
+  accepted: (if any(.labels.nodes[]; .name | ascii_downcase == $wanted) then
+      [.timelineItems.nodes[] | select(.__typename == "LabeledEvent" and (.label.name | ascii_downcase) == $wanted)]
       | max_by(.createdAt) | if . == null then null else {by: (.actor | who), at: (.createdAt | time)} end
     else null end)};'
 case "$1" in
-  find) jq -c --arg label "$PEFLEET_GITHUB_ACCEPTED" '($label | ascii_downcase) as $label | '"$form"' issue' "$dir/issues" ;;
-  look) jq -s -c --arg label "$PEFLEET_GITHUB_ACCEPTED" --slurpfile me "$dir/me" '($label | ascii_downcase) as $label | '"$form"' {me: ($me[0] | who), issues: map(issue)}' "$dir/issues" ;;
+  find) jq -c --arg wanted "$PEFLEET_GITHUB_ACCEPTED" '($wanted | ascii_downcase) as $wanted | '"$form"' issue' "$dir/issues" ;;
+  look) jq -s -c --arg wanted "$PEFLEET_GITHUB_ACCEPTED" --slurpfile me "$dir/me" '($wanted | ascii_downcase) as $wanted | '"$form"' {me: ($me[0] | who), issues: map(issue)}' "$dir/issues" ;;
 esac >"$dir/out" 2>"$dir/err" || later "unexpected answer"
 cat "$dir/out"
