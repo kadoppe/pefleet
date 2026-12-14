@@ -41,7 +41,9 @@ jobs:
         env:
           FAKE_CLOCK: required
 
-  # The shipped scripts are programs of their own, so nothing has to be built
+  # The shipped scripts are programs of their own, so nothing has to be built. ubuntu-22.04 is there for jq 1.6, the
+  # oldest one that docs/INSTALL.md promises. GitHub removes this image on 2027-04-17, and lets its jobs fail on some
+  # days from 2027-03-23 on.
   extensions:
     name: Extensions (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -49,13 +51,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest, ubuntu-22.04]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/bash-3.2
         if: runner.os == 'macOS'
+      - name: Check that jq is 1.6
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          version=$(jq --version)
+          echo "$version"
+          [[ "$version" == jq-1.6* ]]
       - run: tests/extensions.sh
 
   # One job for each group of tests/run.sh, so that they run at the same time. The general one is about no terminal,
