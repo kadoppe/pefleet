@@ -6,7 +6,6 @@ use crate::event::Fact;
 use crate::json::{get, int};
 use crate::queue::Stamp;
 use crate::status::Status;
-use serde_json::Value;
 
 impl Work<'_> {
     /// Pick one goal that can start or resume. Picking and marking are one decision: otherwise two processes
@@ -85,7 +84,7 @@ impl Work<'_> {
 
     pub fn launched(&mut self, id: &str, seen: &Stamp, token: &str) -> Done {
         self.launching(id, seen)?;
-        self.start_step(id, token, What::Step, "")
+        self.start_step(id, token, What::Step)
     }
 
     pub fn launch_failed(&mut self, id: &str, seen: &Stamp, reason: &str) -> Done {
@@ -127,20 +126,16 @@ impl Work<'_> {
             g.request_arrived();
             match what {
                 What::Step | What::ResumedStep => {
-                    let (position, step) = (g.step_idx(), g.step_name());
+                    let position = g.step_idx();
                     g.set("status", "running");
                     g.set("started_at", now);
                     g.set("step_started_at", now);
                     g.set("prompted_step", position);
-                    // So that the next request does not repeat it
-                    for f in g.entries("feedback") {
-                        let waits = f.get("delivered_at").is_none_or(Value::is_null);
-                        if waits && f.get("step").is_some_and(|s| *s == step) {
-                            f.insert("delivered_at".into(), now.into());
-                        }
-                    }
+                    g.mark_delivered("feedback", now);
+                    g.mark_delivered("instructions", now);
                 }
                 What::CarryOn => {
+                    g.mark_delivered("instructions", now);
                     g.set("status", "running");
                     g.set("started_at", now);
                 }

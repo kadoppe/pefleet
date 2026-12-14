@@ -149,7 +149,7 @@
         }
       ]
     },
-    "event": {"type": "continue", "goal": "a", "text": "go on", "alive": true, "token": "t2"},
+    "event": {"type": "continue", "goal": "a", "alive": true, "token": "t2"},
     "change": {
       "a": {
         "set": {
@@ -162,7 +162,7 @@
         }
       }
     },
-    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "go on"}}]
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}]
   },
   {
     "name": "a nudge is no new request",

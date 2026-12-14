@@ -453,7 +453,7 @@ impl Engine {
             What::Step => self.need_own_home_to_launch(id)?,
             What::ResumedStep | What::Errand => {
                 if let Err(halt) = self.need_own_home() {
-                    // The words of the person, or the errand, would get lost without a trace.
+                    // The errand would get lost without a trace, and the goal would stay in the middle of a launch.
                     let why = "pefleet had to stop before it was sent";
                     self.answer(queue, id, &|_| failed(why))?;
                     return Err(halt);

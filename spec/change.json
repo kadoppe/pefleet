@@ -4420,4 +4420,27 @@
       {"reply": "Its worker does not get your feedback for impl. Put it into the prompt with --prompt if it still counts"}
     ]
   }
+,
+  {
+    "name": "a goal without steps was reset and gets a pipeline, and what a person has said about its only step goes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "marked_by_human_at": 9500,
+          "instructions": [{"step": "main", "text": "had", "at": 7000, "delivered_at": 7001}, {"step": "main", "text": "x", "at": 9000}]
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "steps": [{"name": "impl", "prompt": "do impl"}], "pipeline": "small"},
+    "change": {"a": {"set": {"steps": [{"name": "impl", "prompt": "do impl"}]}}},
+    "do": [
+      {"log": "CHANGE a: steps impl"},
+      {"reply": "a: impl"},
+      {"reply": "Its worker does not get your text for main. Put it into the prompt with --prompt if it still counts"}
+    ]
+  }
 ]

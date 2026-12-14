@@ -1193,6 +1193,11 @@ resuming. When a goal was parked before a request was sent, resuming now sends t
 step and any feedback that was not delivered, not just an instruction to continue. The queue records
 which step the worker was last given, and resuming compares it with the current one.
 
+What a person says when they resume a goal is kept in the same way as feedback: it gets into the queue
+in the write that resumes the goal, and the time of delivery is recorded. So it reaches the worker also
+if that one is a replacement, or if the first attempt to send it fails. It has a list of its own,
+because it rejects nothing, and a goal that was rejected always needs a person at its gates.
+
 A problem that stays hidden in a goal with one step shows up between steps. In an environment where
 the worker asks something after every reply, a goal with steps calls a person at every transition.
 Two ways out worked in such runs. One was to close the blocked worker and resume, which gave a new

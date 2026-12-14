@@ -331,6 +331,14 @@
     "unreadable": "cannot read queue.json: a: timeout_min: not a number"
   },
   {
+    "name": "something that a person has said is no text",
+    "queue": {
+      "goals": [{"id": "a", "instructions": [{"step": "main", "text": 5}]}]
+    },
+    "problems": [],
+    "unreadable": "cannot read queue.json: a: instructions: text: not a string"
+  },
+  {
     "name": "checks that are not an array",
     "queue": {
       "goals": [{"id": "a", "steps": [{"name": "one", "prompt": "x", "checks": "tests"}]}]

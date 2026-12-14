@@ -305,6 +305,50 @@ fn a_text_without_quotes_is_refused_with_the_right_command() {
     assert_eq!(read(&stage.queue()), before);
 }
 
+/// `approve a but rename it first` is no approval.
+#[test]
+fn words_that_a_command_would_ignore_are_refused() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([
+            {"id": "a", "prompt": "x", "status": "gate", "steps": [{"name": "look", "type": "gate"}]},
+            {"id": "b", "prompt": "x", "status": "park", "check_run": {"phase": "running", "run": "r", "token": "t"}, "token": "t"},
+        ]),
+    );
+    let before = read(&stage.queue());
+    let notes = stage.home().join("goals/gone/notes.md");
+    write(&notes, "x");
+    for (words, right) in [
+        ("approve a but rename it", Some("reject a 'but rename it'")),
+        ("approve a --force", Some("reject a \"...\"")),
+        ("approve a b", Some("reject a b")),
+        ("accept b use it", Some("continue b 'use it'")),
+        ("done a but rename it", Some("reject a 'but rename it'")),
+        ("reset b use it", Some("reject b 'use it'")),
+        ("rm a b", None),
+        ("rm gone a", None),
+    ] {
+        let words: Vec<&str> = words.split(' ').collect();
+        let (code, said) = ask(&stage, &words);
+        let start = format!(
+            "pefleet: {} takes the ID of one goal and nothing else, so nothing was done. Several goals need a command each",
+            words[0]
+        );
+        assert!(said.starts_with(&start), "{words:?}: {said}");
+        let end = match right {
+            Some(right) => format!(" pefleet {right}\n"),
+            None => "need a command each\n".into(),
+        };
+        assert!(said.ends_with(&end), "{words:?}: {said}");
+        assert_eq!(code, Some(1), "{words:?}");
+        assert_eq!(read(&stage.queue()), before, "{words:?}");
+    }
+    assert!(notes.exists());
+    // Nobody has said anything with an empty one, as from `"$REMARK"`.
+    assert_eq!(ask(&stage, &["approve", "a", ""]).0, Some(0));
+}
+
 #[test]
 fn a_text_in_the_command_has_the_same_limit_as_one_from_a_file() {
     let stage = Stage::new();

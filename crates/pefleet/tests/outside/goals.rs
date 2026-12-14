@@ -142,6 +142,51 @@ fn continue_goes_on_with_the_step_that_was_parked() {
 }
 
 #[test]
+fn a_new_worker_gets_what_a_person_has_said_after_the_old_one_was_gone() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        s.worker_exits("a");
+        s.behave("a", "done");
+        let said = s.run("continue a 'use approach A'");
+        assert!(said.contains("the new worker gets your text"), "{said}");
+        assert_eq!(s.status("a"), "pending");
+
+        s.run("tick");
+        let request = s.last_request("a");
+        assert!(request.contains("use approach A"), "{request}");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn what_a_person_has_said_is_sent_again_if_it_did_not_arrive() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        s.behave("a", "nodeliver");
+        s.refused("continue a 'use approach A'");
+        assert_eq!(s.status("a"), "park");
+
+        s.behave("a", "done");
+        let said = s.run("continue a");
+        assert!(said.contains("also gets what you said before"), "{said}");
+        let request = s.last_request("a");
+        assert!(request.contains("use approach A"), "{request}");
+        assert!(!s.goal("a")["instructions"][0]["delivered_at"].is_null());
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
 fn a_worker_gets_what_was_in_the_files_of_the_person() {
     play_on_one_terminal(|s| {
         s.repository();
