@@ -318,7 +318,9 @@ pub fn present(goal: &Goal, now: Time) -> Option<Move> {
 
 /// The commit at which a goal has come to another step just now. A rejection leaves the record of an earlier arrival.
 fn arrival(was: Option<&Goal>, goal: &Goal, now: Time) -> Option<String> {
-    if was.is_some_and(|was| was.step_idx() == goal.step_idx()) {
+    // With another pipeline, another step can have the same position.
+    let place = |goal: &Goal| (goal.step_idx(), goal.step_name());
+    if was.is_some_and(|was| place(was) == place(goal)) {
         return None;
     }
     let reached = get(goal.get("reached"), &goal.step_name());

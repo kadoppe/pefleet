@@ -4237,5 +4237,187 @@
       "pipeline": "small"
     },
     "refuse": {"kind": "no", "text": "a: step land: gate_again_min is only for a work step right after a gate"}
+  },
+  {
+    "name": "it did the step, went back to its gate and was approved again. So it waits for the step anew, and that can go",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "steps": [
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "gate_again_min": 10}
+          ],
+          "step": 2,
+          "workdir": "/w",
+          "token": "t2",
+          "reserved": false,
+          "attempts": {"impl": 1, "land": 1},
+          "reached": {"review": {"at": 7000, "commit": "c3"}, "land": {"at": 8000, "commit": "c3"}}
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "review", "type": "gate"},
+        {"name": "publish", "prompt": "do publish"}
+      ],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "steps": [
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "publish", "prompt": "do publish"}
+          ],
+          "reached": {"review": {"at": 7000, "commit": "c3"}, "publish": {"at": 10000, "commit": "c3"}}
+        }
+      }
+    },
+    "do": [
+      {"log": "CHANGE a: steps impl, review, publish (gone: land; new: publish)"},
+      {"reply": "a: impl, review, publish (gone: land; new: publish)"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ],
+    "moves": [
+      {
+        "at": 10000,
+        "event": "wait",
+        "goal": "a",
+        "was": "land/waiting",
+        "since": null,
+        "step": "publish",
+        "index": 2,
+        "of": 3,
+        "gate": false,
+        "resources": [],
+        "state": "waiting",
+        "commit": "c3",
+        "ready": 0
+      }
+    ]
+  },
+  {
+    "name": "a person has lowered the number of places, and two goals have the resource. The gate with hold keeps it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "steps": [{"name": "impl", "prompt": "do impl"}, {"name": "other", "prompt": "do other", "resources": ["db"]}],
+          "step": 1,
+          "resources": ["db"],
+          "reserved": true,
+          "workdir": "/v",
+          "token": "t9"
+        },
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "steps": [
+            {"name": "impl", "prompt": "do impl", "resources": ["db"]},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]},
+            {"name": "review", "type": "gate", "hold": true},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ],
+          "step": 1,
+          "token": "t1",
+          "workdir": "/w",
+          "prompted_step": 0,
+          "reserved": true,
+          "resources": ["db"]
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl", "resources": ["db"]},
+        {"name": "review", "type": "gate", "hold": true},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "steps": [
+            {"name": "impl", "prompt": "do impl", "resources": ["db"]},
+            {"name": "review", "type": "gate", "hold": true},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ],
+          "status": "gate",
+          "gate_since": 10000
+        },
+        "unset": ["reserved"]
+      }
+    },
+    "do": [
+      {"log": "CHANGE a: steps impl, review, land (gone: suite)"},
+      {"reply": "a: impl, review, land (gone: suite)"},
+      {"log": "GATE a: waiting for a person at 2/3 review"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 review"}},
+      {"reply": "It waits for a person at 2/3 review"}
+    ]
+  },
+  {
+    "name": "feedback of a person is for a step that goes before any worker has had it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "steps": [
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ],
+          "park_reason": "x",
+          "parked_at": 9000,
+          "feedback": [{"step": "impl", "from": "impl", "text": "no", "at": 8000}]
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "design", "prompt": "do design"},
+        {"name": "review", "type": "gate"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ]
+        }
+      }
+    },
+    "do": [
+      {"log": "CHANGE a: steps design, review, land (gone: impl; new: design)"},
+      {"reply": "a: design, review, land (gone: impl; new: design)"},
+      {"reply": "Its worker does not get your feedback for impl. Put it into the prompt with --prompt if it still counts"}
+    ]
   }
 ]
