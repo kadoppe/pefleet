@@ -131,7 +131,10 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 
-Beside `goals`, the key `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
+Beside `goals`, there are two more keys of pefleet:
+
+- `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
+- `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Entries go away when no request is older than them, except for the last one.
 
 ## Where the state is
 

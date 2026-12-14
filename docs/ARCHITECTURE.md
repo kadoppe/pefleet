@@ -74,12 +74,13 @@ This is what keeps it free of input and output:
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid, whether the files and terminals it names exist, and whether its extensions are executable |
 | `stop.rs` | Being told to end |
+| `asleep.rs` | Whether the machine has been asleep. Only the daemon looks, and the engine tells the kernel before each decision |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
 Four things hold for all of them:
 
-- **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Only `init`
-  writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
+- **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Before that,
+  the daemon writes in the same way that the machine has slept. Only `init` writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
   whether that works again.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.

@@ -17,6 +17,7 @@ use pefleet_kernel::times::moves;
 use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
 use serde_json::{Value, json};
 
+use crate::asleep::Sleeper;
 use crate::drivers::{self, program::Program};
 use crate::history;
 use crate::settings::Settings;
@@ -87,6 +88,8 @@ pub struct Engine {
     /// What shows that the home is still the same: the home, or its `daemon.lock` in the daemon, which another process
     /// would leave alone. With its number in the file system, if it was there
     anchor: (PathBuf, Option<(u64, u64)>),
+    /// Only in the daemon: two processes would write down the same sleep twice
+    sleeper: Option<Sleeper>,
 }
 
 /// The queue cannot be read or written, and the log says so.
@@ -112,7 +115,46 @@ impl Engine {
             outage: Mutex::new(None),
             told_outage: Mutex::new(None),
             anchor: (home, number),
+            sleeper: None,
         }
+    }
+
+    /// For the daemon: notice from now on when the machine sleeps.
+    pub fn notice_sleep(&mut self) {
+        self.sleeper = Some(Sleeper::new());
+    }
+
+    /// Write down now that the machine has slept, if it has. Every decision does that too, so this is for what the
+    /// queue tells without one. Should it fail, the next one tries again.
+    pub fn write_sleep(&self) {
+        let news = self.sleeper.as_ref().and_then(Sleeper::news);
+        if news.is_some()
+            && let Ok(lock) = self.store.lock()
+        {
+            let _ = self.write_sleep_in(&lock);
+        }
+    }
+
+    fn write_sleep_in(&self, lock: &Locked) -> Result<(), String> {
+        let Some(sleeper) = &self.sleeper else {
+            return Ok(());
+        };
+        let Some(news) = sleeper.news() else {
+            return Ok(());
+        };
+        let event = Event::Slept { secs: news.secs };
+        // The kernel refuses a damaged queue. Nothing else is decided then either, apart from what a person wants.
+        let Ok(decision) = decide(&lock.read()?, &event, &self.settings.kernel, now()) else {
+            return Ok(());
+        };
+        lock.replace(&decision.queue)?;
+        sleeper.is_written(&news);
+        for effect in decision.effects {
+            if let Effect::Log(text) = effect {
+                self.log(&text);
+            }
+        }
+        Ok(())
     }
 
     /// For the daemon: it has lost its home also if only the content is gone.
@@ -158,7 +200,10 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
-        let (before, now) = (lock.read().map_err(Refused::NoQueue)?, now());
+        // The time comes first. So no sleep is in it that the queue does not know of.
+        let now = now();
+        self.write_sleep_in(lock).map_err(Refused::NoQueue)?;
+        let before = lock.read().map_err(Refused::NoQueue)?;
         let Decision { queue, effects } =
             decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
         before_write(&queue)?;

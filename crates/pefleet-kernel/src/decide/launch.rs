@@ -188,7 +188,7 @@ impl Work<'_> {
             return Ok(());
         }
         // Long after any delivery has ended, the PID can only belong to another program.
-        let age = self.now - int(get(goal.get("errand"), "at"));
+        let age = self.awake_since(int(get(goal.get("errand"), "at")));
         if sender_alive && age <= 2 * self.config.verify_secs + 300 {
             return Ok(());
         }

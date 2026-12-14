@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use pefleet_kernel::json::alt;
 use pefleet_kernel::text::agent_name;
-use pefleet_kernel::{Facts, Goal, Need, Record, Screen, Time, Transcript, Worker as State};
+use pefleet_kernel::{Facts, Goal, Need, Queue, Record, Screen, Time, Transcript, Worker as State};
 
 use crate::drivers::git::Repo;
 use crate::drivers::processes::Processes;
@@ -77,9 +77,9 @@ pub fn session(harness: &dyn Harness, goal: &Goal) -> Option<PathBuf> {
 }
 
 /// For how long the worker has been silent, in seconds. `None` if nobody knows.
-pub fn silence(harness: &dyn Harness, goal: &Goal, now: Time) -> Option<i64> {
+pub fn silence(harness: &dyn Harness, queue: &Queue, goal: &Goal, now: Time) -> Option<i64> {
     let last = harness.last_record(&session(harness, goal)?)?;
-    Some(goal.silence(last, now))
+    Some(goal.silence(last, now, &queue.sleeps()))
 }
 
 /// The commit of the branch of a goal, or nothing. The worktree may be on another branch.

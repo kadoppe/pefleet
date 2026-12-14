@@ -443,6 +443,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
     let kind = event["type"].as_str().unwrap_or_default();
     let unstamped = [
         "start",
+        "slept",
         "learned",
         "reject",
         "continue",

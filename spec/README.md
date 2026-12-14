@@ -70,6 +70,9 @@ the record goes away, and the log says so. Nothing else happens.
 
 `change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.
 
+`slept` is about no goal. It says for how many seconds the machine was asleep, and the key `slept` of the queue keeps that. Every limit for a worker or a check leaves that time out,
+and those for a person do not. `sleep.json` has the cases about it.
+
 `conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
 that sender, or is not `asking` any more, the answer is `stale`.
 

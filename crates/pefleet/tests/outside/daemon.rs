@@ -161,3 +161,45 @@ fn a_terminal_that_cannot_show_notifications_is_in_the_log_once() {
         warns_that_nobody_hears(s, &["a", "b"], "", &[&why]);
     });
 }
+
+/// The clocks jump as they do after sleep. What the daemon measures without them, such as the limit of a program,
+/// stands still then, and a test cannot see that.
+#[test]
+fn the_time_that_the_machine_slept_counts_for_no_worker() {
+    play_on_one_terminal(|s| {
+        s.fake_clock();
+        s.set("PEFLEET_MAX_PARALLEL", "3");
+        s.set("PEFLEET_IDLE_GRACE_SECS", "120");
+        s.run("add silent A");
+        s.run("add idle A");
+        s.run("add limited A --timeout-min 30");
+        s.behave("silent", "working");
+        s.behave("idle", "silent");
+        s.behave("limited", "working");
+        let _daemon = s.daemon();
+        s.wait_until("all work", || {
+            let mut all = ["silent", "idle", "limited"].iter();
+            all.all(|id| s.status(id) == "running")
+        });
+        s.transcript("silent");
+        s.wait_until("the rounds know of the silence", || {
+            !s.goal("silent")["transcript"].is_null() && !s.goal("idle")["idle_since"].is_null()
+        });
+
+        // Two naps of 25 minutes. Either is too long for a silence, and both together for the goal with a limit.
+        for nap in 1..=2 {
+            s.sleep(nap * 25 * 60);
+            // There is a round every 0.2 seconds.
+            sleep(Duration::from_secs(1));
+        }
+        for id in ["silent", "idle", "limited"] {
+            assert_eq!((s.status(id).as_str(), s.prompts(id)), ("running", 1));
+        }
+        let log = s.log();
+        assert_eq!(log.matches("the machine was asleep for 25m").count(), 2);
+        let list = s.run("list");
+        let row = list.lines().find(|row| row.starts_with("silent")).unwrap();
+        let quiet = row.split_whitespace().nth(3).unwrap();
+        assert!(quiet.ends_with('s') && !quiet.contains('m'), "{list}");
+    });
+}

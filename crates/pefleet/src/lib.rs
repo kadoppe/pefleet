@@ -2,6 +2,7 @@
 
 mod adopt;
 mod allow;
+mod asleep;
 mod author;
 pub mod chain;
 mod change;

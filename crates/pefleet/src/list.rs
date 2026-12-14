@@ -38,7 +38,7 @@ fn row(
     next_round: &[String],
     now: Time,
 ) -> [String; 6] {
-    let quiet = quiet(settings, goal, now);
+    let quiet = quiet(settings, queue, goal, now);
     let status = goal.get("status");
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
         let on = in_words(&queue.waits_for(goal, next_round, &settings.kernel));
@@ -72,14 +72,14 @@ fn row(
     ]
 }
 
-fn quiet(settings: &Settings, goal: &Goal, now: Time) -> Quiet {
+fn quiet(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Quiet {
     if !matches!(goal.status(), Status::Running { .. }) && !goal.has_errand() {
         return Quiet {
             text: "-".into(),
             long: false,
         };
     }
-    let Some(secs) = facts::silence(&settings.harness(), goal, now) else {
+    let Some(secs) = facts::silence(&settings.harness(), queue, goal, now) else {
         return Quiet {
             text: "?".into(),
             long: false,

@@ -35,6 +35,7 @@ impl Work<'_> {
             goal: self.goal(id),
             facts,
             config: self.config,
+            sleeps: self.queue.sleeps(),
             now: self.now,
         };
         match look.worker()? {

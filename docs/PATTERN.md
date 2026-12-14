@@ -763,6 +763,18 @@ Two more points in time can start the silence: when the step was given to the wo
 last nudged. The newest of the three counts. Otherwise the age of older records would look like a
 stall right after a request or a nudge.
 
+**Sleep is no silence.** When the machine sleeps, the agent stands still and the clock goes on. Workers
+were nudged after a laptop had slept, although nothing was wrong. So every limit for a program at work
+leaves that time out: silence, the timeout, the wait at a dialog, and the limit of a check. Waiting for
+a person is real time and stays so.
+
+The daemon notices the sleep by comparing two clocks of the system, one that goes on during sleep and
+one that does not. An unusually long time between two rounds would not do, because a check can run in a
+round, and the machine can sleep during that. It would also take a clock that somebody sets for sleep. The
+queue keeps when the machine slept, and not a corrected time of the request, because silence counts from
+the records of the agent, and those have the time of the clock. Nobody knows when exactly the sleep began.
+It is noted as if it had just ended, so a limit can come too late by the time since then, but never too early.
+
 ### Different limits for idle and busy workers
 
 A worker that went idle will not move by itself. There is little point in waiting, even after a

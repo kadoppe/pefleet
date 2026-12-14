@@ -188,6 +188,33 @@ impl Scene {
         command
     }
 
+    // --- The clock ---
+
+    /// From now on, pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move.
+    #[track_caller]
+    pub fn fake_clock(&mut self) {
+        let library = self.stage.dir.join("fake-clock.so");
+        let mut cc = Command::new("cc");
+        let (kind, variable) = match cfg!(target_vendor = "apple") {
+            true => ("-dynamiclib", "DYLD_INSERT_LIBRARIES"),
+            // For `syscall`
+            false => ("-D_GNU_SOURCE", "LD_PRELOAD"),
+        };
+        cc.args([kind, "-shared", "-fPIC", "-Wall", "-Werror", "-o"]);
+        cc.arg(&library).arg(root().join("tests/fake-clock.c"));
+        let (code, said) = self.said(cc);
+        assert_eq!(code, Some(0), "cc: {said}");
+        self.set(variable, library.to_str().unwrap());
+    }
+
+    /// The machine has been asleep for so long in total. Its clocks jump, and nothing else happens.
+    pub fn sleep(&self, secs: u32) {
+        // In one step, so that nobody reads half of it
+        let new = self.stage.stub.join("slept.new");
+        write(&new, &secs.to_string());
+        fs::rename(new, self.stage.stub.join("slept")).unwrap();
+    }
+
     // --- What is there ---
 
     /// Where commands run: the repository if there is one, or else an empty directory
@@ -258,6 +285,23 @@ impl Scene {
     /// What the worker of a goal does with its next request: `done`, `working`, `human`, `commit:FILE`, ...
     pub fn behave(&self, id: &str, behavior: &str) {
         self.stage.behave(&format!("pf-{id}"), behavior);
+    }
+
+    /// Write a transcript for the worker of a goal, whose last record is from now and leaves nothing open.
+    #[track_caller]
+    pub fn transcript(&self, id: &str) {
+        let goal = self.goal(id);
+        let (dir, token) = (goal["workdir"].as_str().unwrap(), &goal["token"]);
+        let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let record = r#"{type: "assistant", timestamp: (now | floor | todate),
+            message: {role: "assistant", content: "I got `\($id)` and `\($token)`"}}"#;
+        let mut jq = Command::new("jq");
+        jq.args(["-cn", "--arg", "id", id, "--arg", "token"]);
+        jq.args([token.as_str().unwrap(), record]);
+        let (code, said) = self.said(jq);
+        assert_eq!(code, Some(0), "jq: {said}");
+        let projects = self.stage.dir.join("projects");
+        write(&projects.join(name).join(format!("{id}.jsonl")), &said);
     }
 
     pub fn has_request(&self, id: &str) -> bool {
