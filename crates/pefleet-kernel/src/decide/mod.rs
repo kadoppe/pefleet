@@ -338,7 +338,7 @@ impl Work<'_> {
         }
         self.update(id, |g| {
             g.set("token", token);
-            g.del(&["check_moves"]);
+            g.del(&["check_moves", "dialog_since"]);
         });
         Ok(())
     }
@@ -362,7 +362,13 @@ impl Work<'_> {
             g.set("status", "park");
             g.set("park_reason", reason);
             g.set("parked_at", now);
-            g.del(&["idle_since", "done_ready_at", "parked_by"]);
+            g.del(&[
+                "idle_since",
+                "dialog_since",
+                "done_ready_at",
+                "parked_by",
+                "look",
+            ]);
             if by_check {
                 g.set("parked_by", "check");
             }
@@ -400,6 +406,7 @@ impl Work<'_> {
                 "nudged_at",
                 "command_wait",
                 "check_state",
+                "look",
             ]);
         });
         self.send(id, what, extra);
@@ -459,7 +466,9 @@ impl Work<'_> {
             body += &format!("  ({warned})");
         }
         let mut place = label;
-        if *goal.get("released") == true {
+        let again = goal.look_again();
+        // If it has come back to look again, the log says what it has given up.
+        if *goal.get("released") == true && again.is_none() {
             // The person may count on them, for example to try the result out.
             let held = self.queue.held_except(id, self.config);
             let mut taken = goal.needs_after_work();
@@ -468,7 +477,9 @@ impl Work<'_> {
             place += &format!(" (another goal has {taken})");
             body += &format!("  (another goal has {taken})");
         }
-        if let Some(reason) = goal.conditions().and_then(|c| c.reason()) {
+        // The conditions of the gate say the same then.
+        let reason = again.or_else(|| goal.conditions().and_then(|c| c.reason()));
+        if let Some(reason) = reason {
             place += &format!(" ({reason})");
             body += &format!("  ({reason})");
         }

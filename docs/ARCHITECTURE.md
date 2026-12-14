@@ -64,6 +64,7 @@ This is what keeps it free of input and output:
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
+| `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
@@ -76,12 +77,17 @@ This is what keeps it free of input and output:
 | `stop.rs` | Being told to end |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
-Three things hold for all of them:
+Four things hold for all of them:
 
 - **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Only `init`
-  writes the file directly, to create it.
+  writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
+  whether that works again.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.
+- **An answer waits until it can be written.** If the queue cannot be read or written, `Engine::ask` tries again
+  as long as it takes, without the lock, and finds the facts out anew. `Event::is_answer` says for which events.
+  The others fail, and the next round or the person asks again. So an event of that kind does not go to
+  `Engine::settle` directly.
 - **Nothing slow happens under the lock**, so a goal can change while something runs. Most answers carry
   the `Stamp` of the goal from before, and do not count if the goal has moved on. The answer of a check
   carries the name of its run instead. What a launch has made is recorded in any case.
@@ -92,13 +98,13 @@ Three things hold for all of them:
 | New | Where |
 |---|---|
 | A rule | The kernel, with a case in `spec/`. If it needs a fact, add a `Need` and look it up in `facts.rs` |
-| A terminal | A file in `drivers/` that implements `Terminal` and has a `KIND`: the name, its own settings with their defaults, and how to build it. Besides that, the program needs only a `pub mod` in `drivers/mod.rs` and a line in `KINDS` in `drivers/terminals.rs`. It also needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh --all-on` with its name (which goes into `TERMINALS` there too). Its name goes into more lists in the tests, the CI and the README. In `crates/pefleet/tests/layers.rs`, these are `DRIVERS` and `NAMES`, and two numbers in `NAMED`. Search for `rex` in the whole repository to find them |
+| A terminal | A file in `drivers/` that implements `Terminal` and has a `KIND`: the name, its own settings with their defaults, and how to build it. Besides that, the program needs only a `pub mod` in `drivers/mod.rs` and a line in `KINDS` in `drivers/terminals.rs`. It also needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh --all-on` with its name (which goes into `TERMINALS` there too). Its name goes into more lists in the tests, the CI and the documentation. In `crates/pefleet/tests/layers.rs`, these are `DRIVERS` and `NAMES`, and two numbers in `NAMED`. Search for `rex` in the whole repository to find them |
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
-| A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The README says what one gets and answers, for [checks](../README.md#checks), for [watchers](../README.md#watching-goals-that-wait) and for [conditions](../README.md#conditions-of-your-own) |
-| A command | `commands::run`, `usage.txt` and the README. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
+| A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
+| A command | `commands::run`, `usage.txt`, [REFERENCE.md](REFERENCE.md#commands) and the page about its subject. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
 | Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `screen.rs` is the terminal of the person, with its keys |
-| Something that a program wants to show about the queue | A key in `state.rs`, with its meaning in the README. What follows from the queue alone is worked out in the kernel, like who waits for whom in `waits.rs` |
-| A setting | `DEFAULTS` and `Settings` in `settings.rs`, or the `KIND` of the terminal if only that one has it. Also the README, and `crates/pefleet/tests/texts/environment.txt`. If a rule needs it, it also goes into the kernel's `Config` |
+| Something that a program wants to show about the queue | A key in `state.rs`, with its meaning in [REPORTS.md](REPORTS.md#the-whole-queue-for-other-programs). What follows from the queue alone is worked out in the kernel, like who waits for whom in `waits.rs` |
+| A setting | `DEFAULTS` and `Settings` in `settings.rs`, or the `KIND` of the terminal if only that one has it. Also [REFERENCE.md](REFERENCE.md#settings), the page about its subject, and `crates/pefleet/tests/texts/environment.txt`. If a rule needs it, it also goes into the kernel's `Config` |
 | A pipeline or a request | `pipelines/` or `prompts/` |
 
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.

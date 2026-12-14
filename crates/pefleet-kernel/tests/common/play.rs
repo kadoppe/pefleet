@@ -54,6 +54,7 @@ impl Player {
             max_parallel: 1 + rng.below(3),
             park_holds: rng.chance(60),
             watch_secs: 50,
+            dialog_secs: [0, 60, 180][rng.below(3)],
             max_errands: 1 + rng.below(2),
             approve_if: rng.chance(90),
             ..Config::default()
@@ -328,13 +329,24 @@ impl Player {
                 });
                 if accepting {
                     let (answer, message) = (self.check_answer(), "look here".into());
-                    let why = Over::Answered { answer, message };
+                    let why = Over::Answered {
+                        answer,
+                        message,
+                        commit: self.commit(),
+                    };
                     return Some(Event::CheckOver { goal, run, why });
                 }
+                // Such a step is seldom reached before the end, so people also have to look when nothing goes wrong.
+                let step = self.queue.goal(&goal).and_then(Goal::cur_step);
+                let returns = step.is_some_and(|s| !s.get("gate_again_min").is_null());
+                let answer = match returns && self.rng.chance(25) {
+                    true => Answer::Person,
+                    false => self.check_answer(),
+                };
                 Event::CheckAnswered {
                     goal,
                     run,
-                    answer: self.check_answer(),
+                    answer,
                     message: "look here".into(),
                     token,
                     commit: self.commit(),
@@ -463,7 +475,7 @@ impl Player {
                     sender_alive,
                     arrived,
                 });
-            } else if goal.is_busy() {
+            } else if goal.is_busy() || goal.goes_back_at().is_some() {
                 can.push(Event::Observed {
                     goal: id,
                     seen,

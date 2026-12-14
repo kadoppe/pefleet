@@ -298,7 +298,13 @@ pub enum Event {
 #[serde(rename_all = "snake_case")]
 pub enum Over {
     /// `accept` has its answer.
-    Answered { answer: Answer, message: String },
+    Answered {
+        answer: Answer,
+        message: String,
+        /// The commit of the branch after the check, or nothing
+        #[serde(default)]
+        commit: String,
+    },
     /// pefleet was told to end, and has ended it.
     Stopped,
     /// It has lost its pefleet, and has ended since.
@@ -475,6 +481,49 @@ pub enum By<'a> {
     Verdict(&'a str),
     /// The conditions of the gate
     Conditions,
+}
+
+impl Event {
+    /// Does this tell of something that has happened outside of the queue, and that nobody can find out again? If it
+    /// gets lost, a goal stays where it is without end, or a worker gets something twice. The other events come from
+    /// a person, or the next round asks again.
+    pub fn is_answer(&self) -> bool {
+        match self {
+            Event::Learned { .. }
+            | Event::Launched { .. }
+            | Event::LaunchFailed { .. }
+            | Event::LaunchPutOff { .. }
+            | Event::Delivered { .. }
+            | Event::NotDelivered { .. }
+            // Only the start of a daemon looks for launches that were interrupted.
+            | Event::Recovered { .. }
+            | Event::CheckAnswered { .. }
+            | Event::WatchAnswered { .. }
+            | Event::ConditionsAnswered { .. }
+            | Event::Cleaned { .. } => true,
+            Event::CheckOver { why, .. } => !matches!(why, Over::Crashed | Over::Stuck(_)),
+            Event::Start { .. }
+            | Event::Observed { .. }
+            | Event::StartCheck { .. }
+            | Event::Look { .. }
+            | Event::AskConditions { .. }
+            | Event::Approve { .. }
+            | Event::Reject { .. }
+            | Event::Continue { .. }
+            | Event::Accept { .. }
+            | Event::AskPerson { .. }
+            | Event::Finish { .. }
+            | Event::Reset { .. }
+            | Event::Urgent { .. }
+            | Event::Add { .. }
+            | Event::Adopt { .. }
+            | Event::Remove { .. }
+            | Event::Clean { .. }
+            | Event::Keep { .. }
+            | Event::Retire { .. }
+            | Event::Counted { .. } => false,
+        }
+    }
 }
 
 impl Origin {

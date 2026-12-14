@@ -13,13 +13,21 @@
 
 None of them opens a new place in front of what you are looking at.
 
-Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, and its goal is parked. Claude Code is the only agent checked.
+Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, as if it were [at a dialog](OPERATING.md#a-worker-at-a-dialog). Claude Code is the only agent checked.
 
-To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. It is cut off after 5 seconds, so let it do in the background what can take longer. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
+To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. It is cut off after 5 seconds, so let it do in the background what can take longer. Let it end with 0 if all went well, because the log warns you about any other exit code. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
+
+For example, this script sends notifications to a chat that takes webhooks in the form of Slack. Put the address of your own into it, make it executable, and name it in `pefleet.conf`, as in `PEFLEET_NOTIFY="$HOME/bin/tell-me"`:
+
+```bash
+#!/bin/sh
+jq -n --arg text "$1: $2" '{text: $text}' |
+  curl -fsS --max-time 4 -H 'Content-Type: application/json' -d @- https://chat.example.com/hooks/your-own
+```
 
 ### Workers in tmux
 
-tmux does not know what an agent does, so pefleet asks Claude Code. It starts the worker with `--settings` and a file with hooks, which report each request, the end of each turn and the last message. Your own settings and hooks stay in force. Whether the worker sits at a dialog comes from `claude agents --json`. pefleet never guesses from the text on the screen. If one of the two sources is missing, for example because hooks are switched off, the worker counts as blocked and its goal is parked.
+tmux does not know what an agent does, so pefleet asks Claude Code. It starts the worker with `--settings` and a file with hooks, which report each request, the end of each turn and the last message. Your own settings and hooks stay in force. Whether the worker sits at a dialog comes from `claude agents --json`. pefleet never guesses from the text on the screen. If one of the two sources is missing, for example because hooks are switched off, the worker counts as blocked, as if it were [at a dialog](OPERATING.md#a-worker-at-a-dialog).
 
 pefleet checks both versions before it opens a session. Claude Code has to be 2.1.335 or later, because that is the first version with a hook for a turn that somebody interrupts. (`claude agents --json` exists since 2.1.145.) tmux has to be 3.2 or later. `PEFLEET_AGENT_ARGS` and `agent_args` cannot contain `--settings`.
 
@@ -49,7 +57,7 @@ A few things are different from the other terminals:
 
 The real runs below were made with `pefleet.sh`, the bash script that pefleet was up to v0.3.0. The program in Rust passes the same stub tests, and it drives the work on this repository on Herdr, on macOS. The runs below have not been repeated with it one by one.
 
-- **Stub tests:** the test suite covers the features above, and what depends on the terminal on all three backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
+- **Stub tests:** the test suite covers the features in these documents, and what depends on the terminal on all three backends. It uses stand-ins for the terminals and the agent, so it says nothing about how the real ones behave.
 - **Real runs on Herdr with Claude Code:** steps, gates, approval, completion after park, starting at a reached step, and stall detection. Each was tried once, on macOS, before the prompts were translated into English. With the English prompts, one goal with two work steps and a gate has run to the end.
 - **Real runs on Rex with Claude Code:** with the English prompts, each tried once or twice, on macOS: steps, a gate, approval, rejection with feedback, waiting for a slow command, a question to a person and `continue`, `clean`, and a goal on Herdr next to a goal on Rex.
 - **Real runs in tmux with Claude Code, with the program in Rust on macOS, each tried once:** one goal with two work steps and a gate, from `add` to `done` under `pefleet run`. Also the trust confirmation and `continue` after it, a request with many special characters, a question to a person, `continue` while the question was still open (nothing was typed), a draft in the input line, a request while the pane was in copy mode, and `clean`.
@@ -60,4 +68,5 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
 - **The two skills, on macOS:** each with one request to a fresh agent, pefleet 0.5.0 and a throwaway queue, with the stand-ins in place of the terminal and the workers. Neither has been tried with real workers, and waiting for events over a longer time has not been tried.
 - **The package for Ubuntu and Debian:** installed, updated while a daemon ran, and removed, in containers with Ubuntu 22.04 and 24.04 on arm64, with a stand-in for Herdr and the agent. On Debian 13, only installed and removed.
-- **Never tried for real:** a daemon that was started outside of Herdr, or whose terminal was closed, `orchestrate` in a terminal, `adopt` without an agent, watchers and errands on Rex and in tmux, a request to a worker in tmux that is still busy, errands with pull requests on GitHub, cleaning up by itself, `quick-pr`, `full-trunk` and `quick-trunk`, a gate that opened by itself, closing stale drafts, gate verdicts from a real review tool, and Linux.
+- **pefleet 0.7.0 in the real tmux 3.4 of Ubuntu 24.04, on arm64, with a stand-in for the agent:** the quick start, a gate with a rejection and an approval, a restart of the daemon while a worker was busy, and logging out over SSH, also with `KillUserProcesses=yes` and [the commands for it](OPERATING.md#the-daemon). Each was tried once, in a machine of OrbStack on a Mac. A real server can differ in details of systemd. This says nothing about how Claude Code behaves on Linux.
+- **Never tried for real:** a daemon on macOS that was started outside of Herdr, or whose terminal was closed, `orchestrate` in a terminal, `adopt` without an agent, watchers and errands on Rex and in tmux, a request to a worker in tmux that is still busy, errands with pull requests on GitHub, cleaning up by itself, `quick-pr`, `full-trunk` and `quick-trunk`, a gate that opened by itself, closing stale drafts, gate verdicts from a real review tool, and on Linux a real agent, Herdr and Rex.

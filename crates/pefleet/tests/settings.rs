@@ -34,8 +34,8 @@ fn settings_without_a_file() {
     assert!(!settings.values().contains_key("PEFLEET_SNAPSHOT"));
 }
 
-/// The defaults that `texts/environment.txt` does not show, because a stage sets them. From the table in README.md,
-/// and the names of the programs.
+/// The defaults that `texts/environment.txt` does not show, because a stage sets them. From the table in
+/// docs/REFERENCE.md, and the names of the programs.
 #[test]
 fn defaults_that_a_stage_replaces() {
     let loaded = Start::new(&[]).load();

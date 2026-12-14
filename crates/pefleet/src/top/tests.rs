@@ -271,6 +271,32 @@ fn what_is_missing_is_said() {
 }
 
 #[test]
+fn a_worker_at_a_dialog_is_to_be_answered_in_its_terminal() {
+    let mut object = object();
+    let need = json!({"why": "dialog", "since": 1797172100, "gate": null, "commit": null,
+        "text": "the agent is waiting for an approval or an answer"});
+    // One that is at work, and one at a gate with an errand
+    object["goals"][2]["needs_person"] = need.clone();
+    object["goals"][4]["needs_person"] = need;
+    object["goals"][4]["busy_with"] = json!("errand");
+    let grid = draw(&object);
+    for name in ["checkout", "pager"] {
+        assert_eq!(ink(&grid, &format!("? {name} 1m")), AMBER);
+    }
+    let picture = grid.text();
+    let what = "answer in the worker's terminal, it asks something";
+    assert_eq!(picture.matches(what).count(), 2, "{picture}");
+    let marks = picture.lines().find(|line| line.contains("● ○")).unwrap();
+    assert_eq!(marks.matches('?').count(), 2, "{marks}");
+    assert!(!marks.contains('◆'), "{marks}");
+
+    // The same at the top, also for a goal that is done and has an errand
+    find(&grid, "you 3 ");
+    object["goals"][0]["needs_person"] = object["goals"][2]["needs_person"].clone();
+    find(&draw(&object), "you 4 ");
+}
+
+#[test]
 fn a_person_who_stops_everything_is_no_bottleneck() {
     let mut object = object();
     object["bottleneck"]["kind"] = json!("person");

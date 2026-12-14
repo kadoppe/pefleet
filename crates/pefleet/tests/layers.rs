@@ -47,6 +47,7 @@ const LAYERS: &[&[&str]] = &[
         "queue_check",
         "rounds",
         "setup",
+        "tidy",
         "tokens",
         "verdicts",
     ],
@@ -64,7 +65,7 @@ const ONLY: &[(&str, &[&str])] = &[
 
 /// The files in `drivers/` that know one tool each. A directory with the same name belongs to the file.
 const DRIVERS: &[&str] = &[
-    "claude", "desktop", "github", "herdr", "reports", "rex", "tmux", "worktree",
+    "claude", "desktop", "github", "herdr", "merges", "reports", "rex", "tmux", "worktree",
 ];
 
 /// The other files in `drivers/`. Everybody may use these. But only `settings.rs` builds a terminal from what

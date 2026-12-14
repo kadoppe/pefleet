@@ -152,6 +152,7 @@ fn invariants_hold_while_goals_land() {
         "STUCK",
         "SIDE BY SIDE",
         "TOO MANY",
+        "BACK AT THE GATE",
         "line fix",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
@@ -459,6 +460,13 @@ impl Witness {
                 assert!(self.tokens.insert(token.clone()), "a token is used twice");
             }
 
+            // The wait at a dialog belongs to one request, and the next one must not inherit it.
+            let worked_on = goal.is_busy() && goal.check_run().is_none();
+            assert!(
+                worked_on || goal.get("dialog_since").is_null(),
+                "a stale dialog"
+            );
+
             // While the program of a check may be alive, nothing begins in its worktree.
             let checked = goal.running_check();
             if let Some(check) = &checked {
@@ -541,6 +549,23 @@ impl Witness {
             }
             let at_gate = matches!(goal.status(), Status::Gate { .. });
             assert!(at_gate || goal.get("released").is_null(), "a stale key");
+
+            // 13. A goal that nobody has looked at goes back to its gate with empty hands, and only a person gets it
+            //     on from there. Wherever else it goes, nobody has to look any more.
+            let look = !goal.get("look").is_null();
+            let parked = matches!(goal.status(), Status::Park { .. });
+            assert!(!look || parked || at_gate, "a stale look");
+            if look && at_gate {
+                assert!(goal.holds_by_status(config.park_holds).is_empty() || goal.has_errand());
+                assert!(
+                    !goal.asks_conditions(),
+                    "a program looks in the place of a person"
+                );
+                if before.is_some_and(|before| before.get("status") == "park") {
+                    assert!(goal.get("prompted_step").is_null());
+                    *self.seen.entry("BACK AT THE GATE".into()).or_default() += 1;
+                }
+            }
 
             // Nothing that the kernel does not know gets lost.
             if let Some(before) = before {
@@ -695,7 +720,7 @@ impl Witness {
                     assert!(record["commit"] == **commit && record["head"] == **head);
                     assert!(record["since"] == *since && was["gate_since"] == *since);
                     assert!(config.approve_if, "the setting is off");
-                    for key in ["ask_person", "feedback", "warnings"] {
+                    for key in ["ask_person", "feedback", "warnings", "look"] {
                         let none = was[key].is_null() || was[key] == json!([]);
                         assert!(none, "opened in spite of {key}");
                     }

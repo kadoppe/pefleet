@@ -6,8 +6,8 @@ use super::full::{
     AMBER, Area, BG, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, ago, block, color, panel,
 };
 use super::object::{
-    Kind, Steps, Wait, at_work, done, goals, holds_up, list, merged, number, numbers, text,
-    under_way, waits,
+    Kind, Steps, Wait, at_dialog, at_work, done, goals, holds_up, list, merged, number, numbers,
+    text, under_way, waits,
 };
 use crate::screen::{Color, Grid, Style, columns, cut, mix};
 
@@ -104,6 +104,7 @@ fn line_columns(object: &Value, steps: &Steps, most: usize) -> Vec<Column> {
 /// The mark of a goal, and whether it is bright
 fn mark(goal: &Value, at: Color) -> (char, Color) {
     match text(goal, "status") {
+        _ if at_dialog(goal) => ('?', AMBER),
         "waiting" => ('○', mix(at, BG, 0.4)),
         "gate" => ('◆', PINK),
         "park" => ('✖', RED),
@@ -112,7 +113,7 @@ fn mark(goal: &Value, at: Color) -> (char, Color) {
 }
 
 pub fn line(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: Area) {
-    let remark = "each mark is a goal   ● at work  ○ waiting  ◆ needs you  ✖ parked";
+    let remark = "each mark is a goal   ● at work  ○ waiting  ◆ needs you  ? at a dialog  ✖ parked";
     panel(grid, look, area, ("LINE", GREEN), remark, 0.0);
     let room = area.width - 4;
     let columns_of_steps = line_columns(object, steps, (room / 16).saturating_sub(1));
@@ -346,9 +347,15 @@ fn needs(object: &Value) -> Vec<Need> {
             "park" => ('✖', RED, "parked"),
             "ready" => ('✖', AMBER, "parked, and can be accepted now"),
             "watch" => ('◆', AMBER, "a watcher asks for you"),
+            "dialog" => (
+                '?',
+                AMBER,
+                "answer in the worker's terminal, it asks something",
+            ),
             _ => ('◆', PINK, "waits for your approval"),
         };
-        let why = Some(text(need, "text")).filter(|why| !why.is_empty());
+        // Its text does not say what to do, and that is not done with pefleet.
+        let why = Some(text(need, "text")).filter(|why| !why.is_empty() && !at_dialog(goal));
         needs.push(Need {
             mark,
             color,

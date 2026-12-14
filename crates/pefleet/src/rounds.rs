@@ -5,8 +5,6 @@ use std::collections::BTreeSet;
 use std::panic;
 use std::path::PathBuf;
 use std::process;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
 
 use pefleet_kernel::json::{get, int};
 use pefleet_kernel::rules::Outlook;
@@ -51,6 +49,7 @@ impl Engine {
     ///
     /// True if cleaning up took so long that the rest has to wait for the next round.
     pub fn tick(&self) -> bool {
+        self.look_at_outage();
         verdicts::apply(self);
         self.each(is_sending, "recovering the errand", |id| {
             self.recover(id, is_sending)
@@ -110,7 +109,7 @@ impl Engine {
         let ids = queue.goals().iter().filter(|goal| like(goal));
         let ids: Vec<&str> = ids.map(Goal::id).collect();
         for id in &ids {
-            if self.settings.stopped() {
+            if self.is_over() {
                 break;
             }
             self.end(&format!("{id}: {what}"), contain(|| work(id)));
@@ -189,7 +188,7 @@ impl Engine {
 
     /// Run the checks that are due, one after the other.
     fn run_checks(&self) {
-        while !self.settings.stopped() {
+        while !self.is_over() {
             let queue = self.look();
             let Some(id) = queue.as_ref().and_then(Queue::next_check).map(Goal::id) else {
                 return;
@@ -211,7 +210,7 @@ impl Engine {
 
     /// Start and resume goals as long as there is room.
     fn start_goals(&self) {
-        while !self.settings.stopped() {
+        while !self.is_over() {
             match contain(|| self.ask(None, &|_| Event::Start {})) {
                 Ok(Some(settled)) => {
                     let id = settled.effects.iter().find_map(|effect| match effect {
@@ -241,7 +240,7 @@ impl Engine {
         let start = now();
         let limit = self.settings.tick.as_secs_f64();
         for id in queue.watch_order(&self.settings.kernel, start) {
-            if (now() - start) as f64 > limit || self.settings.stopped() {
+            if (now() - start) as f64 > limit || self.is_over() {
                 return;
             }
             let crashed = self.end(
@@ -293,6 +292,7 @@ impl Engine {
         let post = daemon::take(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
         post.announce()?;
+        self.hold_on_to(files::lock_file(&self.settings.home));
         let pid = process::id();
         let limit = self.settings.kernel.max_parallel;
         self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
@@ -336,6 +336,9 @@ impl Engine {
                     continue;
                 }
                 cut = self.tick();
+                if post.is_lost() {
+                    continue;
+                }
             }
             if self.settings.stopped() {
                 self.tell_refusal();
@@ -491,16 +494,9 @@ impl Engine {
 
     /// Wait for the next round, but not after a signal.
     fn rest(&self) -> Result<(), Failure> {
-        let start = Instant::now();
-        loop {
-            if self.settings.stopped() {
-                return Err(self.interrupted());
-            }
-            let left = self.settings.tick.saturating_sub(start.elapsed());
-            if left.is_zero() {
-                return Ok(());
-            }
-            sleep(left.min(Duration::from_millis(100)));
+        match self.pause(self.settings.tick) {
+            true => Ok(()),
+            false => Err(self.interrupted()),
         }
     }
 }

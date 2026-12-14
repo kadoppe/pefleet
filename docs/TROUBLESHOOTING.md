@@ -1,5 +1,7 @@
 # When something is in the way
 
+How a goal gets parked and how you hear of it is in [Running a queue](OPERATING.md#when-a-goal-waits-for-a-person).
+
 ## Dealing with a parked goal
 
 Look at the worker in its terminal, then choose:
@@ -38,7 +40,7 @@ pefleet measures how long a running worker has been silent. It uses the newest t
 | Waits for a command, idle or busy | `PEFLEET_STALL_COMMAND_SECS` of silence |
 | Looks busy, and waits for an answer of the model | `PEFLEET_STALL_COMMAND_SECS` of silence |
 
-A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message and is parked at once.
+A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message. See [A worker at a dialog](OPERATING.md#a-worker-at-a-dialog).
 
 - A worker counts as waiting for a command when the transcript has a tool call without a result, or a background command that has not ended, and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)`, or `(in the background)`, once the silence exceeds the limit that would otherwise apply.
 - pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
@@ -60,7 +62,7 @@ The timeout applies to each step, and starts again with each new request and wit
 - `wait` learns from the log. If pefleet is killed in the moment between a change of the queue and its line in the log, `wait` does not report that change. The goals that wait for a person are in its event `timeout` and in `list` all the same.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
-- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. Goals for different repositories in one queue wait for each other there too.
+- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. With [`gate_again_min`](PIPELINES.md#back-to-the-gate), a goal that a check has parked in `land` does so only for some minutes. Goals for different repositories in one queue wait for each other there too.
 - `land` stops if the trunk is checked out in a worktree other than the main checkout.
 - A worker that wants to can open a gate, for example with `pefleet approve`, or by moving the trunk, with which [`gate/docs` and `gate/small`](GATES.md#shipped-conditions) compare. Nothing here stops an agent that works against you.
 - If a gate opens by itself just before you type `approve`, and the next step is a gate too, you approve that one. The answer of `approve` names the gate.
@@ -72,7 +74,7 @@ The timeout applies to each step, and starts again with each new request and wit
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
 - What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
-- In tmux, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
+- In tmux, a worker whose state nobody knows is treated as if it were waiting for an approval or an answer, even if there is no dialog. You are notified, and the goal is parked if that lasts.
 - In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.

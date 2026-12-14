@@ -8,8 +8,11 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -24,6 +27,54 @@ pub struct Store {
 pub struct Locked<'a> {
     store: &'a Store,
     dir: PathBuf,
+}
+
+/// Locks of this process that it could not give back, such as on a full disk: the directory, and its number in the
+/// file system. Nobody else may take them away, because their owner lives or was never written.
+static LEFT: Mutex<Vec<(PathBuf, u64)>> = Mutex::new(Vec::new());
+
+fn left() -> MutexGuard<'static, Vec<(PathBuf, u64)>> {
+    LEFT.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn number(dir: &Path) -> Option<u64> {
+    fs::metadata(dir).map(|about| about.ino()).ok()
+}
+
+/// Give back a lock of our own. The rename comes first, so that the lock never loses its owner without being free: if
+/// this process ends before it could give it back, another one finds a dead owner.
+fn give_back(dir: &Path) -> io::Result<()> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    let mut old = OsString::from(dir);
+    old.push(format!(".old.{}.{n}", process::id()));
+    // Left behind by a process that had our number
+    let _ = fs::remove_dir_all(&old);
+    if let Err(error) = fs::rename(dir, &old) {
+        left().extend(number(dir).map(|number| (dir.to_path_buf(), number)));
+        return Err(error);
+    }
+    let _ = fs::remove_dir_all(&old);
+    Ok(())
+}
+
+/// Try again with a lock that could not be given back.
+fn give_back_left(dir: &Path) -> io::Result<()> {
+    let then = {
+        let mut left = left();
+        let place = left.iter().position(|(left, _)| left == dir);
+        place.map(|place| left.remove(place).1)
+    };
+    let Some(then) = then else {
+        return Ok(());
+    };
+    // A person may have removed it, and another process may have one there now, even with the same number.
+    let owner = owner_of(dir);
+    let is_ours = owner.is_empty() || owner == process::id().to_string();
+    match is_ours && number(dir) == Some(then) {
+        true => give_back(dir),
+        false => Ok(()),
+    }
 }
 
 /// Is the process alive? One of another user is.
@@ -79,13 +130,14 @@ impl Store {
         let failed = |why: String| format!("cannot get the lock {} ({why})", dir.display());
         let mut tried = 0;
         loop {
+            give_back_left(&dir).map_err(|error| failed(error.to_string()))?;
             match fs::create_dir(&dir) {
                 Ok(()) => match fs::write(dir.join("pid"), format!("{}\n", process::id())) {
                     Ok(()) => return Ok(Locked { store: self, dir }),
                     // pefleet.sh has taken the directory away. See `take_away`.
                     Err(error) if error.kind() == ErrorKind::NotFound => {}
                     Err(error) => {
-                        let _ = fs::remove_dir_all(&dir);
+                        let _ = give_back(&dir);
                         return Err(failed(error.to_string()));
                     }
                 },
@@ -179,7 +231,7 @@ impl Locked<'_> {
 impl Drop for Locked<'_> {
     fn drop(&mut self) {
         if self.is_ours() {
-            let _ = fs::remove_dir_all(&self.dir);
+            let _ = give_back(&self.dir);
         }
     }
 }

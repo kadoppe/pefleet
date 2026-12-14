@@ -9,7 +9,7 @@ use pefleet_kernel::json::text;
 use pefleet_kernel::{Answer, Conditions, Event, Goal, Queue};
 use serde_json::Value;
 
-use crate::chain::{Chain, Halt, contain, goal_in};
+use crate::chain::{Chain, Halt, Work, contain, goal_in};
 use crate::checks::Locks;
 use crate::engine::Engine;
 use crate::{extension, facts};
@@ -21,15 +21,6 @@ struct Stop<'a> {
     since: &'a Value,
     /// The process that asks
     sender: u32,
-}
-
-/// What has been found out. Without any of it, the gate is up to a person.
-#[derive(Default)]
-struct Found {
-    answers: Vec<CheckResult>,
-    commit: String,
-    head: String,
-    uncommitted: Option<usize>,
 }
 
 /// The lock that the process holds while it asks. A PID alone can belong to another program by now.
@@ -47,7 +38,7 @@ impl Engine {
         });
         // Each gate once. If the record could not be written, trying again at once would fail again.
         let mut tried = HashSet::new();
-        while !self.settings.stopped() {
+        while !self.is_over() {
             let queue = self.look();
             let goals = queue.as_ref().map_or(&[][..], Queue::goals).iter();
             let mut due = goals.filter(|goal| goal.conditions() == Some(Conditions::Due));
@@ -102,7 +93,7 @@ impl Engine {
             since: goal.get("gate_since"),
             sender,
         };
-        self.conditions_answered(queue.clone(), stop, &Found::default())?;
+        self.conditions_answered(queue.clone(), stop, &[])?;
         Ok(())
     }
 
@@ -116,7 +107,7 @@ impl Engine {
             since: goal.get("gate_since"),
             sender: process::id(),
         };
-        let mut found = Found::default();
+        let mut answers = Vec::new();
         for name in names {
             let answer = self.need_own_home().and_then(|()| {
                 let job = extension::prepare(&self.settings, goal, name, None);
@@ -124,12 +115,12 @@ impl Engine {
             });
             let (answer, message) = match answer {
                 Err(Halt::Stopped) => {
-                    self.conditions_answered(queue.clone(), stop, &Found::default())?;
+                    self.conditions_answered(queue.clone(), stop, &[])?;
                     return Err(Halt::Stopped);
                 }
                 answer => answer?,
             };
-            found.answers.push(CheckResult {
+            answers.push(CheckResult {
                 name: name.clone(),
                 answer,
                 message,
@@ -140,23 +131,36 @@ impl Engine {
                 break;
             }
         }
-        // After them, because they can take long, and somebody may work on the branch meanwhile.
-        found.commit = facts::branch_tip(&self.settings, goal);
-        found.head = facts::head(&self.settings, goal);
-        found.uncommitted = facts::changes(&self.settings, goal);
-        self.conditions_answered(queue.clone(), stop, &found)
+        self.conditions_answered(queue.clone(), stop, &answers)
     }
 
-    fn conditions_answered(&self, queue: Queue, stop: Stop, found: &Found) -> Chain<Queue> {
-        self.answer(queue, stop.id, &|_| Event::ConditionsAnswered {
-            goal: stop.id.into(),
-            gate: stop.gate.clone(),
-            since: stop.since.clone(),
-            sender: stop.sender,
-            answers: found.answers.clone(),
-            commit: found.commit.clone(),
-            head: found.head.clone(),
-            uncommitted: found.uncommitted,
+    /// Without any answers, the gate is up to a person. With them, this looks at the work after the conditions, because
+    /// they can take long, and somebody may work on the branch meanwhile.
+    fn conditions_answered(
+        &self,
+        queue: Queue,
+        stop: Stop,
+        answers: &[CheckResult],
+    ) -> Chain<Queue> {
+        let looked_at = queue.clone();
+        let goal = looked_at.goal(stop.id).filter(|_| !answers.is_empty());
+        let look = || Work {
+            commit: goal.map_or_else(String::new, |goal| facts::branch_tip(&self.settings, goal)),
+            head: goal.map_or_else(String::new, |goal| facts::head(&self.settings, goal)),
+            uncommitted: goal.and_then(|goal| facts::changes(&self.settings, goal)),
+        };
+        self.answer(queue, stop.id, &|known| {
+            let work = known.work(look);
+            Event::ConditionsAnswered {
+                goal: stop.id.into(),
+                gate: stop.gate.clone(),
+                since: stop.since.clone(),
+                sender: stop.sender,
+                answers: answers.to_vec(),
+                commit: work.commit,
+                head: work.head,
+                uncommitted: work.uncommitted,
+            }
         })
     }
 }

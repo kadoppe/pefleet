@@ -1612,5 +1612,119 @@
     },
     "order": ["b", "c", "d"],
     "bottleneck": {"kind": "resource", "name": "db", "goals": ["b", "c", "d"], "since": 9100}
+  },
+  {
+    "name": "a parked goal that goes back to its gate gets on without a person, until it is there",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": null}
+          ]
+        },
+        {
+          "id": "c",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "token": "t1",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "gate_since": 9000
+        },
+        {"id": "d", "prompt": "x", "status": "pending", "resources": ["land"]}
+      ]
+    },
+    "outlook": {
+      "busy": 1,
+      "waiting_for_a_person": 2,
+      "summary": "gate=1 park=2 pending=1"
+    }
+  },
+  {
+    "name": "a worker at a dialog needs a person, so that is the bottleneck. The others stay in line, because it can go on by itself",
+    "config": {"max_parallel": 5},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "running", "step": 0, "started_at": 9000, "dialog_since": 9950, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate", "hold": true}
+          ]
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9100, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "c", "prompt": "do c", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9100, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        },
+        {
+          "id": "d", "prompt": "do d", "status": "waiting", "step": 0, "times": {"since": 1, "at": 9100, "step": "impl", "state": "waiting", "steps": {}}, "resources": ["db"],
+          "steps": [
+            {"name": "impl", "prompt": "do it"},
+            {"name": "suite", "prompt": "test it", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"]}
+          ]
+        }
+      ]
+    },
+    "waits": {
+      "b": [{"kind": "resource", "resource": "db", "goals": ["a"], "step": null}]
+    },
+    "order": ["b", "c", "d"],
+    "bottleneck": {"kind": "person", "name": "a", "goals": ["b", "c", "d"], "since": 9100}
   }
 ]
