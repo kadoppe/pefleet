@@ -10,10 +10,11 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
+use crate::drivers::Obstacle;
 use crate::drivers::git::{ABOUT_ANOTHER, Repo};
 use crate::drivers::program::Program;
 use crate::project;
-use crate::settings::Given;
+use crate::settings::{Given, Settings};
 
 const STATE: &str = ".pefleet";
 
@@ -437,6 +438,60 @@ impl Place {
 fn has_queue(state: &Path) -> bool {
     let has = |name| state.join(name).is_file();
     has("queue.json") || has("pefleet.log")
+}
+
+/// What to do if git would take the queue and the logs into a commit. It says nothing if git ignores or tracks them,
+/// whatever else in the directory is part of a repository: some people commit their rules, for example. And it says
+/// nothing if git cannot tell, or if the directory is not in the repository in which pefleet works.
+pub fn not_ignored(settings: &Settings) -> Option<Obstacle> {
+    let git = settings.git_for_project();
+    let repo = Repo {
+        git: &git,
+        dir: &settings.cwd,
+    };
+    let home = settings.cwd.join(&settings.home);
+    let is_open = |name: &&str| {
+        let path = home.join(name);
+        repo.is_ignored(&path) == Some(false) && repo.is_tracked(&path) == Some(false)
+    };
+    ["queue.json", "pefleet.log"].into_iter().find(is_open)?;
+    let top = repo.toplevel()?;
+    // Before `init`, there may be no such directory.
+    let real = home.canonicalize().ok().or_else(|| {
+        let above = home.parent()?.canonicalize().ok()?;
+        Some(above.join(home.file_name()?))
+    })?;
+    let inside = real.strip_prefix(&top).ok()?;
+    if inside.as_os_str().is_empty() {
+        return None;
+    }
+    Some(Obstacle {
+        why: format!(
+            "git does not ignore {}, so a person or a worker can commit the queue, notes and logs in it by accident, and these can contain private things",
+            home.display()
+        ),
+        repair: format!(
+            "add this line to {}: {}",
+            top.join(".gitignore").display(),
+            pattern(inside)
+        ),
+    })
+}
+
+/// The line for `.gitignore` that means this directory. With a slash at its beginning, it means no other one of the
+/// same name.
+fn pattern(dir: &Path) -> String {
+    if dir == Path::new(STATE) {
+        return format!("{STATE}/");
+    }
+    let mut pattern = String::from("/");
+    for c in dir.to_string_lossy().chars() {
+        if "*?[\\".contains(c) {
+            pattern.push('\\');
+        }
+        pattern.push(c);
+    }
+    pattern + "/"
 }
 
 /// The name that the shell has for a directory, if the person is in it. git knows only the one without links.

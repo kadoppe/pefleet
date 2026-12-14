@@ -14,10 +14,10 @@ use crate::drivers::git::Repo;
 use crate::drivers::{Foresight, Harness, Login, Look, Obstacle, Probe, WorkspaceSpec};
 use crate::engine::{Engine, Failure, say};
 use crate::options::Done;
-use crate::place::logical;
+use crate::place::{self, logical};
 use crate::request::Requests;
 use crate::scratch::Scratch;
-use crate::{allow, daemon, facts, files, launch, queue_check, stop};
+use crate::{allow, conf, daemon, facts, files, launch, queue_check, stop};
 
 /// How long a terminal, an agent or another program may take to answer. Only the questions about a repository have no
 /// limit, as in a launch.
@@ -170,7 +170,15 @@ impl Report {
 pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let settings = &engine.settings;
     let mut report = Report::default();
-    let queue = look_at_queue(engine, &mut report);
+    let slips = conf::slips(settings);
+    let queue = look_at_queue(engine, slips.is_empty(), &mut report);
+    for files::Flaw { why, repair } in slips {
+        let repair = repair.unwrap_or_default();
+        report.add(Scope::Later, Obstacle { why, repair });
+    }
+    if let Some(obstacle) = place::not_ignored(settings) {
+        report.add(Scope::Later, obstacle);
+    }
     let goals = queue.as_ref().map_or(&[][..], |queue| queue.goals());
     let unfinished = |goal: &&Goal| !matches!(goal.status(), Status::Done { .. });
     let unfinished: Vec<&Goal> = goals.iter().filter(unfinished).collect();
@@ -221,7 +229,7 @@ fn cannot_notify(engine: &Engine) -> Option<Obstacle> {
     })
 }
 
-fn look_at_queue(engine: &Engine, report: &mut Report) -> Option<Queue> {
+fn look_at_queue(engine: &Engine, conf_is_fine: bool, report: &mut Report) -> Option<Queue> {
     let settings = &engine.settings;
     let path = engine.store.path.display();
     if !engine.store.path.is_file() {
@@ -241,7 +249,8 @@ fn look_at_queue(engine: &Engine, report: &mut Report) -> Option<Queue> {
                 report.add(Scope::Some(BTreeSet::new()), Obstacle { why, repair });
             }
             if fine {
-                let text = format!("settings and queue ({count} {goals})");
+                let settings = if conf_is_fine { "settings and " } else { "" };
+                let text = format!("{settings}queue ({count} {goals})");
                 report.look(Scope::Every, Look::Fine(text));
             }
             Some(queue)

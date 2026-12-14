@@ -38,7 +38,7 @@ const DEFAULTS: [(&str, &str); 37] = [
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),
     ("PEFLEET_AGENT_KIND", "claude"),
-    ("PEFLEET_AGENT_ARGS", ""),
+    (AGENT_ARGS, ""),
     ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_TICK_SECS", "20"),
@@ -75,6 +75,7 @@ const DEFAULTS: [(&str, &str); 37] = [
 
 const HEAD: &str = "HEAD";
 const PROJECT: &str = "PEFLEET_PROJECT";
+const AGENT_ARGS: &str = "PEFLEET_AGENT_ARGS";
 const SETUP: &str = "PEFLEET_WORKTREE_SETUP";
 
 /// Runs `pefleet.conf` and prints the settings (`set`), what other programs get (`env`), and `end`. It
@@ -698,6 +699,25 @@ impl Settings {
         self.own.contains(name)
     }
 
+    /// Has `pefleet.conf` given this setting a value that was not there before?
+    pub fn is_set_by_conf(&self, name: &str) -> bool {
+        let before = self.given.as_ref();
+        let before = before.and_then(|given| given.environment.get(OsStr::new(name)));
+        self.is_own(name) && self.values.get(name) != before
+    }
+
+    /// Is it one that pefleet itself reads? Others can be for the extensions of the person.
+    pub fn is_known(name: &str) -> bool {
+        let of_terminals = KINDS.iter().flat_map(|kind| kind.settings);
+        let mut known = DEFAULTS.iter().chain(of_terminals);
+        known.any(|(known, _)| *known == name)
+    }
+
+    /// Does this setting hold a command with its arguments, or only the arguments?
+    pub fn is_command_line(name: &str) -> bool {
+        [SETUP, AGENT_ARGS].contains(&name)
+    }
+
     pub fn setup(&self) -> Setup {
         if self.is_own(SETUP) {
             let command = Values(&self.values).text(SETUP);
@@ -862,7 +882,7 @@ impl Settings {
             list_limit: Duration::from_secs(10),
             scratch: self.home.clone(),
             kind: text("PEFLEET_AGENT_KIND"),
-            args: text("PEFLEET_AGENT_ARGS"),
+            args: text(AGENT_ARGS),
             projects: self.transcripts.clone(),
             tail: self.transcript_tail,
         }

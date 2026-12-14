@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
-use crate::drivers::{self, Presence};
+use crate::drivers::{self, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
     CANNOT_PARSE, Done, Options, explained, failure, finish, need_queue, no_queue, read_pipeline,
@@ -26,8 +26,9 @@ use crate::options::{
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{
-    adopt, allow, author, change, daemon, doctor, facts, files, history, insights, launch, list,
-    opened, orchestrate, queue_check, queues, rounds, state, stop, tidy, times, tokens, top, wait,
+    adopt, allow, author, change, conf, daemon, doctor, facts, files, history, insights, launch,
+    list, opened, orchestrate, place, queue_check, queues, rounds, state, stop, tidy, times,
+    tokens, top, wait,
 };
 
 /// The help
@@ -217,6 +218,9 @@ fn init(engine: &Engine) -> Done {
     file.write_all(empty.as_bytes())
         .map_err(|error| cannot(path, error))?;
     say(&format!("Created {}", path.display()));
+    if let Some(Obstacle { why, repair }) = place::not_ignored(&engine.settings) {
+        say(&format!("{why}. Repair: {repair}"));
+    }
     say(&format!(
         "To see whether anything is missing for the first goal: {}",
         engine.settings.command("doctor")
@@ -404,6 +408,10 @@ fn check(engine: &Engine) -> Done {
     say(&format!("OK: {}", engine.settings.home.display()));
     for line in files::own_beside_project(&engine.settings) {
         say(&line);
+    }
+    // The queue is fine all the same, and nobody can be quite sure what a script means.
+    for slip in conf::slips(&engine.settings) {
+        say(&slip.to_string());
     }
     Ok(())
 }

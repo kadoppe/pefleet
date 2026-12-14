@@ -83,7 +83,7 @@ Name what the chosen pipeline needs beyond editing and committing, such as runni
 Write what the yes covers. "Yes, but without the rule" is a yes to the rest.
 
 1. Make git ignore `.pefleet/` before you create the queue.
-2. Add to files that exist, and never replace them. `pefleet.conf` is a bash script, so **put every value into single quotes**, as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the second word as a command each time pefleet is called, and `check` does not notice. If the value has a single quote itself, put the commands into a script. `settings.conf` in `.pefleet-project/` is the opposite: no quotes there.
+2. Add to files that exist, and never replace them. `pefleet.conf` is a bash script, so **put every value into single quotes**, as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the second word as a command each time pefleet is called. `check` names most such lines after its `OK`, but not all. If the value has a single quote itself, put the commands into a script. `settings.conf` in `.pefleet-project/` is the opposite: no quotes there.
 3. Commit only if the person wants that, and only these files, by name. Files for everybody count once they are committed on the base branch. Then the person allows them as in section 1.
 4. Run `pefleet check` and `pefleet doctor`. Repair what comes from you, and report the rest.
 

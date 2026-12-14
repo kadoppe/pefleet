@@ -776,7 +776,7 @@ fn the_first_lines_of_the_page_work_as_they_stand_there() {
 Created .pefleet/extensions/no-todo. It finds added lines with TODO. Change it to what you need.
 Try it:  pefleet extension run no-todo
 Use it:  \"checks\": [\"no-todo\"] in a step
-git does not ignore .pefleet/ yet. Put it into .gitignore, so that it does not get into a commit by accident.
+git does not ignore DIR/repo/.pefleet, so a person or a worker can commit the queue, notes and logs in it by accident, and these can contain private things. Repair: add this line to DIR/repo/.gitignore: .pefleet/
 Running .pefleet/extensions/no-todo in DIR/repo, as a check of a goal made up for this run
 "
     ), "{}", tried.out);
