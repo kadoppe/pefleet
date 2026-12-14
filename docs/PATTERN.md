@@ -665,8 +665,8 @@ the default would orphan the running workers, because the orchestrator would loo
 wrong terminal. It also means that goals on different backends can run side by side.
 
 A live agent that reports nothing counts as blocked. It may be showing a screen that the terminal
-does not recognize. Typing into an unknown screen is worse than stopping, so the goal is parked and
-a person looks. This case comes up under Rex and in tmux. If no agent is alive either, the worker is gone.
+does not recognize. Typing into an unknown screen is worse than stopping, so a person is asked to
+look, and the goal is parked if that lasts. This case comes up under Rex and in tmux. If no agent is alive either, the worker is gone.
 
 A terminal that does not answer is a third case, next to a worker that is there and one that is gone. Its
 server may be down, or the call may hang. Every call has a time limit, because one that hangs would hold
@@ -863,9 +863,23 @@ A worker that stopped at an approval or a settings dialog writes nothing to the 
 Silence alone cannot tell it from a stall, and a nudge would become input for the dialog.
 
 The status makes the difference. Stall detection applies only to a worker that is idle or working.
-If the worker is blocked, the goal is parked before the silence is even looked at, and nothing is
-sent. The status is read again right before a nudge. If it has become blocked by then, the goal is
-parked without sending.
+If the worker is blocked, nothing is sent, however long the silence is. The status is read again right
+before a nudge. If it has become blocked by then, the goal is parked without sending.
+
+**A dialog parks the goal only if it lasts.** At first, pefleet parked at once. But Claude Code refuses some
+commands by itself if nobody answers for two minutes, and then the worker finds another way. Three goals stayed
+parked although their workers went on, two of them for more than 40 minutes. So a person is told at once, and
+the goal is parked after three minutes. If a person answers before that, there is nothing to resume either.
+
+All dialogs get the same wait. Most never go away by themselves, but no terminal says which ones do, and
+the only sign is a text on the screen that nobody promises. For the others, the park comes three minutes
+later, and the person has known from the start.
+
+The goal keeps its slot meanwhile, and the timeout goes on. Between two rounds, one dialog can end and another
+one can open. So if the transcript has something new, also from a subagent, the wait counts from there. The
+person is not told of the second one, because the two look the same. And the wait applies only to a worker
+that has its request. One that asks at its start, or before the next request, has nothing that could go
+on, so the goal is parked at once.
 
 This depends on the terminal reporting dialogs as blocked. Herdr did so for the settings dialog that
 appeared right after a reply. Whether every kind of dialog is reported this way is not known.
@@ -910,9 +924,9 @@ Hence the state **park**. A parked goal has these properties:
 - Goals that wait for it through `after` do not start.
 
 A timeout is not the only way there. A goal is also parked when the worker stops at an approval or a
-question, asks for a human decision, cannot be confirmed to have received a prompt, does not move on
-after a nudge, or is gone, and when the daemon died in the middle of a launch. The same goes for the
-failures in preparing a worktree described above. What they have in common is that the orchestrator
+question and nobody answers in time, asks for a human decision, cannot be confirmed to have received a
+prompt, does not move on after a nudge, or is gone, and when the daemon died in the middle of a launch.
+The same goes for the failures in preparing a worktree described above. What they have in common is that the orchestrator
 cannot decide deterministically what the right next step is. The rule is not to guess in that case.
 
 Automatic answers to approval dialogs are an example of this rule. A mechanism that answers "yes" to

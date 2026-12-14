@@ -217,6 +217,7 @@ impl Work<'_> {
             let why = format!("the worker is gone ({})", text::agent_name(id));
             return give_up(self, &why);
         }
+        self.leave_dialog(id, worker);
 
         // Look at the evidence first. After finishing and declaring, an agent can end up blocked by a dialog
         // that has nothing to do with the work. Evidence outranks the status.
@@ -230,22 +231,20 @@ impl Work<'_> {
                     if unmet.is_empty() {
                         return self.begin_checks(id, look);
                     }
-                    let text = format!(
-                        "You declared completion, but these conditions are not met. Fix them, then declare completion again:\n{unmet}"
-                    );
-                    let why = format!(
-                        "declared completion without meeting the conditions: {}",
-                        one_line(&unmet)
-                    );
-                    return self.nudge(id, What::DeclareAgain, &text, &why, token);
+                    // Nothing can be typed at a dialog, so the worker hears of it after that.
+                    if *worker != Worker::Blocked {
+                        let text = format!(
+                            "You declared completion, but these conditions are not met. Fix them, then declare completion again:\n{unmet}"
+                        );
+                        let why = format!(
+                            "declared completion without meeting the conditions: {}",
+                            one_line(&unmet)
+                        );
+                        return self.nudge(id, What::DeclareAgain, &text, &why, token);
+                    }
                 }
                 Screen::Done | Screen::Nothing => {}
             }
-        }
-
-        // Never answer an approval or a question: code cannot decide whether answering is safe.
-        if *worker == Worker::Blocked {
-            return give_up(self, "the agent is waiting for an approval or an answer");
         }
 
         let limit = match &look.goal.duty().timeout_min {
@@ -268,10 +267,62 @@ impl Work<'_> {
         if silent {
             return Ok(());
         }
+        if *worker == Worker::Blocked {
+            return self.wait_at_dialog(id, look);
+        }
 
         match look.silence()? {
             Some((transcript, quiet)) => self.check_silence(id, look, transcript, quiet, token),
             None => self.check_idleness(id, worker, token),
+        }
+    }
+
+    /// Never answer an approval or a question: code cannot decide whether answering is safe. But the agent may refuse
+    /// it by itself after a while and go on, or a person may answer it. So tell them at once, and give up only if it
+    /// lasts. The deadline goes on meanwhile.
+    fn wait_at_dialog(&mut self, id: &str, look: &Look) -> Done {
+        let limit = self.config.dialog_secs;
+        let now = self.now;
+        if limit > 0 {
+            let Some(since) = look.goal.at_dialog() else {
+                self.update(id, |g| {
+                    g.set("dialog_since", now);
+                    g.del(&["idle_since"]);
+                });
+                let what = match look.goal.has_errand() {
+                    true => "the errand fails",
+                    false => "parked",
+                };
+                let limit = fmt_secs(limit);
+                let text = format!(
+                    "{} ({what} if this lasts longer than {limit})",
+                    text::AT_DIALOG
+                );
+                self.log(format!("DIALOG {id}: {text}"));
+                self.notify(format!("pefleet: {id} is at a dialog"), text);
+                return Ok(());
+            };
+            if now - since <= limit {
+                return Ok(());
+            }
+            // If something was recorded since then, this can be another dialog, right after the one that was seen.
+            if look.silence()?.is_some_and(|(_, quiet)| quiet <= limit) {
+                return Ok(());
+            }
+        }
+        self.give_up(id, text::AT_DIALOG, false);
+        Ok(())
+    }
+
+    /// Note that a worker is no longer at a dialog, if the terminal says so.
+    fn leave_dialog(&mut self, id: &str, worker: &Worker) {
+        let Some(since) = self.goal(id).at_dialog() else {
+            return;
+        };
+        if matches!(worker, Worker::Idle | Worker::Done | Worker::Working) {
+            self.update(id, |g| g.del(&["dialog_since"]));
+            let lasted = fmt_secs((self.now - since).max(0));
+            self.log(format!("INFO {id}: the dialog is gone after {lasted}"));
         }
     }
 

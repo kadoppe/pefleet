@@ -209,6 +209,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | **Stall detection** | | |
 | `PEFLEET_IDLE_GRACE_SECS` | `120` | Seconds of silence before an idle worker counts as stalled |
 | `PEFLEET_STALL_SECS` | `300` | Seconds of silence before a busy worker counts as stalled. `0` turns this off |
+| `PEFLEET_DIALOG_SECS` | `180` | How long a worker may be [at a dialog](OPERATING.md#a-worker-at-a-dialog) before its goal is parked. `0` parks at once |
 | `PEFLEET_COMMAND_WAIT` | `1` | Tell a worker that waits for a command or the model apart from a stalled one |
 | `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command or the model counts as a stall. `0` means no limit |
 | `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript, and read the [tokens](REPORTS.md#tokens) from it |

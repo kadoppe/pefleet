@@ -95,6 +95,8 @@ impl Work<'_> {
     pub(super) fn begin_checks(&mut self, id: &str, look: &Look) -> Done {
         let commit = look.commit()?;
         let duty = look.goal.duty();
+        // It had nothing to do with the work, which is finished.
+        self.update(id, |g| g.del(&["dialog_since"]));
         let Some(first) = duty.check(0) else {
             self.complete(id, commit);
             return Ok(());

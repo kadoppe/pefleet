@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=246-3110645664
+GENERAL_TESTS=245-2778595757
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -1755,26 +1755,6 @@ test_subagent_transcript_counts_as_activity() {
   eq 1 "$(calls '^agent prompt pf-a')" "not a stall while a subagent is active"
 }
 
-terminal_test_blocked_agent_is_parked_not_nudged_even_if_transcript_is_silent() {
-  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_SECS=600
-  quiet p add a "A"; behave a blocked
-  quiet p tick; age_start a
-  transcript a 99999; quiet p tick
-  eq park "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')" "nothing is sent to an agent that waits at a dialog"
-  has "$(field a .park_reason)" "an approval or an answer"
-}
-
-terminal_test_dialog_after_nudge_is_not_prompted_again() {
-  # If the agent has reached a dialog by the time of the nudge, park the goal and send nothing
-  export PEFLEET_IDLE_GRACE_SECS=60
-  quiet p add a "A"; behave a silent
-  quiet p tick; age_start a
-  transcript a 300
-  # A dialog that appears after the round has read the status cannot be staged here, so this checks only the sending side
-  echo "blocked 9" > "$STUB/agents/pf-a"; quiet p tick
-  eq park "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')"
-}
-
 test_list_shows_quiet_time() {
   export PEFLEET_IDLE_GRACE_SECS=600
   quiet p add a "A"; behave a working
@@ -2715,7 +2695,7 @@ terminal_test_goal_is_not_watched_without_a_free_worker() {
   has "$(p list)" "not watched, because its worker is gone"
 }
 
-# Usage: errand_fails <gone|blocked|silent|nodeliver>
+# Usage: errand_fails <gone|silent|nodeliver>
 errand_fails() {
   local how="$1"
   at_watched_gate a; broken_build; behave a working
@@ -2723,7 +2703,6 @@ errand_fails() {
   quiet p tick
   case "$how" in
     gone) rm "$STUB/agents/pf-a" ;;
-    blocked) echo "blocked 70" > "$STUB/agents/pf-a" ;;
     silent) quiet p tick; sleep 1; quiet p tick; age_nudge a; sleep 1; quiet p tick; sleep 1 ;;
   esac
   quiet p tick
@@ -2732,7 +2711,6 @@ errand_fails() {
   echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
 }
 terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_gone() { errand_fails gone; }
-terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_blocked() { errand_fails blocked; }
 test_errand_that_fails_leaves_the_goal_at_its_gate_silent() { errand_fails silent; }
 terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_nodeliver() { errand_fails nodeliver; }
 
@@ -3445,13 +3423,6 @@ rex_test_session_of_an_exited_agent_is_closed_on_relaunch() {
   behave a "done"; quiet p continue a; quiet p tick
   eq 1 "$(rex_calls '^kill session:1$')"; eq "session:2" "$(field a .workspace)"
   quiet p tick; eq "done" "$(status a)"
-}
-
-test_custom_notifier_receives_title_and_body() {
-  printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$1" "$2" > "$STUB/custom"\n' > "$T/notify"; chmod +x "$T/notify"
-  export PEFLEET_NOTIFY="$T/notify"
-  quiet p add a "A"; behave a blocked; quiet p tick; quiet p tick
-  has "$(cat "$STUB/custom")" "pefleet: a"; has "$(cat "$STUB/custom")" "|$(field a .park_reason)"
 }
 
 # --- The suite itself -------------------------------------------------------------

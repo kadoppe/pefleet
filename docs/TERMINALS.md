@@ -13,13 +13,13 @@
 
 None of them opens a new place in front of what you are looking at.
 
-Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, and its goal is parked. Claude Code is the only agent checked.
+Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, as if it were [at a dialog](OPERATING.md#a-worker-at-a-dialog). Claude Code is the only agent checked.
 
 To handle notifications yourself, set `PEFLEET_NOTIFY` to a program. It gets the title and the body as two arguments. The value must be a single command name or path, without arguments of its own. It is cut off after 5 seconds, so let it do in the background what can take longer. Let it end with 0 if all went well, because the log warns you about any other exit code. The terminal used for notifications comes from `PEFLEET_BACKEND`, even for a goal with a different backend.
 
 ### Workers in tmux
 
-tmux does not know what an agent does, so pefleet asks Claude Code. It starts the worker with `--settings` and a file with hooks, which report each request, the end of each turn and the last message. Your own settings and hooks stay in force. Whether the worker sits at a dialog comes from `claude agents --json`. pefleet never guesses from the text on the screen. If one of the two sources is missing, for example because hooks are switched off, the worker counts as blocked and its goal is parked.
+tmux does not know what an agent does, so pefleet asks Claude Code. It starts the worker with `--settings` and a file with hooks, which report each request, the end of each turn and the last message. Your own settings and hooks stay in force. Whether the worker sits at a dialog comes from `claude agents --json`. pefleet never guesses from the text on the screen. If one of the two sources is missing, for example because hooks are switched off, the worker counts as blocked, as if it were [at a dialog](OPERATING.md#a-worker-at-a-dialog).
 
 pefleet checks both versions before it opens a session. Claude Code has to be 2.1.335 or later, because that is the first version with a hook for a turn that somebody interrupts. (`claude agents --json` exists since 2.1.145.) tmux has to be 3.2 or later. `PEFLEET_AGENT_ARGS` and `agent_args` cannot contain `--settings`.
 

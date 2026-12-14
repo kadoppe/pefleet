@@ -373,6 +373,13 @@ impl Goal {
         (now - last_record.max(asked)).max(0)
     }
 
+    /// Since when the worker has been seen at a dialog, if it is. During a check of its result, that does not matter.
+    pub fn at_dialog(&self) -> Option<Time> {
+        let matters = self.is_busy() && self.check_run().is_none();
+        let since = self.int("dialog_since");
+        (matters && since > 0).then_some(since)
+    }
+
     /// Feedback for the current step that the worker has not been given yet
     pub fn pending_feedback(&self) -> Vec<&Value> {
         let step = self.cur_step();
@@ -457,6 +464,7 @@ impl Goal {
             "errand",
             "nudges",
             "idle_since",
+            "dialog_since",
             "nudged_at",
             "command_wait",
             "check_state",

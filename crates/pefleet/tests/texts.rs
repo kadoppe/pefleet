@@ -112,7 +112,7 @@ fn gates() -> Value {
         ),
         gate_watched(
             "errand",
-            json!({"token": "0a1b", "started_at": now() - 5430, "errand": errand(&request, json!(6))})
+            json!({"token": "0a1b", "started_at": now() - 5430, "dialog_since": now() - 7530, "errand": errand(&request, json!(6))})
         ),
         gate_watched("sending", json!({"errand": errand("fix", Value::Null)})),
         gate_watched("queued", json!({"errand_wait": true})),
@@ -144,7 +144,11 @@ fn running() -> Value {
             json!({"command_wait": "in the background", "nudged_at": nudged})
         ),
         goal("e", json!({"command_wait": "the model"})),
-        goal("none", json!({"cwd": "/elsewhere"}))
+        goal("none", json!({"cwd": "/elsewhere"})),
+        goal(
+            "asks",
+            json!({"command_wait": "Bash", "dialog_since": now() - 7530})
+        )
     ])
 }
 
@@ -163,7 +167,7 @@ fn what_people_see_of_a_queue() {
         worker(&stage, "pf-queued", "block:queued");
         let limits = "PEFLEET_STALL_SECS=7200 PEFLEET_IDLE_GRACE_SECS=3600\n";
         write(&stage.home().join("pefleet.conf"), limits);
-        for id in ["a", "b", "c", "d", "e"] {
+        for id in ["a", "b", "c", "d", "e", "asks"] {
             let record =
                 json!({"timestamp": "2020-01-01T00:00:00.000Z", "text": format!("`{id}0a`")});
             let file = stage.dir.join(format!("projects/-somewhere/{id}.jsonl"));

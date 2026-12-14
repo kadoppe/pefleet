@@ -19,7 +19,7 @@ use pefleet::files;
 use serde_json::{Value, json};
 
 const TRUST: &str = "pefleet cannot tell whether this is fine, so look yourself:
-- trust and permissions of the agent: run `claude` once in DIR/repo. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there
+- trust and permissions of the agent: run `claude` once in DIR/repo. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks and nobody answers in time. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there
 ";
 
 /// A repository in `repo`, an empty queue, and an empty directory `bin`, which comes first in the PATH

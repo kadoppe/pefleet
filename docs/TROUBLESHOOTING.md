@@ -40,7 +40,7 @@ pefleet measures how long a running worker has been silent. It uses the newest t
 | Waits for a command, idle or busy | `PEFLEET_STALL_COMMAND_SECS` of silence |
 | Looks busy, and waits for an answer of the model | `PEFLEET_STALL_COMMAND_SECS` of silence |
 
-A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message and is parked at once.
+A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message. See [A worker at a dialog](OPERATING.md#a-worker-at-a-dialog).
 
 - A worker counts as waiting for a command when the transcript has a tool call without a result, or a background command that has not ended, and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)`, or `(in the background)`, once the silence exceeds the limit that would otherwise apply.
 - pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
@@ -74,7 +74,7 @@ The timeout applies to each step, and starts again with each new request and wit
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
 - What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
-- In tmux, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
+- In tmux, a worker whose state nobody knows is treated as if it were waiting for an approval or an answer, even if there is no dialog. You are notified, and the goal is parked if that lasts.
 - In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.

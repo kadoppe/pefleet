@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pefleet_kernel::json::{alt, get, items, text};
+use pefleet_kernel::text::AT_DIALOG;
 use pefleet_kernel::times::{Move, present};
 use pefleet_kernel::{Config, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
@@ -248,12 +249,14 @@ fn doing(goal: &Goal, work: &Work) -> Option<Value> {
     Some(json!({"tool": call.tool, "at": at, "open": open.is_some(), "text": call.text}))
 }
 
-/// What only a person can do for a goal. During an errand, nothing.
+/// What only a person can do for a goal. During an errand, that is at most to answer its worker.
 fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
-    if goal.has_errand() {
+    let dialog = goal.at_dialog();
+    if goal.has_errand() && dialog.is_none() {
         return None;
     }
     let (why, since) = match goal.status() {
+        _ if dialog.is_some() => ("dialog", dialog),
         Status::Gate { .. } if goal.asks_conditions() => return None,
         Status::Gate { since, .. } => ("gate", since),
         Status::Park { ready_at, .. } => {
@@ -274,6 +277,7 @@ fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value
     };
     let text = match why {
         "check" => Some(stuck_check(goal)?),
+        "dialog" => Some(AT_DIALOG.into()),
         _ => list::for_a_person(settings, queue, goal),
     };
     let gate = goal.cur_step().filter(|_| why == "gate");

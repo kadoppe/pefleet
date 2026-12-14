@@ -350,7 +350,7 @@ impl Work<'_> {
         }
         self.update(id, |g| {
             g.set("token", token);
-            g.del(&["check_moves"]);
+            g.del(&["check_moves", "dialog_since"]);
         });
         Ok(())
     }
@@ -374,7 +374,13 @@ impl Work<'_> {
             g.set("status", "park");
             g.set("park_reason", reason);
             g.set("parked_at", now);
-            g.del(&["idle_since", "done_ready_at", "parked_by", "look"]);
+            g.del(&[
+                "idle_since",
+                "dialog_since",
+                "done_ready_at",
+                "parked_by",
+                "look",
+            ]);
             if by_check {
                 g.set("parked_by", "check");
             }

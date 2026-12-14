@@ -140,7 +140,7 @@ fn note(
             if let Some(reason) = why_not_opened(goal) {
                 note += &format!(" ({reason})");
             }
-            for watch in watch_notes(settings, queue, goal) {
+            for watch in watch_notes(settings, queue, goal, now) {
                 note += &format!("; {watch}");
             }
             Some(note)
@@ -148,17 +148,24 @@ fn note(
         Status::Waiting { .. } if !goal.pending_feedback().is_empty() => {
             Some("has feedback to address".into())
         }
+        Status::Running { .. } if goal.at_dialog().is_some() => dialog(goal, now),
         Status::Running { .. } if long_quiet && !goal.get("command_wait").is_null() => {
             Some(waiting_for(&text(goal.get("command_wait"))))
         }
         Status::Done { .. } => {
             let mut notes = vec![goal.warned()];
             notes.retain(|warned| !warned.is_empty());
-            notes.extend(watch_notes(settings, queue, goal));
+            notes.extend(watch_notes(settings, queue, goal, now));
             (!notes.is_empty()).then(|| notes.join("; "))
         }
         _ => None,
     }
+}
+
+/// A worker that asks something. Its goal is not parked yet.
+fn dialog(goal: &Goal, now: Time) -> Option<String> {
+    let lasts = fmt_secs(now.saturating_sub(goal.at_dialog()?).max(0));
+    Some(format!("at a dialog for {lasts}"))
 }
 
 /// What a person has to know to decide about a goal at a gate, a parked one, or one whose watcher asks for them. It is
@@ -208,7 +215,7 @@ fn why_not_opened(goal: &Goal) -> Option<String> {
 }
 
 /// What there is to say about a goal that watchers look after
-fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
+fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Vec<String> {
     if goal.watchers().is_empty() {
         return Vec::new();
     }
@@ -220,6 +227,7 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
         let line = request.split('\n').find(|line| !line.trim().is_empty());
         let line: String = line.unwrap_or("null").chars().take(100).collect();
         notes.push(format!("working on an errand from {watcher}: {line}"));
+        notes.extend(dialog(goal, now));
     }
     notes.extend(found_by_watchers(settings, queue, goal));
     if !goal.has_errand() {

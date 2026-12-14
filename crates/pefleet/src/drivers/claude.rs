@@ -114,7 +114,7 @@ impl Harness for ClaudeCode {
             Login::Done | Login::Missing(_) => "trust and permissions",
         };
         format!(
-            "{what} of the agent: run `{kind}` once in {dir}. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there"
+            "{what} of the agent: run `{kind}` once in {dir}. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks and nobody answers in time. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there"
         )
     }
 

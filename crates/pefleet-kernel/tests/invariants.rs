@@ -484,6 +484,13 @@ impl Witness {
                 assert!(self.tokens.insert(token.clone()), "a token is used twice");
             }
 
+            // The wait at a dialog belongs to one request, and the next one must not inherit it.
+            let worked_on = goal.is_busy() && goal.check_run().is_none();
+            assert!(
+                worked_on || goal.get("dialog_since").is_null(),
+                "a stale dialog"
+            );
+
             // While the program of a check may be alive, nothing begins in its worktree.
             let checked = goal.running_check();
             if let Some(check) = &checked {

@@ -455,6 +455,7 @@ impl Work<'_> {
             g.set("marked_by_human_at", now);
             g.del(&[
                 "idle_since",
+                "dialog_since",
                 "park_reason",
                 "done_ready_at",
                 "released",

@@ -40,7 +40,7 @@ plain    gate    2/2 review  -      -           waiting for review for 3h12m
 held     gate    2/2 review  -      -           waiting for review for 3h12m (holding resources): look at\tthe \\ and\nthe rest (warnings from a/b, b)
 there    gate    2/2 review  -      -           waiting for review for 3h12m; github/ci: cannot tell ; other: null
 gone     done    2/2 review  -      -           warnings from a; not watched, because its worker is gone
-errand   gate    2/2 review  ?      -           waiting for review for 3h12m; working on an errand from github/ci: long long long long long long long long long long long long long long long long long long long long 
+errand   gate    2/2 review  ?      -           waiting for review for 3h12m; working on an errand from github/ci: long long long long long long long long long long long long long long long long long long long long ; at a dialog for 2h05m
 sending  gate    2/2 review  ?      -           waiting for review for 3h12m; working on an errand from github/ci: fix
 queued   gate    2/2 review  -      -           waiting for review for 3h12m; an errand waits for limit,res:r
 cleaned  done    2/2 review  -      -           -
@@ -67,6 +67,7 @@ c     running  -     1h30m  -           -
 d     running  -     1h30m  -           waiting for a command (in the background)
 e     running  -     2h30m  -           waiting for the model
 none  running  -     ?      -           -
+asks  running  -     2h30m  -           at a dialog for 2h05m
 ! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
 $ pefleet next
 $ pefleet gates
