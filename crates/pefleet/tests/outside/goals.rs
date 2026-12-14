@@ -278,3 +278,22 @@ fn a_goal_that_loses_its_terminal_does_not_lose_its_worker() {
         assert_eq!(s.opened(), 1, "it goes on with the same worker");
     });
 }
+
+#[test]
+fn a_goal_that_another_one_waits_for_stays_until_that_does_not() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.run("add b B --after a");
+        let said = s.refused("rm a");
+        assert!(said.contains("b comes after a"), "{said}");
+        let command = said.trim_end().rsplit("pefleet ").next().unwrap();
+        assert_eq!([s.status("a"), s.status("b")], ["pending", "pending"]);
+
+        // What it says helps.
+        s.run(command);
+        s.run("rm a");
+        s.run("add c C");
+        s.run("tick");
+        assert_eq!(s.status("b"), "running");
+    });
+}
