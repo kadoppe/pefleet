@@ -45,7 +45,8 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
     };
     let queue = engine.store.read()?;
     if is_first {
-        let events = waiting(&queue, now());
+        let mut events = waiting(&queue, now());
+        events.extend(shortage(&queue));
         if !events.is_empty() {
             print(&events, json)?;
             position.save(&file)?;
@@ -375,6 +376,13 @@ fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
     queue.goals().iter().filter_map(event).collect()
 }
 
+/// The same for what keeps goals from starting until a person makes room
+fn shortage(queue: &Queue) -> Option<Event> {
+    let shortage = queue.shortage()?;
+    let text = format!("little disk space is left: {}", shortage.in_words());
+    Some(Event::new("warning", None, shortage.since, text))
+}
+
 /// What an agent wants to know after a long silence: is anything still going on, and is it up to a person?
 fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     let daemon = if daemon { "the" } else { "no" };
@@ -390,7 +398,9 @@ fn nothing_new(queue: &Queue, daemon: bool, now: Time) -> String {
     } else {
         waiting.join(", ")
     };
-    format!("nothing new, {daemon} daemon is running, waiting for a person: {waiting}")
+    let short = queue.shortage();
+    let short = short.map_or(String::new(), |short| format!(", and {}", short.in_words()));
+    format!("nothing new, {daemon} daemon is running, waiting for a person: {waiting}{short}")
 }
 
 #[cfg(test)]

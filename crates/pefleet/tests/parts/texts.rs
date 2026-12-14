@@ -914,6 +914,7 @@ fn what_decisions_say_and_write() {
         &["approve", "a"],
         &["approve", "a"],
         &["approve", "a"],
+        &["approve", "b", "--tell", "x"],
         &["approve", "b"],
         &["approve", "c"],
         &["approve", "nobody"],

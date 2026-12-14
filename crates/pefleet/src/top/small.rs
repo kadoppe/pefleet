@@ -225,6 +225,7 @@ fn groups<'a>(object: &'a Value, in_line: Vec<&'a Value>) -> Vec<Group<'a>> {
             "turn" => format!("for {name}, behind {whose}"),
             "slot" => "for a slot".into(),
             "check" => "for a check".into(),
+            "disk" => "for room on the disk".into(),
             "after" => format!("for {whose}"),
             "" => "for the next round".into(),
             other => format!("for {other}"),

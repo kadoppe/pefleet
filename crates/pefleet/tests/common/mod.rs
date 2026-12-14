@@ -235,6 +235,24 @@ impl Drop for Started {
     }
 }
 
+/// The words of a line as a shell would take them. Only single quotes hold some together.
+pub fn words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quoted) = (vec![], None::<String>, false);
+    for c in line.chars() {
+        if c == '\'' {
+            quoted = !quoted;
+            word.get_or_insert_default();
+        } else if c.is_whitespace() && !quoted {
+            words.extend(word.take());
+        } else {
+            word.get_or_insert_default().push(c);
+        }
+    }
+    assert!(!quoted, "a quote is not closed: {line}");
+    words.extend(word);
+    words
+}
+
 pub fn args(words: &[&str]) -> Vec<OsString> {
     words.iter().map(OsString::from).collect()
 }
@@ -410,6 +428,8 @@ impl Stage {
             ("PEFLEET_TRANSCRIPT_ROOT", self.dir.join("projects").into()),
             ("PEFLEET_REX_ENTER_DELAY", "0".into()),
             ("PEFLEET_AGENT_ARGS", "--model opus".into()),
+            // The disk of whoever runs the tests can be nearly full.
+            ("PEFLEET_MIN_FREE_GB", "0".into()),
             // As in a pane of Herdr, wherever the tests run
             ("HERDR_ENV", "1".into()),
         ]

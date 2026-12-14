@@ -373,8 +373,11 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
 impl Queue {
     /// How many goals have not started although their `after` is met. See [`Move::ready`].
     pub(crate) fn ready_to_start(&self) -> usize {
-        let ready =
-            |goal: &&Goal| goal.status() == Status::Pending && self.unmet_after(goal).is_empty();
+        // More slots would not help those that wait for room on a disk.
+        let is_short = self.shortage().is_some();
+        let ready = |goal: &&Goal| {
+            goal.status() == Status::Pending && self.unmet_after(goal).is_empty() && !is_short
+        };
         self.goals().iter().filter(ready).count()
     }
 }

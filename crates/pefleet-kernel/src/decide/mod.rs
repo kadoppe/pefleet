@@ -3,6 +3,7 @@
 mod change;
 mod check;
 mod conditions;
+mod disk;
 mod goals;
 mod launch;
 mod person;
@@ -41,6 +42,7 @@ pub fn decide(
     match event {
         Event::Start {} => work.start(),
         Event::Slept { secs } => work.slept(*secs),
+        Event::Disk { rooms } => work.look_at_disks(rooms),
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
         Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,
@@ -157,13 +159,14 @@ pub fn decide(
             goal,
             seen,
             by,
+            text,
             stop,
             commit,
         } => {
             if by.kind() == By::Person {
                 work.unmoved_for_person(goal, seen.as_ref())?;
             }
-            work.approve(goal, by, stop.as_ref(), commit)?
+            work.approve(goal, text, by, stop.as_ref(), commit)?
         }
         Event::Reject {
             goal,

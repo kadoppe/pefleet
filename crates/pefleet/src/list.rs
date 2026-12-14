@@ -182,6 +182,10 @@ fn note(
             notes.extend(watch_notes(settings, queue, goal, now));
             (!notes.is_empty()).then(|| notes.join("; "))
         }
+        // WAITING-ON says `disk`.
+        Status::Pending if queue.unmet_after(goal).is_empty() => {
+            queue.shortage().map(|shortage| shortage.in_words())
+        }
         _ => None,
     }
 }

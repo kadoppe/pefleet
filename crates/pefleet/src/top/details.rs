@@ -238,6 +238,7 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
             ("resource", _) => format!("{resource}, which {goals} has"),
             ("turn", _) => format!("{resource}, behind {goals}"),
             ("slot" | "check", _) => format!("a {}", text(wait, "kind")),
+            ("disk", _) => "room on the disk".into(),
             (other, _) => other.into(),
         }
     });

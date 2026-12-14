@@ -34,7 +34,7 @@ const LAYERS: &[&[&str]] = &[
     // Setting: where the state is and what the person has set. Picks the drivers
     &["conf", "files", "place", "project", "queues", "settings"],
     // Facts: find out what the kernel asks for, without judging it
-    &["checks", "extension", "facts", "request"],
+    &["checks", "extension", "facts", "request", "space"],
     // Orchestrator: carries out the decisions of the kernel
     &[
         "chain",
@@ -77,7 +77,8 @@ const ONLY: &[(&str, &[&str])] = &[
 
 /// The files in `drivers/` that know one tool each. A directory with the same name belongs to the file.
 const DRIVERS: &[&str] = &[
-    "claude", "desktop", "github", "herdr", "merges", "orca", "reports", "rex", "tmux", "worktree",
+    "claude", "desktop", "disk", "github", "herdr", "merges", "orca", "reports", "rex", "tmux",
+    "worktree",
 ];
 
 /// The other files in `drivers/`. Everybody may use these. But only `settings.rs` builds a terminal from what
