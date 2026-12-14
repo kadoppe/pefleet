@@ -47,7 +47,7 @@ pending ----> launching ----> running ----> done
 ```
 
 `park` means that the goal does not move on by itself and waits for a person. See "Timeouts and
-park". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
+park". The only thing that can happen without one is that it goes back to a gate. See "Landing". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
 list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
 the goal goes straight from `running` back to `launching`. A launch that is put off before its prompt is
 sent goes back to `waiting`.
@@ -1182,7 +1182,7 @@ the goal can land as it was tested. So a step can say how many minutes the goal 
 back to the gate before the step, because a gate is the stop that is expected to take long and holds nothing.
 The commit that was checked counts as the arrival there, and the reason stays with the goal. An approval then
 means the work as it is now, and the goal gets in line again. The price is another run of the tests if the trunk
-has moved. Only a person can approve such a gate, since a program has just asked for one. The time is a
+has moved. No condition can open such a gate, since a program has just asked for a person. The time is a
 key of the step and not a setting, because a step before any approval has no gate to go back to.
 
 The trunk belongs to a person, and is usually checked out where they work. To move only the branch

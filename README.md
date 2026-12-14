@@ -191,7 +191,7 @@ A **goal** is a piece of work with a prompt. The [**daemon**](#the-daemon) (`sta
 
 1. applies gate verdicts that arrived from outside,
 2. checks the errands and the running goals: finished, waiting for an answer, timed out or stalled,
-3. checks whether parked goals have met their completion conditions since,
+3. checks whether parked goals have met their completion conditions since, and sends those that nobody has looked at [back to their gate](#back-to-the-gate), if their step says so,
 4. runs the checks of goals and errands whose other conditions are met. See [Checks](#checks),
 5. asks the conditions of gates that goals have just reached. See [Gates that open by themselves](#gates-that-open-by-themselves),
 6. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time, and some beyond that. See [Who goes first](#who-goes-first),
@@ -396,7 +396,7 @@ Within each group, the order is that of the queue.
 
 Some things are outside of this order:
 
-- A goal that waits for something that another goal holds at a gate or parked is not in line. Only you can end that, so nobody keeps clear for it.
+- A goal that waits for something that another goal holds at a gate or parked is not in line. Nobody knows when that ends, so nobody keeps clear for it.
 - `continue`, errands and a gate with `hold` that gets its resources back take what is free.
 - A goal that has reserved its resources keeps them until it resumes, also if a landing or an urgent goal needs them.
 - A new goal can be passed by goals that are under way. If you keep adding goals, one that needs a busy resource can wait for long. `list` shows `turn:` then.
@@ -649,7 +649,7 @@ Good to know:
 
 - `reject` at the gate goes back to `suite`, the work step before it. Use `--to impl` if the code has to change.
 - `done`, `reset` and `reject` do not stop a check that is running, for example during `accept`. If that is `trunk/land`, the work can still land after the command. The log says so. If pefleet ends at that moment, it says only that the answer of the check is lost, so look at the trunk yourself. Undo it with git if you do not want it.
-- If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on. If it was `accept` that ran it, the goal stays parked. Use `accept` again.
+- If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on. If it was `accept` that ran it, the goal stays parked. Use `accept` again, or `approve` if it is [back at its gate](#back-to-the-gate) by then.
 - `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it, or until it goes [back to its gate](#back-to-the-gate). If `suite` has [several places](#several-places), it blocks only one of them, and other goals can still run their `suite`. See [How long resources are held](#how-long-resources-are-held).
 - A goal with `--after` starts when the other one has landed, from that result. If you use `done` on the other goal instead, the new one starts from work that is not on the trunk, and you are asked before it lands.
 - A goal that started from a tag, a commit or a detached HEAD has no branch to land on, and is parked when `land` begins. Stop the daemon, set `target` of the goal in `queue.json`, start the daemon, and use `continue`.
@@ -1342,7 +1342,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 
 3. The next round applies it. While `errand` is `true`, an approval waits until the [errand](#watching-goals-that-wait) has ended.
 
-`conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at.
+`conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at, or what an [errand](#watching-goals-that-wait) has made of it since.
 
 | Key | Meaning |
 |---|---|

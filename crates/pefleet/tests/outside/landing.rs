@@ -98,7 +98,13 @@ fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land(
             ("park".into(), "4/4 land".into())
         );
         assert_eq!(s.status("b"), "waiting", "a still has the resources");
+
+        // Somebody adds to it, and tries `accept` without having seen that.
+        s.git("-C ../repo.worktrees/a mv more.txt other.txt");
+        s.git("-C ../repo.worktrees/a commit -q -m 'another name'");
         let added = s.tip("pefleet/a");
+        write(&s.goal_dir("a").join("tested"), &added);
+        assert!(s.refused("accept a").contains("other.txt"));
 
         s.run("tick");
         assert_eq!(
@@ -111,7 +117,7 @@ fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land(
         assert!(s.run("list").contains(why), "{}", s.run("list"));
         let gate: Value = serde_json::from_str(&s.run("gates")).unwrap();
         assert_eq!(gate["look"]["check"], "trunk/land");
-        assert!(gate["look"]["text"].as_str().unwrap().contains("more.txt"));
+        assert!(gate["look"]["text"].as_str().unwrap().contains("other.txt"));
         assert_eq!(gate["commit"], *added.trim(), "with what the worker added");
         assert!(s.refused("accept a").contains("use approve or reject"));
 
@@ -125,7 +131,7 @@ fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land(
         land("a", "merge -q --no-edit main");
         assert_eq!(s.status("a"), "done", "{}", s.log());
         assert_eq!(s.tip("main"), s.tip("pefleet/a"));
-        for file in ["a.txt", "b.txt", "more.txt"] {
+        for file in ["a.txt", "b.txt", "other.txt"] {
             assert!(s.dir().join(file).exists(), "{file}");
         }
     });

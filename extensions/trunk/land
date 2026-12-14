@@ -149,7 +149,7 @@ fi
 # the file cannot pass for a person who has looked.
 if [ -n "$look" ] && ! { [ "${PEFLEET_GOAL_STATUS:-}" = park ] && [ "$(cat "$state/shown" 2>/dev/null)" = "$work $trunk" ]; }; then
   echo "$work $trunk" > "$state/shown" || exit 1
-  person "Look again, then use accept (at a gate, approve) to land it, or reject.$look"
+  person "Look again, then accept (at a gate: approve) or reject.$look"
 fi
 
 # --- Where is the trunk in use? ---

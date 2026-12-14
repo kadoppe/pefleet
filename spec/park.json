@@ -2121,5 +2121,107 @@
       "kind": "no",
       "text": "a is not parked any more. It is back at 2/3 review, so use approve or reject"
     }
+  },
+  {
+    "name": "a check of accept needs a person again: what it says now is what there is to look at",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "trunk/land",
+            "run": "r1",
+            "token": "t1",
+            "since": 9000,
+            "started_at": 9000,
+            "holds": ["suite", "land"]
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "person", "message": "look at y too\nand z", "commit": "newer"}}
+    },
+    "change": {
+      "a": {
+        "set": {"look": {"check": "trunk/land", "text": "look at y too and z", "commit": "newer", "at": 10000}},
+        "unset": ["check_run"]
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "accept was interrupted: the time until the goal goes back begins anew",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "trunk/land",
+            "run": "r1",
+            "token": "t1",
+            "since": 9000,
+            "started_at": 9000,
+            "holds": ["suite", "land"]
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": "stopped"
+    },
+    "change": {
+      "a": {
+        "set": {"look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 10000}},
+        "unset": ["check_run"]
+      }
+    },
+    "do": [
+      {
+        "log": "INFO a: the answer of the check trunk/land is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
   }
 ]

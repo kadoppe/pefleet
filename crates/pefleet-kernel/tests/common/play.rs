@@ -328,7 +328,11 @@ impl Player {
                 });
                 if accepting {
                     let (answer, message) = (self.check_answer(), "look here".into());
-                    let why = Over::Answered { answer, message };
+                    let why = Over::Answered {
+                        answer,
+                        message,
+                        commit: self.commit(),
+                    };
                     return Some(Event::CheckOver { goal, run, why });
                 }
                 // Such a step is seldom reached before the end, so people also have to look when nothing goes wrong.

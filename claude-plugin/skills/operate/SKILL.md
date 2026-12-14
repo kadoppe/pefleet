@@ -80,7 +80,7 @@ If the goal has passed that point, do not send it back for this. All later steps
 | A dialog, a login or a missing permission | Tell the person where it is. Never answer it. Afterwards `continue` |
 | A question that the goal's text or an earlier decision answers | `continue` with the answer. Tell the person |
 | Any other question | Ask the person, with a recommendation |
-| A check wants a person to decide, or the work differs from what was approved, **also if `list` says that it meets its conditions** | Show the person the difference, and wait for their yes. Only then `accept`. It counts as their decision, and can move their branch |
+| A check wants a person to decide, or the work differs from what was approved, **also if `list` says that it meets its conditions** | Show the person the difference, and wait for their yes. Only then `accept`, or `approve` if the goal is back at its gate by then. It counts as their decision, and can move their branch |
 | A check was broken or got no answer, for example from GitHub | The work may be fine, so do not send the worker back. Find the cause. When it is gone, `accept` runs the checks again |
 | The worker is still busy, or got the last request after all | Leave it. `wait` reports `ready` when it has finished |
 | It is finished after all, and was parked only because of a timeout, a stall or the like | Look at the result, then `accept` |
