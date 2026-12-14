@@ -148,7 +148,7 @@ transcript_tool() {
 }
 # Set up the processes in the pane of a worker. The agent (pid 100) and its helper process (110) are in
 # the foreground process group 100.
-# Usage: procs <id> <running|none|zombie>
+# Usage: procs <id> <running|zombie>
 procs() {
   mkdir -p "$STUB/procinfo"; echo 100 > "$STUB/procinfo/$(field "$1" .pane)"
   { echo "  1   0   1 Ss"; echo " 50   1  50 Ss"; echo "100  50 100 S+"; echo "110 100 100 S+"
@@ -1997,6 +1997,7 @@ test_same_verdict_is_not_applied_twice() {
   quiet p tick
   eq gate "$(status a)"; eq "3/4 g2" "$(step a)" "two copies of a verdict move the goal only one step"
   eq 1 "$(applied)"; eq 1 "$(ignored)"
+  has "$(cat "$PEFLEET_HOME"/verdicts/ignored/*.json.reason)" "stopped at another gate"
   verdict third "$v"; quiet p tick
   eq "3/4 g2" "$(step a)" "a verdict that was already applied is not applied again"
   eq 1 "$(field a '.approvals | length')"
