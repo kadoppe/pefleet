@@ -60,6 +60,7 @@ impl Program {
         args: &[S],
         go: impl Fn(Command) -> io::Result<T>,
     ) -> io::Result<T> {
+        before_fork();
         let command = |path: &OsStr| {
             let mut command = Command::new(path);
             command.stdin(Stdio::null());
@@ -277,8 +278,35 @@ impl Program {
         self.cannot_run(&error)
     }
 
+    /// Let the program have the terminal until it ends, with every key and the job control of the shell, as after a
+    /// direct call. Ctrl-C reaches this process too, so the caller has to be ready for that.
+    pub(super) fn on_terminal<S: AsRef<OsStr>>(&self, args: &[S]) -> Result<ExitStatus, String> {
+        let run = |mut command: Command| command.stdin(Stdio::inherit()).status();
+        self.start(args, run)
+            .map_err(|error| self.cannot_run(&error))
+    }
+
     fn cannot_run(&self, error: &io::Error) -> String {
         format!("cannot run {}: {error}", self.path.to_string_lossy())
+    }
+}
+
+/// Call this before starting a program in any way that can make the standard library use `fork` and not `posix_spawn`:
+/// with a `pre_exec`, as in [`apart`], or with a name to look up in a PATH that is not our own.
+///
+/// On macOS, the child of a `fork` looks at the library for notifications before it becomes the program. If another
+/// thread is just setting that library up, the child finds it half done, and the system ends the child. The
+/// first look at the local time does set it up, because the C library wants to hear of a new time zone. This question
+/// does too, or waits until the other thread has finished, and it happens only once in a process.
+pub(crate) fn before_fork() {
+    #[cfg(target_os = "macos")]
+    {
+        // From notify.h. It is in the library that every program on macOS is linked with.
+        unsafe extern "C" {
+            fn notify_is_valid_token(token: libc::c_int) -> bool;
+        }
+        // SAFETY: it takes any number and touches no memory of ours. The answer does not matter.
+        unsafe { notify_is_valid_token(0) };
     }
 }
 

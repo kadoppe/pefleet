@@ -6,7 +6,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::{self, sleep};
@@ -33,6 +33,24 @@ pub fn play(story: impl Fn(&mut Scene) + Sync) {
 /// Play a story that has nothing to do with the terminal. It is only there so that the goals get on.
 pub fn play_on_one_terminal(story: impl Fn(&mut Scene) + Sync) {
     play_on(&TERMINALS[..1], &story);
+}
+
+/// The same, and pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move. The programs that it
+/// starts see the real ones, and so does a daemon that `start` begins.
+///
+/// A static program, like the one for Linux in a release, loads no library. With that, the test passes without testing
+/// anything. `FAKE_CLOCK=required` makes this a failure. CI sets it, so that nobody misses it if they stop running there.
+pub fn play_with_fake_clock(story: impl Fn(&mut Scene) + Sync) {
+    if is_static(&under_test()) {
+        let required = std::env::var_os("FAKE_CLOCK").is_some_and(|value| value == "required");
+        assert!(!required, "a static pefleet cannot have the fake clock");
+        eprintln!("not tested, because a static pefleet cannot have the fake clock");
+        return;
+    }
+    play_on_one_terminal(|s| {
+        s.fake_clock();
+        story(s);
+    });
 }
 
 fn play_on(terminals: &[&'static str], story: &(impl Fn(&mut Scene) + Sync)) {
@@ -188,6 +206,39 @@ impl Scene {
         command
     }
 
+    // --- The clock ---
+
+    /// For [`play_with_fake_clock`]
+    #[track_caller]
+    fn fake_clock(&mut self) {
+        let library = self.stage.dir.join("fake-clock.so");
+        let (kind, variable) = match cfg!(target_vendor = "apple") {
+            true => ("-dynamiclib", "DYLD_INSERT_LIBRARIES"),
+            // For `syscall`
+            false => ("-D_GNU_SOURCE", "LD_PRELOAD"),
+        };
+        let options = [kind, "-shared", "-fPIC"];
+        self.compile(&root().join("tests/fake-clock.c"), &library, &options);
+        self.set(variable, library.to_str().unwrap());
+    }
+
+    #[track_caller]
+    fn compile(&self, source: &Path, result: &Path, options: &[&str]) {
+        let mut cc = Command::new("cc");
+        cc.args(options).args(["-Wall", "-Werror", "-o"]);
+        cc.arg(result).arg(source);
+        let (code, said) = self.said(cc);
+        assert_eq!(code, Some(0), "cc: {said}");
+    }
+
+    /// The machine has been asleep for so long in total. Its clocks jump, and nothing else happens.
+    pub fn sleep(&self, secs: u32) {
+        // In one step, so that nobody reads half of it
+        let new = self.stage.stub.join("slept.new");
+        write(&new, &secs.to_string());
+        fs::rename(new, self.stage.stub.join("slept")).unwrap();
+    }
+
     // --- What is there ---
 
     /// Where commands run: the repository if there is one, or else an empty directory
@@ -257,6 +308,16 @@ impl Scene {
         script(&path, &format!("#!/usr/bin/env bash\n{text}"));
     }
 
+    /// The same in C, for a test that cannot have a program of the system in between
+    #[track_caller]
+    pub fn extension_in_c(&self, name: &str, text: &str) {
+        let source = self.stage.dir.join(format!("{name}.c"));
+        write(&source, text);
+        let path = self.stage.home().join("extensions").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        self.compile(&source, &path, &[]);
+    }
+
     /// The directory for the notes of a goal
     pub fn goal_dir(&self, id: &str) -> PathBuf {
         self.stage.home().join("goals").join(id)
@@ -278,6 +339,26 @@ impl Scene {
         self.stage.behave(&format!("pf-{id}"), behavior);
     }
 
+    /// Write a transcript for the worker of a goal, whose last record is from now and leaves nothing open.
+    #[track_caller]
+    pub fn transcript(&self, id: &str) {
+        let goal = self.goal(id);
+        let (dir, token) = (goal["workdir"].as_str().unwrap(), &goal["token"]);
+        let name = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let record = r#"{type: "assistant", timestamp: (now | floor | todate),
+            message: {role: "assistant", content: "I got `\($id)` and `\($token)`"}}"#;
+        let mut jq = Command::new("jq");
+        jq.args(["-cn", "--arg", "id", id, "--arg", "token"]);
+        jq.args([token.as_str().unwrap(), record]);
+        let (code, said) = self.said(jq);
+        assert_eq!(code, Some(0), "jq: {said}");
+        let projects = self.stage.dir.join("projects");
+        write(&projects.join(name).join(format!("{id}.jsonl")), &said);
+    }
+
+    /// Has the worker of a goal got its first request, and done with it what it does by itself? Then a test can go on
+    /// with [`Scene::finish`]. Later requests make no difference here. On tmux, the hooks of the worker report the request
+    /// only after this, so a test that runs there has to wait for that too.
     pub fn has_request(&self, id: &str) -> bool {
         !read(&self.stage.stub.join(format!("token.pf-{id}"))).is_empty()
     }
@@ -590,6 +671,19 @@ fn under_test() -> PathBuf {
         "PEFLEET_UNDER_TEST is not the absolute path of a file: {path:?}"
     );
     path
+}
+
+/// Only if that is certain, which it is not for a script that starts pefleet. Then the tests run, and most of them fail
+/// if the clock is the real one.
+fn is_static(program: &Path) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let mut readelf = Command::new("readelf");
+    readelf.arg("--dynamic").arg(program);
+    let output = readelf.output().expect("readelf, from the binutils");
+    // It fails if this is no executable for Linux.
+    output.status.success() && !String::from_utf8_lossy(&output.stdout).contains("(NEEDED)")
 }
 
 fn start(mut command: Command, said: &File) -> Child {

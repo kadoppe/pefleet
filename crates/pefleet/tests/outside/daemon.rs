@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::common::{commit, read, root, script};
-use crate::scene::{Scene, play_on_one_terminal};
+use crate::scene::{Scene, play_on_one_terminal, play_with_fake_clock};
 
 #[test]
 fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
@@ -159,5 +159,112 @@ fn a_terminal_that_cannot_show_notifications_is_in_the_log_once() {
         s.set("PEFLEET_HERDR", path);
         let why = format!("{path} failed with exit code 3");
         warns_that_nobody_hears(s, &["a", "b"], "", &[&why]);
+    });
+}
+
+/// The clocks jump as they do after sleep. What the daemon measures without them, such as the limit of a program,
+/// stands still then, and a test cannot see that.
+#[test]
+fn the_time_that_the_machine_slept_counts_for_no_worker() {
+    play_with_fake_clock(|s| {
+        s.set("PEFLEET_MAX_PARALLEL", "3");
+        s.set("PEFLEET_IDLE_GRACE_SECS", "120");
+        s.run("add silent A");
+        s.run("add idle A");
+        s.run("add limited A --timeout-min 30");
+        s.behave("silent", "working");
+        s.behave("idle", "silent");
+        s.behave("limited", "working");
+        let _daemon = s.daemon();
+        s.wait_until("all work", || {
+            let mut all = ["silent", "idle", "limited"].iter();
+            all.all(|id| s.status(id) == "running")
+        });
+        s.transcript("silent");
+        s.wait_until("the rounds know of the silence", || {
+            !s.goal("silent")["transcript"].is_null() && !s.goal("idle")["idle_since"].is_null()
+        });
+
+        // Two naps of 25 minutes. Either is too long for a silence, and both together for the goal with a limit.
+        for nap in 1..=2 {
+            s.sleep(nap * 25 * 60);
+            let naps = || s.log().matches("the machine was asleep for 25m").count();
+            s.wait_until("the daemon has noticed it", || naps() == nap as usize);
+            // There is a round every 0.2 seconds.
+            sleep(Duration::from_secs(1));
+        }
+        for id in ["silent", "idle", "limited"] {
+            assert_eq!((s.status(id).as_str(), s.prompts(id)), ("running", 1));
+        }
+        let list = s.run("list");
+        let row = list.lines().find(|row| row.starts_with("silent")).unwrap();
+        let quiet = row.split_whitespace().nth(3).unwrap();
+        assert!(quiet.ends_with('s') && !quiet.contains('m'), "{list}");
+    });
+}
+
+/// The daemon looks at the clocks before each decision, and not only once in a round.
+#[test]
+fn sleep_during_a_check_is_known_when_its_answer_counts() {
+    play_with_fake_clock(|s| {
+        let wait =
+            r#"touch "$PEFLEET_HOME/begun"; until [ -e "$PEFLEET_HOME/go" ]; do sleep 0.1; done"#;
+        s.extension("slow", wait);
+        s.steps(&json!([{"name": "one", "prompt": "ONE", "checks": ["slow"]}]));
+        s.run("add a A --steps-file steps.json");
+        let mut daemon = s.daemon();
+        s.wait_until("the check runs", || s.home().join("begun").exists());
+        s.sleep(25 * 60);
+        fs::write(s.home().join("go"), "").unwrap();
+        assert_eq!(daemon.ends(), Some(0));
+        let log = s.log();
+        let asleep = log.find("the machine was asleep").expect(&log);
+        assert!(asleep < log.find("DONE a").unwrap(), "{log}");
+    });
+}
+
+#[test]
+fn a_daemon_that_is_stopped_right_after_sleep_tells_the_next_one() {
+    play_with_fake_clock(|s| {
+        // So that no round comes between the sleep and the end
+        s.set("PEFLEET_TICK_SECS", "600");
+        s.run("add a A");
+        s.behave("a", "working");
+        let mut daemon = s.daemon();
+        s.wait_until("it works", || s.status("a") == "running");
+        s.transcript("a");
+        sleep(Duration::from_secs(1));
+        s.sleep(25 * 60);
+        s.run("stop");
+        daemon.ends();
+        s.run("tick");
+        assert_eq!((s.status("a").as_str(), s.prompts("a")), ("running", 1));
+    });
+}
+
+/// Where macOS does not protect its own programs, they do not start with the library of the fake clock. Here, they may
+/// be protected, and then it does not reach them anyway. So the check is a program of our own. It looks at its clock and
+/// not for the variable, because the library would have taken that away from it too.
+#[test]
+fn the_fake_clock_stays_in_pefleet() {
+    play_with_fake_clock(|s| {
+        s.sleep(25 * 60);
+        let look = r#"
+            #include <stdio.h>
+            #include <time.h>
+            int main(void) {
+              struct timespec now;
+              clock_gettime(CLOCK_REALTIME, &now);
+              // The library does not replace `time`.
+              if (now.tv_sec - time(NULL) < 60) return 0;
+              puts("it has the fake clock");
+              return 20;
+            }"#;
+        s.extension_in_c("look", look);
+        s.steps(&json!([{"name": "one", "prompt": "ONE", "checks": ["look"]}]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.goal("a")["park_reason"]);
     });
 }

@@ -17,6 +17,11 @@ use serde_json::Value;
 pub enum Event {
     /// There may be room for a goal. Starts one at most.
     Start {},
+    /// The machine has been asleep for so long since the caller last said so, or since it began. When exactly, it does
+    /// not know.
+    Slept {
+        secs: i64,
+    },
 
     // --- Launching ---
     /// Something that exists outside of the queue now. It stays true whatever a person does meanwhile, so
@@ -338,6 +343,7 @@ impl Event {
             | Event::Adopt { .. }
             | Event::Remove { .. } => true,
             Event::Start {}
+            | Event::Slept { .. }
             | Event::Learned { .. }
             | Event::Launched { .. }
             | Event::LaunchFailed { .. }
@@ -580,6 +586,7 @@ impl Event {
             | Event::Cleaned { .. } => true,
             Event::CheckOver { why, .. } => !matches!(why, Over::Crashed | Over::Stuck(_)),
             Event::Start { .. }
+            | Event::Slept { .. }
             | Event::Observed { .. }
             | Event::StartCheck { .. }
             | Event::Look { .. }

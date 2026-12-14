@@ -100,6 +100,14 @@ impl Queue {
         })
     }
 
+    /// The key `slept`, which [`crate::sleeps`] is about
+    pub(crate) fn slept(&self) -> &[Value] {
+        self.top.get("slept").map_or(&[], items)
+    }
+    pub(crate) fn set_slept(&mut self, entries: Vec<Value>) {
+        self.top.insert("slept".into(), entries.into());
+    }
+
     /// Keep such entries beyond their goal. Without any, the queue gets no key for them.
     pub(crate) fn keep_opened(&mut self, entries: Vec<Value>) {
         if entries.is_empty() {

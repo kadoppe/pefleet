@@ -132,6 +132,7 @@ impl Work<'_> {
             goal: &goal,
             facts,
             config: self.config,
+            sleeps: self.queue.sleeps(),
             now: self.now,
         };
         // It may have waited for long.
@@ -193,6 +194,7 @@ impl Work<'_> {
             goal: &goal,
             facts: checked.facts,
             config: self.config,
+            sleeps: self.queue.sleeps(),
             now: self.now,
         };
         // The rounds wait while the check runs, so this may be the first look at the worker since.
@@ -333,13 +335,15 @@ impl Work<'_> {
     /// An answer stands for the commit at which the first check of this pass began. The goal is plain `running`
     /// again, and the next round looks at it as always.
     fn work_changed(&mut self, id: &str, record: &CheckRun) {
-        let spent = (self.now - record.since).max(0);
+        // Checks take nothing from the time of the worker, so it has as much left as when they began.
+        let sleeps = self.queue.sleeps();
+        let spent = sleeps.awake(self.goal(id).int("started_at"), record.since);
+        let started_at = sleeps.back(self.now, spent);
         let moves = self.goal(id).int("check_moves") + 1;
         self.update(id, |g| {
             g.del(&["check_run"]);
             g.set("check_moves", moves);
-            // Checks take nothing from the time of the worker.
-            g.set("started_at", g.int("started_at") + spent);
+            g.set("started_at", started_at);
         });
         if moves >= CHECK_MOVES_MAX {
             let why = format!("its work has changed {moves} times while it was checked");

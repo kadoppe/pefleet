@@ -1,4 +1,6 @@
 === no steps and no worktree
+This is a request from pefleet.
+
 Do it
 
 --- Rules ---
@@ -12,6 +14,8 @@ For all: DIR/home/goals/a
   - x
 
 === artifacts
+This is a request from pefleet.
+
 Do it
 with {{id}}
 
@@ -35,6 +39,8 @@ For all: DIR/home/goals/a
   - docs/x.md
 
 === left out
+This is a request from pefleet.
+
 
 
 --- This step (1/5 design) ---
@@ -60,6 +66,8 @@ This step was rejected. Continue from your earlier work and address the followin
   - docs/x.md
 
 === a file, feedback and an old errand
+This is a request from pefleet.
+
 Do it
 with {{id}}
 
@@ -93,6 +101,8 @@ this
 - The work does not count as finished while there are uncommitted changes.
 
 === any branch
+This is a request from pefleet.
+
 Do it
 with {{id}}
 
@@ -112,6 +122,8 @@ For all: DIR/home/goals/a
 - The work does not count as finished while there are uncommitted changes.
 
 === an errand
+This is a request from pefleet.
+
 This is an errand, not a step of the goal. The goal waits for a person at the gate review. Meanwhile github/ci found something to fix. Fix only this, on top of your earlier work, and then stop. Do not go on to other steps.
 
 --- What github/ci found ---
@@ -133,6 +145,8 @@ Only for the review
 - The work does not count as finished while there are uncommitted changes.
 
 === an errand for an agent that was taken over
+This is a request from pefleet.
+
 This is an errand, not a step of the goal. The goal waits for a person at the gate review. Meanwhile github/ci found something to fix. Fix only this, on top of your earlier work, and then stop. Do not go on to other steps.
 
 For context, this is the goal. Do not start on it:
@@ -159,6 +173,8 @@ Only for the review
 - The work does not count as finished while there are uncommitted changes.
 
 === an errand after the end
+This is a request from pefleet.
+
 This is an errand, not a step of the goal. The goal is done, but its result is still being watched. Meanwhile github/ci found something to fix. Fix only this, on top of your earlier work, and then stop. Do not go on to other steps.
 
 --- What github/ci found ---
@@ -180,6 +196,8 @@ Only for the review
 - The work does not count as finished while there are uncommitted changes.
 
 === a check that failed
+This is a request from pefleet.
+
 Fix it
 
 --- Ground rules (from the orchestrator) ---

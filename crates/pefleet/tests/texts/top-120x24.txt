@@ -21,4 +21,4 @@
                                                                 password-change  after login
                                                                 offers           after cart
                                                                 +5
- ↑↓ select   enter open   ? help   q quit
+ ↑↓ select   enter open   d diff   ? help   q quit

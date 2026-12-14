@@ -53,6 +53,15 @@ A stalled worker gets one **nudge**, a message asking it to carry on. Each reque
 
 The timeout applies to each step, and starts again with each new request and with `continue`.
 
+### When the machine sleeps
+
+Workers stand still while the machine is asleep. So that time does not count for the silence of a worker, the timeout of a goal, the wait at a dialog, or the time limit of a check or another program. QUIET in `list` leaves it out too, and the log says how long it was.
+
+- What a person takes is real time: how long a goal has waited at a gate, and `gate_again_min`. The watchers also go by the clock, so they can be due right after the machine has woken up.
+- `pefleet times` and `pefleet insights` count all time, with and without sleep.
+- Only a running daemon notices the sleep. If it was started after that, or if you use `tick` instead, the time counts as before.
+- The daemon writes the sleep down in its next round, or when the check ends that it waits for. Until then, `list` still counts the time, and so does a `tick` beside the daemon.
+
 ## Known limits
 
 - A goal is parked as soon as its worker asks for an approval. Claude Code in auto mode can refuse such a request by itself after a while, and the worker goes on. If it finishes, `accept` moves the goal on.

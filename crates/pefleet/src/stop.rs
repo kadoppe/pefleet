@@ -92,17 +92,28 @@ pub fn exit_code() -> i32 {
 
 /// As long as this exists, signals do nothing. Programs that are started meanwhile do not inherit that, because
 /// a handler does not outlive `exec`.
-pub struct Deaf([Action; 3]);
+pub struct Deaf(Vec<Action>);
 
 impl Deaf {
     pub fn new() -> Deaf {
-        Deaf(SIGNALS.map(|signal| {
-            let action = handle(signal, ignore, libc::SA_RESTART);
+        Deaf::to(&SIGNALS)
+    }
+
+    /// Only to what Ctrl-C and Ctrl-\ send. They reach everything that belongs to the terminal, but mean the program that
+    /// the person sees there.
+    pub fn to_keys() -> Deaf {
+        Deaf::to(&[libc::SIGINT, libc::SIGQUIT])
+    }
+
+    fn to(signals: &[libc::c_int]) -> Deaf {
+        let deaf = signals.iter().map(|signal| {
+            let action = handle(*signal, ignore, libc::SA_RESTART);
             if action.old.sa_sigaction == libc::SIG_IGN {
                 action.restore();
             }
             action
-        }))
+        });
+        Deaf(deaf.collect())
     }
 }
 

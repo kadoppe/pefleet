@@ -27,7 +27,7 @@ use std::path::Path;
 const LAYERS: &[&[&str]] = &[
     // Base: needs nothing else of pefleet
     &[
-        "flock", "history", "scratch", "screen", "shown", "stop", "store", "values",
+        "asleep", "flock", "history", "scratch", "screen", "shown", "stop", "store", "values",
     ],
     // Drivers: carry out what they are told. What they need to know comes from the caller
     &["drivers"],

@@ -257,6 +257,7 @@ impl Work<'_> {
             goal: &goal,
             facts,
             config: self.config,
+            sleeps: self.queue.sleeps(),
             now: self.now,
         };
         if let Err(why) = look.park_ready()? {

@@ -21,6 +21,20 @@ pub fn words<'a>(value: &'a Value, key: &str) -> Vec<&'a str> {
     list(value, key).iter().filter_map(Value::as_str).collect()
 }
 
+pub fn goal<'a>(object: &'a Value, name: &str) -> Option<&'a Value> {
+    let mut goals = list(object, "goals").iter();
+    goals.find(|goal| text(goal, "goal") == name)
+}
+
+/// Where the changes of a goal are, and between which commits. The object can come from a file that anybody has written,
+/// so nothing else in there counts, and nothing that git could take for an option.
+pub fn diff(goal: &Value) -> Option<(&str, &str)> {
+    match words(goal, "diff")[..] {
+        ["git", "-C", dir, "diff", between] if !between.starts_with('-') => Some((dir, between)),
+        _ => None,
+    }
+}
+
 pub fn numbers(value: &Value, key: &str) -> Vec<f64> {
     let numbers = list(value, key).iter();
     numbers

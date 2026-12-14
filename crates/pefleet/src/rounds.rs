@@ -50,6 +50,7 @@ impl Engine {
     /// True if cleaning up took so long that the rest has to wait for the next round.
     pub fn tick(&self) -> bool {
         self.look_at_outage();
+        self.write_sleep();
         verdicts::apply(self);
         self.each(is_sending, "recovering the errand", |id| {
             self.recover(id, is_sending)
@@ -162,6 +163,8 @@ impl Engine {
     ///
     /// This process waits for each check that it starts, so none of its own runs now.
     pub fn recover_check(&self, id: &str) -> Chain<()> {
+        let now = now();
+        self.write_sleep();
         let queue = self.store.read()?;
         let Some(check) = queue.goal(id).and_then(Goal::running_check) else {
             return Ok(());
@@ -179,7 +182,7 @@ impl Engine {
             return Ok(());
         }
         let limit = self.settings.extension_limit;
-        let runs_for = now().saturating_sub(check.started_at);
+        let runs_for = queue.sleeps().awake(check.started_at, now);
         let overdue =
             u64::try_from(runs_for).is_ok_and(|secs| secs > limit.as_secs() + OVERTIME_SECS);
         match locks.abandoned(run) {
@@ -296,6 +299,7 @@ impl Engine {
         let post = daemon::take(&self.settings.home)?;
         self.settings.use_shipped(files::keep(&self.settings)?);
         post.announce()?;
+        self.notice_sleep();
         self.hold_on_to(files::lock_file(&self.settings.home));
         let pid = process::id();
         let config = &self.settings.kernel;
@@ -310,6 +314,8 @@ impl Engine {
         let ended = self.rounds(&post);
         // Another home in its place has a history of its own.
         if !post.is_lost() {
+            // The next daemon cannot know of it.
+            self.write_sleep();
             self.remember(&[history::stop(now(), pid)]);
         }
         ended
