@@ -240,13 +240,15 @@ To try the workflow without a release, start it by hand on GitHub. It then build
 ```text
 crates/pefleet-kernel/       the rules: what happens to a queue of goals
 crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which,
-                             and tests/outside/ has tests for the whole program
+                             and tests/outside/ has tests for the whole program. tests/promised/ has what people
+                             use it with, and no file there changes after a release
 spec/                        the rules as data, for any implementation
 extensions/                  checks, watchers and conditions for gates that come with pefleet
 pipelines/, prompts/         pipelines and their requests
 claude-plugin/               the skills for Claude Code
 .claude-plugin/              makes this repository a place to install them from
 docs/PATTERN.md              the design and its reasons
+docs/STABILITY.md            what people can rely on until 2.0
 docs/ARCHITECTURE.md         the layers of the program, and where something new goes
 docs/                        the other pages are for users. The table in README.md says what is where
 CONTRIBUTING.md              how to report a problem, how to build and test, and what a change needs
@@ -256,7 +258,8 @@ CHANGELOG.md                 what is new in each version
 changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
-packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian
+packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian.
+                             promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side
 tests/run.sh                 more tests for the whole program, in bash
 tests/real-run.sh            one tiny goal with the real terminal and agent, for a maintainer. The only one without stand-ins
