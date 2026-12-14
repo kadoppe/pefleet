@@ -61,7 +61,7 @@ impl From<Refused> for Halt {
                 Halt::Overtaken(refusal.text)
             }
             Refused::Kernel(refusal) => Halt::Refused(refusal),
-            Refused::NoQueue(why) => Halt::NoQueue(why),
+            Refused::NoQueue(why) | Refused::Unreadable(why) => Halt::NoQueue(why),
             Refused::Failure(Failure::Told(why) | Failure::Lines(why)) => Halt::Crash(why),
             Refused::Failure(other) => Halt::Crash(format!("{other:?}")),
         }
@@ -162,10 +162,14 @@ impl Engine {
     ) -> Chain<Option<Settled>> {
         let mut known = Known::default();
         let mut asked: Vec<Need> = Vec::new();
+        let look_again = |event: &Event| match event.is_answer() {
+            true => self.read_at_last(),
+            false => self.read(),
+        };
         loop {
-            let queue = match self.store.read() {
+            let queue = match self.read() {
                 Ok(queue) => queue,
-                Err(why) if event(&known).is_answer() => {
+                Err(Refused::NoQueue(why)) if event(&known).is_answer() => {
                     if !self.outlast(&why) {
                         return Err(Halt::NoQueue(why));
                     }
@@ -185,7 +189,7 @@ impl Engine {
                 }
                 Ok(_) => match self.settle(&event, &mut |_| Ok(())) {
                     Ok(settled) => return Ok(Some(settled)),
-                    Err(Refused::Kernel(_)) if in_use(&self.store.read()?, &known.token) => {
+                    Err(Refused::Kernel(_)) if in_use(&look_again(&event)?, &known.token) => {
                         continue;
                     }
                     Err(Refused::NoQueue(why)) if event.is_answer() && self.outlast(&why) => {
@@ -635,7 +639,7 @@ impl Engine {
         let removed = match removed {
             Ok(()) => {
                 // Closing may have taken a while. If a person has the goal back, the worktree is theirs.
-                let now = self.store.read().map_err(Halt::NoQueue)?;
+                let now = self.read_at_last()?;
                 if !now.stamp(id).is_some_and(|now| seen.matches(&now)) {
                     self.answer(queue, id, &|_| not_removed(None))?;
                     return Err(overtaken(id));

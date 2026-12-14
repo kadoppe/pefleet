@@ -40,6 +40,8 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves) |
 | `watch`, `watch_checks` | For a gate: programs that look after the goal while it waits. See [Watching goals that wait](EXTENSIONS.md#watching-goals-that-wait) |
 
+**Any other key is refused** by `add`, `adopt` and `change`, and by [`allow`](TEAM.md#sharing-with-a-team) in the pipelines of a project, because a check under a misspelled key would never run. So these files have no room for comments or keys of your own. Such a key can also be a sign that the pipeline was written for a newer pefleet. If a goal that is in the queue already has one, the key is ignored and the goal goes on, and `pefleet check` gives a hint.
+
 `push` changes what the request says. It does not enforce anything: an agent that has the credentials can push in any step.
 
 The paths in `done_when.artifacts` can contain `{{state}}` and `{{id}}`. In a goal with steps, only the artifacts listed on the steps count. `--artifact` applies to goals without steps.

@@ -96,7 +96,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 
 | | `check` | `doctor` |
 |---|---|---|
-| The question | Is the queue valid, do the files and terminals it names exist, and are its checks executable? It also gives a hint for a line in `pefleet.conf` that [lacks quotes](#settings) | Can a goal run here and now? |
+| The question | Is the queue valid, do the files and terminals it names exist, and are its checks executable? It also gives a hint for a line in `pefleet.conf` that [lacks quotes](#settings), and for keys in the steps of a goal that pefleet does not know | Can a goal run here and now? |
 | It looks at | `queue.json`, pipelines, prompts, checks, watchers and `pefleet.conf` | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
 | Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `start`, where you will start it |
 
@@ -117,6 +117,8 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 
 To change what a goal waits for, its prompt, its steps or its place, use [`change`](OPERATING.md#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](../examples/queue.sample.json) shows a complete queue.
 
+**The form of this file belongs to the version that you use,** and [can change with any other](STABILITY.md#never). Programs should read [`state`](REPORTS.md#the-whole-queue-for-other-programs) or [`gates`](GATES.md#gate-verdicts-from-other-tools) instead.
+
 | Key | Meaning |
 |---|---|
 | `id` | Up to 29 lowercase letters, digits and hyphens, starting with a letter |
@@ -132,7 +134,7 @@ To change what a goal waits for, its prompt, its steps or its place, use [`chang
 | `copy` | Array of untracked paths to copy, relative to the top of the repository |
 | `setup` | Setup command. Replaces `PEFLEET_WORKTREE_SETUP`. An empty string turns setup off |
 | `backend` | `herdr`, `rex`, `tmux` or `orca`. Defaults to `PEFLEET_BACKEND` and is fixed at launch |
-| `steps` | Array of steps. Without it, the goal is a single step |
+| `steps` | Array of [steps](PIPELINES.md#steps-and-gates). Without it, the goal is a single step |
 | `status` | See [Goal status](CONCEPTS.md#goal-status) |
 
 pefleet adds keys of its own while it works. These are the ones worth knowing when you look into a goal:
@@ -167,8 +169,9 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 | `reset_at`, `cleaned_at`, `tidied`, `kept` | When the goal was last reset, when the worktree was removed, whether a round did that because the work was merged, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
 
-Beside `goals`, there are three more keys of pefleet:
+Beside `goals`, there are four more keys of pefleet:
 
+- `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A daemon that still runs with the older version [notifies you once](OPERATING.md#the-daemon) and does nothing until it is [stopped and started again](INSTALL.md#updating). A queue without this key counts as version 1.
 - `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 - `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
 - `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.

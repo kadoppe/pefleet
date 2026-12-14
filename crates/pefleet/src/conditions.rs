@@ -54,7 +54,7 @@ impl Engine {
     }
 
     fn ask_those_of(&self, id: &str) -> Chain<()> {
-        let queue = self.store.read()?;
+        let queue = self.read()?;
         let goal = goal_in(&queue, id)?;
         let seen = goal.stamp();
         self.need_own_home()?;
@@ -74,7 +74,7 @@ impl Engine {
     /// A process that is gone gives no answer any more. Nobody knows what its conditions would have said, so a person
     /// decides.
     fn recover_conditions(&self, id: &str) -> Chain<()> {
-        let queue = self.store.read()?;
+        let queue = self.read()?;
         let Some(goal) = queue.goal(id) else {
             return Ok(());
         };

@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use crate::common::{commit, read, root, script};
+use crate::common::{read, root, script};
 use crate::scene::{Scene, play_on_one_terminal, play_with_fake_clock};
 
 #[test]
@@ -60,6 +60,30 @@ fn an_answer_is_not_lost_while_the_queue_cannot_be_written() {
     });
 }
 
+#[test]
+fn a_daemon_goes_on_by_itself_once_the_queue_can_be_read_again() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        let mut daemon = s.daemon();
+        s.wait_until("it works", || s.status("a") == "running");
+        let file = s.home().join("queue.json");
+        let sound = read(&file);
+        fs::write(&file, sound.replacen(',', "", 1)).unwrap();
+        s.wait_until("a person hears of it", || s.notices() > 0);
+        assert!(s.refused("list").contains("cannot read queue.json: "));
+        let before = s.log();
+        // There is a round every 0.2 seconds.
+        sleep(Duration::from_secs(1));
+        assert_eq!((s.log(), s.notices()), (before, 1));
+
+        fs::write(&file, sound).unwrap();
+        s.finish("a");
+        assert_eq!(daemon.ends(), Some(0));
+        assert_eq!((s.status("a").as_str(), s.notices()), ("done", 1));
+    });
+}
+
 /// A condition has agreed to the work as it was before the queue could not be written.
 #[test]
 fn a_gate_does_not_open_for_work_that_changed_while_the_answer_waited() {
@@ -73,12 +97,22 @@ fn a_gate_does_not_open_for_work_that_changed_while_the_answer_waited() {
         ]));
         s.run("add a A --steps-file steps.json");
         s.behave("a", "commit:one.txt");
+        // The last question of the first look, which has the tip of the branch by then. Every later look finds the new
+        // one, whenever that is.
+        let later = format!(
+            "(cd '{}' && git commit -q --allow-empty -m later)",
+            s.worktree("a").display()
+        );
+        s.before_git("--untracked-files=normal", 1, &later);
         let mut daemon = s.daemon();
         s.wait_until("a person hears of it", || s.notices() > 0);
-        commit(&s.worktree("a"), "later.txt");
         end_outage(s);
         assert_eq!(daemon.ends(), Some(0));
         assert_eq!(s.status("a"), "gate", "a person has to decide");
+        assert_eq!(
+            s.goal("a")["conditions"]["why"],
+            "its work has changed while the conditions were asked"
+        );
     });
 }
 

@@ -196,6 +196,13 @@ or sent twice. Facts such as the commit of the branch are looked up again, becau
 changed meanwhile. A person hears of it once, and so does the log. A full disk does not take an
 entry either, so the log gets another one when it is over, with the reason.
 
+**A queue that cannot be read** stops all goals too, for example after a person has edited it and left
+out a comma. A round then does nothing but look again, and the person hears of it once. Most programs
+do not replace a file in one go when they save it, so a single look proves nothing, and nobody hears of
+it before a second one a moment later. A newer pefleet may have written the queue in a form that this
+one does not know. The daemon can only say that it has to be replaced itself. In all these cases it
+writes nothing to the file, because it would have to guess what was in there.
+
 ## How completion is decided
 
 Agents sometimes write "done" when the work is not finished. The tests fail, a file was forgotten,
@@ -1287,6 +1294,12 @@ There are two ways out of a gate.
 
 An approval moves the goal to its next step. If the gate was the last step, the goal is done.
 
+An approval is for the commit that git named just before the write, because git is not asked under the lock. A
+commit in between is treated like one made right after the approval. If the next step lands the work, it compares with
+the commit that was seen (see "Landing"). Nothing compares if the gate ends a pipeline with pull requests: opening it
+pushes nothing, but a later errand can push such a commit, and the pull request then shows it. A pipeline of your own
+that pushes after a gate, or works between the gate and the landing, has no such comparison either.
+
 A rejection sends the goal back to an earlier work step with feedback. By default that is the work
 step right before the gate, and an earlier one can be named. All steps after it run again in order.
 If the goal goes back to the design, it passes through the implementation and the gates in between
@@ -1789,6 +1802,35 @@ run without permission checks. The same push that shares them could run anything
 
 This is no protection against a worker that wants to get around it. Without a sandbox, it could change the copy, or
 give the permission itself.
+
+## What is promised, and what is not
+
+[What stays stable](STABILITY.md) is a short list, and it holds until 2.0. Something is on it if programs outside of
+pefleet need it, if its names have not changed so far or nothing else does the same, and if a test from outside can
+notice a break. So it has the answers of checks, the files with verdicts, the JSON that programs read, the keys of
+steps, and the commands that a script needs.
+
+Everything else is left out for a reason:
+
+- **What is new.** Conditions for gates, trackers and the files of a project have hardly been used. Their
+  form can only get better if it may change.
+- **What is for people.** Texts get better with nearly every version. A program that reads them would stop
+  that, and it has the JSON.
+- **The queue.** It holds the inner state, which changes with the rules. `state` and `gates` are there so that nobody has to
+  read it.
+- **The inside.** The interface for terminals has changed in most releases, because each new terminal showed
+  what the others had hidden.
+
+**The promise has a price.** Up to 0.9.0, at least nine changes would have been against it, such as
+other names for the pipelines, a time limit for notifications, and cleaning up without being asked. Each had a good
+reason. With the promise, such a change comes as a new name or a new setting, or switched off, and the old form
+stays beside it.
+
+**Whoever changes an interface changes its test too.** So a test alone does not keep a promise. What does is something
+from before that has to go on working: scripts, steps and a list of names as a user would have written them, in files
+that nobody edits once they were in a release. The old forms are then tested without a list of them. A key that keeps
+its name and gets another meaning can still slip through, if none of these files looks at it. That is left to the
+review.
 
 ## What the minimal implementation does not do
 

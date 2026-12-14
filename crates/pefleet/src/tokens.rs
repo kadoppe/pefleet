@@ -62,7 +62,7 @@ fn known(found: drivers::Found) -> Found {
 impl Engine {
     /// Store what a done goal has used.
     pub fn count(&self, id: &str) -> Chain<()> {
-        let queue = self.store.read()?;
+        let queue = self.read()?;
         let goal = goal_in(&queue, id)?;
         // With a damaged queue, the numbers could not be stored, and each round would read everything again. Others
         // complain about the damage.

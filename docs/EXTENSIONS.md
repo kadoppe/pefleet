@@ -229,6 +229,8 @@ You are notified again about `20` or a broken watcher only after the watcher has
 
 ### What you can rely on
 
+[What stays stable](STABILITY.md) says what does not change before 2.0. This is how it works now, and what that means for an extension:
+
 - The exit codes keep their meaning. Variables and settings can be added, but are not renamed. A variable without a value is empty and not missing.
 - An extension runs at the top of the goal's worktree, without standard input and with your permissions. Without worktrees, it runs where the worker started, which can be a subdirectory. A path for git that begins with `:/`, such as `:/src/`, is right in both cases.
 - The first 4,000 characters of the standard output are the message. Control characters are taken out.

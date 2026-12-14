@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use pefleet_kernel::json::items;
+use pefleet_kernel::queue::is_of_newer;
 use pefleet_kernel::{Goal, Queue, Status};
 
 use crate::drivers::git::Repo;
@@ -172,7 +173,10 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     let mut report = Report::default();
     let slips = conf::slips(settings);
     let queue = look_at_queue(engine, slips.is_empty(), &mut report);
-    for files::Flaw { why, repair } in slips {
+    let ignored = queue
+        .as_ref()
+        .map(|queue| queue_check::ignored(engine, queue));
+    for files::Flaw { why, repair } in slips.into_iter().chain(ignored.unwrap_or_default()) {
         let repair = repair.unwrap_or_default();
         report.add(Scope::Later, Obstacle { why, repair });
     }
@@ -261,6 +265,11 @@ fn look_at_queue(engine: &Engine, conf_is_fine: bool, report: &mut Report) -> Op
             Some(queue)
         }
         Err(Failure::Told(why) | Failure::Lines(why)) => {
+            let newer = engine.store.json().is_ok_and(|json| is_of_newer(&json));
+            let repair = match newer {
+                true => "update pefleet, and leave the queue as it is".into(),
+                false => repair,
+            };
             report.add(Scope::Every, Obstacle { why, repair });
             None
         }
