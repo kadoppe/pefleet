@@ -3,7 +3,8 @@
 
 mod common;
 
-use common::{Stage, executable, outcome, put, read, run, write};
+use common::{Stage, executable, outcome, put, read, root, run, write};
+use pefleet_kernel::problems::unknown_keys;
 use serde_json::{Value, json};
 
 fn ask(stage: &Stage, words: &[&str]) -> (Option<i32>, String) {
@@ -388,7 +389,12 @@ fn lists_add_up_when_their_option_is_repeated() {
 #[test]
 fn a_queue_that_cannot_be_read_stops_every_command() {
     let stage = Stage::new();
-    for text in ["{", "", r#"{"goals": 5}"#] {
+    for text in [
+        "{",
+        "",
+        r#"{"goals": 5}"#,
+        r#"{"version": 2, "goals": [{"id": "a", "prompt": "x", "status": "gate"}]}"#,
+    ] {
         write(&stage.queue(), text);
         for words in [
             &["list"][..],
@@ -475,6 +481,59 @@ fn check_reports_what_stops_the_other_commands() {
     let why = "pefleet: cannot read queue.json: b: timeout_min: not a number\n";
     assert_eq!(ask(&stage, &["check"]), (Some(1), why.into()));
     assert_eq!(ask(&stage, &["approve", "a"]), (Some(1), why.into()));
+}
+
+const UNKNOWN: &str = "Such a key is misspelled, or needs a newer pefleet. If it is your own, such as a comment, take it out. Change it in";
+
+#[test]
+fn a_key_that_no_step_has_is_refused() {
+    let stage = Stage::new();
+    put(&stage, &json!([{"id": "a", "prompt": "x"}]));
+    let before = read(&stage.queue());
+    let steps = r#"[{"name": "one", "prompt": "x", "chekcs": ["tests"]}, {"name": "look", "type": "gate", "why": "x"}]"#;
+    write(&stage.dir.join("steps.json"), steps);
+    write(&stage.home().join("pipelines/mine.json"), steps);
+    for (words, file) in [
+        (
+            &["add", "b", "x", "--steps-file", "DIR/steps.json"][..],
+            "DIR/steps.json",
+        ),
+        (
+            &["add", "b", "x", "--pipeline", "mine"],
+            "DIR/home/pipelines/mine.json",
+        ),
+        (
+            &["adopt", "b", "x", "--pipeline", "mine", "--at", "one"],
+            "DIR/home/pipelines/mine.json",
+        ),
+        (
+            &["change", "a", "--pipeline", "mine"],
+            "DIR/home/pipelines/mine.json",
+        ),
+    ] {
+        let expected = format!(
+            "{file}: step one: unknown key \"chekcs\"\n{file}: step look: unknown key \"why\"\n{UNKNOWN} the file\n"
+        );
+        assert_eq!(ask(&stage, words), (Some(1), expected), "{words:?}");
+    }
+    assert_eq!(read(&stage.queue()), before);
+}
+
+/// A new key has to be in the list of the kernel, or nobody can use it.
+#[test]
+fn the_steps_that_come_with_pefleet_have_only_known_keys() {
+    let files = std::fs::read_dir(root().join("pipelines")).unwrap();
+    let mut all: Vec<Value> = files
+        .map(|file| serde_json::from_str(&read(&file.unwrap().path())).unwrap())
+        .collect();
+    assert!(all.len() >= 4);
+    let sample = read(&root().join("examples/queue.sample.json"));
+    let sample: Value = serde_json::from_str(&sample).unwrap();
+    let goals = sample["goals"].as_array().unwrap();
+    all.extend(goals.iter().map(|goal| goal["steps"].clone()));
+    for steps in all {
+        assert_eq!(unknown_keys(&steps), [""; 0], "{steps}");
+    }
 }
 
 #[test]
