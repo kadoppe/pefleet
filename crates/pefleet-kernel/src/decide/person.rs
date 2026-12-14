@@ -158,8 +158,17 @@ impl Work<'_> {
 
     pub(super) fn parked(&self, id: &str) -> Result<&Goal, Refusal> {
         let parked = |g: &&Goal| matches!(g.status(), Status::Park { .. });
-        let goal = self.queue.goal(id).filter(parked);
-        goal.ok_or_else(|| Refusal::no(format!("{id} is not parked")))
+        let goal = self.queue.goal(id);
+        goal.filter(parked).ok_or_else(|| {
+            // The person may have read that it is parked, and that `accept` is the way on.
+            let back = goal.filter(|g| g.look_again().is_some());
+            Refusal::no(back.map_or(format!("{id} is not parked"), |goal| {
+                let gate = goal.step_label();
+                format!(
+                    "{id} is not parked any more. It is back at {gate}, so use approve or reject"
+                )
+            }))
+        })
     }
 
     /// If parked goals do not hold their resources, another one may have taken them.
@@ -188,7 +197,7 @@ impl Work<'_> {
             } else {
                 self.update(id, |g| {
                     g.set("status", "waiting");
-                    g.del(&["idle_since", "park_reason"]);
+                    g.del(&["idle_since", "park_reason", "look"]);
                 });
                 let step = self.goal(id).step_label();
                 self.reply(format!(
@@ -209,7 +218,13 @@ impl Work<'_> {
         self.use_token(id, token)?;
         self.update(id, |g| {
             g.set("nudges", 0);
-            g.del(&["idle_since", "park_reason", "nudged_at", "check_state"]);
+            g.del(&[
+                "idle_since",
+                "park_reason",
+                "nudged_at",
+                "check_state",
+                "look",
+            ]);
         });
         let message = if message.is_empty() {
             text::CARRY_ON
@@ -288,7 +303,7 @@ impl Work<'_> {
         self.update(id, |g| {
             g.mark_reached(commit, now);
             g.set("accepted_by_human_at", now);
-            g.del(&["done_ready_at", "parked_at"]);
+            g.del(&["done_ready_at", "parked_at", "look"]);
             if g.status() == Status::Launching {
                 g.wait_turn(&kept, &taken);
             }
@@ -433,6 +448,7 @@ impl Work<'_> {
                 "done_ready_at",
                 "released",
                 "conditions",
+                "look",
             ]);
             if status == "done" {
                 g.del(&["urgent_at"]);

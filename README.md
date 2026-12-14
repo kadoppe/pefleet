@@ -441,6 +441,7 @@ An urgent goal is ahead of all others in line, with every step until it is done.
 - If another goal holds what the next step needs, or needs it too and is ahead in line, the goal becomes `waiting` and releases everything, including its own `resources`. This avoids deadlocks.
 - At a gate, everything is released. A gate with `"hold": true` keeps the goal's resources and those of the work step before it.
 - A goal can reach a gate with `hold` after it released its resources: when the step before is a gate without `hold`, or when you `accept` it with `PEFLEET_PARK_HOLDS=0`. It gets them back if all of them are free. If another goal has one of them, it stops at the gate without any, and the log, the notification and `list` say so. It does not get them later at that gate, except for an [errand](#watching-goals-that-wait). The next work step waits until what it needs is free.
+- A goal that goes [back to its gate](#back-to-the-gate) gives up everything, also if the gate has `hold`.
 - A parked goal keeps its resources, unless `PEFLEET_PARK_HOLDS=0`. With that setting, `continue` refuses while another goal has them, and so does `accept` if the step has checks.
 - When you approve, reject or accept a goal that still holds resources, it reserves what its next step needs until it resumes. If another goal has part of that, or is ahead in line and needs a part that this goal does not hold yet, it releases everything and waits.
 - `done` and `reset` free the resources at once, or at the end of a [check](#checks) that still runs, even if the worker is still busy, and so does `reject` with those that the earlier step does not need. pefleet cannot interrupt the worker, so another goal may then start and use the same resources. The command warns you about that right away, also if the worker is blocked, for example at a dialog. Stop the worker, or let it finish before another goal that needs them starts. There is no warning if the terminal does not answer.
@@ -475,6 +476,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
 | `past_limit` | `true` lets the step begin although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals that are not [urgent](#putting-a-goal-first). Only for the last step, and only if it is a work step with `resources` of its own, so that such steps do not all run at once |
+| `gate_again_min` | If a check of this step needs a person and nobody looks for this many minutes, the goal goes [back to its gate](#back-to-the-gate) and gives up its resources. Only for a work step with `resources` of its own, right after a gate |
 | `checks` | Programs that decide whether the step is complete. See [Checks](#checks) |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
 | `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
@@ -648,9 +650,32 @@ Good to know:
 - `reject` at the gate goes back to `suite`, the work step before it. Use `--to impl` if the code has to change.
 - `done`, `reset` and `reject` do not stop a check that is running, for example during `accept`. If that is `trunk/land`, the work can still land after the command. The log says so. If pefleet ends at that moment, it says only that the answer of the check is lost, so look at the trunk yourself. Undo it with git if you do not want it.
 - If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on. If it was `accept` that ran it, the goal stays parked. Use `accept` again.
-- `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it. If `suite` has [several places](#several-places), it blocks only one of them, and other goals can still run their `suite`. See [How long resources are held](#how-long-resources-are-held).
+- `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it, or until it goes [back to its gate](#back-to-the-gate). If `suite` has [several places](#several-places), it blocks only one of them, and other goals can still run their `suite`. See [How long resources are held](#how-long-resources-are-held).
 - A goal with `--after` starts when the other one has landed, from that result. If you use `done` on the other goal instead, the new one starts from work that is not on the trunk, and you are asked before it lands.
 - A goal that started from a tag, a commit or a detached HEAD has no branch to land on, and is parked when `land` begins. Stop the daemon, set `target` of the goal in `queue.json`, start the daemon, and use `continue`.
+
+#### Back to the gate
+
+A goal that is parked in `land` so that you look again keeps all others from landing, for example for a whole night. With `gate_again_min`, it waits for you only for a while:
+
+```json
+{ "name": "land", "prompt_file": "land.md", "resources": ["suite", "land"], "past_limit": true, "gate_again_min": 10,
+  "checks": ["trunk/merged", "suite/ran", "trunk/land"] }
+```
+
+If nobody looks within 10 minutes, the goal goes back to the gate before this step and gives up its resources, so the others can land. Nothing is undone: the branch keeps what the worker did. `list` says why the goal is there:
+
+```text
+search  gate  3/4 await-review  -  -  waiting for review for 5h: look again (trunk/land): Look again, ... After the approval, the worker changed more than ...
+```
+
+- **What you do:** read what the check names, such as `landing.diff`, and then `approve`. That approves the work as it is now, with what the worker added. The goal gets in line again, and the worker merges only what is new. `reject` works as at every gate.
+- **As long as the goal is parked,** nothing is different: `accept` lands it at once. Each check that `accept` runs starts the minutes again. Once the goal is back at the gate, `accept` refuses and says so.
+- **Conditions do not open the gate** for such a goal. A person has to look.
+- This is only about checks that answer `20`. A goal that is parked for another reason, such as a timeout or a question of the worker, stays parked.
+- `trunk/land` also answers `20` if commits of another goal would land too, or if your checkout is in the way. The approval does not change that, so it asks again. Then use `accept` while the goal is parked.
+- Goals that wait for this one with `--after ID@land` wait again, as after a rejection.
+- No shipped pipeline has this key. Goals get a copy of their steps from `add`, so those in the queue stay as they are.
 
 ### Approving and rejecting
 
@@ -874,7 +899,7 @@ If GitHub cannot be asked, or the answer is not as expected, the watchers look a
 
 You get a notification when a goal waits for you at a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
 
-While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
+While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand, or before a parked goal has gone [back to its gate](#back-to-the-gate).
 
 ### Dealing with a parked goal
 
@@ -1305,7 +1330,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
    ```
 
    ```json
-   {"goal":"search","gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false}
+   {"goal":"search","gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
 
 2. Write the verdict to a file in `$PEFLEET_HOME/verdicts/`. Use another name first, then rename it to `*.json` with `mv`, so that pefleet never reads half a file.
@@ -1317,7 +1342,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 
 3. The next round applies it. While `errand` is `true`, an approval waits until the [errand](#watching-goals-that-wait) has ended.
 
-`conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself.
+`conditions` is `null`, or says what became of the [conditions of the gate](#gates-that-open-by-themselves). Leave out goals whose `conditions.state` is `due` or `asking`: pefleet is still asking, and perhaps nobody is needed. With `person`, `why` is the reason, and `name` the condition that gave it. `ask_person` is `true` if no gate of the goal opens by itself. `look` is `null`, or says why the goal has come [back to this gate](#back-to-the-gate): `check` is the check that needs a person, and `text` is what it said. `commit` is then the work that the check has looked at.
 
 | Key | Meaning |
 |---|---|
@@ -1442,7 +1467,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
-| `released` | `true` at a gate with `hold` that the goal reached without its resources |
+| `released` | `true` at a gate with `hold` where the goal does not have its resources |
 | `urgent_at` | When a person marked the goal as [urgent](#putting-a-goal-first). Absent if it is not |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
@@ -1453,6 +1478,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](#gates-that-open-by-themselves), also the commit and what they said |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
+| `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](#back-to-the-gate) |
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 
@@ -1568,7 +1594,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - `wait` learns from the log. If pefleet is killed in the moment between a change of the queue and its line in the log, `wait` does not report that change. The goals that wait for a person are in its event `timeout` and in `list` all the same.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
-- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. Goals for different repositories in one queue wait for each other there too.
+- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. With [`gate_again_min`](#back-to-the-gate), a goal that a check has parked in `land` does so only for some minutes. Goals for different repositories in one queue wait for each other there too.
 - `land` stops if the trunk is checked out in a worktree other than the main checkout.
 - A worker that wants to can open a gate, for example with `pefleet approve`, or by moving the trunk, with which [`gate/docs` and `gate/small`](#shipped-conditions) compare. Nothing here stops an agent that works against you.
 - If a gate opens by itself just before you type `approve`, and the next step is a gate too, you approve that one. The answer of `approve` names the gate.

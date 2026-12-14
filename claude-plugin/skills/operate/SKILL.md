@@ -49,7 +49,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 
 ## At a gate
 
-1. Read the goal's text in `STATE/queue.json`, then its files in `STATE/goals/<id>`. `pefleet gates` has the branch, the worktree and the commit. Note `since`, `commit` and the latest commit of each branch that you look at. Only read the queue file, do not edit it.
+1. Read the goal's text in `STATE/queue.json`, then its files in `STATE/goals/<id>`. `pefleet gates` has the branch, the worktree and the commit. Note `since`, `commit` and the latest commit of each branch that you look at. Only read the queue file, do not edit it. If `look` is not `null`, the goal has been here before, and a check of a later step wants a person to look again: show them what it names. Approving then also approves what the worker has added since.
 2. **Look at the result yourself,** against the purpose and not only against the list of conditions. What the worker says about its work is a claim, not a finding.
 3. **Check in proportion.** Do not repeat what a step or CI has done. Look at its record. Then try the one thing that would hurt most if it were wrong.
 4. Report so that the person only has to say yes or no:

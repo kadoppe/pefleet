@@ -150,7 +150,10 @@ impl Work<'_> {
         let check = duty.check(index);
         let check = check.ok_or_else(|| Refusal::no(format!("{id} has no check {index}")))?;
         let now = self.now;
-        self.update(id, |g| g.set("check_run", json!({"since": now})));
+        self.update(id, |g| {
+            g.set("check_run", json!({"since": now}));
+            g.is_looked_at(now);
+        });
         self.run_check(id, run, index, check.name);
         Ok(())
     }
@@ -244,6 +247,12 @@ impl Work<'_> {
             Answer::Person => {
                 let why = format!("the check {name} needs a person: {}", brief(message));
                 self.give_up(id, &why, true);
+                // A failed errand leaves the goal where it is.
+                if !goal.has_errand() {
+                    let look = json!({"check": name, "text": brief(message).trim_end(),
+                                      "commit": record.commit, "at": now});
+                    self.update(id, |g| g.set("look", look.clone()));
+                }
                 return Ok(());
             }
             Answer::Broken => {
@@ -381,7 +390,12 @@ impl Work<'_> {
             }
             // From here on, it was cancelled or belongs to `accept`, so nobody runs it again.
             Over::Answered { answer, message } => {
-                self.update(id, |g| g.del(&["check_run"]));
+                let now = self.now;
+                self.update(id, |g| {
+                    g.del(&["check_run"]);
+                    // The check may have taken long, and `accept` still has to decide.
+                    g.is_looked_at(now);
+                });
                 self.log_end(id, name, *answer, message, !record.cancelled);
             }
             Over::Stopped | Over::Crashed => {

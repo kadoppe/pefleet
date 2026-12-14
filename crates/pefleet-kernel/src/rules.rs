@@ -4,7 +4,7 @@
 use crate::config::Config;
 use crate::event::{By, Origin};
 use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
-use crate::queue::{Duty, Goal, Queue, Step, object_at};
+use crate::queue::{Duty, Goal, Queue, Step, minutes, object_at};
 use crate::status::{Phase, Status, Time};
 use serde_json::{Value, json};
 
@@ -232,6 +232,28 @@ impl Goal {
         }
     }
 
+    /// What a check has asked a person to look at again, as long as nobody has decided about it
+    pub fn look_again(&self) -> Option<String> {
+        let look = self.get("look");
+        let about = |key| text(get(look, key));
+        (!look.is_null()).then(|| format!("look again ({}): {}", about("check"), about("text")))
+    }
+
+    /// When this parked goal goes back to its gate, unless somebody looks before that. Never while a check runs:
+    /// then somebody is using `accept`.
+    pub fn goes_back_at(&self) -> Option<Time> {
+        let asked = get(self.get("look"), "at");
+        let parked = matches!(self.status(), Status::Park { .. }) && asked.is_number();
+        if !parked || self.running_check().is_some() {
+            return None;
+        }
+        self.step(self.step_idx().checked_sub(1)?)
+            .filter(Step::is_gate)?;
+        let step = self.cur_step().filter(Step::is_work)?;
+        let wait = minutes(step.get("gate_again_min")).filter(|min| *min > 0.0)?;
+        Some(int(asked).saturating_add((wait * 60.0) as i64))
+    }
+
     /// Is everything the current step needs free? `taken` is what the goal cannot have.
     pub(crate) fn can_have(&self, taken: &[String]) -> bool {
         self.needs().iter().all(|r| !taken.contains(r))
@@ -270,6 +292,13 @@ impl Goal {
                 .insert("cancelled".into(), true.into());
         } else {
             self.del(&["check_run"]);
+        }
+    }
+
+    /// Somebody looks at what a check has asked about, so the time until the goal goes back begins anew.
+    pub(crate) fn is_looked_at(&mut self, now: Time) {
+        if !self.get("look").is_null() {
+            self.object("look").insert("at".into(), now.into());
         }
     }
 
@@ -671,7 +700,7 @@ impl Queue {
                 approval[key] = value.clone();
             }
             g.push("approvals", approval);
-            g.del(&["gate_since", "released", "conditions"]);
+            g.del(&["gate_since", "released", "conditions", "look"]);
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
@@ -682,6 +711,31 @@ impl Queue {
             } else {
                 g.wait_turn(&kept, &taken);
             }
+        });
+    }
+
+    /// Put a parked goal back to the gate before its step, with empty hands. What it was parked for stays in `look`.
+    /// Without prompted_step, no earlier declaration can pass for one of the step.
+    pub(crate) fn back_to_gate(&mut self, id: &str, now: Time) {
+        self.update(id, |g| {
+            g.set("step", g.step_idx().saturating_sub(1));
+            g.set("status", "gate");
+            g.set("gate_since", now);
+            if g.cur_step().is_some_and(|s| s.flag("hold")) {
+                g.set("released", true);
+            }
+            let commit = text(get(g.get("look"), "commit"));
+            if !commit.is_empty() {
+                g.mark_reached(&commit, now);
+            }
+            g.del(&[
+                "prompted_step",
+                "park_reason",
+                "parked_at",
+                "parked_by",
+                "done_ready_at",
+                "idle_since",
+            ]);
         });
     }
 
@@ -720,6 +774,7 @@ impl Queue {
                 "gate_since",
                 "released",
                 "conditions",
+                "look",
                 "idle_since",
                 "park_reason",
             ]);
@@ -729,9 +784,14 @@ impl Queue {
     /// What `run` has to know at the end of a round, from one look at the queue
     pub fn outlook(&self, config: &Config) -> Outlook {
         let mut names: Vec<String> = self.goals().iter().map(|g| text(g.get("status"))).collect();
+        // It gives up its resources then, and others may be able to go on.
+        let goes_back = |g: &&Goal| g.goes_back_at().is_some();
         let human = |g: &&Goal| {
-            matches!(g.status(), Status::Gate { .. } | Status::Park { .. }) && !g.asks_conditions()
+            matches!(g.status(), Status::Gate { .. } | Status::Park { .. })
+                && !g.asks_conditions()
+                && !goes_back(g)
         };
+        let returning = self.goals().iter().filter(goes_back).count();
         let asking = self.goals().iter().filter(|g| g.asks_conditions()).count();
         let waiting = self.goals().iter().filter(human).count();
         // Whatever the goal does now, somebody has to see the end of the program. It may hold up others.
@@ -745,7 +805,8 @@ impl Queue {
                 + self.claimable(config).len()
                 + self.open_errands()
                 + checks
-                + asking,
+                + asking
+                + returning,
             waiting_for_a_person: waiting,
             summary: summary.join(" "),
         }
@@ -754,9 +815,10 @@ impl Queue {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Outlook {
-    /// Goals, errands, checks and conditions that get on without a person
+    /// Goals, errands, checks and conditions that get on without a person, also parked goals that go back to their
+    /// gate
     pub busy: usize,
-    /// Goals at a gate, and parked ones
+    /// The other goals at a gate, and the other parked ones
     pub waiting_for_a_person: usize,
     /// How many goals have each status: `done=2 gate=1`
     pub summary: String,

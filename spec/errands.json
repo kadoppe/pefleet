@@ -1703,5 +1703,62 @@
       }
     },
     "do": [{"log": "ERRAND a: done"}]
+  },
+  {
+    "name": "an errand fails at a gate to which the goal came back: a person still has to look again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "token": "t1",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate", "watch": ["w/x"]},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "gate_since": 9000,
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix it", "at": 9500, "sent_at": 9500},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "review", "at": 9500}],
+          "started_at": 9500,
+          "nudges": 0
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "gone"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "errands": [
+            {
+              "key": "k1",
+              "watcher": "w/x",
+              "gate": "review",
+              "at": 9500,
+              "result": "failed",
+              "ended_at": 10000,
+              "why": "the worker is gone (pf-a)"
+            }
+          ],
+          "watching": {"w/x": {"note": "its errand failed: the worker is gone (pf-a)"}}
+        },
+        "unset": ["errand", "nudges"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: the worker is gone (pf-a)"},
+      {"notify": {"title": "pefleet: an errand of a failed", "body": "the worker is gone (pf-a)"}}
+    ]
   }
 ]

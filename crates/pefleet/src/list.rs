@@ -130,22 +130,29 @@ fn note(
                 // An errand holds them in any case.
                 note += match goal.keeps_at_gate() || goal.has_errand() {
                     true => " (holding resources)",
+                    false if goal.look_again().is_some() => " (without its resources)",
                     false => " (without its resources: another goal had them)",
                 };
+            }
+            let look = goal.look_again();
+            if let Some(look) = &look {
+                note += &format!(": {look}");
             }
             if let Some(own) = step
                 .as_ref()
                 .map(|step| step.get("note"))
                 .filter(|n| truthy(n))
             {
-                note += &format!(": {}", text(own));
+                let mark = if look.is_some() { ";" } else { ":" };
+                note += &format!("{mark} {}", text(own));
             }
             let warned = goal.warned();
             if !warned.is_empty() {
                 note += &format!(" ({warned})");
             }
             let reason = goal.conditions().and_then(|conditions| conditions.reason());
-            if let Some(reason) = reason.filter(|reason| *reason != warned) {
+            let said = |reason: &String| *reason == warned || Some(reason) == look.as_ref();
+            if let Some(reason) = reason.filter(|reason| !said(reason)) {
                 note += &format!(" ({reason})");
             }
             for watch in watch_notes(settings, queue, goal) {

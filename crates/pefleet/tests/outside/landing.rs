@@ -1,5 +1,7 @@
 //! Goals that end on the branch they started from, without GitHub
 
+use serde_json::{Value, json};
+
 use crate::common::write;
 use crate::scene::{Scene, play_on_one_terminal};
 
@@ -63,5 +65,68 @@ fn quick_trunk_lands_after_the_approval_and_never_pushes() {
         let next = s.goal("next");
         assert_eq!(next["base_commit"], s.tip("main"), "it has what landed");
         assert_eq!(next["target"], "main");
+    });
+}
+
+#[test]
+fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        for id in ["a", "b"] {
+            at_the_gate(s, id);
+            // So short that it has passed in the next round
+            let mut steps = s.goal(id)["steps"].clone();
+            steps[3]["gate_again_min"] = json!(0.01);
+            s.edit(id, "steps", steps);
+        }
+        // What the worker does while it lands, with a record that all tests passed after that
+        let land = |id: &str, git: &str| {
+            s.git(&format!("-C ../repo.worktrees/{id} {git}"));
+            let tested = s.tip(&format!("pefleet/{id}"));
+            write(&s.goal_dir(id).join("tested"), &tested);
+            s.finish(id);
+            s.run("tick");
+        };
+        s.behave("a", "commit:more.txt");
+        s.run("approve a");
+        s.run("approve b");
+        s.run("tick");
+        s.behave("b", "working");
+        land("a", "status");
+        assert_eq!(
+            (s.status("a"), s.step("a")),
+            ("park".into(), "4/4 land".into())
+        );
+        assert_eq!(s.status("b"), "waiting", "a still has the resources");
+        let added = s.tip("pefleet/a");
+
+        s.run("tick");
+        assert_eq!(
+            (s.status("a"), s.step("a")),
+            ("gate".into(), "3/4 await-review".into())
+        );
+        assert_eq!(s.step("b"), "4/4 land");
+        assert_eq!(s.status("b"), "running", "the same round goes on with it");
+        let why = "look again (trunk/land): Look again, ";
+        assert!(s.run("list").contains(why), "{}", s.run("list"));
+        let gate: Value = serde_json::from_str(&s.run("gates")).unwrap();
+        assert_eq!(gate["look"]["check"], "trunk/land");
+        assert!(gate["look"]["text"].as_str().unwrap().contains("more.txt"));
+        assert_eq!(gate["commit"], *added.trim(), "with what the worker added");
+        assert!(s.refused("accept a").contains("use approve or reject"));
+
+        land("b", "status");
+        assert_eq!(s.status("b"), "done");
+
+        // The approval is also for what the worker had added, so nobody has to look a second time.
+        s.behave("a", "working");
+        s.run("approve a");
+        s.run("tick");
+        land("a", "merge -q --no-edit main");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+        assert_eq!(s.tip("main"), s.tip("pefleet/a"));
+        for file in ["a.txt", "b.txt", "more.txt"] {
+            assert!(s.dir().join(file).exists(), "{file}");
+        }
     });
 }
