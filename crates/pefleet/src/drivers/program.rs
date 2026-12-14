@@ -40,6 +40,7 @@ impl Program {
         args: &[S],
         go: impl Fn(Command) -> io::Result<T>,
     ) -> io::Result<T> {
+        before_fork();
         let command = |path: &OsStr| {
             let mut command = Command::new(path);
             command.stdin(Stdio::null());
@@ -252,6 +253,25 @@ impl Program {
 
     fn cannot_run(&self, error: &io::Error) -> String {
         format!("cannot run {}: {error}", self.path.to_string_lossy())
+    }
+}
+
+/// Call this before starting a program in any way that can make the standard library use `fork` and not `posix_spawn`:
+/// with a `pre_exec`, as in [`apart`], or with a name to look up in a PATH that is not our own.
+///
+/// On macOS, the child of a `fork` looks at the library for notifications before it becomes the program. If another
+/// thread is just setting that library up, the child finds it half done, and the system ends the child with SIGTRAP. The
+/// first look at the local time does set it up, because the C library wants to hear of a new time zone. This question
+/// does too, or waits until the other thread has finished, and it happens only once in a process.
+pub(crate) fn before_fork() {
+    #[cfg(target_os = "macos")]
+    {
+        // From notify.h. It is in the library that every program on macOS is linked with.
+        unsafe extern "C" {
+            fn notify_is_valid_token(token: libc::c_int) -> bool;
+        }
+        // SAFETY: it takes any number and touches no memory of ours. The answer does not matter.
+        unsafe { notify_is_valid_token(0) };
     }
 }
 
