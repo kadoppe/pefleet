@@ -1,5 +1,7 @@
 # Running a queue
 
+What to do with a parked goal is in [When something is in the way](TROUBLESHOOTING.md#dealing-with-a-parked-goal), and how to answer at a gate in [Gates](GATES.md#approving-and-rejecting).
+
 ## Talking to an agent about the queue
 
 You can let an agent add goals, report how they are going, and ask you for decisions. Start a session of Claude Code for that in the terminal you are in, from anywhere in the repository:
@@ -62,9 +64,22 @@ Restart Claude Code after that. A version older than 2.1.292 needs two commands:
 
 ## When a goal waits for a person
 
-You get a notification when a goal waits for you at a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
+You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
 
-While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
+**On a machine without a desktop, such as a server, `notify-send` cannot show anything**, and Rex and tmux need it there. Herdr shows notifications itself, but its pop-ups can be switched off in its configuration. In both cases, set `PEFLEET_NOTIFY` to [a program of your own](TERMINALS.md#terminals-and-agents) that reaches you, for example by mail or chat. If the program for notifications is missing, fails or takes too long, or Herdr says that it has shown nothing, the log has a warning with the reason, once for each reason until the daemon is restarted. The goal waits all the same, and `list` shows it.
+
+While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand, or before a parked goal has gone [back to its gate](PIPELINES.md#back-to-the-gate).
+
+### A worker at a dialog
+
+When a worker asks for an approval or an answer in the middle of its work, you get a notification at once. The goal stays `running`, and `list` shows `at a dialog for 1m20s`. [`pefleet state`](REPORTS.md#the-whole-queue-for-other-programs) says that it needs a person. Answer the dialog in the worker's terminal, and the goal goes on. You do not need `continue`.
+
+If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal is parked. An errand fails then, and its goal stays where it is. `PEFLEET_DIALOG_SECS=0` parks at once.
+
+- **Two dialogs in a row can look like one.** pefleet looks only once in a round. If the next dialog opens before that, you get no second notification. The 3 minutes then count from the last entry in the transcript, also that of a subagent, so the goal can be parked later.
+- **Some dialogs go away by themselves.** In auto mode and with `--dangerously-skip-permissions`, Claude Code 2.1.281 and later waits two minutes for an approval of a dangerous `rm`. Then it refuses the command, and the worker looks for another way. It does the same when auto mode has blocked several actions in a row. Most other dialogs stay until somebody answers.
+- While the worker is at a dialog, the goal keeps its slot and its resources, and its time limit goes on.
+- A dialog that opens at the start of a worker, such as the one about trust, parks the goal at once. So does one that is in front when pefleet wants to send a request. In both cases, use `continue` after you have answered it.
 
 ### Letting an agent look after the queue
 
@@ -78,7 +93,7 @@ This was the first call, so it shows what waits already. From now on, wait ends 
 ```
 
 - **Between two calls**, nothing gets lost. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
-- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate or parked now, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
+- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate, parked or at a dialog now, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
 - **Two at the same time** both print what happens while they run. But there is only one memory: what one of them has printed does not come again in a later call, whoever makes it.
 - **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
 - **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.
@@ -103,6 +118,7 @@ For other programs, `wait --json` prints one JSON object per line and event:
 | `gate` | The goal waits at a gate for a person |
 | `opened` | A gate has [opened by itself](GATES.md#gates-that-open-by-themselves) |
 | `park` | The goal is parked |
+| `dialog` | The worker is [at a dialog](#a-worker-at-a-dialog). If it stays there, the event `park` follows, or `errand_failed`. Nothing follows if it goes on |
 | `ready` | A parked goal now meets its completion conditions |
 | `done` | The goal is done, or a person has marked it as done |
 | `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person |

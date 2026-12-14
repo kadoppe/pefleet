@@ -31,9 +31,9 @@ use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
 use crate::values::Values;
 
-/// README.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other settings in
-/// [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 35] = [
+/// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
+/// settings in [`Settings::from_values`].
+const DEFAULTS: [(&str, &str); 36] = [
     ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),
@@ -46,6 +46,7 @@ const DEFAULTS: [(&str, &str); 35] = [
     ("PEFLEET_TIMEOUT_MIN", "60"),
     ("PEFLEET_IDLE_GRACE_SECS", "120"),
     ("PEFLEET_STALL_SECS", "300"),
+    ("PEFLEET_DIALOG_SECS", "180"),
     ("PEFLEET_COMMAND_WAIT", "1"),
     ("PEFLEET_STALL_COMMAND_SECS", "1800"),
     ("PEFLEET_PS", "ps"),
@@ -564,6 +565,7 @@ impl Settings {
                 idle_grace_secs: read.number("PEFLEET_IDLE_GRACE_SECS")?,
                 stall_secs: read.number("PEFLEET_STALL_SECS")?,
                 command_wait: read.on("PEFLEET_COMMAND_WAIT"),
+                dialog_secs: read.number("PEFLEET_DIALOG_SECS")?,
                 stall_command_secs: read.number("PEFLEET_STALL_COMMAND_SECS")?,
                 worktree: read.on("PEFLEET_WORKTREE"),
                 branch_prefix: read.text("PEFLEET_BRANCH_PREFIX"),

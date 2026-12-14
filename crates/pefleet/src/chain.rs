@@ -332,6 +332,7 @@ impl Engine {
         let answered = Over::Answered {
             answer,
             message: result.message.clone(),
+            commit: result.commit.clone(),
         };
         match self.check_over(id, &begun.run, answered) {
             // Somebody has removed the record. Whether the goal is still the same comes out at the end.

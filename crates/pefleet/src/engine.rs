@@ -1,5 +1,6 @@
 //! The one place where a decision of the kernel gets into the queue. What follows from it is in [`crate::chain`].
 
+use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::mem::ManuallyDrop;
@@ -78,6 +79,8 @@ pub struct Engine {
     pub store: Store,
     /// Has the log said that the history cannot be written?
     history_fails: AtomicBool,
+    /// Why notifications may not have reached anybody, as far as the log has said it
+    unheard: Mutex<BTreeSet<String>>,
     outage: Mutex<Option<Outage>>,
     /// When a person was last told of one
     told_outage: Mutex<Option<Instant>>,
@@ -105,6 +108,7 @@ impl Engine {
             settings,
             store,
             history_fails: AtomicBool::new(false),
+            unheard: Mutex::default(),
             outage: Mutex::new(None),
             told_outage: Mutex::new(None),
             anchor: (home, number),
@@ -291,13 +295,32 @@ impl Engine {
     }
 
     /// The same without a question to git. Unless `trusted`, a program in the directory of the queue does not run,
-    /// and the terminal shows the notification.
+    /// and the terminal shows the notification. Nothing depends on whether that works, but the log says once for each
+    /// reason why it did not.
     pub fn show(&self, title: &str, body: &str, trusted: bool) {
         let own = self.settings.notifier();
         let own = own.filter(|own| trusted || !self.is_in_home(own.path.as_ref()));
         if let Some(terminal) = self.settings.terminal(&self.settings.backend) {
             let limits = self.settings.limits();
-            drivers::notify(own.as_ref(), &*terminal, &limits, title, body);
+            if let Err(why) = drivers::notify(own.as_ref(), &*terminal, &limits, title, body) {
+                let way_out = match (own, self.settings.notifier()) {
+                    (Some(_), _) => "Repair the program in PEFLEET_NOTIFY, or name another one",
+                    (None, Some(_)) => {
+                        "The program in PEFLEET_NOTIFY was not used, because it is in the directory of the queue"
+                    }
+                    (None, None) => "PEFLEET_NOTIFY can name a program that reaches you",
+                };
+                self.warn_unheard(why, way_out);
+            }
+        }
+    }
+
+    fn warn_unheard(&self, why: String, way_out: &str) {
+        let mut said = self.unheard.lock().unwrap_or_else(PoisonError::into_inner);
+        if said.insert(why.clone()) {
+            self.log(&format!(
+                "WARN a notification may not have reached you, and later ones may not either: {why}. {way_out}"
+            ));
         }
     }
 }

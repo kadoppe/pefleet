@@ -481,6 +481,11 @@ fn gates(engine: &Engine) -> Done {
             // Also why the gate is up to a person. A record of another stop says nothing about this one.
             "conditions": goal.conditions().map_or(&Value::Null, |_| goal.get("conditions")),
             "ask_person": goal.asks_person(),
+            // What a check of a later step has asked about, if the goal is back here because nobody has looked
+            "look": match goal.get("look") {
+                Value::Null => Value::Null,
+                look => json!({"check": get(look, "check"), "text": get(look, "text")}),
+            },
         });
         say(&line.to_string());
     }

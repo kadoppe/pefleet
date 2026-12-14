@@ -135,6 +135,29 @@
     "do": []
   },
   {
+    "name": "a goal that a person has set to done meets a dependency on a step that it never reached",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "marked_by_human_at": 9000
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "after": ["a@look"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
     "name": "a goal or step that does not exist never counts as met",
     "now": 10000,
     "queue": {
