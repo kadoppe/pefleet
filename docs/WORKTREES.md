@@ -8,7 +8,7 @@ Each goal works in a git worktree of its own, created from the repository in its
 |---|---|
 | Location | `<repository>.worktrees/<goal ID>`, next to the repository. If `cwd` is a subdirectory, the worker starts in the same subdirectory of the worktree. Once a goal has a worktree, it keeps that one as long as it exists |
 | Branch | `pefleet/<goal ID>`, or the one you set with `--branch` |
-| Reuse | An existing worktree is used as it is. If only the branch is left, the new worktree continues from that branch |
+| Reuse | An existing worktree is used as it is, unless its creation or removal [was cut off](TROUBLESHOOTING.md#a-worktree-that-is-not-whole). If only the branch is left, the new worktree continues from that branch |
 | Cleanup | When the work is merged, or when you run `clean`. See [Cleaning up](#cleaning-up) |
 
 ### Starting point

@@ -24,7 +24,7 @@ use crate::drivers::github::Gh;
 use crate::drivers::include::Include;
 use crate::drivers::program::{Program, before_fork};
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
-use crate::drivers::worktree::{PlainDirectory, Worktrees};
+use crate::drivers::worktree::{self, PlainDirectory, Worktrees};
 use crate::drivers::{Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
@@ -491,6 +491,8 @@ pub struct Settings {
     pub extension_limit: Duration,
     /// How long git may take for an answer that a round waits for. Only tests want another one.
     pub git_limit: Duration,
+    /// How long it may take to create a worktree, and to remove one. Only tests want another one.
+    pub worktree_limit: Duration,
     pub tick: Duration,
     pub wait_human: bool,
     /// Do rounds clean up after goals that are over?
@@ -606,6 +608,7 @@ impl Settings {
             setup_limit: Duration::from_secs(read.count("PEFLEET_SETUP_TIMEOUT_SECS")?),
             extension_limit: Duration::from_secs(read.count("PEFLEET_EXTENSION_TIMEOUT_SECS")?),
             git_limit: git::LIMIT,
+            worktree_limit: worktree::LIMIT,
             tick: read.seconds("PEFLEET_TICK_SECS")?,
             wait_human: read.on("PEFLEET_WAIT_HUMAN"),
             tidy: read.on("PEFLEET_TIDY"),
@@ -932,6 +935,7 @@ impl Settings {
             fetch_log: self.home.join("fetch.log"),
             fetch_limit: Duration::from_secs(60),
             limit: self.git_limit,
+            change_limit: self.worktree_limit,
             stop: self.stop,
         }
     }

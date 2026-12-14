@@ -22,7 +22,18 @@ If the worker sits at a dialog, close the dialog before you use `continue`. If t
 
 If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
 
-If git does not answer a question within 60 seconds, the round goes on with the other goals. Without an answer, a step does not end, and the goal stays as it is until git answers or the goal times out. The log says `git does not answer about the work`. It says the same if `git status` fails, so run that in the worktree to see why. A check is asked again, and parks the goal if that does not help for long. A verdict from another tool waits. A gate with conditions goes to a person. Creating a worktree has no such limit, and neither has its removal itself, because git changes something then. If git hangs there, or if it cannot even be killed, the round hangs too.
+If git does not answer a question within 60 seconds, the round goes on with the other goals. Without an answer, a step does not end, and the goal stays as it is until git answers or the goal times out. The log says `git does not answer about the work`. It says the same if `git status` fails, so run that in the worktree to see why. A check is asked again, and parks the goal if that does not help for long. A verdict from another tool waits. A gate with conditions goes to a person. A goal that is about to start is parked. If git cannot even be killed, the round hangs.
+
+## A worktree that is not whole
+
+Creating a worktree, merging into it, copying a directory into it and removing it may take 30 minutes each, because a large repository or a hook can need many. All other goals wait meanwhile. After that, git is stopped with everything it has started:
+
+- **If a new worktree was not ready,** the goal is parked with the command that took too long. Find out what it waited for, for example a `post-checkout` hook or a network disk, then use `continue`. pefleet removes what is left and begins anew.
+- **If a removal was not ready,** the goal stays done, `list` says why its worktree is kept, and you get a notification.
+
+pefleet never uses such a worktree for a goal, also if pefleet itself or the machine has stopped in the middle. If something is left in there that git would not give up, such as files that it does not track or half of a checkout, it is not deleted either, and the reason says `is no whole worktree`. See whether you need something in it, and delete the directory. For a parked goal, then use `continue`. For a done one, the next round or `clean` does the rest.
+
+Until a new worktree is ready, it is locked, and `git worktree list --verbose` shows `pefleet is still preparing it`.
 
 If git hangs in the repository that has the queue, the daemon asks a second time, then stops and tells you. It cannot know then whether a pull has brought files into the directory of the queue.
 

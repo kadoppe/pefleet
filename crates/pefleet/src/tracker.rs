@@ -81,7 +81,7 @@ fn ask(settings: &Settings, what: &str, question: &Value) -> Result<Value, Failu
         err: &err,
         limit: LIMIT,
         stop: settings.stop,
-        input: Some(&input),
+        input: Some(input.as_bytes()),
         ..Run::new(&program, &args, &out)
     }
     .run();
