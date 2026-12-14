@@ -212,6 +212,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("dialog_since", Type::Number),
     ("watched_at", Type::Number),
     ("done_ready_at", Type::Number),
+    ("reset_at", Type::Number),
     ("prompted_step", Type::Number),
     ("command_wait", Type::Text),
     ("errand", Type::Keys(ERRAND_KEYS)),
@@ -231,6 +232,10 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("conditions", Type::Keys(CONDITIONS_KEYS)),
     ("look", Type::Keys(LOOK_KEYS)),
     ("adopted", Type::Object),
+    (
+        "kept",
+        Type::Keys(&[("why", Type::Text), ("at", Type::Number)]),
+    ),
     ("urgent_at", Type::Number),
 ];
 

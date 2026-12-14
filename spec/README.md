@@ -8,7 +8,7 @@ Three rules that are easy to miss:
 - The result of a launch is dropped if a person has used `done` or `reset` in the meantime.
 - A refused `accept` changes nothing, not even the warnings of the checks that had already run.
 - If a key of any goal has a value of the wrong type, or two goals have the same ID, most events are refused. `finish`, `reset` and `remove` always work,
-  and what a launch or `clean` reports needs only its own goal to be readable.
+  and what a launch or a removed worktree (`cleaned`) reports needs only its own goal to be readable.
   So does `check_over`, and not even that if nobody needs the check any more.
 
 ## A case
@@ -52,7 +52,7 @@ Numbers are equal if their values are (`1` and `1.0`). The order of the keys in 
 
 An event is an object with `type`. `src/event.rs` in the crate describes the fields of each one.
 
-Some events answer something that took time, such as a launch or a check, or are commands that look something up first (`approve`, `accept`, `remove`). They carry `seen`, which describes the goal at the time when that began:
+Some events answer something that took time, such as a launch or a check, or are commands that look something up first (`approve`, `accept`, `remove`). `cleaned`, `keep` and `retire`, which belong to cleaning up, do too, and `clean` if no person asked for it. They carry `seen`, which describes the goal at the time when that began:
 
 ```json
 ["running", "t1", null, null, null, false]
@@ -133,6 +133,11 @@ and at least one of these:
 |---|---|
 | `duty` | For each goal named: what its current request demands of the worker. `push` and `any_branch` say what the worker may do. `name` is the step, or the gate during an errand. `timeout_min` is `null` if the default setting applies |
 | `may_stray` | For each goal named: may its worktree be on another branch than that of the goal by now? |
+| `tidy_next` | For each goal named: what cleaning up has to do next. `worktree` and `entry` are what may go, `nothing` is for goals that it leaves alone, `adopted` for work that was taken over. An object says why not now: `later` with the reason, or `needed` with the goals that name this one in `after` |
+| `branch_use` | For each goal named: which other goal uses its branch, `unfinished` or `done` |
+| `approved_at_the_end` | For each goal named: was the approval of a person its end, with nothing after it? |
+| `may_have_pushed` | For each goal named: was a step that it got to allowed to push? |
+| `kept_for_now` | For each goal named: was cleaning up tried too short a time ago to try it again? |
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |
 | `claimable` | The goals that can start or resume as far as resources go, in the order of the line. This does not count slots |
 | `waits_for` | For each goal named that has not started or waits for its turn: what it waits for, as `list` shows it. Empty if the next round starts it |

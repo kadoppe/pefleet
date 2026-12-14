@@ -16,6 +16,8 @@
 #   on-rename        a script of the test that runs before each rename, with its arguments. If it fails, so does the rename
 #   after-rename     the same, but it runs after the rename. If it fails, the answer is an error although the agent has the name
 #   down             if this file exists, agent get and workspace list fail
+#   unreachable      if this file exists, every call fails. The stand-ins for the other terminals know it too
+#   on-close         a script of the test that runs before a place is closed. If it fails, the place stays. The same
 #   hang             if this file exists, workspace list never answers
 #   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
 #   no-tab-rename    if this file exists, tab rename fails
@@ -47,6 +49,7 @@ STUB="${STUB:?STUB is not set}"
 for d in agents out cwd behavior panes pane screen; do [ -d "$STUB/$d" ] || mkdir -p "$STUB/$d"; done
 call="$*"; printf '%s\n' "${call%%$'\n'*}" >> "$STUB/calls.log"
 err() { echo "{\"error\":{\"code\":\"$1\",\"message\":\"stub\"}}" >&2; exit 1; }
+[ ! -f "$STUB/unreachable" ] || err server_unavailable
 first_line() { # first_line <file>: put its first line into LINE. Fails if there is no such file
   LINE=""; [ -f "$1" ] || return 1
   IFS= read -r LINE < "$1" || true   # read also fails at an empty file
@@ -83,6 +86,7 @@ case "${1:-} ${2:-}" in
     [ ! -f "$STUB/no-worktree-open" ] || err worktree_not_supported
     echo '{"result":{"already_open":true}}' ;;
   "workspace close")
+    [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || err close_failed
     echo '{"result":{"type":"ok"}}' ;;
   "tab rename")
     [ ! -f "$STUB/no-tab-rename" ] || err tab_not_found
@@ -95,6 +99,14 @@ case "${1:-} ${2:-}" in
     jq -cn --arg n "$key" --arg st "$st" --argjson seq "$seq" --arg pane "$pane" --arg cwd "$cwd" \
       '{result: {agent: {agent: "claude", name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
         pane_id: $pane, workspace_id: ($pane | split(":")[0]), cwd: $cwd, foreground_cwd: $cwd}}}' ;;
+  "agent list")
+    [ ! -f "$STUB/down" ] || err server_unavailable
+    for f in "$STUB"/agents/*; do
+      [ -f "$f" ] || continue
+      key="${f##*/}"; first_line "$STUB/pane/$key" || continue
+      jq -cn --arg n "$key" --arg pane "$LINE" \
+        '{name: (if $n | test(":") then null else $n end), pane_id: $pane, workspace_id: ($pane | split(":")[0])}'
+    done | jq -cs '{result: {type: "agent_list", agents: .}}' ;;
   "agent rename")
     if [ -f "$STUB/on-rename" ]; then bash "$STUB/on-rename" "$3" "$4" || err rename_failed; fi
     key=$(resolve "$3") || err agent_not_found

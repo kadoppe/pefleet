@@ -17,7 +17,7 @@ use crate::files;
 use crate::launch;
 use crate::options::{
     CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
-    with_terminals,
+    unused, with_terminals,
 };
 use crate::place::{is_same, logical};
 use crate::settings::Settings;
@@ -290,7 +290,12 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
         });
     }
     // During a rebase, git does not list the branch, but does not let anybody else check it out either.
-    if in_main.rebasing().iter().any(|busy| busy == branch) {
+    if in_main
+        .rebasing()
+        .iter()
+        .flatten()
+        .any(|busy| busy == branch)
+    {
         return told(format!(
             "the branch {branch} is in the middle of a rebase. Finish that first"
         ));
@@ -553,6 +558,9 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     // From here on, nobody else can change the queue. The terminal is asked under the lock too, with a time limit.
     let lock = engine.store.lock()?;
     let queue = lock.read()?;
+    if queue.goal(wish.id).is_none() {
+        unused(settings, wish.id)?;
+    }
     let mut event = Event::Adopt {
         at,
         commit: found.tip.clone(),

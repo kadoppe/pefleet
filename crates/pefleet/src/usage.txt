@@ -33,7 +33,7 @@ Usage: pefleet <command> [arguments]
   next                     print the goals that could start or resume now, whether or not a slot is free
   tick                     run a single round
   start                    start the daemon in the background. It runs rounds until every goal is done. Goals at a
-                           gate, parked or watched keep it waiting
+                           gate, parked, watched or waiting to be merged keep it waiting
   run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
@@ -77,8 +77,10 @@ Usage: pefleet <command> [arguments]
                              --first             put it ahead of all others, or with --ahead-of ID, of one
                            --after and --not-after add up when they are repeated
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
-  rm <id>                  remove a goal (its worktree and branch are kept)
-  clean [id...]            remove the worktrees of finished goals (branches are kept)
+  rm <id>                  remove a goal (its worktree and branch are kept), or the notes of one that has left the queue
+  clean [id...]            remove the worktrees of finished goals. Ends those that pefleet does not see as merged
+  tidy                     clean up after all goals that are merged or cleaned, as each round does, and say
+                           why the others stay
   allow [VERSION]          show what the project brings for pefleet in .pefleet-project, or what is new in it, and use
                            it if you agree. With the full version that was shown, it does not ask
   orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.

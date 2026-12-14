@@ -796,7 +796,7 @@
     "change": {
       "a": {"set": {"cleaned_at": 10000, "adopted": {"at": 1}}, "unset": ["worktree", "workspace", "pane", "cleaning"]}
     },
-    "do": [{"log": "CLEAN a: removed the worktree /w/a (branch pefleet/a is kept)"}]
+    "do": [{"log": "CLEAN a: removed the worktree /w/a (branch pefleet/a)"}]
   },
   {
     "name": "git has kept the worktree, so the goal is watched again",
@@ -858,6 +858,439 @@
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done"}]},
     "event": {"type": "clean", "goal": "a"},
     "refuse": {"kind": "no", "text": "a: has no worktree"}
+  },
+  {
+    "name": "a person says that a goal is over whose worktree is gone already",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "cleaned_at": 9000, "tidied": true}]},
+    "event": {"type": "clean", "goal": "a"},
+    "change": {"a": {"unset": ["tidied"]}},
+    "do": []
+  },
+  {
+    "name": "a person cleans a goal that a round could not clean up",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "worktree": "/w/a", "cleaning": "/w/a", "tidied": true, "repo": "/r", "workspace": "ws"}
+      ]
+    },
+    "event": {"type": "clean", "goal": "a"},
+    "change": {"a": {"unset": ["tidied"]}},
+    "do": [{"remove_worktree": {"goal": "a", "worktree": "/w/a", "repo": "/r", "workspace": "ws"}}]
+  },
+  {
+    "name": "if the worktree of a merged goal stays, nothing says that it went",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "worktree": "/w/a", "cleaning": "/w/a", "tidied": true}]},
+    "event": {"type": "cleaned", "goal": "a", "removed": false},
+    "change": {"a": {"set": {"workdir": "/w/a"}, "unset": ["cleaning", "tidied"]}},
+    "do": []
+  },
+  {
+    "name": "the worktree of a merged goal goes without a person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "workdir": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a"
+        }
+      ]
+    },
+    "event": {"type": "clean", "goal": "a", "seen": ["done", null, null, null, "/w/a", false]},
+    "change": {"a": {"set": {"cleaning": "/w/a", "tidied": true}, "unset": ["workdir"]}},
+    "do": [{"remove_worktree": {"goal": "a", "worktree": "/w/a", "repo": "/r", "workspace": "ws", "tidying": true}}]
+  },
+  {
+    "name": "the goal was reset and done again since its work was found merged",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "workdir": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a",
+          "marked_by_human_at": 9990
+        }
+      ]
+    },
+    "event": {"type": "clean", "goal": "a", "seen": ["done", null, null, null, "/w/a", false]},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "its worker got an errand since",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "workdir": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a",
+          "token": "t2"
+        }
+      ]
+    },
+    "event": {"type": "clean", "goal": "a", "seen": ["done", "t1", null, null, "/w/a", false]},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "work that was taken over does not go without a person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "workdir": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a",
+          "adopted": {"at": 1}
+        }
+      ]
+    },
+    "event": {"type": "clean", "goal": "a", "seen": ["done", null, null, null, "/w/a", false]},
+    "refuse": {"kind": "no", "text": "a: its worktree has to stay"}
+  },
+  {
+    "name": "another goal works in the worktree",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "workdir": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a"
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "cwd": "/w/a/sub"}
+      ]
+    },
+    "event": {"type": "clean", "goal": "a", "seen": ["done", null, null, null, "/w/a", false]},
+    "refuse": {"kind": "no", "text": "a: its worktree has to stay"}
+  },
+  {
+    "name": "the worktree stays: a person is told, and the goal is watched again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a",
+          "cleaning": "/w/a"
+        }
+      ]
+    },
+    "event": {"type": "cleaned", "goal": "a", "removed": false, "why": "files are there"},
+    "change": {
+      "a": {"set": {"workdir": "/w/a", "kept": {"why": "files are there", "at": 10000}}, "unset": ["cleaning"]}
+    },
+    "do": [
+      {"log": "KEEP a: files are there"},
+      {"notify": {"title": "pefleet: a cannot be cleaned up", "body": "files are there"}}
+    ]
+  },
+  {
+    "name": "it stays for the same reason as before: nobody is told again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a",
+          "cleaning": "/w/a",
+          "kept": {"why": "files are there", "at": 9000}
+        }
+      ]
+    },
+    "event": {"type": "cleaned", "goal": "a", "removed": false, "why": "files are there"},
+    "change": {
+      "a": {"set": {"workdir": "/w/a", "kept": {"why": "files are there", "at": 10000}}, "unset": ["cleaning"]}
+    },
+    "do": []
+  },
+  {
+    "name": "it stays for another reason",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a",
+          "cleaning": "/w/a",
+          "kept": {"why": "it is locked", "at": 9000}
+        }
+      ]
+    },
+    "event": {"type": "cleaned", "goal": "a", "removed": false, "why": "files are there"},
+    "change": {
+      "a": {"set": {"workdir": "/w/a", "kept": {"why": "files are there", "at": 10000}}, "unset": ["cleaning"]}
+    },
+    "do": [
+      {"log": "KEEP a: files are there"},
+      {"notify": {"title": "pefleet: a cannot be cleaned up", "body": "files are there"}}
+    ]
+  },
+  {
+    "name": "in the end the worktree could go",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a",
+          "cleaning": "/w/a",
+          "kept": {"why": "files are there", "at": 9000}
+        }
+      ]
+    },
+    "event": {"type": "cleaned", "goal": "a", "removed": true},
+    "change": {"a": {"set": {"cleaned_at": 10000}, "unset": ["worktree", "workspace", "cleaning", "kept"]}},
+    "do": [{"log": "CLEAN a: removed the worktree /w/a (branch pefleet/a)"}]
+  },
+  {
+    "name": "a person has reset the goal while its worktree went, and it has another one now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t2",
+          "marked_by_human_at": 9990,
+          "worktree": "/w/a",
+          "workdir": "/w/a",
+          "repo": "/r",
+          "workspace": "new",
+          "branch": "pefleet/a"
+        }
+      ]
+    },
+    "event": {"type": "cleaned", "goal": "a", "removed": true, "seen": ["done", null, null, null, null, false]},
+    "refuse": {
+      "kind": "stale",
+      "text": "INFO a: its worktree was removed, but a person has changed the goal in the meantime"
+    }
+  },
+  {
+    "name": "a person has said done again while the worktree was looked at: what stayed is watched again",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "repo": "/r",
+          "workspace": "ws",
+          "branch": "pefleet/a",
+          "cleaning": "/w/a",
+          "marked_by_human_at": 9990
+        }
+      ]
+    },
+    "event": {
+      "type": "cleaned",
+      "goal": "a",
+      "removed": false,
+      "why": "files are there",
+      "seen": ["done", null, null, null, null, false]
+    },
+    "change": {"a": {"set": {"workdir": "/w/a"}, "unset": ["cleaning"]}},
+    "do": []
+  },
+  {
+    "name": "reset forgets that the worktree was cleaned up, and remembers since when commits count",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "branch": "pefleet/a",
+          "base_commit": "c1",
+          "cleaned_at": 9000,
+          "cleaning": "/w/a",
+          "kept": {"why": "files are there", "at": 9000}
+        }
+      ]
+    },
+    "event": {"type": "reset", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {"status": "pending", "marked_by_human_at": 10000, "reset_at": 10000},
+        "unset": ["cleaned_at", "cleaning", "kept"]
+      }
+    },
+    "do": [{"log": "MARK a: set to pending by a person"}]
+  },
+  {
+    "name": "a new worktree: what is known about the old one goes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "launching",
+          "cleaned_at": 9000,
+          "kept": {"why": "files are there", "at": 9000}
+        }
+      ]
+    },
+    "event": {
+      "type": "learned",
+      "goal": "a",
+      "fact": {"worktree": {"worktree": "/w/a", "branch": "pefleet/a", "repo": "/r", "fresh": true}}
+    },
+    "change": {"a": {"set": {"worktree": "/w/a", "branch": "pefleet/a", "repo": "/r"}, "unset": ["cleaned_at", "kept"]}},
+    "do": []
+  },
+  {
+    "name": "a goal that is over leaves the queue, and its files stay",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "branch": "pefleet/a", "cleaned_at": 9000},
+        {"id": "b", "prompt": "do b", "status": "pending"}
+      ]
+    },
+    "event": {"type": "retire", "goal": "a"},
+    "removed": ["a"],
+    "do": []
+  },
+  {
+    "name": "an adopted goal that a person has cleaned leaves the queue",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "branch": "pefleet/a",
+          "cleaned_at": 9000,
+          "adopted": {"at": 1}
+        }
+      ]
+    },
+    "event": {"type": "retire", "goal": "a"},
+    "removed": ["a"],
+    "do": []
+  },
+  {
+    "name": "a goal that never had a worktree is for a person",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "branch": "pefleet/a"}]},
+    "event": {"type": "retire", "goal": "a"},
+    "refuse": {"kind": "no", "text": "a: its entry has to stay"}
+  },
+  {
+    "name": "another goal needs it, even a done one",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "branch": "pefleet/a", "cleaned_at": 9000},
+        {"id": "b", "prompt": "do b", "status": "done", "after": ["a@impl"]}
+      ]
+    },
+    "event": {"type": "retire", "goal": "a"},
+    "refuse": {"kind": "no", "text": "a: its entry has to stay"}
+  },
+  {
+    "name": "a person has reset it since it was found to be over",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "branch": "pefleet/a",
+          "cleaned_at": 9000,
+          "marked_by_human_at": 9990
+        }
+      ]
+    },
+    "event": {"type": "retire", "goal": "a", "seen": ["done", null, null, null, null, false]},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "there is no such goal to retire",
+    "now": 10000,
+    "queue": {"goals": [{"id": "b", "prompt": "do b", "status": "pending"}]},
+    "event": {"type": "retire", "goal": "a", "seen": ["done", null, null, null, null, false]},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "two goals have the ID: neither goes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "branch": "pefleet/a", "cleaned_at": 9000},
+        {"id": "a", "prompt": "do a", "status": "done", "branch": "pefleet/a", "cleaned_at": 9000}
+      ]
+    },
+    "event": {"type": "retire", "goal": "a"},
+    "refuse": {"kind": "no", "text": "duplicate ID: a"}
+  },
+  {
+    "name": "a damaged goal is next to it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "branch": "pefleet/a", "cleaned_at": 9000},
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": "db"}
+      ]
+    },
+    "event": {"type": "retire", "goal": "a"},
+    "refuse": {"kind": "no", "text": "cannot read queue.json: b: resources: not an array of strings"}
   },
   {
     "name": "work is taken over at a gate with a note for the person, who hears of it",

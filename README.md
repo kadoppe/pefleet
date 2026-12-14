@@ -71,12 +71,14 @@ pefleet start
 pefleet list
 ```
 
-When the goal is done, look at the result and remove the worktree:
+When the goal is done, look at the result and merge it:
 
 ```bash
 git show pefleet/hello
-pefleet clean
+git merge pefleet/hello
 ```
+
+The next round notices the merge, and removes the worktree, the branch and the goal. Then the daemon exits. See [Cleaning up](docs/WORKTREES.md#cleaning-up).
 
 If git asks who you are, or the goal is parked, see [If the quick start stops](docs/INSTALL.md#if-the-quick-start-stops). For real work, go on with [In a repository of your own](docs/INSTALL.md#in-a-repository-of-your-own): there, a goal gets a pipeline, and waits for your approval before anything lands.
 

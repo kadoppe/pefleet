@@ -37,7 +37,7 @@ pub(crate) fn full(taken: impl Iterator<Item = String>, config: &Config) -> Vec<
     full.map(|same| same[0].clone()).collect()
 }
 
-fn strings(value: &Value) -> impl Iterator<Item = String> {
+pub(crate) fn strings(value: &Value) -> impl Iterator<Item = String> {
     items(value).iter().map(text)
 }
 
@@ -268,7 +268,7 @@ impl Goal {
                 artifacts: none.clone(),
                 checks: alt(gate("watch_checks"), &none).clone(),
                 timeout_min: self.get("timeout_min").clone(),
-                push: self.steps_so_far().any(|s| s.flag("push")),
+                push: self.may_have_pushed(),
                 any_branch: self.may_stray(),
             };
         }

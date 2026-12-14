@@ -51,7 +51,7 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 | `starting` | The part of `working` before the request had arrived, with the setup |
 | `waiting`, `parked`, `gate`, `errand` | As the columns above |
 
-`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
+`working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change. Goals that have left the queue are not listed. Their record is in `goals/<goal ID>/goal.json`.
 
 `.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. [`pefleet state`](#the-whole-queue-for-other-programs) shows it, and [`pefleet insights`](#finding-the-bottleneck) says what follows from it. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
 

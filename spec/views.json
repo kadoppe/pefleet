@@ -620,6 +620,276 @@
     }
   },
   {
+    "name": "only a done goal is cleaned up. First its worktree goes, then its entry",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "worktree": "/w/a", "branch": "pefleet/a"},
+        {"id": "b", "prompt": "do b", "status": "done", "cleaned_at": 1},
+        {"id": "c", "prompt": "do c", "status": "done"},
+        {"id": "d", "prompt": "do d", "status": "gate", "worktree": "/w/d", "branch": "pefleet/d"},
+        {"id": "e", "prompt": "do e", "status": "park", "worktree": "/w/e", "branch": "pefleet/e"},
+        {"id": "f", "prompt": "do f", "status": "pending", "cleaned_at": 1}
+      ]
+    },
+    "tidy_next": {"a": "worktree", "b": "entry", "c": "nothing", "d": "nothing", "e": "nothing", "f": "nothing"}
+  },
+  {
+    "name": "what cleaning up waits for",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "branch": "pefleet/a",
+          "errand": {"key": "k"}
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "done",
+          "worktree": "/w/b",
+          "branch": "pefleet/b",
+          "check_run": {"phase": "running", "index": 0, "name": "c/a", "run": "r1", "cancelled": true}
+        },
+        {"id": "c", "prompt": "do c", "status": "done", "worktree": "/w/c", "branch": "pefleet/c"},
+        {"id": "d", "prompt": "do d", "status": "pending", "cwd": "/w/c"},
+        {"id": "e", "prompt": "do e", "status": "done", "worktree": "/w/e", "branch": "pefleet/e"},
+        {"id": "f", "prompt": "do f", "status": "pending", "cwd": "/w/e2"},
+        {"id": "g", "prompt": "do g", "status": "done", "worktree": "/w/g", "branch": "pefleet/g"},
+        {"id": "h", "prompt": "do h", "status": "done", "cwd": "/w/g"},
+        {"id": "i", "prompt": "do i", "status": "done", "worktree": "/w/i", "branch": "pefleet/i"},
+        {"id": "j", "prompt": "do j", "status": "done", "cwd": "/w/i", "errand": {"key": "k"}}
+      ]
+    },
+    "tidy_next": {
+      "a": {"later": "its worker is on an errand"},
+      "b": {"later": "its check c/a still runs"},
+      "c": {"later": "d works in its worktree"},
+      "e": "worktree",
+      "g": "worktree",
+      "i": {"later": "j works in its worktree"}
+    }
+  },
+  {
+    "name": "work that was taken over waits for a person, who can clean it. Then its entry goes like any other",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a",
+          "branch": "pefleet/a",
+          "adopted": {"at": 1}
+        },
+        {"id": "b", "prompt": "do b", "status": "done", "adopted": {"at": 1}, "cleaned_at": 1}
+      ]
+    },
+    "tidy_next": {"a": "adopted", "b": "entry"}
+  },
+  {
+    "name": "an entry stays as long as another goal names it, but the worktree need not",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "cleaned_at": 1},
+        {"id": "b", "prompt": "do b", "status": "done", "after": ["a@impl"], "cleaned_at": 1},
+        {"id": "c", "prompt": "do c", "status": "pending", "after": ["a"]},
+        {"id": "d", "prompt": "do d", "status": "done", "worktree": "/w/d", "branch": "pefleet/d"},
+        {"id": "e", "prompt": "do e", "status": "pending", "after": ["d"]}
+      ]
+    },
+    "tidy_next": {"a": {"needed": ["b", "c"]}, "b": "entry", "d": "worktree"}
+  },
+  {
+    "name": "a goal stays until it is known how many tokens it has used",
+    "config": {},
+    "now": 100,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "done", "cleaned_at": 1,
+          "usage": {"requests": [{"token": "t1", "step": "main", "dir": "/w"}]}
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "done", "cleaned_at": 1,
+          "usage": {"requests": [{"token": "t2", "step": "main", "dir": "/w", "used": {}}]}
+        }
+      ]
+    },
+    "tidy_next": {"a": {"later": "its tokens are not counted yet"}, "b": "entry"}
+  },
+  {
+    "name": "a branch that another goal works on, starts from or is meant for",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "worktree": "/w/a", "branch": "pefleet/a"},
+        {"id": "x1", "prompt": "do x1", "status": "done", "branch": "pefleet/a"},
+        {"id": "b", "prompt": "do b", "status": "done", "worktree": "/w/b", "branch": "pefleet/b"},
+        {"id": "x2", "prompt": "do x2", "status": "pending", "base": "refs/heads/pefleet/b"},
+        {"id": "c", "prompt": "do c", "status": "done", "worktree": "/w/c", "branch": "pefleet/c"},
+        {"id": "x3", "prompt": "do x3", "status": "gate", "target": "pefleet/C"},
+        {"id": "d", "prompt": "do d", "status": "done", "worktree": "/w/d", "branch": "pefleet/d"},
+        {"id": "x4", "prompt": "do x4", "status": "done", "base": "pefleet/d~1"},
+        {"id": "e", "prompt": "do e", "status": "done", "worktree": "/w/e", "branch": "pefleet/e"},
+        {"id": "x5", "prompt": "do x5", "status": "done", "base": "pefleet/e2"},
+        {"id": "f", "prompt": "do f", "status": "done", "worktree": "/w/f", "branch": "pefleet/f"},
+        {"id": "x6", "prompt": "do x6", "status": "pending", "base": "heads/pefleet/f"},
+        {"id": "p1", "prompt": "do p1", "status": "pending"},
+        {"id": "q", "prompt": "do q", "status": "done", "branch": "pefleet/p1"},
+        {"id": "r", "prompt": "do r", "status": "done"}
+      ]
+    },
+    "branch_use": {
+      "a": {"done": "x1"},
+      "b": {"unfinished": "x2"},
+      "c": {"unfinished": "x3"},
+      "d": {"done": "x4"},
+      "e": "free",
+      "f": {"unfinished": "x6"},
+      "q": {"unfinished": "p1"},
+      "r": "free"
+    }
+  },
+  {
+    "name": "the end of a goal was an approval only if nothing has happened to it since",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+"steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done",
+          "done_at": 50,
+          "started_at": 40,
+          "approvals": [{"gate": "design", "at": 20}, {"gate": "final", "at": 50}]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+"steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done",
+          "done_at": 50,
+          "started_at": 40,
+          "approvals": [{"gate": "final", "at": 20}]
+        },
+        {
+          "id": "c",
+          "prompt": "do c",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done",
+          "done_at": 50
+        },
+        {
+          "id": "d",
+          "prompt": "do d",
+"steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done",
+          "done_at": 50,
+          "started_at": 60,
+          "approvals": [{"gate": "final", "at": 50}]
+        },
+        {
+          "id": "e",
+          "prompt": "do e",
+"steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done",
+          "done_at": 50,
+          "started_at": 40,
+          "marked_by_human_at": 60,
+          "approvals": [{"gate": "final", "at": 50}]
+        },
+        {
+          "id": "f",
+          "prompt": "do f",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done",
+          "started_at": 40, "approvals": [{"gate": "final", "at": 50}]
+        },
+        {
+          "id": "g",
+          "prompt": "do g",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "design", "at": 50}]
+        },
+        {
+          "id": "h",
+          "prompt": "do h",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "design", "at": 50}]
+        },
+        {
+          "id": "i",
+          "prompt": "do i",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "final", "at": 50, "source": "x", "via": "conditions"}]
+        },
+        {
+          "id": "j",
+          "prompt": "do j",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "final", "at": 50, "source": "x", "via": "verdict:v.json"}]
+        },
+        {
+          "id": "k",
+          "prompt": "do k",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "final", "at": 50, "source": "x", "via": "cli"}]
+        }
+      ]
+    },
+    "approved_at_the_end": {"a": true, "b": false, "c": false, "d": false, "e": false, "f": false, "g": false, "h": false, "i": false, "j": false, "k": true}
+  },
+  {
+    "name": "a goal may have pushed if a step that it got to was allowed to",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "step": 1,
+          "steps": [{"name": "one", "push": true}, {"name": "two"}]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "done",
+          "step": 0,
+          "steps": [{"name": "one"}, {"name": "two", "push": true}]
+        },
+        {"id": "c", "prompt": "do c", "status": "done"}
+      ]
+    },
+    "may_have_pushed": {"a": true, "b": false, "c": false}
+  },
+  {
+    "name": "what could not be cleaned up is tried again after the time between two looks of the watchers",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "kept": {"why": "x", "at": 9701}},
+        {"id": "b", "prompt": "do b", "status": "done", "kept": {"why": "x", "at": 9700}},
+        {"id": "c", "prompt": "do c", "status": "done"},
+        {"id": "d", "prompt": "do d", "status": "done", "kept": {"why": "x", "at": 10001}}
+      ]
+    },
+    "kept_for_now": {"a": true, "b": false, "c": false, "d": false}
+  },
+  {
     "name": "a goal keeps its place in line while what it needs is at a gate that asks its conditions, and not once a person has to decide there",
     "now": 10000,
     "queue": {

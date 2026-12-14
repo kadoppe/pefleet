@@ -291,6 +291,7 @@ impl Event {
             "GATE" => "gate",
             "OPEN" => "opened",
             "PARK" => "park",
+            "KEEP" => "kept",
             "DIALOG" => "dialog",
             "READY" => "ready",
             "DONE" => "done",

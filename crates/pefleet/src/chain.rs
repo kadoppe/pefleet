@@ -8,7 +8,7 @@
 use std::any::Any;
 use std::cell::OnceCell;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process;
@@ -23,7 +23,7 @@ use pefleet_kernel::{
 
 use crate::checks::{Held, Locks};
 use crate::drivers::delivery::{Delivery, Pace, deliver};
-use crate::drivers::{self, Level, Workspace};
+use crate::drivers::{self, Level, NoAnswer, Presence, Workspace};
 use crate::engine::{Engine, Failure, Refused, Settled, now, say};
 use crate::extension::{self, Job};
 use crate::facts::{self, Handle};
@@ -398,7 +398,12 @@ impl Engine {
                     worktree,
                     repo,
                     workspace,
-                } => self.remove_worktree(queue, &goal, &worktree, &text(&repo), &workspace)?,
+                    tidying,
+                } => {
+                    let repo = text(&repo);
+                    let place = (Path::new(&repo), Path::new(&worktree));
+                    self.remove_worktree(queue, &goal, place, &workspace, tidying)?
+                }
             };
         }
         Ok(queue)
@@ -576,38 +581,111 @@ impl Engine {
         })
     }
 
-    /// A worktree is not removed if something would be lost. Then everything stays as it is.
+    /// A worktree is not removed if something would be lost, or if its worker may still be there. Then everything stays
+    /// as it is. That is a failure only if somebody has asked for it.
     fn remove_worktree(
         &self,
         queue: Queue,
         id: &str,
-        worktree: &str,
-        repo: &str,
+        (repo, worktree): (&Path, &Path),
         workspace: &serde_json::Value,
+        tidying: bool,
     ) -> Chain<Queue> {
+        // One that is still at it has the goal, and a directory that is half gone looks changed.
+        let held = self.hold_removal(id);
+        if let Ok(None) = held {
+            let text = format!("{id}: another pefleet is removing its worktree");
+            return match tidying {
+                true => Ok(queue),
+                false => Err(Halt::Refused(Refusal {
+                    kind: Kind::No,
+                    text,
+                })),
+            };
+        };
         let goal = goal_in(&queue, id)?;
-        let removed = self
-            .settings
-            .worktrees()
-            .remove(Path::new(repo), Path::new(worktree));
+        let seen = goal.stamp();
         let workspace = workspace.as_str().filter(|place| !place.is_empty());
-        if let (Ok(()), Some(workspace)) = (&removed, workspace) {
-            // The worker's place has lost its working directory, so close it too.
-            let backend = facts::backend(&self.settings, goal);
-            if let Some(terminal) = self.settings.terminal(backend) {
-                terminal.close(workspace);
-            }
-        }
-        let done = self.answer(queue, id, &|_| Event::Cleaned {
+        let not_removed = |why| Event::Cleaned {
             goal: id.into(),
-            removed: removed.is_ok(),
+            seen: seen.clone(),
+            removed: false,
+            why,
+        };
+        let worktrees = self.settings.worktrees();
+        let held = held.map_err(|error| format!("cannot lock its removal: {error}"));
+        let removable = held.as_ref().map_err(String::clone);
+        let removable = removable.and_then(|_| worktrees.removable(repo, worktree));
+        let removed = removable.and_then(|()| {
+            // The worker first: if the terminal does not answer, it would go on in a directory that is gone.
+            workspace.map_or(Ok(()), |place| self.close(goal, place))
+        });
+        let removed = match removed {
+            Ok(()) => {
+                // Closing may have taken a while. If a person has the goal back, the worktree is theirs.
+                let now = self.store.read().map_err(Halt::NoQueue)?;
+                if !now.stamp(id).is_some_and(|now| seen.matches(&now)) {
+                    self.answer(queue, id, &|_| not_removed(None))?;
+                    return Err(overtaken(id));
+                }
+                worktrees.remove(repo, worktree)
+            }
+            kept => kept,
+        };
+        // A terminal comes back by itself, so nobody is told to do something. The next round tries again.
+        let is_news = |why: &&String| tidying && **why != facts::why_silent(&self.settings, goal);
+        let done = self.answer(queue.clone(), id, &|_| match &removed {
+            Ok(()) => Event::Cleaned {
+                goal: id.into(),
+                seen: seen.clone(),
+                removed: true,
+                why: None,
+            },
+            Err(why) => not_removed(Some(why).filter(is_news).cloned()),
         })?;
         match removed {
             Ok(()) => Ok(done),
+            Err(_) if tidying => Ok(done),
             Err(why) => Err(Halt::Refused(Refusal {
                 kind: Kind::No,
                 text: format!("{id}: worktree kept ({why})"),
             })),
+        }
+    }
+
+    /// `None` if somebody else has it. If this process dies, it is free again.
+    fn hold_removal(&self, id: &str) -> io::Result<Option<Held>> {
+        let (locks, name) = (Locks::new(&self.settings.home), format!("clean.{id}"));
+        if locks.is_held(&name)? {
+            return Ok(None);
+        }
+        locks.forget(&name);
+        match locks.hold(&name) {
+            Ok(held) => Ok(Some(held)),
+            Err(error) if is_taken(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Close the place of a worker. Fails if the worker may still be there.
+    fn close(&self, goal: &Goal, place: &str) -> Result<(), String> {
+        match facts::stranger(&self.settings, goal) {
+            Ok(None) => {}
+            Ok(Some(why)) => return Err(why),
+            Err(NoAnswer) => return Err(facts::why_silent(&self.settings, goal)),
+        }
+        let terminal = self.settings.terminal(facts::backend(&self.settings, goal));
+        if terminal.is_some_and(|terminal| terminal.close(place)) {
+            return Ok(());
+        }
+        match facts::presence(&self.settings, goal) {
+            Presence::Gone => {
+                let text = format!("its place {place} was not closed. Maybe it was gone already");
+                self.note(goal.id(), Level::Info, &text);
+                Ok(())
+            }
+            Presence::NoAnswer => Err(facts::why_silent(&self.settings, goal)),
+            Presence::Alive { .. } => Err(format!("the terminal does not close its place {place}")),
         }
     }
 
@@ -628,6 +706,13 @@ impl Engine {
         }
         true
     }
+}
+
+fn is_taken(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::AlreadyExists | ErrorKind::WouldBlock
+    )
 }
 
 pub fn goal_in<'a>(queue: &'a Queue, id: &str) -> Chain<&'a Goal> {

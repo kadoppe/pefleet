@@ -1,5 +1,7 @@
 //! The table of `pefleet list`.
 
+use std::collections::BTreeMap;
+
 use pefleet_kernel::json::{get, text, truthy};
 use pefleet_kernel::text::{fmt_secs, waiting_for};
 use pefleet_kernel::waits::in_words;
@@ -8,6 +10,7 @@ use pefleet_kernel::{Goal, Queue, Status, Time};
 use crate::drivers::Presence;
 use crate::facts;
 use crate::settings::Settings;
+use crate::tidy;
 
 const HEAD: [&str; 6] = ["ID", "STATUS", "STEP", "QUIET", "WAITING-ON", "NOTE"];
 
@@ -21,9 +24,24 @@ struct Quiet {
 
 pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     let head = HEAD.map(String::from);
+    // Asked for all goals at once, because git is
+    let over = match settings.tidy {
+        true => tidy::notes(settings, queue, now),
+        false => BTreeMap::new(),
+    };
     let goals = queue.goals().iter();
     let next_round = queue.next_round(&settings.kernel);
-    let rows = goals.map(|goal| row(settings, queue, goal, &next_round, now));
+    let rows = goals.map(|goal| {
+        let mut row = row(settings, queue, goal, &next_round, now);
+        if let Some(over) = over.get(goal.id()) {
+            let note = &mut row[5];
+            *note = match note.as_str() {
+                "-" => over.clone(),
+                _ => format!("{note}; {over}"),
+            };
+        }
+        row
+    });
     let rows = std::iter::once(head).chain(rows);
     let rows: Vec<Vec<String>> = rows
         .map(|row| row.iter().map(|cell| escape(cell)).collect())

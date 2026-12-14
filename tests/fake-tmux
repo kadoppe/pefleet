@@ -11,6 +11,8 @@
 #   typed/<pane>        text in the input line, not submitted yet. A test can leave a draft there
 #   after-paste         a script of the test that runs after text was pasted
 #   after-enter         the same after a request was submitted, with the directory of the launch as its argument
+#   unreachable         if this file exists, every command fails, but not because there is no server
+#   on-close            a script of the test that runs before a pane is closed. If it fails, the pane stays
 #   no-hooks            if this file exists, nothing is reported
 #   tmux-version        what -V prints
 #   mode/<pane>         the pane is in copy mode: what is pasted loses its marks, and keys do not reach the agent
@@ -143,7 +145,9 @@ run() {
       [ ! -f "$STUB/after-paste" ] || bash "$STUB/after-paste" ;;
     send-keys) alive "$to"; [ -f "$STUB/mode/$to" ] || enter "$to" ;;
     capture-pane) exists "$to"; name_of "$to"; cat "$STUB/out/$NAME" 2>/dev/null ;;
-    kill-pane) exists "$to"; away "$STUB/tmux/$to" ;;
+    kill-pane)
+      exists "$to"; [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || fail "not closed"
+      away "$STUB/tmux/$to" ;;
     *) fail "unknown command: $command" ;;
   esac
 }
@@ -153,6 +157,7 @@ words=()
 for word in "$@" ";"; do
   if [ "$word" != ";" ]; then words+=("$word"); continue; fi
   line="${words[*]}"; printf '%s\n' "${line%%$'\n'*}" >> "$STUB/tmux-calls.log"
+  [ ! -f "$STUB/unreachable" ] || fail "lost server"
   run "${words[@]}" || exit 1
   words=()
 done

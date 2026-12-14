@@ -282,14 +282,34 @@ pub enum Event {
         #[serde(default)]
         seen: Option<Stamp>,
     },
-    /// Remove the worktree of a done goal.
+    /// Remove the worktree of a done goal. A person says with it that the goal is over.
     Clean {
         goal: String,
+        /// For cleaning up without a person, when the caller has found out that the work is merged. Only
+        /// [`Next::Worktree`](crate::tidying::Next::Worktree) allows that.
+        #[serde(default)]
+        seen: Option<Stamp>,
     },
-    /// Like `Learned`, this has no stamp.
+    /// What has become of the worktree. `seen` is the stamp after `Clean`.
     Cleaned {
         goal: String,
+        seen: Stamp,
         removed: bool,
+        /// Why it was kept, if nobody waits for the answer
+        #[serde(default)]
+        why: Option<String>,
+    },
+    /// Cleaning up could not go on, for a reason that a person has to know.
+    Keep {
+        goal: String,
+        seen: Stamp,
+        why: String,
+    },
+    /// Take a goal out of the queue that is over and has no worktree any more. Unlike `Remove`, this leaves its files.
+    /// The caller deletes the branch and writes the entry down before the queue is written.
+    Retire {
+        goal: String,
+        seen: Stamp,
     },
     /// What the requests of a done goal have used. It has no stamp: if there is a new request meanwhile, the
     /// answers lack it.
@@ -305,6 +325,8 @@ impl Event {
     pub(crate) fn is_command(&self) -> bool {
         match self {
             Event::Approve { by, .. } | Event::Reject { by, .. } => by.kind() == By::Person,
+            // With a stamp, this is a round that cleans up.
+            Event::Clean { seen, .. } => seen.is_none(),
             Event::Continue { .. }
             | Event::Accept { .. }
             | Event::AskPerson { .. }
@@ -314,8 +336,7 @@ impl Event {
             | Event::Add { .. }
             | Event::Change { .. }
             | Event::Adopt { .. }
-            | Event::Remove { .. }
-            | Event::Clean { .. } => true,
+            | Event::Remove { .. } => true,
             Event::Start {}
             | Event::Learned { .. }
             | Event::Launched { .. }
@@ -333,6 +354,8 @@ impl Event {
             | Event::AskConditions { .. }
             | Event::ConditionsAnswered { .. }
             | Event::Cleaned { .. }
+            | Event::Keep { .. }
+            | Event::Retire { .. }
             | Event::Counted { .. } => false,
         }
     }
@@ -574,6 +597,8 @@ impl Event {
             | Event::Adopt { .. }
             | Event::Remove { .. }
             | Event::Clean { .. }
+            | Event::Keep { .. }
+            | Event::Retire { .. }
             | Event::Counted { .. } => false,
         }
     }
