@@ -14,13 +14,20 @@ use crate::facts::{self, Handle};
 use crate::settings::Settings;
 
 impl Engine {
-    /// A launch that cannot go on parks the goal, or gives the errand up that it was for. Only a crash leaves it in `launching`, where no round would
-    /// look at it again, so it is parked here. If the queue cannot be used, the launch waits (see
+    /// A launch that cannot go on parks the goal, or gives up the errand that it was for. Only a crash leaves it in
+    /// `launching`, where no round would look at it again, so it is parked here. If the queue cannot be used, the launch waits (see
     /// [`Engine::ask`]). When it gives that up, parking would fail too, and the next daemon does it.
+    ///
+    /// If this process has to end, a step also waits for the next daemon. An errand does not, because nobody could
+    /// approve the gate until then.
     pub fn launch(&self, queue: Queue, id: &str) -> Chain<Queue> {
+        let for_errand = queue.goal(id).is_some_and(Goal::errand_launching);
         let result = contain(|| self.launch_goal(queue, id));
         if let Err(Halt::Crash(_) | Halt::Refused(_)) = result {
             self.end(&format!("{id}: parking it after the launch"), self.park(id));
+        }
+        if for_errand && matches!(result, Err(Halt::Stopped)) {
+            self.end(&format!("{id}: giving up its errand"), self.put_off(id));
         }
         result
     }

@@ -344,9 +344,9 @@ Without its worker, a goal is not watched, unless you set `PEFLEET_ERRAND_NEW_WO
 - The watchers of a goal at a gate run without a worker too. Only if one of them finds something to fix, a new worker starts, in the same worktree, and gets the errand. The goal stays at its gate. You are notified, because you may have closed the old one on purpose.
 - The new worker has a new session. It is told that the work is not its own, what the goal is, which commits belong to it, and where its notes are. It does not get your earlier feedback, or what the old worker knew.
 - Afterwards it stays, as the old one would have. It gets the next errand or your feedback, and `clean` closes it.
-- **If an errand with a new worker fails, no other one starts while the goal is at this gate.** Otherwise a worker that cannot run would be started again for each new commit. `list` says so. After a rejection, the next step gets a worker in any case.
-- **No worker starts while the worktree has uncommitted changes,** because they may be yours. You are notified once, and the watcher is asked again. With `PEFLEET_REQUIRE_COMMIT=0`, they do not matter.
-- `PEFLEET_MAX_ERRANDS` counts this errand like any other. If `stop` or a crash comes in the middle of the start, the errand has failed.
+- **If an errand with a new worker fails, no other one starts while the goal is at this gate,** unless a worker has done an errand there since. Otherwise a worker that cannot run would be started again for each new commit. `list` says so. After a rejection, the next step gets a worker in any case.
+- **No worker starts while the worktree has uncommitted changes,** because they may be yours. You are notified once, and the watcher is asked again. With `PEFLEET_REQUIRE_COMMIT=0`, they do not matter. Without worktrees, pefleet does not look for them, and the worker starts in the directory of the goal, which can be your own checkout.
+- `PEFLEET_MAX_ERRANDS` counts this errand like any other. If `stop` comes in the middle of the start, the errand has failed. If pefleet is killed then, the next daemon says so, and until that runs, `approve` is refused.
 - A goal that is done gets no new worker. To end the watching there, you can close its worker.
 
 ### Shipped watchers

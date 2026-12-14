@@ -5,7 +5,7 @@ use std::fs;
 use serde_json::{Value, json};
 
 use crate::common::root;
-use crate::scene::{Scene, play, play_on_one_terminal};
+use crate::scene::{Daemon, Scene, play, play_on_one_terminal};
 
 const NEW_WORKER: &str = "PEFLEET_ERRAND_NEW_WORKER";
 
@@ -113,6 +113,16 @@ fn no_new_worker_starts_beside_uncommitted_changes() {
         assert!(list.contains("uncommitted changes (1)"), "{list}");
 
         fs::remove_file(changed).unwrap();
+
+        // Nobody can tell whether there are any.
+        let link = s.worktree("a").join(".git");
+        let whole = fs::read_to_string(&link).unwrap();
+        fs::write(&link, "broken\n").unwrap();
+        s.run("tick");
+        assert_eq!(s.opened(), 1, "{}", s.log());
+        assert!(s.log().contains("git does not answer about the work"));
+        fs::write(&link, whole).unwrap();
+
         s.behave("a", "working");
         s.run("tick");
         assert_eq!(s.opened(), 2, "{}", s.log());
@@ -121,25 +131,43 @@ fn no_new_worker_starts_beside_uncommitted_changes() {
     });
 }
 
-/// The worktree has had no setup yet, so it gets one before the new worker. The daemon is killed while that runs.
+/// The worktree has had no setup yet, so it gets one before the new worker. Goes on once that runs. It ends when there
+/// is a file `go`, or by itself, if the test fails.
+fn starting(s: &mut Scene) -> Daemon {
+    s.repository();
+    s.set(NEW_WORKER, "1");
+    lost_at_its_gate(s);
+    finds(s, "ci:1");
+    let (started, go) = (s.stage.dir.join("started"), s.stage.dir.join("go"));
+    let setup = format!(
+        "touch '{}'; for i in $(seq 300); do [ ! -e '{}' ] || break; sleep 0.1; done",
+        started.display(),
+        go.display()
+    );
+    s.set("PEFLEET_WORKTREE_SETUP", &setup);
+    let daemon = s.daemon();
+    s.wait_until("the setup runs", || started.exists());
+    daemon
+}
+
+#[test]
+fn a_daemon_that_is_stopped_while_the_new_worker_starts_gives_the_errand_up() {
+    play_on_one_terminal(|s| {
+        let mut daemon = starting(s);
+        s.run("stop");
+        daemon.ends();
+        assert_eq!(results(s), ["failed"], "{}", s.log());
+        assert_eq!(s.opened(), 1);
+        // Nobody has to start a daemon for that.
+        s.run("approve a");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
 #[test]
 fn a_daemon_that_dies_while_the_new_worker_starts_leaves_the_goal_at_its_gate() {
     play_on_one_terminal(|s| {
-        s.repository();
-        s.set(NEW_WORKER, "1");
-        lost_at_its_gate(s);
-        finds(s, "ci:1");
-        let (started, go) = (s.stage.dir.join("started"), s.stage.dir.join("go"));
-        // It also ends by itself, if the test fails.
-        let setup = format!(
-            "touch '{}'; for i in $(seq 300); do [ ! -e '{}' ] || break; sleep 0.1; done",
-            started.display(),
-            go.display()
-        );
-        s.set("PEFLEET_WORKTREE_SETUP", &setup);
-
-        let mut daemon = s.daemon();
-        s.wait_until("the setup runs", || started.exists());
+        let mut daemon = starting(s);
         let errand = s.goal("a")["errand"].clone();
         assert!(errand["launched_at"].is_null() && errand["sent_at"].is_null());
         assert!(
@@ -152,7 +180,7 @@ fn a_daemon_that_dies_while_the_new_worker_starts_leaves_the_goal_at_its_gate() 
         assert!(s.goal("a")["errand"].is_object(), "{}", s.log());
         daemon.signal(libc::SIGKILL);
         daemon.ends();
-        fs::write(go, "").unwrap();
+        fs::write(s.stage.dir.join("go"), "").unwrap();
 
         let _daemon = s.daemon();
         s.wait_until("the errand has failed", || results(s) == ["failed"]);

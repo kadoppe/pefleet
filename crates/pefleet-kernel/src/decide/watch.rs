@@ -26,6 +26,8 @@ pub(super) struct Turn<'a> {
 enum Trouble {
     Person,
     Broken,
+    /// It has something to fix, but no new worker can start beside uncommitted changes.
+    Uncommitted,
 }
 
 /// Who would take an errand now
@@ -167,7 +169,7 @@ impl Work<'_> {
                 let why = format!(
                     "found something to fix, but the worker is gone and its worktree has uncommitted changes ({uncommitted}). Commit or remove them, then a new worker starts"
                 );
-                self.tell_once(id, name, Trouble::Person, &why);
+                self.tell_once(id, name, Trouble::Uncommitted, &why);
                 return Ok(false);
             }
         }
@@ -208,6 +210,7 @@ impl Work<'_> {
         let kind = match trouble {
             Trouble::Person => "person",
             Trouble::Broken => "broken",
+            Trouble::Uncommitted => "uncommitted",
         };
         let text = brief(message);
         let told = get(get(self.goal(id).get("watching"), name), "told").clone();

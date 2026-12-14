@@ -438,7 +438,7 @@
           "watching": {
             "w/x": {
               "note": "found something to fix, but the worker is gone and its worktree has uncommitted changes (2). Commit or remove them, then a new worker starts ",
-              "told": ["person"]
+              "told": ["uncommitted"]
             }
           }
         }
@@ -478,7 +478,7 @@
           "watching": {
             "w/x": {
               "note": "found something to fix, but the worker is gone and its worktree has uncommitted changes (2). Commit or remove them, then a new worker starts ",
-              "told": ["person"]
+              "told": ["uncommitted"]
             }
           }
         }
@@ -497,6 +497,65 @@
       "sender": 77
     },
     "do": []
+  },
+  {
+    "name": "they have heard that the watcher needs them, which is something else",
+    "config": {"errand_new_worker": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "workdir": "/w",
+          "token": "t1",
+          "watching": {"w/x": {"note": "n", "told": ["person"]}}
+        }
+      ]
+    },
+    "event": {
+      "type": "watch_answered",
+      "goal": "a",
+      "index": 0,
+      "name": "w/x",
+      "waited": false,
+      "answer": "fix",
+      "message": "key 1\nfix this\nand that",
+      "facts": {"worker": "gone", "uncommitted": 2},
+      "token": "t2",
+      "sender": 77
+    },
+    "change": {
+      "a": {
+        "set": {
+          "watching": {
+            "w/x": {
+              "note": "found something to fix, but the worker is gone and its worktree has uncommitted changes (2). Commit or remove them, then a new worker starts ",
+              "told": ["person", "uncommitted"]
+            }
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "WATCH a: w/x: found something to fix, but the worker is gone and its worktree has uncommitted changes (2). Commit or remove them, then a new worker starts "
+      },
+      {
+        "notify": {
+          "title": "pefleet: a needs a person",
+          "body": "w/x: found something to fix, but the worker is gone and its worktree has uncommitted changes (2). Commit or remove them, then a new worker starts "
+        }
+      }
+    ]
   },
   {
     "name": "git does not answer, so the next look asks again",
