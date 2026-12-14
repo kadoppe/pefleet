@@ -14,7 +14,7 @@ Keep the layers. Dependencies point inwards, and the kernel (`crates/pefleet-ker
 ## While you work
 
 - `tests/run.sh` tests `target/release/pefleet`, so run `cargo build --release` first. Otherwise you test the old program.
-- Run only the tests that your change can affect, such as `cargo test -p pefleet --test outside park` and `tests/run.sh park`, and everything once at the end.
+- Run only the tests that your change can affect, such as `cargo test -p pefleet --test parts store::`, `cargo test -p pefleet --test outside park` and `tests/run.sh park`, and everything once at the end.
 - The scripts in `extensions/` have their tests in `tests/extensions.sh`, which needs no build. Run it if you change them, `tests/lib.sh` or `tests/fake-gh`. A few tests in `tests/run.sh` use these files too.
 - Write a new test from outside in Rust and not in `tests/run.sh`. [CONTRIBUTING.md](CONTRIBUTING.md#writing-a-test-from-outside) says how.
 - Write the output of a test run to a file and read that. Do not run the tests again to see more of it.

@@ -23,10 +23,10 @@ cargo test --workspace
 # The same, but eight test programs side by side, which takes much less time
 tests/cargo.sh
 
-# Only one crate, one file of tests, or tests with "lock" in their name
+# Only one crate, the tests in one file of tests/parts, or those of the parts with "lock" in their name
 cargo test -p pefleet-kernel
-cargo test -p pefleet --test terminals
-cargo test -p pefleet lock
+cargo test -p pefleet --test parts terminals::
+cargo test -p pefleet --test parts lock
 
 # The whole program from outside, as far as these tests are in Rust
 cargo test -p pefleet --test outside
@@ -89,7 +89,7 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
 
 - **Tests that fail without it.** Try that for each new one.
   - A rule: a case in `spec/`. [Its README](spec/README.md) describes the format, and how to find out whether the cases notice a broken rule.
-  - A driver or another part of the program: `crates/pefleet/tests/`, or next to the code if it is private.
+  - A driver or another part of the program: `crates/pefleet/tests/parts/`, or next to the code if it is private. A new file there needs a `mod` in `main.rs`. Each file directly in `crates/pefleet/tests/` is a program of its own, and all of pefleet is linked into it again after every change. So only a test that needs a process for itself belongs there.
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
@@ -225,8 +225,8 @@ To try the workflow without a release, start it by hand on GitHub. It then build
 
 ```text
 crates/pefleet-kernel/       the rules: what happens to a queue of goals
-crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which,
-                             and tests/outside/ has tests for the whole program
+crates/pefleet/              the program around them. Its tests/parts/ has tests for the parts, with layers.rs,
+                             which says which module may use which, and tests/outside/ those for the whole program
 spec/                        the rules as data, for any implementation
 extensions/                  checks, watchers and conditions for gates that come with pefleet
 pipelines/, prompts/         pipelines and their requests
