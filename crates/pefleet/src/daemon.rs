@@ -23,6 +23,7 @@ use crate::drivers::program::{apart, before_fork};
 use crate::engine;
 use crate::files::{self, lock_file, pid_file, read_pid};
 use crate::settings::Given;
+use crate::stop;
 use crate::store::is_alive;
 
 const PAUSE: Duration = Duration::from_millis(50);
@@ -224,7 +225,7 @@ impl Drop for Post {
 
 pub enum Started {
     Runs(u32),
-    /// It had nothing to do.
+    /// It had nothing to do, or somebody has stopped it already.
     HasEnded,
 }
 
@@ -369,9 +370,7 @@ pub fn stop(home: &Path, patience: Duration) -> Result<Stopped, String> {
             None => return Ok(Stopped::NoneRuns),
         },
     };
-    // SAFETY: kill touches no memory.
-    if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
-        let error = io::Error::last_os_error();
+    if let Err(error) = stop::tell(pid) {
         // It can have ended by itself just now.
         if error.raw_os_error() != Some(libc::ESRCH) {
             return Err(format!("cannot stop the daemon (PID {pid}): {error}"));
