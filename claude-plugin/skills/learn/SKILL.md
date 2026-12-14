@@ -1,0 +1,115 @@
+---
+name: learn
+description: "Show a person how pefleet works with one small, real goal in their repository, from adding it to approving or rejecting the result, and clean up afterwards. Use when the person is new to pefleet and wants to try it, learn it or see how it works. Also in a team that has set it up already. Not for real work in the queue, and not for a worker that pefleet has started."
+---
+
+# Learn pefleet with one small goal
+
+Explain each step when it happens, in one or two sentences, and not everything at the beginning. The person makes the decisions that they will make later too. Nothing is pushed, and at the end the repository is as clean as before.
+
+## Before you begin
+
+1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
+2. Run `pefleet help`.
+   - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
+   - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
+3. Run `pefleet check`. It prints the directory with the state, called STATE here. If there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
+4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
+5. Talk to the person in the language that they use.
+
+## For this skill
+
+- **This skill needs pefleet 0.7.0.** If `pefleet help` does not list `doctor`, `allow` and `start`, say so and offer the update as above. Do not replace a missing command with steps of your own.
+- **The person may have never seen pefleet.** Say what a word means when you use it for the first time: a goal is a piece of work with a result, a worker is the agent that does it, a worktree is the copy of the repository in which it works, a gate is a point where the goal waits for the person, and the daemon is the program in the background that starts the workers.
+
+## 1. Is everything ready?
+
+1. Run `pefleet doctor`. What would stop a goal comes first.
+   - **No terminal for the workers, or another one than the person uses:** do what "The machine" in the skill `setup` says, and come back here.
+   - **The project has files that are not allowed yet.** This is usual for somebody who joins a team. Run `pefleet allow`, which only shows them if there is no terminal. Sum them up: programs that will run on this machine, instructions for agents, ignored files that are copied, and any `approve_if`, with which a gate opens without a person. Ask. After a yes, which counts for this version only, run exactly the command that it has printed.
+   - For anything else, use the repair that it names.
+2. `git check-ignore -q .pefleet/queue.json` fails if git would not ignore the queue. Then propose the line `.pefleet/` in `.git/info/exclude`, which changes no file of the repository.
+3. Run `pefleet list`. **If there are other goals, the daemon would start them too.** Say which, and ask. If a daemon is running already, which `doctor` says at its end, a goal starts as soon as it is added.
+4. Keep what `git status --short`, `git worktree list` and `git branch` say now, to compare at the end.
+
+## 2. Say what a worker may do
+
+Do this before you add anything, in the language of the person and not only as a link:
+
+> **A worker is Claude Code, started on your machine, as you.** It may do what your settings for Claude Code let it do without asking, and it has your files, your credentials and your network. Its worktree keeps its changes apart from yours, but it is no fence: pefleet adds no sandbox. What your settings do not allow, the worker asks for in its own terminal, and only you answer that. pefleet never does. `/permissions` shows what is allowed, and in which mode sessions start.
+
+If `PEFLEET_AGENT_ARGS` is set in `STATE/pefleet.conf`, name its value, because it can change this. Say that you change no permission unless they ask for it.
+
+## 3. Choose the goal
+
+Look for two or three, show them, and recommend one. It should be
+
+- useful enough to keep, and done in a few minutes
+- a change in one or two files that can be read in two minutes
+- possible without network, secrets, new packages or the running application
+- in no file with uncommitted changes, and not in work that somebody has begun on another branch. The worker starts from a commit and does not see what is uncommitted
+
+Good ones are a missing test for a small function, a step in the README that is wrong, or an unclear error message. If you find none, say so, and offer the throwaway repository of "Quick start" in the README.
+
+## 4. Add it
+
+Show the person the text of the goal and these two steps. If the project has a pipeline, say that this goal does not use it, because here approving should only end the goal.
+
+```json
+[
+  { "name": "work", "prompt": "Do what the goal says, and nothing else. Run the tests that it can affect, if there are any. Commit your work." },
+  { "name": "look", "type": "gate", "note": "read the difference, then approve or reject" }
+]
+```
+
+Say that nothing is pushed: pefleet does not do it, and it tells the worker not to. That is an instruction and no lock. As in this session, Claude Code sends what it reads to its model.
+
+Ask once for adding the goal and starting the daemon. After the yes, write the steps to `STATE/learn-steps.json`, and add the goal with `--steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. How to write the text and pass it on is in the skill `add-goals`. Then run `pefleet doctor` again.
+
+## 5. Start and watch
+
+1. Run `pefleet start`. If `doctor` says that it has to be started inside a pane of Herdr, and this session is in none, ask the person to run it there.
+2. Run `pefleet list` once, and explain the line of the goal. Say where the worker can be watched, and suggest a look. It depends on the terminal, see "Terminals and agents" and "Workers in tmux" in the documentation.
+3. Wait as the skill `operate` says, with one `pefleet wait` in the background. If another session looks after this queue, leave `wait` to that one, and ask the person to tell you when the notification comes.
+
+What can happen on the way:
+
+- **The worker asks for something.** This is what permissions look like in practice. Say where it is. The person answers there, and you never do.
+- **The goal is parked,** which means that it waits because something is wrong. Explain the reason that `list` gives. If the setup has failed, its output is in `STATE/setup`. Repair the setting with the person, restart the daemon if `pefleet.conf` has changed, and use `pefleet continue`. For everything else, see "A parked goal" in the skill `operate`.
+
+## 6. At the gate
+
+1. Show the difference. `pefleet gates` has the branch, and `base_commit` of the goal in `STATE/queue.json` is where it began: `git diff <base_commit> <branch>`. Say in two sentences what has changed, and whether you would take it.
+2. Explain the three answers, and ask for one:
+   - **Approve:** here this only ends the goal, and no branch of theirs moves. Say what it does in the pipeline for real work in this repository.
+   - **Reject with a sentence:** the same worker goes on with that, and the goal comes back to this gate. Recommend it if something can be better, and not for practice.
+   - **Throw it away.**
+3. Do what they say: `pefleet approve ID`, or `pefleet reject ID "the sentence"`, after which you wait again and come back to 1.
+
+## 7. Keep it or not, and clean up
+
+Show what you are going to do, and ask once. **Keep this order.** After `rm`, pefleet no longer knows which worktree to remove.
+
+| | To keep the work | To throw it away |
+|---|---|---|
+| 1. End the goal | It is approved | `pefleet done ID`, if it is not approved |
+| 2. Remove the worktree, and close the worker | `pefleet clean ID` | `pefleet clean ID` |
+| 3. The branch | Merge it into the branch that is checked out, and delete it with `git branch -d`. Or leave it, if work goes through pull requests here: pushing it is up to the person | `git branch -D BRANCH` |
+| 4. Remove the goal from the queue | `pefleet rm ID` | `pefleet rm ID` |
+
+- Before a merge, look at `git log --oneline HEAD..BRANCH`. If it has more than the commits of this goal, leave the branch and say why.
+- If `clean` keeps the worktree, say why, and do not go on before that is settled.
+- Then remove `STATE/learn-steps.json`, and the directory `<repository>.worktrees` with `rmdir`, which refuses if anything is in it.
+- The daemon ends by itself when nothing is left to do. If other goals are there, leave it running.
+
+Compare with what you kept in section 1, and show that. Say what stays: `.pefleet/` with the queue and the log, which git ignores, the line for that if you have added one, and the commit or the branch if they wanted it.
+
+## 8. For every day
+
+End with no more than this:
+
+- "Let pefleet do ..." in Claude Code adds goals, and "How is the queue?" looks after them.
+- `pefleet list` shows them.
+- `pefleet approve ID` and `pefleet reject ID "why"` answer at a gate.
+
+Name the pipeline for real work in this repository. If that is not settled, offer the skill `setup`.

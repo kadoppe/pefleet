@@ -198,6 +198,26 @@ fn the_sections_that_the_skills_name_are_there() {
     assert!(missing.is_empty(), "no such section: {missing:#?}");
 }
 
+/// Each skill has to stand alone, so this section is a copy in all of them.
+#[test]
+fn the_skills_begin_in_the_same_way() {
+    let files = files();
+    let skills = files.iter().filter(|file| file.ends_with("/SKILL.md"));
+    let mut sections: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for skill in skills {
+        let text = read(&root().join(skill));
+        let found = text
+            .split_once("\n## Before you begin\n")
+            .and_then(|(_, rest)| Some(rest.split_once("\n## ")?.0.to_string()));
+        let section = found.unwrap_or_else(|| panic!("{skill} has no such section"));
+        sections.entry(section).or_default().push(skill);
+    }
+    let count: usize = sections.values().map(Vec::len).sum();
+    assert!(count >= 4, "only {count} skills found");
+    let groups: Vec<_> = sections.values().collect();
+    assert!(groups.len() == 1, "not the same in all skills: {groups:?}");
+}
+
 /// The table in the README is the only list of the pages.
 #[test]
 fn the_readme_leads_to_every_page_in_docs() {
