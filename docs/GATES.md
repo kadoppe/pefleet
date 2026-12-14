@@ -9,7 +9,7 @@ How to put a gate into a pipeline is in [Steps, pipelines and landing](PIPELINES
 pefleet approve search
 
 # The same, and tell the worker something for its next step
-pefleet approve search --tell "Yes, but rename the option to --limit first"
+pefleet approve search --tell "Yes, but leave the old index alone"
 
 # Go back to the work step before the gate
 pefleet reject search "Include tags in the search"
@@ -24,9 +24,10 @@ pefleet reject search - < review.txt
 
 - Both commands only change the queue. The next round gives the work to the worker, so you can run them while the daemon is running.
 - **With `--tell`, the gate opens at once,** and the text becomes a part of the request for the next step that has a worker. If another gate comes before that step, the text waits until that one has opened too. The answer names the step. If no such step follows, nobody would read the text, so pefleet refuses and approves nothing.
-- The text is no condition, and nothing checks whether the worker has followed it. If you want to see the result before the goal goes on, use `reject`. With `trunk/land` as the next step, for example, the work can be on your branch when you look again.
+- The text is no condition, and nothing checks whether the worker has followed it. If you want to see the result before the goal goes on, use `reject`.
+- **Before a step that [lands the work](PIPELINES.md#landing-on-the-trunk), use `reject --to impl` if the code has to change.** With `--tell`, the worker would make the change while it lands, and `trunk/land` then parks the goal so that you look again. Until you have, no other goal lands.
 - `--prompt-file FILE` takes the text [from a file](REFERENCE.md#a-text-from-a-file).
-- The text is kept until a worker has it, like [that of `continue`](TROUBLESHOOTING.md#dealing-with-a-parked-goal). If you reject the goal before that, it stays for its step, and the next approval says so.
+- The text is kept until a worker has it, and not for one that takes over from that worker later. It is like [that of `continue`](TROUBLESHOOTING.md#dealing-with-a-parked-goal) in this. If you reject the goal before that, it stays for its step, and the next approval says so.
 - The feedback is saved in the queue and goes into the next request to the worker.
 - A rejection leaves the files and commits alone. The worker addresses the feedback on top of its earlier work.
 - The goal goes through all steps after that point again, including the gates.

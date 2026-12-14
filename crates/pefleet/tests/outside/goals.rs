@@ -296,7 +296,6 @@ fn a_terminal_that_does_not_exist_stops_only_its_own_goal() {
     });
 }
 
-/// The worker is still in the terminal that the goal had before.
 /// The goal at its gate, with a step after that
 fn at_a_gate(s: &Scene) {
     s.steps(&json!([
@@ -346,6 +345,7 @@ fn what_a_person_has_said_with_an_approval_is_sent_again_if_it_did_not_arrive() 
     });
 }
 
+/// The worker is still in the terminal that the goal had before.
 #[test]
 fn a_goal_that_loses_its_terminal_does_not_lose_its_worker() {
     play_on_one_terminal(|s| {

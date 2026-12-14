@@ -357,7 +357,8 @@ fn words_that_a_command_would_ignore_are_refused() {
     put(
         &stage,
         &json!([
-            {"id": "a", "prompt": "x", "status": "gate", "steps": [{"name": "look", "type": "gate"}]},
+            {"id": "a", "prompt": "x", "status": "gate", "steps": [{"name": "look", "type": "gate"}, {"name": "land", "prompt": "x"}]},
+            {"id": "end", "prompt": "x", "status": "gate", "steps": [{"name": "look", "type": "gate"}]},
             {"id": "b", "prompt": "x", "status": "park", "check_run": {"phase": "running", "run": "r", "token": "t"}, "token": "t"},
         ]),
     );
@@ -377,6 +378,9 @@ fn words_that_a_command_would_ignore_are_refused() {
                 "reject a b. To approve, and tell the worker this for its next step: PEFLEET_HOME=DIR/home pefleet approve a --tell b",
             ),
         ),
+        // Nobody would get the text then.
+        ("approve end a", Some("reject end a")),
+        ("approve b use it", Some("continue b 'use it'")),
         ("accept b use it", Some("continue b 'use it'")),
         ("done a but rename it", Some("reject a 'but rename it'")),
         ("reset b use it", Some("continue b 'use it'")),
@@ -407,6 +411,38 @@ fn words_that_a_command_would_ignore_are_refused() {
     assert!(notes.exists());
     // Nobody has said anything with an empty one, as from `"$REMARK"`.
     assert_eq!(ask(&stage, &["approve", "a", ""]).0, Some(0));
+}
+
+/// Somebody types the text for a gate, and another person opens that one meanwhile. The next gate stays shut.
+#[test]
+fn an_approval_is_for_the_gate_from_before_its_text_was_typed() {
+    let stage = Stage::new();
+    let gate = |name: &str| json!({"name": name, "type": "gate"});
+    let steps = json!([gate("first"), gate("second"), {"name": "land", "prompt": "x"}]);
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "status": "gate", "gate_since": 5, "steps": steps}]),
+    );
+    let typed = stage.dir.join("typed");
+    let made = std::process::Command::new("mkfifo").arg(&typed).status();
+    assert!(made.unwrap().success());
+    let (code, said) = std::thread::scope(|scope| {
+        let slow = scope.spawn(|| ask(&stage, &["approve", "a", "--prompt-file", "DIR/typed"]));
+        // This waits until the other one reads.
+        let mut typing = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&typed)
+            .unwrap();
+        assert_eq!(ask(&stage, &["approve", "a"]).0, Some(0));
+        std::io::Write::write_all(&mut typing, b"rename it").unwrap();
+        drop(typing);
+        slow.join().unwrap()
+    });
+    assert_eq!(code, Some(1), "{said}");
+    let queue = read(&stage.queue());
+    assert_eq!(queue.matches("\"approvals\"").count(), 1, "{queue}");
+    assert!(!queue.contains("rename it"), "{queue}");
+    assert!(said.contains("changed"), "{said}");
 }
 
 /// `stop a` would stop the daemon, and `init --help` would create a queue.

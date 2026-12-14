@@ -460,7 +460,7 @@ impl Goal {
     }
 
     /// The position of the next step after the current one that a worker does, also if gates come before it
-    pub(crate) fn next_work(&self) -> Option<usize> {
+    pub fn next_work(&self) -> Option<usize> {
         let mut later = self.step_idx() + 1..self.step_count();
         later.find(|i| self.step(*i).is_some_and(|step| step.is_work()))
     }

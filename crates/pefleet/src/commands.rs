@@ -285,7 +285,8 @@ fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Resul
     if more.is_empty() {
         return Ok(id);
     }
-    let instead = match queue.goal(&id).map(Goal::status) {
+    let goal = queue.goal(&id);
+    let instead = match goal.map(Goal::status) {
         _ if command == "rm" => None,
         Some(Status::Gate { .. }) => Some(("To have something changed first", "reject")),
         Some(Status::Park { .. }) => Some(("To tell its worker something", "continue")),
@@ -295,7 +296,9 @@ fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Resul
         let right = with_text(&engine.settings, &[other, &id], &more);
         format!(". {purpose}: {right}")
     });
-    if command == "approve" && !instead.is_empty() {
+    let at_gate = |goal: &&Goal| matches!(goal.status(), Status::Gate { .. });
+    let reader = goal.filter(at_gate).and_then(Goal::next_work);
+    if command == "approve" && reader.is_some() {
         let right = with_text(&engine.settings, &["approve", &id, TELL], &more);
         instead += &format!(". To approve, and tell the worker this for its next step: {right}");
     }
@@ -862,9 +865,12 @@ fn by_cli() -> Origin {
 /// a second goal.
 const TELL: &str = "--tell";
 
-/// The text for the next step of a goal whose gate is approved, or an empty one. `words` are all of the command, from the
-/// ID on.
-fn more_to_tell(settings: &Settings, words: &[&str]) -> Result<String, Failure> {
+/// The text for the next step of a goal whose gate is approved, and the file to read one from, as far as they are given.
+/// `words` are all of the command, from the ID on.
+fn more_to_tell<'a>(
+    settings: &Settings,
+    words: &[&'a str],
+) -> Result<(Option<&'a str>, Option<&'a str>), Failure> {
     let (_, options) = until_option(&words[1..]);
     let mut options = Options::of(options, APPROVE_USAGE);
     let (mut told_here, mut from_file) = (None, None);
@@ -889,7 +895,7 @@ fn more_to_tell(settings: &Settings, words: &[&str]) -> Result<String, Failure> 
             _ => return options.unknown(option),
         }
     }
-    Ok(text_from(settings, told_here, from_file, "text")?.unwrap_or_default())
+    Ok((told_here, from_file))
 }
 
 fn approve(engine: &Engine, words: &[&str]) -> Done {
@@ -901,7 +907,7 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
         false => words,
     };
     let id = only_id(engine, "approve", alone, APPROVE_USAGE)?;
-    let text = more_to_tell(&engine.settings, words)?;
+    let (told_here, from_file) = more_to_tell(&engine.settings, words)?;
     let queue = engine.store.read()?;
     let commit = match queue.goal(&id) {
         Some(goal) if matches!(goal.status(), Status::Gate { .. }) => {
@@ -909,6 +915,8 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
         }
         _ => String::new(),
     };
+    // Somebody may type the text for minutes. The approval is for the stop and the commit from before that.
+    let text = text_from(&engine.settings, told_here, from_file, "text")?.unwrap_or_default();
     change(
         engine,
         &Event::Approve {
