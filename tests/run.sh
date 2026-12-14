@@ -3423,6 +3423,9 @@ test_suite_runs_against_another_executable() {
   echo '#!/bin/sh' > nothing; chmod +x another-name nothing
   suite ./another-name stale_lock_is; answers 0 "1 passed, 0 failed"; ng test -e "$T/leaked"
   suite nothing stale_lock_is; answers 1 "0 passed, 1 failed"
+  # shellcheck disable=SC2016  # expanded by the wrapper
+  printf '#!/bin/sh\necho "#" >> "$0"\nexec "%s" "$@"\n' "$PEFLEET" > changes; chmod +x changes
+  suite ./changes stale_lock_is; answers 1 "1 passed, 0 failed"; has "$OUT" "changes was built again meanwhile"
   suite ./absent stale_lock_is; answers 2 "not an executable file: ./absent"
   suite "" stale_lock_is; answers 2 "not an executable file"
 }
@@ -3914,4 +3917,8 @@ for group in ${all_on:-$groups}; do
 done > "$TMPDIR/runs"
 choose_tests "$@"
 [ -z "$all_on" ] || groups="all tests on $all_on"
-PEFLEET_UNDER_TEST="$PEFLEET" run_tests "$groups" "$slowest"
+# Every cargo build and cargo test replaces the debug build, also while it is tested here
+before=$(cksum < "$PEFLEET"); code=0
+PEFLEET_UNDER_TEST="$PEFLEET" run_tests "$groups" "$slowest" || code=1
+[ "$(cksum < "$PEFLEET")" = "$before" ] || { echo "$PEFLEET was built again meanwhile, so this says nothing about either version. Run the tests again" >&2; code=1; }
+exit "$code"

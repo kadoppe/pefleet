@@ -113,7 +113,7 @@ const NAMED: &[(&str, usize)] = &[
 /// Who uses something against the rules: the module, what it uses, and why that is so
 const EXCEPTIONS: &[(&str, &str, &str)] = &[];
 
-const HERE: &str = "crates/pefleet/tests/layers.rs";
+const HERE: &str = file!();
 const PROGRAM: &str = "crates/pefleet/src/";
 const KERNEL: &str = "crates/pefleet-kernel/src/";
 

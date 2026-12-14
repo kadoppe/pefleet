@@ -8,7 +8,7 @@ version = "0.9.0"
 
 # Never set `panic = "abort"` in a profile. A round catches a panic, so that only one goal suffers from it.
 
-# Backtraces keep their files and lines, and a first build takes about a sixth less CPU time. Only a debugger misses the
+# Backtraces keep their files and lines, and a first build takes about a fifth less CPU time. Only a debugger misses the
 # variables: for that, build with CARGO_PROFILE_DEV_DEBUG=full.
 [profile.dev]
 debug = "line-tables-only"
