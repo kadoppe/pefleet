@@ -69,14 +69,11 @@ impl Queue {
         }
         let mut others = self.goals().iter().filter(|g| g.id() != goal.id());
         let Some(worktree) = worktree else {
-            // Without this entry, the queue would be invalid, and such a goal may start from the branch.
-            let needs = |other: &&Goal| {
-                strings(other.get("after")).any(|dep| dependency(&dep).0 == goal.id())
-            };
-            let needed: Vec<String> = others.filter(needs).map(|g| g.id().into()).collect();
+            // Such a goal may start from the branch.
+            let needed = self.named_by(goal.id());
             return match needed.is_empty() {
                 true => Next::Entry,
-                false => Next::Needed(unique(needed)),
+                false => Next::Needed(needed),
             };
         };
         if !goal.get("adopted").is_null() {
@@ -92,6 +89,14 @@ impl Queue {
             Some(other) => Next::Later(format!("{} works in its worktree", other.id())),
             None => Next::Worktree,
         }
+    }
+
+    /// The other goals that name this one in `after`, whatever they do now. Without its entry, the queue would be
+    /// invalid.
+    pub(crate) fn named_by(&self, id: &str) -> Vec<String> {
+        let names = |other: &&Goal| strings(other.get("after")).any(|dep| dependency(&dep).0 == id);
+        let others = self.goals().iter().filter(|other| other.id() != id);
+        unique(others.filter(names).map(|g| g.id().into()).collect())
     }
 
     /// Does another goal use the branch of this one, to work on, to start from or to merge into? This does not ask

@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use common::{
-    Temp, commit, commit_text, git, info, read, repository, run_git, script, warn, write,
+    Silence, Temp, commit, commit_text, git, info, read, repository, run_git, script, warn, write,
 };
 use pefleet::drivers::git::{Listed, Repo};
 use pefleet::drivers::include::{self, Include};
@@ -45,6 +45,7 @@ fn fixture() -> Fixture {
             scratch: t.to_path_buf(),
             fetch_log: t.join("fetch.log"),
             fetch_limit: Duration::from_secs(60),
+            limit: Duration::from_secs(60),
             stop: None,
         },
         git: git(),
@@ -772,13 +773,13 @@ fn removing_keeps_what_is_not_committed() {
         })
     };
     let found = f.worktrees.inspect(&wt);
-    assert_eq!(found, inspection(Some("pefleet/a"), 1));
+    assert_eq!(found, Ok(inspection(Some("pefleet/a"), 1)));
     let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
     assert!(error.contains("untracked files"), "{error}");
     assert!(wt.join("draft").exists());
     fs::remove_file(wt.join("draft")).unwrap();
     run_git(&wt, &["switch", "-q", "--detach"]);
-    assert_eq!(f.worktrees.inspect(&wt), inspection(None, 0));
+    assert_eq!(f.worktrees.inspect(&wt), Ok(inspection(None, 0)));
     f.worktrees.remove(&f.repo, &wt).unwrap();
     assert!(!wt.exists() && f.ask(&f.repo).has_branch("pefleet/a"));
 }
@@ -896,7 +897,7 @@ fn plain_directory_is_used_as_it_is() {
     let prepared = PlainDirectory.prepare(&spec, &mut |_| panic!("nothing to tell"));
     let (dir, worktree) = (f.repo.clone(), None);
     assert_eq!(prepared, Ok(Prepared { dir, worktree }));
-    assert_eq!(PlainDirectory.inspect(&f.repo), None);
+    assert_eq!(PlainDirectory.inspect(&f.repo), Ok(None));
     PlainDirectory.remove(&f.repo, &f.repo).unwrap();
     assert!(f.repo.exists());
 }
@@ -917,6 +918,20 @@ fn removing_keeps_files_that_a_setting_hides() {
 }
 
 #[test]
+fn removing_does_not_begin_if_git_does_not_answer() {
+    let mut f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    f.worktrees.limit = Duration::from_millis(300);
+    let silence = Silence::new(&f.repo);
+    let error = f.worktrees.removable(&f.repo, &wt).unwrap_err();
+    assert!(error.contains("git does not list the worktrees"), "{error}");
+    silence.end();
+    f.worktrees.limit = Duration::from_secs(60);
+    assert_eq!(f.worktrees.removable(&f.repo, &wt), Ok(()));
+}
+
+#[test]
 fn removing_keeps_changes_that_git_was_told_to_ignore() {
     for option in ["--skip-worktree", "--assume-unchanged"] {
         let f = fixture();
@@ -924,7 +939,8 @@ fn removing_keeps_changes_that_git_was_told_to_ignore() {
         let wt = f.root.join("a");
         run_git(&wt, &["update-index", option, "README.txt"]);
         write(&wt.join("README.txt"), "my own");
-        assert_eq!(f.worktrees.inspect(&wt).unwrap().uncommitted, 0);
+        let found = f.worktrees.inspect(&wt).unwrap().unwrap();
+        assert_eq!(found.uncommitted, 0);
         let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
         assert!(error.contains("README.txt (skip-worktree"), "{error}");
         assert_eq!(read(&wt.join("README.txt")), "my own");

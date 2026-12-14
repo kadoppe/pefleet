@@ -77,6 +77,10 @@ pub struct Lead {
 /// everything fits on the screen.
 const GLANCE: Duration = Duration::from_secs(2);
 
+/// How long a round waits for an answer about a goal. A disk that does not answer must not hold up the other goals for
+/// good, and in a very large repository `git status` may take a while.
+pub const LIMIT: Duration = Duration::from_secs(60);
+
 impl Repo<'_> {
     /// Show a person on the terminal what has changed between two commits, such as `main...branch`, in the pager that
     /// they have set for git. This returns once they have closed it. If there is something left to read on the terminal,
@@ -136,6 +140,15 @@ impl Repo<'_> {
     fn ask(&self, args: &[&str]) -> Option<String> {
         let (known, answer) = self.git.output(&self.args(args));
         (known && !answer.is_empty()).then_some(answer)
+    }
+
+    /// The same, but fails if git gives no answer, for example because it took too long. That does not mean no.
+    fn hear(&self, args: &[&str]) -> Result<Option<String>, String> {
+        match self.git.answer(&self.args(args)) {
+            (None, _) => Err(format!("git does not answer in {}", self.dir.display())),
+            (Some(0), answer) if !answer.is_empty() => Ok(Some(answer)),
+            _ => Ok(None),
+        }
     }
 
     /// The top of the working tree, also if that is a linked one.
@@ -198,7 +211,12 @@ impl Repo<'_> {
 
     /// `None` on a detached HEAD.
     pub fn current_branch(&self) -> Option<String> {
-        self.ask(&["symbolic-ref", "-q", "--short", "HEAD"])
+        self.hear_current_branch().unwrap_or_default()
+    }
+
+    /// The same. Fails if git gives no answer.
+    pub fn hear_current_branch(&self) -> Result<Option<String>, String> {
+        self.hear(&["symbolic-ref", "-q", "--short", "HEAD"])
     }
 
     /// Is there a local branch with exactly this name? Where the file system ignores case, git itself
@@ -301,7 +319,13 @@ impl Repo<'_> {
     }
 
     pub fn branch_tip(&self, branch: &str) -> Option<String> {
-        self.commit(&format!("refs/heads/{branch}"))
+        self.hear_branch_tip(branch).unwrap_or_default()
+    }
+
+    /// The same. Fails if git gives no answer.
+    pub fn hear_branch_tip(&self, branch: &str) -> Result<Option<String>, String> {
+        let commit = format!("refs/heads/{branch}^{{commit}}");
+        self.hear(&["rev-parse", "-q", "--verify", &commit])
     }
 
     pub fn merge_base(&self, one: &str, other: &str) -> Option<String> {
@@ -406,8 +430,18 @@ impl Repo<'_> {
 
     /// Uncommitted changes and untracked files, one per line of `git status --porcelain`.
     pub fn status(&self) -> Vec<String> {
-        let status = self.git.stdout(&self.args(&["status", "--porcelain"]));
-        status.lines().map(String::from).collect()
+        self.hear_status().unwrap_or_default()
+    }
+
+    /// The same. Fails if git does, because no lines would mean that there are no changes.
+    pub fn hear_status(&self) -> Result<Vec<String>, String> {
+        match self.git.output(&self.args(&["status", "--porcelain"])) {
+            (true, status) => Ok(status.lines().map(String::from).collect()),
+            (false, _) => Err(format!(
+                "git status does not answer in {}",
+                self.dir.display()
+            )),
+        }
     }
 
     /// How many uncommitted changes and untracked files there are, whatever the settings of the repository hide.
@@ -451,16 +485,20 @@ impl Repo<'_> {
     pub fn tracked(&self) -> Result<Vec<PathBuf>, String> {
         let files = self.paths(&["ls-files", "-z"])?;
         // While a clone is being checked out, and after that has failed, there are files but no index.
-        if files.is_empty() && self.commit("HEAD").is_some() {
+        if files.is_empty()
+            && self
+                .hear(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])?
+                .is_some()
+        {
             return self.paths(&["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
         }
         Ok(files)
     }
 
     /// The file that is there while git changes the index, and with it the files of the working tree
-    pub fn index_lock(&self) -> Option<PathBuf> {
-        let lock = self.ask(&["rev-parse", "--git-path", "index.lock"])?;
-        Some(self.dir.join(lock))
+    pub fn index_lock(&self) -> Result<Option<PathBuf>, String> {
+        let lock = self.hear(&["rev-parse", "--git-path", "index.lock"])?;
+        Ok(lock.map(|lock| self.dir.join(lock)))
     }
 
     /// What git ignores and does not track, as it prints it: from the top of the working tree, which this directory has

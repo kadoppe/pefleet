@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Check: the goal is split into branches as the worker says in segments.json in the state directory of the goal, and
-# the branches add up to the branch of the goal.
+# Check: the goal is split into branches as the worker says in segments.json in the state directory of the goal, each
+# one builds on the one before it, and nothing that is on the branch of the goal is missing from the last one. That one
+# may have more, such as a fix after a review.
 # pefleet-needs: jq
 set -uo pipefail
 file="$PEFLEET_GOAL_STATE/segments.json"
@@ -24,7 +25,7 @@ resolve() {
   for remote in $(git remote); do git rev-parse -q --verify "refs/remotes/$remote/$1^{commit}" && return; done
   git rev-parse -q --verify "refs/heads/$1^{commit}"
 }
-earlier=" "; last=""
+earlier=" "; last=""; start=""
 while IFS=$'\t' read -r name branch base; do
   git rev-parse -q --verify "refs/heads/$branch" >/dev/null || fix "Segment $name: there is no branch $branch."
   case "$earlier" in
@@ -37,14 +38,52 @@ while IFS=$'\t' read -r name branch base; do
          || fix "Segment $name: the base $base is neither an earlier segment nor an existing branch. If it exists on the remote, run git fetch."
        git merge-base "$from" "refs/heads/$branch" >/dev/null || fix "Segment $name: $branch and $base have no common history."
        # Once a segment is merged, it no longer differs from its base.
-       from="${PEFLEET_GOAL_BASE:-$from}" ;;
+       from="${PEFLEET_GOAL_BASE:-$from}"; start="${start:-$from}" ;;
   esac
   ! git diff --quiet "$from...refs/heads/$branch" -- || fix "Segment $name is empty: $base and $branch do not differ."
   earlier="$earlier$branch "; last="$branch"
 done <<<"$(jq -r '.segments[] | [.name, .branch, .base] | @tsv' "$file")"
 
-git diff --quiet "refs/heads/$PEFLEET_GOAL_BRANCH" "refs/heads/$last" --
-case $? in 0) exit 0 ;; 1) ;; *) echo "cannot compare $PEFLEET_GOAL_BRANCH and $last" >&2; exit 1 ;; esac
-changed=$(git diff --stat "refs/heads/$PEFLEET_GOAL_BRANCH" "refs/heads/$last" -- | head -30)
-fix "The last segment ($last) has to contain the same files as $PEFLEET_GOAL_BRANCH. They differ:
-$changed"
+# The branches can share no commit with that of the goal, so files are compared, and not commits.
+broken() { echo "cannot compare $PEFLEET_GOAL_BRANCH and $last" >&2; exit 1; }
+goal=$(git rev-parse -q --verify "refs/heads/$PEFLEET_GOAL_BRANCH^{commit}") || broken
+tip=$(git rev-parse -q --verify "refs/heads/$last^{commit}") || broken
+tree=$(git rev-parse "$goal^{tree}") || broken
+[ "$tree" != "$(git rev-parse "$tip^{tree}")" ] || exit 0
+# An awk that fails ends in broken, where a grep that fails would look like one that has found nothing.
+differ() {
+  fix "$1
+
+Both branches need the same files now:
+1. If $last lacks work, bring it into the segment where it belongs, and merge that one into the later ones. Keep the fixes that only the segments have.
+2. Merge $last into $PEFLEET_GOAL_BRANCH. Remove there too what was taken out of the segments on purpose.
+3. This has to show nothing: git diff $PEFLEET_GOAL_BRANCH $last --"
+}
+
+# Fixes may have come on top. So it is enough if the last segment has once had exactly the files of the goal. A commit
+# that only came in with a merge of the goal proves nothing, because that merge can have dropped its changes.
+start=$(git merge-base "$start" "$goal") || broken
+trees=$(git log --first-parent --format='%H %T' "$start..$tip" && git log --format='%H %T' "$start..$tip" "^$goal") || broken
+had=$(awk -v t="$tree" '$2 == t && !found { print $1; found = 1 }' <<<"$trees") || broken
+if [ -z "$had" ]; then
+  changed=$(git diff --stat "$goal" "$tip" --) || broken
+  differ "The last segment ($last) has never had the same files as $PEFLEET_GOAL_BRANCH, so something may be missing. They differ:
+$(head -20 <<<"$changed")"
+fi
+
+# The goal can have gone back to an older state. The states in between must not have come to the segment after that one.
+old=$(git log --first-parent --format=%T "$start..$goal") || broken
+between=$(awk -v t="$tree" '$0 == t { printf "%s", held; held = ""; next } { held = held $0 "\n" }' <<<"$old") || broken
+since=$(git log --ancestry-path --format=%T "$had..$tip") || broken
+behind=$(printf '%s\n' "$between" - "$since" | awk '$0 == "-" { rest = 1; next } !rest { old[$0]; next } $0 in old') || broken
+[ -z "$behind" ] || differ "$PEFLEET_GOAL_BRANCH has taken something back, and the last segment ($last) has not been in that state since."
+
+# A merge that went wrong can drop a file. The goal has changed it, but in the last segment it is as it was before the
+# goal. Not if a fix has only renamed it. In these lists, git quotes a name with a tab.
+by_goal=$(git diff-tree -r --no-renames --name-only "$start" "$goal") || broken
+by_last=$(git diff-tree -r --no-renames --name-only "$start" "$tip") || broken
+renamed=$(git diff-tree -r -M --diff-filter=R --name-status "$goal" "$tip") || broken
+lost=$(printf '%s\n' "$by_last" "$renamed" $'\t' "$by_goal" \
+  | awk -F '\t' '$0 == "\t" { rest = 1; next } !rest { kept[NF > 1 ? $2 : $1]; next } !($0 in kept)') || broken
+[ -z "$lost" ] || differ "The last segment ($last) has lost what $PEFLEET_GOAL_BRANCH has changed in these files:
+$(head -20 <<<"$lost")"

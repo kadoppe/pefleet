@@ -271,6 +271,10 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("errand", Type::Keys(ERRAND_KEYS)),
     ("errands", Type::List(&[("key", Type::Text)])),
     ("feedback", Type::List(&[("step", Type::Text)])),
+    (
+        "instructions",
+        Type::List(&[("step", Type::Text), ("text", Type::Text)]),
+    ),
     ("approvals", Type::List(&[])),
     (
         "warnings",

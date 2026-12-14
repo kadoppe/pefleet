@@ -634,9 +634,23 @@ exec git \"$@\"",
         }));
         write(&file, &json!(pulls).to_string());
     }
+    /// Change what GitHub says about a pull request, such as `mergeable` or `checks`.
+    #[track_caller]
+    pub fn change_pull(&self, number: u32, key: &str, value: Value) {
+        let file = self.stage.stub.join("gh.json");
+        let mut pulls: Vec<Value> = serde_json::from_str(&read(&file)).unwrap();
+        let url = format!("https://github.invalid/pull/{number}");
+        let pull = pulls.iter_mut().find(|pull| pull["url"] == *url);
+        pull.unwrap()[key] = value;
+        write(&file, &json!(pulls).to_string());
+    }
     /// From now on, every call of the GitHub CLI fails.
     pub fn github_is_down(&self) {
         write(&self.stage.stub.join("gh-down"), "");
+    }
+    /// It works again.
+    pub fn github_is_back(&self) {
+        fs::remove_file(self.stage.stub.join("gh-down")).unwrap();
     }
 }
 
