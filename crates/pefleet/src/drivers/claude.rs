@@ -118,10 +118,15 @@ impl Harness for ClaudeCode {
         )
     }
 
-    /// Claude Code gives its ID to every command that it runs, also to one in the background, and promises that in its
-    /// documentation. `/clear` begins another one. This has nothing to do with `kind`, which is about the workers.
+    /// Claude Code sets it for every command that it runs, also for one in the background, and promises that in its
+    /// documentation. Its subagents have the same one. `/clear` begins another one.
+    fn session_variable(&self) -> Option<&'static str> {
+        Some("CLAUDE_CODE_SESSION_ID")
+    }
+
+    /// This has nothing to do with `kind`, which is about the workers.
     fn asker(&self, variable: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-        let id = variable("CLAUDE_CODE_SESSION_ID")?;
+        let id = variable(self.session_variable()?)?;
         let fine = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
         let sound = (1..=64).contains(&id.len()) && id.chars().all(fine);
         sound.then(|| format!("{COMMAND}:{id}"))

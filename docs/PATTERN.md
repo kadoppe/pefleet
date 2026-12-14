@@ -1531,7 +1531,8 @@ An agent that waits in the background also acts in the foreground, and what its 
 it. So the log says who gave a command, right behind what that command has decided, and the one that waits leaves out
 its own. Who that is comes from the agent itself, which names its session to every command that it runs. That needs no
 setting, and it tells two agents on one queue apart, and a person from both. A mark that only said "a command" would
-hide the approval of a person in another terminal. If the command moved the position on, it would hide it from
+hide the approval of a person in another terminal. The programs that the orchestrator starts do not inherit the name:
+they can outlive the command, and a person who answers through one of them is not that agent. If the command moved the position on, it would hide it from
 everybody, and a wait that runs already would not notice. Where the session is unknown, the event is told: one that
 is told twice costs little, and one that is never told costs a lot. For the same reason, only the decision of the
 command itself counts, and not what comes of it later. Programs get everything, because one that an agent has
