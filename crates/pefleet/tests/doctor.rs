@@ -968,101 +968,54 @@ fn with_commands(names: &[&str]) -> Stage {
 
 #[test]
 fn a_setting_without_quotes_runs_a_command() {
-    let stage = with_commands(&["npm", "install", "helper"]);
+    let stage = with_commands(&["npm", "ci"]);
     let conf = stage.home().join("pefleet.conf");
-    let why = |line: u32, name: &str, command: &str| {
-        format!(
-            "line {line} of pefleet.conf does not set {name}, so it has no effect: {name}={command}. For bash, the value ends at the first space, and what follows is a command, which runs each time you call pefleet"
-        )
-    };
-    let quoted = "put the whole value into quotes";
-    for (text, why, repair) in [
-        (
-            "# mine\nPEFLEET_SETUP_CMD=npm install\n",
-            why(2, "PEFLEET_SETUP_CMD", "npm install"),
-            format!(
-                "{quoted}: PEFLEET_SETUP_CMD='npm install'. If you want to run install, write env before PEFLEET_SETUP_CMD. pefleet itself has no setting of this name. If no extension of yours reads it, look the name up in docs/REFERENCE.md"
-            ),
-        ),
-        (
-            "PEFLEET_WORKTREE_SETUP=npm no-such-command && npm run 'build'",
-            why(1, "PEFLEET_WORKTREE_SETUP", "npm no-such-command"),
-            quoted.into(),
-        ),
-        (
-            "PEFLEET_AGENT_ARGS=--model no-such-model # the best",
-            why(1, "PEFLEET_AGENT_ARGS", "--model no-such-model"),
-            format!("{quoted}: PEFLEET_AGENT_ARGS='--model no-such-model'"),
-        ),
-        (
-            "PEFLEET_WORKTREE_COPY=.env no-such-file",
-            why(1, "PEFLEET_WORKTREE_COPY", ".env no-such-file"),
-            "put colons between the paths: PEFLEET_WORKTREE_COPY='.env:no-such-file'".into(),
-        ),
-        (
-            "PEFLEET_WORKTREE_SETUP= npm ci",
-            why(1, "PEFLEET_WORKTREE_SETUP", " npm"),
-            format!(
-                "{quoted}: PEFLEET_WORKTREE_SETUP='npm ci'. If you want to run npm, write env before PEFLEET_WORKTREE_SETUP"
-            ),
-        ),
-        // Between single quotes, the variable would stay as it is.
-        (
-            "PEFLEET_AGENT_ARGS=--add-dir $HOME/x",
-            why(1, "PEFLEET_AGENT_ARGS", "--add-dir $HOME/x"),
-            format!("{quoted}. If you want to run $HOME/x, write env before PEFLEET_AGENT_ARGS"),
-        ),
-        (
-            "PEFLEET_STALL_SECS=90 no-seconds",
-            why(1, "PEFLEET_STALL_SECS", "90 no-seconds"),
-            "write nothing but the value, and quotes around it if it has a space".into(),
-        ),
+    for (text, line, written, command) in [
+        ("# mine\nPEFLEET_WORKTREE_SETUP=npm ci\n", 2, "npm ci", "ci"),
+        ("PEFLEET_WORKTREE_SETUP= npm ci # all", 1, " npm ci", "npm"),
     ] {
         write(&conf, text);
+        let why = format!(
+            "line {line} of pefleet.conf does not set PEFLEET_WORKTREE_SETUP, so it has no effect: PEFLEET_WORKTREE_SETUP={written}. For bash, the value ends at the first space, and what follows is a command, which runs each time you call pefleet"
+        );
+        let repair = format!(
+            "put the whole value into quotes: PEFLEET_WORKTREE_SETUP='npm ci'. If you do want to run {command}, write env before PEFLEET_WORKTREE_SETUP"
+        );
         let check = pefleet(&stage, "check", "herdr", &[]);
         assert_eq!(check.code, Some(0), "{}", check.err);
-        assert_eq!(
-            check.out,
-            format!("OK: DIR/home\n{why}. Repair: {repair}\n")
-        );
-        let doctor = ask(&stage, "herdr", &[]);
-        assert_eq!(doctor.code, Some(0), "{}", doctor.out);
-        assert_eq!(later(&doctor.out), format!("- {why}\n  Repair: {repair}"));
-        assert!(doctor.out.contains("\nFine: queue (0 goals); "));
+        let expected = format!("OK: DIR/home\n{why}. Repair: {repair}\n");
+        assert_eq!(check.out, expected);
+        let doctor = says(&stage, 0, &[]);
+        assert_eq!(later(&doctor), format!("- {why}\n  Repair: {repair}"));
+        assert!(doctor.contains("\nFine: queue (0 goals); "));
     }
 }
 
 #[test]
-fn a_file_that_is_a_script_is_no_mistake() {
-    let stage = with_commands(&["npm", "install", "helper"]);
+fn a_setting_that_has_its_value_is_no_mistake() {
+    let stage = with_commands(&["npm", "ci"]);
     let conf = stage.home().join("pefleet.conf");
     for text in [
-        "PEFLEET_WORKTREE_SETUP='npm install'\nPEFLEET_AGENT_ARGS=\"--model x\"\n",
-        "PEFLEET_TOKEN=secret helper\nPEFLEET_BACKEND=herdr helper\nPEFLEET_NOTIFY=npm helper\n",
-        "PEFLEET_DEBUG=true helper\nPEFLEET_STAGE=test helper\n",
-        "if command -v no-such; then PEFLEET_T=x no-such; fi\n[ -x ./no ] && PEFLEET_T=x ./no\n",
-        "command -v no-such || return 0\nPEFLEET_T=x no-such\n",
-        "tell() { helper; }\nPEFLEET_TOOL=npm tell\n",
-        // What the other file defines is not known.
-        "echo 'tell() { helper; }' > \"$STUB/more\"\n. \"$STUB/more\"\nPEFLEET_TOKEN=x tell\n",
-        "PEFLEET_SETUP_CMD=npm install\nPEFLEET_SETUP_CMD='npm ci'\n",
-        "env PEFLEET_SETUP_CMD=npm install\n",
+        "PEFLEET_WORKTREE_SETUP='npm ci'\n",
+        "PEFLEET_WORKTREE_SETUP=npm ci\nPEFLEET_WORKTREE_SETUP='npm ci'\n",
+        "env PEFLEET_WORKTREE_SETUP=npm ci\n",
+        // Not a setting of pefleet
+        "PEFLEET_TOKEN=secret ci\n",
     ] {
         write(&conf, text);
         let check = pefleet(&stage, "check", "herdr", &[]);
         let said = (check.code, &*check.out, &*check.err);
         assert_eq!(said, (Some(0), "OK: DIR/home\n", ""), "{text}");
-        let doctor = says(&stage, 0, &[]);
-        assert_eq!(later(&doctor), "", "{text}");
-        assert!(doctor.contains("\nFine: settings and queue (0 goals); "));
     }
+    let doctor = says(&stage, 0, &[]);
+    assert!(doctor.contains("\nFine: settings and queue (0 goals); "));
 }
 
 /// Looking for the mistake must not run the file once more.
 #[test]
 fn the_file_runs_once() {
-    let stage = with_commands(&["npm", "install"]);
-    let text = "PEFLEET_SETUP_CMD=npm install\n";
+    let stage = with_commands(&["ci"]);
+    let text = "PEFLEET_WORKTREE_SETUP=npm ci\n";
     write(&stage.home().join("pefleet.conf"), text);
     for (n, command) in ["check", "doctor"].iter().enumerate() {
         pefleet(&stage, command, "herdr", &[]);

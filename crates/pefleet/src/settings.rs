@@ -38,7 +38,7 @@ const DEFAULTS: [(&str, &str); 37] = [
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),
     ("PEFLEET_AGENT_KIND", "claude"),
-    (AGENT_ARGS, ""),
+    ("PEFLEET_AGENT_ARGS", ""),
     ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
     ("PEFLEET_TICK_SECS", "20"),
@@ -58,7 +58,7 @@ const DEFAULTS: [(&str, &str); 37] = [
     ("PEFLEET_PARK_HOLDS", "1"),
     ("PEFLEET_WORKTREE", "1"),
     ("PEFLEET_WORKTREE_ROOT", ""),
-    (COPY, ""),
+    ("PEFLEET_WORKTREE_COPY", ""),
     (SETUP, ""),
     ("PEFLEET_SETUP_TIMEOUT_SECS", "600"),
     ("PEFLEET_MERGE_AFTER", "1"),
@@ -75,18 +75,6 @@ const DEFAULTS: [(&str, &str); 37] = [
 
 const HEAD: &str = "HEAD";
 const PROJECT: &str = "PEFLEET_PROJECT";
-/// Settings that are not in [`DEFAULTS`], because theirs depend on others or there is none
-const WITHOUT_DEFAULT: [&str; 7] = [
-    "PEFLEET_HOME",
-    "PEFLEET_DIR",
-    "PEFLEET_QUEUE",
-    "PEFLEET_LOG",
-    "PEFLEET_VERDICT_DIR",
-    "PEFLEET_TRANSCRIPT_ROOT",
-    "PEFLEET_GH",
-];
-const COPY: &str = "PEFLEET_WORKTREE_COPY";
-const AGENT_ARGS: &str = "PEFLEET_AGENT_ARGS";
 const SETUP: &str = "PEFLEET_WORKTREE_SETUP";
 
 /// Runs `pefleet.conf` and prints the settings (`set`), what other programs get (`env`), and `end`. It
@@ -437,21 +425,6 @@ fn is_variable(name: &OsStr) -> bool {
     !bytes.is_empty() && !bytes[0].is_ascii_digit() && bytes.iter().all(word)
 }
 
-/// What a person can write into a setting
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Holds {
-    /// A command with its arguments, or only the arguments
-    CommandLine,
-    /// Several paths with colons between them
-    Paths,
-    /// Also several words
-    Text,
-    /// A number, a name, a program or a path
-    Word,
-    /// pefleet does not read it. It can be for the extensions of the person.
-    Unknown,
-}
-
 /// What prepares a new worktree, if the goal says nothing about it
 pub enum Setup {
     None,
@@ -732,19 +705,11 @@ impl Settings {
         self.is_own(name) && self.values.get(name) != before
     }
 
-    /// What this setting holds
-    pub fn holds(&self, name: &str) -> Holds {
+    /// Is it one that has a default here or in a terminal?
+    pub fn is_known(name: &str) -> bool {
         let of_terminals = KINDS.iter().flat_map(|kind| kind.settings);
-        let mut known = DEFAULTS.iter().chain(of_terminals).map(|(name, _)| *name);
-        match name {
-            SETUP | AGENT_ARGS => Holds::CommandLine,
-            COPY => Holds::Paths,
-            "PEFLEET_PLACES" | "PEFLEET_ORCHESTRATE_NAME" => Holds::Text,
-            _ if known.any(|known| known == name) || WITHOUT_DEFAULT.contains(&name) => Holds::Word,
-            // The checks that come with pefleet document theirs.
-            _ if self.names_of_checks.contains(name) => Holds::Text,
-            _ => Holds::Unknown,
-        }
+        let mut known = DEFAULTS.iter().chain(of_terminals);
+        known.any(|(known, _)| *known == name)
     }
 
     pub fn setup(&self) -> Setup {
@@ -911,7 +876,7 @@ impl Settings {
             list_limit: Duration::from_secs(10),
             scratch: self.home.clone(),
             kind: text("PEFLEET_AGENT_KIND"),
-            args: text(AGENT_ARGS),
+            args: text("PEFLEET_AGENT_ARGS"),
             projects: self.transcripts.clone(),
             tail: self.transcript_tail,
         }
@@ -933,7 +898,7 @@ impl Settings {
         Worktrees {
             git: self.git(),
             root: (!root.as_os_str().is_empty()).then_some(root),
-            copy: read.text(COPY),
+            copy: read.text("PEFLEET_WORKTREE_COPY"),
             include: self.include(),
             merge_after: self.merge_after,
             base: self.base.clone(),

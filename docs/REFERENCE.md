@@ -67,7 +67,7 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 | | `check` | `doctor` |
 |---|---|---|
-| The question | Is the queue valid, do the files and terminals it names exist, and are its checks executable? It also names lines in `pefleet.conf` that [set nothing](#settings) | Can a goal run here and now? |
+| The question | Is the queue valid, do the files and terminals it names exist, and are its checks executable? It also gives a hint for a line in `pefleet.conf` that [lacks quotes](#settings) | Can a goal run here and now? |
 | It looks at | `queue.json`, pipelines, prompts, checks, watchers and `pefleet.conf` | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
 | Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `start`, where you will start it |
 
@@ -169,7 +169,7 @@ git config pefleet.home ../notes/pefleet
 
 Set these as environment variables, or in `$PEFLEET_HOME/pefleet.conf`. That file is a bash script that pefleet runs at startup, so restart the daemon after a change.
 
-**Put a value with spaces into quotes,** as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the command `ci` each time you call pefleet, and the setting has no effect. `check` and `doctor` name such a line. They only read the file for this, and say nothing if the line looks as if it were meant, or is part of a condition, a loop or a function. So they do not find every mistake, such as `export PEFLEET_WORKTREE_SETUP=npm ci`. If they name a command that you do want to run with such a variable, write `env` before the line.
+**Put a value with spaces into quotes,** as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the command `ci` each time you call pefleet, and the setting has no effect. `check` and `doctor` give a hint for such a line if it begins with one of the settings below and has nothing but plain words after it. They do not find every such line, for example not `export PEFLEET_WORKTREE_SETUP=npm ci`, or one with `&&` or quotes in it. If you do want to run a command with such a variable, write `env` before the line.
 
 A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NAME:=value}"` if the environment should win. `PEFLEET_HOME` itself can only be set in the environment. A project can bring [values for some of them](TEAM.md#settings-of-a-project), which count where you have set nothing. Relative paths start at the top of the main checkout.
 
