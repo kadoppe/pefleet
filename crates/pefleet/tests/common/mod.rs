@@ -4,6 +4,8 @@
 //! program needs comes with its `Program`.
 #![allow(dead_code)] // each test file uses only a part
 
+pub mod pty;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;

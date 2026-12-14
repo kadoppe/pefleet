@@ -2,7 +2,10 @@
 //! it has everything that they need, and asks no terminal, starts no program and takes no lock. The README says what
 //! the keys mean, and promises that this stays so.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::mem;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -12,9 +15,11 @@ use pefleet_kernel::{Config, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::drivers::{Act, Call, Harness, Mark};
-use crate::history::{Past, Stay};
+use crate::engine;
+use crate::history::{self, Past, Stay};
 use crate::settings::Settings;
-use crate::{facts, list};
+use crate::store::Store;
+use crate::{daemon, facts, list};
 
 /// What a program wants to know besides how things are now
 pub struct Ask {
@@ -53,6 +58,9 @@ pub fn span(typed: &str) -> Option<i64> {
     (number > 0).then(|| i64::from(number) * unit)
 }
 
+/// After how many seconds to look again for a transcript that nobody has found. This reads all sessions in a directory.
+const SEARCH: i64 = 5;
+
 /// What the worker of a goal has done in the last hour, and before that if it is still at the same
 #[derive(Default)]
 struct Work {
@@ -60,6 +68,112 @@ struct Work {
     current: bool,
     acts: Vec<Act>,
     last: Option<Time>,
+    /// Where all this comes from, and how far it was read
+    session: Option<PathBuf>,
+    mark: Mark,
+    /// The request for which somebody has looked for the session, and when
+    token: Option<String>,
+    searched: Time,
+}
+
+/// What the workers of all goals have done, by goal. Whoever keeps this reads only what is new the next time.
+#[derive(Default)]
+pub struct Sessions(BTreeMap<String, Work>);
+
+/// Tells whether a file is still the same.
+#[derive(PartialEq)]
+struct Stamp {
+    file: (u64, u64),
+    size: u64,
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    fn of(path: &Path) -> Option<Stamp> {
+        let about = fs::metadata(path).ok()?;
+        Some(Stamp {
+            file: (about.dev(), about.ino()),
+            size: about.size(),
+            changed: (about.mtime(), about.mtime_nsec()),
+        })
+    }
+}
+
+/// The content of a file, as long as the file stays the same
+struct Kept<T> {
+    stamp: Option<Stamp>,
+    content: T,
+}
+
+impl<T> Kept<T> {
+    fn new(content: T) -> Kept<T> {
+        Kept {
+            stamp: None,
+            content,
+        }
+    }
+
+    /// Without a new content, there will be another try the next time.
+    fn read_again(&mut self, path: &Path, read: impl FnOnce() -> Option<T>) {
+        // From before the reading, so that a change meanwhile is noticed the next time.
+        let stamp = Stamp::of(path);
+        if stamp.is_some() && stamp == self.stamp {
+            return;
+        }
+        let content = read();
+        self.stamp = stamp.filter(|_| content.is_some());
+        if let Some(content) = content {
+            self.content = content;
+        }
+    }
+}
+
+/// Looks at one queue again and again. Each look costs little, because what has not changed is not read again. The
+/// settings are those from the start, as for a daemon.
+pub struct Watcher {
+    settings: Settings,
+    texts: bool,
+    past: Kept<Past>,
+    queue: Kept<Result<Queue, String>>,
+    sessions: Sessions,
+}
+
+impl Watcher {
+    /// `texts` as in [`Ask`]
+    pub fn new(settings: Settings, texts: bool) -> Watcher {
+        Watcher {
+            settings,
+            texts,
+            past: Kept::new(Past::default()),
+            queue: Kept::new(Err(String::new())),
+            sessions: Sessions::default(),
+        }
+    }
+
+    /// How things are now, as [`object`] says it
+    pub fn look(&mut self, span: i64) -> Value {
+        let settings = &self.settings;
+        // Before the queue, so that a goal that moves meanwhile shows where it is, and not where it was.
+        let path = history::path(&settings.home);
+        self.past
+            .read_again(&path, || history::since(&settings.home, 0).ok());
+        let store = Store {
+            path: settings.queue.clone(),
+        };
+        self.queue.read_again(&store.path, || Some(store.read()));
+        object(
+            settings,
+            self.queue.content.as_ref(),
+            &self.past.content,
+            daemon::running(&settings.home),
+            &mut self.sessions,
+            engine::now(),
+            &Ask {
+                span,
+                texts: self.texts,
+            },
+        )
+    }
 }
 
 /// `queue` is why it cannot be read otherwise, and `daemon` the PID of the one that runs.
@@ -68,6 +182,7 @@ pub fn object(
     queue: Result<&Queue, &String>,
     past: &Past,
     daemon: Option<i32>,
+    sessions: &mut Sessions,
     now: Time,
     ask: &Ask,
 ) -> Value {
@@ -90,10 +205,13 @@ pub fn object(
     let problem = queue.err();
     let queue = queue.unwrap_or(&nothing);
     let all = queue.goals();
-    let work: Vec<Work> = all
-        .iter()
-        .map(|goal| work_of(settings, goal, now, ask.texts))
-        .collect();
+    let mut before = mem::take(&mut sessions.0);
+    for goal in all {
+        let work = before.remove(goal.id()).unwrap_or_default();
+        let work = work_of(settings, goal, now, ask.texts, work);
+        sessions.0.insert(goal.id().into(), work);
+    }
+    let work: Vec<&Work> = all.iter().map(|goal| &sessions.0[goal.id()]).collect();
     let waits = queue.waits(&config);
     let goals: Vec<Value> = waits
         .all()
@@ -126,29 +244,66 @@ pub fn object(
     })
 }
 
-/// The records of a worker that is at work. Of any other one, only those of the last hour, if there are any.
-fn work_of(settings: &Settings, goal: &Goal, now: Time, texts: bool) -> Work {
+/// The records of a worker that is at work. Of any other one, only those of the last hour, if there are any. `before` is
+/// what was known about this goal.
+fn work_of(settings: &Settings, goal: &Goal, now: Time, texts: bool, mut before: Work) -> Work {
     let harness = settings.harness();
     let current = matches!(goal.status(), Status::Running { .. }) || goal.has_errand();
     let session = if current {
-        facts::session(&harness, goal)
+        session_of(&harness, goal, now, &mut before)
     } else {
         // Where the daemon has found it. To look for it would take long, and for nearly all of them nothing is new.
         let known = goal.text("transcript").map(PathBuf::from);
         known.filter(|file| changed_since(file, now - HOUR))
     };
-    let Some(session) = session else {
-        return Work {
-            current,
-            ..Work::default()
-        };
-    };
-    let (acts, _) = harness.activity(&session, Mark::default(), texts);
-    Work {
+    let mut work = Work {
         current,
-        acts,
-        last: harness.last_record(&session),
+        token: before.token.take(),
+        searched: before.searched,
+        ..Work::default()
+    };
+    let Some(session) = session else {
+        return work;
+    };
+    if before.session.as_ref() == Some(&session) {
+        (work.acts, work.last, work.mark) = (before.acts, before.last, before.mark);
     }
+    let (mut acts, mut mark) = harness.activity(&session, work.mark.clone(), texts);
+    if !mark.is_after(&work.mark) {
+        // Another file has the same name now, and what was read before is not in it.
+        work.acts.clear();
+        (acts, mark) = harness.activity(&session, Mark::default(), texts);
+    }
+    if mark != work.mark {
+        work.last = harness.last_record(&session);
+        work.acts.extend(acts);
+        work.acts.sort_by_key(|act| act.at);
+    }
+    // What is older than the last hour only counts if it belongs to the present request.
+    let first = goal.int("started_at").min(now - HOUR);
+    work.acts.retain(|act| act.at >= first);
+    (work.mark, work.session) = (mark, Some(session));
+    work
+}
+
+/// The transcript of a worker that is at work. The daemon has found it, or else this looks for it, but not every second.
+fn session_of(harness: &dyn Harness, goal: &Goal, now: Time, before: &mut Work) -> Option<PathBuf> {
+    let is_same = before.token.as_deref() == goal.text("token");
+    let told = goal.text("transcript").map(PathBuf::from);
+    let told = told.filter(|_| goal.text("transcript_token") == goal.text("token"));
+    let mut known = told
+        .into_iter()
+        .chain(before.session.clone().filter(|_| is_same));
+    if let Some(known) = known.find(|known| known.is_file()) {
+        return Some(known);
+    }
+    // The clock can have been set back.
+    if is_same && (before.searched..before.searched + SEARCH).contains(&now) {
+        return None;
+    }
+    before.token = goal.text("token").map(String::from);
+    before.searched = now;
+    facts::session(harness, goal)
 }
 
 fn changed_since(file: &Path, time: Time) -> bool {
@@ -157,12 +312,13 @@ fn changed_since(file: &Path, time: Time) -> bool {
     changed.is_ok_and(|changed: SystemTime| changed >= time)
 }
 
-/// The number of records in each such part of the last hour. The last number is for the time until now.
+/// The number of records in each such part of the last hour. The parts begin at fixed times, so a record stays in its
+/// part while time goes on. The last number is for the part that is not over yet.
 fn counts<'a>(acts: impl Iterator<Item = &'a Act>, now: Time, every: i64) -> Vec<u32> {
     let mut counts = vec![0; (HOUR / every) as usize];
     for act in acts {
         // Something may have been recorded since the clock was read.
-        let back = (now - act.at).max(0) / every;
+        let back = (now.div_euclid(every) - act.at.div_euclid(every)).max(0);
         if let Some(count) = counts.iter_mut().rev().nth(back as usize) {
             *count += 1;
         }
@@ -389,7 +545,7 @@ fn done(queue: &Queue, past: &Past, start: Time) -> Vec<Value> {
 }
 
 /// The last things that happened: moves of goals, and calls of workers in the last hour
-fn wire(goals: &[Goal], work: &[Work], past: &Past, now: Time) -> Vec<Value> {
+fn wire(goals: &[Goal], work: &[&Work], past: &Past, now: Time) -> Vec<Value> {
     let mut events: Vec<(Time, Value)> = Vec::new();
     // `start` follows on `launch` and says the same to somebody who looks at the queue.
     let moves = past.moves.iter().filter(|line| line.event != "launch");

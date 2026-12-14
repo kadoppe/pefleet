@@ -62,6 +62,10 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
     let mut engine = Engine::new(settings);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let (command, rest) = words.split_first().ok_or(Failure::Usage)?;
+    if *command == "top" {
+        // A thread that nobody waits for at the end takes the settings along.
+        return show_top(engine, rest);
+    }
     let done = run_command(&mut engine, command, rest);
     // Whatever came of it ends for this reason, and the person has to hear it.
     match engine.settings.refusal.get() {
@@ -82,7 +86,6 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "opened" => show_opened(engine, rest),
         "state" => show_state(engine, rest),
         "times" => show_times(engine, rest),
-        "top" => show_top(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
@@ -111,22 +114,36 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
     }
 }
 
-fn show_top(engine: &Engine, rest: &[&str]) -> Done {
-    const USAGE: &str = "usage: top --from FILE [--still]";
+fn show_top(engine: Engine, rest: &[&str]) -> Done {
+    const USAGE: &str = "usage: top [--from FILE] [--no-text] [--still]";
     let mut options = Options::of(rest);
-    let (mut from, mut still) = (None, false);
+    let (mut from, mut texts, mut still) = (None, true, false);
     while let Some(option) = options.pop() {
         match option {
             "--still" => still = true,
+            "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
             _ => return told(USAGE),
         }
     }
-    let Some(from) = from else {
-        return told(USAGE);
+    let from = match from {
+        Some(file) => top::From::File {
+            path: engine.settings.here.join(file),
+            texts,
+        },
+        None => {
+            need_queue(&engine)?;
+            let state = engine.settings.command("state");
+            if !top::has_terminal() {
+                return told(format!(
+                    "top needs a terminal to show something in. For programs, this prints the same as JSON: {state}"
+                ));
+            }
+            let mut watcher = state::Watcher::new(engine.settings, texts);
+            top::From::Look(Box::new(move |span| watcher.look(span)))
+        }
     };
-    let from = engine.settings.here.join(from);
-    match top::run(&from, still, local_time) {
+    match top::run(from, still, local_time) {
         Ok(top::End::Left) => Ok(()),
         Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
         Err(why) => told(why),
@@ -589,7 +606,16 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
         Err(other) => return Err(other),
     };
     let daemon = daemon::running(&settings.home);
-    let found = state::object(settings, queue.as_ref(), &past, daemon, now(), &ask);
+    let sessions = &mut state::Sessions::default();
+    let found = state::object(
+        settings,
+        queue.as_ref(),
+        &past,
+        daemon,
+        sessions,
+        now(),
+        &ask,
+    );
     say(&found.to_string());
     queue.map(drop).map_err(Failure::Told)
 }
