@@ -3,6 +3,7 @@
 mod common;
 
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, UNIX_EPOCH};
 
 use common::{DAY, Session, Stage, expect, now, put, read, run, write};
@@ -487,6 +488,25 @@ fn a_record_stays_in_its_part_while_time_goes_on() {
     let first = counts(NOW);
     assert_eq!(counts(NOW + 4), first);
     assert_eq!(counts(NOW + 5)[..719], first[1..]);
+}
+
+#[test]
+fn a_queue_that_could_not_be_read_is_read_again_although_it_is_the_same() {
+    let stage = Stage::new();
+    put(&stage, &json!([goal("a", "pending", 0, None, json!({}))]));
+    let mut watcher = state::Watcher::new(stage.settings(&[]), false);
+    let allow = |mode| {
+        fs::set_permissions(stage.queue(), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    allow(0o000);
+    if fs::read(stage.queue()).is_ok() {
+        return; // Nothing is forbidden to root.
+    }
+    assert_ne!(watcher.look(3600)["queue"]["problem"], Value::Null);
+    allow(0o644);
+    let found = watcher.look(3600);
+    assert_eq!(found["queue"]["problem"], Value::Null);
+    assert_eq!(find(&found, "a")["status"], "pending");
 }
 
 // --- The command ------------------------------------------------------------------

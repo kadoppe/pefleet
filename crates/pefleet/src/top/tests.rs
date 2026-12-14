@@ -544,7 +544,7 @@ fn a_thread_looks_again_and_again_and_gets_no_signal() {
             thread::sleep(Duration::from_millis(5));
         }
     };
-    let third = wait(&beside, &|object| object["looks"] == 3);
+    let third = wait(&beside, &|object| object["looks"].as_i64() >= Some(3));
     assert_eq!(third["blocked"], json!([true, true, true, true]));
     assert_eq!(blocked(), [false; 4], "this thread still gets them");
     beside.spans.send(20).unwrap();

@@ -161,6 +161,10 @@ impl Watcher {
             path: settings.queue.clone(),
         };
         self.queue.read_again(&store.path, || Some(store.read()));
+        // The next time, the same file may be readable, for example because a disk answers again.
+        if self.queue.content.is_err() {
+            self.queue.stamp = None;
+        }
         object(
             settings,
             self.queue.content.as_ref(),

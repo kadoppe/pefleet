@@ -260,6 +260,10 @@ impl Scene {
         self.stage.behave(&format!("pf-{id}"), behavior);
     }
 
+    pub fn has_request(&self, id: &str) -> bool {
+        !read(&self.stage.stub.join(format!("token.pf-{id}"))).is_empty()
+    }
+
     /// A worker that was left `working` declares its step done.
     #[track_caller]
     pub fn finish(&self, id: &str) {

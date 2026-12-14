@@ -204,8 +204,12 @@ fn it_ends_also_while_a_look_gets_no_answer() {
             .success()
     );
     fs::rename(&pipe, stage.queue()).unwrap();
-    // Opening it for writing would wait too, until the other side reads.
-    let _other_side = fs::File::options().write(true).open(stage.queue()).unwrap();
+    // Nobody ever writes into it. Opened for both directions, it does not wait here for the other side.
+    let _other_side = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(stage.queue())
+        .unwrap();
     assert!(pty.screen().contains("QUEUE"));
     pty.keys.write_all(b"q").unwrap();
     let end = Instant::now() + Duration::from_secs(10);

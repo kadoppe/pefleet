@@ -28,6 +28,8 @@ fn the_view_follows_the_queue_and_the_daemon() {
         view.wait_until_it_shows("● up");
         let screen = view.wait_until_it_shows("slots ▮▯ 1/2");
         assert!(!screen.contains("nobody is at work"), "{screen}");
+        // The slot is taken before the worker has its request.
+        s.wait_until("the worker has its request", || s.has_request("first"));
         s.finish("first");
         let screen = view.wait_until_it_shows("NEEDS YOU 1");
         assert!(screen.contains("done today 1"), "{screen}");
