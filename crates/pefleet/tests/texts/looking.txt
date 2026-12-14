@@ -58,6 +58,22 @@ $ pefleet gates
 $ pefleet check
 OK: DIR/home
 
+=== goals without their workers
+$ pefleet list
+ID        STATUS  STEP        QUIET  WAITING-ON  NOTE
+lost      gate    2/2 review  -      -           waiting for review for 3h12m; its worker is gone. A new one starts if a watcher finds something to fix
+failed    gate    2/2 review  -      -           waiting for review for 3h12m; not watched, because its worker is gone, and a new one has failed at this gate
+starting  gate    2/2 review  ?      -           waiting for review for 3h12m; a new worker starts for an errand from github/ci: fix
+done      done    2/2 review  -      -           not watched, because its worker is gone
+! No daemon is running, so nothing goes on here. Start it with: PEFLEET_HOME=DIR/home pefleet start
+$ pefleet next
+$ pefleet gates
+{"goal":"lost","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/lost","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false,"look":null}
+{"goal":"failed","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/failed","worktree":null,"commit":null,"errand":false,"conditions":null,"ask_person":false,"look":null}
+{"goal":"starting","from":null,"gate":"review","since":SINCE,"note":null,"hold":false,"branch":"pefleet/starting","worktree":null,"commit":null,"errand":true,"conditions":null,"ask_person":false,"look":null}
+$ pefleet check
+OK: DIR/home
+
 === running goals
 $ pefleet list
 ID    STATUS   STEP  QUIET  WAITING-ON  NOTE

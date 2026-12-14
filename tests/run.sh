@@ -193,7 +193,7 @@ test_no_bare_variable_before_multibyte_char() {
   command -v perl >/dev/null || return 0
   local hits
   hits=$(perl -ne 'print "$ARGV:$.\n" if /\$[A-Za-z_][A-Za-z0-9_]*[\x80-\xff]/; close ARGV if eof' \
-    "$ROOT"/tests/* "$ROOT"/extensions/*/* "$ROOT"/packaging/*.sh "$ROOT/examples/verdict-adapter.sh")
+    "$ROOT"/tests/* "$ROOT"/extensions/*/* "$ROOT"/packaging/*.sh "$ROOT"/examples/*.sh)
   eq "" "$hits" "a variable without braces touches a multibyte character"
 }
 

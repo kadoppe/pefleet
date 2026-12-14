@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use pefleet_kernel::json::{items, text};
 use pefleet_kernel::{Event, Goal, Queue};
 
-use crate::drivers::StartsFrom;
+use crate::drivers::{Probe, StartsFrom};
 use crate::engine::{Engine, Failure, Refused, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    Done, Options, PROMPT_FILE, explained, failure, finish, is_option, need_one_text, need_queue,
+    Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text, need_queue,
     pipeline_file, read_pipeline, separated, text_from, told, until_option,
 };
 use crate::place::logical;
@@ -89,9 +89,6 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
             "--not-after" => not_after.extend(names(options.value_of(option)?)),
             "--prompt" => {
                 let text = options.value_of(option)?;
-                if is_option(text) {
-                    return options.without_value(option);
-                }
                 prompt = Some(text);
                 let (before, rest) = words.split_at(words.len() - options.left() - 1);
                 let (text, rest) = until_option(rest);
@@ -150,7 +147,12 @@ fn start(engine: &Engine, id: &str) -> Result<Option<String>, Failure> {
     let cwd = logical(&settings.cwd.join(goal.text("cwd").unwrap_or(".")));
     let spec = launch::spec(settings, &queue, goal, cwd);
     // This asks git, so nobody has to wait for it: the change is made, and the lock is gone.
-    let from = settings.workspace().foresee(&spec).from;
+    let probe = Probe {
+        scratch: &std::env::temp_dir(),
+        limit: settings.git_limit,
+        stop: None,
+    };
+    let from = settings.workspace().foresee(&spec, &probe).from;
 
     // A round can have launched the goal by now. Then git may have seen its new branch.
     let later = engine.store.read()?;

@@ -203,8 +203,7 @@ struct Found {
 }
 
 /// Look at the repository. None of this depends on the queue, and it can take a while.
-fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
-    let git = settings.git();
+fn find(settings: &Settings, git: &Program, wish: &Wish, at: usize) -> Result<Found, Failure> {
     let repo = |dir: &'_ Path| -> RepoAt { RepoAt(git.clone(), dir.into()) };
     let cwd = logical(&settings.goal_dir(wish.cwd)?);
     if !cwd.is_dir() {
@@ -240,7 +239,9 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
                 "the main checkout cannot be the worktree of a goal: {shown}"
             ));
         }
-        if let Some(why) = settings.worktrees().unfinished(&main, &wt)? {
+        let mut worktrees = settings.worktrees();
+        worktrees.git = git.clone();
+        if let Some(why) = worktrees.unfinished(&main, &wt)? {
             return told(format!("{shown} is no whole worktree: {why}"));
         }
         let Some(current) = repo(&wt).at().current_branch() else {
@@ -440,39 +441,65 @@ fn new_goal(wish: &Wish, found: &Found) -> Result<Map, Failure> {
     Ok(goal)
 }
 
-fn main_of(git: &Program, dir: &str) -> Option<PathBuf> {
-    Repo {
-        git,
-        dir: Path::new(dir),
+/// Fails if git has left a question without an answer. That looks like a no, for example like a branch that nobody uses.
+fn need_answers(git: &Program, dir: &Path) -> Result<(), String> {
+    match git.was_silent() {
+        true => Err(format!(
+            "git does not answer in {}, so nothing was done. Find out what holds it up, then try again",
+            dir.display()
+        )),
+        false => Ok(()),
     }
-    .main_checkout()
+}
+
+fn main_of(git: &Program, dir: &str) -> Result<Option<PathBuf>, String> {
+    let dir = Path::new(dir);
+    let main = Repo { git, dir }.main_checkout();
+    need_answers(git, dir).map(|()| main)
 }
 
 /// Another goal that has not started, but would find the worktree at its own place, and use it
-fn uses_place(settings: &Settings, queue: &Queue, worktree: &Path) -> Option<String> {
-    let name = worktree.file_name()?.to_str()?;
-    let other = queue.goal(name)?;
+fn uses_place(
+    settings: &Settings,
+    git: &Program,
+    queue: &Queue,
+    worktree: &Path,
+) -> Result<Option<String>, String> {
+    let name = worktree.file_name().and_then(|name| name.to_str());
+    let Some((name, other)) = name.and_then(|name| Some((name, queue.goal(name)?))) else {
+        return Ok(None);
+    };
     if matches!(other.status(), Status::Done { .. }) || !other.get("worktree").is_null() {
-        return None;
+        return Ok(None);
     }
-    let main = main_of(&settings.git(), other.text("cwd").unwrap_or("."))?;
-    is_same(&future_place(settings, &main, name), worktree).then(|| name.into())
+    let main = main_of(git, other.text("cwd").unwrap_or("."))?;
+    let place = main.map(|main| future_place(settings, &main, name));
+    let is_its = place.is_some_and(|place| is_same(&place, worktree));
+    Ok(is_its.then(|| name.into()))
 }
 
 /// Another goal that uses the branch in the same repository
-fn uses_branch(settings: &Settings, queue: &Queue, branch: &str, main: &Path) -> Option<String> {
-    let git = settings.git();
+fn uses_branch(
+    settings: &Settings,
+    git: &Program,
+    queue: &Queue,
+    branch: &str,
+    main: &Path,
+) -> Result<Option<String>, String> {
     let here = Value::from(".");
-    let mut others = queue.goals().iter().filter(|goal| {
+    for goal in queue.goals() {
         let usual = || format!("{}{}", settings.kernel.branch_prefix, goal.id());
         let its = goal.get("branch");
         let its = if truthy(its) { text(its) } else { usual() };
+        if matches!(goal.status(), Status::Done { .. }) || its != branch {
+            continue;
+        }
         let dir = text(alt(alt(goal.get("repo"), goal.get("cwd")), &here));
-        !matches!(goal.status(), Status::Done { .. })
-            && its == branch
-            && main_of(&git, &dir).as_deref() == Some(main)
-    });
-    others.next().map(|goal| goal.id().into())
+        if main_of(git, &dir)?.as_deref() == Some(main) {
+            return Ok(Some(goal.id().into()));
+        }
+    }
+    Ok(None)
 }
 
 /// The agent to take over
@@ -483,7 +510,7 @@ struct Taken {
 
 /// Find the agent, and make sure that it is free and works in the worktree.
 fn find_agent(
-    settings: &Settings,
+    git: &Program,
     handover: &dyn Handover,
     queue: &Queue,
     target: &str,
@@ -517,10 +544,10 @@ fn find_agent(
         ));
     }
     let dir = found.dir.clone();
-    let top = dir.as_ref().and_then(|dir| {
-        let git = settings.git();
-        Repo { git: &git, dir }.toplevel()
-    });
+    let top = dir.as_ref().and_then(|dir| Repo { git, dir }.toplevel());
+    if let Some(dir) = &dir {
+        need_answers(git, dir)?;
+    }
     let (Some(dir), true) = (&dir, top.is_some() && top.as_deref() == worktree) else {
         let shown = dir.map_or("an unknown directory".into(), |dir| {
             dir.to_string_lossy().into_owned()
@@ -567,12 +594,19 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let wish = wish(settings, words)?;
     let at = position(&wish)?;
     let asked = asked(&wish)?;
-    let found = find(settings, &wish, at)?;
+    // What git is asked about the repositories has a limit. One of them can be on a disk that does not answer.
+    let git = settings.git();
+    let git = git.within(settings.git_limit, &std::env::temp_dir());
+    let found = find(settings, &git, &wish, at);
+    // What was made of a missing answer says nothing.
+    need_answers(&git, &settings.goal_dir(wish.cwd)?)?;
+    let found = found?;
     let goal = new_goal(&wish, &found)?;
     let name = agent_name(wish.id);
     let worktree = found.worktree.as_deref();
 
-    // From here on, nobody else can change the queue. The terminal is asked under the lock too, with a time limit.
+    // From here on, nobody else can change the queue. The terminal and git are asked under the lock too, with a time
+    // limit.
     let lock = engine.store.lock()?;
     let queue = lock.read()?;
     if queue.goal(wish.id).is_none() {
@@ -585,8 +619,11 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         note: wish.note.map(String::from),
         asked,
         agent: None,
-        uses_place: worktree.and_then(|place| uses_place(settings, &queue, place)),
-        uses_branch: uses_branch(settings, &queue, wish.branch, &found.main),
+        uses_place: match worktree {
+            Some(place) => uses_place(settings, &git, &queue, place)?,
+            None => None,
+        },
+        uses_branch: uses_branch(settings, &git, &queue, wish.branch, &found.main)?,
         goal,
     };
     // Would it work, as far as the queue is concerned? Nothing is written yet.
@@ -614,7 +651,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let handover = terminal.as_ref().and_then(|terminal| terminal.handover());
     let mut taken = None;
     if let (Some(target), Some(handover)) = (wish.agent, handover) {
-        let agent = find_agent(settings, handover, &queue, target, &name, worktree)?;
+        let agent = find_agent(&git, handover, &queue, target, &name, worktree)?;
         taken = Some((target, agent));
     }
     // A worker that is there already would get the next step, whoever started it.
@@ -668,13 +705,14 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.follow(settled).map_err(failure)?;
     let agent = taken.as_ref().map(|(_, taken)| &taken.agent);
     let agent = agent.zip(handover);
-    tell(settings, &wish, &found, agent, &queue);
+    tell(settings, &git, &wish, &found, agent, &queue);
     Ok(())
 }
 
 /// What has become of it, and how to go back
 fn tell(
     settings: &Settings,
+    git: &Program,
     wish: &Wish,
     found: &Found,
     agent: Option<(&AdoptedAgent, &dyn Handover)>,
@@ -691,11 +729,11 @@ fn tell(
         "  branch    {branch} at {tip}, from {start}, meant for {meant}"
     ));
     if let Some(worktree) = &found.worktree {
-        let git = settings.git();
         let dir = worktree;
-        let changes = match (Repo { git: &git, dir }).status().is_empty() {
-            true => "",
-            false => " (has uncommitted changes)",
+        let changes = match (Repo { git, dir }).hear_status() {
+            Ok(changes) if changes.is_empty() => "",
+            Ok(_) => " (has uncommitted changes)",
+            Err(_) => " (git does not say whether it has uncommitted changes)",
         };
         say(&format!("  worktree  {}{changes}", worktree.display()));
     }

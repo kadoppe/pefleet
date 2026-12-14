@@ -11,7 +11,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::{
-    Session, Silence, Stage, Started, executable, read, repository, script,
+    Session, Silence, Stage, Started, executable, read, repository, run_git, script,
     start_with_usual_signals, write,
 };
 use pefleet::chain::Halt;
@@ -1696,4 +1696,72 @@ fn a_signal_decides_nothing_about_a_setup() {
         (&a["status"], &a["setup_run"]),
         (&json!("launching"), &Value::Null)
     );
+}
+
+// --- Taking over work while git is silent ---
+
+/// A repository with the branch `mine`, and the words that take it over as the goal x
+fn work_to_adopt(stage: &Stage) -> (PathBuf, Vec<String>) {
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    run_git(&repo, &["branch", "mine"]);
+    let steps = stage.dir.join("steps.json");
+    write(&steps, &two_steps().to_string());
+    let words = format!(
+        "adopt x X --steps-file {} --at one --branch mine --base main --park look --cwd {}",
+        steps.display(),
+        repo.display()
+    );
+    (repo, words.split(' ').map(String::from).collect())
+}
+
+fn adopt(stage: &Stage, words: &[String], limit: Duration) -> Result<(), Failure> {
+    let mut settings = stage.settings_for_rounds(&[("PEFLEET_WORKTREE", "1")]);
+    settings.git_limit = limit;
+    commands::run(settings, words)
+}
+
+#[test]
+fn adopt_does_not_wait_for_git_for_ever() {
+    let stage = Stage::new();
+    write(&stage.queue(), "{\"version\": 1, \"goals\": []}");
+    let (repo, words) = work_to_adopt(&stage);
+    let before = read(&stage.queue());
+    let silence = Silence::new(&repo);
+    let refused = adopt(&stage, &words, Duration::from_secs(1));
+    silence.end();
+    let why = format!("git does not answer in {}", repo.display());
+    assert!(
+        matches!(&refused, Err(Failure::Told(said)) if said.starts_with(&why)),
+        "{refused:?}"
+    );
+    assert_eq!(read(&stage.queue()), before);
+    assert_eq!(adopt(&stage, &words, Duration::from_secs(60)), Ok(()));
+    assert_eq!(goal(&stage, "x")["branch"], "mine");
+}
+
+/// The other goal could have the same branch in the same repository.
+#[test]
+fn adopt_needs_to_know_whether_another_goal_has_the_branch() {
+    let stage = Stage::new();
+    let (_, words) = work_to_adopt(&stage);
+    let other = stage.dir.join("other");
+    repository(&other);
+    for id in ["a", "b"] {
+        add(&stage, id, &two_steps());
+        // Two goals with one branch are refused otherwise.
+        let cwd = if id == "a" { &other } else { &*stage.dir };
+        edit(&stage, id, json!({"branch": "mine", "cwd": cwd}));
+    }
+    let before = read(&stage.queue());
+    let silence = Silence::new(&other);
+    let refused = adopt(&stage, &words, Duration::from_secs(5));
+    silence.end();
+    let why = format!("git does not answer in {}", other.display());
+    assert!(
+        matches!(&refused, Err(Failure::Told(said)) if said.starts_with(&why)),
+        "{refused:?}"
+    );
+    assert_eq!(read(&stage.queue()), before);
+    assert_eq!(adopt(&stage, &words, Duration::from_secs(60)), Ok(()));
 }

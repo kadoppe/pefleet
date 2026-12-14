@@ -41,6 +41,23 @@ pub fn one_line(message: &str) -> String {
     format!("{message}\n").replace('\n', " ")
 }
 
+/// Text in which nothing is hidden, on one line. Characters that a terminal does not show, or that change how it shows
+/// others, are written like `\u{1b}`.
+pub fn visible(text: &str) -> String {
+    let mut shown = String::new();
+    for c in text.chars() {
+        match c {
+            '\t' | '\\' | '"' | '\'' => shown.push(c),
+            // These count as letters, but are empty.
+            '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}' => {
+                shown.extend(c.escape_unicode());
+            }
+            c => shown.extend(c.escape_debug()),
+        }
+    }
+    shown
+}
+
 pub(crate) fn first_line(message: &str) -> &str {
     message.split('\n').next().unwrap_or_default()
 }

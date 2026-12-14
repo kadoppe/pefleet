@@ -183,6 +183,40 @@ Any program that can write to this directory can pass a gate, and its feedback g
 
 [examples/verdict-adapter.sh](../examples/verdict-adapter.sh) is an adapter for a made-up review tool. For a real one, change the part that reads the result. It names no `commit`, because its tool does not say which one was reviewed.
 
+[examples/crit-adapter.sh](../examples/crit-adapter.sh) is one for [crit](https://crit.md), which shows a change in your browser and takes comments on its lines. It is not part of the installation, so copy it. You start it for one goal at a gate, where you call pefleet:
+
+```bash
+path/to/crit-adapter.sh search
+```
+
+- It opens crit in the worktree, with what the goal has changed since its branch left the one that it is meant for. `--base REF` compares with another one, for example if the goal builds on work that is not on that branch yet, or `--base origin/main` if your local `main` is behind.
+- **When you finish the review with open comments, the goal is rejected,** and the worker gets them with their paths and lines. It goes back to the step before the gate.
+- **An approval in crit approves the gate only with `--approve`.** Without it, the script only says how to do that. crit takes every review without an open comment for an approval.
+- If you end it in another way, such as with Ctrl-C or `crit stop`, nothing is passed on, and the goal stays at the gate. crit keeps your comments, and shows them when you start the script again for the same commits. Closing the tab of the browser ends nothing.
+- crit shows all files that have changed, also those that your configuration of crit ignores, because the worker could have changed the one in the worktree.
+- The verdict names the commit that you have seen. If the branch has moved on since, it does not count. If that happens during the review, the script prints your comments instead of passing them on.
+
+It was written for crit 0.25.1 and needs `jq`. Everything about crit is in the functions `review` and `add_story`, and only the first one matters for another tool. Replace that one, leave the other out, and keep the rest.
+
+#### With a story
+
+crit can show the same changes as a story: in chapters by subject, with a short introduction. [examples/crit-story.md](../examples/crit-story.md) is a rule that lets the worker write one before the goal comes to the gate. Add it to the [rules](PIPELINES.md#prompt-files-and-rules) of the last work step before the gate, and to those of the gate itself, for [errands](EXTENSIONS.md#watching-goals-that-wait). For `quick-trunk` and `full-trunk`:
+
+```bash
+mkdir -p .pefleet/rules
+cat path/to/crit-story.md >> .pefleet/rules/suite.md
+cat path/to/crit-story.md >> .pefleet/rules/await-review.md
+```
+
+In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule counts from the next request on, also for goals that are in the queue already. The worker needs crit in its `PATH`, and the goal a branch that it is meant for. Without one, pefleet cannot fill in the rule, and does not send the request. Then start the script as before. It gives the story to crit and opens the review.
+
+- **A story is only shown with the commits that it is about.** The worker puts it into `crit-story/` in the directory of the goal, under the names of both commits. If the branch has another commit by then, or you compare with another one by `--base`, the script says that there is no story about these, and opens the review without it. After a rejection or an errand, the worker writes a new one.
+- If crit does not take the story, the script prints the reason, and the review opens without it.
+- **It is the worker that explains its own work here.** Read it as that, and not as a review. It can leave out changed lines, but crit then shows them under "Support", and the script says how many places that are. Changes without lines, such as binary files, new names and other modes, are in no story. The script lists them, and the files are in crit's view of the whole diff.
+- Comments and the approval work as without a story.
+
+`crit story` can also have one written when you ask for it, by the program in its setting `agent_cmd`. You wait for that, and pay another agent for reading the change, which does not know what was decided on the way. It is the better choice if you want to hear it from somebody who has not written the code. The script would put the story of the worker in its place, so delete that file first.
+
 ### The keys of gates
 
 | Key | Meaning |
