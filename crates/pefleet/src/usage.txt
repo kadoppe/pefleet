@@ -16,6 +16,9 @@ Usage: pefleet <command> [arguments]
                              --branch NAME       --agent-args ARGS
                              --ask-person        no gate opens without a person, whatever its conditions say
                              --first             put it ahead of all others, or with --ahead-of ID, of one
+                             --from URL          the goal is about this issue. Refused if the issue was taken before,
+                                                 or if nobody in PEFLEET_TRACKER_PEOPLE wrote or accepted it
+                             --again             another goal from an issue that was taken before
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
@@ -33,6 +36,8 @@ Usage: pefleet <command> [arguments]
   check                    validate queue.json (duplicate IDs, unknown goals or steps, cycles)
   doctor                   say what is missing here for a goal to run: terminal, agent, git, tools, settings, queue.
                            Changes nothing. Ends with 1 if something would stop a goal
+  issues [--json]          show the open issues that are accepted, and those that goals were made from. Changes
+                           nothing, here or at the tracker. Needs PEFLEET_TRACKER
   next                     print the goals that could start or resume now, whether or not a slot is free
   tick                     run a single round
   start                    start the daemon in the background. It runs rounds until every goal is done. Goals at a

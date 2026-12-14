@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
+use crate::drivers::git::Repo;
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
@@ -27,8 +28,9 @@ use crate::options::{
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::{
-    adopt, allow, author, change, daemon, doctor, facts, files, history, insights, launch, list,
-    opened, orchestrate, queue_check, queues, rounds, state, stop, tidy, times, tokens, top, wait,
+    adopt, allow, author, change, daemon, doctor, facts, files, history, insights, issues, launch,
+    list, opened, orchestrate, queue_check, queues, rounds, state, stop, tidy, times, tokens, top,
+    wait,
 };
 
 /// The help
@@ -36,7 +38,7 @@ pub fn usage() -> String {
     with_terminals(include_str!("usage.txt"))
 }
 
-const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME]";
+const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
 const REJECT_USAGE: &str =
@@ -46,10 +48,19 @@ const URGENT_USAGE: &str = "usage: urgent <id> [--off]";
 /// Run a command. `words` are its name and its arguments. The help is in `main`, because it needs no settings.
 pub fn run(mut settings: Settings, words: &[String]) -> Done {
     // These run programs with a time limit, which do not get the signals for pefleet.
-    let waits = ["tick", "run", "accept", "doctor", "extension", "tidy"];
+    let waits = [
+        "tick",
+        "run",
+        "accept",
+        "doctor",
+        "extension",
+        "tidy",
+        "issues",
+    ];
+    let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");
     if words
         .first()
-        .is_some_and(|word| waits.contains(&word.as_str()))
+        .is_some_and(|word| waits.contains(&word.as_str()) || asks_tracker(word))
     {
         settings.stop = Some(stop::listen());
     }
@@ -87,6 +98,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "state" => show_state(engine, rest),
         "times" => show_times(engine, rest),
         "insights" => show_insights(engine, rest),
+        "issues" => issues::run(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
@@ -132,6 +144,8 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
             _ => return told(USAGE),
         }
     }
+    let git = engine.settings.git();
+    let show_diff = |dir: &Path, between: &str| Repo { git: &git, dir }.show_diff(between);
     let from = match from {
         Some(_) if all => return told("use either --all or --from"),
         Some(file) => top::From::File {
@@ -160,7 +174,7 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
             }
         }
     };
-    match top::run(from, &wishes, local_time) {
+    match top::run(from, &wishes, local_time, &show_diff) {
         Ok(top::End::Left) => Ok(()),
         Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
         Err(why) => told(why),
@@ -241,7 +255,16 @@ fn change(engine: &Engine, event: &Event) -> Done {
 
 // --- Adding -----------------------------------------------------------------------
 
-fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), Failure> {
+/// What a person has typed behind `add`
+struct NewGoal {
+    goal: Map,
+    place: Option<Spot>,
+    /// The address of the issue that it is made from
+    from: Option<String>,
+    again: bool,
+}
+
+fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     let (id, (written, options)) = match words {
         [id, rest @ ..] if !id.is_empty() => (id, text_and_options(rest)),
         _ => return told(with_terminals(ADD_USAGE)),
@@ -256,6 +279,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), 
     let (mut steps, mut setup) = (Value::Null, None);
     let (mut artifacts, mut copy) = (Vec::new(), Vec::new());
     let (mut ask_person, mut place) = (false, None);
+    let (mut from, mut again) = (None, false);
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
         let simple = match option {
@@ -294,6 +318,14 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), 
                 place = Some(options.spot(option)?);
                 continue;
             }
+            "--from" => {
+                from = Some(options.value_of(option)?.to_string());
+                continue;
+            }
+            "--again" => {
+                again = options.flag(option)?;
+                continue;
+            }
             "--setup" => {
                 setup = Some(options.value_of(option)?);
                 continue;
@@ -313,6 +345,9 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), 
             _ => return told(format!("unknown option: {option}")),
         };
         *simple = options.value_of(option)?;
+    }
+    if again && from.is_none() {
+        return told("--again is for another goal from an issue, so it needs --from");
     }
     let Some(prompt) = text_from(settings, written, from_file, "prompt")? else {
         return told(with_terminals(ADD_USAGE));
@@ -359,12 +394,26 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), 
     if ask_person {
         set("ask_person", json!(true));
     }
-    Ok((goal, place))
+    Ok(NewGoal {
+        goal,
+        place,
+        from,
+        again,
+    })
 }
 
 fn add(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let (goal, place) = new_goal(&engine.settings, words)?;
+    let NewGoal {
+        mut goal,
+        place,
+        from,
+        again,
+    } = new_goal(&engine.settings, words)?;
+    // Before the lock, because the tracker can take its time
+    if let Some(url) = from {
+        goal.insert("from".into(), issues::admitted(&engine.settings, &url)?);
+    }
     let id = text(get(&Value::Object(goal.clone()), "id"));
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
@@ -382,7 +431,7 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
         .iter()
         .map(text)
         .collect();
-    let added = engine.settle(&Event::Add { goal, place }, &mut files_exist);
+    let added = engine.settle(&Event::Add { goal, place, again }, &mut files_exist);
     let added = added.map_err(|refused| match refused {
         Refused::Failure(failure) => failure,
         refused => explained(&engine.settings, failure(refused), &after),
@@ -408,9 +457,10 @@ fn show_list(engine: &Engine) -> Done {
 
 fn check(engine: &Engine) -> Done {
     need_queue(engine)?;
-    let (_, found) = queue_check::inspect(engine)?;
-    if !found.is_empty() {
-        let lines: Vec<String> = found.iter().map(files::Flaw::to_string).collect();
+    let (queue, found) = queue_check::inspect(engine)?;
+    let mut lines: Vec<String> = found.iter().map(files::Flaw::to_string).collect();
+    lines.extend(queue.check_taken().err());
+    if !lines.is_empty() {
         return told(lines.join("\n"));
     }
     // With the place, because it does not depend on the directory that the person is in
@@ -444,6 +494,7 @@ fn gates(engine: &Engine) -> Done {
         let or_null = |value| alt(value, &Value::Null).clone();
         let line = json!({
             "goal": goal.id(),
+            "from": get(goal.get("from"), "url"),
             "gate": name,
             "since": goal.get("gate_since"),
             "note": match goal.stop_note() {

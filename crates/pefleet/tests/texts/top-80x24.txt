@@ -21,4 +21,4 @@
   offers  order-emails  invoices  analysis  stores  shop-calendar
 
  22:48 dark-mode parked   22:47 cart approved   22:45 cart at a gate
- ↑↓ select   enter open   ? help   q quit
+ ↑↓ select   enter open   d diff   ? help   q quit
