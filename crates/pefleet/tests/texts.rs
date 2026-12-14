@@ -4,6 +4,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::sync::atomic::AtomicBool;
@@ -13,6 +14,7 @@ use common::{Session, outcome, worker, write};
 use common::{
     Stage, executable, expect, git, now, plain, put, read, repository, root, run, run_git, script,
 };
+use pefleet::history;
 use pefleet::request::Requests;
 use pefleet::settings::Settings;
 use pefleet::{commands, extension};
@@ -335,6 +337,226 @@ fn what_times_says() {
     assert_eq!(read(&stage.queue()), before, "looking changes nothing");
 }
 
+/// A history in which ten goals go one by one through a step that only one of them can do at a time. `from` is the time
+/// of the first one.
+fn busy_hours(from: i64) -> Vec<Value> {
+    let steps = ["work", "test", "look", "land"];
+    let mut here: BTreeMap<String, (String, i64)> = BTreeMap::new();
+    let mut lines =
+        vec![json!({"at": from, "event": "run", "pid": 1, "version": "0.7.0", "limit": 2})];
+    let mut line = |at: i64, goal: &str, event: &str, step: usize, state: &str, more: Value| {
+        let at = from + at;
+        let was = match event {
+            "fix" => here.get(goal).cloned(),
+            _ => here.insert(goal.into(), (format!("{}/{state}", steps[step]), at)),
+        };
+        let mut line = json!({"at": at, "event": event, "goal": goal, "was": was.as_ref().map(|was| &was.0),
+            "since": was.as_ref().map(|was| was.1), "step": steps[step], "index": step, "of": 4, "gate": step == 2,
+            "resources": if step % 2 == 1 { json!(["db"]) } else { json!([]) }, "state": state, "commit": null, "ready": 1});
+        line.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        lines.push(line);
+    };
+    let commit = |i: i64| json!({"commit": format!("c{i}")});
+    for i in 0..10 {
+        line(0, &format!("g{i}"), "wait", 1, "waiting", commit(i));
+    }
+    line(0, "long", "launch", 0, "starting", json!({}));
+    for i in 1..=3 {
+        line(i, "long", "fix", 0, "starting", json!({"check": "lint"}));
+    }
+    for i in 1..=2 {
+        line(i, "long", "fix", 0, "starting", json!({"check": "twice"}));
+    }
+    for i in 0..10 {
+        let (goal, at) = (format!("g{i}"), 100 * i);
+        line(at, &goal, "launch", 1, "starting", json!({}));
+        line(at + 100, &goal, "arrive", 2, "gate", commit(i));
+    }
+    for i in 0..3 {
+        line(1000, &format!("g{i}"), "reject", 1, "waiting", json!({}));
+        line(1300, &format!("g{i}"), "start", 3, "waiting", json!({}));
+    }
+    line(
+        1010,
+        "g9",
+        "errand",
+        2,
+        "errand",
+        json!({"resources": ["db"]}),
+    );
+    line(1300, "g9", "return", 2, "gate", json!({}));
+    line(1300, "g8", "approve", 3, "parked", json!({}));
+    for i in 3..7 {
+        line(1300, &format!("g{i}"), "start", 0, "working", json!({}));
+    }
+    line(1600, "g8", "continue", 3, "working", json!({}));
+    line(1700, "g8", "park", 0, "parked", json!({}));
+    for i in 0..3 {
+        line(2100, &format!("g{i}"), "start", 3, "parked", json!({}));
+    }
+    for i in 3..7 {
+        line(2100, &format!("g{i}"), "park", 0, "parked", json!({}));
+    }
+    line(2100, "long", "park", 0, "parked", json!({}));
+    line(2900, "long", "done", 3, "parked", json!({"state": null}));
+    line(2950, "g9", "done", 2, "gate", json!({"state": null}));
+    line(2960, "g7", "done", 2, "gate", json!({"state": null}));
+    lines
+}
+
+/// What `insights` prints about a period, and what it says if it cannot tell
+#[test]
+fn what_insights_says() {
+    let stage = Stage::new();
+    let at = |time| pefleet::engine::seconds(time).unwrap();
+    let steps = json!([{"name": "work", "prompt": "x"}, {"name": "test", "prompt": "x", "resources": ["db"], "checks": ["c"]},
+        {"name": "look", "type": "gate"}, {"name": "land", "prompt": "x", "resources": ["db"], "checks": ["c", "d"]}]);
+    put(
+        &stage,
+        &json!([{"id": "next", "prompt": "x", "status": "pending", "steps": steps}]),
+    );
+    let before = read(&stage.queue());
+    let period = ["insights", "--since", "2026-12-12 20:00", "--until"];
+    let until = |until| [&period[..], &[until]].concat();
+    let mut text = session(
+        &stage,
+        "herdr",
+        &[&["insights"], &until("2026-12-12 21:00")],
+    );
+    let lines = busy_hours(at("2026-12-12 20:10:00"));
+    history::append(&stage.home(), &lines).unwrap();
+    let commands: &[&[&str]] = &[
+        &until("2026-12-12 21:00"),
+        &until("2026-12-12 20:26"),
+        &[
+            "insights",
+            "--since",
+            "2026-12-12 20:11",
+            "--until",
+            "2026-12-12 20:26",
+        ],
+        &[
+            "insights",
+            "--since",
+            "2026-12-12 20:59",
+            "--until",
+            "2026-12-12 21:00:30",
+        ],
+        &until("2026-12-12 20:00"),
+        &until("2026-02-30 20:00"),
+        &["insights", "--since", "yesterday"],
+        &["insights", "--json", "--json"],
+        &["insights", "a"],
+    ];
+    text += &session(&stage, "herdr", commands);
+
+    // All slots were taken, others were ready, and nobody waited for long.
+    let begin = at("2026-12-12 20:10:00");
+    let line = |at: i64, event: &str, goal: &str, was: Option<&str>, state: Option<&str>| {
+        json!({"at": at, "event": event, "goal": goal, "was": was, "since": was.map(|_| begin), "step": "work", "index": 0,
+            "of": 4, "gate": false, "resources": [], "state": state, "commit": null, "ready": 1})
+    };
+    let mut lines: Vec<Value> = Vec::new();
+    for goal in ["a", "b"] {
+        lines.push(line(begin, "launch", goal, None, Some("starting")));
+    }
+    for goal in ["c", "d", "e"] {
+        lines.push(line(begin, "park", goal, None, Some("parked")));
+        lines.push(line(begin + 60, "remove", goal, Some("work/parked"), None));
+    }
+    for goal in ["a", "b"] {
+        lines.push(line(
+            begin + 1200,
+            "remove",
+            goal,
+            Some("work/starting"),
+            None,
+        ));
+    }
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &lines).unwrap();
+    text += &session(&stage, "herdr", &[&until("2026-12-12 20:30:00")]);
+    // The same from a version that did not count the goals that are ready
+    for line in &mut lines {
+        line["ready"] = Value::Null;
+    }
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &lines).unwrap();
+    text += &session(&stage, "herdr", &[&until("2026-12-12 20:30:00")]);
+
+    // Nobody worked, and the limit changed twice. Before the first daemon, it is that of the settings.
+    let mut parked: Vec<Value> = Vec::new();
+    for goal in ["c", "d", "e", "f", "g"] {
+        parked.push(line(begin, "park", goal, None, Some("parked")));
+        parked.push(line(
+            begin + 1200,
+            "remove",
+            goal,
+            Some("work/parked"),
+            None,
+        ));
+    }
+    for (after, limit) in [(300, 3), (600, 7)] {
+        parked.push(history::run(
+            begin + after,
+            1,
+            "0.7.0",
+            limit,
+            &BTreeMap::new(),
+        ));
+    }
+    write(
+        &stage.home().join("pefleet.conf"),
+        "PEFLEET_MAX_PARALLEL=7\n",
+    );
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &parked).unwrap();
+    text += &session(&stage, "herdr", &[&until("2026-12-12 20:30:00")]);
+
+    // A line is missing for most of the time.
+    let mut lines = busy_hours(at("2026-12-12 20:10:00"));
+    lines.retain(|line| line["at"].as_i64().unwrap() < at("2026-12-12 20:40:00"));
+    let last = json!({"at": at("2026-12-12 20:59:00"), "event": "done", "goal": "g9", "was": "look/gate", "since": at("2026-12-12 20:58:00"),
+        "step": "look", "index": 2, "of": 4, "gate": true, "resources": [], "state": null, "commit": null, "ready": 1});
+    lines.push(last);
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &lines).unwrap();
+    let commands = [until("2026-12-12 20:59"), until("2026-12-12 20:43")];
+    text += &session(&stage, "herdr", &commands.each_ref().map(|c| &c[..]));
+    expect("insights.txt", &text);
+    assert_eq!(read(&stage.queue()), before, "looking changes nothing");
+
+    let found = run(
+        &stage,
+        "herdr",
+        &[&until("2026-12-12 20:59")[..], &["--json"]].concat(),
+        "",
+    );
+    let found: Value = serde_json::from_str(&found.out).unwrap();
+    let keys: Vec<&String> = found.as_object().unwrap().keys().collect();
+    let expected = [
+        "from",
+        "to",
+        "complete",
+        "why_not",
+        "moved",
+        "known_secs",
+        "unknown_secs",
+        "limits",
+        "done",
+        "waiting",
+        "in_line",
+        "slots",
+        "person",
+        "steps",
+        "suggestions",
+    ];
+    assert_eq!(keys, expected);
+    assert_eq!(found["from"], at("2026-12-12 20:10:00"));
+}
+
 /// The same with tokens: stored, read from a session, and unknown
 #[test]
 fn what_times_says_about_tokens() {
@@ -534,6 +756,10 @@ fn what_add_says_and_writes() {
         ],
         &["add", "g", "x", "--nope"],
         &["add", "g", ""],
+        &["add", "g", "x", "--first", "--pipeline", "lost"],
+        &["add", "g", "x", "--first", "--ahead-of", "b"],
+        &["add", "g", "x", "--ahead-of", "nobody"],
+        &["add", "g", "x", "--ahead-of", "b"],
     ];
     let text = session(&stage, "herdr", commands);
     expect("add.txt", &(text + &left(&stage, "queue.json")));
@@ -667,6 +893,157 @@ fn what_urgent_says_and_writes() {
     text += &left(&stage, "pefleet.log");
     text += &left(&stage, "queue.json");
     expect("urgent.txt", &text);
+}
+
+#[test]
+fn what_change_says_and_writes() {
+    let stage = Stage::new();
+    let goal = |id: &str, status: &str| json!({"id": id, "prompt": "x", "status": status});
+    let with = |id: &str, after: Value| {
+        let mut goal = goal(id, "pending");
+        goal["after"] = after;
+        goal
+    };
+    let mut guide = with("guide", json!(["gone"]));
+    guide["passed"] = json!(1);
+    let goals = [
+        goal("old", "done"),
+        goal("line", "running"),
+        guide,
+        with("e2e", json!(["guide"])),
+        goal("tidy", "pending"),
+        goal("slow-test", "pending"),
+    ];
+    put(&stage, &json!(goals));
+    let commands: &[&[&str]] = &[
+        &["change", "tidy", "--after", "line,e2e", "--after", "guide"],
+        &[
+            "change",
+            "tidy",
+            "--after",
+            "e2e",
+            "--not-after",
+            "guide,old",
+        ],
+        &["change", "guide", "--after", "tidy"],
+        &["change", "guide", "--not-after", "gone"],
+        &["change", "slow-test", "--first"],
+        &["change", "slow-test", "--first"],
+        &["change", "tidy", "--ahead-of", "guide", "--prompt", "y"],
+        &["list"],
+        &["change", "line", "--after", "guide"],
+        &["change", "line", "--prompt", "y"],
+        &["change", "old", "--first"],
+        &["change", "nobody", "--first"],
+        &["change"],
+        &["change", "--first"],
+        &["change", "tidy"],
+        &["change", "tidy", "--after", ","],
+        &["change", "tidy", "--prompt", ""],
+        &["change", "tidy", "--first", "--ahead-of", "guide"],
+        &["change", "tidy", "--ahead-of"],
+        &["change", "tidy", "--before", "guide"],
+    ];
+    let mut text = session(&stage, "herdr", commands);
+    text += &left(&stage, "pefleet.log");
+    text += &left(&stage, "queue.json");
+    expect("change.txt", &text);
+}
+
+#[test]
+fn what_change_says_about_steps() {
+    let stage = Stage::new();
+    let pipeline = |name: &str, steps: &Value| {
+        let file = stage.home().join(format!("pipelines/{name}.json"));
+        write(&file, &steps.to_string());
+    };
+    let work = |name: &str| json!({"name": name, "prompt": "x"});
+    let lost = |name: &str| json!({"name": name, "prompt_file": format!("{name}.md")});
+    let review = json!({"name": "review", "type": "gate"});
+    pipeline("small", &json!([work("impl"), review, work("land")]));
+    pipeline("lost", &json!([work("impl"), lost("docs")]));
+    pipeline("old", &json!([lost("impl"), review, work("land")]));
+    let steps = json!([lost("impl"), work("suite"), review]);
+    let goals = json!([
+        {"id": "new", "prompt": "x", "status": "pending", "steps": steps},
+        {"id": "busy", "prompt": "x", "status": "running", "token": "t1", "workdir": "/w", "steps": steps},
+        {"id": "waits", "prompt": "x", "status": "waiting", "token": "t2", "workdir": "/w", "step": 1,
+            "prompted_step": 0, "steps": steps},
+    ]);
+    put(&stage, &goals);
+    let commands: &[&[&str]] = &[
+        // What was missing before does not count.
+        &["change", "busy", "--pipeline", "small"],
+        &["change", "busy", "--pipeline", "lost"],
+        &["change", "waits", "--pipeline", "old"],
+        &["change", "new", "--pipeline", "small", "--first"],
+        &["change", "new", "--pipeline", "small"],
+        &["change", "new", "--pipeline", "lost"],
+        &["change", "new", "--pipeline", "nothing"],
+        &["change", "new", "--pipeline", "small", "--pipeline", "lost"],
+    ];
+    let text = session(&stage, "herdr", commands);
+    expect("change-steps.txt", &text);
+}
+
+/// The last line of `change` is about git, so this has a repository.
+#[test]
+fn what_change_says_about_the_branch() {
+    let stage = Stage::new();
+    let repo = stage.dir.join("repo");
+    repository(&repo);
+    for branch in ["pefleet/one", "pefleet/two", "pefleet/own"] {
+        run_git(&repo, &["branch", branch]);
+    }
+    let goal = |id: &str, status: &str, more: Value| {
+        let mut goal = json!({"id": id, "prompt": "x", "status": status, "cwd": repo});
+        let keys = goal.as_object_mut().unwrap();
+        keys.extend(more.as_object().unwrap().clone());
+        goal
+    };
+    let goals = [
+        goal("one", "done", json!({})),
+        goal("two", "done", json!({})),
+        goal("later", "pending", json!({})),
+        goal("without", "done", json!({})),
+        goal("elsewhere", "pending", json!({"cwd": repo.join("sub")})),
+        goal("own", "pending", json!({})),
+        goal("based", "pending", json!({"base": "pefleet/two"})),
+        goal("under-way", "running", json!({"after": ["one"]})),
+        goal("a", "pending", json!({})),
+    ];
+    put(&stage, &json!(goals));
+    let commands: &[&[&str]] = &[
+        &["change", "a", "--after", "one"],
+        &["change", "a", "--after", "two"],
+        &["change", "a", "--after", "later"],
+        &["change", "a", "--after", "without"],
+        &["change", "a", "--after", "elsewhere"],
+        &["change", "a", "--not-after", "one,two,later,elsewhere"],
+        &["change", "a", "--not-after", "without"],
+        &["change", "own", "--after", "one"],
+        &["change", "based", "--after", "one"],
+        &["change", "under-way", "--not-after", "one"],
+        &["change", "a", "--prompt", "y"],
+    ];
+    let text = session(&stage, "herdr", commands);
+    expect("change-branch.txt", &text);
+
+    let last = |setting: &str, more: &str| {
+        let mut command = stage.command(executable(), "herdr");
+        command.args(["change", "later", "--after", more]);
+        command.env(setting, "0");
+        let out = outcome(&stage, command, "").out;
+        out.lines().last().unwrap().to_string()
+    };
+    assert_eq!(
+        last("PEFLEET_WORKTREE", "one"),
+        "The next round starts it (use run or tick if no daemon is running)"
+    );
+    assert_eq!(
+        last("PEFLEET_MERGE_AFTER", "two"),
+        "Its branch will start from main, without the work of any of them, because PEFLEET_MERGE_AFTER is 0"
+    );
 }
 
 #[test]

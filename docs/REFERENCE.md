@@ -19,6 +19,7 @@
 | `top [--from FILE] [--no-text] [--still] [--ascii]` | Show the queue on the whole screen, and keep up with it. `--no-text` leaves out what the workers run, and `--ascii` uses only characters that every terminal has. See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
 | `state [--span 3h] [--work]` | Print everything about the queue as one JSON object. See [The whole queue for other programs](REPORTS.md#the-whole-queue-for-other-programs) |
 | `times [id] [--tokens] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](REPORTS.md#where-the-time-goes). With `--tokens`, show what they have used. See [Tokens](REPORTS.md#tokens) |
+| `insights [--since TIME] [--until TIME] [--json]` | Show what goals under way waited for in a period, who had it, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](TEAM.md#sharing-with-a-team) |
 | `approve <id>` | Approve a gate. Refused during an errand |
@@ -28,12 +29,14 @@
 | `continue <id> [text]` | Resume a parked goal |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
+| `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
 | `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted |
 | `clean [id...]` | Remove the worktrees of finished goals |
 | `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](OPERATING.md#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
-| `extension run NAME\|./FILE [options]` | [Try a check or a watcher](EXTENSIONS.md#checks) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit (not with `--goal`), and `--for-real` lets it change what it says it changes |
+| `extension new NAME [--watch] [--python]` | Create a [check](EXTENSIONS.md#your-first-check) in `$PEFLEET_HOME/extensions/` that works at once, for you to change. With `--watch` a [watcher](EXTENSIONS.md#a-watcher), and with `--python` in Python instead of bash. It never overwrites a file |
+| `extension run NAME\|./FILE [options]` | [Try a check or a watcher](EXTENSIONS.md#trying-one) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit (not with `--goal`), and `--for-real` lets it change what it says it changes |
 | `help` | Show the usage |
 | `--version` | Print the version |
 
@@ -44,7 +47,7 @@ Options of `add`:
 | `--after a,b@STEP` | Dependencies, separated by commas. Repeatable |
 | `--resources r,s` | Resources, separated by commas. Repeatable |
 | `--steps-file JSON` | File with the steps |
-| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](TEAM.md#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
+| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](TEAM.md#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal until you use [`change --pipeline`](OPERATING.md#other-steps) |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
 | `--timeout-min N` | Timeout in minutes |
 | `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0` |
@@ -55,6 +58,7 @@ Options of `add`:
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex\|tmux` | Terminal for this goal |
 | `--ask-person` | No gate of this goal [opens by itself](GATES.md#gates-that-open-by-themselves) |
+| `--first`, `--ahead-of ID` | Put it ahead of all others, or of this one. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
 
@@ -80,7 +84,7 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 ## queue.json
 
-You can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](../examples/queue.sample.json) shows a complete queue.
+To change what a goal waits for, its prompt, its steps or its place, use [`change`](OPERATING.md#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](../examples/queue.sample.json) shows a complete queue.
 
 | Key | Meaning |
 |---|---|
@@ -114,6 +118,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
 | `released` | `true` at a gate with `hold` where the goal does not have its resources |
 | `urgent_at` | When a person marked the goal as [urgent](CONCEPTS.md#putting-a-goal-first). Absent if it is not |
+| `passed` | How often you have put another goal [ahead of this one](OPERATING.md#changing-a-goal-in-the-queue). Absent once it has started |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
 | `times` | How long the goal has spent where. See [Where the time goes](REPORTS.md#where-the-time-goes) |

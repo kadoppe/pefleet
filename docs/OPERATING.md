@@ -26,6 +26,20 @@ A session that is running already can get the name by hand. Type `/rename peflee
 
 From then on, `pefleet orchestrate` finds it while it is running, and also afterwards if it was started in the main checkout. Tell the agent about `pefleet help` yourself.
 
+### What an agent may change
+
+pefleet cannot tell an agent from a person, so this is an agreement and not a lock.
+
+**An agent may [change the goals](#changing-a-goal-in-the-queue) that it has added itself. For all others, it asks you first.**
+
+- A dependency is there for a reason that is not in the queue. Adding one costs time, and can change what the branch starts from. Taking one away can let a goal start without the work that it needs, so an agent should say what it was for before it uses `--not-after`.
+- `--first` and `--ahead-of` take the turn of somebody else's goal. An agent uses them, also with `add`, only if you have said what comes first.
+- `--pipeline` can drop a check that somebody relies on, such as a run of the tests. An agent uses it only after you have changed the pipeline or said so.
+- It reads the answer of the command, and tells you which goals have been passed or wait longer.
+- Workers do not change the queue, unless their goal says so.
+
+If you want to be asked each time, have the settings of your agent ask for `pefleet change`. `pefleet.log` has every change.
+
 ### Skills for Claude Code
 
 This repository has a plugin for Claude Code with two skills. They tell the agent you talk to how to work with pefleet:
@@ -43,7 +57,60 @@ Restart Claude Code after that. A version older than 2.1.292 needs two commands:
 
 - The agent uses them when they fit what you say. You can also type their names. They work in every session, also in one that you did not start with `orchestrate`.
 - **Approving stays your decision,** unless you tell the agent what it may approve. But it deals with parked goals by itself where no decision of yours is needed: it answers a worker from the text of the goal, lets it go on, sends it back to repair a mistake, or accepts a step that was finished late. It also sends back a design that only plans too much checking. It tells you about all of this. These are instructions to an agent and no lock: what it can do is up to your settings for Claude Code.
-- Claude Code does not update the plugin by itself. To get the latest version, run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and restart it.
+- **Updates:** auto-update is off by default for marketplaces that are not from Anthropic. To turn it on, run `/plugin` in Claude Code, go to the **Marketplaces** tab, select `pefleet` and turn auto-update on. Claude Code then updates the plugin after a session starts, and loads the new version at the next start at the latest. To update by hand, run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and restart Claude Code. The skills come from the branch `main` of this repository and not from a release, so updating pefleet itself does not update them.
+
+## Changing a goal in the queue
+
+```text
+$ pefleet change tidy --after checks-record,step-times
+tidy waits for clean-fixes, checks-record, step-times
+Waiting for: after:checks-record, after:clean-fixes, after:step-times
+Its branch will start from their work, in this order
+
+$ pefleet change slow-test --first
+slow-test is now ahead of line, guide (passed 2 times now), search
+These go first all the same, because they are further on: line
+Waiting for: slot
+```
+
+The daemon can go on meanwhile. All options of one call are done together, or none of them.
+
+| Option | What it does | Until when |
+|---|---|---|
+| `--after a,b@STEP` | The goal waits for these too. For a goal that is in `after` already, the new entry takes the place of the old one: `--after a@review` waits only until `a` is at `review` | It starts |
+| `--not-after a,b` | It no longer waits for these | Always. Once the goal has started, this only tidies `queue.json` |
+| `--prompt TEXT` | Another prompt. The answer has the old one, because the log does not | It starts |
+| `--pipeline NAME` | The steps that it has not begun, from this [pipeline](PIPELINES.md#shipped-pipelines-and-checks) | It is done, or has begun a step with `past_limit` |
+| `--first` | Ahead of all others that are not done | It is done |
+| `--ahead-of ID` | Directly ahead of this one, unless it is ahead already | It is done |
+
+`add` has `--first` and `--ahead-of` too.
+
+- **A place counts within a group** of [the order above](CONCEPTS.md#who-goes-first). So `--first` puts a new goal ahead of other new ones, and goals under way still go first. It needs a free slot like any other. [`urgent`](CONCEPTS.md#putting-a-goal-first) is for a goal that cannot wait for that. Among urgent goals, the place decides. `change` leaves the mark as it is.
+- **The order of `after` matters,** because the branch starts from the first one and the others are merged into it. New ones go to the end. The last line says what the branch will start from. Without a dependency, the goal starts without that work.
+- **A goal has started** as soon as a round launches it. From then on, its branch is there and its worker has the prompt, so use `reject` or `continue` with a text. One exception: if a goal was parked before it had a directory, for example because the results of two others cannot be merged, it can still be changed. That counts after `continue`.
+- **After `rm` of a goal that others wait for,** rounds do not run and nothing can be added. `--not-after` with the ID that is gone repairs it, for one goal after the other.
+- **pefleet counts how often a goal was passed** by others that you have put ahead of it. `list` shows `passed 2 times` under NOTE from the second time on, until the goal starts. It changes nothing about the order. Goals that go first because of the order above do not count.
+
+### Other steps
+
+A goal has its own copy of the steps, so an edit of a pipeline changes nothing for goals in the queue. `change --pipeline` gives them the new steps, one goal at a time:
+
+```text
+$ pefleet change search --pipeline quick-trunk
+quick-trunk is /home/me/app/.pefleet/pipelines/quick-trunk.json
+search: impl, await-review, land (gone: suite)
+It waits for a person at 2/3 await-review
+```
+
+- **What the goal has begun stays as it is.** After that comes what the pipeline has after the last of these steps. A goal that has not started gets the whole pipeline, and so does one after `reset`. After `continue` without its worker, a goal is `pending` too, but keeps its first step.
+- **A step that the goal only waits for has not begun.** If it is gone, the goal arrives at what comes in its place, as here. But it stays if a worker can have done something for it: it was given the step, you have sent the goal back there, or the goal was parked or taken over there. Only what happened since the goal came to the step counts. If you have approved it again, after a rejection or because it went [back to its gate](PIPELINES.md#back-to-the-gate), the step after the gate has not begun.
+- **A gate that the goal has come to stays, with its own [conditions](GATES.md#gates-that-open-by-themselves).** If they are being asked, the answer still counts. The goal then goes on with the new steps.
+- **The checks of a step go with it.** Without `suite`, nobody runs all tests.
+- **Later steps must not need what a step that is gone would have written.** The request of `land` can name a file of `suite`, for example. pefleet cannot see that, so look at the requests of the pipeline.
+- If another goal waits for a step that would go, the change is refused. The answer says what to change first.
+- The first line says which file was read. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
+- A changed request in `prompts/` needs no command. It is read when the step begins.
 
 ## The daemon
 

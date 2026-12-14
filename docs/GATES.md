@@ -64,7 +64,7 @@ The gate is the only place to switch it on. Goals get a copy of their steps from
 
 ### Conditions of your own
 
-A condition is an executable file below `$PEFLEET_HOME/extensions/gate/`, and its name in `approve_if` begins with `gate/`. No other extension is accepted there, because the `0` of a check does not mean that nobody has to look. It is run and limited in time like a check, and gets [the same variables](EXTENSIONS.md#checks). `PEFLEET_STEP` is the gate, and `PEFLEET_STEP_COMMIT` the commit to judge.
+A condition is an executable file below `$PEFLEET_HOME/extensions/gate/`, and its name in `approve_if` begins with `gate/`. No other extension is accepted there, because the `0` of a check does not mean that nobody has to look. It is run and limited in time like a check, and gets [the same variables](EXTENSIONS.md#variables). `PEFLEET_STEP` is the gate, and `PEFLEET_STEP_COMMIT` the commit to judge.
 
 | Exit code | Meaning |
 |---|---|

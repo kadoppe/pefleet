@@ -2,6 +2,7 @@
 //! `rules.rs` says what a goal holds and needs by itself.
 
 use crate::config::Config;
+use crate::event::Spot;
 use crate::queue::{Goal, Queue};
 use crate::rules::full;
 use crate::status::Status;
@@ -109,6 +110,57 @@ impl Queue {
         line.filter(|(other, g)| g.id() != goal.id() && *other < rank)
             .map(|(_, g)| g)
             .collect()
+    }
+
+    /// Move a goal ahead of others. Gives back those that it has passed and that are not done, in their order. Those that
+    /// have not started count it. Nothing happens if it is there already.
+    pub(crate) fn put_ahead(&mut self, id: &str, spot: &Spot) -> Vec<String> {
+        let is_done = |g: &Goal| matches!(g.status(), Status::Done { .. });
+        let position = |found: &dyn Fn(&Goal) -> bool| self.goals.iter().position(found);
+        let to = match spot {
+            Spot::First => position(&|g| g.id() != id && !is_done(g)),
+            Spot::AheadOf(other) => position(&|g| g.id() == other),
+        };
+        let (Some(from), Some(to)) = (position(&|g| g.id() == id), to) else {
+            return Vec::new();
+        };
+        if from <= to {
+            return Vec::new();
+        }
+        self.goals[to..=from].rotate_right(1);
+        let passed = self.goals[to + 1..=from].iter_mut();
+        let passed = passed.filter(|g| !is_done(g));
+        passed
+            .map(|g| {
+                if g.not_started() {
+                    g.set("passed", g.passed() + 1);
+                }
+                g.id().to_string()
+            })
+            .collect()
+    }
+
+    /// How often a goal was passed counts until it starts, in whatever way it does.
+    pub(crate) fn end_counts(&mut self) {
+        let started = self.goals.iter_mut().filter(|g| !g.not_started());
+        started.for_each(|g| g.del(&["passed"]));
+    }
+
+    /// Which of these are in line at the moment and go before a goal wherever it is in the queue: the urgent ones, and
+    /// those that are further on
+    pub(crate) fn first_all_the_same<'a>(
+        &self,
+        goal: &Goal,
+        among: &'a [String],
+        config: &Config,
+    ) -> (Vec<&'a str>, Vec<&'a str>) {
+        let line = self.in_line(None, config);
+        let before = among.iter().filter(|id| {
+            let mut line = line.iter();
+            line.any(|((class, _), g)| g.id() == **id && *class < goal.class())
+        });
+        let is_urgent = |id: &&str| self.goal(id).is_some_and(Goal::is_urgent);
+        before.map(String::as_str).partition(is_urgent)
     }
 
     /// What the goal cannot have: the resources of which others hold all places, or would if each goal in `ahead`

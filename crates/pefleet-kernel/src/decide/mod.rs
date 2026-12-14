@@ -1,5 +1,6 @@
 //! What each event does to the queue, and what has to be done after that.
 
+mod change;
 mod check;
 mod conditions;
 mod goals;
@@ -181,9 +182,26 @@ pub fn decide(
         } => work.accept(goal, seen.as_ref(), facts, checks)?,
         Event::AskPerson { goal } => work.ask_person(goal)?,
         Event::Finish { goal } => work.mark(goal, "done")?,
-        Event::Reset { goal } => work.mark(goal, "pending")?,
+        Event::Reset { goal } => work.reset(goal)?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
-        Event::Add { goal } => work.add(goal)?,
+        Event::Add { goal, place } => work.add(goal, place.as_ref())?,
+        Event::Change {
+            goal,
+            after,
+            not_after,
+            prompt,
+            place,
+            steps,
+            pipeline,
+        } => work.change(&change::Wish {
+            id: goal,
+            after,
+            not_after,
+            prompt: prompt.as_deref(),
+            place: place.as_ref(),
+            steps: steps.as_ref(),
+            pipeline,
+        })?,
         Event::Adopt {
             goal,
             at,
@@ -211,6 +229,7 @@ pub fn decide(
         Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
         Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
+    work.queue.end_counts();
     let sent_back = matches!(event, Event::Reject { .. });
     times::record(queue, &mut work.queue, sent_back, now);
     usage::record(queue, &mut work.queue);
