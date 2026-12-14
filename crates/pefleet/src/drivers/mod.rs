@@ -642,6 +642,18 @@ pub trait Harness: Send + Sync {
     /// The latest session with this name that was started in this directory and is none of the running ones.
     fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String>;
 
+    /// The variable by which an agent of this kind tells its commands in which session they run. The programs that a
+    /// command of pefleet starts in turn do not get it: they may act for somebody else, and long after it.
+    fn session_variable(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The session that has run a command with these variables, if an agent of this kind says so. It goes into the log,
+    /// so it is on one line and without blanks.
+    fn asker(&self, _variable: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        None
+    }
+
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
 }

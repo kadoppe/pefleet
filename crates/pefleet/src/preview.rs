@@ -184,7 +184,7 @@ impl Answered<'_> {
         let queue = Queue::from_json(json!({"version": 1, "goals": [goal]})).map_err(cannot)?;
         let only = |queue: &Queue| queue.goals()[0].clone();
         let decided = decide(&queue, &event(&only(&queue)), self.config, now());
-        let Decision { queue, effects } = decided.map_err(|refusal| cannot(refusal.text))?;
+        let Decision { queue, effects, .. } = decided.map_err(|refusal| cannot(refusal.text))?;
         Ok((only(&queue), effects))
     }
 }

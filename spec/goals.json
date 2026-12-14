@@ -75,6 +75,7 @@
       "at": 1,
       "commit": "abc"
     },
+    "own": true,
     "added": [
       {
         "id": "n",
@@ -1290,6 +1291,186 @@
     },
     "event": {"type": "retire", "goal": "a"},
     "refuse": {"kind": "no", "text": "cannot read queue.json: b: resources: not an array of strings"}
+  },
+  {
+    "name": "work is taken over at a gate with a note for the person, who hears of it",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one"},
+          {"name": "look", "type": "gate", "note": "read it"}
+        ]
+      },
+      "at": 1,
+      "commit": "abc",
+      "note": "why"
+    },
+    "own": true,
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one"},
+          {"name": "look", "type": "gate", "note": "read it"}
+        ],
+        "step": 1,
+        "adopted": {"at": 10000, "note": {"gate": "look", "text": "why"}},
+        "status": "gate",
+        "gate_since": 10000,
+        "reached": {"look": {"at": 10000, "commit": "abc"}}
+      }
+    ],
+    "do": [
+      {"log": "ADOPT n: at 2/2 look (gate), branch feature"},
+      {"notify": {"title": "pefleet: n is waiting at a gate", "body": "2/2 look  why; read it"}}
+    ]
+  },
+  {
+    "name": "a goal at a gate is not parked, so the reason has another name there",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one"},
+          {"name": "look", "type": "gate", "note": "read it"}
+        ]
+      },
+      "at": 1,
+      "commit": "abc",
+      "park": "why"
+    },
+    "refuse": {"kind": "no", "text": "look is a gate, where the goal waits for a person anyway. Use --note to say what they have to decide"}
+  },
+  {
+    "name": "a note is for a gate",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "steps": [
+          {"name": "one", "prompt": "do one"},
+          {"name": "look", "type": "gate", "note": "read it"}
+        ]
+      },
+      "at": 0,
+      "commit": "abc",
+      "note": "why"
+    },
+    "refuse": {"kind": "no", "text": "one is a work step, and a note is for a gate. Use --park to stop there with a reason"}
+  },
+  {
+    "name": "approved in the same second: the note was for that gate, and the next one does not have it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 10000, "adopted": {"at": 10000, "note": {"gate": "look", "text": "why"}},
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "note": "read it"},
+            {"name": "again", "type": "gate"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "step": 2,
+          "adopted": {"at": 10000},
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        }
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"log": "GATE a: waiting for a person at 3/3 again"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/3 again"}}
+    ]
+  },
+  {
+    "name": "rejected: the feedback has taken the place of the note, also if the goal comes back to this gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 10000, "adopted": {"at": 10000, "note": {"gate": "look", "text": "why"}},
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "note": "read it"},
+            {"name": "again", "type": "gate"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "no", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "adopted": {"at": 10000},
+          "feedback": [{"step": "one", "from": "look", "text": "no", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a person starts it anew: the note goes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "gate", "step": 1, "gate_since": 10000, "adopted": {"at": 10000, "note": {"gate": "look", "text": "why"}},
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "note": "read it"},
+            {"name": "again", "type": "gate"}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "reset", "goal": "a"},
+    "change": {
+      "a": {
+        "set": {"status": "pending", "marked_by_human_at": 10000, "adopted": {"at": 10000}},
+        "unset": ["step"]
+      }
+    },
+    "do": [{"log": "MARK a: set to pending by a person"}]
   },
   {
     "name": "a goal is added ahead of all others",

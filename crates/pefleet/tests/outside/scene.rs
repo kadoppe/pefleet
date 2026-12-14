@@ -219,6 +219,18 @@ impl Scene {
         run_git(&self.dir(), &words)
     }
 
+    /// Work that somebody has begun without pefleet: a branch with one commit, in a worktree beside the repository. Gives
+    /// back the path of that.
+    #[track_caller]
+    pub fn existing_work(&self, branch: &str) -> String {
+        let place = format!("../{branch}");
+        self.git(&format!("worktree add -q -b {branch} {place}"));
+        write(&self.dir().join(&place).join("old.txt"), "old\n");
+        self.git(&format!("-C {place} add old.txt"));
+        self.git(&format!("-C {place} commit -q -m old"));
+        place
+    }
+
     /// The commit that a branch is at
     #[track_caller]
     pub fn tip(&self, branch: &str) -> String {

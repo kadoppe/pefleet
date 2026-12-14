@@ -156,7 +156,8 @@ Git has to ignore `.model-cache` without a slash at the end of the pattern, beca
 ```bash
 # The pull requests are open and wait for a review. Keep the agent and its conversation
 pefleet adopt search "Build the search API" --pipeline full-pr --at await-review \
-  --branch feature/search --worktree ../search --agent searcher --base origin/main
+  --branch feature/search --worktree ../search --agent searcher --base origin/main \
+  --note "Decide whether the new index may stay"
 
 # Only a branch is left. A new worker goes on with the implementation
 pefleet adopt tags "Add tags to bookmarks" --pipeline quick-pr --at impl --branch feature/tags
@@ -164,7 +165,7 @@ pefleet adopt tags "Add tags to bookmarks" --pipeline quick-pr --at impl --branc
 
 `--at` names a gate or a work step:
 
-- At a gate, the goal waits there for you.
+- At a gate, the goal waits there for you. With `--note TEXT`, you also get a notification with that text, and the text stands before the note of the gate in `list`, `gates` and `state`. It is about this one stop: after `approve` or `reject`, it is gone, also if the goal comes back to the gate.
 - At a work step, it is `waiting`, and the next round gives that step to the worker.
 - At a work step with `--park REASON`, it is parked there. `list` shows the reason. `continue` gives the whole step to the worker. `accept` works only after that, because the worker has not declared anything to pefleet yet.
 
@@ -178,6 +179,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 | `--worktree PATH` | The worktree of the work. It is used where it is. Without it, the next work step creates one at the usual place |
 | `--agent NAME\|PANE` | A running agent in that worktree, by its name or its pane ID. Herdr only. pefleet renames it to `pf-<goal ID>`. Without it, the next work step starts a new worker. Until then, there is nobody for errands, so the watchers of a gate do not run |
 | `--park REASON` | Park the goal at the work step |
+| `--note TEXT` | At a gate: what the person has to decide, or why the work was taken over |
 | `--base REF` | The branch the work is meant for, such as `origin/main`. Defaults to `PEFLEET_BASE`. With `HEAD`, that is the branch checked out in the main checkout |
 | `--base-commit SHA` | Where the branch started. Defaults to the commit it shares with the base |
 | `--asked WATCHER=KEY` | An [errand](EXTENSIONS.md#watching-goals-that-wait) that the worker has had before. It is not sent again. Repeatable |

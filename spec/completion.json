@@ -568,6 +568,7 @@
       "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "abc"},
       "token": "t2"
     },
+    "own": false,
     "change": {
       "a": {
         "set": {"status": "gate", "step": 1, "gate_since": 10000, "reached": {"look": {"at": 10000, "commit": "abc"}}}

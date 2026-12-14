@@ -18,6 +18,7 @@ pub(super) struct Adoption<'a> {
     pub at: usize,
     pub commit: &'a str,
     pub park: Option<&'a str>,
+    pub note: Option<&'a str>,
     pub asked: &'a [Asked],
     pub agent: Option<&'a AdoptedAgent>,
     pub uses_place: Option<&'a str>,
@@ -84,8 +85,19 @@ impl Work<'_> {
                 "the goal {other} uses the branch {branch}"
             )));
         }
-        if self.goal(&id).step(new.at).is_none() {
+        let Some(step) = self.goal(&id).step(new.at) else {
             return Err(Refusal::no(format!("there is no step {}", new.at)));
+        };
+        let name = step.name();
+        if step.is_gate() && new.park.is_some() {
+            return Err(Refusal::no(format!(
+                "{name} is a gate, where the goal waits for a person anyway. Use --note to say what they have to decide"
+            )));
+        }
+        if !step.is_gate() && new.note.is_some() {
+            return Err(Refusal::no(format!(
+                "{name} is a work step, and a note is for a gate. Use --park to stop there with a reason"
+            )));
         }
 
         let asked: Vec<Value> = new.asked.iter().map(|a| json!(a)).collect();
@@ -100,6 +112,7 @@ impl Work<'_> {
                 new.at,
                 new.commit,
                 new.park.unwrap_or_default(),
+                new.note,
                 &asked,
                 now,
             );
@@ -130,6 +143,11 @@ impl Work<'_> {
             )
         });
         self.log(format!("ADOPT {id}: at {place}, branch {branch}{agent}"));
+        // Whoever writes a note wants somebody to read it.
+        if new.note.is_some() {
+            let (_, body) = self.gate_in_words(&id);
+            self.notify_gate(&id, body);
+        }
         Ok(())
     }
 

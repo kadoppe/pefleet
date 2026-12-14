@@ -38,6 +38,7 @@ Every file except `states.json`, `views.json`, `problems.json` and `insights.jso
 | `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
+| `own` | Whether the event is a command, so that whoever gave it has read what went into the log. Cases that do not name it say nothing about it |
 | `refuse` | In place of the keys above, from `change` on: the event is refused, and the queue stays as it is |
 
 Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
@@ -141,6 +142,8 @@ and at least one of these:
 | `claimable` | The goals that can start or resume as far as resources go, in the order of the line. This does not count slots |
 | `waits_for` | For each goal named that has not started or waits for its turn: what it waits for, as `list` shows it. Empty if the next round starts it |
 | `waits` | For each goal named: the same as objects, as `pefleet state` prints them. `waits_for` has a text only once, for example if a goal waits behind the same one for two resources |
+| `for_person` | For each goal named: what it waits for that only a person can do, and since when: `dialog`, `gate`, `park` or `ready`, with a time or `null`. The whole is `null` if there is nothing |
+| `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step |
 | `holds_up` | For each goal named: the others that cannot go on before it does, also because of goals in between. In the order of the queue |
 | `order` | The goals that wait for their turn, the next one first, without those that need something that only a person can free. Others have to come first for some of them, or a slot is missing |
 | `bottleneck` | What most goals in line wait for in the end, as `pefleet state` prints it, or `null` |

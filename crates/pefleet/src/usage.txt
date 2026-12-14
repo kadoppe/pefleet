@@ -21,6 +21,7 @@ Usage: pefleet <command> [arguments]
                              --worktree PATH     a worktree that exists
                              --agent NAME|PANE   a running agent of Herdr that works in it
                              --park REASON       park it there instead of going on
+                             --note TEXT         at a gate: what the person has to decide
                              --base-commit SHA   where the branch started
                              --asked WATCHER=KEY an errand that was tried before (repeatable)
                              and from add: --resources --timeout-min --cwd --base --copy --setup

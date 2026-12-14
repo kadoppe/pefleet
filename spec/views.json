@@ -1765,5 +1765,84 @@
     },
     "order": ["b", "c", "d"],
     "bottleneck": {"kind": "person", "name": "a", "goals": ["b", "c", "d"], "since": 9100}
+  },
+  {
+    "name": "what only a person can do: a gate cannot be approved during an errand, so a dialog of its worker comes first",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "works", "prompt": "x", "status": "running", "started_at": 9000},
+        {"id": "asks", "prompt": "x", "status": "running", "started_at": 9000, "dialog_since": 9950},
+        {
+          "id": "gate", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}]
+        },
+        {
+          "id": "errand", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "errand": {"key": "k", "watcher": "w/x", "text": "fix", "at": 9200, "sent_at": 9201}
+        },
+        {
+          "id": "errand-asks", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100, "dialog_since": 9950,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "errand": {"key": "k", "watcher": "w/x", "text": "fix", "at": 9200, "sent_at": 9201}
+        },
+        {
+          "id": "conditions", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9100,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "approve_if": ["c/a"]}],
+          "conditions": {"gate": "look", "since": 9100, "state": "due"}
+        },
+        {"id": "parked", "prompt": "x", "status": "park", "park_reason": "why", "parked_at": 9300},
+        {"id": "ready", "prompt": "x", "status": "park", "park_reason": "why", "parked_at": 9300, "done_ready_at": 9400},
+        {"id": "unknown", "prompt": "x", "status": "park", "park_reason": "why"},
+        {"id": "done", "prompt": "x", "status": "done", "done_at": 9000},
+        {
+          "id": "done-asks", "prompt": "x", "status": "done", "done_at": 9000, "dialog_since": 9950,
+          "errand": {"key": "k", "watcher": "w/x", "text": "fix", "at": 9200, "sent_at": 9201}
+        }
+      ]
+    },
+    "for_person": {
+      "works": null,
+      "asks": ["dialog", 9950],
+      "gate": ["gate", 9100],
+      "errand": ["gate", 9100],
+      "errand-asks": ["dialog", 9950],
+      "conditions": null,
+      "parked": ["park", 9300],
+      "ready": ["ready", 9300],
+      "unknown": ["park", null],
+      "done": null,
+      "done-asks": ["dialog", 9950]
+    }
+  },
+  {
+    "name": "the note of whoever took a goal over is about one stop at one gate. Another version can have left it behind",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "here", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "note": "read it"}]
+        },
+        {
+          "id": "silent", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}]
+        },
+        {
+          "id": "later", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9500, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "note": "read it"}]
+        },
+        {
+          "id": "elsewhere", "prompt": "x", "status": "gate", "step": 1, "gate_since": 9000, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "other", "type": "gate"}]
+        },
+        {
+          "id": "done", "prompt": "x", "status": "done", "step": 1, "gate_since": 9000, "adopted": {"at": 9000, "note": {"gate": "look", "text": "why"}},
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}]
+        }
+      ]
+    },
+    "gate_note": {"here": "why; read it", "silent": "why", "later": "read it", "elsewhere": null, "done": null}
   }
 ]

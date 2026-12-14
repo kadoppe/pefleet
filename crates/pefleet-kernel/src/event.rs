@@ -261,6 +261,9 @@ pub enum Event {
         /// Park the goal there, for this reason
         #[serde(default)]
         park: Option<String>,
+        /// What the person has to know who decides at the gate
+        #[serde(default)]
+        note: Option<String>,
         /// Errands that were tried before
         #[serde(default)]
         asked: Vec<Asked>,
@@ -314,6 +317,48 @@ pub enum Event {
         goal: String,
         answers: Answers,
     },
+}
+
+impl Event {
+    /// Does somebody who gave a command get the answer? Not if a file or a program has decided. Each new event has to be
+    /// named here, because nobody hears again of what follows from a command of their own.
+    pub(crate) fn is_command(&self) -> bool {
+        match self {
+            Event::Approve { by, .. } | Event::Reject { by, .. } => by.kind() == By::Person,
+            // With a stamp, this is a round that cleans up.
+            Event::Clean { seen, .. } => seen.is_none(),
+            Event::Continue { .. }
+            | Event::Accept { .. }
+            | Event::AskPerson { .. }
+            | Event::Finish { .. }
+            | Event::Reset { .. }
+            | Event::Urgent { .. }
+            | Event::Add { .. }
+            | Event::Change { .. }
+            | Event::Adopt { .. }
+            | Event::Remove { .. } => true,
+            Event::Start {}
+            | Event::Learned { .. }
+            | Event::Launched { .. }
+            | Event::LaunchFailed { .. }
+            | Event::LaunchPutOff { .. }
+            | Event::Delivered { .. }
+            | Event::NotDelivered { .. }
+            | Event::Recovered { .. }
+            | Event::Observed { .. }
+            | Event::StartCheck { .. }
+            | Event::CheckAnswered { .. }
+            | Event::CheckOver { .. }
+            | Event::Look { .. }
+            | Event::WatchAnswered { .. }
+            | Event::AskConditions { .. }
+            | Event::ConditionsAnswered { .. }
+            | Event::Cleaned { .. }
+            | Event::Keep { .. }
+            | Event::Retire { .. }
+            | Event::Counted { .. } => false,
+        }
+    }
 }
 
 /// Where a goal is put in the queue. The order of all others stays. In JSON: `"first"` or `{"ahead_of": "b"}`

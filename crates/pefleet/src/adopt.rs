@@ -23,7 +23,7 @@ use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
+const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--note TEXT] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
 
 /// What the person has said
 #[derive(Default)]
@@ -36,6 +36,7 @@ struct Wish<'a> {
     worktree: Option<&'a str>,
     agent: Option<&'a str>,
     park: Option<&'a str>,
+    note: Option<&'a str>,
     base: &'a str,
     base_commit: &'a str,
     asked: Vec<&'a str>,
@@ -83,6 +84,7 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             "--worktree" => wish.worktree = given()?,
             "--agent" => wish.agent = given()?,
             "--park" => wish.park = Some(value),
+            "--note" => wish.note = given()?,
             "--base" => wish.base = value,
             "--base-commit" => wish.base_commit = value,
             "--asked" => wish.asked.push(value),
@@ -139,15 +141,8 @@ fn position(wish: &Wish) -> Result<usize, Failure> {
     let Some(found) = found else {
         return told(format!("there is no step {at}"));
     };
-    if let Some(reason) = wish.park {
-        if reason.is_empty() {
-            return told("--park needs a reason");
-        }
-        if get(&items(&wish.steps)[found], "type") == "gate" {
-            return told(format!(
-                "{at} is a gate, where the goal waits for a person anyway. Leave out --park"
-            ));
-        }
+    if wish.park == Some("") {
+        return told("--park needs a reason");
     }
     Ok(found)
 }
@@ -570,6 +565,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         at,
         commit: found.tip.clone(),
         park: wish.park.map(String::from),
+        note: wish.note.map(String::from),
         asked,
         agent: None,
         uses_place: worktree.and_then(|place| uses_place(settings, &queue, place)),

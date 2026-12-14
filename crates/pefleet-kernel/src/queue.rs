@@ -332,7 +332,7 @@ impl Goal {
     pub fn int(&self, key: &str) -> i64 {
         int(self.get(key))
     }
-    fn time(&self, key: &str) -> Option<Time> {
+    pub(crate) fn time(&self, key: &str) -> Option<Time> {
         Some(self.get(key)).filter(|v| v.is_number()).map(int)
     }
 
@@ -506,6 +506,25 @@ impl Goal {
             }),
             _ => None,
         }
+    }
+    /// What somebody has noted for the person at this gate when they took the work over. It is about that one stop. A
+    /// version that knows nothing of it can have left it behind.
+    pub fn stop_note(&self) -> Option<String> {
+        let adopted = self.get("adopted");
+        let note = get(adopted, "note");
+        let current = matches!(self.status(), Status::Gate { .. })
+            && get(note, "gate") == &self.step_name()
+            && json::same(get(adopted, "at"), self.get("gate_since"));
+        let text = get(note, "text").as_str().filter(|_| current)?;
+        Some(text.into())
+    }
+    /// What the person at the current gate has to know: the above, and what the pipeline says
+    pub fn gate_note(&self) -> Option<String> {
+        let step = self.cur_step();
+        let of_step = step.as_ref().map(|step| step.get("note"));
+        let of_step = of_step.filter(|note| json::truthy(note)).map(json::text);
+        let notes: Vec<String> = self.stop_note().into_iter().chain(of_step).collect();
+        (!notes.is_empty()).then(|| notes.join("; "))
     }
     /// Are the conditions of the gate due, or being asked? Until that is over, no person has been told of the stop.
     pub fn asks_conditions(&self) -> bool {

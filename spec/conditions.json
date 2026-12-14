@@ -1041,6 +1041,7 @@
       "head": "abcdef0123",
       "uncommitted": 0
     },
+    "own": false,
     "change": {
       "a": {
         "set": {
@@ -1154,6 +1155,7 @@
       "head": "abcdef0123",
       "uncommitted": 0
     },
+    "own": false,
     "change": {
       "a": {
         "set": {

@@ -1622,6 +1622,17 @@ forgotten in the background would otherwise keep the next one from running. Each
 began, and while both run, both tell the same. What the forgotten one tells while no other runs reaches
 nobody. That is why a new agent begins with the goals that wait now.
 
+An agent that waits in the background also acts in the foreground, and what its own command brings about is no news to
+it. So the log says who gave a command, right behind what that command has decided, and the one that waits leaves out
+its own. Who that is comes from the agent itself, which names its session to every command that it runs. That needs no
+setting, and it tells two agents on one queue apart, and a person from both. A mark that only said "a command" would
+hide the approval of a person in another terminal. The programs that the orchestrator starts do not inherit the name:
+they can outlive the command, and a person who answers through one of them is not that agent. If the command moved the position on, it would hide it from
+everybody, and a wait that runs already would not notice. Where the session is unknown, the event is told: one that
+is told twice costs little, and one that is never told costs a lot. For the same reason, only the decision of the
+command itself counts, and not what comes of it later. Programs get everything, because one that an agent has
+started may pass the events on to somebody else.
+
 Which events count follows from one rule: those for which a person gets a notification, and those that say
 that something went wrong or came to its end. A gate that opened without a person is there too, because no notification
 tells of it. A nudge is not among them, because the orchestrator deals
@@ -1636,6 +1647,10 @@ code then needs no special case. The commits of the earlier steps are not known,
 current one. That is not history, but it keeps the promise that goals which build on such a step
 start from a fixed commit. Nothing else is made up: there is no token and no request, so nobody can
 accept a step that the worker was never given.
+
+Whoever takes work over often knows why it needs a person now. At a work step, the goal can be parked with that reason.
+At a gate, it waits for a person anyway, so the reason becomes a note beside the one of the pipeline. It belongs to that
+one stop, and not to the step: once the person has decided, it is answered, and after a rejection the work is another.
 
 An agent is taken over by renaming it, because the orchestrator finds workers by a name that follows
 from the goal ID. The terminal guarantees that the name is unique, so the rename is also the claim.

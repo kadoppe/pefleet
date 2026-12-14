@@ -25,7 +25,7 @@ use crate::drivers::include::Include;
 use crate::drivers::program::Program;
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{PlainDirectory, Worktrees};
-use crate::drivers::{Limits, Need, Terminal, Tool, Workspace};
+use crate::drivers::{Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
@@ -225,6 +225,11 @@ pub fn load(given: &Given, kept: Kept) -> Result<Loaded, Stop> {
     let mut settings =
         Settings::with_project(place.cwd.clone(), set, project, values).map_err(Stop::Failure)?;
     settings.executable = lasting(&given.executable, &given.dir);
+    // A daemon lives on, and so may what it starts. A person who answers a notification is not the agent that has
+    // started the daemon. The settings keep what was given, for this command itself.
+    let session = settings.harness().session_variable();
+    let session = session.filter(|name| given.environment.contains_key(OsStr::new(name)));
+    environment.extend(session.map(|name| (name.into(), None)));
     let other = place.other(&settings.home);
     let brought = other.as_ref().map(|it| place.tracked(it));
     let brought = brought.transpose().map_err(Stop::Failure)?.flatten();

@@ -7,7 +7,20 @@ use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, minutes, object_at};
 use crate::status::{Phase, Status, Time};
 use crate::waits::{Wait, sorted};
+use serde::Serialize;
 use serde_json::{Value, json};
+
+/// What a goal waits for that only a person can do
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForPerson {
+    /// To answer the worker in its terminal
+    Dialog,
+    Gate,
+    Park,
+    /// Parked, but it meets its completion conditions by now
+    Ready,
+}
 
 /// Split a dependency: `ID` or `ID@STEP`
 pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
@@ -380,6 +393,26 @@ impl Goal {
         (matters && since > 0).then_some(since)
     }
 
+    /// What only a person can do for the goal, and since when, as far as its status says. Nobody can approve a gate
+    /// before its errand has ended, so a dialog comes first. An errand without a dialog does not count here.
+    pub fn for_person(&self) -> Option<(ForPerson, Option<Time>)> {
+        if let Some(since) = self.at_dialog() {
+            return Some((ForPerson::Dialog, Some(since)));
+        }
+        match self.status() {
+            Status::Gate { .. } if self.asks_conditions() => None,
+            Status::Gate { since, .. } => Some((ForPerson::Gate, since)),
+            Status::Park { ready_at, .. } => {
+                let what = match ready_at {
+                    Some(_) => ForPerson::Ready,
+                    None => ForPerson::Park,
+                };
+                Some((what, self.time("parked_at")))
+            }
+            _ => None,
+        }
+    }
+
     /// Feedback for the current step that the worker has not been given yet
     pub fn pending_feedback(&self) -> Vec<&Value> {
         let step = self.cur_step();
@@ -479,6 +512,7 @@ impl Goal {
         at: usize,
         commit: &str,
         reason: &str,
+        note: Option<&str>,
         asked: &[Value],
         now: Time,
     ) {
@@ -506,6 +540,10 @@ impl Goal {
         if self.is_gate() {
             // The caller refuses if another goal has what this one would hold.
             self.enter_gate(now, &[]);
+            if let Some(note) = note {
+                let note = json!({"gate": self.step_name(), "text": note});
+                self.object("adopted").insert("note".into(), note);
+            }
         } else if !reason.is_empty() {
             self.set("status", "park");
             self.set("park_reason", reason);
@@ -844,6 +882,7 @@ impl Queue {
             }
             g.push("approvals", approval);
             g.del(&["gate_since", "released", "conditions", "look"]);
+            g.del_in("adopted", "note");
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
@@ -921,6 +960,7 @@ impl Queue {
                 "idle_since",
                 "park_reason",
             ]);
+            g.del_in("adopted", "note");
         });
     }
 
