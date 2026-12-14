@@ -251,7 +251,7 @@ fn a_person_can_open_a_goal_and_go_back() {
         pty.wait_until_it_shows(view);
         for (key, shown) in [
             (&b"\x1b[B\x1bOB"[..], view),
-            (b"\r", "the worker asks which format to accept"),
+            (b"\r", "impl, step 1 of 4"),
             (b"\x1b", view),
             (b"?", "draw everything again"),
         ] {

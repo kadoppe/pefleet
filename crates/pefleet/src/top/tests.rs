@@ -1048,3 +1048,106 @@ fn only_ascii_is_left_if_the_terminal_can_show_no_more() {
     let legend = grid.cell(x - 2, y).unwrap();
     assert_eq!((legend.ch, legend.bg), (' ', BLUE));
 }
+
+#[test]
+fn a_goal_in_two_parts_does_not_stop_the_choice() {
+    let mut jam = jam();
+    // Its check does not end, so it needs a person and waits all the same.
+    let need = json!({"why": "check", "since": null, "text": "x", "gate": null, "commit": null});
+    let goals = goals_of(&mut jam);
+    let cart = goals.iter_mut().find(|goal| goal["goal"] == "cart");
+    cart.unwrap()["needs_person"] = need;
+    let mut person = Person::default();
+    for size in [(80, 24), (120, 24)] {
+        press(&jam, size, &mut person, &[Key::Down; 40]);
+        let chosen = person.chosen.take();
+        let last = press(&jam, size, &mut person, &[]).choices.pop();
+        assert_eq!(chosen, last);
+    }
+}
+
+#[test]
+fn enter_opens_only_what_is_marked() {
+    let mut object = object();
+    let mut person = Person::default();
+    press(&object, (80, 24), &mut person, &[Key::Down]);
+    goals_of(&mut object).retain(|goal| goal["goal"] != "pager");
+    press(&object, (80, 24), &mut person, &[Key::Enter]);
+    assert_eq!(person.pages, []);
+}
+
+#[test]
+fn many_reasons_leave_room_for_the_rest() {
+    let mut jam = jam();
+    let mut n = 0;
+    for goal in goals_of(&mut jam) {
+        if goal["status"] == "waiting" {
+            goal["waits_for"][0]["goals"] = json!([format!("somebody-{n}")]);
+            goal["waits_for"].as_array_mut().unwrap().truncate(1);
+            n += 1;
+        }
+    }
+    for width in [40, 80] {
+        for height in 8..24 {
+            let text = picture(&jam, &sized(&jam, (width, height))).text();
+            for what in ["NEEDS YOU 1", "RUNNING 6", "WAITING 10", "NEXT 12", " quit"] {
+                assert!(text.contains(what), "{what} {width}x{height}\n{text}");
+            }
+            let shown = text.matches("for suite").count() + text.matches("for land").count();
+            if shown < 10 {
+                let left = format!("{} more reasons", 10 - shown);
+                let all = text.contains("for 10 reasons");
+                assert!(all || text.contains(&left), "{left}\n{text}");
+            }
+        }
+    }
+}
+
+#[test]
+fn what_is_open_says_if_it_is_not_all() {
+    let jam = jam();
+    for page in [Page::Help, Page::Goal("dark-mode".into())] {
+        let at = |size| {
+            let look = sized(&jam, size);
+            super::draw(&jam, &look, std::slice::from_ref(&page))
+                .grid
+                .text()
+        };
+        assert!(at((40, 8)).contains("more lines need a"), "{}", at((40, 8)));
+        assert!(!at((80, 24)).contains("more lines"));
+        // All columns of the times or none
+        assert!(!at((50, 24)).contains("visits"));
+    }
+}
+
+#[test]
+fn a_thousand_goals_have_their_number() {
+    let mut jam = jam();
+    let goals = goals_of(&mut jam);
+    let next = goals.last().unwrap().clone();
+    for n in 0..1500 {
+        let mut goal = next.clone();
+        goal["goal"] = json!(format!("goal-{n}"));
+        goals.push(goal);
+    }
+    for width in 60..200 {
+        let text = picture(&jam, &sized(&jam, (width, 24))).text();
+        let mut more = text.lines().filter_map(|line| line.rsplit_once('+'));
+        let more = more.next_back().unwrap().1;
+        assert!(more.parse::<usize>().is_ok(), "{width} {more:?}\n{text}");
+    }
+}
+
+#[test]
+fn a_letter_for_a_step_cannot_steer_the_terminal() {
+    let text = include_str!("../../tests/texts/top.json").replace("\"impl\"", "\"\\u001bimpl\"");
+    let object: Value = serde_json::from_str(&text).unwrap();
+    for span in 0..SPANS.len() {
+        let plain = Look {
+            colors: false,
+            span,
+            ..look(&object)
+        };
+        assert!(!picture(&object, &plain).text().contains('\u{1b}'));
+    }
+}

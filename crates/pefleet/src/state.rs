@@ -379,21 +379,29 @@ fn about(
         "worktree": known("worktree"),
         "target": known("target"),
         "worker": worker,
-        "commands": commands(settings, goal),
+        "commands": commands(settings, queue, goal, config),
         "diff": diff(goal),
     })
 }
 
 /// What a person can type now to let a goal go on that waits for them. Only what needs nothing else from them, so
 /// `reject` is not here, whose feedback nobody else knows. Answering a worker at a dialog is not done with pefleet.
-fn commands(settings: &Settings, goal: &Goal) -> Vec<String> {
+fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config) -> Vec<String> {
     let id = goal.id();
     let words = match goal.status() {
-        // During an errand or a check, pefleet refuses these.
-        _ if goal.has_errand() || goal.check_run().is_some() => vec![],
+        // pefleet refuses all of them during an errand, and those for a parked goal also during a check.
+        _ if goal.has_errand() => vec![],
         Status::Gate { .. } if !goal.asks_conditions() => vec!["approve"],
-        Status::Park { ready_at, .. } if ready_at.is_some() => vec!["accept", "continue"],
-        Status::Park { .. } => vec!["continue"],
+        Status::Park { .. } if goal.check_run().is_some() => vec![],
+        Status::Park { ready_at, .. } => {
+            let mut words = vec!["accept"];
+            words.retain(|_| ready_at.is_some());
+            // Another goal can have its resources by now, if parked goals do not keep them.
+            if queue.waiting_on(goal, config).is_empty() {
+                words.push("continue");
+            }
+            words
+        }
         _ => vec![],
     };
     let words = words.into_iter();

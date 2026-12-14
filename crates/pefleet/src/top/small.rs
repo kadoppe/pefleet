@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use super::choice::{Choice, Part, Picture};
+use super::choice::{Choice, Part, Picture, once};
 use super::full::{
     AMBER, BG, BLUE, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, SMALLEST, ago, color,
 };
@@ -43,6 +43,8 @@ struct Fit {
     /// The names of those that wait. The reasons stay.
     waiting: bool,
     needs: usize,
+    /// Why goals wait, if there is more than one reason
+    reasons: usize,
 }
 
 const ALL: usize = usize::MAX;
@@ -57,10 +59,12 @@ impl Fit {
         running: ALL,
         waiting: true,
         needs: ALL,
+        reasons: ALL,
     };
 
     /// Everything that can be tried, from all there is down to the numbers alone
-    fn all(wide: bool, parts: &Parts) -> Vec<Fit> {
+    /// for this many lines. More rows than that are not worth a try.
+    fn all(wide: bool, height: usize, parts: &Parts) -> Vec<Fit> {
         let mut fit = Fit::FIRST;
         let mut all = Vec::new();
         let next = parts.next.len();
@@ -68,7 +72,7 @@ impl Fit {
             fit.events = false;
             fit.waiting_rows = true;
             // With less than three, the names say more.
-            for rows in (3.min(next)..=next).rev() {
+            for rows in (3.min(next)..=next.min(height)).rev() {
                 fit.next_rows = Some(rows);
                 all.push(fit);
             }
@@ -87,18 +91,22 @@ impl Fit {
         }
         let quiet = parts.running.iter().filter(|goal| parts.is_quiet(goal));
         let quiet = quiet.count();
-        for rows in (quiet..parts.running.len()).rev() {
+        for rows in (quiet..parts.running.len().min(height)).rev() {
             fit.running = rows;
             all.push(fit);
         }
         fit.waiting = false;
         all.push(fit);
-        for rows in (0..quiet).rev() {
+        for rows in (0..quiet.min(height)).rev() {
             fit.running = rows;
             all.push(fit);
         }
-        for rows in (0..parts.needs.len()).rev() {
+        for rows in (0..parts.needs.len().min(height)).rev() {
             fit.needs = rows;
+            all.push(fit);
+        }
+        for rows in (0..parts.groups.len().min(height)).rev() {
+            fit.reasons = rows;
             all.push(fit);
         }
         all
@@ -367,7 +375,8 @@ impl View<'_> {
         rows
     }
 
-    fn waiting(&self, width: usize, as_rows: bool, names: bool) -> Vec<Row> {
+    fn waiting(&self, width: usize, fit: Fit) -> Vec<Row> {
+        let (as_rows, names) = (fit.waiting_rows, fit.waiting);
         let groups = &self.parts.groups;
         let count = self.parts.in_line();
         if count == 0 {
@@ -378,16 +387,23 @@ impl View<'_> {
         if let [group] = &groups[..] {
             let x = rows[0][0].end() + 3;
             rows[0].push(piece(x, cut(&group.why, width.saturating_sub(x)), DIM));
+        } else if fit.reasons == 0 {
+            let x = rows[0][0].end() + 3;
+            rows[0].push(piece(x, format!("for {} reasons", groups.len()), DIM));
+            return rows;
         }
-        for group in groups {
+        for group in groups.iter().take(fit.reasons) {
             let mut begin = Vec::new();
             if groups.len() > 1 {
                 let end = if as_rows { "" } else { ":" };
                 begin.push(piece(2, format!("{}{end}", group.why), AMBER));
             }
             if !names {
-                if let Some(why) = begin.pop() {
-                    let count = piece(why.end() + 1, group.goals.len().to_string(), INK);
+                if groups.len() > 1 {
+                    let count = group.goals.len().to_string();
+                    let room = width.saturating_sub(2 + 2 + columns(&count));
+                    let why = piece(2, format!("{}:", cut(&group.why, room)), AMBER);
+                    let count = piece(why.end() + 1, count, INK);
                     rows.push(vec![why, count]);
                 }
             } else if as_rows {
@@ -397,6 +413,10 @@ impl View<'_> {
             } else {
                 rows.extend(flow(&group.goals, begin, width, (ALL, Part::Waiting)));
             }
+        }
+        if fit.reasons < groups.len() {
+            let more = format!("{} more reasons", groups.len() - fit.reasons);
+            rows.push(vec![piece(2, more, MID)]);
         }
         rows
     }
@@ -477,7 +497,7 @@ impl View<'_> {
             vec![
                 self.needs(width, fit.needs),
                 self.running(width, fit.running),
-                self.waiting(width, false, fit.waiting),
+                self.waiting(width, fit),
                 self.next(width, fit),
                 self.events(width)
                     .filter(|_| fit.events)
@@ -500,10 +520,7 @@ impl View<'_> {
     fn right(&self, width: usize, fit: Fit) -> Vec<Row> {
         together(
             fit.blanks,
-            vec![
-                self.waiting(width, fit.waiting_rows, fit.waiting),
-                self.next(width, fit),
-            ],
+            vec![self.waiting(width, fit), self.next(width, fit)],
         )
     }
 
@@ -515,7 +532,7 @@ impl View<'_> {
         rows: impl Fn(Fit) -> Vec<Row>,
     ) -> (Fit, Vec<Row>) {
         let mut last = (Fit::FIRST, Vec::new());
-        for fit in Fit::all(wide, &self.parts) {
+        for fit in Fit::all(wide, height, &self.parts) {
             last = (fit, rows(fit));
             if last.1.len() <= height {
                 break;
@@ -550,7 +567,10 @@ fn flow(goals: &[&Value], begin: Row, width: usize, (lines, part): (usize, Part)
         let name = cut(text(goal, "goal"), width.saturating_sub(indent));
         // The number has to fit behind the last name.
         let is_last_line = rows.len() >= lines;
-        let number = if is_last_line && left > 1 { 5 } else { 0 };
+        let number = match is_last_line && left > 1 {
+            true => 3 + (left - 1).to_string().len(),
+            false => 0,
+        };
         if x + columns(&name) + number > width && !(is_last_line && x == indent) {
             if is_last_line {
                 let more = piece(x, format!("+{left}"), MID).choose(Choice::More(part));
@@ -690,7 +710,10 @@ pub fn draw(object: &Value, look: &Look) -> Picture {
         choices.extend(put(&mut grid, look, &rows, place));
     }
     keys(&mut grid, height - 1, &KEYS);
-    Picture { grid, choices }
+    Picture {
+        grid,
+        choices: once(choices),
+    }
 }
 
 /// One part on the whole screen, with a line for each goal. What does not fit comes when the choice goes there.
@@ -705,9 +728,10 @@ pub fn alone(object: &Value, look: &Look, part: Part) -> Picture {
     head(&mut grid, &view);
     let fit = Fit {
         next_rows: Some(ALL),
+        waiting_rows: true,
         ..Fit::FIRST
     };
-    let waiting = || view.waiting(width, true, true);
+    let waiting = || view.waiting(width, fit);
     let rows = match part {
         Part::Needs => view.needs(width, ALL),
         Part::Running => view.running(width, ALL),
@@ -740,6 +764,6 @@ pub fn alone(object: &Value, look: &Look, part: Part) -> Picture {
     let choices = rows.into_iter().flatten().filter_map(|piece| piece.choice);
     Picture {
         grid,
-        choices: choices.collect(),
+        choices: once(choices),
     }
 }

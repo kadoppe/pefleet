@@ -68,7 +68,7 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 
 On a terminal with less than 110 columns or 38 lines, there is a **small view** with words instead of curves: what needs you, who is at work, who waits for what, and what comes next. The marks after a name are the steps of the goal: `●` is over, `◐` is where the worker is, `○` comes later or waits for its turn, `◆` is a gate that needs you and `◇` a later one, `?` is a worker at a dialog, and `!` is parked. If there is not enough room, names become a number such as `+3`. The terminal needs at least 40 columns and 8 lines.
 
-**To see more of a goal,** select it and press enter: why it needs you, what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands. A `+3` opens the same way, and shows that part alone.
+**To see more of a goal,** select it and press enter: why it needs you, what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands. One that needs several lines has a `\` at their ends, so that a shell takes it as one. A `+3` opens the same way, and shows that part alone.
 
 | Key | What it does |
 |---|---|
@@ -86,7 +86,7 @@ If the queue cannot be read, the view stays as it was for up to 3 seconds, becau
 
 **Colors:** if `COLORTERM` is `truecolor` or `24bit`, the terminal gets exact colors, otherwise the nearest of 256. With `NO_COLOR`, or if `TERM` is `linux`, there are only bold, dim and reversed characters. TRACE and FLOW then show a step by its first letter, and FLOW has `.` for waiting and `!` for parked.
 
-**Characters:** some terminals give lines, blocks or marks two columns, for example when they are set up for Japanese. So `top` asks the terminal at its start, and takes others such as `+-|`, `*`, `o` and `!` in place of those. It takes them for everything if the terminal does not answer within 0.2 seconds, which can happen over a slow connection, if the locale (`LC_ALL`, `LC_CTYPE` or `LANG`) is not UTF-8, or with `--ascii`. Names and texts stay as they are.
+**Characters:** some terminals give lines, blocks or marks two columns, for example when they are set up for Japanese. So `top` asks the terminal at its start, and takes others such as `+-|`, `*`, `o` and `!` in place of those. It takes them for everything if the terminal does not answer within 0.2 seconds, which can happen over a slow connection, if the locale (`LC_ALL`, `LC_CTYPE` or `LANG`) is not UTF-8, or with `--ascii`. In names and texts, only these same characters are replaced.
 
 ## The whole queue for other programs
 
@@ -142,7 +142,7 @@ A goal has these keys:
 | `times` | The keys `since`, `complete`, `now` and `steps` of [`times --json`](#where-the-time-goes) |
 | `branch`, `worktree`, `target` | Where the work is and where it goes |
 | `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is the command that shows the worker, or `null` if its terminal shows it by itself, as Herdr and Rex do |
-| `commands` | What you can type as it is to let a goal go on that needs you: `approve` at a gate, `continue` for a parked goal, and `accept` before that if the goal meets its conditions by now. `[]` in all other cases. Rejecting also needs your feedback, so it is not here |
+| `commands` | What you can type as it is to let a goal go on that needs you: `approve` at a gate, `continue` for a parked goal unless another one has a resource that it needs, and `accept` before that if the goal meets its conditions by now. `[]` in all other cases, and for a parked goal also during a check. Rejecting also needs your feedback, so it is not here |
 | `diff` | The program with its arguments that shows what the goal has changed, or `null` if there is no worktree or no branch that the work goes to |
 
 There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it.

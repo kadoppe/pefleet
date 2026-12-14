@@ -23,6 +23,7 @@ pub fn over(grid: &mut Grid, object: &Value, look: &Look, page: &Page) {
         Page::Goal(goal) => of_goal(object, look, goal, width, height),
         _ => help(look),
     };
+    let rows = |width, height| fitting(rows(width, height), height);
     let title = match page {
         Page::Goal(_) => "GOAL",
         _ => "HELP",
@@ -73,6 +74,59 @@ pub fn over(grid: &mut Grid, object: &Value, look: &Look, page: &Page) {
         height: high - 2,
     };
     put(grid, look, &rows, inside);
+}
+
+/// As many rows as there is room for. If that is not all, the last one says so.
+fn fitting(mut rows: Vec<Row>, height: usize) -> Vec<Row> {
+    if rows.len() > height {
+        let shown = height.saturating_sub(1);
+        let more = format!("{} more lines need a higher terminal", rows.len() - shown);
+        rows.truncate(shown);
+        rows.push(vec![piece(1, more, AMBER)]);
+    }
+    rows
+}
+
+/// A command in lines of this width, which a shell takes as one. A line that goes on ends with `\`, and only between
+/// two words, because a word can have quotes. One that is too long for a line is taken apart all the same.
+fn wrap_command(command: &str, width: usize) -> Vec<String> {
+    let (mut words, mut word) = (Vec::new(), String::new());
+    let (mut quote, mut escaped) = (None, false);
+    for ch in command.chars() {
+        match ch {
+            _ if escaped => escaped = false,
+            '\\' if quote != Some('\'') => escaped = true,
+            _ if quote == Some(ch) => quote = None,
+            '\'' | '"' if quote.is_none() => quote = Some(ch),
+            ' ' if quote.is_none() => {
+                words.push(std::mem::take(&mut word));
+                continue;
+            }
+            _ => {}
+        }
+        word.push(ch);
+    }
+    words.push(word);
+
+    let width = width.max(3);
+    let (count, mut lines, mut line) = (words.len(), Vec::new(), String::new());
+    for (n, word) in words.into_iter().enumerate() {
+        let end = if n + 1 < count { 2 } else { 0 };
+        if n > 0 && columns(&line) + 1 + columns(&word) + end > width {
+            lines.push(format!("{line} \\"));
+            line.clear();
+        } else if n > 0 {
+            line.push(' ');
+        }
+        for ch in word.chars() {
+            if columns(&line) + crate::screen::width(ch) + end > width {
+                lines.push(std::mem::take(&mut line));
+            }
+            line.push(ch);
+        }
+    }
+    lines.push(line);
+    lines
 }
 
 /// A duration with its seconds, such as `16m58s`, `1h05m` or `3d04h`
@@ -203,23 +257,25 @@ fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize)
     let mut last = Vec::new();
     for command in words(goal, "commands") {
         let title = if last.is_empty() { "TYPE" } else { "" };
-        last.extend(about(title, wrapped(command), GREEN));
+        last.extend(about(title, wrap_command(command, room), GREEN));
     }
     let worker = &goal["worker"];
     if let Some(command) = worker["look"].as_str() {
-        last.extend(about("LOOK", wrapped(command), INK));
+        last.extend(about("LOOK", wrap_command(command, room), INK));
     } else if !worker.is_null() {
         let place = format!("{} in {}", text(worker, "name"), text(worker, "terminal"));
         last.extend(about("LOOK", wrapped(&place), INK));
     }
     let diff = words(goal, "diff");
     if !diff.is_empty() {
-        last.extend(about("DIFF", wrapped(&typed(&diff)), INK));
+        last.extend(about("DIFF", wrap_command(&typed(&diff), room), INK));
     }
 
     // What to type comes first when it gets tight, then why. The times go before both.
     let others = 1 + rest.len() + last.len();
-    let has_table = others + table.len() + why.len().min(2) <= height;
+    let table_end = table.iter().flatten().map(|piece| piece.end()).max();
+    let has_table = table_end.is_none_or(|end| end <= width)
+        && others + table.len() + why.len().min(2) <= height;
     let others = others + if has_table { table.len() } else { 0 };
     let most = height.saturating_sub(others).max(2);
     if why.len() > most {
@@ -244,7 +300,13 @@ fn some_of(names: &[&str], room: usize) -> String {
     for (n, name) in names.iter().enumerate() {
         let between = if n == 0 { "" } else { "  " };
         // Behind the last name there has to be room for the number.
-        if n > 0 && columns(&line) + 2 + columns(name) + 6 > room {
+        let left = names.len() - n - 1;
+        let number = if left > 0 {
+            3 + left.to_string().len()
+        } else {
+            0
+        };
+        if n > 0 && columns(&line) + 2 + columns(name) + number > room {
             return format!("{line}{between}+{}", names.len() - n);
         }
         line.push_str(between);
@@ -334,6 +396,18 @@ fn help(look: &Look) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_in_several_lines_is_still_one() {
+        let command = r"git -C '/a  b/it'\''s c' diff main...x";
+        assert_eq!(wrap_command(command, 80), [command]);
+        assert_eq!(
+            wrap_command(command, 26),
+            [r"git -C '/a  b/it'\''s c' \", "diff main...x"]
+        );
+        // A word that is longer than a line
+        assert_eq!(wrap_command("a bcdefgh i", 6), ["a \\", "bcde", "fgh i"]);
+    }
 
     #[test]
     fn a_command_can_be_typed_as_it_is() {

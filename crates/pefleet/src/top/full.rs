@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::choice::{Choice, Picture};
+use super::choice::{Choice, Picture, once};
 use super::object::{Kind, Steps, at_dialog, at_work, done, goals, list, number, text, under_way};
 use super::rows::chosen_or;
 use super::signs::Signs;
@@ -244,13 +244,6 @@ pub fn draw(object: &Value, look: &Look) -> Picture {
         ..right
     };
     choices.extend(panels::queue(&mut grid, object, look, queue));
-    // A goal can be in two panels, and is chosen in both.
-    let mut once: Vec<Choice> = Vec::new();
-    for choice in choices {
-        if !once.contains(&choice) {
-            once.push(choice);
-        }
-    }
     let y = y + upper;
     let lower = height - 1 - y;
     let trace = Area {
@@ -268,7 +261,7 @@ pub fn draw(object: &Value, look: &Look) -> Picture {
     keys(&mut grid, look, height - 1);
     Picture {
         grid,
-        choices: once,
+        choices: once(choices),
     }
 }
 

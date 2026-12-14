@@ -29,6 +29,17 @@ pub enum Page {
     Help,
 }
 
+/// A goal can be in two places, and is chosen in both. The first one says where it comes.
+pub fn once(choices: impl IntoIterator<Item = Choice>) -> Vec<Choice> {
+    let mut once: Vec<Choice> = Vec::new();
+    for choice in choices {
+        if !once.contains(&choice) {
+            once.push(choice);
+        }
+    }
+    once
+}
+
 /// What is on the screen, and what can be chosen there, from the top to the bottom
 pub struct Picture {
     pub grid: Grid,
@@ -50,14 +61,17 @@ impl Person {
         let over_the_view = matches!(self.pages.last(), Some(Page::Goal(_) | Page::Help));
         match key {
             Key::Up | Key::Down if !over_the_view => self.step(key == Key::Down, choices),
-            Key::Enter if !over_the_view => match self.chosen.clone() {
-                Some(Choice::Goal(goal)) => self.pages.push(Page::Goal(goal)),
-                Some(Choice::More(part)) => {
-                    (self.chosen, self.at) = (None, 0);
-                    self.pages.push(Page::Part(part));
+            // What has gone from the view is not marked there, so nobody means it.
+            Key::Enter if !over_the_view => {
+                match self.chosen.clone().filter(|c| choices.contains(c)) {
+                    Some(Choice::Goal(goal)) => self.pages.push(Page::Goal(goal)),
+                    Some(Choice::More(part)) => {
+                        (self.chosen, self.at) = (None, 0);
+                        self.pages.push(Page::Part(part));
+                    }
+                    None => {}
                 }
-                None => {}
-            },
+            }
             Key::Escape => match self.pages.pop() {
                 // Back to where it was opened
                 Some(Page::Part(part)) => self.chosen = Some(Choice::More(part)),

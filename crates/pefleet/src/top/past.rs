@@ -132,7 +132,8 @@ pub fn draw(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: A
 
 /// What stands for a step where there are no colors
 fn letter(step: &str) -> char {
-    step.chars().next().unwrap_or(' ')
+    let mut letters = step.chars().filter(char::is_ascii_alphanumeric);
+    letters.next().unwrap_or('?')
 }
 
 fn trace(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: Area, window: &Window) {

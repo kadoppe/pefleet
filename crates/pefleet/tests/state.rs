@@ -749,7 +749,7 @@ fn a_person_can_type_what_lets_a_goal_go_on() {
     let typed = |words: &str| json!([settings.command(words)]);
     assert_eq!(commands("gate"), typed("approve gate"));
     assert_eq!(commands("parked"), typed("continue parked"));
-    assert_eq!(commands("checked"), json!([]), "pefleet would refuse it");
+    assert_eq!(commands("checked"), json!([]), "the check is not over");
     assert_eq!(commands("busy"), json!([]));
     // Nobody knows where the work of the first one goes, and the second one has no worktree.
     assert_eq!(find(&found, "gate")["diff"], Value::Null);
@@ -758,6 +758,29 @@ fn a_person_can_type_what_lets_a_goal_go_on() {
         find(&found, "busy")["diff"],
         json!(["git", "-C", "/w", "diff", "main...b"])
     );
+
+    // A gate does not wait for the end of a check that nobody needs any more. If parked goals do not keep their
+    // resources, `continue` works only while nobody else has them.
+    let settings = stage.settings(&[("PEFLEET_PARK_HOLDS", "0")]);
+    let check = json!({"name": "a/b", "run": "r", "cancelled": true});
+    let goals = json!([
+        goal("gate", "gate", 2, None, json!({"check_run": check})),
+        goal("parked", "park", 1, None, json!({"parked_at": 1})),
+        goal(
+            "ready",
+            "park",
+            1,
+            None,
+            json!({"parked_at": 1, "done_ready_at": 2})
+        ),
+        goal("busy", "running", 1, None, json!({})),
+    ]);
+    let found_2 = object(&settings, &goals, &Past::default(), &ask(60, false));
+    let commands = |id: &str| find(&found_2, id)["commands"].clone();
+    assert_eq!(commands("gate"), json!([settings.command("approve gate")]));
+    assert_eq!(commands("parked"), json!([]));
+    assert_eq!(commands("ready"), json!([settings.command("accept ready")]));
+
     let look = find(&found, "gate")["worker"]["look"].as_str().unwrap();
     assert!(look.ends_with("attach -t '=pf-gate'"), "{look}");
 }
