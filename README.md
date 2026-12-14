@@ -19,9 +19,7 @@ pefleet itself never pushes or opens pull requests. It tells the agents not to p
 
 ## Who it is for
 
-Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose. It is too much for one small change, or for work that needs you all the time.
-
-<!-- #40: when to use pefleet and when not takes the place of this section, or of its last sentence with a link to a page. Its heading can change, since nothing links to it. -->
+Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose. It is too much for one small change, or for work that needs you all the time. [When to use pefleet, and when not](docs/WHY.md) says more, and what other tools do better.
 
 ## Before you run it
 
@@ -71,24 +69,26 @@ pefleet start
 pefleet list
 ```
 
-When the goal is done, look at the result and remove the worktree:
+When the goal is done, look at the result and merge it:
 
 ```bash
 git show pefleet/hello
-pefleet clean
+git merge pefleet/hello
 ```
+
+The next round notices the merge, and removes the worktree, the branch and the goal. Then the daemon exits. See [Cleaning up](docs/WORKTREES.md#cleaning-up).
 
 If git asks who you are, or the goal is parked, see [If the quick start stops](docs/INSTALL.md#if-the-quick-start-stops). For real work, go on with [In a repository of your own](docs/INSTALL.md#in-a-repository-of-your-own): there, a goal gets a pipeline, and waits for your approval before anything lands.
 
 ## Skills for Claude Code
 
-An agent can add goals for you, look after the queue, and ask you for decisions. Two skills tell it how:
+An agent can set up your repository with you, show you pefleet with a small goal, add goals for you, look after the queue, and ask you for decisions. Four skills tell it how:
 
 ```bash
 claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git
 ```
 
-Restart Claude Code, and say what you want done, or "Take over the queue". [Talking to an agent about the queue](docs/OPERATING.md#talking-to-an-agent-about-the-queue) has more.
+Restart Claude Code, go to your repository, and say "Set up pefleet here" or "Show me pefleet with a small goal". Later, say what you want done, or "Take over the queue". [Talking to an agent about the queue](docs/OPERATING.md#talking-to-an-agent-about-the-queue) has more.
 
 ## Documentation
 

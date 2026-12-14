@@ -1,0 +1,572 @@
+//! Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the
+//! entry in the queue. Each pass looks at everything anew, so it also goes on with what another one has left half done.
+//!
+//! What cannot be proved to be merged stays. Without a person, a goal is over only if it is done and the workspace
+//! proves that its work has landed. `clean` is the word of a person, so after that the entry goes in any case, but the
+//! branch still needs the proof.
+
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use pefleet_kernel::tidying::{self, BranchUse, Next};
+use pefleet_kernel::{Event, Goal, Queue, Stamp, Status, Time};
+
+use crate::chain::{Chain, Halt, contain};
+use crate::drivers::{self, Landed, NoAnswer, Presence, Proof, Work, Workspace};
+use crate::engine::{Engine, Failure, Refused, now};
+use crate::facts;
+use crate::files;
+use crate::settings::Settings;
+
+/// What cleaning up can do for a goal now
+pub enum Verdict {
+    /// Remove its worktree. The work is in the branch with this name.
+    Worktree { seen: Stamp, into: String },
+    /// Take it out of the queue.
+    Entry { seen: Stamp, branch: Branch },
+    /// It stays for now.
+    Stays { why: String, wait: Wait },
+}
+
+/// What becomes of the branch when the entry goes
+pub enum Branch {
+    Delete(Proof),
+    /// It stays, for this reason.
+    Keep(String),
+    Gone,
+}
+
+/// What a goal that stays waits for
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wait {
+    /// A merge that pefleet will notice. `pushed` goals may be merged elsewhere, in a way that the repository does
+    /// not show.
+    Merge { pushed: bool },
+    /// Something that comes to an end by itself
+    Moment,
+    /// It is over, but cannot be cleaned up.
+    Kept,
+    /// The worker is not free, and that may last until a person has a look.
+    Look,
+    /// Nobody can tell now, because the repository or the terminal does not answer.
+    NoAnswer,
+    /// Nothing that pefleet can wait for. A person or another goal decides.
+    Person,
+}
+
+/// Goals that stay, by what the daemon has to know about them
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Staying {
+    /// They wait for a merge that will be noticed.
+    pub unmerged: Vec<String>,
+    /// They may be merged already, but nobody can tell here.
+    pub pushed: Vec<String>,
+    /// They cannot be cleaned up, and perhaps never. With the reason.
+    pub stuck: Vec<(String, String)>,
+    /// How many wait for something that comes to an end by itself
+    pub others: usize,
+}
+
+fn stays(why: impl Into<String>, wait: Wait) -> Verdict {
+    let why = why.into();
+    Verdict::Stays { why, wait }
+}
+
+fn by_hand(why: &str) -> Verdict {
+    stays(format!("{why}: clean it yourself"), Wait::Person)
+}
+
+/// Asks about workers for one look at all goals.
+struct Asking<'a> {
+    settings: &'a Settings,
+    queue: &'a Queue,
+    /// The terminals that did not answer. They are not asked again: each question could take as long as the first one,
+    /// and the next look comes soon.
+    silent: RefCell<BTreeSet<String>>,
+}
+
+impl<'a> Asking<'a> {
+    fn new(settings: &'a Settings, queue: &'a Queue) -> Self {
+        Asking {
+            settings,
+            queue,
+            silent: RefCell::default(),
+        }
+    }
+
+    fn presence(&self, goal: &Goal) -> Presence {
+        let terminal = facts::backend(self.settings, goal);
+        if self.silent.borrow().contains(terminal) {
+            return Presence::NoAnswer;
+        }
+        let presence = facts::presence(self.settings, goal);
+        if presence == Presence::NoAnswer {
+            self.silent.borrow_mut().insert(terminal.into());
+        }
+        presence
+    }
+}
+
+/// Is the worker in the middle of something, or does it ask something? One that is gone is not. But without an answer
+/// nobody knows that, so then it counts as busy.
+fn busy(asking: &Asking, goal: &Goal) -> Option<(String, Wait)> {
+    use drivers::Status::{Blocked, Done, Idle, Other, Working};
+    let status = match asking.presence(goal) {
+        Presence::Gone => return None,
+        Presence::NoAnswer => {
+            return Some((facts::why_silent(asking.settings, goal), Wait::NoAnswer));
+        }
+        Presence::Alive { status, .. } => status,
+    };
+    let person = |why: String| Some((why, Wait::Look));
+    match status {
+        Idle | Done => None,
+        Working => Some(("its worker is working".into(), Wait::Moment)),
+        Blocked => person("its worker is at a dialog".into()),
+        Other(word) => person(format!("its worker is in an unknown state ({word})")),
+    }
+}
+
+/// Is the place of a goal of use to somebody, although its worker is free? This is for a goal whose place is about to be
+/// closed.
+fn used(asking: &Asking, goal: &Goal) -> Option<(String, Wait)> {
+    // Without one, nothing is closed.
+    goal.text("workspace")?;
+    match facts::stranger(asking.settings, goal) {
+        Ok(why) => Some((why?, Wait::Look)),
+        Err(NoAnswer) => {
+            let why = facts::why_silent(asking.settings, goal);
+            Some((why, Wait::NoAnswer))
+        }
+    }
+}
+
+/// Ask about the work of all these goals, once for each repository.
+fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<Landed, String>> {
+    let mut by_repo: BTreeMap<&str, Vec<&Goal>> = BTreeMap::new();
+    let mut answers = BTreeMap::new();
+    for goal in goals {
+        match goal.text("repo") {
+            Some(repo) => by_repo.entry(repo).or_default().push(goal),
+            None => {
+                // Nothing changes that, so nobody waits for another answer.
+                let why = "the queue does not name its repository".into();
+                answers.insert(goal.id(), Ok(Landed::Unknown(why)));
+            }
+        }
+    }
+    for (repo, goals) in by_repo {
+        let text = |goal: &Goal, key| goal.text(key).map(String::from);
+        let works: Vec<Work> = goals
+            .iter()
+            .map(|goal| Work {
+                branch: text(goal, "branch").unwrap_or_default(),
+                target: text(goal, "target"),
+                base: text(goal, "base_ref"),
+                started: text(goal, "base_commit"),
+                since: goal.begun_at(),
+                worktree: goal.text("worktree").map(Into::into),
+            })
+            .collect();
+        match settings.worktrees().landed(Path::new(repo), &works) {
+            Ok(found) => {
+                let found = found.into_iter().map(Ok);
+                answers.extend(goals.iter().map(|goal| goal.id()).zip(found));
+            }
+            Err(why) => {
+                answers.extend(goals.iter().map(|goal| (goal.id(), Err(why.clone()))));
+            }
+        }
+    }
+    answers
+}
+
+/// Look at all done goals that cleaning up is for, in the order of the queue. This changes nothing. `at_once` does not
+/// wait before it tries again what did not work.
+pub fn judge(
+    settings: &Settings,
+    queue: &Queue,
+    now: Time,
+    at_once: bool,
+) -> Vec<(String, Verdict)> {
+    let goals = queue.goals().iter();
+    let goals = goals.map(|goal| (goal, queue.tidy_next(goal)));
+    let goals: Vec<(&Goal, Next)> = goals.filter(|(_, next)| *next != Next::Nothing).collect();
+    let open = |next: &Next| matches!(next, Next::Worktree | Next::Entry | Next::Needed(_));
+    let asked = goals.iter().filter(|(_, next)| open(next));
+    let asked: Vec<&Goal> = asked.map(|(goal, _)| *goal).collect();
+    let mut landed = ask(settings, &asked);
+    let asking = Asking::new(settings, queue);
+    let verdict = |(goal, next): (&Goal, Next)| {
+        let found = landed.remove(goal.id());
+        let found = found.unwrap_or_else(|| Err("the queue has its ID twice".into()));
+        let too_early = !at_once && goal.kept_for_now(&settings.kernel, now);
+        let verdict = match next {
+            Next::Nothing => return None,
+            Next::Later(why) => stays(why, Wait::Moment),
+            Next::Adopted => by_hand("taken over"),
+            Next::Needed(by) => {
+                let by = format!("needed by {}", by.join(", "));
+                let why = match found {
+                    Ok(Landed::In(proof)) => format!("in {}, {by}", proof.into),
+                    _ => by,
+                };
+                stays(why, Wait::Person)
+            }
+            Next::Worktree => with_worktree(&asking, goal, found, too_early),
+            Next::Entry => without_worktree(settings, queue, goal, found, too_early),
+        };
+        Some((goal.id().to_string(), verdict))
+    };
+    goals.into_iter().filter_map(verdict).collect()
+}
+
+/// Why another goal still needs the worktree of this one: it is not over, or its worker may be busy there. The kernel
+/// compares names, but a directory can have several.
+fn needed_inside(asking: &Asking, goal: &Goal) -> Option<(String, Wait)> {
+    let real = |path: &str| {
+        let path = Path::new(path);
+        path.canonicalize().unwrap_or_else(|_| path.into())
+    };
+    let worktree = real(goal.text("worktree")?);
+    let others = asking.queue.goals().iter();
+    let others = others.filter(|other| other.id() != goal.id());
+    let mut inside = others.filter(|other| {
+        let mut places = other.places();
+        places.any(|place| real(place).starts_with(&worktree))
+    });
+    inside.find_map(|other| {
+        let over = matches!(other.status(), Status::Done { .. }) && !other.has_errand();
+        let wait = match over {
+            true => busy(asking, other)?.1,
+            false => Wait::Moment,
+        };
+        let id = other.id();
+        let why = match wait {
+            Wait::NoAnswer => format!(
+                "{id} has its worktree too, and {}",
+                facts::why_silent(asking.settings, other)
+            ),
+            _ => format!("{id} works in its worktree"),
+        };
+        Some((why, wait))
+    })
+}
+
+fn with_worktree(
+    asking: &Asking,
+    goal: &Goal,
+    landed: Result<Landed, String>,
+    too_early: bool,
+) -> Verdict {
+    let proof = match landed {
+        Ok(Landed::In(proof)) => proof,
+        Ok(Landed::NotYet { into }) => {
+            let pushed = goal.may_have_pushed();
+            return stays(format!("not in {into} yet"), Wait::Merge { pushed });
+        }
+        Ok(Landed::NoBranch) => return by_hand("its branch is gone"),
+        Ok(Landed::Unknown(why)) => return by_hand(&why),
+        Err(why) => return stays(why, Wait::NoAnswer),
+    };
+    // An empty branch is in every target. The result may be only on the screen, so a person must have seen it.
+    if !proof.has_commits && !goal.approved_at_the_end() {
+        return by_hand("it has no commits");
+    }
+    if let Some(why) = goal.kept().filter(|_| too_early) {
+        return stays(format!("kept: {why}"), Wait::Kept);
+    }
+    let into = proof.into;
+    let inside = || needed_inside(asking, goal);
+    let used = busy(asking, goal).or_else(|| used(asking, goal));
+    match used.or_else(inside) {
+        Some((why, wait)) => stays(format!("in {into}, {why}"), wait),
+        None => {
+            let seen = goal.stamp();
+            Verdict::Worktree { seen, into }
+        }
+    }
+}
+
+fn without_worktree(
+    settings: &Settings,
+    queue: &Queue,
+    goal: &Goal,
+    landed: Result<Landed, String>,
+    too_early: bool,
+) -> Verdict {
+    if let Some(why) = goal.kept().filter(|_| too_early) {
+        return stays(format!("kept: {why}"), Wait::Kept);
+    }
+    // It was merged when its worktree went. If that cannot be shown any more, no person has said that it is over: there
+    // is a new commit, or the target was moved back or deleted.
+    if goal.tidied() {
+        match &landed {
+            Ok(Landed::NotYet { into }) => {
+                let pushed = goal.may_have_pushed();
+                return stays(format!("not in {into} any more"), Wait::Merge { pushed });
+            }
+            Ok(Landed::Unknown(why)) => return by_hand(why),
+            Ok(Landed::In(_) | Landed::NoBranch) | Err(_) => {}
+        }
+    }
+    let branch = match landed {
+        // Only what pefleet has made is for pefleet to delete.
+        Ok(Landed::NoBranch) => Branch::Gone,
+        _ if !goal.get("adopted").is_null() || goal.text("base_ref").is_none() => {
+            Branch::Keep("pefleet did not create it".into())
+        }
+        Ok(Landed::In(proof)) => match queue.branch_use(goal, &settings.kernel) {
+            BranchUse::Unfinished(other) => {
+                return stays(format!("its branch is used by {other}"), Wait::Person);
+            }
+            BranchUse::Done(other) => Branch::Keep(format!("{other} uses it too")),
+            BranchUse::Free if is_base(settings, &proof.branch) => {
+                Branch::Keep("other goals start from it (PEFLEET_BASE)".into())
+            }
+            BranchUse::Free => match &proof.in_use {
+                Some(why) => {
+                    return stays(format!("its branch stays, because {why}"), Wait::Person);
+                }
+                None => Branch::Delete(proof),
+            },
+        },
+        Ok(Landed::NotYet { into }) => {
+            let branch = goal.text("branch").unwrap_or_default();
+            Branch::Keep(format!(
+                "it is not in {into}. To delete it: git branch -D {branch}"
+            ))
+        }
+        Ok(Landed::Unknown(why)) => Branch::Keep(why),
+        Err(why) => return stays(why, Wait::NoAnswer),
+    };
+    let seen = goal.stamp();
+    Verdict::Entry { seen, branch }
+}
+
+fn is_base(settings: &Settings, branch: &str) -> bool {
+    tidying::names(&settings.base, branch)
+}
+
+/// Why each of the goals stays that cleaning up is for, and whether something has gone wrong. This is right after a
+/// pass, so what could go on now did not work.
+pub fn left(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, String, bool)> {
+    let verdicts = judge(settings, queue, now, false).into_iter();
+    let why = |(id, verdict): (String, Verdict)| {
+        let kept = queue.goal(&id).and_then(Goal::kept);
+        let (text, failed) = match verdict {
+            Verdict::Stays { why, wait } => (why, wait == Wait::Kept),
+            Verdict::Worktree { .. } | Verdict::Entry { .. } => match kept {
+                Some(why) => (format!("kept: {why}"), true),
+                None => ("has changed meanwhile. Try again".into(), true),
+            },
+        };
+        (id, text, failed)
+    };
+    verdicts.map(why).collect()
+}
+
+/// What `list` says about the goals that cleaning up is for
+pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, String> {
+    let verdicts = judge(settings, queue, now, false).into_iter();
+    let note = |(id, verdict): (String, Verdict)| {
+        let next = "cleaned up in the next round";
+        let kept = queue.goal(&id).and_then(Goal::kept);
+        let text = match (verdict, kept) {
+            (Verdict::Stays { why, .. }, _) => why,
+            (_, Some(why)) => format!("kept: {why}"),
+            (Verdict::Worktree { into, .. }, None) => format!("in {into}, {next}"),
+            (Verdict::Entry { .. }, None) => next.into(),
+        };
+        (id, text)
+    };
+    verdicts.map(note).collect()
+}
+
+/// What the daemon has to know at the end of a round
+pub fn staying(settings: &Settings, queue: &Queue) -> Staying {
+    let mut staying = Staying::default();
+    for (id, verdict) in judge(settings, queue, now(), false) {
+        let (why, wait) = match verdict {
+            Verdict::Stays { why, wait } => (why, wait),
+            // Merged since the pass, for example. The next round does it.
+            Verdict::Worktree { .. } | Verdict::Entry { .. } => (String::new(), Wait::Moment),
+        };
+        match wait {
+            Wait::Merge { pushed: false } => staying.unmerged.push(id),
+            Wait::Merge { pushed: true } => staying.pushed.push(id),
+            Wait::Kept | Wait::NoAnswer | Wait::Look => staying.stuck.push((id, why)),
+            Wait::Moment => staying.others += 1,
+            Wait::Person => {}
+        }
+    }
+    staying
+}
+
+/// How a pass ended
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pass {
+    Complete,
+    /// The time was over. There may be more to do.
+    Cut,
+}
+
+impl Engine {
+    /// Clean up after every goal that is over, until nothing changes any more: when one goal leaves the queue, another
+    /// that it was built on can follow.
+    pub fn tidy(&self, at_once: bool, limit: Option<Duration>) -> Pass {
+        let start = Instant::now();
+        // What did not work is not tried twice in a pass.
+        let mut tried = BTreeSet::new();
+        let mut acted = false;
+        loop {
+            let Some(queue) = self.look() else {
+                return Pass::Complete;
+            };
+            let mut moved = false;
+            for (id, verdict) in judge(&self.settings, &queue, now(), at_once) {
+                if tried.contains(&id) || matches!(verdict, Verdict::Stays { .. }) {
+                    continue;
+                }
+                if self.is_over() {
+                    return Pass::Complete;
+                }
+                // Each pass does something, however short the limit is.
+                if acted && limit.is_some_and(|limit| start.elapsed() > limit) {
+                    return Pass::Cut;
+                }
+                acted = true;
+                let done = contain(|| match verdict {
+                    Verdict::Worktree { seen, .. } => self.tidy_worktree(&queue, &id, seen),
+                    Verdict::Entry { seen, branch } => self.retire(&id, seen, &branch),
+                    Verdict::Stays { .. } => Ok(false),
+                });
+                match done {
+                    Ok(true) => moved = true,
+                    Ok(false) => {
+                        tried.insert(id);
+                    }
+                    // The kernel sees what has changed since. The next pass judges that anew.
+                    Err(Halt::Refused(_)) => {
+                        tried.insert(id);
+                    }
+                    Err(halt) => {
+                        self.end::<()>(&format!("{id}: cleaning up"), Err(halt));
+                        tried.insert(id);
+                    }
+                }
+            }
+            if !moved {
+                return Pass::Complete;
+            }
+        }
+    }
+
+    /// Remove the worktree of a goal whose work has landed. True if it is gone.
+    fn tidy_worktree(&self, queue: &Queue, id: &str, seen: Stamp) -> Chain<bool> {
+        // Removing the worktrees of other goals may have taken long since the judgement. Meanwhile somebody can have
+        // committed something, and the worker can have begun with something.
+        let Some(goal) = queue.goal(id) else {
+            return Ok(false);
+        };
+        let landed = ask(&self.settings, &[goal]).remove(id);
+        let landed = landed.unwrap_or_else(|| Err("no answer".into()));
+        let asking = Asking::new(&self.settings, queue);
+        let verdict = with_worktree(&asking, goal, landed, false);
+        if !matches!(verdict, Verdict::Worktree { .. }) {
+            return Ok(false);
+        }
+        self.need_own_home()?;
+        let event = Event::Clean {
+            goal: id.into(),
+            seen: Some(seen),
+        };
+        let settled = match self.settle(&event, &mut |_| Ok(())).map_err(Halt::from) {
+            // Nothing has begun yet, so there is nothing to tell.
+            Err(Halt::Overtaken(_)) => return Ok(false),
+            settled => settled?,
+        };
+        let queue = self.follow(settled)?;
+        let goal = queue.goal(id);
+        Ok(goal.is_none_or(|goal| goal.text("worktree").is_none()))
+    }
+
+    /// Delete the branch and take the goal out of the queue, all under one lock. Otherwise somebody could add a goal in
+    /// between that builds on this one. True if it has left the queue.
+    fn retire(&self, id: &str, seen: Stamp, branch: &Branch) -> Chain<bool> {
+        // Not under the lock: this can wait for git.
+        self.need_own_home()?;
+        let lock = self.store.lock().map_err(Halt::NoQueue)?;
+        let queue = lock.read().map_err(Halt::NoQueue)?;
+        let Some(goal) = queue.goal(id) else {
+            return Ok(false);
+        };
+        let free = queue.branch_use(goal, &self.settings.kernel) == BranchUse::Free;
+        if matches!(branch, Branch::Delete(_)) && !free {
+            return Ok(false);
+        }
+        let mut moved = false;
+        let mut problem = None;
+        let event = Event::Retire {
+            goal: id.into(),
+            seen: seen.clone(),
+        };
+        // The entry is written down first, and the branch goes before the entry: nothing else says what is left.
+        let settled = self.settle_in(&lock, &event, &mut |_| {
+            let result = files::keep_entry(&self.settings, goal).and_then(|()| match branch {
+                Branch::Delete(proof) => {
+                    let repo = Path::new(goal.text("repo").unwrap_or_default());
+                    let note = format!("pefleet: tidy {id}");
+                    self.settings.worktrees().delete_branch(repo, proof, &note)
+                }
+                Branch::Keep(_) | Branch::Gone => Ok(true),
+            });
+            match result {
+                Ok(true) => Ok(()),
+                Ok(false) => {
+                    moved = true;
+                    Err(Failure::Told("the branch has moved".into()))
+                }
+                Err(why) => {
+                    problem = Some(why.clone());
+                    Err(Failure::Told(why))
+                }
+            }
+        });
+        drop(lock);
+        if let Some(why) = problem {
+            let goal = id.into();
+            let kept = self.settle(&Event::Keep { goal, seen, why }, &mut |_| Ok(()))?;
+            self.follow(kept)?;
+            return Ok(false);
+        }
+        let settled = match settled {
+            Err(_) if moved => return Ok(false),
+            Err(Refused::Kernel(_)) => return Ok(false),
+            settled => settled?,
+        };
+        match branch {
+            Branch::Delete(proof) => {
+                let was = proof.commit.get(..12).unwrap_or(&proof.commit);
+                let (branch, into) = (&proof.branch, &proof.into);
+                self.log(&format!(
+                    "TIDY {id}: deleted the branch {branch} (was {was}, in {into})"
+                ));
+            }
+            Branch::Keep(why) => {
+                let branch = goal.text("branch").unwrap_or_default();
+                self.log(&format!("TIDY {id}: the branch {branch} is kept: {why}"));
+            }
+            Branch::Gone => {}
+        }
+        let notes = self.settings.home.join("goals").join(id);
+        self.log(&format!(
+            "TIDY {id}: removed from the queue. Its notes are in {}",
+            notes.display()
+        ));
+        self.follow(settled)?;
+        Ok(true)
+    }
+}

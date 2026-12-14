@@ -17,13 +17,13 @@ use crate::files;
 use crate::launch;
 use crate::options::{
     CANNOT_PARSE, Done, Options, failure, need_queue, read_pipeline, read_steps, separated, told,
-    with_terminals,
+    unused, with_terminals,
 };
 use crate::place::{is_same, logical};
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
-const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
+const USAGE: &str = "usage: adopt <id> <prompt> --pipeline NAME|--steps-file JSON --branch NAME --at STEP [--worktree PATH] [--agent NAME|PANE] [--park REASON] [--note TEXT] [--base REF] [--base-commit SHA] [--asked WATCHER=KEY]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--agent-args ARGS] [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person]";
 
 /// What the person has said
 #[derive(Default)]
@@ -36,6 +36,7 @@ struct Wish<'a> {
     worktree: Option<&'a str>,
     agent: Option<&'a str>,
     park: Option<&'a str>,
+    note: Option<&'a str>,
     base: &'a str,
     base_commit: &'a str,
     asked: Vec<&'a str>,
@@ -83,6 +84,7 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             "--worktree" => wish.worktree = given()?,
             "--agent" => wish.agent = given()?,
             "--park" => wish.park = Some(value),
+            "--note" => wish.note = given()?,
             "--base" => wish.base = value,
             "--base-commit" => wish.base_commit = value,
             "--asked" => wish.asked.push(value),
@@ -139,15 +141,8 @@ fn position(wish: &Wish) -> Result<usize, Failure> {
     let Some(found) = found else {
         return told(format!("there is no step {at}"));
     };
-    if let Some(reason) = wish.park {
-        if reason.is_empty() {
-            return told("--park needs a reason");
-        }
-        if get(&items(&wish.steps)[found], "type") == "gate" {
-            return told(format!(
-                "{at} is a gate, where the goal waits for a person anyway. Leave out --park"
-            ));
-        }
+    if wish.park == Some("") {
+        return told("--park needs a reason");
     }
     Ok(found)
 }
@@ -295,7 +290,12 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
         });
     }
     // During a rebase, git does not list the branch, but does not let anybody else check it out either.
-    if in_main.rebasing().iter().any(|busy| busy == branch) {
+    if in_main
+        .rebasing()
+        .iter()
+        .flatten()
+        .any(|busy| busy == branch)
+    {
         return told(format!(
             "the branch {branch} is in the middle of a rebase. Finish that first"
         ));
@@ -558,10 +558,14 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     // From here on, nobody else can change the queue. The terminal is asked under the lock too, with a time limit.
     let lock = engine.store.lock()?;
     let queue = lock.read()?;
+    if queue.goal(wish.id).is_none() {
+        unused(settings, wish.id)?;
+    }
     let mut event = Event::Adopt {
         at,
         commit: found.tip.clone(),
         park: wish.park.map(String::from),
+        note: wish.note.map(String::from),
         asked,
         agent: None,
         uses_place: worktree.and_then(|place| uses_place(settings, &queue, place)),

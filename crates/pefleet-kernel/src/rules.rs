@@ -5,9 +5,23 @@ use crate::config::Config;
 use crate::event::{By, Origin};
 use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, minutes, object_at};
+use crate::sleeps::Sleeps;
 use crate::status::{Phase, Status, Time};
 use crate::waits::{Wait, sorted};
+use serde::Serialize;
 use serde_json::{Value, json};
+
+/// What a goal waits for that only a person can do
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ForPerson {
+    /// To answer the worker in its terminal
+    Dialog,
+    Gate,
+    Park,
+    /// Parked, but it meets its completion conditions by now
+    Ready,
+}
 
 /// Split a dependency: `ID` or `ID@STEP`
 pub(crate) fn dependency(dep: &str) -> (&str, Option<&str>) {
@@ -24,7 +38,7 @@ pub(crate) fn full(taken: impl Iterator<Item = String>, config: &Config) -> Vec<
     full.map(|same| same[0].clone()).collect()
 }
 
-fn strings(value: &Value) -> impl Iterator<Item = String> {
+pub(crate) fn strings(value: &Value) -> impl Iterator<Item = String> {
     items(value).iter().map(text)
 }
 
@@ -255,7 +269,7 @@ impl Goal {
                 artifacts: none.clone(),
                 checks: alt(gate("watch_checks"), &none).clone(),
                 timeout_min: self.get("timeout_min").clone(),
-                push: self.steps_so_far().any(|s| s.flag("push")),
+                push: self.may_have_pushed(),
                 any_branch: self.may_stray(),
             };
         }
@@ -368,9 +382,10 @@ impl Goal {
 
     /// For how long the worker has been silent. Counts from the last record, the request or the nudge,
     /// whichever is newest. Otherwise the age of older records would count as a stall right after a request.
-    pub fn silence(&self, last_record: Time, now: Time) -> i64 {
+    /// The time that the machine slept is no silence.
+    pub fn silence(&self, last_record: Time, now: Time, sleeps: &Sleeps) -> i64 {
         let asked = self.int("started_at").max(self.int("nudged_at"));
-        (now - last_record.max(asked)).max(0)
+        sleeps.awake(last_record.max(asked), now)
     }
 
     /// Since when the worker has been seen at a dialog, if it is. During a check of its result, that does not matter.
@@ -378,6 +393,26 @@ impl Goal {
         let matters = self.is_busy() && self.check_run().is_none();
         let since = self.int("dialog_since");
         (matters && since > 0).then_some(since)
+    }
+
+    /// What only a person can do for the goal, and since when, as far as its status says. Nobody can approve a gate
+    /// before its errand has ended, so a dialog comes first. An errand without a dialog does not count here.
+    pub fn for_person(&self) -> Option<(ForPerson, Option<Time>)> {
+        if let Some(since) = self.at_dialog() {
+            return Some((ForPerson::Dialog, Some(since)));
+        }
+        match self.status() {
+            Status::Gate { .. } if self.asks_conditions() => None,
+            Status::Gate { since, .. } => Some((ForPerson::Gate, since)),
+            Status::Park { ready_at, .. } => {
+                let what = match ready_at {
+                    Some(_) => ForPerson::Ready,
+                    None => ForPerson::Park,
+                };
+                Some((what, self.time("parked_at")))
+            }
+            _ => None,
+        }
     }
 
     /// Feedback for the current step that the worker has not been given yet
@@ -479,6 +514,7 @@ impl Goal {
         at: usize,
         commit: &str,
         reason: &str,
+        note: Option<&str>,
         asked: &[Value],
         now: Time,
     ) {
@@ -506,6 +542,10 @@ impl Goal {
         if self.is_gate() {
             // The caller refuses if another goal has what this one would hold.
             self.enter_gate(now, &[]);
+            if let Some(note) = note {
+                let note = json!({"gate": self.step_name(), "text": note});
+                self.object("adopted").insert("note".into(), note);
+            }
         } else if !reason.is_empty() {
             self.set("status", "park");
             self.set("park_reason", reason);
@@ -844,6 +884,7 @@ impl Queue {
             }
             g.push("approvals", approval);
             g.del(&["gate_since", "released", "conditions", "look"]);
+            g.del_in("adopted", "note");
             if g.step_idx() + 1 >= g.step_count() {
                 return g.enter_done(now);
             }
@@ -921,6 +962,7 @@ impl Queue {
                 "idle_since",
                 "park_reason",
             ]);
+            g.del_in("adopted", "note");
         });
     }
 
@@ -1005,11 +1047,12 @@ mod tests {
             Value::Object(map) => Goal(map),
             _ => unreachable!(),
         };
+        let none = Sleeps::default();
         let asked = goal(json!({"id": "a", "started_at": 100}));
-        assert_eq!(asked.silence(150, 160), 10);
-        assert_eq!(asked.silence(50, 160), 60);
+        assert_eq!(asked.silence(150, 160, &none), 10);
+        assert_eq!(asked.silence(50, 160, &none), 60);
         let nudged = goal(json!({"id": "a", "started_at": 100, "nudged_at": 155}));
-        assert_eq!(nudged.silence(150, 160), 5);
-        assert_eq!(nudged.silence(170, 160), 0);
+        assert_eq!(nudged.silence(150, 160, &none), 5);
+        assert_eq!(nudged.silence(170, 160, &none), 0);
     }
 }

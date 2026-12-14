@@ -436,6 +436,7 @@
     },
     "event": {"type": "continue", "goal": "a", "text": "", "alive": true, "token": "t2"},
     "moves": [{"at": 10000, "event": "park", "goal": "a", "was": "one/parked", "since": 9000, "step": "one", "index": 0, "of": 3, "gate": false, "resources": [], "state": "parked", "commit": null, "ready": 0}],
+    "own": true,
     "change": {
       "a": {
         "set": {

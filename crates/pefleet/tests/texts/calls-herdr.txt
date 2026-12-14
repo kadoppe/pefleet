@@ -19,7 +19,7 @@ pane process-info --pane w1:p1
 agent get pf-a
 agent get pf-a
 pane process-info --pane w1:p1
-agent prompt pf-a Do it
+agent prompt pf-a This is a request from pefleet.
 agent get pf-a
 agent get pf-a
 agent read pf-a --source recent-unwrapped --lines 400

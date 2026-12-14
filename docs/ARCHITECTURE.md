@@ -64,6 +64,7 @@ This is what keeps it free of input and output:
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
 | `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
+| `tidy.rs` | Cleaning up after goals that are over: first the worktree and the place of the worker, then the branch and the entry. What the queue alone says about it is in `tidying.rs` of the kernel, and whether work is merged in `drivers/merges.rs` |
 | `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
@@ -75,12 +76,13 @@ This is what keeps it free of input and output:
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid, whether the files and terminals it names exist, and whether its extensions are executable |
 | `stop.rs` | Being told to end |
+| `asleep.rs` | Whether the machine has been asleep. Only the daemon looks, and the engine tells the kernel before each decision |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
 Four things hold for all of them:
 
-- **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Only `init`
-  writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
+- **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Before that,
+  the daemon writes in the same way that the machine has slept. Only `init` writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
   whether that works again.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.
@@ -123,7 +125,7 @@ Do not take these as examples.
 - `adopt.rs` asks the terminal and git while it holds the lock. Only the terminal has a time limit there.
 - `Settings::harness` and `Settings::worktrees` return the drivers themselves and not the traits, and
   `launch.rs` names the workspace without a worktree.
-- Only preparing, inspecting and removing a worktree is behind the trait `Workspace`. For other questions,
-  several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
+- Only preparing, inspecting and removing a worktree, the proof that a branch is merged, and deleting it
+  are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue.

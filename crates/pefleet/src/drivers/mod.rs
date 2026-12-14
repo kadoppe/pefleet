@@ -11,6 +11,7 @@ pub mod git;
 pub mod github;
 pub mod herdr;
 pub mod include;
+mod merges;
 pub mod processes;
 pub mod program;
 pub mod reports;
@@ -37,6 +38,11 @@ pub struct Place {
 impl Place {
     fn pane(&self) -> Option<&str> {
         self.pane.as_deref().filter(|pane| !pane.is_empty())
+    }
+
+    fn workspace(&self) -> Option<&str> {
+        let workspace = self.workspace.as_deref();
+        workspace.filter(|workspace| !workspace.is_empty())
     }
 }
 
@@ -130,7 +136,7 @@ pub struct Probe<'a> {
 
 /// The terminal did not answer, or not in a way that says anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct NoAnswer;
+pub struct NoAnswer;
 
 /// How long a terminal may take for a call. Rounds look at one goal after the other, so one call that hangs would
 /// hold up all of them.
@@ -457,6 +463,12 @@ pub trait Terminal: Send + Sync {
     /// The process group of the agent itself.
     fn process_group(&self, worker: &Worker) -> Option<u32>;
 
+    /// Why closing the place of a worker would not be right, although the worker itself is gone or does nothing: somebody
+    /// else is at work there, or the worker is in another place by now.
+    fn stranger(&self, _worker: &Worker) -> Result<Option<String>, NoAnswer> {
+        Ok(None)
+    }
+
     /// Close a place by its workspace.
     fn close(&self, workspace: &str) -> bool;
 
@@ -630,6 +642,18 @@ pub trait Harness: Send + Sync {
     /// The latest session with this name that was started in this directory and is none of the running ones.
     fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String>;
 
+    /// The variable by which an agent of this kind tells its commands in which session they run. The programs that a
+    /// command of pefleet starts in turn do not get it: they may act for somebody else, and long after it.
+    fn session_variable(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The session that has run a command with these variables, if an agent of this kind says so. It goes into the log,
+    /// so it is on one line and without blanks.
+    fn asker(&self, _variable: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        None
+    }
+
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
 }
@@ -735,8 +759,66 @@ pub trait Workspace: Send + Sync {
     /// `None` if there is nothing to say about branches and commits.
     fn inspect(&self, dir: &Path) -> Option<Inspection>;
 
+    /// Would something be lost with the directory, or is there another reason not to remove it? This changes nothing,
+    /// so that whoever has to end something else first can ask before that.
+    fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+
     /// Remove the directory, but not what is committed. Fails if something would be lost.
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+
+    /// Is the work of goals in the branch that it was meant for? One answer for each, in the same order, because
+    /// asking for all at once is much faster. Fails if nobody can tell.
+    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Landed>, String>;
+
+    /// Delete a branch whose work has landed. False if something has moved since the proof. Then, and if this fails,
+    /// the branch stays. `note` is for the record of the tool.
+    fn delete_branch(&self, repo: &Path, proof: &Proof, note: &str) -> Result<bool, String>;
+}
+
+/// The work of a goal, to find out what has become of it
+#[derive(Clone, Debug, Default)]
+pub struct Work {
+    pub branch: String,
+    /// The branch it is meant for
+    pub target: Option<String>,
+    /// What the branch was made from, as people call it. `None` if it was there before the goal
+    pub base: Option<String>,
+    /// The commit that the work started from
+    pub started: Option<String>,
+    /// Commits count as work only after this time.
+    pub since: i64,
+    /// The worktree, if there still is one
+    pub worktree: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Landed {
+    In(Proof),
+    /// Not merged, or in a way that cannot be proved
+    NotYet {
+        into: String,
+    },
+    /// The branch does not exist any more.
+    NoBranch,
+    /// Nobody can tell, for this reason.
+    Unknown(String),
+}
+
+/// What shows that the work on a branch is merged
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proof {
+    pub branch: String,
+    pub commit: String,
+    /// The full name of a ref that contains the commit, and where that was then
+    pub target: String,
+    pub target_commit: String,
+    /// The target as people call it: `main`, `origin/main`
+    pub into: String,
+    /// Does anything show that somebody has committed to the branch for this goal? That it has moved does not: it
+    /// may only have caught up with the target.
+    pub has_commits: bool,
+    /// Why the branch cannot be deleted now, if somebody uses it
+    pub in_use: Option<String>,
 }
 
 /// What can be said about the place of a worker before it is made.

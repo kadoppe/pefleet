@@ -150,6 +150,8 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
    {"goal":"search","gate":"design-review","since":1795400000,"note":"read notes/search.md","hold":false,"branch":"pefleet/search","worktree":"/path/to/your/repo.worktrees/search","commit":"3f2a...","errand":false,"conditions":null,"ask_person":false,"look":null}
    ```
 
+   If the goal was [taken over](WORKTREES.md#taking-over-existing-work) at this gate with `--note`, `note` begins with that text.
+
 2. Write the verdict to a file in `$PEFLEET_HOME/verdicts/`. Use another name first, then rename it to `*.json` with `mv`, so that pefleet never reads half a file.
 
    ```json

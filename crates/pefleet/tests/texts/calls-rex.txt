@@ -21,4 +21,4 @@ capture -s block:1 -b block:1 --trim --unwrap
 
 === calls.log
 agent start pf-a --pane block:1
-agent prompt pf-a Do it
+agent prompt pf-a This is a request from pefleet.

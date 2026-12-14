@@ -6,6 +6,7 @@ use crate::effect::{Need, Refusal, What};
 use crate::event::{Facts, Record, Screen, Transcript, Worker};
 use crate::json::{int, truthy};
 use crate::queue::{Goal, Stamp, minutes};
+use crate::sleeps::Sleeps;
 use crate::status::{CheckRun, ParkedBy, Phase, Status, Time};
 use crate::text::{self, fmt_secs, one_line};
 
@@ -15,6 +16,7 @@ pub(super) struct Look<'a> {
     pub goal: &'a Goal,
     pub facts: &'a Facts,
     pub config: &'a Config,
+    pub sleeps: Sleeps,
     pub now: Time,
 }
 
@@ -57,7 +59,10 @@ impl Look<'_> {
             .ok_or(Refusal::need(Need::Record))?
         {
             Record::None => Ok(None),
-            Record::Found(t) => Ok(Some((t, self.goal.silence(t.last, self.now)))),
+            Record::Found(t) => {
+                let quiet = self.goal.silence(t.last, self.now, &self.sleeps);
+                Ok(Some((t, quiet)))
+            }
         }
     }
 
@@ -184,6 +189,7 @@ impl Work<'_> {
             goal: &goal,
             facts,
             config: self.config,
+            sleeps: self.queue.sleeps(),
             now: self.now,
         };
         if goal.is_busy() {
@@ -251,7 +257,7 @@ impl Work<'_> {
             min if truthy(min) => (minutes(min).unwrap_or(0.0) * 60.0) as i64,
             _ => self.config.timeout_min * 60,
         };
-        if self.now - look.goal.int("started_at") > limit {
+        if self.awake_since(look.goal.int("started_at")) > limit {
             let status = match worker {
                 Worker::Gone => "gone",
                 Worker::NoAnswer => "no answer",
@@ -302,7 +308,7 @@ impl Work<'_> {
                 self.notify(format!("pefleet: {id} is at a dialog"), text);
                 return Ok(());
             };
-            if now - since <= limit {
+            if self.awake_since(since) <= limit {
                 return Ok(());
             }
             // If something was recorded since then, this can be another dialog, right after the one that was seen.
@@ -419,7 +425,9 @@ impl Work<'_> {
             Worker::Idle | Worker::Done if since == 0 => {
                 self.update(id, |g| g.set("idle_since", now));
             }
-            Worker::Idle | Worker::Done if now - since > self.config.idle_grace_secs => {
+            Worker::Idle | Worker::Done
+                if self.awake_since(since) > self.config.idle_grace_secs =>
+            {
                 let why = "stalled: still idle without a declaration (no transcript)";
                 return self.nudge(id, What::Nudge, text::STALL_IDLE, why, token);
             }

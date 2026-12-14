@@ -52,6 +52,8 @@ impl Work<'_> {
                 g.set("worktree", worktree.as_str());
                 g.set("branch", branch.as_str());
                 g.set("repo", repo.as_str());
+                // Older versions leave this after `reset`.
+                g.del(&["cleaned_at", "kept", "tidied"]);
                 // A new worktree has none of the results of an earlier setup.
                 if *fresh {
                     g.del(&["setup_run"]);
@@ -188,7 +190,7 @@ impl Work<'_> {
             return Ok(());
         }
         // Long after any delivery has ended, the PID can only belong to another program.
-        let age = self.now - int(get(goal.get("errand"), "at"));
+        let age = self.awake_since(int(get(goal.get("errand"), "at")));
         if sender_alive && age <= 2 * self.config.verify_secs + 300 {
             return Ok(());
         }

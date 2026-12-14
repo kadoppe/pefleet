@@ -14,6 +14,7 @@ use crate::effect::{Decision, Effect, Kind, Refusal, What};
 use crate::event::{By, Event};
 use crate::queue::{Goal, Queue, Stamp};
 use crate::status::Time;
+use crate::text::fmt_secs;
 use crate::waits::in_words;
 use crate::{problems, text, times, usage};
 
@@ -37,6 +38,7 @@ pub fn decide(
     work.check_queue(event)?;
     match event {
         Event::Start {} => work.start(),
+        Event::Slept { secs } => work.slept(*secs),
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
         Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,
@@ -207,6 +209,7 @@ pub fn decide(
             at,
             commit,
             park,
+            note,
             asked,
             agent,
             uses_place,
@@ -216,6 +219,7 @@ pub fn decide(
             at: *at,
             commit,
             park: park.as_deref(),
+            note: note.as_deref(),
             asked,
             agent: agent.as_ref(),
             uses_place: uses_place.as_deref(),
@@ -225,8 +229,15 @@ pub fn decide(
             work.unmoved_for_person(goal, seen.as_ref())?;
             work.remove(goal)?
         }
-        Event::Clean { goal } => work.clean(goal)?,
-        Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
+        Event::Clean { goal, seen } => work.clean(goal, seen.as_ref())?,
+        Event::Cleaned {
+            goal,
+            seen,
+            removed,
+            why,
+        } => work.cleaned(goal, seen, *removed, why.as_deref())?,
+        Event::Keep { goal, seen, why } => work.keep(goal, seen, why)?,
+        Event::Retire { goal, seen } => work.retire(goal, seen)?,
         Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
     work.queue.end_counts();
@@ -236,6 +247,7 @@ pub fn decide(
     Ok(Decision {
         queue: work.queue,
         effects: work.effects,
+        own: event.is_command(),
     })
 }
 
@@ -323,6 +335,27 @@ impl Work<'_> {
             }),
             None if self.queue.goal(id).is_some() => Err(Refusal::no("seen is missing")),
             None => Ok(()),
+        }
+    }
+
+    /// How long the machine was awake since then. Every limit for a program at work counts this. What a person takes is
+    /// real time.
+    fn awake_since(&self, then: Time) -> i64 {
+        self.queue.sleeps().awake(then, self.now)
+    }
+
+    fn slept(&mut self, secs: i64) {
+        if secs <= 0 {
+            return;
+        }
+        let config = self.config;
+        let silence = config.idle_grace_secs.max(config.stall_command_secs);
+        self.queue.add_sleep(secs, self.now, silence);
+        if self.queue.oldest_request().is_some() {
+            let secs = fmt_secs(secs);
+            self.log(format!(
+                "INFO the machine was asleep for {secs}, which counts for no limit of a worker or a check"
+            ));
         }
     }
 
@@ -465,13 +498,22 @@ impl Work<'_> {
 
     /// Tell a person that a goal waits for them.
     fn announce_gate(&mut self, id: &str) {
+        let (place, body) = self.gate_in_words(id);
+        self.log(format!("GATE {id}: waiting for a person at {place}"));
+        self.notify_gate(id, body);
+    }
+
+    fn notify_gate(&mut self, id: &str, body: String) {
+        self.notify(format!("pefleet: {id} is waiting at a gate"), body);
+    }
+
+    /// The gate of a goal for the log, and for a notification
+    fn gate_in_words(&self, id: &str) -> (String, String) {
         let goal = self.goal(id);
         let label = goal.step_label();
         let mut body = label.clone();
-        if let Some(step) = goal.cur_step()
-            && crate::json::truthy(step.get("note"))
-        {
-            body += &format!("  {}", crate::json::text(step.get("note")));
+        if let Some(note) = goal.gate_note() {
+            body += &format!("  {note}");
         }
         let warned = goal.warned();
         if !warned.is_empty() {
@@ -495,8 +537,7 @@ impl Work<'_> {
             place += &format!(" ({reason})");
             body += &format!("  ({reason})");
         }
-        self.log(format!("GATE {id}: waiting for a person at {place}"));
-        self.notify(format!("pefleet: {id} is waiting at a gate"), body);
+        (place, body)
     }
 
     /// What a command says when the next round goes on with a goal

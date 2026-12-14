@@ -10,7 +10,8 @@ use crate::engine::{Engine, Failure, Refused, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    Done, Options, failure, finish, need_queue, pipeline_file, read_pipeline, separated, told,
+    Done, Options, explained, failure, finish, need_queue, pipeline_file, read_pipeline, separated,
+    told,
 };
 use crate::place::logical;
 use crate::settings::Settings;
@@ -45,7 +46,10 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let settled = engine.settle(&event, &mut files_exist);
     let settled = settled.map_err(|refused| match refused {
         Refused::Failure(failure) => failure,
-        refused => failure(refused),
+        refused => match &event {
+            Event::Change { after, .. } => explained(settings, failure(refused), after),
+            _ => failure(refused),
+        },
     })?;
     // While a daemon runs, the shipped ones come from its copy. After an update, that is not what a person expects.
     if let Some((name, file)) = pipeline {

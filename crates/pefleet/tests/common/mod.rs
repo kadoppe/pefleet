@@ -287,6 +287,8 @@ impl Stage {
                 command.env_remove(name);
             }
         }
+        // An agent may run these tests. A command that knows its session says so in the log.
+        command.env_remove("CLAUDE_CODE_SESSION_ID");
         for (name, value) in git_env() {
             match value {
                 Some(value) => command.env(name, value),
@@ -373,6 +375,7 @@ pub fn git() -> Program {
     Program {
         path: "git".into(),
         env: git_env(),
+        patience: None,
     }
 }
 

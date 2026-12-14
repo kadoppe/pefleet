@@ -584,3 +584,27 @@ fn what_is_not_understood_is_unknown() {
     };
     assert_eq!(off.usage(&[request]), [Found::Unknown]);
 }
+
+#[test]
+fn a_command_of_a_session_says_which_one_it_was() {
+    let claude = claude(Path::new("/"));
+    let asker = |id: Option<&str>| {
+        let variable = |name: &str| {
+            id.filter(|_| name == "CLAUDE_CODE_SESSION_ID")
+                .map(Into::into)
+        };
+        claude.asker(&variable)
+    };
+    let id = "0b6c1f52-3d8e-4a17-9c40-5e2f7a1d8b93";
+    assert_eq!(asker(Some(id)), Some(format!("claude:{id}")));
+    // It gets into the log, so it must not look like something else there.
+    for other in [
+        None,
+        Some(""),
+        Some("a b"),
+        Some("a\nb"),
+        Some(&*"a".repeat(65)),
+    ] {
+        assert_eq!(asker(other), None, "{other:?}");
+    }
+}

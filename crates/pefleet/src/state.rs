@@ -13,7 +13,7 @@ use pefleet_kernel::json::{alt, get, items, text};
 use pefleet_kernel::past::{Past, Stay};
 use pefleet_kernel::text::AT_DIALOG;
 use pefleet_kernel::times::{Move, present};
-use pefleet_kernel::{Config, Goal, Queue, Status, Time};
+use pefleet_kernel::{Config, ForPerson, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::drivers::{Act, Call, Harness, Mark};
@@ -379,7 +379,7 @@ fn about(
         "passed": goal.passed(),
         "holds": goal.holds(config.park_holds),
         "holds_up": null,
-        "quiet": last.map(|last| goal.silence(last, now)),
+        "quiet": last.map(|last| goal.silence(last, now, &queue.sleeps())),
         "record_at": last,
         "doing": doing(goal, work),
         "busy_with": busy_with(goal),
@@ -455,20 +455,18 @@ fn doing(goal: &Goal, work: &Work) -> Option<Value> {
 
 /// What only a person can do for a goal. During an errand, that is at most to answer its worker.
 fn needs_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<Value> {
-    let dialog = goal.at_dialog();
-    if goal.has_errand() && dialog.is_none() {
+    if goal.has_errand() && goal.at_dialog().is_none() {
         return None;
     }
-    let (why, since) = match goal.status() {
-        _ if dialog.is_some() => ("dialog", dialog),
-        Status::Gate { .. } if goal.asks_conditions() => return None,
-        Status::Gate { since, .. } => ("gate", since),
-        Status::Park { ready_at, .. } => {
-            let since = goal.get("parked_at").as_i64();
-            (if ready_at.is_some() { "ready" } else { "park" }, since)
-        }
+    let (why, since) = match (goal.for_person(), goal.status()) {
+        (Some((ForPerson::Dialog, since)), _) => ("dialog", since),
+        (Some((ForPerson::Gate, since)), _) => ("gate", since),
+        (Some((ForPerson::Park, since)), _) => ("park", since),
+        (Some((ForPerson::Ready, since)), _) => ("ready", since),
+        // Its conditions are being asked.
+        (None, Status::Gate { .. }) => return None,
         // A note of a watcher stays until it finds nothing wrong any more.
-        Status::Done { .. }
+        (None, Status::Done { .. })
             if !goal.watchers().is_empty()
                 && goal
                     .get("watching")

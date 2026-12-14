@@ -1323,6 +1323,28 @@ fn what_a_worker_is_sent() {
     );
 }
 
+/// Claude Code 2.1.346 ran a request that began with `!` in a shell, with all its rules.
+#[test]
+fn words_of_a_person_never_come_first() {
+    let scene = Scene::new();
+    for words in ["!echo hello > marker", "/clear", "# One", "  !ls"] {
+        let goal = scene.goal(json!({"prompt": words}));
+        let bare = json!({"id": "a", "prompt": words, "token": TOKEN});
+        for (goal, what, text) in [
+            (&goal, What::Step, ""),
+            (&bare, What::Step, ""),
+            (&bare, What::ResumedStep, words),
+            (&goal, What::CarryOn, words),
+            (&goal, What::DeclareAgain, words),
+            (&goal, What::Fix, words),
+        ] {
+            let request = scene.request(goal, what, text).unwrap();
+            let start = format!("This is a request from pefleet.\n\n{words}\n");
+            assert!(request.starts_with(&start), "{what:?}: {request}");
+        }
+    }
+}
+
 #[test]
 fn an_old_errand_is_mentioned_only_if_the_worker_may_be_on_it() {
     let scene = Scene::new();
