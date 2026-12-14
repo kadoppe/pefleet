@@ -12,6 +12,7 @@ fn ask(stage: &Stage, words: &[&str]) -> (Option<i32>, String) {
     (outcome.code, outcome.out + &outcome.err)
 }
 
+const APPROVE_USAGE: &str = "usage: approve <id> [--tell TEXT | --prompt-file FILE]";
 const CONTINUE_USAGE: &str = "usage: continue <id> [extra instructions | --prompt-file FILE]";
 const REJECT_USAGE: &str =
     "usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]";
@@ -25,7 +26,16 @@ fn mistakes_in_the_arguments_are_explained() {
     );
     let before = read(&stage.queue());
     for (words, why) in [
-        (&["approve"][..], "usage: approve <id>"),
+        (&["approve"][..], APPROVE_USAGE),
+        (&["approve", "--tell", "x"], APPROVE_USAGE),
+        (
+            &["approve", "a", "--force"],
+            &format!("unknown option: --force\n{APPROVE_USAGE}"),
+        ),
+        (
+            &["approve", "a", "--tell", ""],
+            "the text is empty, so nothing was approved",
+        ),
         (&["rm", ""], "usage: rm <id>"),
         (&["done"], "usage: done <id>"),
         (&["reset", "--force"], "usage: reset <id>"),
@@ -177,6 +187,7 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
         (&["change", "new"], "prompt"),
         (&["reject", "stuck"], "feedback"),
         (&["continue", "stuck"], "text"),
+        (&["approve", "stuck"], "text"),
     ] {
         for (file, why) in [
             (
@@ -221,6 +232,10 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
             "give the text in the command or with --prompt-file, not both",
         ),
         (
+            [&["approve", "stuck", "--tell", "y"], &file[..]].concat(),
+            "give the text in the command or with --prompt-file, not both",
+        ),
+        (
             [&["add", "b"], &file[..], &file[..]].concat(),
             "option given twice: --prompt-file",
         ),
@@ -246,6 +261,14 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
         (
             vec!["change", "new", "--prompt", "--nope"],
             "unknown option, or one without a value: --prompt",
+        ),
+        (
+            vec!["approve", "stuck", "--tell", "--nope"],
+            "unknown option, or one without a value: --tell",
+        ),
+        (
+            vec!["approve", "stuck", "--tell", "-"],
+            "to read the text from standard input, use --prompt-file -",
         ),
         (vec!["add", "b", "--prompt-file"], missing),
         (vec!["continue", "stuck", "--prompt-file"], missing),
@@ -303,6 +326,11 @@ fn a_text_without_quotes_is_refused_with_the_right_command() {
             "feedback",
             "reject stuck 'try again' --to one",
         ),
+        (
+            "approve stuck --tell rename it",
+            "text",
+            "approve stuck --tell 'rename it'",
+        ),
     ] {
         let words: Vec<&str> = words.split(' ').collect();
         let (code, said) = ask(&stage, &words);
@@ -310,7 +338,8 @@ fn a_text_without_quotes_is_refused_with_the_right_command() {
         assert!(said.starts_with(&start), "{words:?}: {said}");
         // An option may be a word of the text, and the command would cut it off.
         let warns = said.contains("if the words from the first -- on belong to it");
-        assert_eq!(warns, words[0] != "continue", "{said}");
+        let may_cut = !["continue", "approve"].contains(&words[0]);
+        assert_eq!(warns, may_cut, "{said}");
         assert!(said.ends_with(&format!("pefleet {right}\n")), "{said}");
         assert_eq!(code, Some(1), "{words:?}");
     }
@@ -336,9 +365,18 @@ fn words_that_a_command_would_ignore_are_refused() {
     let notes = stage.home().join("goals/gone/notes.md");
     write(&notes, "x");
     for (words, right) in [
-        ("approve a but rename it", Some("reject a 'but rename it'")),
-        ("approve a --force", Some("reject a \"...\"")),
-        ("approve a b", Some("reject a b")),
+        (
+            "approve a but rename it",
+            Some(
+                "reject a 'but rename it'. To approve, and tell the worker this for its next step: PEFLEET_HOME=DIR/home pefleet approve a --tell 'but rename it'",
+            ),
+        ),
+        (
+            "approve a b",
+            Some(
+                "reject a b. To approve, and tell the worker this for its next step: PEFLEET_HOME=DIR/home pefleet approve a --tell b",
+            ),
+        ),
         ("accept b use it", Some("continue b 'use it'")),
         ("done a but rename it", Some("reject a 'but rename it'")),
         ("reset b use it", Some("continue b 'use it'")),
@@ -348,8 +386,12 @@ fn words_that_a_command_would_ignore_are_refused() {
     ] {
         let words: Vec<&str> = words.split(' ').collect();
         let (code, said) = ask(&stage, &words);
+        let (only, options) = match words[0] {
+            "approve" => (" but its options", " [--tell TEXT | --prompt-file FILE]"),
+            _ => ("", ""),
+        };
         let start = format!(
-            "pefleet: {} takes the ID of one goal and nothing else, so nothing was done. Several goals need a command each",
+            "pefleet: {} takes the ID of one goal and nothing else{only}, so nothing was done. Several goals need a command each",
             words[0]
         );
         assert!(said.starts_with(&start), "{words:?}: {said}");
@@ -357,7 +399,7 @@ fn words_that_a_command_would_ignore_are_refused() {
             Some(right) => format!(" pefleet {right}"),
             None => "need a command each".into(),
         };
-        let end = format!("{end}\nusage: {} <id>\n", words[0]);
+        let end = format!("{end}\nusage: {} <id>{options}\n", words[0]);
         assert!(said.ends_with(&end), "{words:?}: {said}");
         assert_eq!(code, Some(1), "{words:?}");
         assert_eq!(read(&stage.queue()), before, "{words:?}");

@@ -61,6 +61,7 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
    - what approving does here. In some pipelines it moves a local branch
    - your recommendation, and **one question**
 5. **Approve only after a yes.** It counts for this goal as it is now, not for the next one and not after a change. A worker can push a fix while the goal waits. So compare with your notes right before you approve. If something is different, or `errand` is true, look at what has changed and ask again. If `approve` is refused, do not work around it. If the person has told you in advance what you may approve, keep to exactly that, and report it.
+6. **"Yes, but ..." is one of two things.** If the person wants to see the change before the goal goes on, use `reject`. If the worker can do it in its next step, use `pefleet approve ID --tell "the text"`: the gate opens at once, and the next step that has a worker gets the text. Look at which step that is. If it lands or publishes the work, nobody looks in between, so say that and ask which of the two they mean. Pass on what the person said and add no wishes of your own. The command refuses a text if no step with a worker follows, and then approves nothing. If `pefleet help` does not list `--tell`, your version does not have it: ask whether to approve without the text or to `reject` with it.
 
 ### Reading a design
 
@@ -90,7 +91,7 @@ If the goal has passed that point, do not send it back for this. All later steps
 | It stopped halfway, or on the wrong track within the step | `continue` with what to do differently |
 | The mistake was made in an earlier step | `reject --to` that step, with what is wrong and what right looks like. Without `--to` it goes back one work step |
 
-- **If the text for `reject` or `continue` is long or has quotes,** write it with your tool for files to a file in the temporary directory of your session, or elsewhere outside the repository. If `pefleet help` lists `--prompt-file`, pass `--prompt-file FILE` in place of the text. Otherwise use `pefleet reject ID - < FILE` and `pefleet continue ID "$(cat FILE)"`. Do not try the option on a version without it: `continue` would send its name to the worker.
+- **If the text for `reject`, `continue` or `approve --tell` is long or has quotes,** write it with your tool for files to a file in the temporary directory of your session, or elsewhere outside the repository. If `pefleet help` lists `--prompt-file`, pass `--prompt-file FILE` in place of the text. Otherwise use `pefleet reject ID - < FILE` and `pefleet continue ID "$(cat FILE)"`. Do not try the option on a version without it: `continue` would send its name to the worker.
 - If it is parked for the same reason again, do not try the same again. Find the cause, or ask.
 - `done` skips every check and all steps that are left. `reset` begins from the first step. Both only if the person wants that.
 

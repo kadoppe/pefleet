@@ -179,6 +179,9 @@ pub enum Event {
         #[serde(default)]
         seen: Option<Stamp>,
         by: Origin,
+        /// What the worker gets with its next step, or nothing
+        #[serde(default)]
+        text: String,
         /// The stop that a verdict from outside is for
         #[serde(default)]
         stop: Option<Stop>,

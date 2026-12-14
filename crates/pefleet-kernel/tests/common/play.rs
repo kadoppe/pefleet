@@ -520,6 +520,7 @@ impl Player {
                     goal: id,
                     seen,
                     by,
+                    text: String::new(),
                     stop: None,
                     commit,
                 }
@@ -722,6 +723,7 @@ impl Player {
                         goal: id,
                         seen: None,
                         by,
+                        text: String::new(),
                         stop,
                         commit,
                     }
@@ -738,6 +740,7 @@ impl Player {
                     goal: id,
                     seen: Some(goal.stamp()),
                     by,
+                    text: String::new(),
                     stop: None,
                     commit: String::new(),
                 },

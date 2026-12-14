@@ -112,6 +112,7 @@ It waits for a person at 2/3 await-review
 - **A gate that the goal has come to stays, with its own [conditions](GATES.md#gates-that-open-by-themselves).** If they are being asked, the answer still counts. The goal then goes on with the new steps.
 - **The checks of a step go with it.** Without `suite`, nobody runs all tests.
 - **Later steps must not need what a step that is gone would have written.** The request of `land` can name a file of `suite`, for example. pefleet cannot see that, so look at the requests of the pipeline.
+- **A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) goes with the step that it was for,** if no worker has it yet. The answer says so. The text is still in `queue.json`, under `instructions`.
 - If another goal waits for a step that would go, the change is refused. The answer says what to change first.
 - The first line says which file was read. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
 - A changed request in `prompts/` needs no command. It is read when the step begins.

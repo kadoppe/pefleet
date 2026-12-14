@@ -18,7 +18,7 @@ The last three can free resources that a busy worker is still using. They warn y
 
 If the worker sits [at a dialog](OPERATING.md#a-worker-at-a-dialog), close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
 
-**A text that you give to `continue` is kept until a worker has it.** If the worker is gone, the new one gets it. If the request does not arrive, the next `continue` sends the text again, so you need not repeat it. With another text, the worker gets both, the older one first. After `reject` to the same step, it stands before your new feedback. `accept` and `done` drop a text that has not arrived, because you are content with the work then. `reset` keeps it.
+**A text that you give to `continue` is kept until a worker has it.** If the worker is gone, the new one gets it. If the request does not arrive, the next `continue` sends the text again, so you need not repeat it. With another text, the worker gets both, the older one first. After `reject` to the same step, it stands before your new feedback. `accept` and `done` drop a text that has not arrived, because you are content with the work then. `reset` keeps it. A text that you gave with [`approve --tell`](GATES.md#approving-and-rejecting) is kept in the same way, for the step that it is for.
 
 If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
 
@@ -58,9 +58,9 @@ A request has the prompt of the goal, the text of the step, the rules and the fe
 Keep the long part in a file that the worker can read, and let the text only name that file. Then use `continue`:
 
 - A prompt file or a rule is read anew for each request, so just shorten it.
-- The prompt of a goal that has started, the feedback and the texts of `continue` (`instructions`) are in [`queue.json`](REFERENCE.md#queuejson). Stop the daemon before you shorten them there. A shorter text for `continue` does not take the place of the long one, but comes on top of it.
+- The prompt of a goal that has started, the feedback and the texts of `continue` and `approve` (`instructions`) are in [`queue.json`](REFERENCE.md#queuejson). Stop the daemon before you shorten them there. A shorter text for `continue` does not take the place of the long one, but comes on top of it.
 
-`add`, `adopt`, `change`, `reject` and `continue` refuse a single text of more than 100,000 bytes at once. They do not add up what else will be in the request, because rules can change and feedback comes later.
+`add`, `adopt`, `change`, `approve`, `reject` and `continue` refuse a single text of more than 100,000 bytes at once. They do not add up what else will be in the request, because rules can change and feedback comes later.
 
 ## Stall detection
 

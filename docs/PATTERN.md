@@ -1317,6 +1317,16 @@ the commit that was seen (see "Landing"). Nothing compares if the gate ends a pi
 pushes nothing, but a later errand can push such a commit, and the pull request then shows it. A pipeline of your own
 that pushes after a gate, or works between the gate and the landing, has no such comparison either.
 
+A person often means "yes, but do this in the next step". Without a place for the second half, they had to reject work
+that was fine, or to wait for the next step and type into the terminal of the worker. So an approval can have a text. It
+is written together with the approval, for the next step that a worker does, and goes the way of the text that comes
+with resuming a parked goal: it stays in the queue until a worker has it. It is no feedback, because nothing was
+rejected. Gates in between do not get it, since nobody works there. If no work step follows, the approval is refused as
+a whole. Opening the gate and dropping the text would lose the half that the person cared to type.
+
+The text has an option of its own. A bare word after the ID could be a second goal or a condition, and pefleet would
+have opened the gate on a guess.
+
 A rejection sends the goal back to an earlier work step with feedback. By default that is the work
 step right before the gate, and an earlier one can be named. All steps after it run again in order.
 If the goal goes back to the design, it passes through the implementation and the gates in between

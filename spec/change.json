@@ -4460,5 +4460,42 @@
     "event": {"type": "change", "goal": "a", "steps": [{"name": "impl", "prompt": "do it"}], "pipeline": "small"},
     "change": {"a": {"set": {"steps": [{"name": "impl", "prompt": "do it"}]}}},
     "do": [{"log": "CHANGE a: steps impl (changed: impl)"}, {"reply": "a: impl (changed: impl)"}]
+  },
+  {
+    "name": "what a person said with an approval goes with the step that it was for, also if that is a gate now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "token": "t1",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate"},
+            {"name": "two", "prompt": "do two"},
+            {"name": "three", "prompt": "do three"}
+          ],
+          "instructions": [{"step": "two", "text": "x", "at": 900}, {"step": "three", "text": "y", "at": 900}]
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [{"name": "look", "type": "gate"}, {"name": "two", "type": "gate"}, {"name": "three", "prompt": "do it"}],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {"set": {"steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "type": "gate"}, {"name": "three", "prompt": "do it"}]}}
+    },
+    "do": [
+      {"log": "CHANGE a: steps one, look, two, three (changed: two, three)"},
+      {"reply": "a: one, look, two, three (changed: two, three)"},
+      {"reply": "Its worker does not get your text for two. It is still in queue.json. If it counts, say it again with approve --tell at a gate, or with continue"}
+    ]
   }
 ]

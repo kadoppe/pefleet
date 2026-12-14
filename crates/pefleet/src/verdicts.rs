@@ -233,6 +233,7 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
             goal,
             seen: None,
             by,
+            text: String::new(),
             stop,
             commit: String::new(),
         },

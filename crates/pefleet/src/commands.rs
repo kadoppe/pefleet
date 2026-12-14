@@ -21,7 +21,7 @@ use crate::drivers::git::Repo;
 use crate::drivers::{self, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, is_option, need_one_text,
     need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
     until_option, unused, with_terminals, with_text,
 };
@@ -40,6 +40,7 @@ pub fn usage() -> String {
 }
 
 const ADD_USAGE: &str = "usage: add <id> <prompt>|--prompt-file FILE [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--first | --ahead-of ID] [--steps-file JSON | --pipeline NAME] [--from URL [--again]]";
+const APPROVE_USAGE: &str = "usage: approve <id> [--tell TEXT | --prompt-file FILE]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
 const CLEAN_USAGE: &str = "usage: clean [id...]";
@@ -290,12 +291,20 @@ fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Resul
         Some(Status::Park { .. }) => Some(("To tell its worker something", "continue")),
         _ => None,
     };
-    let instead = instead.map_or(String::new(), |(purpose, other)| {
+    let mut instead = instead.map_or(String::new(), |(purpose, other)| {
         let right = with_text(&engine.settings, &[other, &id], &more);
         format!(". {purpose}: {right}")
     });
+    if command == "approve" && !instead.is_empty() {
+        let right = with_text(&engine.settings, &["approve", &id, TELL], &more);
+        instead += &format!(". To approve, and tell the worker this for its next step: {right}");
+    }
+    let only = match command {
+        "approve" => "nothing else but its options",
+        _ => "nothing else",
+    };
     told(format!(
-        "{command} takes the ID of one goal and nothing else, so nothing was done. Several goals need a command each{instead}\n{usage}"
+        "{command} takes the ID of one goal and {only}, so nothing was done. Several goals need a command each{instead}\n{usage}"
     ))
 }
 
@@ -849,9 +858,50 @@ fn by_cli() -> Origin {
     }
 }
 
+/// The option for what the worker gets with its next step. Without an option, nobody could tell such a text from the ID of
+/// a second goal.
+const TELL: &str = "--tell";
+
+/// The text for the next step of a goal whose gate is approved, or an empty one. `words` are all of the command, from the
+/// ID on.
+fn more_to_tell(settings: &Settings, words: &[&str]) -> Result<String, Failure> {
+    let (_, options) = until_option(&words[1..]);
+    let mut options = Options::of(options, APPROVE_USAGE);
+    let (mut told_here, mut from_file) = (None, None);
+    while let Some(option) = options.pop() {
+        match option {
+            TELL => {
+                let text = options.value_of(option)?;
+                if is_option(text) {
+                    return options.without_value(option);
+                }
+                // As from `"$REMARK"`: there was something to say, and it is missing.
+                if text.trim().is_empty() {
+                    return told("the text is empty, so nothing was approved");
+                }
+                told_here = Some(text);
+                let (before, rest) = words.split_at(words.len() - options.left() - 1);
+                let (text, rest) = until_option(rest);
+                let before = [&["approve"], before].concat();
+                need_one_text(settings, &before, text, rest, "text")?;
+            }
+            PROMPT_FILE => from_file = Some(options.value_of(option)?),
+            _ => return options.unknown(option),
+        }
+    }
+    Ok(text_from(settings, told_here, from_file, "text")?.unwrap_or_default())
+}
+
 fn approve(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let id = only_id(engine, "approve", words, "usage: approve <id>")?;
+    let (more, options) = until_option(words.get(1..).unwrap_or_default());
+    // With words that belong to no option, the answer repeats all of them.
+    let alone = match more.iter().all(|word| word.is_empty()) {
+        true => &words[..words.len() - options.len()],
+        false => words,
+    };
+    let id = only_id(engine, "approve", alone, APPROVE_USAGE)?;
+    let text = more_to_tell(&engine.settings, words)?;
     let queue = engine.store.read()?;
     let commit = match queue.goal(&id) {
         Some(goal) if matches!(goal.status(), Status::Gate { .. }) => {
@@ -865,6 +915,7 @@ fn approve(engine: &Engine, words: &[&str]) -> Done {
             seen: queue.stamp(&id),
             goal: id,
             by: by_cli(),
+            text,
             stop: None,
             commit,
         },
