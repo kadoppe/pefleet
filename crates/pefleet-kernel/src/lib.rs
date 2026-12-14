@@ -17,6 +17,7 @@ pub mod past;
 pub mod problems;
 pub mod queue;
 pub mod rules;
+pub mod sleeps;
 pub mod status;
 pub mod text;
 pub mod tidying;

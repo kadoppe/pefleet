@@ -136,7 +136,11 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 | `reset_at`, `cleaned_at`, `tidied`, `kept` | When the goal was last reset, when the worktree was removed, whether a round did that because the work was merged, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
 
-Beside `goals`, the key `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it. The key `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.
+Beside `goals`, there are three more keys of pefleet:
+
+- `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
+- `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
+- `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.
 
 ## Where the state is
 

@@ -125,6 +125,7 @@ fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land(
 
         land("b", "status");
         assert!(s.has_left("b"), "{}", s.log());
+        assert!(!s.worktree("b").exists() && !s.has_branch("pefleet/b"));
 
         // The approval is also for what the worker had added, so nobody has to look a second time.
         s.behave("a", "working");

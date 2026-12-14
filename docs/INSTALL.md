@@ -96,7 +96,7 @@ In tmux, the log says [how to look at the worker](TERMINALS.md#workers-in-tmux).
 
 ## In a repository of your own
 
-You need only `pefleet init`, `.pefleet/` in `.gitignore`, and `pefleet doctor` before the first `start`. With Rex or tmux, also put `PEFLEET_BACKEND=rex` or `PEFLEET_BACKEND=tmux` into `.pefleet/pefleet.conf`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
+In Claude Code, the skill `setup` does this with you: install the [plugin](OPERATING.md#skills-for-claude-code) and say "Set up pefleet here". By hand, you need only `pefleet init`, `.pefleet/` in `.gitignore`, and `pefleet doctor` before the first `start`. With Rex or tmux, also put `PEFLEET_BACKEND=rex` or `PEFLEET_BACKEND=tmux` into `.pefleet/pefleet.conf`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
 
 For real work, give a goal a [pipeline](PIPELINES.md#shipped-pipelines-and-checks). `quick-trunk` implements it, runs all tests, waits for your approval and puts the result on your branch. `quick-pr` ends in a pull request instead:
 

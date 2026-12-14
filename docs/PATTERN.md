@@ -673,6 +673,14 @@ tmux, the agent is the command of its place. No shell comes back when it ends, s
 
 If the agent is gone, the goal is parked at once, with the last words of the agent in the reason.
 
+**The words of a person never come first in a request.** An agent can take the first character of what is
+typed as a sign. Claude Code 2.1.346 ran a request that began with `!` as a shell command, and the rules
+below it too. One that began with `/` started the command of that name if the terminal did not mark the
+text as pasted, also after blanks. `#` is no such sign there. The prompt of a goal and the text of
+`continue` used to come first. Now every request begins with a fixed line from pefleet, whatever the
+agent is, and the text below it stays as the person wrote it. That does not help against a sign that
+counts anywhere: Claude Code still attaches the file that `@path` names.
+
 ## Keeping the terminal replaceable
 
 Workers can run in Herdr, in Rex or in tmux. This is cheap to support because the orchestrator needs very
@@ -785,6 +793,18 @@ for a subagent looks silent, so the timestamps of subagents count as well.
 Two more points in time can start the silence: when the step was given to the worker and when it was
 last nudged. The newest of the three counts. Otherwise the age of older records would look like a
 stall right after a request or a nudge.
+
+**Sleep is no silence.** When the machine sleeps, the agent stands still and the clock goes on. Workers
+were nudged after a laptop had slept, although nothing was wrong. So every limit for a program at work
+leaves that time out: silence, the timeout, the wait at a dialog, and the limit of a check. Waiting for
+a person is real time and stays so.
+
+The daemon notices the sleep by comparing two clocks of the system, one that goes on during sleep and
+one that does not. An unusually long time between two rounds would not do, because a check can run in a
+round, and the machine can sleep during that. It would also take a clock that somebody sets for sleep. The
+queue keeps when the machine slept, and not a corrected time of the request, because silence counts from
+the records of the agent, and those have the time of the clock. Nobody knows when exactly the sleep began.
+It is noted as if it had just ended, so a limit can come too late by the time since then, but never too early.
 
 ### Different limits for idle and busy workers
 

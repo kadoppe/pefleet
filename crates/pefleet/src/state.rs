@@ -380,7 +380,7 @@ fn about(
         "passed": goal.passed(),
         "holds": goal.holds(config.park_holds),
         "holds_up": null,
-        "quiet": last.map(|last| goal.silence(last, now)),
+        "quiet": last.map(|last| goal.silence(last, now, &queue.sleeps())),
         "record_at": last,
         "doing": doing(goal, work),
         "busy_with": busy_with(goal),

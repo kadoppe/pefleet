@@ -19,9 +19,7 @@ pefleet itself never pushes or opens pull requests. It tells the agents not to p
 
 ## Who it is for
 
-Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose. It is too much for one small change, or for work that needs you all the time.
-
-<!-- #40: when to use pefleet and when not takes the place of this section, or of its last sentence with a link to a page. Its heading can change, since nothing links to it. -->
+Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose. It is too much for one small change, or for work that needs you all the time. [When to use pefleet, and when not](docs/WHY.md) says more, and what other tools do better.
 
 ## Before you run it
 
@@ -84,13 +82,13 @@ If git asks who you are, or the goal is parked, see [If the quick start stops](d
 
 ## Skills for Claude Code
 
-An agent can add goals for you, look after the queue, and ask you for decisions. Two skills tell it how:
+An agent can set up your repository with you, show you pefleet with a small goal, add goals for you, look after the queue, and ask you for decisions. Four skills tell it how:
 
 ```bash
 claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git
 ```
 
-Restart Claude Code, and say what you want done, or "Take over the queue". [Talking to an agent about the queue](docs/OPERATING.md#talking-to-an-agent-about-the-queue) has more.
+Restart Claude Code, go to your repository, and say "Set up pefleet here" or "Show me pefleet with a small goal". Later, say what you want done, or "Take over the queue". [Talking to an agent about the queue](docs/OPERATING.md#talking-to-an-agent-about-the-queue) has more.
 
 ## Documentation
 
@@ -99,6 +97,7 @@ Restart Claude Code, and say what you want done, or "Take over the queue". [Talk
 | Page | What is in it |
 |---|---|
 | [Installing](docs/INSTALL.md) | <a name="requirements" href="docs/INSTALL.md#requirements">Requirements</a>, <a name="updating" href="docs/INSTALL.md#updating">Updating</a> |
+| [Examples](docs/EXAMPLES.md) | [Small fixes overnight](docs/EXAMPLES.md#small-fixes-overnight), [A feature whose design you approve](docs/EXAMPLES.md#a-feature-whose-design-you-approve), [A change that other goals wait for](docs/EXAMPLES.md#a-change-that-other-goals-wait-for), [Your tests as a check](docs/EXAMPLES.md#your-tests-as-a-check) |
 | [How it works](docs/CONCEPTS.md) | <a name="how-it-works" href="docs/CONCEPTS.md#how-it-works">How it works</a>, <a name="when-a-goal-is-complete" href="docs/CONCEPTS.md#when-a-goal-is-complete">When a goal is complete</a>, <a name="goal-status" href="docs/CONCEPTS.md#goal-status">Goal status</a>, <a name="dependencies-and-resources" href="docs/CONCEPTS.md#dependencies-and-resources">Dependencies and resources</a>, <a name="starting-at-a-reached-step" href="docs/CONCEPTS.md#starting-at-a-reached-step">Starting at a reached step</a>, <a name="who-goes-first" href="docs/CONCEPTS.md#who-goes-first">Who goes first</a>, <a name="several-places" href="docs/CONCEPTS.md#several-places">Several places</a>, <a name="putting-a-goal-first" href="docs/CONCEPTS.md#putting-a-goal-first">Putting a goal first</a>, <a name="how-long-resources-are-held" href="docs/CONCEPTS.md#how-long-resources-are-held">How long resources are held</a> |
 | [Pipelines](docs/PIPELINES.md) | <a name="steps-and-gates" href="docs/PIPELINES.md#steps-and-gates">Steps and gates</a>, <a name="prompt-files-and-rules" href="docs/PIPELINES.md#prompt-files-and-rules">Prompt files and rules</a>, <a name="shipped-pipelines-and-checks" href="docs/PIPELINES.md#shipped-pipelines-and-checks">Shipped pipelines and checks</a>, <a name="landing-on-the-trunk" href="docs/PIPELINES.md#landing-on-the-trunk">Landing on the trunk</a> |
 | [Goals from issues](docs/ISSUES.md) | [Switching it on](docs/ISSUES.md#switching-it-on), [Whose text counts](docs/ISSUES.md#whose-text-counts), [An issue is taken once](docs/ISSUES.md#an-issue-is-taken-once), [Another tracker](docs/ISSUES.md#another-tracker) |

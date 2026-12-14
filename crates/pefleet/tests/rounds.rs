@@ -1030,6 +1030,13 @@ fn a_check_that_does_not_end_without_its_pefleet_needs_a_person() {
     second.wait().unwrap();
     let mut queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
     queue["goals"][0]["check_run"]["started_at"] = 5.into();
+    // The check has stood still while the machine slept, so its time is not over.
+    queue["slept"] = json!([{"from": 5, "to": pefleet::engine::now()}]);
+    write(&stage.queue(), &queue.to_string());
+    assert!(round(&stage).wait().unwrap().success());
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+
+    queue["slept"] = json!([]);
     write(&stage.queue(), &queue.to_string());
     assert!(round(&stage).wait().unwrap().success());
     let a = goal(&stage, "a");

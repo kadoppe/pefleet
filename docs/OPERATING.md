@@ -43,10 +43,12 @@ If you want to be asked each time, have the settings of your agent ask for `pefl
 
 ### Skills for Claude Code
 
-This repository has a plugin for Claude Code with two skills. They tell the agent you talk to how to work with pefleet:
+This repository has a plugin for Claude Code with four skills. They tell the agent you talk to how to work with pefleet:
 
 | Skill | You say, for example | What the agent does |
 |---|---|---|
+| `/pefleet:setup` | "Set up pefleet here" | Finds out what is missing, proposes a pipeline, a setup command, files to copy and rules, each with its reason, and writes what you agree to |
+| `/pefleet:learn` | "Show me pefleet with a small goal" | Takes one small goal from adding it to your approval or rejection, explains each step, and cleans up. Nothing is pushed |
 | `/pefleet:add-goals` | "Let pefleet add full-text search, and fix the two open bugs in the import" | Looks whether the work fits earlier decisions and is still needed, cuts it into goals, shows them to you, and adds them |
 | `/pefleet:operate` | "Take over the queue. What do you need from me?" | Finds out how the goals are doing, waits for events, looks at results at gates, deals with parked goals, and reports |
 
@@ -54,9 +56,10 @@ This repository has a plugin for Claude Code with two skills. They tell the agen
 claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git
 ```
 
-Restart Claude Code after that. A version older than 2.1.292 needs two commands: `claude plugin marketplace add https://github.com/kadoppe/pefleet.git` and `claude plugin install pefleet@pefleet`. The skills need pefleet 0.5.0 or later.
+Restart Claude Code after that. A version older than 2.1.292 needs two commands: `claude plugin marketplace add https://github.com/kadoppe/pefleet.git` and `claude plugin install pefleet@pefleet`. `setup` and `learn` need pefleet 0.7.0 or later, the other two 0.5.0.
 
 - The agent uses them when they fit what you say. You can also type their names. They work in every session, also in one that you did not start with `orchestrate`.
+- **No skill gives workers more permissions** unless you ask for that. `setup` and `learn` tell you what a worker may do on your machine before the first one starts.
 - **Approving stays your decision,** unless you tell the agent what it may approve. But it deals with parked goals by itself where no decision of yours is needed: it answers a worker from the text of the goal, lets it go on, sends it back to repair a mistake, or accepts a step that was finished late. It also sends back a design that only plans too much checking. It tells you about all of this. These are instructions to an agent and no lock: what it can do is up to your settings for Claude Code.
 - **Updates:** auto-update is off by default for marketplaces that are not from Anthropic. To turn it on, run `/plugin` in Claude Code, go to the **Marketplaces** tab, select `pefleet` and turn auto-update on. Claude Code then updates the plugin after a session starts, and loads the new version at the next start at the latest. To update by hand, run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and restart Claude Code. The skills come from the branch `main` of this repository and not from a release, so updating pefleet itself does not update them.
 

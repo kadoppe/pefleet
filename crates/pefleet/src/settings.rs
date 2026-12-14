@@ -22,7 +22,7 @@ use crate::drivers::claude::ClaudeCode;
 use crate::drivers::git::{ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
 use crate::drivers::include::Include;
-use crate::drivers::program::Program;
+use crate::drivers::program::{Program, before_fork};
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{PlainDirectory, Worktrees};
 use crate::drivers::{Harness, Limits, Need, Terminal, Tool, Workspace};
@@ -327,6 +327,7 @@ fn run_conf(
     let failed =
         |error: io::Error| Stop::Failure(format!("cannot read {}: {error}", conf.display()));
     let mut out = scratch_file(home)?;
+    before_fork();
     let status = Command::new("bash")
         .args(["-c", LOADER])
         .arg(&given.executable)

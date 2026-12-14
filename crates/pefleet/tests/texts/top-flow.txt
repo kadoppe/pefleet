@@ -41,4 +41,4 @@
 │ done 2                                        █                                 █   │ │ 14:29:51 import           starts impl                      │
 │                    ╵03:00          ╵06:00           ╵09:00          ╵12:00          │ │ 14:29:56 search          bash     Run all ✅ tests         │
 ┗─────────────────────────────────────────────────────────────────────────────────────┛ ┗────────────────────────────────────────────────────────────┛
- [↑↓] select  [enter] open  [t] longer  [T] shorter  [m] move  [?] help  [q] quit
+ [↑↓] select  [enter] open  [d] diff  [t] longer  [T] shorter  [m] move  [?] help  [q] quit
