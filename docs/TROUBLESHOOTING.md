@@ -18,7 +18,13 @@ The last three can free resources that a busy worker is still using. They warn y
 
 If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
 
+**A text that you give to `continue` is kept until a worker has it.** If the worker is gone, the new one gets it. If the request does not arrive, the next `continue` sends the text again, so you need not repeat it. With another text, the worker gets both, the older one first. After `reject` to the same step, it stands before your new feedback. `accept` and `done` drop a text that has not arrived, because you are content with the work then. `reset` keeps it.
+
 If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
+
+If git does not answer a question within 60 seconds, the round goes on with the other goals. Without an answer, a step does not end, and the goal stays as it is until git answers or the goal times out. The log says `git does not answer about the work`. It says the same if `git status` fails, so run that in the worktree to see why. A check is asked again, and parks the goal if that does not help for long. A verdict from another tool waits. A gate with conditions goes to a person. Creating a worktree has no such limit, and neither has its removal itself, because git changes something then. If git hangs there, or if it cannot even be killed, the round hangs too.
+
+If git hangs in the repository that has the queue, the daemon asks a second time, then stops and tells you. It cannot know then whether a pull has brought files into the directory of the queue.
 
 A parked worker may still finish. pefleet sends it nothing, but keeps watching. When the conditions are met, `list` says so:
 
@@ -28,6 +34,17 @@ tags-schema  park    -     -      -           meets its completion conditions (c
 ```
 
 The goal stays parked, and the goals after it stay pending, until you decide.
+
+## A request that is too long
+
+A request has the prompt of the goal, the text of the step, the rules and the feedback, and [each terminal](TERMINALS.md#terminals-and-agents) takes only so much. pefleet never shortens one. If it is too long for Herdr, nothing is sent, and the goal is parked with the size and the limit as its reason. An [errand](EXTENSIONS.md#watching-goals-that-wait) fails with that reason instead. The other terminals do not say that the size was the problem. So if a request of more than 32 KiB does not arrive, the reason names its size as a possible cause.
+
+Keep the long part in a file that the worker can read, and let the text only name that file. Then use `continue`:
+
+- A prompt file or a rule is read anew for each request, so just shorten it.
+- The prompt of a goal that has started, the feedback and the texts of `continue` (`instructions`) are in [`queue.json`](REFERENCE.md#queuejson). Stop the daemon before you shorten them there. A shorter text for `continue` does not take the place of the long one, but comes on top of it.
+
+`add`, `adopt`, `change`, `reject` and `continue` refuse a single text of more than 100,000 bytes at once. They do not add up what else will be in the request, because rules can change and feedback comes later.
 
 ## Stall detection
 
@@ -82,8 +99,8 @@ Workers stand still while the machine is asleep. So that time does not count for
 - There is no limit to the number of errands of a goal. While a conflict waits for your decision, each new commit on the base leads to another errand, and a worker that keeps pushing fixes that do not work gets one for each push. An approval does not end this, but `clean` does.
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
-- What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
-- In tmux, a worker whose state nobody knows is treated as if it were waiting for an approval or an answer, even if there is no dialog. You are notified, and the goal is parked if that lasts.
+- What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens. In Orca, the request is not sent.
+- In tmux and Orca, a worker whose state nobody knows is treated as if it were waiting for an approval or an answer, even if there is no dialog. You are notified, and the goal is parked if that lasts.
 - In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone. If its goal is merged, the next round removes its worktree.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.

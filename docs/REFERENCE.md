@@ -27,13 +27,13 @@
 | `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](GATES.md#gates-that-open-by-themselves). There is no way back |
 | `opened [--since 12h\|2d\|"YYYY-MM-DD HH:MM"] [--json]` | Show [which gates opened](GATES.md#what-has-opened) without a person, the newest last |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. The feedback can [come from a file](#a-text-from-a-file), and `-` reads it from standard input |
-| `continue <id> [text]` | Resume a parked goal. The text can [come from a file](#a-text-from-a-file) |
+| `continue <id> [text]` | Resume a parked goal. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
 | `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
-| `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted. Also deletes that of a goal that has left the queue |
+| `rm <id>` | Remove a goal that is not running and has no errand, whose check has ended, and that no other goal [names in `after`](OPERATING.md#changing-a-goal-in-the-queue). Its directory under `goals/` is deleted. Also deletes that of a goal that has left the queue |
 | `clean [id...]` | Remove the worktrees of finished goals, merged or not |
 | `tidy` | [Clean up](WORKTREES.md#cleaning-up) after all goals that are merged or cleaned, as each round does, and print why the others stay. The exit code is `1` if one could not be cleaned up |
 | `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](OPERATING.md#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
@@ -41,6 +41,8 @@
 | `extension run NAME\|./FILE [options]` | [Try a check or a watcher](EXTENSIONS.md#trying-one) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit (not with `--goal`), and `--for-real` lets it change what it says it changes |
 | `help` | Show the usage |
 | `--version` | Print the version |
+
+`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
 
 Options of `add`:
 
@@ -59,7 +61,7 @@ Options of `add`:
 | `--agent-args ARGS` | Extra arguments for the agent of this goal, such as `--model opus`. They follow `PEFLEET_AGENT_ARGS` |
 | `--copy PATH` | Untracked file or directory to copy. Repeatable |
 | `--setup CMD` | Setup command. An empty string turns setup off |
-| `--backend herdr\|rex\|tmux` | Terminal for this goal |
+| `--backend herdr\|rex\|tmux\|orca` | Terminal for this goal |
 | `--ask-person` | No gate of this goal [opens by itself](GATES.md#gates-that-open-by-themselves) |
 | `--first`, `--ahead-of ID` | Put it ahead of all others, or of this one. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 
@@ -84,7 +86,9 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 | `continue` | `[text]` |
 
 - A relative path starts in the directory where you call pefleet. pefleet reads the file once, so you can change or delete it afterwards. This is not the `prompt_file` of a [step](PIPELINES.md#steps-and-gates), which is read when the step begins.
-- The text has to be in UTF-8. If the file is missing, empty, not text or longer than 100,000 bytes, the command says so and changes nothing. Empty lines at the end do not count.
+- The text has to be in UTF-8. If the file is missing, empty or not text, the command says so and changes nothing. Empty lines at the end do not count.
+- A text can have at most 100,000 bytes, also one in the command. [The whole request](TROUBLESHOOTING.md#a-request-that-is-too-long) has a limit too.
+- A text in the command has to be one argument, so put it in quotes. `pefleet continue search go on` is refused, and the answer has the right command.
 - A prompt that only begins with these words, such as `"--prompt-file is slow"`, is still a prompt. `-` alone is none: only `reject` takes it for standard input.
 - pefleet 0.8.0 and older do not have this option. There, `add` refuses it, but `continue` sends the word `--prompt-file` to the worker.
 
@@ -127,7 +131,7 @@ To change what a goal waits for, its prompt, its steps or its place, use [`chang
 | `done_when.artifacts` | Array of files that must exist, relative to the directory the worker starts in. Ignored if the goal has steps |
 | `copy` | Array of untracked paths to copy, relative to the top of the repository |
 | `setup` | Setup command. Replaces `PEFLEET_WORKTREE_SETUP`. An empty string turns setup off |
-| `backend` | `herdr`, `rex` or `tmux`. Defaults to `PEFLEET_BACKEND` and is fixed at launch |
+| `backend` | `herdr`, `rex`, `tmux` or `orca`. Defaults to `PEFLEET_BACKEND` and is fixed at launch |
 | `steps` | Array of steps. Without it, the goal is a single step |
 | `status` | See [Goal status](CONCEPTS.md#goal-status) |
 
@@ -155,6 +159,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix |
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves), also the commit and what they said |
+| `instructions` | What you have said with `continue`, with the step that it is for. Without `delivered_at`, no worker has it yet as far as pefleet knows, and the next request for this step has it |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
 | `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](PIPELINES.md#back-to-the-gate) |
@@ -223,13 +228,13 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_TRACKER` | empty | The program that asks about [issues](ISSUES.md#switching-it-on), such as `tracker/github`. Empty means that there are none. The settings of that program are on the same page |
 | `PEFLEET_TRACKER_PEOPLE` | empty | The IDs of the people [whose issues count](ISSUES.md#whose-text-counts), separated by blanks. Empty means nobody |
 | **Terminal and agent** | | |
-| `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex` or `tmux` |
+| `PEFLEET_BACKEND` | `herdr` | Terminal for the workers: `herdr`, `rex`, `tmux` or `orca` |
 | `PEFLEET_AGENT_KIND` | `claude` | The agent. See [Terminals and agents](TERMINALS.md#terminals-and-agents) |
 | `PEFLEET_AGENT_ARGS` | empty | Extra arguments for the agent, separated by spaces |
 | `PEFLEET_CLAUDE` | `claude` | Claude Code, as `orchestrate` calls it. Workers are started with `PEFLEET_AGENT_KIND` |
 | `PEFLEET_ORCHESTRATE_NAME` | empty | Name of the session that `orchestrate` starts. Empty means `pefleet: ` and the directory of the project |
 | `PEFLEET_NOTIFY` | empty | Program that shows a notification. Empty uses the default of the terminal |
-| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux for a report of the agent, after sending a prompt |
+| `PEFLEET_VERIFY_SECS` | `15` | Seconds to wait for a status change, or in tmux and Orca for a report of the agent, after sending a prompt |
 | `PEFLEET_READ_LINES` | `400` | Lines of output to search for the declaration |
 | `PEFLEET_REX_READY_SECS` | `60` | Rex: seconds to wait until a started agent accepts input |
 | `PEFLEET_REX_ENTER_DELAY` | `1` | Rex: seconds between writing a prompt and pressing Enter |
@@ -237,6 +242,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_TMUX_CONF` | empty | tmux: configuration file of that server. Empty means none |
 | `PEFLEET_TMUX_READY_SECS` | `60` | tmux: seconds to wait until a started agent accepts input |
 | `PEFLEET_TMUX_ENTER_DELAY` | `0.3` | tmux: seconds between pasting a prompt and pressing Enter |
+| `PEFLEET_ORCA_READY_SECS` | `60` | Orca: seconds to wait until Orca knows a new worktree, and then as many until a started agent accepts input |
 | **Worktrees** | | |
 | `PEFLEET_WORKTREE` | `1` | Create a worktree for each goal |
 | `PEFLEET_WORKTREE_ROOT` | empty | Where worktrees go. Empty means `<repository>.worktrees` next to the repository |

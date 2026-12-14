@@ -32,7 +32,7 @@ fn clean_removes_the_worktree_of_a_done_goal_and_keeps_its_branch() {
 }
 
 /// Goals that are done, each with a commit of its own that is merged
-fn merged(s: &mut Scene, ids: &[&str]) {
+pub fn merged(s: &mut Scene, ids: &[&str]) {
     s.repository();
     s.set("PEFLEET_WATCH_SECS", "0");
     // A round stops cleaning up after this time. Here it has to get to the end also on a busy computer.
@@ -50,7 +50,7 @@ fn merged(s: &mut Scene, ids: &[&str]) {
 }
 
 #[track_caller]
-fn is_whole(s: &Scene, id: &str) {
+pub fn is_whole(s: &Scene, id: &str) {
     assert!(s.worktree(id).join(format!("{id}.txt")).exists());
     assert_eq!(s.status(id), "done");
     assert!(!s.tip(&format!("pefleet/{id}")).is_empty());
@@ -58,7 +58,7 @@ fn is_whole(s: &Scene, id: &str) {
 }
 
 #[track_caller]
-fn has_gone(s: &Scene, id: &str) {
+pub fn has_gone(s: &Scene, id: &str) {
     assert!(!s.worktree(id).exists());
     assert!(!s.has_branch(&format!("pefleet/{id}")));
     assert!(s.has_left(id));
@@ -226,6 +226,79 @@ fn a_goal_that_gets_a_commit_while_its_worktree_goes_does_not_leave() {
         s.run("clean a");
         s.run("tick");
         assert!(s.has_left("a") && s.has_branch("pefleet/a"));
+    });
+}
+
+/// Another pefleet, such as the daemon, cleans up after two goals when `list` has read the queue and the branches.
+#[test]
+fn nobody_says_that_work_is_not_merged_while_another_pefleet_cleans_up() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        // The time for cleaning up is over after the first step, so a has its branch and its entry left, and b has all.
+        s.set("PEFLEET_TICK_SECS", "0.001");
+        s.run("tick");
+        s.set("PEFLEET_TICK_SECS", "60");
+        assert!(!s.worktree("a").exists() && s.has_branch("pefleet/a"));
+        assert_eq!(s.goal("a")["tidied"], true);
+        is_whole(s, "b");
+
+        // First it has only deleted the branch, and the entry is still to go.
+        s.before_git("--merged", 1, "git update-ref -d refs/heads/pefleet/a");
+        let said = s.run("list");
+        assert!(!s.has_branch("pefleet/a"));
+        assert!(!said.contains("not in main"), "{said}");
+        assert_eq!(said.matches("cleaned up in the next round").count(), 2);
+
+        s.before_git("--merged", 1, "\"$PEFLEET\" tidy >/dev/null 2>&1");
+        let said = s.run("list");
+        has_gone(s, "a");
+        has_gone(s, "b");
+        for wrong in ["not in main", "its branch is gone"] {
+            assert!(!said.contains(wrong), "{said}");
+        }
+    });
+}
+
+/// The daemon has read a queue in which nothing is left but a goal that is not merged, and asks git about that. Meanwhile
+/// a person takes this one out and adds another.
+#[test]
+fn the_daemon_stays_if_the_queue_changes_while_it_asks_git() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A");
+        s.behave("a", "commit:a.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        s.behave("b", "working");
+        // The first question is that of cleaning up, and the second one that of the decision whether to stay.
+        let person = "\"$PEFLEET\" rm a >/dev/null 2>&1; \"$PEFLEET\" add b B >/dev/null 2>&1";
+        s.before_git("--merged", 2, person);
+        let mut daemon = s.daemon();
+        s.wait_until("b runs or the daemon ends", || {
+            s.log().contains("START b") || !daemon.is_running()
+        });
+        assert!(s.log().contains("START b"), "{}", s.log());
+    });
+}
+
+/// A person has cleaned b before it was merged. When it leaves the queue, nobody looks at its branch again.
+#[test]
+fn a_branch_that_is_merged_while_another_worktree_goes_does_not_stay() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        s.set("PEFLEET_TIDY", "0");
+        s.run("add b B");
+        s.behave("b", "commit:b.txt");
+        s.run("tick");
+        s.run("tick");
+        s.run("clean b");
+        s.before_git("worktree remove", 1, "git merge -q --no-edit pefleet/b");
+        s.run("tidy");
+        has_gone(s, "a");
+        has_gone(s, "b");
+        assert!(!s.log().contains("is kept"), "{}", s.log());
     });
 }
 

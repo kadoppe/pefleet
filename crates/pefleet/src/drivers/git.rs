@@ -77,6 +77,10 @@ pub struct Lead {
 /// everything fits on the screen.
 const GLANCE: Duration = Duration::from_secs(2);
 
+/// How long a round waits for an answer about a goal. A disk that does not answer must not hold up the other goals for
+/// good, and in a very large repository `git status` may take a while.
+pub const LIMIT: Duration = Duration::from_secs(60);
+
 impl Repo<'_> {
     /// Show a person on the terminal what has changed between two commits, such as `main...branch`, in the pager that
     /// they have set for git. This returns once they have closed it. If there is something left to read on the terminal,
@@ -138,8 +142,13 @@ impl Repo<'_> {
         (known && !answer.is_empty()).then_some(answer)
     }
 
-    fn holds(&self, args: &[&str]) -> bool {
-        self.git.succeeds(&self.args(args))
+    /// The same, but fails if git gives no answer, for example because it took too long. That does not mean no.
+    fn hear(&self, args: &[&str]) -> Result<Option<String>, String> {
+        match self.git.answer(&self.args(args)) {
+            (None, _) => Err(format!("git does not answer in {}", self.dir.display())),
+            (Some(0), answer) if !answer.is_empty() => Ok(Some(answer)),
+            _ => Ok(None),
+        }
     }
 
     /// The top of the working tree, also if that is a linked one.
@@ -202,7 +211,12 @@ impl Repo<'_> {
 
     /// `None` on a detached HEAD.
     pub fn current_branch(&self) -> Option<String> {
-        self.ask(&["symbolic-ref", "-q", "--short", "HEAD"])
+        self.hear_current_branch().unwrap_or_default()
+    }
+
+    /// The same. Fails if git gives no answer.
+    pub fn hear_current_branch(&self) -> Result<Option<String>, String> {
+        self.hear(&["symbolic-ref", "-q", "--short", "HEAD"])
     }
 
     /// Is there a local branch with exactly this name? Where the file system ignores case, git itself
@@ -234,17 +248,26 @@ impl Repo<'_> {
         known.then(|| refs.collect())
     }
 
-    /// Which of these refs, given by their full names, the commit contains. `None` if git does not answer.
-    pub fn merged_into(&self, commit: &str, names: &[&str]) -> Option<BTreeSet<String>> {
-        let merged = format!("--merged={commit}");
-        let args = [&["for-each-ref", &merged, "--format=%(refname)"], names].concat();
+    /// Which of these refs, given by their full names, the commit contains, or which it does not contain. Each with
+    /// the commit that it was at when git looked. `None` if git does not answer.
+    pub fn merged_into(
+        &self,
+        commit: &str,
+        names: &[&str],
+        contained: bool,
+    ) -> Option<BTreeSet<(String, String)>> {
+        let which = if contained { "merged" } else { "no-merged" };
+        let which = format!("--{which}={commit}");
+        let format = "--format=%(refname) %(objectname)";
+        let args = [&["for-each-ref", &which, format], names].concat();
         let (known, list) = self.git.output(&self.args(&args));
-        known.then(|| list.lines().map(String::from).collect())
+        let refs = list.lines().filter_map(|line| line.split_once(' '));
+        known.then(|| refs.map(|(name, at)| (name.into(), at.into())).collect())
     }
 
     /// Has somebody committed something on the branch after this time? git writes down what moves a branch, and for
-    /// how long and whether at all is a setting. So no means that nothing shows it.
-    pub fn has_commits_since(&self, branch: &str, time: i64) -> bool {
+    /// how long and whether at all is a setting. So no means that nothing shows it. `None` if git does not answer.
+    pub fn has_commits_since(&self, branch: &str, time: i64) -> Option<bool> {
         let branch = format!("refs/heads/{branch}");
         let show = [
             "reflog",
@@ -254,8 +277,8 @@ impl Repo<'_> {
             &branch,
             "--",
         ];
-        let log = self.ask(&show).unwrap_or_default();
-        log.lines().any(|line| {
+        let (known, log) = self.git.output(&self.args(&show));
+        let found = log.lines().any(|line| {
             // refs/heads/search@{1797170530} commit (amend): Find more
             let Some((at, what)) = line
                 .split_once("@{")
@@ -274,7 +297,8 @@ impl Repo<'_> {
             ];
             at.parse::<i64>().is_ok_and(|at| at > time)
                 && made.iter().any(|made| what.starts_with(made))
-        })
+        });
+        known.then_some(found)
     }
 
     pub fn commit(&self, reference: &str) -> Option<String> {
@@ -295,7 +319,13 @@ impl Repo<'_> {
     }
 
     pub fn branch_tip(&self, branch: &str) -> Option<String> {
-        self.commit(&format!("refs/heads/{branch}"))
+        self.hear_branch_tip(branch).unwrap_or_default()
+    }
+
+    /// The same. Fails if git gives no answer.
+    pub fn hear_branch_tip(&self, branch: &str) -> Result<Option<String>, String> {
+        let commit = format!("refs/heads/{branch}^{{commit}}");
+        self.hear(&["rev-parse", "-q", "--verify", &commit])
     }
 
     pub fn merge_base(&self, one: &str, other: &str) -> Option<String> {
@@ -308,8 +338,19 @@ impl Repo<'_> {
         self.ask(&["rev-list", "--count", &range])?.parse().ok()
     }
 
+    /// False also if git does not answer.
     pub fn is_ancestor(&self, ancestor: &str, of: &str) -> bool {
-        self.holds(&["merge-base", "--is-ancestor", ancestor, of])
+        self.contains(of, ancestor) == Some(true)
+    }
+
+    /// Does the commit have the other one in its history? `None` if git does not answer.
+    pub fn contains(&self, commit: &str, other: &str) -> Option<bool> {
+        let ask = ["merge-base", "--is-ancestor", other, commit];
+        match self.git.code(&self.args(&ask)) {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        }
     }
 
     /// Does a branch, a remote-tracking branch or a tag contain this commit? False if git does not know.
@@ -326,8 +367,13 @@ impl Repo<'_> {
     }
 
     pub fn remotes(&self) -> Vec<String> {
-        let remotes = self.git.stdout(&self.args(&["remote"]));
-        remotes.lines().map(String::from).collect()
+        self.known_remotes().unwrap_or_default()
+    }
+
+    /// The same, but `None` if git does not answer
+    pub fn known_remotes(&self) -> Option<Vec<String>> {
+        let (known, remotes) = self.git.output(&self.args(&["remote"]));
+        known.then(|| remotes.lines().map(String::from).collect())
     }
 
     /// The branch that work on top of this ref is meant for, without the name of the remote. `None` if
@@ -384,8 +430,18 @@ impl Repo<'_> {
 
     /// Uncommitted changes and untracked files, one per line of `git status --porcelain`.
     pub fn status(&self) -> Vec<String> {
-        let status = self.git.stdout(&self.args(&["status", "--porcelain"]));
-        status.lines().map(String::from).collect()
+        self.hear_status().unwrap_or_default()
+    }
+
+    /// The same. Fails if git does, because no lines would mean that there are no changes.
+    pub fn hear_status(&self) -> Result<Vec<String>, String> {
+        match self.git.output(&self.args(&["status", "--porcelain"])) {
+            (true, status) => Ok(status.lines().map(String::from).collect()),
+            (false, _) => Err(format!(
+                "git status does not answer in {}",
+                self.dir.display()
+            )),
+        }
     }
 
     /// How many uncommitted changes and untracked files there are, whatever the settings of the repository hide.
@@ -429,16 +485,20 @@ impl Repo<'_> {
     pub fn tracked(&self) -> Result<Vec<PathBuf>, String> {
         let files = self.paths(&["ls-files", "-z"])?;
         // While a clone is being checked out, and after that has failed, there are files but no index.
-        if files.is_empty() && self.commit("HEAD").is_some() {
+        if files.is_empty()
+            && self
+                .hear(&["rev-parse", "-q", "--verify", "HEAD^{commit}"])?
+                .is_some()
+        {
             return self.paths(&["ls-tree", "-r", "-z", "--name-only", "HEAD"]);
         }
         Ok(files)
     }
 
     /// The file that is there while git changes the index, and with it the files of the working tree
-    pub fn index_lock(&self) -> Option<PathBuf> {
-        let lock = self.ask(&["rev-parse", "--git-path", "index.lock"])?;
-        Some(self.dir.join(lock))
+    pub fn index_lock(&self) -> Result<Option<PathBuf>, String> {
+        let lock = self.hear(&["rev-parse", "--git-path", "index.lock"])?;
+        Ok(lock.map(|lock| self.dir.join(lock)))
     }
 
     /// What git ignores and does not track, as it prints it: from the top of the working tree, which this directory has

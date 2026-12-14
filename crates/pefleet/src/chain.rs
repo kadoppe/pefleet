@@ -89,7 +89,7 @@ pub struct Known {
 }
 
 /// Where the work of a goal is
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Work {
     pub commit: String,
     pub head: String,
@@ -220,6 +220,9 @@ impl Engine {
             Need::Arrival => known.arrived = Some(facts::arrived(settings, goal)),
             _ => facts::supply(settings, goal, need, &mut known.facts)?,
         }
+        if matches!(need, Need::Unmet | Need::Commit) && known.facts.git_silent {
+            self.note(goal.id(), Level::Warn, "git does not answer about the work");
+        }
         Ok(())
     }
 
@@ -291,10 +294,15 @@ impl Engine {
         };
         let (answer, message) = self.wait_for_check(id, &begun)?;
         let goal = goal_in(&begun.queue, id)?;
-        let look = || Work {
-            commit: facts::branch_tip(&self.settings, goal),
-            head: facts::head(&self.settings, goal),
-            uncommitted: Some(facts::uncommitted(&self.settings, goal)),
+        // The kernel asks the check again if nobody knows the commit. It has no word for changes that nobody knows of, so
+        // the commit has to say that too.
+        let look = || match facts::uncommitted(&self.settings, goal) {
+            Ok(uncommitted) => Work {
+                commit: facts::branch_tip(&self.settings, goal),
+                head: facts::head(&self.settings, goal),
+                uncommitted: Some(uncommitted),
+            },
+            Err(_) => Work::default(),
         };
         let settled = self.ask(Some(id), &|known| {
             let work = known.work(look);
@@ -441,7 +449,7 @@ impl Engine {
             what,
             reason: reason.into(),
         };
-        let git = self.settings.git();
+        let git = self.settings.git_for_questions();
         let requests = Requests {
             settings: &self.settings,
             git: &git,
@@ -453,7 +461,7 @@ impl Engine {
             What::Step => self.need_own_home_to_launch(id)?,
             What::ResumedStep | What::Errand => {
                 if let Err(halt) = self.need_own_home() {
-                    // The words of the person, or the errand, would get lost without a trace.
+                    // The errand would get lost without a trace, and the goal would stay in the middle of a launch.
                     let why = "pefleet had to stop before it was sent";
                     self.answer(queue, id, &|_| failed(why))?;
                     return Err(halt);
@@ -501,8 +509,9 @@ impl Engine {
             | Delivery::NotSent
             | Delivery::NoAnswer
             | Delivery::NotInFront { .. }
-            | Delivery::Refused(_) => {
-                let why = delivery.failure().unwrap_or_default();
+            | Delivery::Refused(_)
+            | Delivery::TooLong(_) => {
+                let why = delivery.failure(&prompt).unwrap_or_default();
                 self.answer(queue, id, &|_| failed(&why))
             }
         }
@@ -555,7 +564,7 @@ impl Engine {
         let job = extension::prepare(&self.settings, goal, name, None);
         let (answer, message) = self.wait_for(&job)?;
         let body_error = (answer == Answer::Fix).then(|| {
-            let git = self.settings.git();
+            let git = self.settings.git_for_questions();
             let requests = Requests {
                 settings: &self.settings,
                 git: &git,
@@ -618,7 +627,10 @@ impl Engine {
         let removable = removable.and_then(|_| worktrees.removable(repo, worktree));
         let removed = removable.and_then(|()| {
             // The worker first: if the terminal does not answer, it would go on in a directory that is gone.
-            workspace.map_or(Ok(()), |place| self.close(goal, place))
+            match workspace {
+                Some(place) => self.close(goal, place),
+                None => self.need_no_worker(goal),
+            }
         });
         let removed = match removed {
             Ok(()) => {
@@ -664,6 +676,21 @@ impl Engine {
             Ok(held) => Ok(Some(held)),
             Err(error) if is_taken(&error) => Ok(None),
             Err(error) => Err(error),
+        }
+    }
+
+    /// Fails if a goal whose place nobody knows has a worker all the same: the terminal may have opened it without an
+    /// answer. The agent of a goal that was taken over goes on, as it did before. If the terminal does not answer, there
+    /// is nothing that says that it has ever opened a place.
+    fn need_no_worker(&self, goal: &Goal) -> Result<(), String> {
+        if !goal.get("adopted").is_null() || goal.text("workspace").is_some() {
+            return Ok(());
+        }
+        match facts::presence(&self.settings, goal) {
+            Presence::Alive { .. } => Err(
+                "its worker still runs, and pefleet does not know its place. End it first".into(),
+            ),
+            Presence::Gone | Presence::NoAnswer => Ok(()),
         }
     }
 
