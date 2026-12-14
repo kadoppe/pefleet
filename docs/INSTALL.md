@@ -60,3 +60,33 @@ With Homebrew, `brew upgrade pefleet`. On Ubuntu and Debian, install the package
 A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet start`. Workers and the queue stay as they are. If `start` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](OPERATING.md#when-a-goal-waits-for-a-person) at the next start.
 
 The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](REFERENCE.md#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, in `/usr/lib/pefleet` if you have installed the package for Ubuntu and Debian, or next to the executable.
+
+## If the quick start stops
+
+This is about the [quick start in the README](../README.md#quick-start).
+
+If git asks who you are, tell it with `git config --global user.name "Your Name"` and the same with `user.email`, and commit again. The worker needs this too.
+
+`doctor` changes nothing. Repair what it lists under "Stops every goal" and "Stops only some goals", and run it again until the last line is `Nothing found that would stop a goal.` It cannot see whether Claude Code trusts the new folder. That is why you run `claude` once in the directory.
+
+If Claude Code asks something after all, such as whether you trust the folder, or shows its first-run screen, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
+
+```bash
+pefleet continue hello
+```
+
+In tmux, the log says [how to look at the worker](TERMINALS.md#workers-in-tmux). The daemon exits when every goal is done.
+
+## In a repository of your own
+
+You need only `pefleet init`, `.pefleet/` in `.gitignore`, and `pefleet doctor` before the first `start`. With Rex or tmux, also put `PEFLEET_BACKEND=rex` or `PEFLEET_BACKEND=tmux` into `.pefleet/pefleet.conf`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
+
+For real work, give a goal a [pipeline](PIPELINES.md#shipped-pipelines-and-checks). `quick-trunk` implements it, runs all tests, waits for your approval and puts the result on your branch. `quick-pr` ends in a pull request instead:
+
+```bash
+pefleet add greeting "Greet people by their name" --pipeline quick-trunk
+```
+
+Its worker needs more permissions than the settings of the quick start give, such as running the tests and `git merge`, and writing to `.pefleet/goals`.
+
+The state lives in `.pefleet` at the top of the main checkout. You can run every command from any directory of the repository, also from a subdirectory or another worktree. See [Where the state is](REFERENCE.md#where-the-state-is).
