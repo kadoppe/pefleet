@@ -878,6 +878,13 @@ fn the_tracker_for_issues() {
         "{text}"
     );
     assert!(!tracker("mine", "x:1").contains("PEFLEET_TRACKER_PEOPLE"));
+    let broken = json!({"goals": [], "taken": {"x:1": {"goals": "a"}}});
+    write(&stage.queue(), &broken.to_string());
+    let text = tracker("", "");
+    assert!(
+        later(&text).contains("taken: goals: not an array"),
+        "{text}"
+    );
 }
 
 #[test]

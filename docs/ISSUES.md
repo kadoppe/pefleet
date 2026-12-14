@@ -32,7 +32,7 @@ PEFLEET_GITHUB_ISSUES=owner/repository
 | `PEFLEET_GITHUB_ACCEPTED` | `accepted` | The label that says that an issue is accepted |
 | `PEFLEET_GITHUB_CONFIG` | empty | The `GH_CONFIG_DIR` of another account to ask with. Empty means the usual login |
 
-People are named by ID, because a login can be changed, and somebody else can then take the old one. To find yours, run `gh api user --jq '"github:\(.id)"'`. `pefleet doctor` says if something is missing. A project [cannot set](TEAM.md#settings-of-a-project) any of these.
+People are named by ID, because a login can be changed, and somebody else can then take the old one. To find yours, run `gh api user --jq '"github:\(.id)"'`. `pefleet doctor` says if the program, what it needs or the list of people is missing. It does not know the settings that begin with `PEFLEET_GITHUB`, so run `pefleet issues` once to see whether those are right. A project [cannot set](TEAM.md#settings-of-a-project) any of these.
 
 ## Whose text counts
 
@@ -58,11 +58,15 @@ pefleet: this issue was taken before, by umlauts (done). For another goal from i
 
 Nothing takes that back, neither `rm` nor `clean` nor [cleaning up](WORKTREES.md#cleaning-up). **`--again`** makes another goal from the same issue, for example if the first one was given up. Goals that were added without `--from` are not known here, so for an issue that such a goal is about, look for yourself.
 
+The note is in this queue only. Another queue for the same repository, such as that of a colleague, does not know of it. GitHub may also give an issue that is transferred to another repository and back a new name, and then pefleet takes it for another one.
+
 The note is the key `taken` in [`queue.json`](REFERENCE.md#queuejson). If somebody has edited it so that it cannot be read, `pefleet check` says so, and no goal can be made from an issue until it is repaired. Everything else goes on.
 
 ## What `issues` shows
 
 `pefleet issues` lists the open issues that have the label, and those that were taken and are still open. It does not list an open issue without the label, also if it is yours and `add --from` would take it.
+
+It asks about every issue that was ever taken, and there are 20 seconds for the answer. For GitHub, that is enough for about 300 issues, taken and accepted ones together. Beyond that, `issues` fails. `add --from` asks about a single issue, and goes on working.
 
 With `--json` there is one object per line:
 
@@ -99,7 +103,7 @@ An issue:
 ```
 
 - **Every key has to be there.** A key that is missing makes the whole answer count as broken. Other keys are ignored.
-- `item` must never change and never be used again, also not for an issue that was moved or deleted. Begin it with the name of your service. The same holds for the `id` of a person, and nobody may be able to choose their own.
+- `item` must stay the same when an issue gets another title or number, and must never be used for another issue, also not after this one was deleted. Begin it with the name of your service. The same holds for the `id` of a person, and nobody may be able to choose their own.
 - `edits` has every change of the text and the title, by anybody, with the time in seconds since 1970. Never print a list that is cut off: if you cannot get all of it, end with 30.
 - `accepted` is who has marked it last, or `null` if it is not marked now.
 - Check that the address belongs to the place that you are set up for, before you send a login anywhere.

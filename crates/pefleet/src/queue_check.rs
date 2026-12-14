@@ -27,9 +27,6 @@ pub fn inspect(engine: &Engine) -> Result<(Queue, Vec<Flaw>), Failure> {
     let queue = Queue::from_json(json).map_err(cannot)?;
     // Values of a wrong type stop most commands, whichever goal has them.
     queue.check_types()?;
-    // Only `add --from` and `issues` need this record, so it stops nothing else.
-    let taken = queue.check_taken().err();
-    found.extend(taken.map(|why| Flaw { why, repair: None }));
     found.extend(files::missing(&engine.settings, queue.goals()));
     Ok((queue, found))
 }

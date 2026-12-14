@@ -104,7 +104,8 @@ esac
 jq -s -c 'unique_by(.id)[]' "$dir/found" >"$dir/issues" || later "unexpected answer"
 # An edit that is left out here could not be noticed later, so get all of them.
 while :; do
-  next=$(jq -s -c 'first(.[] | select(.userContentEdits.pageInfo.hasNextPage or .timelineItems.pageInfo.hasNextPage))
+  next=$(jq -s -c 'if all(.[] | .userContentEdits, .timelineItems; (.pageInfo.hasNextPage | type) == "boolean" and all(.nodes[]; . != null)) then . else error("incomplete") end
+    | first(.[] | select(.userContentEdits.pageInfo.hasNextPage or .timelineItems.pageInfo.hasNextPage))
     | {ids: [.id], edits: .userContentEdits.pageInfo.endCursor, events: .timelineItems.pageInfo.endCursor}' "$dir/issues") || later "unexpected answer"
   [ -n "$next" ] || break
   ask "$more" "$next"

@@ -22,7 +22,7 @@ pub fn admitted(settings: &Settings, url: &str) -> Result<Value, Failure> {
     if let Err(why) = admit(&issue, &settings.tracker_people) {
         let why = visible(why.as_bytes());
         // This is how a person gets to know their own ID.
-        let hint = match settings.tracker_people.is_empty() {
+        let hint = match issue.open && settings.tracker_people.is_empty() {
             true => {
                 let author = format!("{} has the ID {}", issue.author.name, issue.author.id);
                 let author = visible(author.as_bytes());
@@ -37,7 +37,9 @@ pub fn admitted(settings: &Settings, url: &str) -> Result<Value, Failure> {
 
 fn need_tracker(settings: &Settings) -> Done {
     if settings.tracker.is_empty() {
-        return told("pefleet knows no tracker here. Set PEFLEET_TRACKER, such as tracker/github");
+        return told(
+            "pefleet knows no tracker here. Set PEFLEET_TRACKER, as \"Goals from issues\" in the documentation says",
+        );
     }
     Ok(())
 }

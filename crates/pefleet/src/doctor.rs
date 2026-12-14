@@ -245,6 +245,10 @@ fn look_at_queue(engine: &Engine, report: &mut Report) -> Option<Queue> {
                 let text = format!("settings and queue ({count} {goals})");
                 report.look(Scope::Every, Look::Fine(text));
             }
+            // Only new goals from issues need this record.
+            if let Err(why) = queue.check_taken() {
+                report.add(Scope::Later, Obstacle { why, repair });
+            }
             Some(queue)
         }
         Err(Failure::Told(why) | Failure::Lines(why)) => {
@@ -539,7 +543,8 @@ fn look_at_tracker(engine: &Engine, probe: &Probe, report: &mut Report) {
     let file = match tracker::program(settings) {
         Ok(file) => file,
         Err(why) => {
-            let repair = "set PEFLEET_TRACKER to an extension that can run, such as tracker/github, or leave it empty".into();
+            let repair =
+                "set PEFLEET_TRACKER to an extension that can run, or leave it empty".into();
             return report.add(Scope::Later, Obstacle { why, repair });
         }
     };

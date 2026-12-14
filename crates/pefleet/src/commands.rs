@@ -441,9 +441,10 @@ fn show_list(engine: &Engine) -> Done {
 
 fn check(engine: &Engine) -> Done {
     need_queue(engine)?;
-    let (_, found) = queue_check::inspect(engine)?;
-    if !found.is_empty() {
-        let lines: Vec<String> = found.iter().map(files::Flaw::to_string).collect();
+    let (queue, found) = queue_check::inspect(engine)?;
+    let mut lines: Vec<String> = found.iter().map(files::Flaw::to_string).collect();
+    lines.extend(queue.check_taken().err());
+    if !lines.is_empty() {
         return told(lines.join("\n"));
     }
     // With the place, because it does not depend on the directory that the person is in

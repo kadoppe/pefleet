@@ -407,6 +407,11 @@ test_tracker_github_without_a_proper_answer() {
     echo "$a" > "$STUB/gh-answer"; find_issue; [ "$RC" != 0 ] || fail "accepted: $a"; eq "" "$OUT"
     run_tracker look '{"items": ["github:I_1"], "accepted": true}'; [ "$RC" != 0 ] || fail "accepted: $a"; eq "" "$OUT"
   done
+  # Half a history would hide a change of the text.
+  rm "$STUB/gh-answer"; find_issue; eq 0 "$RC" "$ERR"; local whole; whole=$("$ROOT/tests/fake-gh" api graphql --hostname github.com --input - <<<'{"variables":{"owner":"o","name":"r","number":1}}')
+  for a in '.timelineItems.nodes = [null]' '.userContentEdits.nodes = [null]' 'del(.timelineItems.pageInfo)' '.userContentEdits = null'; do
+    jq -c ".data.repository.issue |= ($a)" <<<"$whole" > "$STUB/gh-answer"; find_issue; refuses 30 "unexpected answer"
+  done
   rm "$STUB/gh-answer"; touch "$STUB/gh-down"; find_issue; refuses 30 "error connecting"
   run_tracker look '{"items": [], "accepted": true}'; refuses 30 "error connecting"
 }
