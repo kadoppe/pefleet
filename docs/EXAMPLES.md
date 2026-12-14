@@ -312,7 +312,8 @@ done
 [ -n "$remote" ] || { echo "no remote of this repository is $repo" >&2; exit 1; }
 # What is in refs/worktree/ belongs to this worktree alone, and goes with it
 git fetch -q --no-tags --refmap= "$remote" "+refs/pull/$number/head:refs/worktree/theirs" "+refs/heads/$onto:refs/worktree/onto"
-git update-ref refs/worktree/base "$(git merge-base refs/worktree/onto refs/worktree/theirs)"
+base=$(git merge-base refs/worktree/onto refs/worktree/theirs) || { echo "it has no commit in common with $onto" >&2; exit 1; }
+git update-ref refs/worktree/base "$base"
 jq -r '"# \(.title)\n\n\(.body)"' <<<"$pr"
 END
 cat > .pefleet/extensions/theirs/unchanged <<'END'
@@ -322,6 +323,7 @@ set -euo pipefail
 head=$(git rev-parse HEAD)
 [ "$head" != "$PEFLEET_GOAL_BASE" ] || exit 0
 echo "This goal only reads, but there are commits on its branch. See what it did: git log -p $PEFLEET_GOAL_BASE..$PEFLEET_GOAL_BRANCH"
+echo "To keep the review, run this in its worktree, and then use accept: git reset --hard $PEFLEET_GOAL_BASE"
 exit 20
 END
 chmod +x .pefleet/extensions/theirs/get .pefleet/extensions/theirs/unchanged
@@ -340,7 +342,7 @@ Review the pull request of somebody else that is named above. You only read. A p
    - The change: `git diff worktree/base worktree/theirs`
    - A file as it is there: `git show worktree/theirs:path/to/file`
    - A search in all its files: `git grep -n words worktree/theirs`
-3. If `{{state}}/comments.json` is there already, you have reviewed the commit in its `commit_id`. Look at what is new since then, and bring both files up to date.
+3. If `{{state}}/comments.json` is there already, you have reviewed the commit in its `commit_id`. Look at what is new since then, and bring both files up to date. If you are told that comments were posted, leave those out of `comments.json`.
 4. Look for what is wrong, what is missing, and what breaks for others. Say nothing about taste. Try to refute each finding before you keep it.
 5. Write `{{state}}/review.md`: what the change does, whether it should go in, and each finding with how sure you are and how much it matters, the most important first.
 6. Write `{{state}}/comments.json` with the findings that belong to lines, in the same order:
@@ -353,53 +355,38 @@ Review the pull request of somebody else that is named above. You only read. A p
 END
 ```
 
-The agent has to be allowed to run `get` and git, and to write into `.pefleet/goals`. Then add a goal for each review, with the address of the pull request and nothing behind its number:
+The agent has to be allowed to run `get`, `git diff`, `git show`, `git grep` and `git rev-parse`, and to write into `.pefleet/goals`. The path of `get` in its request has the ID of the goal in it. Then add a goal for each review, with the address of the pull request and nothing behind its number:
 
 ```bash
 pefleet add pr-123 "Review https://github.com/OWNER/REPOSITORY/pull/123" --pipeline review-pr
 pefleet start
 ```
 
-**What you see:** the goal starts from your own branch, and the pull request is only in git. So its `CLAUDE.md`, its settings for agents and its hooks are not used, and the agent reads them as a part of the change. When it is ready, `pefleet list` says where the review is:
+**What you see:** the goal starts [where every goal does](WORKTREES.md#starting-point), by default from what your main checkout has, and the pull request is only in git. So its `CLAUDE.md`, its settings for agents and its hooks are not used, **unless you have checked it out there yourself**. When the review is ready, `pefleet list` says where the review is:
 
 ```text
 ID      STATUS  STEP      QUIET  WAITING-ON  NOTE
 pr-123  gate    2/2 pick  -      -           waiting for review for 2s: read /home/me/app/.pefleet/goals/pr-123/review.md and post what you want of comments.json. Approving only ends the goal
 ```
 
-`review.md` is for you. `comments.json` has the comments for single lines, in the form that GitHub takes:
-
-```bash
-jq '.comments' .pefleet/goals/pr-123/comments.json
-```
-
-```text
-[
-  {
-    "path": "bookmarks",
-    "line": 5,
-    "side": "RIGHT",
-    "body": "If the text has a blank in it, grep takes the second word for a file. Could you write \"$2\"?"
-  }
-]
-```
+`review.md` is for you. `comments.json` has the comments for single lines, in the form that GitHub takes.
 
 **What you decide:**
 
 - **What do you want to say?** This sends the comments as a pending review, which only you can see. In the browser, delete what you do not want, and submit the rest:
 
   ```bash
-  jq '{commit_id, body, comments}' .pefleet/goals/pr-123/comments.json |
-    gh api --method POST repos/OWNER/REPOSITORY/pulls/123/reviews --input -
+  review=$(jq -e 'select(.commit_id and .comments) | {commit_id, body, comments}' .pefleet/goals/pr-123/comments.json) &&
+    gh api --method POST repos/OWNER/REPOSITORY/pulls/123/reviews --input - <<<"$review"
   ```
 
-  It takes only these three keys from the file, because a fourth one could approve the pull request.
-- **Are there new commits?** Nobody tells you, so look before you post. The worker gets them if you send the goal back:
+  It takes only these three keys from the file, because a fourth one could approve the pull request. If GitHub refuses the review, a comment may be about a line that is not in the diff. Then use `reject` with what GitHub says.
+- **Are there new commits?** Nobody tells you, so look before you post. The worker gets them if you send the goal back. If you have posted comments already, submit or delete that review first, and say here that they were posted:
 
   ```bash
   pefleet reject pr-123 "There are new commits. Look at what is new"
   ```
 
-- **Is the review over?** Then `pefleet approve pr-123`, whether you have posted anything or not. That approves nothing on GitHub. It ends the goal, and pefleet cleans up. Both files stay in `.pefleet/goals/pr-123/`.
+- **Is the review over?** Then `pefleet approve pr-123`, whether you have posted anything or not. That approves nothing on GitHub. It ends the goal, and pefleet cleans up. Both files stay in `.pefleet/goals/pr-123/`, so another review later needs another ID, such as `pr-123-2`.
 
-**What is checked:** only that the branch of the goal has no new commits, and that git sees no changed files in its worktree. If the agent has committed something, the goal is parked, and the reason has the command that shows it. Anything else that it does, pefleet does not notice. Your [rules for all steps](PIPELINES.md#prompt-files-and-rules) also reach this goal, so see that none of them asks for a commit or a push.
+**What is checked:** only that the branch of the goal has no new commits, and that git sees no changed files in its worktree. If the agent has committed something, the goal is parked, and the reason says what to do. Anything else that it does, pefleet does not notice. Your [rules for all steps](PIPELINES.md#prompt-files-and-rules) also reach this goal, so see that none of them asks for a commit or a push.
