@@ -16,7 +16,7 @@ Look at the worker in its terminal, then choose:
 
 The last three can free resources that a busy worker is still using. They warn you then, see [How long resources are held](CONCEPTS.md#how-long-resources-are-held).
 
-If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
+If the worker sits [at a dialog](OPERATING.md#a-worker-at-a-dialog), close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
 
 **A text that you give to `continue` is kept until a worker has it.** If the worker is gone, the new one gets it. If the request does not arrive, the next `continue` sends the text again, so you need not repeat it. With another text, the worker gets both, the older one first. After `reject` to the same step, it stands before your new feedback. `accept` and `done` drop a text that has not arrived, because you are content with the work then. `reset` keeps it.
 

@@ -175,6 +175,13 @@ If the dialog is still there after `PEFLEET_DIALOG_SECS` (3 minutes), the goal i
 
 - **Two dialogs in a row can look like one.** pefleet looks only once in a round. If the next dialog opens before that, you get no second notification. The 3 minutes then count from the last entry in the transcript, also that of a subagent, so the goal can be parked later.
 - **Some dialogs go away by themselves.** In auto mode and with `--dangerously-skip-permissions`, Claude Code 2.1.281 and later waits two minutes for an approval of a dangerous `rm`. Then it refuses the command, and the worker looks for another way. It does the same when auto mode has blocked several actions in a row. Most other dialogs stay until somebody answers.
+- **One dialog is an offer and has nothing to do with the work.** When auto mode has blocked several actions, Claude Code can ask "Teach auto mode about your environment?" at the end of a turn. If it is open when pefleet wants to send the next request, the goal is parked. Close it in the worker's terminal and use `continue`. To keep it away, put this into `~/.claude/settings.json`, or into the `.claude/settings.json` of your repository and commit it. Then it counts for everybody who works there, and for goals that start from that commit:
+
+  ```json
+  { "skillOverrides": { "auto-mode-setup": "off" } }
+  ```
+
+  This comes from the documentation of Claude Code, which describes [the entry](https://code.claude.com/docs/en/auto-mode-config#turn-off-auto-mode-setup) and says that it [may be in any settings file](https://code.claude.com/docs/en/settings-reference#skilloverrides). We have not tried it in a session yet. It also takes away the command `/auto-mode-setup`, in your own sessions too. Auto mode itself stays as it is. pefleet does not change your settings.
 - While the worker is at a dialog, the goal keeps its slot and its resources, and its time limit goes on.
 - A dialog that opens at the start of a worker, such as the one about trust, parks the goal at once. So does one that is in front when pefleet wants to send a request. In both cases, use `continue` after you have answered it.
 
