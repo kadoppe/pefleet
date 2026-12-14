@@ -389,7 +389,7 @@ test_tracker_github_looks_at_all_accepted_issues_and_at_those_of_goals() {
   eq 0 "$RC" "$ERR"; eq '{"id":"github:1","name":"ada"}' "$(jq -c .me <<<"$OUT")"
   eq "1 true,2 true,3 true,4 true,5 true,6 false" "$(jq -r '[.issues[] | "\(.item | ltrimstr("github:I_")) \(.open)"] | sort | join(",")' <<<"$OUT")"
   run_tracker look '{"items": [], "accepted": false}'; eq '[]' "$(jq -c .issues <<<"$OUT")"
-  run_tracker look "$(jq -nc '{items: [range(120) | "github:I_x\(.)"] + ["github:I_8"], accepted: false}')"
+  run_tracker look "$(jq -nc '{items: ([range(120) | "github:I_x\(.)"] + ["github:I_8"]), accepted: false}')"
   eq '["github:I_8"]' "$(jq -c '[.issues[].item]' <<<"$OUT")"
   ISSUES=o/none; run_tracker look '{"items": [], "accepted": true}'; refuses 1 "there is no repository o/none"
 }
