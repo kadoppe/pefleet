@@ -10,6 +10,7 @@
 #                    of fake-ps). The shell of every pane has the number 50, so with that one the shell is in front.
 #                    With "none" the call fails, and with "exec" the agent is the first process and not a shell
 #   screen/<pane>    what the pane shows apart from the agent (returned by pane read)
+#   token.<name>     the token of the last request. It is there once everything else about the request is done
 #   shell.log        what was typed while the agent did not read, so that the shell got it
 #   pane/<name>      the pane of the agent
 #   calls.log        every call
@@ -147,7 +148,6 @@ case "${1:-} ${2:-}" in
     # The token is in the prompt as `<id>` and `<token>`. A nudge has none, so use the previous one.
     token=$(sed -n "s/.*\`${id}\` and \`\([0-9a-f]*\)\`.*/\1/p" <<<"$text" | head -1)
     [ -n "$token" ] || token=$(cat "$STUB/token.$name" 2>/dev/null)
-    echo "$token" > "$STUB/token.$name"
     printf '❯ %s\n' "$text" >> "$STUB/out/$name"
     cwd=$(cat "$STUB/cwd/$name")
     case "$b" in
@@ -165,7 +165,9 @@ case "${1:-} ${2:-}" in
       blocked) bump "$name" blocked 2 ;;
       done-blocked) echo "⏺ PEFLEET_DONE: $id $token" >> "$STUB/out/$name"; bump "$name" blocked 3 ;;
       *) echo "stub: unknown behavior $b" >&2; exit 2 ;;
-    esac ;;
+    esac
+    # Last, because a test that waits for it goes on at once, and may set the state of the agent itself.
+    echo "$token" > "$STUB/token.$name" ;;
   "pane process-info")
     first_line "$STUB/procinfo/$4" || LINE=99
     [ "$LINE" != none ] || err pane_not_found

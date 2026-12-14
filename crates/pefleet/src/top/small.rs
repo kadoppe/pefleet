@@ -28,6 +28,8 @@ pub const KEYS: [(&str, &str); 4] = [
     ("q", "quit"),
 ];
 
+pub const DIFF: (&str, &str) = ("d", "diff");
+
 /// What to leave out, in the order in which that happens when there is too little room
 #[derive(Clone, Copy)]
 struct Fit {
@@ -720,9 +722,11 @@ pub fn draw(object: &Value, look: &Look) -> Picture {
     }
     // With less, there is no room for it.
     let tab = (look.many && width >= 60).then_some(("tab", "queue"));
+    let diff = width >= if tab.is_some() { 62 } else { 50 };
     let all: Vec<_> = KEYS[..2]
         .iter()
         .copied()
+        .chain(diff.then_some(DIFF))
         .chain(tab)
         .chain(KEYS[2..].iter().copied())
         .collect();
