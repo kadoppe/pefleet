@@ -2,15 +2,17 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::time::{Duration, UNIX_EPOCH};
 
 use common::{DAY, Session, Stage, expect, now, put, read, run, write};
-use pefleet::history::{self, Past};
+use pefleet::history;
 use pefleet::settings::Settings;
 use pefleet::state::{self, Ask, Sessions};
 use pefleet_kernel::Queue;
+use pefleet_kernel::past::Past;
 use serde_json::{Value, json};
 
 const NOW: i64 = DAY + 10_000;
@@ -182,7 +184,7 @@ fn scene(stage: &Stage) -> (Value, Past) {
             ("land", 3, None),
         ),
         moved(DAY + 200, "remove", "gone", None, ("land", 3, None)),
-        history::run(DAY + 8000, 42, "0.7.0", 1),
+        history::run(DAY + 8000, 42, "0.7.0", 1, &BTreeMap::new()),
         moved(
             DAY + 8000,
             "launch",
@@ -399,9 +401,9 @@ fn the_limit_is_that_of_the_daemon_that_runs() {
     let settings = stage.settings(&[("PEFLEET_MAX_PARALLEL", "5")]);
     let home = common::Temp::new();
     let lines = [
-        history::run(DAY, 42, "0.6.1", 9),
+        history::run(DAY, 42, "0.6.1", 9, &BTreeMap::new()),
         history::stop(DAY + 1, 42),
-        history::run(DAY + 2, 42, "0.7.0", 0),
+        history::run(DAY + 2, 42, "0.7.0", 0, &BTreeMap::new()),
     ];
     let goals = json!([goal("a", "pending", 0, None, json!({}))]);
     let with = |lines: &[Value]| {

@@ -1,6 +1,8 @@
 //! Runs the rule data in `spec/`. `spec/README.md` describes the format.
 
+use pefleet_kernel::insights::{Period, find};
 use pefleet_kernel::json::same;
+use pefleet_kernel::past::Past;
 use pefleet_kernel::problems::{branch_clashes, problems};
 use pefleet_kernel::tidying::{BranchUse, Next};
 use pefleet_kernel::waits::in_words;
@@ -150,7 +152,7 @@ fn rule_data() {
     files.sort();
     for file in files {
         let name = file.file_name().unwrap().to_str().unwrap().to_string();
-        if name == "views.json" || name == "problems.json" {
+        if ["views.json", "problems.json", "insights.json"].contains(&name.as_str()) {
             continue; // these have a test of their own
         }
         let text = std::fs::read_to_string(&file).unwrap();
@@ -318,6 +320,126 @@ fn wrong_views(case: &View) -> Vec<String> {
         format!("{name}: {what}\nexpected: {expected}\nactual:   {actual}")
     };
     answers.into_iter().map(report).collect()
+}
+
+/// `insights.json`: what a history means
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct History {
+    name: String,
+    /// What goals have if they do not say it themselves
+    #[serde(default)]
+    steps: Value,
+    lines: Vec<Value>,
+    looks: Vec<Look>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Look {
+    from: i64,
+    to: i64,
+    #[serde(default)]
+    config: Config,
+    #[serde(default)]
+    goals: Vec<Value>,
+    /// When the queue was read. Without it, the history knows everything.
+    #[serde(default)]
+    as_of: i64,
+    #[serde(default)]
+    expect: Value,
+    /// The causes that are worth a line, and the seconds of all others
+    causes: Option<Value>,
+}
+
+#[test]
+fn insight_data() {
+    let text = std::fs::read_to_string(format!("{SPEC}/insights.json")).unwrap();
+    let cases: Vec<History> = serde_json::from_str(&text).expect("insights.json");
+    assert!(!cases.is_empty(), "insights.json is empty");
+    let wrong: Vec<String> = cases.iter().flat_map(wrong_looks).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+fn wrong_looks(case: &History) -> Vec<String> {
+    let past = Past::read(whole_lines(case).into_iter());
+    let mut wrong = Vec::new();
+    for (i, look) in case.looks.iter().enumerate() {
+        let mut goals = look.goals.clone();
+        for goal in &mut goals {
+            let goal = goal.as_object_mut().expect("a goal is an object");
+            goal.entry("steps").or_insert_with(|| case.steps.clone());
+        }
+        let queue = Queue::from_json(json!({"goals": goals})).expect(&case.name);
+        let period = Period {
+            from: look.from,
+            to: look.to,
+        };
+        let found = find(&past, &queue, &look.config, period, look.as_of);
+        let mut check = |what: &str, expected: &Value, actual: Value| {
+            if let Some(path) = differs(expected, &actual) {
+                let name = &case.name;
+                wrong.push(format!(
+                    "insights.json: {name}\nlook {i}, at {what}{path}\nexpected: {expected}\nactual:   {actual}"
+                ));
+            }
+        };
+        check("expect", &look.expect, json!(found));
+        if let Some(causes) = &look.causes {
+            check("causes", causes, json!(found.causes()));
+        }
+    }
+    wrong
+}
+
+/// Where a value differs from the expected one. Keys that are not expected do not count.
+fn differs(expected: &Value, actual: &Value) -> Option<String> {
+    match (expected, actual) {
+        (Value::Null, Value::Object(_)) => None,
+        (Value::Object(keys), Value::Object(_)) => keys.iter().find_map(|(key, value)| {
+            let found = actual.get(key).unwrap_or(&Value::Null);
+            differs(value, found).map(|path| format!(".{key}{path}"))
+        }),
+        (Value::Array(some), Value::Array(all)) if some.len() == all.len() => {
+            let mut pairs = some.iter().zip(all).enumerate();
+            pairs.find_map(|(i, (a, b))| differs(a, b).map(|path| format!("[{i}]{path}")))
+        }
+        _ => (!same(expected, actual)).then(String::new),
+    }
+}
+
+/// `[at, goal, event, step, state]`, perhaps with an object for other keys, as a line of `history.jsonl`. `was` and
+/// `since` are those of the line before about this goal.
+fn whole_lines(case: &History) -> Vec<Value> {
+    let mut here: BTreeMap<String, (String, i64)> = BTreeMap::new();
+    let steps = case.steps.as_array().cloned().unwrap_or_default();
+    let mut lines = Vec::new();
+    for line in &case.lines {
+        let Some(short) = line.as_array() else {
+            lines.push(line.clone());
+            continue;
+        };
+        let at = short[0].as_i64().expect("a time");
+        let [goal, event, step] = [1, 2, 3].map(|i| short[i].as_str().expect("a text"));
+        let index = steps.iter().position(|one| one["name"] == step);
+        let index = index.unwrap_or_else(|| panic!("{}: no step {step}", case.name));
+        let before = here.get(goal);
+        let mut whole = json!({"at": at, "event": event, "goal": goal, "was": before.map(|(was, _)| was),
+            "since": before.map(|(_, since)| since), "step": step, "index": index, "of": steps.len(),
+            "gate": steps[index]["type"] == "gate", "resources": steps[index].get("resources").unwrap_or(&json!([])),
+            "state": short[4], "commit": null, "ready": null});
+        if let Some(more) = short.get(5).and_then(Value::as_object) {
+            whole.as_object_mut().unwrap().extend(more.clone());
+        }
+        if event != "fix" {
+            match short[4].as_str() {
+                Some(state) => here.insert(goal.into(), (format!("{step}/{state}"), at)),
+                None => here.remove(goal),
+            };
+        }
+        lines.push(whole);
+    }
+    lines
 }
 
 #[test]

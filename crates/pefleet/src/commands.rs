@@ -8,7 +8,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
+use pefleet_kernel::insights::find;
 use pefleet_kernel::json::{Map, alt, get, items, text, truthy};
+use pefleet_kernel::past::Past;
 use pefleet_kernel::text::agent_name;
 use pefleet_kernel::{Effect, Event, Goal, Kind, Origin, Queue, Refusal, Status};
 use serde_json::{Value, json};
@@ -19,8 +21,8 @@ use crate::drivers::{self, Presence, terminals};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, allow, author, daemon, doctor, facts, files, history, launch, list, opened, orchestrate,
-    queue_check, rounds, state, stop, tidy, times, tokens, top, wait,
+    adopt, allow, author, daemon, doctor, facts, files, history, insights, launch, list, opened,
+    orchestrate, queue_check, rounds, state, stop, tidy, times, tokens, top, wait,
 };
 
 /// The help
@@ -86,6 +88,7 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "opened" => show_opened(engine, rest),
         "state" => show_state(engine, rest),
         "times" => show_times(engine, rest),
+        "insights" => show_insights(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
@@ -641,7 +644,7 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
     let settings = &engine.settings;
     let past = history::since(&settings.home, 0).unwrap_or_else(|why| {
         complain(&format!("pefleet: {why}. The past is missing"));
-        history::Past::default()
+        Past::default()
     });
     // After the history, so that a goal that moves meanwhile shows where it is, and not where it was.
     let queue = match need_queue(engine) {
@@ -662,6 +665,42 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
     );
     say(&found.to_string());
     queue.map(drop).map_err(Failure::Told)
+}
+
+/// Print what goals under way waited for in a period, and what may be worth a change.
+fn show_insights(engine: &Engine, words: &[&str]) -> Done {
+    const USAGE: &str =
+        "usage: insights [--since 24h|7d|\"YYYY-MM-DD HH:MM\"] [--until TIME] [--json]";
+    need_queue(engine)?;
+    let (mut json, mut since, mut until) = (false, "24h", None);
+    let mut words = Options::of(words);
+    while let Some(word) = words.pop() {
+        match word {
+            "--json" => json = words.flag(word)?,
+            "--since" => since = words.value_of(word)?,
+            "--until" => until = Some(words.value_of(word)?),
+            _ => return told(USAGE),
+        }
+    }
+    // The queue first: what moves after that is in the history, with its time.
+    let now = now();
+    let queue = engine.store.read()?;
+    let Some(period) = insights::period(since, until, now) else {
+        return told(USAGE);
+    };
+    if period.from >= period.to {
+        return told("the time of --since has to be before that of --until, and not in the future");
+    }
+    let settings = &engine.settings;
+    let past = history::since(&settings.home, 0)?;
+    let found = find(&past, &queue, &settings.kernel, period, now);
+    if json {
+        say(&json!(found).to_string());
+    } else {
+        let text = insights::in_words(&found, period, &history::path(&settings.home));
+        say(text.trim_end_matches('\n'));
+    }
+    Ok(())
 }
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {

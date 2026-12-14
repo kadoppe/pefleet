@@ -1506,6 +1506,37 @@ wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
 
+### What holds up the others
+
+Sums do not say what to change. On the afternoon for which this was worked out by hand, the step with the
+largest sum was the implementation. But up to six of these ran side by side, and nobody waited for them. What
+finished work waited for was a short step that only one goal could do at a time: all tests. Half of that time
+was a first run before the review, which a later step repeated, and which had changed nothing in ten of ten
+goals. Other simple rules were wrong too:
+
+- **"All slots are taken, so allow more workers."** They are always taken while there is something to start. With
+  more workers, the line for the tests grew from two goals to ten.
+- **"The resource was free for 40% of the time, so it is not scarce."** Goals came in bunches, and waited all the
+  same.
+- **"People took longer than the tests."** They did, but hardly a goal under way stood still because of that. In
+  the morning of the same day, they were what everything waited for. So there is no single answer for a whole day.
+
+What helps is to go from one change to the next and to ask each time: which goals under way wait, for what, and
+who has it? For that, sums are not enough. So the orchestrator also writes a history beside the queue, with a
+line for each move. Nothing is decided by it, and it keeps goals that are gone from the queue. The analysis only
+says what happened. It does not foretell what a change saves: one attempt to replay a day with other settings
+was off by almost half.
+
+It suggests something only where the answer is known, and says what can be wrong with it. Everything else gets a
+number. A person at a gate, a check that often asks for a fix, or a goal that was sent back has reasons that no
+record shows.
+
+**How to use it.** Look at a period in which you worked as usual. Change one thing, and write down when and why.
+Leave it until about ten goals have started and landed, and for at least two days: goals that wait in the same
+line are not independent, so one bad hour looks like ten slow goals. Then look again, and keep the change or take
+it back. On the day above, four changes came within two and a half hours, and nobody can tell what each of them
+did.
+
 ### What the work costs
 
 Code that controls agents uses no tokens, but the agents do. To see which step is the expensive one, the minimal

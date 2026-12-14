@@ -26,7 +26,7 @@ Versions tried on macOS: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
 
 Each release has an archive for Macs with Apple silicon, and for Linux on arm64 and x86_64. 0.6.0 was the last version with one for Intel Macs. On an Intel Mac, you can build pefleet from source as shown below, but nobody tests it there.
 
-On Ubuntu 22.04 and 24.04 and on Debian 13, with the package of a release, for arm64 and amd64. Releases after 0.7.0 have one. As long as 0.7.0 is the latest, take the archive below. Download `pefleet_<version>_<arch>.deb` from the [releases](https://github.com/kadoppe/pefleet/releases). `dpkg --print-architecture` says which one is yours.
+On Ubuntu 22.04 and 24.04 and on Debian 13, with the package of a release, for arm64 and amd64. Download `pefleet_<version>_<arch>.deb` from the [releases](https://github.com/kadoppe/pefleet/releases). `dpkg --print-architecture` says which one is yours.
 
 ```bash
 sudo apt install ./pefleet_<version>_<arch>.deb

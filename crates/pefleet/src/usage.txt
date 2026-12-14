@@ -49,6 +49,9 @@ Usage: pefleet <command> [arguments]
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
+  insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+                           show what goals under way waited for in a period, who had it, and what may be worth a
+                           change. Without --since, it is about the last 24 hours
   top [--from FILE] [--no-text] [--still]
                            show the queue on the whole screen, and keep up with it. Changes nothing. --no-text
                            leaves out what the workers use their tools for, which can contain secrets. --still
