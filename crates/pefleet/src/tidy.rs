@@ -550,7 +550,11 @@ impl Engine {
         // Not under the lock: this can wait for git.
         self.need_own_home()?;
         let lock = self.store.lock().map_err(Halt::NoQueue)?;
-        let queue = lock.read().map_err(Halt::NoQueue)?;
+        let Ok(queue) = lock.read() else {
+            drop(lock);
+            // If it can be read again, the next round tries this anew.
+            return self.read().map(|_| false).map_err(Halt::from);
+        };
         let Some(goal) = queue.goal(id) else {
             return Ok(false);
         };

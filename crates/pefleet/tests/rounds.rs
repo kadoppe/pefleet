@@ -570,6 +570,93 @@ fn a_launch_goes_on_when_the_queue_can_be_read_again() {
     assert_eq!(notices(&stage), 1);
 }
 
+/// A comma that is missing, the queue of a newer pefleet, and a value that no rule can read
+#[test]
+fn rounds_in_which_nothing_can_be_read_are_told_once() {
+    let again = "The goals wait until that works again";
+    let update =
+        "The goals wait until you have updated pefleet, stopped the daemon and started it again";
+    for (from, to, why, until) in [
+        (",", "", "expected `,`", again),
+        (
+            "\"version\": 1",
+            "\"version\": 2",
+            "version 2 is of a newer pefleet, and this one knows only 1",
+            update,
+        ),
+        (
+            "\"status\": \"running\"",
+            "\"status\": \"running\", \"timeout_min\": \"1h\"",
+            "a: timeout_min: not a number",
+            again,
+        ),
+    ] {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let engine = engine(&stage);
+        engine.tick();
+        let sound = read(&stage.queue());
+        let sound = sound.replacen("\"timeout_min\": null,", "", 1);
+        let broken = sound.replacen(from, to, 1);
+        assert_ne!(broken, sound);
+        write(&stage.queue(), &broken);
+        let before = log(&stage);
+        for _ in 0..3 {
+            engine.tick();
+        }
+        let news = log(&stage).replacen(&before, "", 1);
+        assert_eq!(news.lines().count(), 1, "{news}");
+        let begin = "ERROR the queue cannot be used: cannot read queue.json: ";
+        for part in [begin, why, until] {
+            assert!(news.contains(part), "{news}");
+        }
+        assert_eq!(notices(&stage), 1);
+        assert_eq!(read(&stage.queue()), broken, "nobody writes to it");
+
+        write(&stage.queue(), &sound);
+        engine.tick();
+        assert_eq!(goal(&stage, "a")["step"], 1, "{}", log(&stage));
+        assert!(log(&stage).contains("WARN the queue can be used again after "));
+        assert_eq!(notices(&stage), 1);
+    }
+}
+
+/// Break the queue, as while an editor saves it, and repair it a moment later.
+fn save_slowly(home: &Path) {
+    let file = home.join("queue.json");
+    let whole = read(&file);
+    write(&file, &whole[..whole.len() / 2]);
+    std::thread::spawn(move || {
+        sleep(Duration::from_millis(200));
+        write(&file, &whole);
+    });
+}
+
+#[test]
+fn nobody_hears_of_a_queue_that_is_being_saved() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let terminals: Terminals = |settings, backend| {
+        trap(settings, backend, |home| {
+            // Only once: by the next call, the launch has been written.
+            if !home.join("saved").exists() {
+                write(&home.join("saved"), "");
+                save_slowly(home);
+            }
+        })
+    };
+    // First an answer comes at that moment, and then a round begins.
+    let (engine, _) = impatient(&stage, terminals);
+    engine.tick();
+    assert!(stage.home().join("saved").exists());
+    assert_eq!(goal(&stage, "a")["status"], "running", "{}", log(&stage));
+    save_slowly(&stage.home());
+    engine.tick();
+    assert_eq!(goal(&stage, "a")["step"], 1, "{}", log(&stage));
+    assert!(!log(&stage).contains("ERROR"), "{}", log(&stage));
+    assert_eq!(notices(&stage), 0);
+}
+
 #[test]
 fn nothing_gets_into_another_home() {
     let stage = Stage::new();

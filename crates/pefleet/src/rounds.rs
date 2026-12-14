@@ -50,6 +50,9 @@ impl Engine {
     /// True if cleaning up took so long that the rest has to wait for the next round.
     pub fn tick(&self) -> bool {
         self.look_at_outage();
+        if self.look().is_none() {
+            return false;
+        }
         self.write_sleep();
         verdicts::apply(self);
         self.each(is_sending, "recovering the errand", |id| {
@@ -93,12 +96,16 @@ impl Engine {
         });
     }
 
-    /// The queue, or nothing to do if it cannot be read. The next step of the round tries again.
+    /// The queue, or nothing to do if it cannot be read. A person hears of that once, and the next step of the round
+    /// tries again.
     pub(crate) fn look(&self) -> Option<Queue> {
-        let queue = self.store.read();
-        queue
-            .map_err(|why| self.log(&format!("SKIP part of a round: {why}")))
-            .ok()
+        let queue = self.read_usable();
+        if let Err(why) = &queue
+            && !self.settings.stopped()
+        {
+            self.tell_outage(why);
+        }
+        queue.ok()
     }
 
     /// Handle every goal that is like this now. Tells whether there was one.
@@ -124,7 +131,7 @@ impl Engine {
 
     /// Look at the worker of a goal, unless a person has decided since the round picked it.
     fn observe(&self, id: &str, like: fn(&Goal) -> bool) -> Chain<()> {
-        let queue = self.store.read()?;
+        let queue = self.read()?;
         let Some(goal) = queue.goal(id).filter(|goal| like(goal)) else {
             return Ok(());
         };
@@ -140,7 +147,7 @@ impl Engine {
 
     /// Deal with what another process has left unfinished.
     fn recover(&self, id: &str, like: fn(&Goal) -> bool) -> Chain<()> {
-        let queue = self.store.read()?;
+        let queue = self.read()?;
         let Some(goal) = queue.goal(id).filter(|goal| like(goal)) else {
             return Ok(());
         };
@@ -165,7 +172,7 @@ impl Engine {
     pub fn recover_check(&self, id: &str) -> Chain<()> {
         let now = now();
         self.write_sleep();
-        let queue = self.store.read()?;
+        let queue = self.read()?;
         let Some(check) = queue.goal(id).and_then(Goal::running_check) else {
             return Ok(());
         };
@@ -263,7 +270,7 @@ impl Engine {
     }
 
     fn watch(&self, id: &str) -> Chain<()> {
-        let queue = self.store.read()?;
+        let queue = self.read()?;
         let Some(goal) = queue.goal(id) else {
             return Ok(());
         };
@@ -277,7 +284,7 @@ impl Engine {
     }
 
     fn give_up_errand(&self, id: &str) -> Chain<()> {
-        let queue = self.store.read()?;
+        let queue = self.read()?;
         let ours = |goal: &&Goal| {
             is_sending(goal) && is_sent_by(goal, |pid| pid == i64::from(process::id()))
         };

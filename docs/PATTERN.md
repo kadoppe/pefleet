@@ -196,6 +196,13 @@ or sent twice. Facts such as the commit of the branch are looked up again, becau
 changed meanwhile. A person hears of it once, and so does the log. A full disk does not take an
 entry either, so the log gets another one when it is over, with the reason.
 
+**A queue that cannot be read** stops all goals too, for example after a person has edited it and left
+out a comma. A round then does nothing but look again, and the person hears of it once. Most programs
+do not replace a file in one go when they save it, so a single look proves nothing, and nobody hears of
+it before a second one a moment later. A newer pefleet may have written the queue in a form that this
+one does not know. The daemon can only say that it has to be replaced itself. In all these cases it
+writes nothing to the file, because it would have to guess what was in there.
+
 ## How completion is decided
 
 Agents sometimes write "done" when the work is not finished. The tests fail, a file was forgotten,

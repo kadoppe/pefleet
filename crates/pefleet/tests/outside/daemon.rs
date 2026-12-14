@@ -60,6 +60,30 @@ fn an_answer_is_not_lost_while_the_queue_cannot_be_written() {
     });
 }
 
+#[test]
+fn a_daemon_goes_on_by_itself_once_the_queue_can_be_read_again() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        let mut daemon = s.daemon();
+        s.wait_until("it works", || s.status("a") == "running");
+        let file = s.home().join("queue.json");
+        let sound = read(&file);
+        fs::write(&file, sound.replacen(',', "", 1)).unwrap();
+        s.wait_until("a person hears of it", || s.notices() > 0);
+        assert!(s.refused("list").contains("cannot read queue.json: "));
+        let before = s.log();
+        // There is a round every 0.2 seconds.
+        sleep(Duration::from_secs(1));
+        assert_eq!((s.log(), s.notices()), (before, 1));
+
+        fs::write(&file, sound).unwrap();
+        s.finish("a");
+        assert_eq!(daemon.ends(), Some(0));
+        assert_eq!((s.status("a").as_str(), s.notices()), ("done", 1));
+    });
+}
+
 /// A condition has agreed to the work as it was before the queue could not be written.
 #[test]
 fn a_gate_does_not_open_for_work_that_changed_while_the_answer_waited() {

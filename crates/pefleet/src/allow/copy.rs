@@ -8,6 +8,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process;
 
 use pefleet_kernel::json::items;
+use pefleet_kernel::problems::unknown_keys;
 
 use super::{Done, shown, told};
 use crate::drivers::git::{Entry, Repo};
@@ -177,9 +178,13 @@ impl Copy {
         };
         let names = items(steps).iter().flat_map(files::references);
         let names = names.filter(|(_, name)| outside(name));
-        names
-            .map(|(_, name)| format!("{path}: a file outside of the directory: {}", shown(&name)))
-            .collect()
+        let outside = names
+            .map(|(_, name)| format!("{path}: a file outside of the directory: {}", shown(&name)));
+        // `add` would refuse the pipeline, and then everybody would hear of it only after allowing it.
+        let unknown = unknown_keys(steps).into_iter().map(|why| {
+            format!("{path}: {why}. Such a key is misspelled, or needs a newer pefleet")
+        });
+        outside.chain(unknown).collect()
     }
 
     /// Give it the name under which it is used.

@@ -81,13 +81,15 @@ This is what keeps it free of input and output:
 | `asleep.rs` | Whether the machine has been asleep. Only the daemon looks, and the engine tells the kernel before each decision |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
-Four things hold for all of them:
+Five things hold for all of them:
 
 - **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Before that,
   the daemon writes in the same way that the machine has slept. Only `init` writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
   whether that works again.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.
+- **In a round, the queue is read with `Engine::read`,** or with `Engine::look`, and not from the `Store`. If it cannot be
+  read, they look again a moment later, because somebody may be saving it. Only after that does a person hear of it, once.
 - **An answer waits until it can be written.** If the queue cannot be read or written, `Engine::ask` tries again
   as long as it takes, without the lock, and finds the facts out anew. `Event::is_answer` says for which events.
   The others fail, and the next round or the person asks again. So an event of that kind does not go to

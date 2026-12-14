@@ -492,6 +492,10 @@ fn a_version_that_would_do_something_else_is_refused() {
         ("pipelines/c.json", "[{"),
         ("pipelines/D.JSON", "[]"),
         ("pipelines/README.md", "fine"),
+        (
+            "pipelines/keys.json",
+            r#"[{"name": "one", "prompt": "x", "chekcs": ["tests"]}]"#,
+        ),
     ]);
     refused(&[
         "settings.conf, line 1: a project cannot set PEFLEET_AGENT_ARGS",
@@ -501,6 +505,7 @@ fn a_version_that_would_do_something_else_is_refused() {
         "pipelines/b.json: a file outside of the directory: /etc/passwd",
         "pipelines/c.json: it cannot be read as JSON",
         "pipelines/D.JSON: the name of a pipeline",
+        "pipelines/keys.json: step one: unknown key \"chekcs\". Such a key is misspelled, or needs a newer pefleet",
     ]);
 
     s.project(&[("rules/all.md", "x"), ("setup/x", "x")]);
@@ -616,13 +621,23 @@ fn only_the_allowed_copy_runs() {
     assert!(s.copy(&version).is_dir());
 }
 
-/// The copy that was allowed is not the place to change anything.
+/// An older pefleet has allowed it. The copy is not the place to change anything.
 #[test]
 fn an_unknown_key_in_a_pipeline_of_the_project_is_corrected_there() {
     let s = Scene::new();
     let steps = r#"[{"name": "one", "prompt": "x", "chekcs": ["tests"]}]"#;
-    s.project(&[("pipelines/ours.json", steps)]);
+    // Today, it can only be allowed in a place where it is no pipeline.
+    let (path, elsewhere) = ("pipelines/ours.json", "lib/ours.json");
+    let version = s.project(&[(path, "[]"), (elsewhere, steps)]);
     s.allow();
+    let copy = s.copy(&version);
+    fs::rename(copy.join(elsewhere), copy.join(path)).unwrap();
+    let record = s.home().join("project/allowed.json");
+    let mut allowed: Value = serde_json::from_str(&read(&record)).unwrap();
+    let files = allowed["files"].as_object_mut().unwrap();
+    let print = files.remove(elsewhere).unwrap();
+    files.insert(path.into(), print);
+    write(&record, &allowed.to_string());
     let found = s.run(&["add", "a", "A", "--pipeline", "ours"]);
     assert_eq!(found.code, Some(1));
     has(
