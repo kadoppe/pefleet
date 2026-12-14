@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Send the comments.json of a goal to GitHub, as a pending review. Only you can see that one. This never submits it,
+# never approves anything, and never deletes a review.
+#
+# Usage: send <goal ID> [--anyway]
+#   --anyway    also if the pull request has got other commits since the review
+# Call it where you call pefleet, while the goal is at its gate. It ends with 0 only if GitHub has the pending review.
+set -uo pipefail
+fail() { printf '%s\n' "$@" >&2; exit 1; }
+usage="usage: send <goal ID> [--anyway]"
+
+goal="" anyway=""
+for word in "$@"; do
+  case "$word" in
+    --anyway) anyway=1 ;;
+    -*) fail "$usage" ;;
+    *) [ -z "$goal" ] || fail "$usage"; goal=$word ;;
+  esac
+done
+[ -n "$goal" ] || fail "$usage"
+here=$(cd "$(dirname "$0")" >/dev/null && pwd) || exit 1
+
+stop=$(pefleet gates | jq -c --arg goal "$goal" 'select(.goal == $goal)') || exit 1
+[ -n "$stop" ] || fail "$goal is not at a gate. Nothing was sent."
+home=$(pefleet state | jq -er .queue.home) || exit 1
+worktree=$(jq -er .worktree <<<"$stop") || fail "$goal has no worktree. Nothing was sent."
+cd "$worktree" || fail "Nothing was sent."
+
+# The agent has chosen this address, so look at it closely, and say where the review goes.
+url=$(cat "$(git rev-parse --git-path theirs-url)" 2>/dev/null) || fail "It is not known which pull request $goal is about. Nothing was sent." \
+  "The agent has to get it once more: pefleet reject $goal \"Get the pull request again, and see whether the review is still right\""
+[[ $url =~ ^https://([A-Za-z0-9.-]+)/([A-Za-z0-9_-]+)/([A-Za-z0-9._-]+)/pull/([0-9]+)$ ]] ||
+  fail "The goal has another address than https://HOST/OWNER/REPOSITORY/pull/NUMBER. Nothing was sent."
+host=${BASH_REMATCH[1]} pull="repos/${BASH_REMATCH[2]}/${BASH_REMATCH[3]}/pulls/${BASH_REMATCH[4]}"
+echo "The pull request: $url"
+
+# From here on, only this copy counts, so what was checked is what is sent.
+scratch=$(mktemp -d) || exit 1
+trap 'rm -rf "${scratch:?}"' EXIT
+cp "$home/goals/$goal/comments.json" "$scratch/comments.json" || exit 1
+PEFLEET_GOAL_STATE=$scratch "$here/comments" >"$scratch/said" 2>&1 ||
+  fail "Nothing was sent. The check of comments.json says:" "$(cat "$scratch/said")"
+# Key by key, and never an "event": that would submit the review, or approve.
+review=$(jq '{commit_id, body, comments: [.comments[] | {path, line: (.line | floor), side, body}
+  + (if has("start_line") then {start_line: (.start_line | floor), start_side} else {} end)]}' "$scratch/comments.json") || exit 1
+commit=$(jq -r .commit_id <<<"$review")
+
+newest=$(gh api --hostname "$host" "$pull" | jq -er '.head.sha | strings') ||
+  fail "GitHub does not say which commit is the newest one. Nothing was sent."
+if [ "$newest" != "$commit" ]; then
+  echo "The review is about commit $commit, and that is no longer the newest one of the pull request." >&2
+  [ -n "$anyway" ] || fail "Nothing was sent. To have the new commits looked at:" \
+    "  pefleet reject $goal \"There are new commits. Look at what is new\"" \
+    "Or use --anyway, if this review is still right."
+fi
+
+# An answer without any list is no answer.
+pending=$(gh api --hostname "$host" --paginate "$pull/reviews?per_page=100" |
+  jq -s 'if length > 0 and all(.[]; type == "array") then [.[][] | select(.state == "PENDING")] | length else error("no list") end') ||
+  fail "GitHub does not say which reviews there are. Nothing was sent."
+[ "$pending" = 0 ] || fail "You have a pending review on this pull request already. Nothing was sent." \
+  "Submit or delete that one in the browser first: $url"
+
+echo "Sending it. If this stops before it says more, look at the pull request before you try again."
+if ! answer=$(gh api --hostname "$host" --method POST "$pull/reviews" --input - <<<"$review"); then
+  jq -c '{message, errors}' <<<"$answer" >&2 2>/dev/null
+  fail "GitHub did not take the review, or its answer got lost. Look at the pull request before you try again."
+fi
+[ "$(jq -r .state <<<"$answer")" = PENDING ] ||
+  fail "GITHUB HAS TAKEN THE REVIEW, BUT DOES NOT SAY THAT IT IS PENDING. Look at once: $url"
+echo "GitHub has it as a pending review, which only you can see. In the browser, delete what you do not want, and submit the rest."
+echo "If the summary is not there when you submit, it is in $home/goals/$goal/comments.json."

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Get a pull request of somebody else, and check nothing of it out. Prints what its author says about it.
+set -euo pipefail
+export GIT_TERMINAL_PROMPT=0   # nobody is there to enter a password
+url=${1:?the address of the pull request}
+number=${url##*/pull/}; repo=${url#*://*/}; repo=${repo%/pull/*}
+pr=$(gh pr view "$url" --json title,body,baseRefName)
+onto=$(jq -r .baseRefName <<<"$pr")
+remote=
+for name in $(git remote); do
+  at=$(git remote get-url "$name" | tr '[:upper:]:' '[:lower:]/')
+  case ${at%.git} in */"$(tr '[:upper:]' '[:lower:]' <<<"$repo")") remote=$name ;; esac
+done
+[ -n "$remote" ] || { echo "no remote of this repository is $repo" >&2; exit 1; }
+# What is in refs/worktree/ belongs to this worktree alone, and goes with it
+git fetch -q --no-tags --refmap= "$remote" "+refs/pull/$number/head:refs/worktree/theirs" "+refs/heads/$onto:refs/worktree/onto"
+base=$(git merge-base refs/worktree/onto refs/worktree/theirs) || { echo "it has no commit in common with $onto" >&2; exit 1; }
+git update-ref refs/worktree/base "$base"
+# For "send". This file also belongs to this worktree alone
+printf '%s\n' "$url" > "$(git rev-parse --git-path theirs-url)"
+jq -r '"# \(.title)\n\n\(.body)"' <<<"$pr"

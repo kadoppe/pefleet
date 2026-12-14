@@ -86,11 +86,13 @@ fn every_example_makes_a_queue_that_is_valid() {
         // Those that add or change goals or write files. The others need workers, and so does the daemon.
         let begin = blocks.iter().filter(|block| {
             let mut typed = typed(block).into_iter();
-            let begins = ["pefleet add ", "pefleet change ", "mkdir ", "echo "];
+            let begins = ["pefleet add ", "pefleet change ", "mkdir ", "echo ", "cp "];
             typed.any(|line| begins.iter().any(|begin| line.starts_with(begin)))
         });
         let begin: String = begin.cloned().collect();
         let begin = begin.replace("pefleet start\n", "");
+        // A clone of pefleet, for an example whose files are not on the page
+        let begin = begin.replace("path/to/pefleet", &format!("'{}'", root().display()));
         assert!(begin.contains("pefleet add "), "{title}");
         let commands = format!("set -e\npefleet init\n{begin}pefleet check\npefleet list\n");
 
