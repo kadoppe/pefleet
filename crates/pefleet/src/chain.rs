@@ -39,7 +39,7 @@ pub enum Halt {
     Stopped,
     /// The rules do not allow it. Only commands and verdicts expect this.
     Refused(Refusal),
-    /// The queue could not be read or written, so nothing was decided. For an answer, this process has also given up
+    /// The queue could not be read or written, or is damaged, so nothing was decided. For an answer, this process has also given up
     /// waiting (see [`Engine::ask`]).
     NoQueue(String),
     /// Everything else
@@ -59,6 +59,9 @@ impl From<Refused> for Halt {
         match refused {
             Refused::Kernel(refusal) if refusal.kind == Kind::Stale => {
                 Halt::Overtaken(refusal.text)
+            }
+            Refused::Kernel(refusal) if refusal.kind == Kind::Damaged => {
+                Halt::NoQueue(refusal.text)
             }
             Refused::Kernel(refusal) => Halt::Refused(refusal),
             Refused::NoQueue(why) | Refused::Unreadable(why) => Halt::NoQueue(why),
@@ -153,8 +156,8 @@ impl Engine {
     /// What is decided on the queue as read only tells which facts are missing. What counts is the decision
     /// under the lock.
     ///
-    /// If the queue cannot be read or written, such as on a full disk, an answer waits here until it can be, without
-    /// the lock. Then everything is found out anew, because the goal and its work can have changed meanwhile.
+    /// If the queue cannot be read or written, such as on a full disk, or if a damaged goal keeps the kernel from taking an
+    /// answer, the answer waits here until that is over, without the lock. Then everything is found out anew, because the goal and its work can have changed meanwhile.
     pub fn ask(
         &self,
         goal: Option<&str>,
@@ -192,14 +195,14 @@ impl Engine {
                     Err(Refused::Kernel(_)) if in_use(&look_again(&event)?, &known.token) => {
                         continue;
                     }
-                    Err(Refused::NoQueue(why)) if event.is_answer() && self.outlast(&why) => {
-                        (known, asked) = Default::default();
-                        continue;
-                    }
                     Err(refused) => refused,
                 },
                 Err(refusal) => Refused::Kernel(refusal),
             };
+            if event.is_answer() && refused.outage().is_some_and(|why| self.outlast(why)) {
+                (known, asked) = Default::default();
+                continue;
+            }
             let need = match refused {
                 Refused::Kernel(Refusal {
                     kind: Kind::Need(need),
@@ -526,12 +529,14 @@ impl Engine {
     }
 
     /// Is the goal where our last write left it? A queue that cannot be read does not say that somebody has
-    /// changed the goal, so go on. If that lasts, the next write fails.
+    /// changed the goal, and neither does a damaged value or a second goal with this ID, so go on. If that lasts, the
+    /// next write waits.
     fn is_still(&self, id: &str, seen: &Stamp) -> bool {
         let Ok(queue) = self.store.read() else {
             return true;
         };
-        queue.stamp(id).is_some_and(|now| seen.matches(&now))
+        let mut same = queue.goals().iter().filter(|goal| goal.id() == id);
+        same.any(|goal| seen.may_match(&goal.stamp()))
     }
 
     /// Write down something that a launch has found out or made. It is true whatever has happened to the goal,
@@ -542,7 +547,7 @@ impl Engine {
         let event = Event::Learned { goal, fact };
         let settled = loop {
             match self.settle(&event, &mut |_| Ok(())) {
-                Err(Refused::NoQueue(why)) if self.outlast(&why) => {}
+                Err(refused) if refused.outage().is_some_and(|why| self.outlast(why)) => {}
                 settled => break settled?,
             }
         };

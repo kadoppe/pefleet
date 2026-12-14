@@ -3815,6 +3815,84 @@
     ]
   },
   {
+    "name": "the same if its answer comes after all",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "timeout_min": true,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc"
+    },
+    "change": {"a": {"unset": ["check_run"]}},
+    "do": [{"log": "INFO a: the check c/a has ended. Nobody needs its answer any more"}]
+  },
+  {
+    "name": "an answer that a damaged goal still needs has to wait",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "timeout_min": true,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "abc",
+      "head": "abc"
+    },
+    "refuse": {"kind": "no", "text": "cannot read queue.json: a: timeout_min: not a number"}
+  },
+  {
     "name": "a damaged goal that still needs the check has to be repaired first",
     "now": 10000,
     "queue": {

@@ -395,6 +395,23 @@ impl Stamp {
             .enumerate()
             .all(|(i, (a, b))| json::same(a, b) || (i == 4 && !done))
     }
+
+    /// The same for a goal that may be damaged by now: a value that cannot be read does not say that somebody has moved
+    /// the goal.
+    pub fn may_match(&self, now: &Stamp) -> bool {
+        let mut now = now.clone();
+        for (i, (then, value)) in self.0.iter().zip(&mut now.0).enumerate() {
+            let readable = match i {
+                0 | 1 => value.is_string(),
+                2 => value.as_u64().is_some(),
+                _ => true,
+            };
+            if !readable && !value.is_null() {
+                *value = then.clone();
+            }
+        }
+        self.matches(&now)
+    }
 }
 
 /// A goal, as it is in the queue

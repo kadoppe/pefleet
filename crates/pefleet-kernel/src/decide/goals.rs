@@ -46,7 +46,7 @@ impl Work<'_> {
         if !problems.is_empty() {
             return Err(Refusal::problems(&problems));
         }
-        self.queue.check_types().map_err(Refusal::no)?;
+        self.queue.check_types().map_err(Refusal::damaged)?;
         match self.take_issue(&id, earlier, again)? {
             Some(url) => self.reply(format!("Added {id}, from {url}")),
             None => self.reply(format!("Added {id}")),
@@ -102,7 +102,7 @@ impl Work<'_> {
         if !problems.is_empty() {
             return Err(Refusal::problems(&problems));
         }
-        self.queue.check_types().map_err(Refusal::no)?;
+        self.queue.check_types().map_err(Refusal::damaged)?;
 
         let worktree = new.goal.get("worktree").cloned().unwrap_or_default();
         let place = text(&worktree);

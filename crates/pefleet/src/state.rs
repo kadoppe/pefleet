@@ -208,7 +208,10 @@ pub fn object(
     });
 
     let nothing = Queue::from_json(json!({"goals": []})).expect("this is a queue");
-    let problem = queue.err();
+    let unreadable = queue.err();
+    // The goals of a damaged queue are there all the same: their workers go on, and somebody may have to look for one.
+    let damage = queue.ok().and_then(|queue| queue.check_usable().err());
+    let problem = unreadable.or(damage.as_ref());
     let queue = queue.unwrap_or(&nothing);
     let all = queue.goals();
     let mut before = mem::take(&mut sessions.0);
@@ -235,7 +238,7 @@ pub fn object(
         "as_of": now,
         "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "call": settings.call(), "problem": problem},
         "daemon": daemon,
-        "slots": {"limit": config.max_parallel, "taken": problem.is_none().then(|| queue.active())},
+        "slots": {"limit": config.max_parallel, "taken": unreadable.is_none().then(|| queue.active())},
         "resources": resources(queue, &config),
         "order": order,
         "bottleneck": waits.bottleneck(now),

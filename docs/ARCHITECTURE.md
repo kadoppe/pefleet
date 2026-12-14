@@ -90,7 +90,9 @@ Five things hold for all of them:
   act on the same goal at any moment.
 - **In a round, the queue is read with `Engine::read`,** or with `Engine::look`, and not from the `Store`, wherever somebody would hear of a failure. If it cannot be
   read, they look again a moment later, because somebody may be saving it. Only after that does a person hear of it, once.
-- **An answer waits until it can be written.** If the queue cannot be read or written, `Engine::ask` tries again
+  `Engine::look` is for what needs all goals, and also tells of a damaged queue, with which the kernel decides hardly anything.
+  `Engine::read` returns that one, because some things can be written all the same.
+- **An answer waits until it can be written.** If the queue cannot be read or written, or the kernel refuses with `Kind::Damaged`, `Engine::ask` tries again
   as long as it takes, without the lock, and finds the facts out anew. `Event::is_answer` says for which events.
   The others fail, and the next round or the person asks again. So an event of that kind does not go to
   `Engine::settle` directly.

@@ -480,6 +480,14 @@ fn show_list(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
     say(list::table(&engine.settings, &queue, now()).trim_end_matches('\n'));
+    if let Err(why) = queue.check_usable() {
+        // A daemon would not start either.
+        complain(&format!(
+            "{why}. No goal goes on until that is repaired in {}",
+            engine.store.path.display()
+        ));
+        return Ok(());
+    }
     // Programs read the table, so this does not go with it.
     if daemon::running(&engine.settings.home).is_none() && engine.needs_daemon(&queue) {
         let start = engine.settings.command("start");

@@ -9,7 +9,7 @@ Three rules that are easy to miss:
 - A refused `accept` changes nothing, not even the warnings of the checks that had already run.
 - If a key of any goal has a value of the wrong type, or two goals have the same ID, most events are refused. `finish`, `reset` and `remove` always work,
   and what a launch or a removed worktree (`cleaned`) reports needs only its own goal to be readable.
-  So does `check_over`, and not even that if nobody needs the check any more.
+  So does `check_over`, and not even that if nobody needs the check any more. Then `check_answered` is taken as well.
 
 ## A case
 

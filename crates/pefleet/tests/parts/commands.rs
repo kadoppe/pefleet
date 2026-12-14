@@ -481,6 +481,10 @@ fn check_reports_what_stops_the_other_commands() {
     let why = "pefleet: cannot read queue.json: b: timeout_min: not a number\n";
     assert_eq!(ask(&stage, &["check"]), (Some(1), why.into()));
     assert_eq!(ask(&stage, &["approve", "a"]), (Some(1), why.into()));
+    // No round could do anything, and each would call a person again.
+    for command in ["tick", "run", "start", "tidy"] {
+        assert_eq!(ask(&stage, &[command]), (Some(1), why.into()), "{command}");
+    }
 }
 
 const UNKNOWN: &str = "Such a key is misspelled, or needs a newer pefleet. If it is your own, such as a comment, take it out. Change it in";

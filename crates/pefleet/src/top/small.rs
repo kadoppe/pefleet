@@ -8,7 +8,9 @@ use super::full::{
     AMBER, BG, BLUE, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, SMALLEST, ago, color,
 };
 use super::heads;
-use super::object::{Steps, at_dialog, at_work, call, goals, list, number, text, under_way, words};
+use super::object::{
+    Steps, at_dialog, at_work, call, goals, is_damaged, list, number, text, under_way, words,
+};
 use super::panels::{Need, needs, quiet, word};
 use super::rows::{Piece, Place, Row, cut, keys, piece, put};
 use crate::screen::{Color, Grid, Style, columns};
@@ -606,6 +608,8 @@ fn head(grid: &mut Grid, view: &View) {
         if queues.is_empty() {
             facts.push((heads::NOTHING.into(), String::new(), MID.into()));
         }
+    } else if is_damaged(object) {
+        facts.push(("QUEUE DAMAGED".into(), String::new(), Style::bold(RED)));
     } else if !object["queue"]["problem"].is_null() {
         facts.push(("NO QUEUE".into(), String::new(), Style::bold(RED)));
     } else if open == 0 {

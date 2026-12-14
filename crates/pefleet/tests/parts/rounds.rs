@@ -124,16 +124,17 @@ fn obstacle(home: &Path) -> PathBuf {
     home.join(format!("queue.json.tmp.{}", process::id()))
 }
 
-/// Herdr, and after one of its calls for a launch, the queue cannot be written any more.
+/// Herdr, and after one of its calls for a launch, something happens to the queue.
 struct Full {
     trap: Trap,
     after: &'static str,
+    happens: fn(&Path),
 }
 
 impl Full {
     fn then<T>(&self, call: &str, answer: T) -> T {
         if call == self.after {
-            begin_outage(&self.trap.home);
+            (self.happens)(&self.trap.home);
         }
         answer
     }
@@ -178,6 +179,15 @@ fn full_after(
     backend: &str,
     after: &'static str,
 ) -> Option<Box<dyn Terminal>> {
+    happens_after(settings, backend, after, begin_outage)
+}
+
+fn happens_after(
+    settings: &Settings,
+    backend: &str,
+    after: &'static str,
+    happens: fn(&Path),
+) -> Option<Box<dyn Terminal>> {
     Some(Box::new(Full {
         trap: Trap {
             inner: settings.real_terminal(backend)?,
@@ -186,6 +196,7 @@ fn full_after(
             answer: None,
         },
         after,
+        happens,
     }))
 }
 
@@ -666,6 +677,155 @@ fn a_daemon_that_begins_without_a_queue_recovers_the_launches_later() {
         let _ = daemon.join().unwrap();
     });
     assert_eq!(goal(&stage, "a")["status"], "park", "{}", log(&stage));
+}
+
+// --- A damaged queue ---------------------------------------------------------------
+
+/// Change the queue as a person does who edits it. The file can be read afterwards.
+fn edit_queue(home: &Path, change: impl Fn(&mut Vec<Value>)) {
+    let file = home.join("queue.json");
+    let mut queue: Value = serde_json::from_str(&read(&file)).unwrap();
+    change(queue["goals"].as_array_mut().unwrap());
+    write(&file, &queue.to_string());
+}
+
+/// Another goal with the ID of the first one, in front of it
+fn add_a_twin(goals: &mut Vec<Value>) {
+    let twin = json!({"id": goals[0]["id"], "prompt": "x", "status": "pending"});
+    goals.insert(0, twin);
+}
+
+#[test]
+fn rounds_with_a_damaged_queue_are_told_once() {
+    type Damage = fn(&mut Vec<Value>);
+    let damages: [(Damage, &str); 2] = [
+        (
+            |goals| goals[1]["timeout_min"] = json!("1h"),
+            "cannot read queue.json: b: timeout_min: not a number",
+        ),
+        (add_a_twin, "duplicate ID: a"),
+    ];
+    for (damage, why) in damages {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let engine = engine(&stage);
+        engine.tick();
+        add_by_hand(&stage, "b");
+        let sound = read(&stage.queue());
+        edit_queue(&stage.home(), damage);
+        let damaged = read(&stage.queue());
+        let before = log(&stage);
+        for _ in 0..3 {
+            engine.tick();
+        }
+        let news = log(&stage).replacen(&before, "", 1);
+        assert_eq!(news.lines().count(), 1, "{news}");
+        let expected = format!(
+            "ERROR the queue cannot be used: {why}. The goals wait until that is repaired in queue.json"
+        );
+        assert!(news.contains(&expected), "{news}");
+        assert_eq!(notices(&stage), 1);
+        assert_eq!(read(&stage.queue()), damaged, "nobody writes to it");
+
+        write(&stage.queue(), &sound);
+        engine.tick();
+        assert_eq!(goal(&stage, "a")["step"], 1, "{}", log(&stage));
+        assert!(log(&stage).contains("WARN the queue can be used again after "));
+        assert_eq!(notices(&stage), 1);
+    }
+}
+
+/// Only one damage is named at a time, so the next one is news.
+#[test]
+fn the_next_damage_is_in_the_log_after_the_first_one_is_repaired() {
+    let stage = Stage::new();
+    for id in ["a", "b"] {
+        add(&stage, id, &two_steps());
+    }
+    let (home, engine) = (stage.home(), engine(&stage));
+    edit_queue(&home, |goals| {
+        for goal in goals {
+            goal["timeout_min"] = json!("1h");
+        }
+    });
+    engine.tick();
+    edit_queue(&home, |goals| goals[0]["timeout_min"] = json!(60));
+    engine.tick();
+    engine.tick();
+    let log = log(&stage);
+    assert_eq!(log.lines().count(), 2, "{log}");
+    for id in ["a", "b"] {
+        assert!(log.contains(&format!("queue.json: {id}: timeout_min: ")));
+    }
+}
+
+/// The launch goes on, whether the damage comes before or after the prompt, and whatever it hides.
+#[test]
+fn a_launch_goes_on_when_its_damaged_goal_is_repaired() {
+    let a_value: Terminals = |settings, backend| {
+        happens_after(settings, backend, "open", |home| {
+            edit_queue(home, |goals| goals[0]["timeout_min"] = json!("1h"));
+        })
+    };
+    let after_the_prompt: Terminals = |settings, backend| {
+        happens_after(settings, backend, "send", |home| {
+            edit_queue(home, |goals| goals[0]["timeout_min"] = json!("1h"));
+        })
+    };
+    // These hide where the goal is, while the prompt is being sent.
+    let its_step: Terminals = |settings, backend| {
+        trap(settings, backend, |home| {
+            edit_queue(home, |goals| goals[0]["step"] = json!("one"));
+        })
+    };
+    let a_twin: Terminals =
+        |settings, backend| trap(settings, backend, |home| edit_queue(home, add_a_twin));
+    for terminals in [a_value, after_the_prompt, its_step, a_twin] {
+        let stage = Stage::new();
+        add(&stage, "a", &two_steps());
+        let (engine, _) = impatient(&stage, terminals);
+        tick_in_outage(&stage, &engine, || {
+            edit_queue(&stage.home(), |goals| {
+                goals.retain(|goal| goal["status"] == "launching");
+                assert_eq!(goals.len(), 1);
+                let goal = goals[0].as_object_mut().unwrap();
+                goal.remove("timeout_min");
+                if goal.get("step").is_some_and(Value::is_string) {
+                    goal.remove("step");
+                }
+            });
+        });
+        let log = log(&stage);
+        assert_eq!(goal(&stage, "a")["status"], "running", "{log}");
+        for call in ["workspace create", "agent start pf-a", "agent prompt pf-a"] {
+            assert_eq!(stage.count("calls.log", call), 1, "{call}");
+        }
+        assert_eq!(notices(&stage), 1);
+        assert_eq!(log.matches("ERROR ").count(), 1, "{log}");
+        assert!(log.contains("WARN the queue can be used again after "));
+    }
+}
+
+/// What a launch has made gets into the queue next to a damaged goal. That does not mean that all is well again.
+#[test]
+fn a_launch_ends_next_to_a_damaged_goal() {
+    let stage = Stage::new();
+    for id in ["a", "b"] {
+        add(&stage, id, &two_steps());
+    }
+    let terminals: Terminals = |settings, backend| {
+        trap(settings, backend, |home| {
+            edit_queue(home, |goals| goals[1]["timeout_min"] = json!("1h"));
+        })
+    };
+    let (engine, _) = impatient(&stage, terminals);
+    engine.tick();
+    engine.tick();
+    let log = log(&stage);
+    assert_eq!(goal(&stage, "a")["status"], "running", "{log}");
+    assert_eq!(goal(&stage, "b")["status"], "pending");
+    assert_eq!(log.matches("ERROR ").count(), 1, "{log}");
+    assert!(!log.contains("can be used again"), "{log}");
 }
 
 fn wait_until_told(stage: &Stage) {

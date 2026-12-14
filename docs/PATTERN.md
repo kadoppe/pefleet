@@ -203,6 +203,14 @@ it before a second one a moment later. A newer pefleet may have written the queu
 one does not know. The daemon can only say that it has to be replaced itself. In all these cases it
 writes nothing to the file, because it would have to guess what was in there.
 
+**A damaged value,** such as a time limit of "1h", or a second goal with the same ID, stops all goals as
+well, although the file can be read. The damaged goal alone could stand still only if no decision about
+another one needed it. But whether a goal may start depends on the status, the steps and the resources
+of all others. Reading a damaged value as nothing could give a resource away that somebody holds. So the
+daemon treats this like a queue that cannot be read, and names the goal and the key. What
+has already happened is different: the launch of a goal next to the damaged one is written down as far as
+it needs only that goal. Any other answer is kept until the repair.
+
 ## How completion is decided
 
 Agents sometimes write "done" when the work is not finished. The tests fail, a file was forgotten,

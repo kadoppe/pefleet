@@ -7,7 +7,7 @@ use super::full::{
     AMBER, Area, BG, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, ago, block, color, panel,
 };
 use super::object::{
-    Kind, Steps, Wait, at_dialog, at_work, call, done, goals, holds_up, list, merged,
+    Kind, Steps, Wait, at_dialog, at_work, call, done, goals, holds_up, is_damaged, list, merged,
     more_for_names, number, numbers, open, queues, text, under_way, waits,
 };
 use crate::screen::{Color, Grid, Style, columns, cut, mix};
@@ -427,7 +427,10 @@ pub fn needs(object: &Value) -> Vec<Need<'_>> {
     for queue in queues(object) {
         let name = text(&queue["queue"], "name");
         if let Some(problem) = queue["queue"]["problem"].as_str() {
-            let what = "the queue cannot be read";
+            let what = match is_damaged(queue) {
+                true => "the queue is damaged",
+                false => "the queue cannot be read",
+            };
             first.push(match is_one {
                 true => missing(what, ": ", problem.into()),
                 false => missing(name, ": ", format!("{what}: {problem}")),

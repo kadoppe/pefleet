@@ -3,7 +3,7 @@
 use serde_json::Value;
 
 use super::full::{AMBER, CYAN, Look, MID, RED, ago};
-use super::object::{list, number, text};
+use super::object::{is_damaged, list, number, text};
 use crate::screen::{Color, Grid, Style, columns, cut};
 
 /// From this age on, in seconds, an object looks as if nobody made it anew.
@@ -51,6 +51,9 @@ fn about(queue: &Value, look: &Look) -> Vec<(String, Style)> {
 
 /// The slots of a queue, or what is wrong with it
 pub fn how(queue: &Value) -> (String, Color) {
+    if is_damaged(queue) {
+        return ("DAMAGED".into(), RED);
+    }
     if !queue["queue"]["problem"].is_null() {
         return ("UNREADABLE".into(), RED);
     }

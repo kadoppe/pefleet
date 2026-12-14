@@ -16,7 +16,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use pefleet_kernel::queue::is_of_newer;
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::times::moves;
-use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
+use pefleet_kernel::{Decision, Effect, Event, Kind, Queue, Refusal, Time, decide};
 use serde_json::{Value, json};
 
 use crate::asleep::Sleeper;
@@ -60,6 +60,17 @@ pub enum Refused {
     /// It could not be read under the lock, and nobody has looked a second time yet.
     Unreadable(String),
     Failure(Failure),
+}
+
+impl Refused {
+    /// What is wrong with the queue, if that is the reason. Then the same can work later.
+    pub fn outage(&self) -> Option<&str> {
+        match self {
+            Refused::NoQueue(why) | Refused::Unreadable(why) => Some(why),
+            Refused::Kernel(refusal) if refusal.kind == Kind::Damaged => Some(&refusal.text),
+            Refused::Kernel(_) | Refused::Failure(_) => None,
+        }
+    }
 }
 
 impl From<Failure> for Refused {
@@ -109,9 +120,11 @@ enum Trouble {
     Read,
     /// It cannot be read, because a newer pefleet has written it.
     Newer,
+    /// The file can be read, but the rules cannot work with what is in there.
+    Damaged,
 }
 
-/// The queue cannot be read or written, and the log says so.
+/// The queue cannot be used, and the log says so.
 struct Outage {
     since: Time,
     why: String,
@@ -199,22 +212,28 @@ impl Engine {
 
     /// The queue, for whatever a round does. Nobody hears of one that can be read again a moment later. In an outage,
     /// there is no second look, because it would hold up each part of a round.
+    ///
+    /// It can be damaged all the same. The kernel says what can still be decided then, see [`Refused::outage`].
     pub fn read(&self) -> Result<Queue, Refused> {
         let mut found = self.store.read();
         let is_known = self.outage().is_some();
         if found.is_err() && !is_known && self.pause(SECOND_LOOK) {
             found = self.store.read();
         }
-        let was_unreadable = |outage: &Outage| outage.trouble != Trouble::Write;
-        if found.is_ok() && self.outage().as_ref().is_some_and(was_unreadable) {
+        let was_unusable = |outage: &Outage| outage.trouble != Trouble::Write;
+        let is_usable = |queue: &Queue| queue.check_usable().is_ok();
+        if self.outage().as_ref().is_some_and(was_unusable) && found.as_ref().is_ok_and(is_usable) {
             self.end_outage();
         }
         found.map_err(Refused::NoQueue)
     }
 
-    /// What keeps the queue from being read now, if anything does
-    fn unreadable(&self) -> Option<(Trouble, String)> {
-        let why = self.store.read().err()?;
+    /// What is wrong with the queue now, whether or not it can be written
+    fn unusable(&self) -> Option<(Trouble, String)> {
+        let why = match self.store.read() {
+            Ok(queue) => return Some((Trouble::Damaged, queue.check_usable().err()?)),
+            Err(why) => why,
+        };
         let newer = self.store.json().is_ok_and(|queue| is_of_newer(&queue));
         Some((if newer { Trouble::Newer } else { Trouble::Read }, why))
     }
@@ -237,7 +256,9 @@ impl Engine {
                 settled => break settled,
             }
         };
-        if settled.as_ref().is_ok_and(|s| s.queue != s.before) {
+        // Some things can be written next to a damaged goal, and the others still wait.
+        let works = |s: &Settled| s.queue != s.before && s.queue.check_usable().is_ok();
+        if settled.as_ref().is_ok_and(works) {
             self.end_outage();
         }
         settled
@@ -275,21 +296,24 @@ impl Engine {
         })
     }
 
-    /// Tell the person that the queue cannot be read or written, once until it can be again. False if the home has been
+    /// Tell the person that the queue cannot be used, once until it can be again. False if the home has been
     /// removed, moved or replaced: then the round ends, and so does the daemon.
     pub fn tell_outage(&self, why: &str) -> bool {
         if self.is_lost() {
             return false;
         }
-        let known = self.outage().as_ref().map(|outage| outage.trouble);
-        let mut now = self.unreadable();
-        // One outage can turn into another, such as when a person edits the queue while the disk is full.
-        let is_other = |now: &Option<(Trouble, String)>| {
-            let now = now.as_ref().map(|(trouble, _)| *trouble);
-            known.is_some() && now.is_some() && now != known
+        let about = |outage: &Outage| (outage.trouble, outage.why.clone());
+        let known = self.outage().as_ref().map(about);
+        let mut now = self.unusable();
+        // One outage can turn into another, such as when a person edits the queue while the disk is full, or repairs one
+        // of two damaged goals.
+        let is_other = |now: &Option<(Trouble, String)>| match (&known, now) {
+            (Some((Trouble::Damaged, then)), Some((Trouble::Damaged, why))) => then != why,
+            (Some((then, _)), Some((trouble, _))) => then != trouble,
+            _ => false,
         };
         if is_other(&now) && self.pause(SECOND_LOOK) {
-            now = self.unreadable();
+            now = self.unusable();
         }
         let is_new = known.is_none() || is_other(&now);
         let (is_due, text) = {
@@ -323,6 +347,7 @@ impl Engine {
                 Trouble::Newer => {
                     "you have updated pefleet, stopped the daemon and started it again"
                 }
+                Trouble::Damaged => "that is repaired in queue.json",
                 Trouble::Read | Trouble::Write => "that works again",
             };
             (
@@ -373,7 +398,10 @@ impl Engine {
         }
         let works = || {
             let lock = self.store.lock()?;
-            lock.replace(&lock.read()?)
+            let queue = lock.read()?;
+            // Nothing is written to a damaged one either.
+            queue.check_usable()?;
+            lock.replace(&queue)
         };
         match works() {
             Ok(()) => self.end_outage(),

@@ -287,20 +287,23 @@ impl Work<'_> {
                     return Ok(());
                 };
                 if same.next().is_some() {
-                    return Err(Refusal::no(format!("duplicate ID: {}", goal.id())));
+                    let twice = format!("duplicate ID: {}", goal.id());
+                    return Err(Refusal::damaged(twice));
                 }
-                // The end of a check that nobody needs only removes its record. Otherwise nobody could remove a
-                // damaged goal.
-                let unwanted = matches!(event, Event::CheckOver { .. })
-                    && (!goal.is_busy() || goal.running_check().is_some_and(|c| c.cancelled));
-                if unwanted {
+                if matches!(event, Event::CheckOver { .. }) && needs_no_check(goal) {
                     return Ok(());
                 }
-                return goal.check_types().map_err(Refusal::no);
+                return goal.check_types().map_err(Refusal::damaged);
+            }
+            Event::CheckAnswered { goal, .. } => {
+                let mut same = self.queue.goals().iter().filter(|g| g.id() == goal);
+                if same.next().is_some_and(needs_no_check) && same.next().is_none() {
+                    return Ok(());
+                }
             }
             _ => {}
         }
-        self.queue.check_usable().map_err(Refusal::no)
+        self.queue.check_usable().map_err(Refusal::damaged)
     }
 
     /// The problems of the queue as it is now
@@ -556,6 +559,12 @@ impl Work<'_> {
             "{id}: the next round starts step {step} (use run or tick if no daemon is running)"
         ));
     }
+}
+
+/// Does nobody need the answer of the check that runs for this goal? Then its end only removes the record, and a damaged
+/// goal does not prevent that. Otherwise nobody could remove such a goal.
+fn needs_no_check(goal: &Goal) -> bool {
+    !goal.is_busy() || goal.running_check().is_some_and(|check| check.cancelled)
 }
 
 fn stale(id: &str) -> Refusal {
