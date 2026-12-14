@@ -355,14 +355,14 @@ Review the pull request of somebody else that is named above. You only read. A p
 END
 ```
 
-The agent has to be allowed to run `get`, `git diff`, `git show`, `git grep` and `git rev-parse`, and to write into `.pefleet/goals`. The path of `get` in its request has the ID of the goal in it. Then add a goal for each review, with the address of the pull request and nothing behind its number:
+The agent has to be allowed to run `get`, `git diff`, `git show`, `git grep` and `git rev-parse`, and to write into `.pefleet/goals`. Then add a goal for each review. The address has to end with the number:
 
 ```bash
 pefleet add pr-123 "Review https://github.com/OWNER/REPOSITORY/pull/123" --pipeline review-pr
 pefleet start
 ```
 
-**What you see:** the goal starts [where every goal does](WORKTREES.md#starting-point), by default from what your main checkout has, and the pull request is only in git. So its `CLAUDE.md`, its settings for agents and its hooks are not used, **unless you have checked it out there yourself**. When the review is ready, `pefleet list` says where the review is:
+**What you see:** the goal starts [where every goal does](WORKTREES.md#starting-point), by default from what your main checkout has, and the pull request is only in git. So its `CLAUDE.md`, its settings for agents and its hooks are not used, **unless you have checked it out there yourself**. When the review is ready, `pefleet list` says where it is:
 
 ```text
 ID      STATUS  STEP      QUIET  WAITING-ON  NOTE
@@ -380,13 +380,13 @@ pr-123  gate    2/2 pick  -      -           waiting for review for 2s: read /ho
     gh api --method POST repos/OWNER/REPOSITORY/pulls/123/reviews --input - <<<"$review"
   ```
 
-  It takes only these three keys from the file, because a fourth one could approve the pull request. If GitHub refuses the review, a comment may be about a line that is not in the diff. Then use `reject` with what GitHub says.
-- **Are there new commits?** Nobody tells you, so look before you post. The worker gets them if you send the goal back. If you have posted comments already, submit or delete that review first, and say here that they were posted:
+  It takes only these three keys from the file, because a fourth one could approve the pull request. If GitHub refuses them, for example because a line is not in the diff, use `reject` with what it says.
+- **Are there new commits?** Nobody tells you, so look before you post, and send the goal back. If you have posted already, submit or delete that review first, and say so here:
 
   ```bash
   pefleet reject pr-123 "There are new commits. Look at what is new"
   ```
 
-- **Is the review over?** Then `pefleet approve pr-123`, whether you have posted anything or not. That approves nothing on GitHub. It ends the goal, and pefleet cleans up. Both files stay in `.pefleet/goals/pr-123/`, so another review later needs another ID, such as `pr-123-2`.
+- **Is the review over?** Then `pefleet approve pr-123`, whether you have posted anything or not. That approves nothing on GitHub. Both files stay, so another review later needs another ID, such as `pr-123-2`.
 
-**What is checked:** only that the branch of the goal has no new commits, and that git sees no changed files in its worktree. If the agent has committed something, the goal is parked, and the reason says what to do. Anything else that it does, pefleet does not notice. Your [rules for all steps](PIPELINES.md#prompt-files-and-rules) also reach this goal, so see that none of them asks for a commit or a push.
+**What is checked:** only that the branch of the goal has no new commits, and that git sees no changed files in its worktree. pefleet does not notice anything else that the agent does. Your [rules for all steps](PIPELINES.md#prompt-files-and-rules) also reach this goal, so see that none of them asks for a commit or a push.
