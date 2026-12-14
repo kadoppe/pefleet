@@ -172,17 +172,29 @@ pub fn text_and_options<'a, 'b>(words: &'b [&'a str]) -> (Option<&'a str>, &'b [
     (Some(word), rest)
 }
 
-/// The text in the command line or the one from a file. `what` is the name of the first.
-pub fn either(
+/// The text in the command line, or the one from a file. `what` says what it is for. Call this when all options are
+/// read: the standard input can take long to end, and nobody should wait for it to hear of another mistake.
+pub fn text_from(
+    settings: &Settings,
     written: Option<&str>,
-    file: Option<String>,
+    file: Option<&str>,
     what: &str,
 ) -> Result<Option<String>, Failure> {
     match (written, file) {
-        (Some(_), Some(_)) => told(format!("use either {what} or {PROMPT_FILE}")),
-        (written, file) => Ok(file.or(written.map(String::from))),
+        (Some(_), Some(_)) => told(format!(
+            "give the {what} in the command or with {PROMPT_FILE}, not both"
+        )),
+        (Some("-"), None) => told(format!(
+            "to read the {what} from standard input, use {PROMPT_FILE} -"
+        )),
+        (written, None) => Ok(written.map(String::from)),
+        (None, Some(file)) => read_text(settings, file, what).map(Some),
     }
 }
+
+/// The most bytes of a text from a file. Some terminals get the request as an argument, and Linux allows 128 KiB for
+/// one. A longer text would park the goal later, without a word about the reason.
+const LONGEST: usize = 100_000;
 
 /// The text in a file, or with `-` the standard input. `what` says what it is for. As with `$(cat FILE)`, the ends of
 /// lines at its end do not count.
@@ -206,7 +218,14 @@ pub fn read_text(settings: &Settings, file: &str, what: &str) -> Result<String, 
     if text.trim().is_empty() {
         return told(format!("the {what} is empty: {shown}"));
     }
-    Ok(text.trim_end_matches(['\n', '\r']).into())
+    let text = text.trim_end_matches(['\n', '\r']);
+    if text.len() > LONGEST {
+        let length = text.len();
+        return told(format!(
+            "the {what} is too long: {shown} ({length} bytes, at most {LONGEST})"
+        ));
+    }
+    Ok(text.into())
 }
 
 pub const CANNOT_PARSE: &str = "cannot parse the arguments";

@@ -16,8 +16,8 @@ use crate::engine::{Engine, Failure, now, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, either, failure, need_queue, read_pipeline,
-    read_steps, read_text, separated, text_and_options, told, unused, with_terminals,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, failure, need_queue, read_pipeline, read_steps,
+    separated, text_and_options, text_from, told, unused, with_terminals,
 };
 use crate::place::{is_same, logical};
 use crate::settings::Settings;
@@ -75,7 +75,7 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             value => Ok(Some(value)),
         };
         match option {
-            PROMPT_FILE => from_file = Some(read_text(settings, value, "prompt")?),
+            PROMPT_FILE => from_file = Some(value),
             "--pipeline" | "--steps-file" if !wish.steps.is_null() => {
                 return told("use either --pipeline or --steps-file");
             }
@@ -102,7 +102,7 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             _ => return told(format!("unknown option: {option}")),
         }
     }
-    let Some(prompt) = either(written, from_file, "a prompt")? else {
+    let Some(prompt) = text_from(settings, written, from_file, "prompt")? else {
         return told(with_terminals(USAGE));
     };
     wish.prompt = prompt;

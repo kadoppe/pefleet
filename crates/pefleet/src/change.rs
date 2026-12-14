@@ -10,8 +10,8 @@ use crate::engine::{Engine, Failure, Refused, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    Done, Options, PROMPT_FILE, either, explained, failure, finish, need_queue, pipeline_file,
-    read_pipeline, read_text, separated, told,
+    Done, Options, PROMPT_FILE, explained, failure, finish, need_queue, pipeline_file,
+    read_pipeline, separated, text_from, told,
 };
 use crate::place::logical;
 use crate::settings::Settings;
@@ -88,9 +88,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
             "--after" => after.extend(names(options.value_of(option)?)),
             "--not-after" => not_after.extend(names(options.value_of(option)?)),
             "--prompt" => prompt = Some(options.value_of(option)?),
-            PROMPT_FILE => {
-                from_file = Some(read_text(settings, options.value_of(option)?, "prompt")?);
-            }
+            PROMPT_FILE => from_file = Some(options.value_of(option)?),
             "--first" | "--ahead-of" if place.is_some() => return told(USAGE),
             "--first" | "--ahead-of" => place = Some(options.spot(option)?),
             "--pipeline" => {
@@ -101,7 +99,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
             _ => return told(format!("unknown option: {option}")),
         }
     }
-    let prompt = either(prompt, from_file, "--prompt")?;
+    let prompt = text_from(settings, prompt, from_file, "prompt")?;
     let nothing = after.is_empty()
         && not_after.is_empty()
         && prompt.is_none()

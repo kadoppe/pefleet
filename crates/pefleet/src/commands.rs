@@ -20,8 +20,8 @@ use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, either, explained, failure, finish, need_queue,
-    no_queue, read_pipeline, read_steps, read_text, separated, text_and_options, told, unused,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_queue, no_queue,
+    read_pipeline, read_steps, separated, text_and_options, text_from, told, unused,
     with_terminals,
 };
 use crate::settings::Settings;
@@ -260,7 +260,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), 
     while let Some(option) = options.pop() {
         let simple = match option {
             PROMPT_FILE => {
-                from_file = Some(read_text(settings, options.value_of(option)?, "prompt")?);
+                from_file = Some(options.value_of(option)?);
                 continue;
             }
             "--timeout-min" => &mut timeout,
@@ -314,7 +314,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), 
         };
         *simple = options.value_of(option)?;
     }
-    let Some(prompt) = either(written, from_file, "a prompt")? else {
+    let Some(prompt) = text_from(settings, written, from_file, "prompt")? else {
         return told(with_terminals(ADD_USAGE));
     };
     let Ok(timeout) = serde_json::from_str::<Value>(timeout) else {
@@ -727,18 +727,18 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
     while let Some(option) = options.pop() {
         match option {
             "--to" => to = Some(options.value_of(option)?),
-            PROMPT_FILE => {
-                from_file = Some(read_text(settings, options.value_of(option)?, "feedback")?);
-            }
+            PROMPT_FILE => from_file = Some(options.value_of(option)?),
             _ => return told(format!("unknown option: {option}")),
         }
     }
-    let Some(mut feedback) = either(written, from_file, "feedback")? else {
+    // This command has read the standard input in this way before there was an option for it.
+    let (written, from_file) = match (written, from_file) {
+        (Some("-"), None) => (None, Some("-")),
+        both => both,
+    };
+    let Some(feedback) = text_from(settings, written, from_file, "feedback")? else {
         return told(REJECT_USAGE);
     };
-    if written == Some("-") {
-        feedback = read_text(settings, "-", "feedback")?;
-    }
     change_and_warn(
         engine,
         id,
@@ -902,19 +902,15 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
 fn more_to_say(settings: &Settings, words: &[&str]) -> Result<String, Failure> {
     let (written, options) = text_and_options(words);
     // Other words after the text have never counted.
-    if let Some(written) = written.filter(|_| !options.contains(&PROMPT_FILE)) {
-        return Ok(written.into());
-    }
-    let (mut options, mut from_file) = (Options::of(options), None);
+    let counts = written.is_none() || options.contains(&PROMPT_FILE);
+    let (mut options, mut from_file) = (Options::of(if counts { options } else { &[] }), None);
     while let Some(option) = options.pop() {
         match option {
-            PROMPT_FILE => {
-                from_file = Some(read_text(settings, options.value_of(option)?, "text")?);
-            }
+            PROMPT_FILE => from_file = Some(options.value_of(option)?),
             _ => return told(format!("unknown option: {option}")),
         }
     }
-    Ok(either(written, from_file, "a text")?.unwrap_or_default())
+    Ok(text_from(settings, written, from_file, "text")?.unwrap_or_default())
 }
 
 /// Resume a parked goal at the step where it stopped, with a new token.

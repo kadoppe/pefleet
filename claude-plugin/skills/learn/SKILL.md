@@ -65,7 +65,7 @@ Show the person the text of the goal and these two steps. If the project has a p
 
 Say that nothing is pushed: pefleet does not do it, and it tells the worker not to. That is an instruction and no lock. As in this session, Claude Code sends what it reads to its model.
 
-Ask once for adding the goal and starting the daemon. After the yes, write the steps to `STATE/learn-steps.json`, and add the goal with `--steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. One paragraph without headings is enough for such a goal, and can be passed in single quotes if it has none. Otherwise write it to a file outside the repository, and pass `--prompt-file FILE` in place of the text if `pefleet help` lists that, or else `"$(cat FILE)"`. Then run `pefleet doctor` again.
+Ask once for adding the goal and starting the daemon. After the yes, write the steps to `STATE/learn-steps.json`, and add the goal with `--steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. One paragraph without headings is enough for such a goal, and can be passed in single quotes if there is no single quote in it. Otherwise write it to a file in the temporary directory of your session, or elsewhere outside the repository, and pass `--prompt-file FILE` in place of the text if `pefleet help` lists that, or else `"$(cat FILE)"`. Then run `pefleet doctor` again.
 
 ## 5. Start and watch
 

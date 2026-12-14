@@ -141,7 +141,6 @@ fn a_prompt_can_begin_like_the_option_for_a_file() {
         ("b", "--prompt-file\nis refused"),
         ("c", "--prompt-file=x is refused"),
         ("d", "--prompt-files"),
-        ("e", "-"),
     ] {
         assert_eq!(ask(&stage, &["add", id, text]).0, Some(0), "{text}");
         assert_eq!(prompt(&stage, id), text);
@@ -162,6 +161,7 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
     write(&stage.dir.join("good"), "x");
     write(&stage.dir.join("empty"), "");
     write(&stage.dir.join("blank"), " \n\n");
+    write(&stage.dir.join("long"), &"x".repeat(100_001));
     std::fs::write(stage.dir.join("latin"), b"caf\xe9").unwrap();
     std::fs::write(stage.dir.join("utf-16"), b"a\0b\0").unwrap();
     for (command, what) in [
@@ -178,6 +178,10 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
             ),
             ("DIR/empty", "the {} is empty: DIR/empty"),
             ("DIR/blank", "the {} is empty: DIR/blank"),
+            (
+                "DIR/long",
+                "the {} is too long: DIR/long (100001 bytes, at most 100000)",
+            ),
             ("-", "the {} is empty: standard input"),
             ("DIR/latin", "the {} is not text in UTF-8: DIR/latin"),
             ("DIR/utf-16", "the {} is not text in UTF-8: DIR/utf-16"),
@@ -193,23 +197,40 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
     for (words, why) in [
         (
             [&["add", "b", "y"], &file[..]].concat(),
-            "use either a prompt or --prompt-file",
+            "give the prompt in the command or with --prompt-file, not both",
         ),
         (
             [&["change", "new", "--prompt", "y"], &file[..]].concat(),
-            "use either --prompt or --prompt-file",
+            "give the prompt in the command or with --prompt-file, not both",
         ),
         (
             [&["reject", "stuck", "-"], &file[..]].concat(),
-            "use either feedback or --prompt-file",
+            "give the feedback in the command or with --prompt-file, not both",
         ),
         (
             [&["continue", "stuck", "y"], &file[..]].concat(),
-            "use either a text or --prompt-file",
+            "give the text in the command or with --prompt-file, not both",
         ),
         (
             [&["add", "b"], &file[..], &file[..]].concat(),
             "option given twice: --prompt-file",
+        ),
+        (
+            vec!["add", "b", "-"],
+            "to read the prompt from standard input, use --prompt-file -",
+        ),
+        (
+            vec!["change", "new", "--prompt", "-"],
+            "to read the prompt from standard input, use --prompt-file -",
+        ),
+        (
+            vec!["continue", "stuck", "-"],
+            "to read the text from standard input, use --prompt-file -",
+        ),
+        // Nobody has to wait for the standard input to hear of this.
+        (
+            vec!["add", "b", "--prompt-file", "-", "--nope"],
+            "unknown option: --nope",
         ),
         (vec!["add", "b", "--prompt-file"], missing),
         (vec!["continue", "stuck", "--prompt-file"], missing),

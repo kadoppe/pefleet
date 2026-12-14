@@ -72,7 +72,7 @@ A long text is easier to pass in a file, because the shell then changes nothing 
 pefleet add search --prompt-file brief.md --pipeline full-pr
 
 # From standard input
-gh issue view 12 --json body --jq .body | pefleet add fix-import --prompt-file -
+git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 ```
 
 | Command | `--prompt-file FILE` takes the place of |
@@ -82,9 +82,9 @@ gh issue view 12 --json body --jq .body | pefleet add fix-import --prompt-file -
 | `reject` | `<feedback>` |
 | `continue` | `[text]` |
 
-- The path starts where you are. pefleet reads the file once, so you can change or delete it afterwards. This is not the `prompt_file` of a [step](PIPELINES.md#steps-and-gates), which is read when the step begins.
-- The text has to be in UTF-8. If the file is missing, empty or not text, the command says so and changes nothing. Empty lines at the end do not count.
-- A prompt that only begins with these words, such as `"--prompt-file is slow"`, is still a prompt.
+- A relative path starts in the directory where you call pefleet. pefleet reads the file once, so you can change or delete it afterwards. This is not the `prompt_file` of a [step](PIPELINES.md#steps-and-gates), which is read when the step begins.
+- The text has to be in UTF-8. If the file is missing, empty, not text or longer than 100,000 bytes, the command says so and changes nothing. Empty lines at the end do not count.
+- A prompt that only begins with these words, such as `"--prompt-file is slow"`, is still a prompt. `-` alone is none: only `reject` takes it for standard input.
 - pefleet 0.8.0 and older do not have this option. There, `add` refuses it, but `continue` sends the word `--prompt-file` to the worker.
 
 ### `check` or `doctor`?

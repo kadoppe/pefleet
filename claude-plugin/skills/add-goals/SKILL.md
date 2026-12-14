@@ -95,7 +95,7 @@ This is where vague briefs cost the most. A worker that reads "no slower than no
 
 1. **Show the goals before you add any:** for each the ID, the result in one line, the pipeline, what it waits for, how it is checked, and what you assumed. Offer the whole briefs. If a daemon is running, a goal can start as soon as it is added, so this is the moment for corrections.
 2. If the person has asked for no questions, add what is clear. Leave out what contradicts a decision, and report both.
-3. Add them, the ones that others wait for first. Write each brief to a file outside the repository, with your tool for files and not with a command, so that quotes, `$` and backticks stay as they are. pefleet reads it once, so the file can go afterwards.
+3. Add them, the ones that others wait for first. Write each brief to a file in the temporary directory of your session, or elsewhere outside the repository, with your tool for files and not with a command, so that quotes, `$` and backticks stay as they are. pefleet reads it once, so the file can go afterwards.
 
    If `pefleet help` lists `--prompt-file`:
 
