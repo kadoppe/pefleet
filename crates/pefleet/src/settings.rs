@@ -430,6 +430,12 @@ pub enum Setup {
 
 pub type Terminals = fn(&Settings, &str) -> Option<Box<dyn Terminal>>;
 
+/// A queue that a process looks at which was called for another one
+#[derive(Debug)]
+struct Elsewhere {
+    caller_names_home: bool,
+}
+
 #[derive(Debug)]
 pub struct Settings {
     /// `PEFLEET_HOME`
@@ -448,7 +454,7 @@ pub struct Settings {
     /// `PEFLEET_HOME` from the environment, absolute
     given_home: Option<PathBuf>,
     /// Is this process about several queues, and this one not that of its own directory?
-    elsewhere: bool,
+    elsewhere: Option<Elsewhere>,
     /// What this process was started with, before `pefleet.conf`. `None` if the settings were not loaded from that
     pub given: Option<Given>,
     /// Where the queue was found. `None` only in tests
@@ -549,7 +555,7 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
-            elsewhere: false,
+            elsewhere: None,
             given: None,
             place: None,
             refusal: OnceLock::new(),
@@ -603,19 +609,24 @@ impl Settings {
     /// A command that a person can copy from a message. Without `PEFLEET_HOME`, it finds the same queue from
     /// everywhere in the repository.
     pub fn command(&self, words: &str) -> String {
-        format!("{} {words}", self.call())
+        match &self.given_home {
+            Some(home) => format!("PEFLEET_HOME={} pefleet {words}", quoted(home)),
+            None => format!("pefleet {words}"),
+        }
     }
 
-    /// How to call pefleet for this queue, from the directory of this process
+    /// How to call pefleet for this queue where this process was called, with the same environment
     pub fn call(&self) -> String {
-        let call = match &self.given_home {
-            Some(home) => format!("PEFLEET_HOME={} pefleet", quoted(home)),
-            None => "pefleet".into(),
+        let Some(elsewhere) = &self.elsewhere else {
+            return "pefleet".into();
         };
-        match self.elsewhere {
-            true => format!("cd {} && {call}", quoted(&self.cwd)),
-            false => call,
-        }
+        let home = match &self.given_home {
+            Some(home) => format!("PEFLEET_HOME={} ", quoted(home)),
+            // It would lead to the queue of the caller.
+            None if elsewhere.caller_names_home => "env -u PEFLEET_HOME ".into(),
+            None => String::new(),
+        };
+        format!("cd {} && {home}pefleet", quoted(&self.cwd))
     }
 
     /// `PEFLEET_HOME` as it was given, absolute
@@ -623,9 +634,11 @@ impl Settings {
         self.given_home.as_deref()
     }
 
-    /// From now on, these are used in a process that is in another directory.
-    pub fn look_from_elsewhere(&mut self) {
-        self.elsewhere = true;
+    /// From now on, these are used in a process that was called for another queue.
+    pub fn look_from(&mut self, caller: &Given) {
+        self.elsewhere = Some(Elsewhere {
+            caller_names_home: caller.variable("PEFLEET_HOME").is_some(),
+        });
         // `pefleet.conf` may have set relative ones.
         self.home = self.cwd.join(&self.home);
         self.transcripts = self.transcripts.take().map(|dir| self.cwd.join(dir));

@@ -5,6 +5,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::screen::cut;
+
 use super::object::{list, number, numbers, open, text};
 
 /// As many events as a single object has
@@ -77,8 +79,28 @@ pub fn turns<'a>(
         .collect()
 }
 
-/// A name for each queue: that of its project, with as much of the path before it as it takes to tell two apart
+/// So wide can the name of a queue be, because the column for goals needs room for the goal too.
+const NAME: usize = 10;
+
+/// A name for each queue. Long ones are cut if they are still different then.
 fn names(objects: &[&Value]) -> Vec<String> {
+    let whole = whole_names(objects);
+    let short: Vec<String> = whole.iter().map(|name| cut(name, NAME)).collect();
+    let is_alone = |name: &String| short.iter().filter(|other| *other == name).count() == 1;
+    let names = whole.into_iter().zip(&short);
+    names
+        .map(|(whole, short)| {
+            if is_alone(short) {
+                short.clone()
+            } else {
+                whole
+            }
+        })
+        .collect()
+}
+
+/// That of its project, with as much of the path before it as it takes to tell two apart
+fn whole_names(objects: &[&Value]) -> Vec<String> {
     let queue = |at: usize| &objects[at]["queue"];
     let longer = |at: usize, parts: usize| {
         let home = Path::new(text(queue(at), "home"));

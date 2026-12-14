@@ -14,8 +14,12 @@ pub fn draw(grid: &mut Grid, queues: &[Value], look: &Look, mut x: usize) -> usi
     if queues.is_empty() {
         return grid.put(x, 0, "no queue has a daemon or an open goal", MID) + 2;
     }
-    // The time, and how many queues are missing
-    let end = grid.width.saturating_sub(16);
+    // The time, how old it all is if that is said, and how many queues are missing
+    let old = match look.age > OLD {
+        true => columns(&format!("as it was {} ago", ago(look.age))) + 2,
+        false => 0,
+    };
+    let end = grid.width.saturating_sub(16 + old);
     for (queue, n) in queues.iter().zip(0..) {
         let parts = about(queue, look);
         let wide: usize = parts.iter().map(|(text, _)| columns(text) + 1).sum();

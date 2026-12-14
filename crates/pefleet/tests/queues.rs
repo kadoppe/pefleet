@@ -210,6 +210,79 @@ fn a_queue_without_an_answer_keeps_no_other_one_away() {
 }
 
 #[test]
+fn a_queue_that_stops_answering_does_not_stop_the_view() {
+    let scene = Scene::new();
+    scene.queue("web", &["search"]);
+    scene.queue("infra", &["dns"]);
+    scene.note("infra");
+    let mut pty = Pty::new();
+    let mut command = scene.command("web", &["top", "--all"]);
+    pty.give_to(&mut command);
+    let mut top = command.spawn().unwrap();
+    pty.wait_until_it_shows("infra/dns");
+    let pipe = scene.dir("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::rename(&pipe, scene.dir("infra/.pefleet/daemon.lock")).unwrap();
+    // The next look at it, which comes each second, waits for ever.
+    thread::sleep(Duration::from_millis(1500));
+    scene.goals("web", &["search", "cart"]);
+    pty.wait_until_it_shows("web/cart");
+    pty.keys.write_all(b"q").unwrap();
+    assert!(top.wait().unwrap().success());
+}
+
+/// The daemon was started with it once. That is no word about files that come later.
+#[test]
+fn a_tracked_home_is_refused_although_its_daemon_was_given_it() {
+    let scene = Scene::new();
+    let shop = scene.queue("shop", &["cart"]);
+    let home = shop.join(".pefleet");
+    let mut command = scene.command("elsewhere", &["run"]);
+    command.env("PEFLEET_HOME", &home);
+    assert_eq!(outcome(&scene.0, command, "").code, Some(0));
+    assert_eq!(scene.all("other").0.len(), 1);
+    let trace = scene.dir("ran");
+    write(
+        &home.join("pefleet.conf"),
+        &format!("touch '{}'\n", trace.display()),
+    );
+    run_git(&shop, &["add", "-f", ".pefleet/pefleet.conf"]);
+    let (all, complaints) = scene.all("other");
+    assert_eq!(all.len(), 0);
+    assert!(
+        complaints.contains("git tracks .pefleet/pefleet.conf"),
+        "{complaints}"
+    );
+    assert!(!trace.exists(), "its pefleet.conf has run");
+}
+
+#[test]
+fn the_command_for_another_queue_does_not_lead_back_to_the_own_one() {
+    let scene = Scene::new();
+    let web = scene.queue("web", &["search"]);
+    scene.queue("infra", &["dns"]);
+    scene.note("infra");
+    let mut command = scene.command("web", &["state", "--all"]);
+    command.env("PEFLEET_HOME", web.join(".pefleet"));
+    let said = outcome(&scene.0, command, "").out;
+    let call = |line: &str| {
+        let object: Value = serde_json::from_str(&line.replace(":NOW", ":1")).unwrap();
+        object["queue"]["call"].as_str().unwrap().to_string()
+    };
+    let calls: Vec<String> = said.lines().map(call).collect();
+    assert_eq!(
+        calls,
+        ["pefleet", "cd DIR/infra && env -u PEFLEET_HOME pefleet"]
+    );
+}
+
+#[test]
 fn a_home_that_has_become_part_of_its_repository_is_refused() {
     let scene = Scene::new();
     let shop = scene.queue("shop", &["cart"]);

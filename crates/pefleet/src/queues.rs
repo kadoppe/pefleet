@@ -4,7 +4,7 @@
 //! A note says where a queue is and not how it is. Whoever reads it finds the settings like a command that is called
 //! there, with the same questions about whose files these are.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use std::process;
 
 use serde_json::{Value, json};
 
-use crate::place::is_same;
+use crate::place::{self, is_same};
 use crate::settings::{self, Given, Kept, Settings, Stop};
 
 /// Where the notes are. A relative `XDG_STATE_HOME` does not count, as its specification says.
@@ -90,6 +90,20 @@ impl Note {
         })
     }
 
+    /// Who names a home with `PEFLEET_HOME` takes it as it is, for that command. The note lasts longer, and nobody
+    /// looks at the files again before each view of all queues. So here, git is asked about this one too.
+    fn ask_git(&self, caller: &Given) -> Result<(), String> {
+        let mut given = self.given(caller);
+        given.environment.remove(OsStr::new("PEFLEET_HOME"));
+        given
+            .environment
+            .insert("PWD".into(), self.home.clone().into());
+        given.dir.clone_from(&self.home);
+        let mut place = place::find(&given)?;
+        place.home.clone_from(&self.home);
+        place.refuse_tracked()
+    }
+
     /// What a command gets that is called there. The settings of the caller are about another queue.
     fn given(&self, caller: &Given) -> Given {
         let of_caller = caller.environment.iter();
@@ -149,12 +163,15 @@ fn load(note: &Note, caller: &Given, kept: Kept) -> Result<Option<Settings>, Str
     if !note.dir.is_dir() {
         return Err(format!("there is no {} any more", note.dir.display()));
     }
+    if note.named.is_some() {
+        note.ask_git(caller)?;
+    }
     let loaded = settings::load(&note.given(caller), kept).map_err(|stop| match stop {
         Stop::Failure(why) => why,
         Stop::Exit(code) => format!("its pefleet.conf has ended with {code}"),
     })?;
     let mut settings = loaded.settings;
-    settings.look_from_elsewhere();
+    settings.look_from(caller);
     let is_there = is_same(&settings.home, &note.home) && settings.queue.is_file();
     Ok(is_there.then_some(settings))
 }

@@ -654,6 +654,8 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
         return problem.map_or(Ok(()), told);
     }
     let own = need_queue(engine).is_ok().then_some(&engine.settings);
+    // In one piece, so that whoever reads it from a file finds all queues or the old file.
+    let mut lines = Vec::new();
     for (settings, is_own) in own
         .map(|own| (own, true))
         .into_iter()
@@ -662,8 +664,11 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
         // An object that says why it is empty is an answer too.
         let (found, _) = state_of(settings, &ask);
         if is_own || state::is_alive(&found) {
-            say(&found.to_string());
+            lines.push(found.to_string());
         }
+    }
+    if !lines.is_empty() {
+        say(&lines.join("\n"));
     }
     Ok(())
 }

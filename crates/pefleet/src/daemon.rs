@@ -15,7 +15,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, Stdio};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{PoisonError, RwLock, RwLockWriteGuard};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -55,10 +55,10 @@ fn record_lock(file: &File, operation: libc::c_int) -> io::Result<libc::flock> {
 
 /// The homes whose daemon is this process. Such a process must not open `daemon.lock` again: a record lock is lost
 /// as soon as its process closes the file, whichever way it was opened. Nor would it see its own lock.
-static OURS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+static OURS: RwLock<Vec<PathBuf>> = RwLock::new(Vec::new());
 
-fn ours() -> MutexGuard<'static, Vec<PathBuf>> {
-    OURS.lock().unwrap_or_else(PoisonError::into_inner)
+fn ours() -> RwLockWriteGuard<'static, Vec<PathBuf>> {
+    OURS.write().unwrap_or_else(PoisonError::into_inner)
 }
 
 enum Owner {
@@ -70,7 +70,8 @@ enum Owner {
 
 fn owner(home: &Path) -> Owner {
     // Kept until the file is closed again, so that no other thread takes the lock meanwhile and loses it by that.
-    let ours = ours();
+    // Others can ask at the same time: a disk that does not answer for one home must not hold up the rest.
+    let ours = OURS.read().unwrap_or_else(PoisonError::into_inner);
     if ours.iter().any(|ours| ours == home) {
         return Owner::Process(own_pid());
     }

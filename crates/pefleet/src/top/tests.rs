@@ -686,6 +686,12 @@ fn queues_of_the_same_name_are_told_apart() {
     let [one, two, web] = &queues;
     assert_eq!(names(&[one, two, web]), ["one/app", "two/app", "web"]);
     assert_eq!(names(&[one, web]), ["app", "web"]);
+    // Room for the goal is left, unless two would look the same.
+    let long = named("customer-dashboard", "/work/cd/.pefleet");
+    assert_eq!(names(&[&long, web]), ["customer-…", "web"]);
+    let other = named("customer-data", "/work/data/.pefleet");
+    let whole = ["customer-dashboard", "customer-data"];
+    assert_eq!(names(&[&long, &other]), whole);
     // A home beside the one that is in a directory of its name
     let beside = named("app", "/work/one/app");
     let all = names(&[one, &beside]);
@@ -721,6 +727,18 @@ fn an_old_object_among_new_ones_says_so() {
     find(&grid, "queue-0 3/4");
     find(&grid, "+2");
     find(&grid, "14:30:00");
+    let all = merged(&many.iter().collect::<Vec<_>>(), 0);
+    // At each width, or the names would end before the words by chance.
+    for width in 150..190 {
+        let old = Look {
+            age: 3000,
+            size: (width, 50),
+            ..look(&all)
+        };
+        let text = full::draw(&all, &old).text();
+        let first = text.lines().next().unwrap();
+        assert!(first.contains(" as it was 50m ago  14:30:00"), "{first}");
+    }
     // And none at all is said too.
     find(&draw(&merged(&[], 1797172200)), "no queue has a daemon");
 }

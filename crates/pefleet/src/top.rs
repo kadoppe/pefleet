@@ -370,7 +370,8 @@ impl Source {
     fn choose_next(&mut self) {
         let homes: Vec<&str> = self.shown().map(Seen::home).collect();
         let chosen = self.chosen.as_deref();
-        let at = homes.iter().position(|home| Some(*home) == chosen);
+        // The last of them, so that two of the same home in a file do not stop it.
+        let at = homes.iter().rposition(|home| Some(*home) == chosen);
         let next = homes.get(at.map_or(0, |at| at + 1));
         self.chosen = next
             .filter(|_| homes.len() > 1)
