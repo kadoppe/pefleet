@@ -700,6 +700,8 @@ impl Player {
                     let gate = goal.cur_step()?.name();
                     let since = goal.get("gate_since").clone();
                     let since = if self.rng.chance(80) { since } else { json!(5) };
+                    let seen = ["c0ffee", "0ld"][self.rng.below(2)].to_string();
+                    let commit = self.rng.chance(50).then_some(seen);
                     Event::Approve {
                         goal: id,
                         seen: None,
@@ -707,7 +709,11 @@ impl Player {
                             source: "tool".into(),
                             via,
                         },
-                        stop: Some(Stop { gate, since }),
+                        stop: Some(Stop {
+                            gate,
+                            since,
+                            commit,
+                        }),
                         commit: "c0ffee".into(),
                     }
                 }
@@ -717,6 +723,7 @@ impl Player {
                     to: None,
                     by,
                     stop: None,
+                    commit: String::new(),
                 },
                 _ => Event::Approve {
                     goal: id,
@@ -741,6 +748,7 @@ impl Player {
                         to: Some(to),
                         by,
                         stop: None,
+                        commit: String::new(),
                     }
                 }
                 1..4 => Event::Accept {

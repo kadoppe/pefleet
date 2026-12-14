@@ -54,7 +54,7 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
     let event = read(&claimed, name).map_err(Halt::Refused);
     let settled = event.and_then(|mut event| {
         let queue = engine.store.read()?;
-        if let Event::Approve { goal, commit, .. } = &mut event
+        if let Event::Approve { goal, commit, .. } | Event::Reject { goal, commit, .. } = &mut event
             && let Some(goal) = queue.goal(goal)
         {
             *commit = facts::branch_tip(&engine.settings, goal);
@@ -151,12 +151,20 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
     }
     let to = optional("to", "to is not a string")?;
     let source = optional("source", "source is not a string")?;
+    let commit = optional("commit", "commit is not a string")?;
+    if commit.as_deref().is_some_and(|commit| !is_full(commit)) {
+        return Err("commit is not the full name of a commit, in lower case");
+    }
     let by = Origin {
         source: source.unwrap_or_else(|| "unknown".into()),
         via: format!("verdict:{name}"),
     };
     let since = at("since").clone();
-    let stop = Some(Stop { gate, since });
+    let stop = Some(Stop {
+        gate,
+        since,
+        commit,
+    });
     Ok(match approves {
         true => Event::Approve {
             goal,
@@ -171,6 +179,13 @@ fn understand(verdict: &Map, name: &str) -> Result<Event, &'static str> {
             to,
             by,
             stop,
+            commit: String::new(),
         },
     })
+}
+
+/// A commit as git and `gates` name it, with SHA-1 or SHA-256. A short name could never equal the tip of the branch.
+fn is_full(commit: &str) -> bool {
+    let digit = |c: u8| matches!(c, b'0'..=b'9' | b'a'..=b'f');
+    matches!(commit.len(), 40 | 64) && commit.bytes().all(digit)
 }

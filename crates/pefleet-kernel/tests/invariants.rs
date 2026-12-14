@@ -539,7 +539,8 @@ impl Witness {
                     text,
                     to: None,
                     by: by(),
-                    stop: None
+                    stop: None,
+                    commit: String::new(),
                 }));
                 let approve = Event::Approve {
                     goal: goal_id(),
@@ -962,7 +963,7 @@ impl Witness {
     }
 
     /// 11. A goal leaves a gate only through a person, a verdict, or the agreement of every condition for exactly the
-    ///     commit with which it arrived. This reads the keys itself and does not ask the kernel what they mean.
+    ///     commit with which it arrived. A verdict that names a commit counts only for that one. This reads the keys itself and does not ask the kernel what they mean.
     fn check_gates(&mut self, event: &Event, config: &Config, before: &Queue, decision: &Decision) {
         let all = |goal: &Goal| Value::from(goal.json().clone());
         // The step and the time of the stop
@@ -981,8 +982,12 @@ impl Witness {
             let about = value(event, "goal") == was["id"];
             assert!(about, "an event moves another goal from its gate");
             match event {
-                Event::Approve { by, .. } => {
+                Event::Approve {
+                    by, stop, commit, ..
+                } => {
                     assert!(by.via == "cli" || by.via.starts_with("verdict:"));
+                    let seen = stop.as_ref().and_then(|stop| stop.commit.as_ref());
+                    assert!(seen.is_none_or(|seen| seen == commit));
                 }
                 Event::Reject { .. }
                 | Event::Finish { .. }

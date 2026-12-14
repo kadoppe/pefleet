@@ -74,6 +74,9 @@ the record goes away, and the log says so. Nothing else happens.
 `slept` is about no goal. It says for how many seconds the machine was asleep, and the key `slept` of the queue keeps that. Every limit for a worker or a check leaves that time out,
 and those for a person do not. `sleep.json` has the cases about it.
 
+A verdict from outside has `stop`, with the `gate` and the `since` (the `gate_since` of the stop) that it is for. If `stop` also has `commit`, the verdict counts only
+if the `commit` of the event, where the branch is now, is the same. An event without one is refused then. `verdicts.json` has the cases about it.
+
 `conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
 that sender, or is not `asking` any more, the answer is `stale`.
 

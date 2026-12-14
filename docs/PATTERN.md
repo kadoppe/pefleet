@@ -1416,12 +1416,20 @@ results that nobody reviewed would be approved. The adapter gets the three value
 command, which lists the goals waiting at a gate, and copies them into the verdict. While a gate asks its own
 conditions, the command says so, because perhaps nobody is needed there.
 
+These three do not say what was read. While a goal is at its gate, a person or an errand can add a
+commit, and an approval that arrives after that would let work through that nobody has seen. So a verdict can
+also name the commit that was reviewed, and it counts only while the branch is at that commit. If nobody can tell
+where the branch is, it does not count. The same holds for a rejection: its feedback is about work that is no
+longer there. The commit is optional, because not every goal has a branch, and for a tool that answers within
+seconds it matters little.
+
 Nothing that arrives is trusted. The following are not applied. They are moved aside with the reason
 and logged.
 
 - Malformed files: not valid JSON, required fields missing, a rejection without feedback
 - Verdicts for goals that are not stopped at a gate or do not exist
 - Verdicts for another gate, or for an earlier visit to this one
+- Verdicts that name a commit, if the branch is at another one
 - Repeats of a verdict that was already applied (the goal has left the gate by then, so the rules
   above catch them)
 

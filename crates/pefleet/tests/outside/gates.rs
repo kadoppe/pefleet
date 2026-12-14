@@ -211,3 +211,67 @@ fn a_change_of_documents_opens_a_gate_and_anything_else_waits() {
         );
     });
 }
+
+#[test]
+fn a_verdict_that_names_a_commit_does_not_count_for_work_that_came_later() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate"},
+            {"name": "more", "type": "gate"},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "commit:work.txt");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+
+        let dir = s.home().join("verdicts");
+        fs::create_dir_all(&dir).unwrap();
+        let give = |verdict: &str, change: &dyn Fn(&mut Value)| {
+            // As an adapter does it: everything about the stop comes from `gates`.
+            let gate: Value = serde_json::from_str(&s.run("gates")).unwrap();
+            let mut answer = json!({"verdict": verdict, "feedback": "again"});
+            for key in ["goal", "gate", "since", "commit"] {
+                answer[key] = gate[key].clone();
+            }
+            change(&mut answer);
+            fs::write(dir.join("v.json"), answer.to_string()).unwrap();
+            s.run("tick");
+            assert!(!dir.join("v.json").exists());
+        };
+
+        // No full name of a commit
+        give("approve", &|answer| answer["commit"] = json!("3f2a9c1b7e"));
+        give("approve", &|answer| answer["commit"] = json!(5));
+        // Somebody works on the branch after the goal has arrived.
+        let tree = s.worktree("a").display().to_string();
+        let (old, later) = (s.tip("pefleet/a"), "commit -q --allow-empty -m later");
+        s.git(&format!("-C {tree} {later}"));
+        let new = s.tip("pefleet/a");
+        for verdict in ["approve", "reject"] {
+            give(verdict, &|answer| {
+                assert_eq!(answer["commit"], *old.trim());
+            });
+        }
+        assert_eq!(s.step("a"), "2/3 look");
+        let log = s.log();
+        assert_eq!(log.matches("VERDICT ignored: v.json (").count(), 4, "{log}");
+        assert!(log.contains("(commit is not a string)"), "{log}");
+        assert!(log.contains("(commit is not the full name of a commit"));
+        let why = format!(
+            "(the work of a has changed since: the verdict is for commit {}, and the branch is at {})",
+            old.trim(),
+            new.trim()
+        );
+        assert_eq!(log.matches(&why).count(), 2, "{log}");
+
+        // One that has seen the new work, and one that names no commit, like those of older adapters
+        give("approve", &|answer| answer["commit"] = json!(new.trim()));
+        assert_eq!(s.step("a"), "3/3 more");
+        s.git(&format!("-C {tree} {later}"));
+        give("approve", &|answer| answer["commit"] = Value::Null);
+        assert_eq!(s.status("a"), "done");
+    });
+}

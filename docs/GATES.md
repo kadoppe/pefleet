@@ -156,7 +156,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 2. Write the verdict to a file in `$PEFLEET_HOME/verdicts/`. Use another name first, then rename it to `*.json` with `mv`, so that pefleet never reads half a file.
 
    ```json
-   {"goal": "search", "gate": "design-review", "since": 1795400000, "verdict": "reject",
+   {"goal": "search", "gate": "design-review", "since": 1795400000, "commit": "3f2a...", "verdict": "reject",
     "feedback": "The note does not say how the index is updated", "to": "design", "source": "example-review"}
    ```
 
@@ -167,12 +167,15 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 | Key | Meaning |
 |---|---|
 | `goal`, `gate`, `since` | Which stop the verdict is for. Copy them from `gates`. Required |
+| `commit` | The commit that was reviewed, with its full name as in `gates`. If the branch of the goal is at another one when the verdict is applied, the verdict changes nothing. Without it, or with `null`, the verdict counts for whatever is on the branch by then |
 | `verdict` | `approve` or `reject`. Required |
 | `feedback` | What to fix. Required for `reject` |
 | `to` | The work step to go back to. Defaults to the one before the gate |
 | `source` | Who decided. Kept in the queue and the log |
 
-A verdict has the same effect as the `approve` and `reject` commands. Applied files move to `verdicts/applied/`. A file that is malformed, or is for another gate or an earlier stop at the same gate, changes nothing. It moves to `verdicts/ignored/`, with the reason in a `.reason` file next to it.
+**Give the `commit` if somebody can work on the branch during the review,** or if the answer can take long. Take the one that your tool has shown to the reviewer, so read `gates` before the review and not when the answer is there. It covers only what is committed. A design in the directory of the goal, for example, can change without it.
+
+A verdict has the same effect as the `approve` and `reject` commands. Applied files move to `verdicts/applied/`. A file that is malformed, or is for another gate, an earlier stop at the same gate or another commit, changes nothing. It moves to `verdicts/ignored/`, with the reason in a `.reason` file next to it.
 
 Any program that can write to this directory can pass a gate, and its feedback goes into the worker's prompt. Decide in your adapter whose verdicts to forward.
 
