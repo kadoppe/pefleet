@@ -2,6 +2,7 @@
 
 use serde_json::Value;
 
+use super::choice::{Choice, Part};
 use super::full::{
     AMBER, Area, BG, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, ago, block, color, panel,
 };
@@ -12,7 +13,7 @@ use super::object::{
 use crate::screen::{Color, Grid, Style, columns, cut, mix};
 
 /// Half of `PEFLEET_STALL_SECS`, for an object that does not say it
-const QUIET: i64 = 150;
+pub const QUIET: i64 = 150;
 
 /// The last of these values as a line of bars
 pub fn bars(values: &[usize]) -> String {
@@ -209,7 +210,7 @@ pub fn workers(
     steps: &Steps,
     area: Area,
     lines: usize,
-) {
+) -> Vec<Choice> {
     let at_work = at_work(object);
     let remark = "records per minute, the last hour";
     panel(grid, look, area, ("WORKERS", CYAN), remark, 0.0);
@@ -241,7 +242,12 @@ pub fn workers(
             here
         };
         grid.set(area.x + 2, y, turning, alive, None, true);
-        grid.put(area.x + 4, y, &cut(name, 16), Style::bold(INK));
+        grid.put(
+            area.x + 4,
+            y,
+            &cut(name, 16),
+            look.of_goal(name, Style::bold(INK)),
+        );
         let x = way(grid, steps, goal, (area.x + 21, y));
         let since = number(goal, "since").map_or(String::new(), |since| ago(look.now - since));
         let end = curve_x - 2;
@@ -281,10 +287,18 @@ pub fn workers(
         };
         curve(grid, curve_area, &values, here);
     }
+    let mut choices: Vec<Choice> = at_work[..shown].iter().map(|goal| of_goal(goal)).collect();
     if shown < at_work.len() {
         let more = format!("+{} more at work", at_work.len() - shown);
-        grid.put(area.x + 4, area.y + 1 + shown * lines, &more, MID);
+        let place = (area.x + 4, area.y + 1 + shown * lines);
+        choices.push(Choice::More(Part::Running));
+        look.more(grid, place, (&more, MID), &choices[shown]);
     }
+    choices
+}
+
+fn of_goal(goal: &Value) -> Choice {
+    Choice::Goal(text(goal, "goal").into())
 }
 
 /// How far a goal is: a block for each step. Returns the column after it.
@@ -311,7 +325,7 @@ fn way(grid: &mut Grid, steps: &Steps, goal: &Value, (x, y): (usize, usize)) -> 
 }
 
 /// The tool that the worker uses, and for what. Or who else has the goal at the moment
-fn doing(goal: &Value) -> (String, String) {
+pub fn doing(goal: &Value) -> (String, String) {
     let doing = &goal["doing"];
     match goal["busy_with"].as_str() {
         Some("check") => return ("check".into(), "a check runs".into()),
@@ -326,17 +340,34 @@ fn doing(goal: &Value) -> (String, String) {
 }
 
 /// Something that only a person can do
-struct Need {
+pub struct Need<'a> {
+    /// `None` if it is about the whole queue
+    pub goal: Option<&'a Value>,
     mark: char,
-    color: Color,
+    pub color: Color,
     title: String,
-    since: Option<i64>,
-    holds_up: usize,
-    why: String,
+    pub since: Option<i64>,
+    pub holds_up: usize,
+    pub why: String,
+    /// Between these two where they are one sentence
+    between: &'static str,
+    /// `why` has more than the state of the goal says.
+    pub says_why: bool,
+}
+
+impl Need<'_> {
+    /// For a line of its own
+    pub fn in_words(&self) -> String {
+        match self.goal.map(|goal| text(goal, "status")) {
+            None => format!("{}{}{}", self.title, self.between, self.why),
+            Some("park") => format!("parked: {}", self.why),
+            Some(_) => self.why.clone(),
+        }
+    }
 }
 
 /// What holds up most comes first, and then what has waited longest.
-fn needs(object: &Value) -> Vec<Need> {
+pub fn needs(object: &Value) -> Vec<Need<'_>> {
     let mut needs = Vec::new();
     for goal in list(object, "goals") {
         let need = &goal["needs_person"];
@@ -357,6 +388,9 @@ fn needs(object: &Value) -> Vec<Need> {
         // Its text does not say what to do, and that is not done with pefleet.
         let why = Some(text(need, "text")).filter(|why| !why.is_empty() && !at_dialog(goal));
         needs.push(Need {
+            goal: Some(goal),
+            says_why: why.is_some() || at_dialog(goal),
+            between: ": ",
             mark,
             color,
             title: text(goal, "goal").into(),
@@ -366,7 +400,10 @@ fn needs(object: &Value) -> Vec<Need> {
         });
     }
     needs.sort_by_key(|need| (std::cmp::Reverse(need.holds_up), need.since));
-    let missing = |title: &str, why: String| Need {
+    let missing = |title: &str, between, why: String| Need {
+        goal: None,
+        says_why: true,
+        between,
         mark: '✖',
         color: RED,
         title: title.into(),
@@ -379,10 +416,10 @@ fn needs(object: &Value) -> Vec<Need> {
     if object["daemon"].is_null() && open > 0 {
         let goals = if open == 1 { "goal is" } else { "goals are" };
         let why = format!("{open} {goals} open. Start it with: pefleet run");
-        needs.insert(0, missing("no daemon runs", why));
+        needs.insert(0, missing("no daemon runs", ", and ", why));
     }
     if let Some(problem) = object["queue"]["problem"].as_str() {
-        needs.insert(0, missing("the queue cannot be read", problem.into()));
+        needs.insert(0, missing("the queue cannot be read", ": ", problem.into()));
     }
     needs
 }
@@ -409,7 +446,7 @@ pub fn right_height(object: &Value) -> usize {
     (2 + 2 * needs(object).len()).max(4) + queue_height(object)
 }
 
-pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
+pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Vec<Choice> {
     let needs = needs(object);
     if needs.is_empty() {
         panel(grid, look, area, ("NOTHING NEEDS YOU", GREEN), "", 0.0);
@@ -418,7 +455,7 @@ pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
             false => "all goals go on by themselves",
         };
         grid.put(area.x + 2, area.y + 1, text, DIM);
-        return;
+        return Vec::new();
     }
     let breath = match look.still {
         true => 0.5,
@@ -446,7 +483,8 @@ pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
         let y = area.y + 1 + n * lines;
         grid.set(area.x + 2, y, need.mark, need.color, None, true);
         let name = cut(&need.title, 24);
-        let x = grid.put(area.x + 4, y, &name, Style::bold(need.color));
+        let style = look.of_goal(&need.title, Style::bold(need.color));
+        let x = grid.put(area.x + 4, y, &name, style);
         let x = if lines == 1 { area.x + 4 + names } else { x };
         let since = need.since.map_or(String::new(), |at| ago(look.now - at));
         let mut x = if lines == 1 {
@@ -464,13 +502,19 @@ pub fn needs_you(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
         };
         grid.put(x, y, &cut(&need.why, end.saturating_sub(x)), INK);
     }
+    let goals = needs[..shown].iter().filter_map(|need| need.goal);
+    let mut choices: Vec<Choice> = goals.map(of_goal).collect();
     if shown < needs.len() {
         let more = format!("+{} more", needs.len() - shown);
-        grid.put(area.x + 4, area.y + 1 + shown * lines, &more, PINK);
+        let place = (area.x + 4, area.y + 1 + shown * lines);
+        let choice = Choice::More(Part::Needs);
+        look.more(grid, place, (&more, PINK), &choice);
+        choices.push(choice);
     }
+    choices
 }
 
-pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
+pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) -> Vec<Choice> {
     panel(
         grid,
         look,
@@ -488,7 +532,7 @@ pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
             _ => "nobody waits for another goal",
         };
         grid.put(area.x + 2, area.y + 1, text, DIM);
-        return;
+        return Vec::new();
     }
     let in_two = if area.width > 60 { 2 } else { 1 };
     let wide = (area.width - 3) / in_two;
@@ -511,10 +555,14 @@ pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
         let (column, row) = (n / area.inside(), n % area.inside());
         (area.x + 2 + column * wide, area.y + 1 + row)
     };
+    let mut choices = Vec::new();
     for (wait, n) in rows.iter().zip(0..shown) {
         let (x, y) = place(n);
         let end = x + wide - 1;
         let Some(wait) = wait else { continue };
+        if let Wait::Before(goal) | Wait::Goal(goal) | Wait::After(_, goal, _) = wait {
+            choices.push(Choice::Goal(goal.clone()));
+        }
         match wait {
             Wait::Reason(why, count, remark) => {
                 let why = cut(why, wide.saturating_sub(8));
@@ -522,17 +570,18 @@ pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
                 grid.put(x + 2, y, &cut(remark, end.saturating_sub(x + 2)), DIM);
             }
             Wait::Before(goal) => {
-                grid.put(x, y, &cut(goal, wide - 1), CYAN);
+                grid.put(x, y, &cut(goal, wide - 1), look.of_goal(goal, CYAN));
             }
             Wait::Goal(goal) => {
-                grid.put(x + 1, y, &cut(goal, wide - 2), INK);
+                grid.put(x + 1, y, &cut(goal, wide - 2), look.of_goal(goal, INK));
             }
             Wait::After(lead, goal, others) => {
                 // Of a long chain, the end of the lines is enough.
                 let long = lead.chars().count().saturating_sub(wide / 2);
                 let lead: String = lead.chars().skip(long).collect();
                 let x = grid.put(x, y, &lead, DIM);
-                let x = grid.put(x, y, &cut(goal, end.saturating_sub(x)), color(Kind::First));
+                let style = look.of_goal(goal, color(Kind::First));
+                let x = grid.put(x, y, &cut(goal, end.saturating_sub(x)), style);
                 grid.put(x + 1, y, &cut(others, end.saturating_sub(x + 1)), DIM);
             }
         }
@@ -541,8 +590,12 @@ pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
         let hidden = rows[shown..].iter().flatten();
         let goals = hidden.filter(|wait| matches!(wait, Wait::Goal(_) | Wait::After(..)));
         let (x, y) = place(shown);
-        grid.put(x, y, &format!("+{} more", goals.count()), MID);
+        let more = format!("+{} more", goals.count());
+        let choice = Choice::More(Part::Queue);
+        look.more(grid, (x, y), (&more, MID), &choice);
+        choices.push(choice);
     }
+    choices
 }
 
 pub fn wire(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
@@ -562,34 +615,39 @@ pub fn wire(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
         grid.put(area.x + 11, y, &goal, ink);
         let x = area.x + 27;
         let end = area.right() - 1;
-        let step = text(event, "step");
-        let (word, color) = match text(event, "event") {
-            "tool" => {
-                let color = mix(GREEN, BG, (0.05 * old).min(0.62));
-                let tool = format!("{:9}", cut(text(event, "tool"), 8));
-                let x = grid.put(x, y, &tool, color);
-                let what = cut(text(event, "text"), end.saturating_sub(x + 1));
-                let x = grid.put(x, y, &what, color);
-                let on = look.flicker(2.0).fract() < 0.5;
-                if n == 0 && !look.still && on {
-                    grid.set(x, y, '█', color, None, false);
-                }
-                continue;
+        if text(event, "event") == "tool" {
+            let color = mix(GREEN, BG, (0.05 * old).min(0.62));
+            let tool = format!("{:9}", cut(text(event, "tool"), 8));
+            let x = grid.put(x, y, &tool, color);
+            let what = cut(text(event, "text"), end.saturating_sub(x + 1));
+            let x = grid.put(x, y, &what, color);
+            let on = look.flicker(2.0).fract() < 0.5;
+            if n == 0 && !look.still && on {
+                grid.set(x, y, '█', color, None, false);
             }
-            "start" => (format!("starts {step}"), CYAN),
-            "wait" => (format!("waits for {step}"), AMBER),
-            "arrive" => (format!("needs you at {step}"), PINK),
-            "approve" => ("approved".into(), PINK),
-            "reject" => ("sent back".into(), AMBER),
-            "park" => ("parked".into(), RED),
-            "continue" => ("goes on".into(), GREEN),
-            "accept" => ("accepted".into(), GREEN),
-            "done" => ("done".into(), GREEN),
-            "reset" => ("back to the start".into(), MID),
-            "remove" => ("removed".into(), MID),
-            other => (other.into(), MID),
-        };
+            continue;
+        }
+        let (word, color) = word(event);
         let word = cut(word.trim_end(), end.saturating_sub(x + 2));
         grid.put(x, y, &format!(" {word} "), block(color));
+    }
+}
+
+/// What a goal did, for an event that is no call of a tool
+pub fn word(event: &Value) -> (String, Color) {
+    let step = text(event, "step");
+    match text(event, "event") {
+        "start" => (format!("starts {step}"), CYAN),
+        "wait" => (format!("waits for {step}"), AMBER),
+        "arrive" => (format!("needs you at {step}"), PINK),
+        "approve" => ("approved".into(), PINK),
+        "reject" => ("sent back".into(), AMBER),
+        "park" => ("parked".into(), RED),
+        "continue" => ("goes on".into(), GREEN),
+        "accept" => ("accepted".into(), GREEN),
+        "done" => ("done".into(), GREEN),
+        "reset" => ("back to the start".into(), MID),
+        "remove" => ("removed".into(), MID),
+        other => (other.into(), MID),
     }
 }

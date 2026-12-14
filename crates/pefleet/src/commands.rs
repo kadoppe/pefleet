@@ -115,12 +115,13 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
 }
 
 fn show_top(engine: Engine, rest: &[&str]) -> Done {
-    const USAGE: &str = "usage: top [--from FILE] [--no-text] [--still]";
+    const USAGE: &str = "usage: top [--from FILE] [--no-text] [--still] [--ascii]";
     let mut options = Options::of(rest);
-    let (mut from, mut texts, mut still) = (None, true, false);
+    let (mut from, mut texts, mut wishes) = (None, true, top::Wishes::default());
     while let Some(option) = options.pop() {
         match option {
-            "--still" => still = true,
+            "--still" => wishes.still = true,
+            "--ascii" => wishes.ascii = true,
             "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
             _ => return told(USAGE),
@@ -143,7 +144,7 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
             top::From::Look(Box::new(move |span| watcher.look(span)))
         }
     };
-    match top::run(from, still, local_time) {
+    match top::run(from, &wishes, local_time) {
         Ok(top::End::Left) => Ok(()),
         Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
         Err(why) => told(why),

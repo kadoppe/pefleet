@@ -1,13 +1,20 @@
 //! `top`: the queue on the whole screen. It shows an object again and again, which comes from the caller or from a file.
 //! It only looks and changes nothing.
 //!
+//! Below the size of the full view, it is a small one with words. Both can open a goal, or the help.
+//!
 //! Of pefleet, this uses nothing but the screen. Whoever wants another view can build it from the same object.
 
+mod choice;
+mod details;
 mod full;
 mod object;
 mod panels;
 mod past;
 mod pulse;
+mod rows;
+mod signs;
+mod small;
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,8 +26,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::screen::{self, Depth, Screen};
-use full::{FIRST_SPAN, Look, SPANS};
+use crate::screen::{self, Depth, Grid, Key, Screen, Style};
+use choice::{Page, Person, Picture};
+use full::{BG, DIM, FIRST_SPAN, GREEN, INK, Look, SMALLEST, SPANS, block};
+use signs::{SAMPLES, Signs};
 
 /// Why the view has ended
 #[derive(Debug, PartialEq)]
@@ -50,28 +59,85 @@ pub fn has_terminal() -> bool {
 const INPUT: i32 = 0;
 const OUTPUT: i32 = 1;
 
+/// What the person has asked for
+#[derive(Default)]
+pub struct Wishes {
+    /// Without what moves only for decoration
+    pub still: bool,
+    /// Only with characters that every terminal has
+    pub ascii: bool,
+}
+
 /// Show the object until the person leaves, and get it again each second. `local` is the time where the person is, as
 /// `YYYY-MM-DD hh:mm:ss`.
-pub fn run(from: From, still: bool, local: fn(i64) -> String) -> Result<End, String> {
+pub fn run(from: From, wishes: &Wishes, local: fn(i64) -> String) -> Result<End, String> {
     let mut source = Source::open(from)?;
-    let end = show(&mut source, still, local)?;
+    let end = show(&mut source, wishes, local)?;
     match source.broken {
         Some(why) if end == End::Left => Err(format!("top could not look any more: {why}")),
         _ => Ok(end),
     }
 }
 
-fn show(source: &mut Source, still: bool, local: fn(i64) -> String) -> Result<End, String> {
-    let env = |name| std::env::var(name).ok();
-    let depth = Depth::of(env("COLORTERM").as_deref());
+/// The view for this size with what is open over it. `pages` are from the first that was opened to the last.
+fn draw(object: &Value, look: &Look, pages: &[Page]) -> Picture {
+    let (width, height) = look.size;
+    if width < small::LEAST.0 || height < small::LEAST.1 {
+        return Picture {
+            grid: too_small(look.size),
+            choices: Vec::new(),
+        };
+    }
+    let mut below = pages.iter().rev();
+    let alone = below.find_map(|page| match page {
+        Page::Part(part) => Some(*part),
+        _ => None,
+    });
+    let mut picture = match alone {
+        Some(part) => small::alone(object, look, part),
+        None if width < SMALLEST.0 || height < SMALLEST.1 => small::draw(object, look),
+        None => full::draw(object, look),
+    };
+    if let Some(page @ (Page::Goal(_) | Page::Help)) = pages.last() {
+        details::over(&mut picture.grid, object, look, page);
+    }
+    look.signs.replace(&mut picture.grid);
+    picture
+}
+
+fn too_small((width, height): (usize, usize)) -> Grid {
+    let mut grid = Grid::new(width, height, BG);
+    let (least, lines) = small::LEAST;
+    let y = height / 2;
+    grid.put(1, y.saturating_sub(1), " pefleet ", block(GREEN));
+    let text = format!("needs {least} x {lines}. This is {width} x {height}");
+    grid.put(1, y, &text, INK);
+    let x = grid.put(1, y + 1, "q", Style::bold(GREEN));
+    grid.put(x + 1, y + 1, "quit", DIM);
+    grid
+}
+
+/// What the terminal can show. This asks it, unless that is settled already.
+fn signs(screen: &mut Screen, ascii: bool, env: impl Fn(&str) -> Option<String>) -> Signs {
+    if ascii || !screen::is_utf8(env) {
+        return Signs::ASCII;
+    }
+    Signs::of(screen.widths(&SAMPLES).as_deref())
+}
+
+fn show(source: &mut Source, wishes: &Wishes, local: fn(i64) -> String) -> Result<End, String> {
+    let env = |name: &str| std::env::var(name).ok();
+    let depth = Depth::of(env);
     // Over SSH, each byte has a longer way.
     let pace = match env("SSH_CONNECTION") {
         Some(_) => Duration::from_millis(250),
         None => Duration::from_millis(100),
     };
     let mut screen = Screen::open(INPUT, OUTPUT, depth)?;
+    let signs = signs(&mut screen, wishes.ascii, env);
     let start = Instant::now();
-    let (mut still, mut span) = (still, FIRST_SPAN);
+    let (mut still, mut span) = (wishes.still, FIRST_SPAN);
+    let mut person = Person::default();
     loop {
         let begun = Instant::now();
         if source.read_again() {
@@ -88,8 +154,12 @@ fn show(source: &mut Source, still: bool, local: fn(i64) -> String) -> Result<En
             tint: depth == Depth::Full,
             turns: &source.turns,
             local,
+            chosen: person.chosen.as_ref(),
+            colors: depth != Depth::Plain,
+            signs,
         };
-        if screen.show(full::draw(&source.object, &look)).is_err() {
+        let Picture { grid, mut choices } = draw(&source.object, &look, &person.pages);
+        if screen.show(grid).is_err() {
             return Ok(if screen.is_told_to_end() {
                 End::Signal
             } else {
@@ -112,13 +182,20 @@ fn show(source: &mut Source, still: bool, local: fn(i64) -> String) -> Result<En
         };
         for key in keys {
             match key {
-                'q' | '\u{3}' => return Ok(End::Left),
-                'm' => still = !still,
+                Key::Char('q' | '\u{3}') => return Ok(End::Left),
+                Key::Char('m') => still = !still,
                 // Ctrl-L, as elsewhere: something has written over the view.
-                '\u{c}' => screen.forget(),
-                't' => span = (span + 1) % SPANS.len(),
-                'T' => span = (span + SPANS.len() - 1) % SPANS.len(),
-                _ => {}
+                Key::Char('\u{c}') => screen.forget(),
+                Key::Char('t') => span = (span + 1) % SPANS.len(),
+                Key::Char('T') => span = (span + SPANS.len() - 1) % SPANS.len(),
+                key => {
+                    let open = person.pages.len();
+                    person.press(key, &choices);
+                    // Nobody has seen yet what can be chosen now.
+                    if person.pages.len() != open {
+                        choices.clear();
+                    }
+                }
             }
         }
         source.want(SPANS[span].0);

@@ -1,0 +1,349 @@
+//! What is open over the view: everything about one goal, or the help.
+
+use serde_json::Value;
+
+use super::choice::Page;
+use super::full::{AMBER, Area, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, SMALLEST, ago, panel};
+use super::object::{Steps, at_dialog, holds_up, list, number, text, words};
+use super::panels::{QUIET, doing, needs};
+use super::rows::{Place, Row, clear, keys, piece, put, wrap};
+use super::small::{KEYS, mark};
+use crate::screen::{Color, Grid, Style, columns};
+
+/// Where the texts begin, after what they are about
+const TEXT: usize = 10;
+
+/// The widest that the box in the full view gets. Longer lines are hard to read.
+const WIDEST: usize = 104;
+
+/// Put a goal or the help over what is in the grid: in a box if there is room around it, otherwise on all of it.
+pub fn over(grid: &mut Grid, object: &Value, look: &Look, page: &Page) {
+    let (width, height) = (grid.width, grid.height);
+    let rows = |width: usize, height: usize| match page {
+        Page::Goal(goal) => of_goal(object, look, goal, width, height),
+        _ => help(look),
+    };
+    let title = match page {
+        Page::Goal(_) => "GOAL",
+        _ => "HELP",
+    };
+    if width < SMALLEST.0 || height < SMALLEST.1 {
+        let place = Place {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        };
+        clear(grid, place);
+        let room = height - 1;
+        put(
+            grid,
+            look,
+            &rows(width, room),
+            Place {
+                height: room,
+                ..place
+            },
+        );
+        keys(grid, height - 1, &[("esc", "back"), KEYS[2], KEYS[3]]);
+        return;
+    }
+    let wide = (width - 8).min(WIDEST);
+    // One column more on the right, so that nothing touches the edge
+    let rows = rows(wide - 3, height - 8);
+    let high = (rows.len() + 2).min(height - 6);
+    let area = Area {
+        x: (width - wide) / 2,
+        y: (height - high) / 2,
+        width: wide,
+        height: high,
+    };
+    let around = Place {
+        x: area.x - 1,
+        y: area.y,
+        width: wide + 2,
+        height: high,
+    };
+    clear(grid, around);
+    panel(grid, look, area, (title, CYAN), "esc back", 0.5);
+    let inside = Place {
+        x: area.x + 1,
+        y: area.y + 1,
+        width: wide - 3,
+        height: high - 2,
+    };
+    put(grid, look, &rows, inside);
+}
+
+/// A duration with its seconds, such as `16m58s`, `1h05m` or `3d04h`
+fn long(secs: i64) -> String {
+    match secs.max(0) {
+        secs @ 0..60 => format!("{secs}s"),
+        secs @ 60..3600 => format!("{}m{:02}s", secs / 60, secs % 60),
+        secs @ 3600..86400 => format!("{}h{:02}m", secs / 3600, secs % 3600 / 60),
+        secs => format!("{}d{:02}h", secs / 86400, secs % 86400 / 3600),
+    }
+}
+
+/// What a person can copy into a shell for a program with its arguments
+fn typed(words: &[&str]) -> String {
+    let quoted = words.iter().map(|word| {
+        let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+@%:,".contains(c);
+        if !word.is_empty() && word.chars().all(plain) {
+            return word.to_string();
+        }
+        format!("'{}'", word.replace('\'', r"'\''"))
+    });
+    quoted.collect::<Vec<_>>().join(" ")
+}
+
+/// How a goal is, in a word or two
+fn state(goal: &Value) -> (&str, Color) {
+    match text(goal, "status") {
+        _ if at_dialog(goal) => ("at a dialog", AMBER),
+        _ if text(goal, "busy_with") == "errand" => ("on an errand", CYAN),
+        "launching" => ("starting", CYAN),
+        "gate" => ("at a gate", PINK),
+        "park" => ("parked", RED),
+        "pending" => ("not started", DIM),
+        "waiting" => ("waiting", AMBER),
+        "done" => ("done", GREEN),
+        other => (other, CYAN),
+    }
+}
+
+fn about(title: &str, lines: Vec<String>, color: Color) -> Vec<Row> {
+    let lines = lines.into_iter().enumerate();
+    lines
+        .map(|(n, line)| {
+            let mut row = Row::new();
+            if n == 0 {
+                row.push(piece(1, title, Style::bold(MID)));
+            }
+            row.push(piece(TEXT, line, color));
+            row
+        })
+        .collect()
+}
+
+fn of_goal(object: &Value, look: &Look, name: &str, width: usize, height: usize) -> Vec<Row> {
+    let clock: String = look.time(look.now).chars().take(5).collect();
+    let clock = piece(width.saturating_sub(5), clock, Style::bold(INK));
+    let mut goals = list(object, "goals").iter();
+    let Some(goal) = goals.find(|goal| text(goal, "goal") == name) else {
+        let name = piece(1, name, Style::bold(INK));
+        let gone = piece(name.end() + 3, "is not in the queue any more", MID);
+        return vec![vec![name, gone, clock]];
+    };
+    let steps = Steps::of(object);
+    let room = width.saturating_sub(TEXT);
+    let wrapped = |text: &str| wrap(text, room);
+
+    let (how, color) = state(goal);
+    let since = match text(goal, "status") {
+        "done" => number(goal, "done_at"),
+        _ => number(&goal["needs_person"], "since").or(number(goal, "since")),
+    };
+    let since = since.map_or(String::new(), |since| format!(" {}", ago(look.now - since)));
+    let all = list(goal, "steps");
+    let current = all.iter().position(|step| step["name"] == goal["step"]);
+    let mut first = vec![piece(1, name, Style::bold(INK))];
+    first.push(piece(first[0].end() + 3, format!("{how}{since}"), color));
+    if let Some(current) = current {
+        let step = text(goal, "step");
+        let step = format!("{step}, step {} of {}", current + 1, all.len());
+        let step = piece(first[1].end() + 3, step, MID);
+        if step.end() < clock.x {
+            first.push(step);
+        }
+    }
+    first.push(clock);
+
+    let need = needs(object)
+        .into_iter()
+        .find(|need| need.goal.is_some_and(|goal| text(goal, "goal") == name));
+    let mut why = need.map_or(Vec::new(), |need| wrapped(&need.why));
+
+    let mut rest = Vec::new();
+    let waits = list(goal, "waits_for").iter().map(|wait| {
+        let goals = words(wait, "goals").join(", ");
+        let resource = text(wait, "resource");
+        match (text(wait, "kind"), wait["step"].as_str()) {
+            ("after", Some(step)) => format!("{goals}, to come to {step}"),
+            ("after", None) => goals,
+            ("resource", _) => format!("{resource}, which {goals} has"),
+            ("turn", _) => format!("{resource}, behind {goals}"),
+            ("slot" | "check", _) => format!("a {}", text(wait, "kind")),
+            (other, _) => other.into(),
+        }
+    });
+    let waits: Vec<String> = waits.collect();
+    if !waits.is_empty() {
+        rest.extend(about("WAITS", wrapped(&waits.join("; ")), AMBER));
+    }
+    let (tool, what) = doing(goal);
+    if !tool.is_empty() {
+        let quiet_from = number(object, "quiet_from").unwrap_or(QUIET);
+        let quiet = number(goal, "quiet").filter(|quiet| *quiet >= quiet_from);
+        let quiet = quiet.map_or(String::new(), |quiet| format!(" (quiet {})", ago(quiet)));
+        rest.extend(about(
+            "DOES",
+            wrapped(&format!("{tool} {what}{quiet}")),
+            INK,
+        ));
+    }
+    if holds_up(goal) > 0 {
+        rest.extend(about(
+            "HOLDS UP",
+            vec![some_of(&words(goal, "holds_up"), room)],
+            INK,
+        ));
+    }
+    let table = times(goal, &steps);
+    let mut last = Vec::new();
+    for command in words(goal, "commands") {
+        let title = if last.is_empty() { "TYPE" } else { "" };
+        last.extend(about(title, wrapped(command), GREEN));
+    }
+    let worker = &goal["worker"];
+    if let Some(command) = worker["look"].as_str() {
+        last.extend(about("LOOK", wrapped(command), INK));
+    } else if !worker.is_null() {
+        let place = format!("{} in {}", text(worker, "name"), text(worker, "terminal"));
+        last.extend(about("LOOK", wrapped(&place), INK));
+    }
+    let diff = words(goal, "diff");
+    if !diff.is_empty() {
+        last.extend(about("DIFF", wrapped(&typed(&diff)), INK));
+    }
+
+    // What to type comes first when it gets tight, then why. The times go before both.
+    let others = 1 + rest.len() + last.len();
+    let has_table = others + table.len() + why.len().min(2) <= height;
+    let others = others + if has_table { table.len() } else { 0 };
+    let most = height.saturating_sub(others).max(2);
+    if why.len() > most {
+        why.truncate(most);
+        let end = &mut why[most - 1];
+        while columns(end) + 4 > room && end.pop().is_some() {}
+        end.push_str(" ...");
+    }
+    let mut rows = vec![first];
+    rows.extend(about("WHY", why, INK));
+    rows.extend(rest);
+    if has_table {
+        rows.extend(table);
+    }
+    rows.extend(last);
+    rows
+}
+
+/// As many names as fit into a line, and the number of the others
+fn some_of(names: &[&str], room: usize) -> String {
+    let mut line = String::new();
+    for (n, name) in names.iter().enumerate() {
+        let between = if n == 0 { "" } else { "  " };
+        // Behind the last name there has to be room for the number.
+        if n > 0 && columns(&line) + 2 + columns(name) + 6 > room {
+            return format!("{line}{between}+{}", names.len() - n);
+        }
+        line.push_str(between);
+        line.push_str(name);
+    }
+    line
+}
+
+/// How often the goal came to each step, and for how long it was there
+fn times(goal: &Value, steps: &Steps) -> Vec<Row> {
+    let all = list(&goal["times"], "steps");
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let on_errand = all.iter().any(|step| number(step, "errand") > Some(0));
+    let kinds = ["working", "waiting", "parked", "gate", "errand"];
+    let kinds = &kinds[..if on_errand { 5 } else { 4 }];
+    let right = |end: usize, text: String, color: Color| piece(end - columns(&text), text, color);
+    let ends = (30..).step_by(10);
+    let mut head = vec![right(20, "visits".into(), DIM)];
+    let titles = kinds.iter().zip(ends.clone());
+    head.extend(titles.map(|(kind, end)| right(end, kind.to_string(), DIM)));
+    let mut rows = vec![head];
+    for step in all {
+        let name = text(step, "step");
+        let place = list(goal, "steps")
+            .iter()
+            .position(|step| text(step, "name") == name);
+        let mut row = Vec::new();
+        if let Some(place) = place {
+            let (mark, color) = mark(goal, steps, place);
+            row.push(piece(2, mark, color));
+        }
+        row.push(piece(4, super::rows::cut(name, 13), INK));
+        let visits = number(step, "visits").unwrap_or(0);
+        row.push(right(20, visits.to_string(), MID));
+        for (kind, end) in kinds.iter().zip(ends.clone()) {
+            let secs = number(step, kind).unwrap_or(0);
+            let secs = if secs > 0 { long(secs) } else { "-".into() };
+            row.push(right(end, secs, MID));
+        }
+        rows.push(row);
+    }
+    rows
+}
+
+fn help(look: &Look) -> Vec<Row> {
+    let is_full = look.size.0 >= SMALLEST.0 && look.size.1 >= SMALLEST.1;
+    let line = |key: &str, what: &str, full_only: bool| {
+        (is_full || !full_only)
+            .then(|| vec![piece(1, key, Style::bold(GREEN)), piece(TEXT, what, INK)])
+    };
+    let lines = [
+        line(
+            "↑↓",
+            "select a goal, or +3 for those that have no room",
+            false,
+        ),
+        line("enter", "open it", false),
+        line("esc", "back", false),
+        line("t T", "a longer or a shorter time in TRACE and FLOW", true),
+        line("m", "stop what only decorates, or let it move again", true),
+        line("Ctrl-L", "draw everything again", false),
+        line("?", "this help", false),
+        line("q", "quit", false),
+    ];
+    let mut rows: Vec<Row> = lines.into_iter().flatten().collect();
+    rows.push(Vec::new());
+    let marks = [
+        ("●", GREEN, "a step that is over"),
+        ("◐", CYAN, "the worker is at this step"),
+        ("○", DIM, "a step that comes later, or waits for its turn"),
+        (
+            "◆",
+            PINK,
+            "a gate that needs you. One that comes later is ◇",
+        ),
+        ("?", AMBER, "the worker asks something in its terminal"),
+        ("!", RED, "parked"),
+    ];
+    rows.extend(
+        marks.map(|(mark, color, what)| vec![piece(1, mark, color), piece(TEXT, what, INK)]),
+    );
+    rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_can_be_typed_as_it_is() {
+        let words = ["git", "-C", "/a b/it's", "diff", "main...x"];
+        assert_eq!(typed(&words), r"git -C '/a b/it'\''s' diff main...x");
+    }
+
+    #[test]
+    fn durations_have_their_seconds_as_long_as_these_matter() {
+        let all = [9, 171, 1018, 3900, 273_600].map(long);
+        assert_eq!(all, ["9s", "2m51s", "16m58s", "1h05m", "3d04h"]);
+    }
+}

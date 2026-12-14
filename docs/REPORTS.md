@@ -66,9 +66,16 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 - **NEEDS YOU** has the goals that cannot go on without you. For a worker [at a dialog](OPERATING.md#a-worker-at-a-dialog), which has a `?`, answer in its terminal.
 - **TRACE** has a line for each goal, up to the last 3 hours. For longer spans, **FLOW** shows how many goals were in which state. A dotted line means that nothing is known about this time.
 
+On a terminal with less than 110 columns or 38 lines, there is a **small view** with words instead of curves: what needs you, who is at work, who waits for what, and what comes next. The marks after a name are the steps of the goal: `●` is over, `◐` is where the worker is, `○` comes later or waits for its turn, `◆` is a gate that needs you and `◇` a later one, `?` is a worker at a dialog, and `!` is parked. If there is not enough room, names become a number such as `+3`. The terminal needs at least 40 columns and 8 lines.
+
+**To see more of a goal,** select it and press enter: why it needs you, what it waits for and what it holds up, how long it was at each step, what you can type to let it go on, how to see its worker, and the command that shows its changes. `top` runs none of these commands. A `+3` opens the same way, and shows that part alone.
+
 | Key | What it does |
 |---|---|
-| `t`, `T` | Show a longer or a shorter time: 1, 3, 12 or 24 hours, or 7 days |
+| `↑`, `↓` | Select a goal, or a `+3` |
+| enter, esc | Open what is selected, and go back |
+| `?` | Show the keys, and what the marks mean |
+| `t`, `T` | Show a longer or a shorter time: 1, 3, 12 or 24 hours, or 7 days. Only the large view shows it |
 | `m` | Stop what moves only for decoration, or start it again. `--still` begins without it |
 | Ctrl-L | Draw everything again |
 | `q`, Ctrl-C | Quit |
@@ -77,7 +84,9 @@ If the queue cannot be read, the view stays as it was for up to 3 seconds, becau
 
 `pefleet top --from FILE` shows a file instead, with what [`pefleet state --work`](#the-whole-queue-for-other-programs) has printed, and reads it again each second. [`crates/pefleet/tests/texts/top.json`](../crates/pefleet/tests/texts/top.json) is an example. `t` cannot show more of the past than the file has.
 
-The terminal needs at least 110 columns and 38 lines. If `COLORTERM` is `truecolor` or `24bit`, it gets exact colors, otherwise the nearest of 256.
+**Colors:** if `COLORTERM` is `truecolor` or `24bit`, the terminal gets exact colors, otherwise the nearest of 256. With `NO_COLOR`, or if `TERM` is `linux`, there are only bold, dim and reversed characters. TRACE and FLOW then show a step by its first letter, and FLOW has `.` for waiting and `!` for parked.
+
+**Characters:** some terminals give lines, blocks or marks two columns, for example when they are set up for Japanese. So `top` asks the terminal at its start, and takes others such as `+-|`, `*`, `o` and `!` in place of those. It takes them for everything if the terminal does not answer within 0.2 seconds, which can happen over a slow connection, if the locale (`LC_ALL`, `LC_CTYPE` or `LANG`) is not UTF-8, or with `--ascii`. Names and texts stay as they are.
 
 ## The whole queue for other programs
 

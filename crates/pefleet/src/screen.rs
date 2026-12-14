@@ -10,6 +10,7 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 use std::thread::{self, JoinHandle, ThreadId};
+use std::time::{Duration, Instant};
 
 use crate::stop;
 
@@ -41,6 +42,8 @@ pub struct Grid {
     pub width: usize,
     pub height: usize,
     cells: Vec<Cell>,
+    /// The terminal counts some characters in another way than [`width`] does. Then only ASCII is certain.
+    doubtful: bool,
 }
 
 impl Grid {
@@ -55,6 +58,7 @@ impl Grid {
             width,
             height,
             cells: vec![blank; width * height],
+            doubtful: false,
         }
     }
 
@@ -101,6 +105,14 @@ impl Grid {
             x += columns;
         }
         x
+    }
+
+    /// Show others in place of some characters, for a terminal that cannot show them as they are meant.
+    pub fn replace(&mut self, other: impl Fn(char) -> char) {
+        self.doubtful = true;
+        for cell in &mut self.cells {
+            cell.ch = other(cell.ch);
+        }
     }
 
     /// The characters alone, one line for each row
@@ -289,6 +301,9 @@ pub fn cut(text: &str, room: usize) -> String {
     short
 }
 
+/// What a terminal does with a character: its color, the one behind it, and whether it is bold
+type Ink = (Color, Color, bool);
+
 /// How a color is said to the terminal
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Depth {
@@ -296,12 +311,18 @@ pub enum Depth {
     Full,
     /// The nearest of the 256
     Indexed,
+    /// Not at all: what is dark is dim, and dark on bright is reversed.
+    Plain,
 }
 
 impl Depth {
-    /// From the value of `COLORTERM`
-    pub fn of(colorterm: Option<&str>) -> Depth {
-        match colorterm {
+    /// From the environment
+    pub fn of(variable: impl Fn(&str) -> Option<String>) -> Depth {
+        let unwanted = variable("NO_COLOR").is_some_and(|value| !value.is_empty());
+        if unwanted || variable("TERM").as_deref() == Some("linux") {
+            return Depth::Plain;
+        }
+        match variable("COLORTERM").as_deref() {
             Some("truecolor" | "24bit") => Depth::Full,
             _ => Depth::Indexed,
         }
@@ -312,13 +333,67 @@ impl Depth {
         let [r, g, b] = color;
         let _ = match self {
             Depth::Full => write!(out, ";{kind};2;{r};{g};{b}"),
-            Depth::Indexed => write!(out, ";{kind};5;{}", nearest(color)),
+            _ => write!(out, ";{kind};5;{}", nearest(color)),
         };
     }
 
-    fn same(self, a: Color, b: Color) -> bool {
+    fn same_color(self, a: Color, b: Color) -> bool {
         a == b || (self == Depth::Indexed && nearest(a) == nearest(b))
     }
+
+    /// Does a character look the same with both? Of a blank, only what is behind it can be seen.
+    fn same(self, a: Ink, b: Ink, ch: char) -> bool {
+        if self == Depth::Plain {
+            let (a, b) = (attributes(a), attributes(b));
+            return a.reverse == b.reverse && (ch == ' ' || a == b);
+        }
+        self.same_color(a.1, b.1) && (ch == ' ' || (self.same_color(a.0, b.0) && a.2 == b.2))
+    }
+
+    /// What to send so that the next characters get this ink. `before` is what they would get now.
+    fn change(self, before: Option<Ink>, ink: Ink) -> String {
+        if self == Depth::Plain {
+            let Attributes { bold, dim, reverse } = attributes(ink);
+            let codes = [(bold, ";1"), (dim, ";2"), (reverse, ";7")];
+            let codes = codes.iter().filter(|(on, _)| *on).map(|(_, code)| *code);
+            return format!("\x1b[0{}m", codes.collect::<String>());
+        }
+        let (fg, bg, bold) = ink;
+        let same = before.map_or((false, false, false), |before| {
+            let same = |a, b| self.same_color(a, b);
+            (same(before.0, fg), same(before.1, bg), before.2 == bold)
+        });
+        let mut codes = String::new();
+        if !same.2 {
+            codes.push_str(if bold { ";1" } else { ";22" });
+        }
+        if !same.0 {
+            self.say(38, fg, &mut codes);
+        }
+        if !same.1 {
+            self.say(48, bg, &mut codes);
+        }
+        format!("\x1b[{}m", &codes[1..])
+    }
+}
+
+/// What is left of an [`Ink`] without colors
+#[derive(PartialEq)]
+struct Attributes {
+    bold: bool,
+    dim: bool,
+    reverse: bool,
+}
+
+fn attributes((fg, bg, bold): Ink) -> Attributes {
+    // As bright as the eye takes it, from 0 to 255
+    let light =
+        |[r, g, b]: Color| (299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)) / 1000;
+    let (front, behind) = (light(fg), light(bg));
+    // The tint of a panel is darker than this, and what stands on it brighter than the tint.
+    let reverse = behind > 60 && behind > front;
+    let dim = !bold && !reverse && front < 110;
+    Attributes { bold, dim, reverse }
 }
 
 /// The nearest of the 240 colors that are the same everywhere. The first 16 are up to the person.
@@ -349,18 +424,13 @@ pub fn changes(old: Option<&Grid>, new: &Grid, depth: Depth) -> String {
         out.push_str("\x1b[0m\x1b[2J");
     }
     // What the terminal does now with a character that it gets
-    let mut style: Option<(Color, Color, bool)> = None;
-    let fits = |style: &Option<(Color, Color, bool)>, cell: &Cell| {
-        style.is_some_and(|(fg, bg, bold)| {
-            depth.same(bg, cell.bg)
-                && (cell.ch == ' ' || (depth.same(fg, cell.fg) && bold == cell.bold))
-        })
+    let mut style: Option<Ink> = None;
+    let ink = |cell: &Cell| (cell.fg, cell.bg, cell.bold);
+    let fits = |style: &Option<Ink>, cell: &Cell| {
+        style.is_some_and(|style| depth.same(style, ink(cell), cell.ch))
     };
-    let same = |a: &Cell, b: &Cell| {
-        a.ch == b.ch
-            && depth.same(a.bg, b.bg)
-            && (a.ch == ' ' || (depth.same(a.fg, b.fg) && a.bold == b.bold))
-    };
+    let same = |a: &Cell, b: &Cell| a.ch == b.ch && depth.same(ink(a), ink(b), a.ch);
+    let certain = |ch: char| ch.is_ascii() || (!new.doubtful && is_certain(ch));
     for y in 0..new.height {
         let row = &new.cells[y * new.width..][..new.width];
         let before = old.map(|old| &old.cells[y * new.width..][..new.width]);
@@ -383,26 +453,12 @@ pub fn changes(old: Option<&Grid>, new: &Grid, depth: Depth) -> String {
                 }
             }
             if !fits(&style, cell) {
-                let (fg, bg, bold) = style.map_or((true, true, true), |(fg, bg, bold)| {
-                    let (fg, bg) = (!depth.same(fg, cell.fg), !depth.same(bg, cell.bg));
-                    (fg, bg, bold != cell.bold)
-                });
-                let mut codes = String::new();
-                if bold {
-                    codes.push_str(if cell.bold { ";1" } else { ";22" });
-                }
-                if fg {
-                    depth.say(38, cell.fg, &mut codes);
-                }
-                if bg {
-                    depth.say(48, cell.bg, &mut codes);
-                }
-                let _ = write!(out, "\x1b[{}m", &codes[1..]);
-                style = Some((cell.fg, cell.bg, cell.bold));
+                out.push_str(&depth.change(style, ink(cell)));
+                style = Some(ink(cell));
             }
             out.push(cell.ch);
             // If the terminal counts in another way, the rest of the line must not move.
-            cursor = is_certain(cell.ch).then(|| x + width(cell.ch));
+            cursor = certain(cell.ch).then(|| x + width(cell.ch));
         }
     }
     out
@@ -436,7 +492,24 @@ pub struct Screen {
     depth: Depth,
     shown: Option<Grid>,
     stop: &'static AtomicBool,
+    /// What has come from the terminal and is not read yet, such as the beginning of a key
+    typed: Vec<u8>,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Key {
+    Char(char),
+    Up,
+    Down,
+    Enter,
+    Escape,
+}
+
+/// How long the terminal may take to say where the cursor is
+const ANSWER: Duration = Duration::from_millis(200);
+
+/// After this time, an escape is a key of its own and not the beginning of another one, in milliseconds.
+const SEQUENCE: u64 = 50;
 
 impl Screen {
     /// Both have to be the terminal and stay open. The reason if they are none is for the person.
@@ -468,6 +541,7 @@ impl Screen {
             depth,
             shown: None,
             stop,
+            typed: Vec::new(),
         };
         let mut raw = before;
         // No echo, no waiting for the end of a line. Ctrl-C and the like come as keys.
@@ -512,8 +586,49 @@ impl Screen {
         self.shown = None;
     }
 
-    /// The keys that come within this time, without arrows and the like. `None` if the terminal is gone.
-    pub fn keys(&self, millis: u64) -> Option<Vec<char>> {
+    /// How many columns the terminal gives to each of these characters. `None` if it does not say so in time. This
+    /// writes over what is shown, so it belongs before the first picture.
+    pub fn widths(&mut self, characters: &[char]) -> Option<Vec<usize>> {
+        let ask = characters.iter().map(|ch| format!("\r{ch}\x1b[6n"));
+        let ask: String = ask.collect();
+        send(self.output, &format!("\x1b[H{ask}"), Some(self.stop)).ok()?;
+        let end = Instant::now() + ANSWER;
+        let mut columns = Vec::new();
+        while columns.len() < characters.len() {
+            while let Some(column) = take_position(&mut self.typed) {
+                // The cursor is in the column after the character, and the first one is 1.
+                columns.push(column.saturating_sub(1));
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            if columns.len() < characters.len()
+                && (left.is_zero() || self.is_told_to_end() || !self.read(left.as_millis() as u64))
+            {
+                return None;
+            }
+        }
+        Some(columns)
+    }
+
+    /// The keys that come within this time. `None` if the terminal is gone.
+    pub fn keys(&mut self, millis: u64) -> Option<Vec<Key>> {
+        let keys = take_keys(&mut self.typed, false);
+        if !keys.is_empty() {
+            return Some(keys);
+        }
+        let begun = !self.typed.is_empty();
+        let before = self.typed.len();
+        let wait = if begun { millis.min(SEQUENCE) } else { millis };
+        if !self.read(wait) {
+            return None;
+        }
+        // Nothing has followed, so what there is was all.
+        let over = begun && self.typed.len() == before;
+        Some(take_keys(&mut self.typed, over))
+    }
+
+    /// Wait this long for something from the terminal, and take what there is. Returns whether the terminal is still
+    /// there.
+    fn read(&mut self, millis: u64) -> bool {
         let mut wait = libc::timeval {
             tv_sec: (millis / 1000) as libc::time_t,
             tv_usec: (millis % 1000 * 1000) as libc::suseconds_t,
@@ -529,18 +644,18 @@ impl Screen {
         };
         if ready <= 0 {
             // Nothing has come, or a signal was faster.
-            return Some(Vec::new());
+            return true;
         }
         let mut bytes = [0u8; 64];
         // SAFETY: the buffer is as long as the call is told.
         let read = unsafe { libc::read(self.input, bytes.as_mut_ptr().cast(), bytes.len()) };
         match usize::try_from(read) {
-            Ok(0) => None,
-            Ok(read) => Some(plain_keys(&bytes[..read])),
-            Err(_) if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => {
-                Some(Vec::new())
+            Ok(0) => false,
+            Ok(read) => {
+                self.typed.extend(&bytes[..read]);
+                true
             }
-            Err(_) => None,
+            Err(_) => io::Error::last_os_error().kind() == io::ErrorKind::Interrupted,
         }
     }
 
@@ -556,22 +671,75 @@ impl Drop for Screen {
     }
 }
 
-/// Without what begins with an escape, such as `ESC [ A` for an arrow
-fn plain_keys(bytes: &[u8]) -> Vec<char> {
-    let (mut keys, mut rest) = (Vec::new(), bytes);
-    while let [byte, after @ ..] = rest {
-        rest = after;
-        match (byte, after) {
-            (0x1b, [b'[' | b'O', sequence @ ..]) => {
-                let end = sequence.iter().position(|b| (0x40..=0x7e).contains(b));
-                rest = end.map_or(&[], |end| &sequence[end + 1..]);
+/// Does the person's environment say that text is in UTF-8?
+pub fn is_utf8(variable: impl Fn(&str) -> Option<String>) -> bool {
+    let names = ["LC_ALL", "LC_CTYPE", "LANG"].into_iter();
+    let locale = names.filter_map(variable).find(|value| !value.is_empty());
+    let locale = locale.unwrap_or_default().to_lowercase();
+    locale.contains("utf-8") || locale.contains("utf8")
+}
+
+/// The end of a sequence that begins here, such as `ESC [ A` for an arrow, if all of it is there
+fn end_of_sequence(bytes: &[u8]) -> Option<usize> {
+    let end = bytes[2..].iter().position(|b| (0x40..=0x7e).contains(b));
+    end.map(|end| end + 3)
+}
+
+/// Take the keys out of what the terminal has sent. What may be the beginning of one stays, unless it is `over`.
+fn take_keys(typed: &mut Vec<u8>, over: bool) -> Vec<Key> {
+    let (mut keys, mut at) = (Vec::new(), 0);
+    while at < typed.len() {
+        let rest = &typed[at..];
+        at += match rest {
+            [0x1b, b'[' | b'O', ..] => {
+                let Some(end) = end_of_sequence(rest) else {
+                    break;
+                };
+                match rest[end - 1] {
+                    b'A' => keys.push(Key::Up),
+                    b'B' => keys.push(Key::Down),
+                    _ => {}
+                }
+                end
             }
-            (0x1b, _) => {}
-            _ if byte.is_ascii() => keys.push((*byte).into()),
-            _ => {}
+            [0x1b] if !over => break,
+            [0x1b, ..] => {
+                keys.push(Key::Escape);
+                1
+            }
+            [b'\r' | b'\n', ..] => {
+                keys.push(Key::Enter);
+                1
+            }
+            [byte, ..] => {
+                if byte.is_ascii() {
+                    keys.push(Key::Char((*byte).into()));
+                }
+                1
+            }
+            [] => 0,
+        };
+    }
+    typed.drain(..if over { typed.len() } else { at });
+    keys
+}
+
+/// Take the first answer about the place of the cursor, `ESC [ line ; column R`, and return the column.
+fn take_position(typed: &mut Vec<u8>) -> Option<usize> {
+    for start in 0..typed.len() {
+        if !typed[start..].starts_with(b"\x1b[") {
+            continue;
+        }
+        let end = start + end_of_sequence(&typed[start..])?;
+        let inside = &typed[start + 2..end - 1];
+        let column = std::str::from_utf8(inside).ok();
+        let column = column.and_then(|text| text.split_once(';')?.1.parse().ok());
+        if let Some(column) = column.filter(|_| typed[end - 1] == b'R') {
+            typed.drain(start..end);
+            return Some(column);
         }
     }
-    keys
+    None
 }
 
 fn open() -> std::sync::MutexGuard<'static, Option<Open>> {
@@ -686,8 +854,66 @@ mod tests {
         ] {
             assert_eq!(nearest(color), index, "{color:?}");
         }
-        assert_eq!(Depth::of(Some("24bit")), Depth::Full);
-        assert_eq!(Depth::of(None), Depth::Indexed);
+    }
+
+    #[test]
+    fn the_environment_says_what_the_terminal_can_do() {
+        let of = |set: &[(&str, &str)]| {
+            let set: Vec<(String, String)> = set
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect();
+            move |name: &str| {
+                let found = set.iter().find(|(known, _)| known == name);
+                found.map(|(_, value)| value.clone())
+            }
+        };
+        for (set, depth) in [
+            (&[("COLORTERM", "24bit"), ("NO_COLOR", "")][..], Depth::Full),
+            (&[], Depth::Indexed),
+            (
+                &[("COLORTERM", "truecolor"), ("NO_COLOR", "1")],
+                Depth::Plain,
+            ),
+            (
+                &[("COLORTERM", "truecolor"), ("TERM", "linux")],
+                Depth::Plain,
+            ),
+        ] {
+            assert_eq!(Depth::of(of(set)), depth, "{set:?}");
+        }
+        for (set, utf8) in [
+            (&[("LANG", "ja_JP.UTF-8")][..], true),
+            (&[("LC_CTYPE", "UTF-8"), ("LANG", "C")], true),
+            (&[("LC_ALL", "C"), ("LANG", "ja_JP.UTF-8")], false),
+            (&[("LC_ALL", ""), ("LANG", "de_DE.utf8")], true),
+            (&[("LANG", "ja_JP.eucJP")], false),
+            (&[], false),
+        ] {
+            assert_eq!(is_utf8(of(set)), utf8, "{set:?}");
+        }
+    }
+
+    #[test]
+    fn without_colors_there_is_bold_dim_and_reverse() {
+        let mut grid = Grid::new(8, 1, [3, 8, 5]);
+        grid.put(0, 0, "a", [214, 255, 230]);
+        grid.put(1, 0, "b", [45, 122, 78]);
+        grid.put(2, 0, "c", Style::bold([45, 122, 78]));
+        grid.put(3, 0, "d ", Style::bold([3, 8, 5]).on([53, 255, 138]));
+        // Bright on bright is no hole, and the tint of a panel is nothing.
+        grid.put(5, 0, "e", Style::from([53, 255, 138]).on([53, 255, 138]));
+        grid.put(6, 0, "f", Style::from([214, 255, 230]).on([12, 20, 15]));
+        let all = changes(None, &grid, Depth::Plain);
+        let expected = "\x1b[0m\x1b[2J\x1b[1;1H\x1b[0ma\x1b[0;2mb\x1b[0;1mc\x1b[0;1;7md \x1b[0mef ";
+        assert_eq!(all, expected);
+        // Another color that looks the same is no change.
+        let mut other = grid.clone();
+        other.put(0, 0, "a", [255, 79, 154]);
+        assert_eq!(changes(Some(&grid), &other, Depth::Plain), "");
+        other.put(0, 0, "a", Style::bold([3, 8, 5]).on([214, 255, 230]));
+        let one = changes(Some(&grid), &other, Depth::Plain);
+        assert_eq!(one, "\x1b[1;1H\x1b[0;1;7ma");
     }
 
     #[test]
@@ -733,10 +959,39 @@ mod tests {
     }
 
     #[test]
-    fn keys_come_without_sequences() {
-        assert_eq!(plain_keys(b"tq"), ['t', 'q']);
-        assert_eq!(plain_keys(b"\x1b[1;5At\x1bOBq\x1b"), ['t', 'q']);
-        assert_eq!(plain_keys("é\x03".as_bytes()), ['\x03']);
-        assert_eq!(plain_keys(b"\x1b["), []);
+    fn if_the_terminal_counts_in_another_way_only_ascii_is_certain() {
+        let mut grid = grid("●█a");
+        grid.replace(|ch| if ch == '●' { '*' } else { ch });
+        assert_eq!(grid.text(), "*█a\n\n");
+        let all = changes(None, &grid, Depth::Full);
+        assert!(all.contains("*█\x1b[1;3Ha"), "{all:?}");
+    }
+
+    fn keys(bytes: &[u8], over: bool) -> (Vec<Key>, Vec<u8>) {
+        let mut typed = bytes.to_vec();
+        (take_keys(&mut typed, over), typed)
+    }
+
+    #[test]
+    fn keys_come_without_other_sequences() {
+        use Key::{Char, Down, Enter, Escape, Up};
+        let (found, left) = keys(b"\x1b[At\x1bOB\x1b[1;5Cq\r\x1b[1;2R\x1b", false);
+        assert_eq!(found, [Up, Char('t'), Down, Char('q'), Enter]);
+        // It may be the beginning of another key.
+        assert_eq!(left, b"\x1b");
+        assert_eq!(keys(b"\x1b", true), (vec![Escape], vec![]));
+        assert_eq!(keys(b"\x1b[1;", false), (vec![], b"\x1b[1;".to_vec()));
+        assert_eq!(keys(b"\x1b[1;", true), (vec![], vec![]));
+        assert_eq!(keys(b"\x1b\x1b[A", false).0, [Escape, Up]);
+        assert_eq!(keys("é\x03".as_bytes(), false).0, [Char('\x03')]);
+    }
+
+    #[test]
+    fn where_the_cursor_is_stands_between_keys() {
+        let mut typed = b"q\x1b[A\x1b[1;2R\x1b[12;31Rt\x1b[1;".to_vec();
+        assert_eq!(take_position(&mut typed), Some(2));
+        assert_eq!(take_position(&mut typed), Some(31));
+        assert_eq!(take_position(&mut typed), None);
+        assert_eq!(typed, b"q\x1b[At\x1b[1;");
     }
 }
