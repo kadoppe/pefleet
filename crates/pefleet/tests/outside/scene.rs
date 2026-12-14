@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::common::pty::Pty;
 use crate::common::{
     Stage, executable, read, repository, root, run_git, script, spawn_with_usual_signals, within,
-    write,
+    words, write,
 };
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
@@ -867,21 +867,4 @@ fn is_static(program: &Path) -> bool {
 fn start(mut command: Command, said: &File) -> Child {
     let copy = || said.try_clone().unwrap();
     command.stdout(copy()).stderr(copy()).spawn().unwrap()
-}
-
-fn words(line: &str) -> Vec<String> {
-    let (mut words, mut word, mut quoted) = (vec![], None::<String>, false);
-    for c in line.chars() {
-        if c == '\'' {
-            quoted = !quoted;
-            word.get_or_insert_default();
-        } else if c.is_whitespace() && !quoted {
-            words.extend(word.take());
-        } else {
-            word.get_or_insert_default().push(c);
-        }
-    }
-    assert!(!quoted, "a quote is not closed: {line}");
-    words.extend(word);
-    words
 }

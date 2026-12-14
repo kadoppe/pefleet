@@ -44,6 +44,7 @@ mod settings;
 mod side_by_side;
 mod state;
 mod store;
+mod stories;
 mod terminals;
 mod texts;
 mod top;
