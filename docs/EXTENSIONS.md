@@ -251,7 +251,7 @@ Checks and watchers get these variables, and every `PEFLEET_*` setting, includin
 | `PEFLEET_GOAL_REJECTED_BASES` | The goals that were rejected after this one had started from their work, directly or through another goal. One per line: the ID, a blank, and the commit with that work. It stays when that work has landed or is no longer in the branch, so ask git. Mostly empty |
 | `PEFLEET_GOAL_STATUS` | The [status](CONCEPTS.md#goal-status) of the goal. `park` means that a person runs the check with `accept` |
 | `PEFLEET_GOAL_TRANSCRIPT` | The transcript of the worker, if there is one |
-| `PEFLEET_STEP`, `PEFLEET_STEP_ATTEMPT`, `PEFLEET_STEP_STARTED_AT` | The step, how often it has been started, and when (epoch seconds). For `watch_checks`, the time is that of the errand |
+| `PEFLEET_STEP`, `PEFLEET_STEP_ATTEMPT`, `PEFLEET_STEP_STARTED_AT` | The step, how often it has been started, and when (epoch seconds). For `watch_checks`, the time is that of the errand. At a gate, so for a watcher or a [condition](GATES.md#conditions-of-your-own), the step is the gate, but the time is still that of the last work step. It is not the `since` that a [verdict](GATES.md#gate-verdicts-from-other-tools) needs: take that from `pefleet gates` |
 | `PEFLEET_STEP_COMMIT` | The commit at which the goal reached the step. After a gate, that is the one that was approved. Empty for the first step |
 | `PEFLEET_STEP_APPROVED_BY` | Who opened the last gate that the goal has passed: `person`, `verdict` for a [verdict from another tool](GATES.md#gate-verdicts-from-other-tools), or `conditions`. Empty before the first one |
 | `PEFLEET_ERRAND_KEY` | The key of the errand while `watch_checks` run, otherwise empty |

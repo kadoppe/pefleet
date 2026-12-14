@@ -482,8 +482,18 @@ copy sits where the agent can read it, and a mistake can put it into a commit. H
 - **Only files that git ignores.** Any other file could be committed when the worker commits all its
   changes at once. An ignored file does not end up in a commit and does not violate "no uncommitted
   changes".
+- **Git has to ignore the copy as well.** The new worktree can be of a branch with other rules. Those of the
+  checkout say nothing about what a worker can commit there.
 - **Nothing is overwritten.** If the worktree already has a file at that path, for example a tracked
   one, it stays as it is.
+
+A file that the new branch does not ignore could also be copied and then hidden in this worktree only. Git
+has no good place for that. All worktrees of a repository share `info/exclude`. A setting
+`core.excludesFile` for one worktree needs an extension in the configuration of the repository, which
+belongs to the person, and it takes the place of the file that they have set for themselves. And a line
+with `!` in the `.gitignore` of the branch goes before both, so the file could still be committed. So the
+file is left out, and the person decides: a line of their own in `info/exclude` is enough for all branches
+without such a line.
 
 A path that cannot be copied does not stop the goal. What was copied, and what was not and why, is
 recorded in the queue and the log, where a wrong path shows up. The exception is a path outside the
@@ -500,8 +510,6 @@ all people is worth having, although patterns name more than one sees. What make
 - **A directory that is ignored as a whole has to be named in the pattern.** Such directories hold installed
   packages. Looking into them takes long, and an `.env` in there is hardly the one that was meant. For the
   same reason, the other patterns do not count in a directory that one of them names.
-- **Git has to ignore the copy as well.** The new worktree can be of a branch with other rules, and patterns
-  apply to every goal without anybody thinking of that.
 - **Other repositories are left out,** such as worktrees that another tool keeps in an ignored directory, and
   so is the state of the orchestrator.
 
