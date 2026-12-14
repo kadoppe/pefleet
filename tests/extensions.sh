@@ -175,7 +175,7 @@ test_github_watchers_without_pull_requests() {
   local w bad; goal_with_work
   for w in conflicts ci; do
     run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
-    for bad in '' '{}' '[{"url": 1}]' 'no json'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
+    for bad in '' '{}' '[{"url": 1}]' 'no json' '[] []'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
     rm "$S/prs.json"
   done
 }
