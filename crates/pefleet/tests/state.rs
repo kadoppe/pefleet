@@ -638,8 +638,12 @@ fn texts_of_workers_come_only_if_asked_for() {
 fn no_terminal_is_asked() {
     let stage = Stage::new();
     // `list` asks for the worker of this one.
-    let more = json!({"workdir": "/w", "watching": {"w/x": {"note": "look"}}, "gate_since": 1});
-    put(&stage, &json!([goal("a", "gate", 2, None, more)]));
+    let more = json!({"workdir": "/w", "watching": {"w/x": {"note": "look"}}, "gate_since": 1,
+        "pane": "%1", "workspace": "srv:pf-a:l1"});
+    put(
+        &stage,
+        &json!([goal("a", "gate", 2, Some(("gate", 1)), more)]),
+    );
     let asked = || {
         fs::read_dir(&stage.stub)
             .unwrap()
@@ -647,6 +651,9 @@ fn no_terminal_is_asked() {
             .count()
     };
     assert_eq!(run(&stage, "herdr", &["state"], "").code, Some(0));
+    // Also not for the command that shows its worker
+    let found = run(&stage, "tmux", &["state"], "");
+    assert!(found.out.contains("'=pf-a'"), "{}", found.out);
     assert_eq!(asked(), 0);
     run(&stage, "herdr", &["list"], "");
     assert!(asked() > 0, "this test sees nothing");
@@ -682,11 +689,11 @@ fn a_queue_that_cannot_be_read_is_a_state_too() {
 fn wrong_arguments_are_explained() {
     let stage = Stage::new();
     put(&stage, &json!([]));
-    let usage = "usage: state [--span 3h] [--work]";
+    let usage = "usage: state [--span 3h] [--work] [--all]";
     let span = "--span has to be a time such as 30m, 3h or 7d";
     for (words, why) in [
         (&["state", "a"][..], usage),
-        (&["state", "--all"], usage),
+        (&["state", "--every"], usage),
         (&["state", "--span", "3"], span),
         (&["state", "--span", "0h"], span),
         (&["state", "--span", "é"], span),
@@ -703,4 +710,79 @@ fn wrong_arguments_are_explained() {
         let object = parsed(&found.out);
         assert_eq!(object["span"], seconds);
     }
+}
+
+#[test]
+fn a_person_can_type_what_lets_a_goal_go_on() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[("PEFLEET_BACKEND", "tmux")]);
+    let goals = json!([
+        goal(
+            "gate",
+            "gate",
+            2,
+            None,
+            json!({"pane": "%1", "workspace": "srv:pf-gate:l1", "worktree": "/w t", "branch": "b"})
+        ),
+        goal(
+            "parked",
+            "park",
+            0,
+            None,
+            json!({"parked_at": 1, "target": "main", "branch": "b"})
+        ),
+        goal(
+            "checked",
+            "park",
+            0,
+            None,
+            json!({"parked_at": 1, "check_run": {"name": "a/b", "run": "r"}})
+        ),
+        goal(
+            "busy",
+            "running",
+            0,
+            None,
+            json!({"target": "main", "branch": "b", "worktree": "/w"})
+        ),
+    ]);
+    let found = object(&settings, &goals, &Past::default(), &ask(60, false));
+    let commands = |id: &str| find(&found, id)["commands"].clone();
+    let typed = |words: &str| json!([settings.command(words)]);
+    assert_eq!(commands("gate"), typed("approve gate"));
+    assert_eq!(commands("parked"), typed("continue parked"));
+    assert_eq!(commands("checked"), json!([]), "the check is not over");
+    assert_eq!(commands("busy"), json!([]));
+    // Nobody knows where the work of the first one goes, and the second one has no worktree.
+    assert_eq!(find(&found, "gate")["diff"], Value::Null);
+    assert_eq!(find(&found, "parked")["diff"], Value::Null);
+    assert_eq!(
+        find(&found, "busy")["diff"],
+        json!(["git", "-C", "/w", "diff", "main...b"])
+    );
+
+    // A gate does not wait for the end of a check that nobody needs any more. If parked goals do not keep their
+    // resources, `continue` works only while nobody else has them.
+    let settings = stage.settings(&[("PEFLEET_PARK_HOLDS", "0")]);
+    let check = json!({"name": "a/b", "run": "r", "cancelled": true});
+    let goals = json!([
+        goal("gate", "gate", 2, None, json!({"check_run": check})),
+        goal("parked", "park", 1, None, json!({"parked_at": 1})),
+        goal(
+            "ready",
+            "park",
+            1,
+            None,
+            json!({"parked_at": 1, "done_ready_at": 2})
+        ),
+        goal("busy", "running", 1, None, json!({})),
+    ]);
+    let found_2 = object(&settings, &goals, &Past::default(), &ask(60, false));
+    let commands = |id: &str| find(&found_2, id)["commands"].clone();
+    assert_eq!(commands("gate"), json!([settings.command("approve gate")]));
+    assert_eq!(commands("parked"), json!([]));
+    assert_eq!(commands("ready"), json!([settings.command("accept ready")]));
+
+    let look = find(&found, "gate")["worker"]["look"].as_str().unwrap();
+    assert!(look.ends_with("attach -t '=pf-gate'"), "{look}");
 }

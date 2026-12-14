@@ -346,6 +346,17 @@ impl Repo<'_> {
         known.then(|| status.lines().count())
     }
 
+    /// Is this path ignored? `None` if git cannot tell, for example because it is outside of the repository.
+    pub fn is_ignored(&self, path: &Path) -> Option<bool> {
+        let mut args = self.args(&["check-ignore", "-q", "--"]);
+        args.push(path.into());
+        match self.git.answer(&args).0 {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        }
+    }
+
     /// The files that git tracks, as paths from the top of the working tree, which this directory has to be. Staged
     /// ones count, and a link or a submodule is one entry. Fails if git cannot tell, because no files would mean
     /// something else.

@@ -233,7 +233,7 @@ pub fn object(
     let acts = || work.iter().flat_map(|work| &work.acts);
     json!({
         "as_of": now,
-        "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "problem": problem},
+        "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "call": settings.call(), "problem": problem},
         "daemon": daemon,
         "slots": {"limit": config.max_parallel, "taken": problem.is_none().then(|| queue.active())},
         "resources": resources(queue, &config),
@@ -248,6 +248,14 @@ pub fn object(
         "done": done(queue, past, now - ask.span.max(DAY)),
         "wire": wire(all, &work, past, now),
     })
+}
+
+/// Does anything go on in this queue, or should something? Among several, the others are only in the way.
+pub fn is_alive(object: &Value) -> bool {
+    let mut goals = object["goals"].as_array().into_iter().flatten();
+    !object["daemon"].is_null()
+        || !object["queue"]["problem"].is_null()
+        || goals.any(|goal| goal["status"] != "done")
 }
 
 /// The records of a worker that is at work. Of any other one, only those of the last hour, if there are any. `before` is
@@ -352,7 +360,8 @@ fn about(
     let known = |key| alt(goal.get(key), &Value::Null);
     let has_place = goal.text("pane").is_some() || goal.text("workspace").is_some();
     let worker = (under_way && has_place).then(|| {
-        json!({"name": facts::Handle::of(goal).name, "terminal": facts::backend(settings, goal), "look": null})
+        json!({"name": facts::Handle::of(goal).name, "terminal": facts::backend(settings, goal),
+            "look": facts::how_to_look(settings, goal)})
     });
     let last = work.last.filter(|_| work.current);
     json!({
@@ -380,9 +389,43 @@ fn about(
         "worktree": known("worktree"),
         "target": known("target"),
         "worker": worker,
-        "commands": [],
-        "diff": null,
+        "commands": commands(settings, queue, goal, config),
+        "diff": diff(goal),
     })
+}
+
+/// What a person can type now to let a goal go on that waits for them. Only what needs nothing else from them, so
+/// `reject` is not here, whose feedback nobody else knows. Answering a worker at a dialog is not done with pefleet.
+fn commands(settings: &Settings, queue: &Queue, goal: &Goal, config: &Config) -> Vec<String> {
+    let id = goal.id();
+    let words = match goal.status() {
+        // pefleet refuses all of them during an errand, and those for a parked goal also during a check.
+        _ if goal.has_errand() => vec![],
+        Status::Gate { .. } if !goal.asks_conditions() => vec!["approve"],
+        Status::Park { .. } if goal.check_run().is_some() => vec![],
+        Status::Park { ready_at, .. } => {
+            let mut words = vec!["accept"];
+            words.retain(|_| ready_at.is_some());
+            // Another goal can have its resources by now, if parked goals do not keep them.
+            if queue.waiting_on(goal, config).is_empty() {
+                words.push("continue");
+            }
+            words
+        }
+        _ => vec![],
+    };
+    let words = words.into_iter();
+    words
+        .map(|word| settings.command(&format!("{word} {id}")))
+        .collect()
+}
+
+/// The program and its arguments that show what the goal has changed. `null` if the queue does not say where that is
+fn diff(goal: &Goal) -> Option<[String; 5]> {
+    let known = |key| goal.text(key).filter(|text| !text.is_empty());
+    let (worktree, branch, target) = (known("worktree")?, known("branch")?, known("target")?);
+    let between = format!("{target}...{branch}");
+    Some(["git", "-C", worktree, "diff", &between].map(String::from))
 }
 
 /// Who has the goal while its worker does not do its step

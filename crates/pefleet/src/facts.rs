@@ -50,6 +50,11 @@ fn terminal(settings: &Settings, goal: &Goal) -> Option<Box<dyn Terminal>> {
     settings.terminal(backend(settings, goal))
 }
 
+/// The command with which a person gets to see the worker of a goal, if its terminal has one. Asks nobody.
+pub fn how_to_look(settings: &Settings, goal: &Goal) -> Option<String> {
+    terminal(settings, goal)?.how_to_look(&Handle::of(goal).place)
+}
+
 /// For everybody who does not know what to do without an answer
 pub const NO_ANSWER: &str = "the terminal does not answer";
 

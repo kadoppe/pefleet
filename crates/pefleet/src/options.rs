@@ -53,9 +53,12 @@ pub fn need_queue(engine: &Engine) -> Done {
     if engine.store.path.is_file() {
         return Ok(());
     }
-    let path = engine.store.path.display();
-    let init = engine.settings.command("init");
-    told(format!("no queue at {path} (create it with: {init})"))
+    told(no_queue(&engine.settings))
+}
+
+pub fn no_queue(settings: &Settings) -> String {
+    let (path, init) = (settings.queue.display(), settings.command("init"));
+    format!("no queue at {path} (create it with: {init})")
 }
 
 /// Put the names of the terminals into a text about the options.
