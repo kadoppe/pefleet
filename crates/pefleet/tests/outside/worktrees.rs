@@ -229,6 +229,36 @@ fn a_goal_that_gets_a_commit_while_its_worktree_goes_does_not_leave() {
     });
 }
 
+/// Another pefleet, such as the daemon, cleans up after two goals when `list` has read the queue and the branches.
+#[test]
+fn nobody_says_that_work_is_not_merged_while_another_pefleet_cleans_up() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        // The time for cleaning up is over after the first step, so a has its branch and its entry left, and b has all.
+        s.set("PEFLEET_TICK_SECS", "0.001");
+        s.run("tick");
+        s.set("PEFLEET_TICK_SECS", "60");
+        assert!(!s.worktree("a").exists() && s.has_branch("pefleet/a"));
+        assert_eq!(s.goal("a")["tidied"], true);
+        is_whole(s, "b");
+
+        // First it has only deleted the branch, and the entry is still to go.
+        s.before_git("--merged", "git update-ref -d refs/heads/pefleet/a");
+        let said = s.run("list");
+        assert!(!s.has_branch("pefleet/a"));
+        assert!(!said.contains("not in main"), "{said}");
+        assert_eq!(said.matches("cleaned up in the next round").count(), 2);
+
+        s.before_git("--merged", "\"$PEFLEET\" tidy >/dev/null 2>&1");
+        let said = s.run("list");
+        has_gone(s, "a");
+        has_gone(s, "b");
+        for wrong in ["not in main", "its branch is gone"] {
+            assert!(!said.contains(wrong), "{said}");
+        }
+    });
+}
+
 /// The worker is idle, and closing its place would also end the agent next to it.
 #[test]
 fn a_place_with_another_agent_next_to_the_worker_is_not_closed() {

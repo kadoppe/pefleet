@@ -245,6 +245,33 @@ impl Scene {
         fs::rename(new, self.stage.stub.join("slept")).unwrap();
     }
 
+    // --- git ---
+
+    /// From now on, this runs before pefleet asks git something with this text in it, and only once. It is for what
+    /// happens between two looks of one command. `$PEFLEET` is pefleet, with a git that does nothing else.
+    #[track_caller]
+    pub fn before_git(&mut self, question: &str, action: &str) {
+        let bin = self.stage.dir.join("busy-bin");
+        fs::create_dir_all(&bin).unwrap();
+        // Without the settings, so that a second call does not find the git of the first one.
+        let command = self.stage.command(under_test(), self.terminal);
+        let mut variables = command.get_envs();
+        let path = variables.find(|(name, _)| *name == "PATH").unwrap();
+        let path = path.1.unwrap().to_str().unwrap().to_string();
+        let once = self.stage.stub.join("git-was-asked");
+        let _ = fs::remove_dir(&once);
+        script(
+            &bin.join("git"),
+            &format!(
+                "#!/bin/sh\nPATH='{path}'\ncase \"$*\" in *\"{question}\"*)\n\
+                 if mkdir '{}' 2>/dev/null; then PEFLEET='{}'; {action}; fi ;;\nesac\nexec git \"$@\"",
+                once.display(),
+                under_test().display()
+            ),
+        );
+        self.set("PATH", &format!("{}:{path}", bin.display()));
+    }
+
     // --- What is there ---
 
     /// Where commands run: the repository if there is one, or else an empty directory

@@ -234,12 +234,21 @@ impl Repo<'_> {
         known.then(|| refs.collect())
     }
 
-    /// Which of these refs, given by their full names, the commit contains. `None` if git does not answer.
-    pub fn merged_into(&self, commit: &str, names: &[&str]) -> Option<BTreeSet<String>> {
-        let merged = format!("--merged={commit}");
-        let args = [&["for-each-ref", &merged, "--format=%(refname)"], names].concat();
+    /// Which of these refs, given by their full names, the commit contains, or which it does not contain. Each with
+    /// the commit that it was at when git looked. `None` if git does not answer.
+    pub fn merged_into(
+        &self,
+        commit: &str,
+        names: &[&str],
+        contained: bool,
+    ) -> Option<BTreeSet<(String, String)>> {
+        let which = if contained { "merged" } else { "no-merged" };
+        let which = format!("--{which}={commit}");
+        let format = "--format=%(refname) %(objectname)";
+        let args = [&["for-each-ref", &which, format], names].concat();
         let (known, list) = self.git.output(&self.args(&args));
-        known.then(|| list.lines().map(String::from).collect())
+        let refs = list.lines().filter_map(|line| line.split_once(' '));
+        known.then(|| refs.map(|(name, at)| (name.into(), at.into())).collect())
     }
 
     /// Has somebody committed something on the branch after this time? git writes down what moves a branch, and for

@@ -604,6 +604,11 @@ would hold the lock. The entry waits as long as another goal names it in `after`
 Between the two steps, the work can stop being merged: somebody commits once more, or moves the target
 back. So the goal remembers in `tidied` that no person has said that it is over, and then it stays.
 
+Whoever only looks, as `list` does, takes no lock, so another pefleet can clean up in the middle of the look. A branch that
+has just been deleted as it should be must not look like lost work. So a branch counts as not merged only if git
+says that about the commit that the branch was seen at. If git says neither, the look begins again. The queue is
+read once more at the end, and nothing is said about a goal that has left it meanwhile.
+
 If a worktree cannot be removed, a person hears of it once, and not in every round. For this, the goal
 remembers the reason in `kept`.
 

@@ -19,6 +19,9 @@ const REMOTE: &str = "refs/remotes/";
 /// For each call while a branch is deleted. The caller holds a lock that others wait for, up to 30 seconds.
 pub const LIMIT: Duration = Duration::from_secs(10);
 
+/// How often to look again if branches move or go while git is asked about them
+const LOOKS: usize = 3;
+
 /// What git says about a repository now
 struct Known {
     branches: Vec<Ref>,
@@ -121,6 +124,18 @@ fn candidates(known: &Known, remotes: &[String], work: &Work, target: &str) -> V
 
 /// See [`super::Workspace::landed`].
 pub fn landed(repo: &Repo, works: &[Work]) -> Result<Vec<Landed>, String> {
+    for _ in 0..LOOKS {
+        if let Some(answers) = look(repo, works)? {
+            return Ok(answers);
+        }
+    }
+    let dir = repo.dir.display();
+    Err(format!("the branches of {dir} keep changing"))
+}
+
+/// One look, which takes several calls of git. `None` if one of the branches has moved or gone in between, as when
+/// another pefleet cleans up: then the answers are about different moments, and say nothing together.
+fn look(repo: &Repo, works: &[Work]) -> Result<Option<Vec<Landed>>, String> {
     let known = Known::ask(repo)?;
     let failed = || format!("git does not answer about {}", repo.dir.display());
     let remotes = repo.remotes();
@@ -149,7 +164,8 @@ pub fn landed(repo: &Repo, works: &[Work]) -> Result<Vec<Landed>, String> {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
 
     // Many goals have the same target, so git is asked once for each commit and not for each goal.
-    let mut merged: HashMap<String, BTreeSet<String>> = HashMap::new();
+    // For each, the branches that it contains and those that it does not contain.
+    let mut merged: HashMap<String, [BTreeSet<(String, String)>; 2]> = HashMap::new();
     let mut answers = Vec::new();
     for ((work, wanted), name) in works.iter().zip(&wanted).zip(&names) {
         let own = match known.own(&work.branch) {
@@ -182,14 +198,23 @@ pub fn landed(repo: &Repo, works: &[Work]) -> Result<Vec<Landed>, String> {
         let mut answer = Landed::NotYet { into: target };
         for found in targets {
             if !merged.contains_key(&found.commit) {
-                let inside = repo.merged_into(&found.commit, &names).ok_or_else(failed)?;
-                merged.insert(found.commit.clone(), inside);
+                let ask = |contained| repo.merged_into(&found.commit, &names, contained);
+                let inside = ask(true).ok_or_else(failed)?;
+                let outside = ask(false).ok_or_else(failed)?;
+                merged.insert(found.commit.clone(), [inside, outside]);
+            }
+            let [inside, outside] = &merged[&found.commit];
+            let seen = ((*name).to_string(), own.commit.clone());
+            let is_inside = inside.contains(&seen);
+            // That it is not among the merged ones is no proof: it may not be there any more.
+            if !is_inside && !outside.contains(&seen) {
+                return Ok(None);
             }
             // The worktree can have another branch, with work that nobody has merged.
             let head = known.head_of(work.worktree.as_ref());
             let head_too =
                 head.is_none_or(|head| head == own.commit || repo.is_ancestor(head, &found.commit));
-            if merged[&found.commit].contains(*name) && head_too {
+            if is_inside && head_too {
                 answer = Landed::In(Proof {
                     branch: work.branch.clone(),
                     commit: own.commit.clone(),
@@ -208,7 +233,7 @@ pub fn landed(repo: &Repo, works: &[Work]) -> Result<Vec<Landed>, String> {
         }
         answers.push(answer);
     }
-    Ok(answers)
+    Ok(Some(answers))
 }
 
 /// See [`super::Workspace::delete_branch`].

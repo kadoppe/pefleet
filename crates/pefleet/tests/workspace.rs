@@ -1270,6 +1270,42 @@ fn other_work_in_the_worktree_is_not_merged() {
     f.proof(&it);
 }
 
+/// git is asked several times. What happens in between must not look like work that is not merged.
+#[test]
+fn a_branch_that_changes_during_the_look_is_looked_at_again() {
+    let mut f = fixture();
+    f.branch("a", "a.txt", "a");
+    f.branch("b", "b.txt", "b");
+    f.on_main(&["merge", "-q", "--no-edit", "a"]);
+    let before_the_question = |f: &mut Fixture, question: &str, action: &str| {
+        let git = format!(
+            "#!/bin/sh\ncase \"$*\" in *\"{question}\"*) cd '{}' && {action} ;; esac\nexec git \"$@\"",
+            f.repo.display()
+        );
+        f.worktrees.git.path = script(&f.t.join("busy-git"), &git).path;
+    };
+    for question in ["--merged", "--no-merged"] {
+        run_git(&f.repo, &["branch", "-f", "done", "a"]);
+        before_the_question(&mut f, question, "git update-ref -d refs/heads/done");
+        // What has not changed still gets its answer.
+        let found = f.worktrees.landed(&f.repo, &["done", "a", "b"].map(work));
+        let found = found.unwrap();
+        // Once git has said that it is merged, that stays true.
+        let first_is_fine = match question {
+            "--merged" => found[0] == Landed::NoBranch,
+            _ => matches!(found[0], Landed::In(_)),
+        };
+        assert!(first_is_fine, "{question}: {found:?}");
+        assert!(matches!(found[1], Landed::In(_)), "{found:?}");
+        assert_eq!(found[2], not_yet());
+    }
+
+    let commit = "git update-ref refs/heads/b $(git commit-tree -p b -m more 'b^{tree}')";
+    before_the_question(&mut f, "--merged", commit);
+    let found = f.worktrees.landed(&f.repo, &[work("b")]);
+    assert!(found.unwrap_err().contains("keep changing"));
+}
+
 #[test]
 fn without_an_answer_of_git_nothing_is_merged() {
     let mut f = fixture();
@@ -1281,7 +1317,7 @@ fn without_an_answer_of_git_nothing_is_merged() {
             .landed(&f.t.join("elsewhere"), &[work("a")])
             .is_err()
     );
-    for silent in ["worktree list", "refs/heads", "--merged"] {
+    for silent in ["worktree list", "refs/heads", "--merged", "--no-merged"] {
         let mute =
             // It may say something before it stops.
             format!("#!/bin/sh\ncase \"$*\" in *\"{silent}\"*) echo 'worktree /x'; exit 1 ;; esac\nexec git \"$@\"");
@@ -1290,7 +1326,7 @@ fn without_an_answer_of_git_nothing_is_merged() {
             f.worktrees.landed(&f.repo, &[work("a")]).is_err(),
             "{silent}"
         );
-        if silent != "--merged" {
+        if !silent.ends_with("merged") {
             assert!(f.worktrees.delete_branch(&f.repo, &proof, "x").is_err());
         }
     }

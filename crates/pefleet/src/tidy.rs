@@ -19,6 +19,7 @@ use crate::engine::{Engine, Failure, Refused, now};
 use crate::facts;
 use crate::files;
 use crate::settings::Settings;
+use crate::store::Store;
 
 /// What cleaning up can do for a goal now
 pub enum Verdict {
@@ -50,7 +51,7 @@ pub enum Wait {
     Kept,
     /// The worker is not free, and that may last until a person has a look.
     Look,
-    /// Nobody can tell now, because the repository or the terminal does not answer.
+    /// Nobody can tell now, because the repository, the terminal or the queue does not answer.
     NoAnswer,
     /// Nothing that pefleet can wait for. A person or another goal decides.
     Person,
@@ -183,14 +184,39 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
     answers
 }
 
+/// The same as [`judge`], for whoever tells somebody about it or decides by it without another look. git and the
+/// terminals are asked after the queue was read, and meanwhile another pefleet can have cleaned up. Then their answers
+/// do not fit the queue, and a branch that was deleted as it should be looks as if it was lost. So nothing is said about
+/// a goal that has left the queue since, and not much about one that has changed.
+fn judge_if_unchanged(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, Verdict)> {
+    let mut verdicts = judge(settings, queue, now, false);
+    if verdicts.is_empty() {
+        return verdicts;
+    }
+    let store = Store {
+        path: settings.queue.clone(),
+    };
+    match store.read() {
+        Ok(later) => {
+            verdicts.retain(|(id, _)| later.goal(id).is_some());
+            for (id, verdict) in &mut verdicts {
+                if later.goal(id) != queue.goal(id) {
+                    *verdict = stays("has changed meanwhile", Wait::Moment);
+                }
+            }
+        }
+        Err(why) => {
+            for (_, verdict) in &mut verdicts {
+                *verdict = stays(why.clone(), Wait::NoAnswer);
+            }
+        }
+    }
+    verdicts
+}
+
 /// Look at all done goals that cleaning up is for, in the order of the queue. This changes nothing. `at_once` does not
 /// wait before it tries again what did not work.
-pub fn judge(
-    settings: &Settings,
-    queue: &Queue,
-    now: Time,
-    at_once: bool,
-) -> Vec<(String, Verdict)> {
+fn judge(settings: &Settings, queue: &Queue, now: Time, at_once: bool) -> Vec<(String, Verdict)> {
     let goals = queue.goals().iter();
     let goals = goals.map(|goal| (goal, queue.tidy_next(goal)));
     let goals: Vec<(&Goal, Next)> = goals.filter(|(_, next)| *next != Next::Nothing).collect();
@@ -353,7 +379,7 @@ fn is_base(settings: &Settings, branch: &str) -> bool {
 /// Why each of the goals stays that cleaning up is for, and whether something has gone wrong. This is right after a
 /// pass, so what could go on now did not work.
 pub fn left(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, String, bool)> {
-    let verdicts = judge(settings, queue, now, false).into_iter();
+    let verdicts = judge_if_unchanged(settings, queue, now).into_iter();
     let why = |(id, verdict): (String, Verdict)| {
         let kept = queue.goal(&id).and_then(Goal::kept);
         let (text, failed) = match verdict {
@@ -370,7 +396,7 @@ pub fn left(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, Strin
 
 /// What `list` says about the goals that cleaning up is for
 pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, String> {
-    let verdicts = judge(settings, queue, now, false).into_iter();
+    let verdicts = judge_if_unchanged(settings, queue, now).into_iter();
     let note = |(id, verdict): (String, Verdict)| {
         let next = "cleaned up in the next round";
         let kept = queue.goal(&id).and_then(Goal::kept);
@@ -388,7 +414,7 @@ pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, 
 /// What the daemon has to know at the end of a round
 pub fn staying(settings: &Settings, queue: &Queue) -> Staying {
     let mut staying = Staying::default();
-    for (id, verdict) in judge(settings, queue, now(), false) {
+    for (id, verdict) in judge_if_unchanged(settings, queue, now()) {
         let (why, wait) = match verdict {
             Verdict::Stays { why, wait } => (why, wait),
             // Merged since the pass, for example. The next round does it.
