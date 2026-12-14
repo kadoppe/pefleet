@@ -162,7 +162,7 @@ It waits for a person at 2/3 await-review
 
 ## When a goal waits for a person
 
-You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
+You get a notification when a goal waits for you at a gate, when its worker is at a dialog, when it is parked, when a parked goal turns out to meet its completion conditions after all, when a watcher or a failed errand needs you, and when an errand starts a [new worker](EXTENSIONS.md#if-the-worker-is-gone).
 
 **On a machine without a desktop, such as a server, `notify-send` cannot show anything**, and pefleet needs it there for workers in Rex and tmux. Herdr shows notifications itself, but its pop-ups can be switched off in its configuration. In both cases, set `PEFLEET_NOTIFY` to [a program of your own](TERMINALS.md#terminals-and-agents) that reaches you, for example by mail or chat. If the program for notifications is missing, fails or takes too long, or Herdr says that it has shown nothing, the log has a warning with the reason, once for each reason until the daemon is restarted. The goal waits all the same, and `list` shows it.
 

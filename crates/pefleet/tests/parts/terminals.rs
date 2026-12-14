@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
+use crate::plain::Plain;
 use common::{Stage, info, pace, read, root, script, warn, write};
 use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch};
 use pefleet::drivers::herdr::Herdr;
@@ -415,6 +416,73 @@ for_both_terminals! {
     nothing_is_typed_into_a_dialog prompt_that_does_not_arrive person_acts_between_the_attempts
     terminal_that_does_not_answer place_that_is_not_opened_in_time agent_that_is_not_started_in_time
     request_that_is_not_typed_in_time
+}
+
+/// What a terminal answers while a worker gets a request with each behavior and a nudge, and then in a dialog and at the
+/// end of its agent
+fn answers(t: &dyn Terminal, stage: &Stage) -> Vec<String> {
+    let mut answers = Vec::new();
+    let mut say = |what: &str, answer: &dyn std::fmt::Debug| {
+        answers.push(format!("{what}: {answer:?}"));
+    };
+    say("nobody", &t.state(&at(&NOWHERE)));
+    let (place, facts) = start(t, stage, &NOWHERE);
+    let place = place.unwrap();
+    say(
+        "only the place is told",
+        &(facts == [Fact::Place(place.clone())]),
+    );
+    say("started", &status(t, &place));
+    for behavior in ["done", "silent", "make:out/made.txt", "working"] {
+        stage.behave(NAME, behavior);
+        let before = t.state(&at(&place));
+        say(behavior, &give(t, &place));
+        say("status", &status(t, &place));
+        say("it was reported anew", &(t.state(&at(&place)) != before));
+    }
+    say("made", &read(&stage.dir.join("out/made.txt")));
+    stage.behave(NAME, "done");
+    let mut go_on = || true;
+    let tell = &mut |_| {};
+    let nudge = "Are you done?";
+    say(
+        "nudge",
+        &deliver(t, &at(&place), nudge, &pace(), &mut go_on, tell),
+    );
+    say("screen", &t.read(&at(&place)));
+    say("another group", &t.process_group(&at(&place)));
+    say("no group", &t.process_group(&at(&NOWHERE)));
+    stage.processes(place.pane.as_ref().unwrap(), None);
+    say("group", &t.process_group(&at(&place)));
+    stage.agent(NAME, "blocked 50");
+    say("dialog", &give(t, &place));
+    stage.end_agent(NAME);
+    say("gone", &t.state(&at(&place)));
+    say("to nobody", &give(t, &place));
+    say("close", &t.close(place.workspace.as_ref().unwrap()));
+    let again = start(t, stage, &place).0.unwrap();
+    say("a new place", &(again != place));
+    say("notify", &t.notify("title", "body"));
+    for (log, call) in [
+        ("calls.log", "workspace create"),
+        ("calls.log", "agent start pf-a"),
+        ("calls.log", "agent prompt pf-a "),
+        ("calls.log", "workspace close"),
+        ("notify.log", "title"),
+    ] {
+        say(call, &stage.count(log, call));
+    }
+    answers
+}
+
+/// If the terminal of `stories.rs` were better behaved than the others, stories would pass and users fail. This is about
+/// what it can do. It never fails by itself, and what drivers do then is tested above.
+#[test]
+fn the_plain_terminal_answers_like_the_stand_in_for_herdr() {
+    let (plain, real) = (Stage::new(), Stage::new());
+    let stub = plain.stub.clone();
+    let found = answers(&Plain { stub }, &plain);
+    assert_eq!(found, answers(&real.herdr(), &real));
 }
 
 /// `PEFLEET_NOTIFY`, and the notifications of the terminals themselves

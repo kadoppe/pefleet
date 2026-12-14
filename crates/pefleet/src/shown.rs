@@ -2,21 +2,13 @@
 //! visible, and what is shown has to be the file. So this is not left to `git diff`: attributes in a repository can
 //! hide the content of a file from it, or change a line before it is compared.
 
-/// Text in which nothing is hidden. Characters that a terminal does not show, or that change how it shows others, are
-/// written like `\u{1b}`, and bytes that are no text like `\xff`.
+use pefleet_kernel::text;
+
+/// The same as [`text::visible`] for bytes. Those that are no text are written like `\xff`.
 pub fn visible(bytes: &[u8]) -> String {
     let mut shown = String::new();
     for chunk in bytes.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            match c {
-                '\t' | '\\' | '"' | '\'' => shown.push(c),
-                // These count as letters, but are empty.
-                '\u{115f}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{ffa0}' => {
-                    shown.extend(c.escape_unicode());
-                }
-                c => shown.extend(c.escape_debug()),
-            }
-        }
+        shown += &text::visible(chunk.valid());
         for byte in chunk.invalid() {
             shown += &format!("\\x{byte:02x}");
         }

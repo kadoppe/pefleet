@@ -558,3 +558,112 @@ fn comments_in_a_review_tool_go_to_the_worker() {
         assert_eq!(s.goal("a")["approvals"][0]["source"], "crit");
     });
 }
+
+/// The worker follows `examples/crit-story.md`, and `examples/crit-adapter.sh` gives its story to crit.
+#[test]
+fn a_story_of_the_worker_is_shown_only_with_the_commits_it_is_about() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        let crit = root().join("tests/fake-crit");
+        s.set("CRIT", crit.to_str().unwrap());
+        s.steps(&json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate"},
+        ]));
+        let rules = s.home().join("rules");
+        fs::create_dir_all(&rules).unwrap();
+        fs::copy(root().join("examples/crit-story.md"), rules.join("impl.md")).unwrap();
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "commit:work.txt");
+        s.run("tick");
+        // What the request tells the worker to run, and where the story goes then
+        let request = s.last_request("a");
+        let commands: Vec<_> = request
+            .lines()
+            .map(str::trim)
+            .skip_while(|line| *line != "```bash")
+            .skip(1)
+            .take_while(|line| *line != "```")
+            .collect();
+        let commands = format!(
+            "crit() {{ \"$CRIT\" \"$@\"; }}\ncd '{}' || exit 1\n{}",
+            s.worktree("a").display(),
+            commands.join("\n")
+        );
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        let write_story = |text: &str| {
+            let said = s.run_script(&commands, &[]);
+            assert!(said.contains("# Author a crit story"), "{said}");
+            let place = said.lines().last().unwrap();
+            let place = place.strip_prefix("The story goes to: ").unwrap();
+            fs::write(place, text).unwrap();
+        };
+
+        // What the adapter says, and the story that the person has seen
+        let adapter = root().join("examples/crit-adapter.sh");
+        let adapter = format!("'{}' a; echo \"ends with $?\"", adapter.display());
+        let shown = s.stage.stub.join("crit-shown");
+        let review = |person: &str| {
+            script(&s.stage.stub.join("crit-person"), person);
+            (s.run_script(&adapter, &[]), read(&shown))
+        };
+
+        // Nobody has asked for a story.
+        let (said, story) = review("echo finish");
+        assert!(!said.contains("story"), "{said}");
+        assert_eq!(story, "");
+
+        // crit does not take it. The review goes on.
+        write_story("{}");
+        let (said, story) = review("echo finish");
+        assert!(said.contains("crit did not take the story"), "{said}");
+        assert!(said.contains("story prologue must include"), "{said}");
+        assert!(said.contains("pefleet approve a\nends with 1\n"), "{said}");
+        assert_eq!(story, "");
+
+        let told = |overview: &str| json!({"prologue": {"title": "T", "overview": overview, "key_changes": ["k"], "risks": ["r"]}});
+        // It leaves something out. An approval is still what crit says about the review, and not about the story.
+        let first = told("The first one").to_string();
+        write_story(&first);
+        let (said, story) = review("echo finish");
+        assert!(said.contains("leaves out 1 of the changed"), "{said}");
+        assert!(said.contains("pefleet approve a\nends with 1\n"), "{said}");
+        assert_eq!(story, first);
+
+        // The worker commits again, for example on an errand. crit itself would take the old story.
+        let tree = s.worktree("a").display().to_string();
+        fs::write(s.worktree("a").join("empty.txt"), "").unwrap();
+        s.git(&format!("-C {tree} add empty.txt"));
+        s.git(&format!("-C {tree} commit -q -m later"));
+        let (said, story) = review("echo stop");
+        assert!(said.contains("no story about exactly these"), "{said}");
+        assert_eq!(story, "");
+
+        // With a new one, the comments arrive as they do without a story, and no server is left.
+        let mut second = told("The second one");
+        second["support"] = json!([]);
+        let second = second.to_string();
+        write_story(&second);
+        let commit = s.tip("pefleet/a").trim().to_string();
+        let comments = json!([{"scope": "line", "path": "work.txt", "start_line": 2, "end_line": 4,
+            "body": "Too long", "head_sha": commit}]);
+        fs::write(
+            s.stage.stub.join("crit-comments.json"),
+            comments.to_string(),
+        )
+        .unwrap();
+        let (said, story) = review("echo finish");
+        assert!(said.ends_with("ends with 0\n"), "{said}");
+        assert!(!said.contains("was left running"), "{said}");
+        assert!(!said.contains("leaves out"), "{said}");
+        // crit does not say that this file is in no chapter.
+        assert!(said.contains("whole diff:\nempty.txt\n"), "{said}");
+        assert_eq!(story, second);
+        s.behave("a", "working");
+        s.run("tick");
+        assert_eq!(s.step("a"), "1/2 impl", "{}", s.log());
+        let request = s.last_request("a");
+        assert!(request.contains("- work.txt:2-4: Too long"), "{request}");
+    });
+}

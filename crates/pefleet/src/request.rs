@@ -38,7 +38,7 @@ impl Requests<'_> {
             What::CarryOn | What::DeclareAgain | What::Fix => text.into(),
             What::Errand => {
                 let watcher = raw(get(goal.get("errand"), "watcher"));
-                self.errand_body(goal, &watcher, text)?
+                self.errand_body(goal, &watcher, text, *goal.get("new_worker") == true)?
             }
             What::Step | What::ResumedStep => {
                 let body = self.step_body(goal)?;
@@ -124,9 +124,15 @@ impl Requests<'_> {
         Ok(body.trim_end_matches('\n').into())
     }
 
-    /// The goal's own prompt is left out. An errand never goes to a new worker, so the worker knows it, unless
-    /// it was taken over and has not had a step yet.
-    pub fn errand_body(&self, goal: &Goal, watcher: &str, text: &str) -> Result<String, String> {
+    /// The goal's own prompt is left out if the worker knows it. It does not if it was taken over and has not had a
+    /// step yet, or if no request has told it anything since it was started.
+    pub fn errand_body(
+        &self,
+        goal: &Goal,
+        watcher: &str,
+        text: &str,
+        new_worker: bool,
+    ) -> Result<String, String> {
         let duty = goal.duty();
         let place = if goal.get("status") == "done" {
             "The goal is done, but its result is still being watched.".to_string()
@@ -135,16 +141,39 @@ impl Requests<'_> {
             let gate = step.unwrap_or_default();
             format!("The goal waits for a person at the gate {gate}.")
         };
+        let work = match new_worker {
+            true => "the work that is there",
+            false => "your earlier work",
+        };
         let mut body = format!(
-            "This is an errand, not a step of the goal. {place} Meanwhile {watcher} found something to fix. Fix only this, on top of your earlier work, and then stop. Do not go on to other steps.\n"
+            "This is an errand, not a step of the goal. {place} Meanwhile {watcher} found something to fix. Fix only this, on top of {work}, and then stop. Do not go on to other steps.\n"
         );
-        if goal.get("attempts").is_null() {
+        if new_worker {
+            body += &self.introduction(goal)?;
+        } else if goal.get("attempts").is_null() {
             body += "\nFor context, this is the goal. Do not start on it:\n";
             body += &quoted(&raw(goal.get("prompt")));
         }
         body += &format!("\n--- What {watcher} found ---\n{}", quoted(text));
         body += &self.rules(goal, &duty.name)?;
         Ok(body.trim_end_matches('\n').into())
+    }
+
+    /// What a worker has to know that has done nothing for the goal so far
+    fn introduction(&self, goal: &Goal) -> Result<String, String> {
+        let prompt = quoted(&raw(goal.get("prompt")));
+        let mut text = format!(
+            "\nYou are a new worker, because the one that did the work is gone. For context, this is the goal. Its steps up to here are done, so do not start on it:\n{prompt}\n"
+        );
+        if let (Some(base), Some(branch)) = (goal.text("base_commit"), goal.text("branch")) {
+            text += &format!("The work is in the commits from {base} to the branch {branch}. ");
+        }
+        let state = files::goal_state(self.settings, goal.id())?;
+        let state = state.display();
+        text += &format!(
+            "Notes about it, such as a design, can be in {state}. Read what you need of that before you change anything.\n"
+        );
+        Ok(text)
     }
 
     /// The rules that apply to a step: those for all steps, and its own. First come those of the project.

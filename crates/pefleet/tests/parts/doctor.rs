@@ -10,8 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
-    Outcome, Stage, Started, executable, outcome, put, read, repository, root, run, run_git,
-    script, write,
+    Outcome, Silence, Stage, Started, executable, outcome, put, read, repository, root, run,
+    run_git, script, write,
 };
 use pefleet::doctor;
 use pefleet::drivers::Probe;
@@ -1163,4 +1163,61 @@ fn a_state_that_git_does_not_ignore() {
     assert!(text.contains(&format!("{repair}/real/\n")), "{text}");
     run_git(&repo.join("real"), &["init", "-q"]);
     assert!(!says_it("link", "doctor").contains("git does not ignore"));
+}
+
+/// A goal can be in a repository on another disk.
+#[test]
+fn a_repository_that_does_not_answer() {
+    let stage = scene();
+    let other = stage.dir.join("other");
+    repository(&other);
+    for worktrees in ["1", "0"] {
+        let step = json!([{"name": "one", "prompt_file": "land.md"}]);
+        let more = json!({"cwd": other, "steps": step, "branch": "x", "base_commit": "x"});
+        put(&stage, &json!([goal("b", more)]));
+        let settings = [
+            ("PEFLEET_AGENT_KIND", "/no/such/claude"),
+            ("PEFLEET_WORKTREE", worktrees),
+        ];
+        let engine = Engine::new(stage.settings_for_rounds(&settings));
+        let scratch = stage.dir.join(format!("scratch{worktrees}"));
+        fs::create_dir(&scratch).unwrap();
+        let silence = Silence::new(&other);
+        let probe = Probe {
+            scratch: &scratch,
+            limit: Duration::from_secs(1),
+            stop: None,
+        };
+        let text = doctor::examine(&engine, &probe).text();
+        silence.end();
+        run_git(&other, &["config", "--unset", "include.path"]);
+        let why = format!("- git did not answer within 1s in {}\n", other.display());
+        assert!(text.contains(&why), "{text}");
+        assert_eq!(some(&text), "", "{text}");
+    }
+}
+
+#[test]
+fn the_repository_of_the_queue_does_not_answer() {
+    let stage = Stage::new();
+    repository(&stage.dir);
+    put(&stage, &json!([]));
+    let settings = [
+        ("PEFLEET_AGENT_KIND", "/no/such/claude"),
+        ("PEFLEET_WORKTREE", "1"),
+    ];
+    let mut engine = Engine::new(stage.settings_for_rounds(&settings));
+    engine.settings.git_limit = Duration::from_secs(1);
+    let silence = Silence::new(&stage.dir);
+    let probe = Probe {
+        scratch: &stage.home(),
+        limit: Duration::from_secs(1),
+        stop: None,
+    };
+    let text = doctor::examine(&engine, &probe).text();
+    silence.end();
+    assert!(
+        text.contains("- git did not answer within 1s in "),
+        "{text}"
+    );
 }

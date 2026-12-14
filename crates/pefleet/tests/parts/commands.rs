@@ -738,3 +738,73 @@ fn opened_does_not_pass_over_what_it_cannot_read() {
         assert_eq!(ask(&stage, &["opened"]), (Some(1), said));
     }
 }
+
+/// Otherwise the goal would start from a base `--first`, and not be put first.
+#[test]
+fn an_option_is_no_value_of_the_one_before_it() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([
+            {"id": "new", "prompt": "x", "status": "pending"},
+            {"id": "gate", "prompt": "x", "status": "gate"},
+        ]),
+    );
+    let before = read(&stage.queue());
+    for (words, option) in [
+        ("add b x --base --first", "--base"),
+        ("add b x --setup --ask-person", "--setup"),
+        ("add b x --after --base main", "--after"),
+        ("add b --prompt-file --first", "--prompt-file"),
+        ("add b x --ahead-of --ask-person", "--ahead-of"),
+        ("adopt b x --branch --at one", "--branch"),
+        ("change new --prompt --first", "--prompt"),
+        ("reject gate x --to --prompt-file", "--to"),
+        ("wait --timeout-min --json", "--timeout-min"),
+    ] {
+        let words: Vec<&str> = words.split(' ').collect();
+        let (code, said) = ask(&stage, &words);
+        let why = format!("pefleet: unknown option, or one without a value: {option}\n");
+        assert!(said.starts_with(&why), "{words:?}: {said}");
+        assert_eq!(code, Some(1), "{words:?}");
+    }
+    assert_eq!(read(&stage.queue()), before);
+
+    // These are for the agent, and begin like this.
+    let words = ["add", "b", "x", "--agent-args", "--verbose", "--first"];
+    assert_eq!(ask(&stage, &words).0, Some(0));
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    assert_eq!(queue["goals"][0]["agent_args"], "--verbose");
+}
+
+/// A pipeline can come from somebody else, and nobody has looked at the names in it yet.
+#[test]
+fn what_is_in_a_pipeline_cannot_change_what_the_terminal_shows() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let file = stage.dir.join("steps.json");
+    let name = "one\u{1b}[8m\nAdded b";
+    for (steps, why) in [
+        (
+            json!([{"name": name, "prompt": "x"}]),
+            "b: malformed step name: one\\u{1b}[8m\\nAdded b\n",
+        ),
+        (
+            json!([{"name": name, "prompt": "x", "chekcs": []}]),
+            "DIR/steps.json: step one\\u{1b}[8m\\nAdded b: unknown key \"chekcs\"\n",
+        ),
+        (
+            json!(["\u{9b}8m"]),
+            "pefleet: cannot read queue.json: cannot read name of \"\\u{9b}8m\"\n",
+        ),
+        (
+            json!([{"name": "one", "prompt_file": name}]),
+            "b: no such file in prompts: one\\u{1b}[8m\\nAdded b (looked in ",
+        ),
+    ] {
+        write(&file, &steps.to_string());
+        let (code, said) = ask(&stage, &["add", "b", "x", "--steps-file", "DIR/steps.json"]);
+        assert!(said.starts_with(why), "{said:?}");
+        assert_eq!(code, Some(1));
+    }
+}

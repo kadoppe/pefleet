@@ -335,7 +335,19 @@ While the worker is on an errand:
 - `reject`, `done` and `reset` cancel the errand. So does a rejecting verdict file, unless it names a `commit` and the errand has made another by then. pefleet cannot interrupt the worker, so it may still be busy with it for a while. The request for the next step tells it to stop.
 - `rm` is refused, and `clean` keeps the goal.
 
-A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, or its terminal does not answer, `list` says so. pefleet does not start a new one just to watch.
+A goal is not watched while its worker is busy or sits at a dialog. If the worker is gone, or its terminal does not answer, `list` says so.
+
+### If the worker is gone
+
+Without its worker, a goal is not watched, unless you set `PEFLEET_ERRAND_NEW_WORKER=1`. This is off by default, because an errand of a pipeline with pull requests may push, and pefleet cannot tell a worker that you have closed from one that was lost. With it:
+
+- The watchers of a goal at a gate run without a worker too. Only if one of them finds something to fix, a new worker starts, in the same worktree, and gets the errand. The goal stays at its gate. You are notified, because you may have closed the old one on purpose.
+- The new worker has a new session. It is told that the work is not its own, what the goal is, which commits belong to it, and where its notes are. It does not get your earlier feedback, or what the old worker knew.
+- Afterwards it stays, as the old one would have. It gets the next errand or your feedback, and `clean` closes it.
+- **If an errand with a new worker fails, no other one starts while the goal is at this gate,** unless a worker has done an errand there since. Otherwise a worker that cannot run would be started again for each new commit. `list` says so. After a rejection, the next step gets a worker in any case.
+- **No worker starts while the worktree has uncommitted changes,** because they may be yours. You are notified once, and the watcher is asked again. With `PEFLEET_REQUIRE_COMMIT=0`, they do not matter. Without worktrees, pefleet does not look for them, and the worker starts in the directory of the goal, which can be your own checkout.
+- `PEFLEET_MAX_ERRANDS` counts this errand like any other. If `stop` comes in the middle of the start, the errand has failed. If pefleet is killed then, the next daemon says so, and until that runs, `approve` is refused.
+- A goal that is done gets no new worker. To end the watching there, you can close its worker.
 
 ### Shipped watchers
 
@@ -353,6 +365,8 @@ Both look at the pull requests in `prs.json`, which the check `github/pr` writes
 For a conflict, the worker merges the base into the lowest open branch and that branch into the ones above it. It never rebases. If the stack is too long for one request, you are notified instead. If a conflict needs a decision about behavior, it pushes nothing and you are notified. For a failed check, it finds the cause. It does not fix what fails on the base branch as well, but says so. The request contains the names and links of the failed checks and nothing else from them, because strangers can write into logs and descriptions.
 
 `PEFLEET_GITHUB_CI_IGNORE` is an extended regular expression for the names of checks that do not matter, for example `^(coverage|review)`. It is empty by default, so all matter. If it is not valid, you are notified that the watcher is broken. **Ignore checks that can stay unfinished**, such as a status that waits for an approval. Until they end, `github/ci` reports no failure at all. If several checks have the same name, workflow and event, only the one that started last counts, as in `gh pr checks`.
+
+`PEFLEET_GITHUB_RETRY_SECS` is for `github/conflicts`. GitHub works out whether a pull request can be merged only when somebody asks. If it is not ready, the watcher asks again after this many seconds, `2` by default. After three tries in all, it looks again at the next interval. The waiting counts towards `PEFLEET_EXTENSION_TIMEOUT_SECS`. This setting [can still change](STABILITY.md#not-yet).
 
 Both watchers and the checks `github/pr` and `github/screenshots` use the [GitHub CLI](https://cli.github.com/). It has to be logged in (`gh auth login`) for the user and in the environment that the daemon runs in, and to be allowed to read pull requests, checks and commit statuses. The login that `gh auth login` creates in the browser is enough. Others report that fine-grained personal access tokens cannot read checks. We have not tried them. For GitHub Enterprise, log in to its host.
 

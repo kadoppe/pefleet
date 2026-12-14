@@ -6,6 +6,7 @@ use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 
 use pefleet_kernel::json::{get, items, text};
+use pefleet_kernel::text::visible;
 use pefleet_kernel::{Goal, Status};
 use serde_json::Value;
 
@@ -334,7 +335,7 @@ pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal
             let Some(path) = find(settings, kind, &name) else {
                 let looked = looked(settings, kind, &name);
                 missing.push(Flaw {
-                    why: format!("{id}: no such file in {kind}: {name}{looked}"),
+                    why: format!("{id}: no such file in {kind}: {}{looked}", visible(&name)),
                     repair: None,
                 });
                 continue;

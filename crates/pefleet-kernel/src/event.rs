@@ -30,7 +30,7 @@ pub enum Event {
         goal: String,
         fact: Fact,
     },
-    /// The worker is there and accepts input.
+    /// The worker is there and accepts input. Of an errand that needed a new one, the token does not count.
     Launched {
         goal: String,
         seen: Stamp,
@@ -455,7 +455,8 @@ pub struct Facts {
     /// The completion conditions that are not met, one per line
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unmet: Option<Vec<String>>,
-    /// git did not answer whether the work is finished. Nothing follows from that, whatever `unmet` and `commit` say.
+    /// git did not answer whether the work is finished. Nothing follows from that, whatever `unmet`, `commit` and
+    /// `uncommitted` say.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub git_silent: bool,
     /// Is a process alive that the agent started? False if unknown
@@ -467,6 +468,9 @@ pub struct Facts {
     /// The commit that is checked out in the worktree of the goal. Empty if there is none
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
+    /// How many uncommitted changes are in the worktree of the goal. 0 if they do not matter
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub uncommitted: Option<usize>,
 }
 
 /// What the terminal says about the agent

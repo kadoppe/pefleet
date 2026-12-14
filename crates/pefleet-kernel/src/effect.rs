@@ -17,7 +17,7 @@ pub struct Decision {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum Effect {
-    /// Prepare the place of the worker and start it, or find it. Answered by any number of `Learned`, and then
+    /// Prepare the place of the worker and start it, or find it, for a step or for an errand. Answered by any number of `Learned`, and then
     /// by `Launched`, `LaunchFailed` or `LaunchPutOff`.
     Launch { goal: String },
     /// Build a prompt and send it. Answered by `Delivered` or `NotDelivered`, which repeat `what`, or by
@@ -122,6 +122,8 @@ pub enum Need {
     Commit,
     /// [`crate::Facts::head`]
     Head,
+    /// [`crate::Facts::uncommitted`]
+    Uncommitted,
     /// The answer of the check at this position
     Check(usize),
     /// `arrived` of [`crate::Event::Recovered`]

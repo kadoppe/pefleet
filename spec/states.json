@@ -92,6 +92,24 @@
       "errands": [{"key": "k"}],
       "nudges": 0
     },
+    "gate+errand, launching": {
+      "id": "a",
+      "prompt": "do a",
+      "status": "gate",
+      "steps": [
+        {"name": "one", "prompt": "do one"},
+        {"name": "look", "type": "gate", "watch": ["w/x"]},
+        {"name": "two", "prompt": "do two"}
+      ],
+      "step": 1,
+      "token": "t1",
+      "started_at": 9990,
+      "gate_since": 5,
+      "errand": {"key": "k", "watcher": "w/x", "text": "x", "at": 9990, "launched_at": null, "sent_at": null},
+      "errands": [{"key": "k"}],
+      "new_worker": true,
+      "nudges": 0
+    },
     "park": {
       "id": "a",
       "prompt": "do a",
@@ -356,7 +374,18 @@
   "cases": [
     {
       "event": {"type": "learned", "fact": {"target": "main"}},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "gate+errand, launching",
+        "park",
+        "done",
+        "done+errand"
+      ],
       "change": {"a": {"set": {"target": "main"}}}
     },
     {
@@ -376,27 +405,58 @@
     },
     {
       "event": {"type": "delivered", "what": "step", "sends": 1},
-      "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "running",
+        "gate",
+        "gate+errand",
+        "gate+errand, launching",
+        "park",
+        "done",
+        "done+errand"
+      ],
       "refuse": {"kind": "stale"}
     },
     {
       "event": {"type": "delivered", "what": "nudge", "sends": 1},
-      "states": ["pending", "waiting", "launching", "gate", "park", "done"],
+      "states": ["pending", "waiting", "launching", "gate", "gate+errand, launching", "park", "done"],
       "refuse": {"kind": "stale"}
     },
     {
       "event": {"type": "delivered", "what": "errand", "sends": 1},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "gate+errand, launching",
+        "park",
+        "done",
+        "done+errand"
+      ],
       "refuse": {"kind": "stale"}
     },
     {
       "event": {"type": "not_delivered", "what": "step", "reason": "x"},
-      "states": ["pending", "waiting", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "running",
+        "gate",
+        "gate+errand",
+        "gate+errand, launching",
+        "park",
+        "done",
+        "done+errand"
+      ],
       "refuse": {"kind": "stale"}
     },
     {
       "event": {"type": "not_delivered", "what": "fix", "reason": "x"},
-      "states": ["pending", "waiting", "launching", "gate", "park", "done"],
+      "states": ["pending", "waiting", "launching", "gate", "gate+errand, launching", "park", "done"],
       "refuse": {"kind": "stale"}
     },
     {
@@ -405,7 +465,7 @@
     },
     {
       "event": {"type": "observed", "facts": {}, "token": "t2"},
-      "states": ["pending", "waiting", "launching", "gate", "park", "done"]
+      "states": ["pending", "waiting", "launching", "gate", "gate+errand, launching", "park", "done"]
     },
     {
       "event": {"type": "start_check", "run": "r1", "facts": {"commit": "abc", "head": "abc"}},
@@ -416,6 +476,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "done",
         "done+errand",
@@ -443,6 +504,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "done",
         "done+errand",
@@ -500,6 +562,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "done",
         "done+errand",
@@ -533,6 +596,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "done",
         "done+errand",
@@ -559,7 +623,18 @@
     },
     {
       "event": {"type": "look", "facts": {"worker": "idle", "record": "none"}},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"]
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "gate+errand, launching",
+        "park",
+        "done",
+        "done+errand"
+      ]
     },
     {
       "event": {
@@ -573,7 +648,16 @@
         "token": "t2",
         "sender": 77
       },
-      "states": ["pending", "waiting", "launching", "running", "gate+errand", "park", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate+errand",
+        "gate+errand, launching",
+        "park",
+        "done+errand"
+      ],
       "refuse": {"kind": "stale"}
     },
     {
@@ -640,6 +724,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "done",
         "done+errand",
         "running, check queued",
@@ -657,6 +742,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "done",
         "done+errand",
         "running, check queued",
@@ -685,7 +771,7 @@
     },
     {
       "event": {"type": "finish"},
-      "states": ["gate+errand", "done+errand"],
+      "states": ["gate+errand", "gate+errand, launching", "done+errand"],
       "change": {
         "a": {
           "set": {
@@ -719,7 +805,7 @@
     },
     {
       "event": {"type": "reset"},
-      "states": ["gate+errand", "done+errand"],
+      "states": ["gate+errand", "gate+errand, launching", "done+errand"],
       "change": {
         "a": {
           "set": {
@@ -745,7 +831,13 @@
     },
     {
       "event": {"type": "remove"},
-      "states": ["gate+errand", "done+errand", "gate+errand, check queued", "gate+errand, check running"],
+      "states": [
+        "gate+errand",
+        "gate+errand, launching",
+        "done+errand",
+        "gate+errand, check queued",
+        "gate+errand, check running"
+      ],
       "refuse": {"kind": "no", "text": "the worker of a is on an errand. Cancel it first (reject, done or reset)"}
     },
     {
@@ -757,6 +849,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "running, check queued",
         "running, check later",
@@ -773,11 +866,33 @@
     },
     {
       "event": {"type": "cleaned", "removed": false},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"]
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "gate+errand, launching",
+        "park",
+        "done",
+        "done+errand"
+      ]
     },
     {
       "event": {"type": "counted", "answers": {}},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park", "done", "done+errand"],
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "gate+errand, launching",
+        "park",
+        "done",
+        "done+errand"
+      ],
       "refuse": {"kind": "stale"}
     },
     {
@@ -969,7 +1084,7 @@
     {"event": {"type": "cleaned", "removed": true}, "states": ["pending"], "refuse": {"kind": "stale"}},
     {
       "event": {"type": "keep", "why": "files are there"},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park"],
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "gate+errand, launching", "park"],
       "refuse": {"kind": "no", "text": "a: nothing is cleaned up"}
     },
     {
@@ -990,6 +1105,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "done",
         "done+errand",
@@ -1026,7 +1142,14 @@
     },
     {
       "event": {"type": "urgent", "on": true},
-      "states": ["gate", "gate+errand", "park", "gate, check cancelled", "park, check of accept"],
+      "states": [
+        "gate",
+        "gate+errand",
+        "gate+errand, launching",
+        "park",
+        "gate, check cancelled",
+        "park, check of accept"
+      ],
       "change": {"a": {"set": {"urgent_at": 10000}}},
       "do": [
         {"log": "URGENT a: marked by a person"},
@@ -1049,7 +1172,7 @@
     },
     {
       "event": {"type": "urgent", "on": false},
-      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park"],
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "gate+errand, launching", "park"],
       "do": [{"reply": "a is not urgent"}]
     },
     {
@@ -1061,6 +1184,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "done",
         "done+errand",
@@ -1095,6 +1219,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "done",
         "done+errand",
@@ -1120,6 +1245,7 @@
         "running",
         "gate",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "done",
         "done+errand",
@@ -1150,6 +1276,7 @@
         "gate",
         "gate, conditions due",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "running, check queued",
         "running, check later",
@@ -1210,6 +1337,7 @@
         "gate",
         "gate, conditions due",
         "gate+errand",
+        "gate+errand, launching",
         "gate+errand, check queued",
         "gate+errand, check running",
         "gate, check cancelled"
@@ -1222,6 +1350,7 @@
         "gate",
         "gate, conditions due",
         "gate+errand",
+        "gate+errand, launching",
         "gate+errand, check queued",
         "gate+errand, check running",
         "gate, check cancelled"
@@ -1258,6 +1387,7 @@
         "gate",
         "gate, conditions due",
         "gate+errand",
+        "gate+errand, launching",
         "park",
         "done",
         "done+errand",

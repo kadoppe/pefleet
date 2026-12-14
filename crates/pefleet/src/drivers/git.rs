@@ -223,7 +223,12 @@ impl Repo<'_> {
 
     /// The same. Fails if git gives no answer.
     pub fn hear_current_branch(&self) -> Result<Option<String>, String> {
-        self.hear(&["symbolic-ref", "-q", "--short", "HEAD"])
+        // Not with --short, which says `heads/x` if there is also a tag `x`.
+        let full = self.hear(&["symbolic-ref", "-q", "HEAD"])?;
+        Ok(full.map(|full| match full.strip_prefix("refs/heads/") {
+            Some(branch) => branch.into(),
+            None => full,
+        }))
     }
 
     /// Is there a local branch with exactly this name? Where the file system ignores case, git itself

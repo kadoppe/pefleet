@@ -129,6 +129,7 @@ fn invariants_hold_in_random_sequences() {
         "ask_person",
         "OPEN",
         "a late answer",
+        "A NEW WORKER",
         "approve",
         "reject",
         "continue",
@@ -636,6 +637,27 @@ impl Witness {
                     assert!(goal.get("prompted_step").is_null());
                     *self.seen.entry("BACK AT THE GATE".into()).or_default() += 1;
                 }
+            }
+
+            // 14. An errand starts a worker only at a gate, and if the settings say so. Once that has failed, no other
+            //     one starts at this stop before a worker has done an errand.
+            let starts = goal.errand_launching() && before.is_some_and(|b| !b.has_errand());
+            if starts {
+                assert!(at_gate && config.errand_new_worker, "an unasked worker");
+                self.saw("A NEW WORKER");
+            }
+            if at_gate {
+                let since = goal.get("gate_since").as_i64();
+                let errands = goal.get("errands").as_array().into_iter().flatten();
+                let mut failed = 0;
+                for errand in errands.filter(|errand| errand["at"].as_i64() >= since) {
+                    match errand["result"].as_str() {
+                        Some("done") => failed = 0,
+                        Some("failed") if errand["new_worker"] == true => failed += 1,
+                        _ => {}
+                    }
+                }
+                assert!(failed <= 1, "one new worker after the other");
             }
 
             // Nothing that the kernel does not know gets lost.
