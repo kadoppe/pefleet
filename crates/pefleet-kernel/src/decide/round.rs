@@ -192,6 +192,10 @@ impl Work<'_> {
                 None => self.reap(id, &look, token),
             };
         }
+        if goal.goes_back_at().is_some_and(|at| at <= self.now) {
+            self.back_to_gate(id);
+            return Ok(());
+        }
         match goal.status() {
             Status::Park {
                 by: ParkedBy::Other,
@@ -409,6 +413,27 @@ impl Work<'_> {
             self.put_check(id, Phase::Queued, check);
         }
         Ok(())
+    }
+
+    /// Nobody has looked at what a check has asked about. A gate holds nothing, so there the goal can wait without
+    /// keeping others from going on. An approval is for the work as it is then.
+    fn back_to_gate(&mut self, id: &str) {
+        let goal = self.goal(id);
+        let held = goal.holds(self.config.park_holds).join(", ");
+        let step = goal.cur_step();
+        let waited = step.map_or(String::new(), |s| {
+            crate::json::text(s.get("gate_again_min"))
+        });
+        let gives_up = match held.is_empty() {
+            true => String::new(),
+            false => format!(" and gives up {held}"),
+        };
+        self.log(format!(
+            "INFO {id}: nobody has looked for {waited} min, so it goes back to its gate{gives_up}"
+        ));
+        let now = self.now;
+        self.queue.back_to_gate(id, now);
+        self.arrive_at_gate(id);
     }
 
     /// A parked goal belongs to a person, and the worker gets nothing. But when the worker meets the conditions

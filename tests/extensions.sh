@@ -517,7 +517,7 @@ test_land_does_not_bring_the_work_of_another_goal() {
   in_a 'git switch -qc stranger main; echo s > s.txt; git add s.txt; git commit -qm "the work of a stranger"; git switch -q pefleet/a; git merge -q --no-edit stranger'
   tested; stays 20 "not from this goal and not on main"; has "$OUT" "the work of a stranger"
   # The person who approved it afterwards may not have noticed
-  APPROVED=$(tip pefleet/a); stays 20 "Look again, then use accept to land it, or reject. It would also bring"; GOAL_STATUS=park; trunk; answers 0; landed
+  APPROVED=$(tip pefleet/a); stays 20 "Look again, then accept (at a gate: approve) or reject. It would also bring"; GOAL_STATUS=park; trunk; answers 0; landed
 }
 
 test_land_of_a_goal_that_builds_on_another() {

@@ -318,6 +318,19 @@ fn a_gate_needs_a_person_only_if_its_conditions_leave_it_to_one() {
 }
 
 #[test]
+fn a_goal_that_is_back_at_its_gate_says_what_to_look_at() {
+    let stage = Stage::new();
+    let settings = stage.settings(&[]);
+    let why = "look again (c/land): it has changed";
+    let more = json!({"gate_since": DAY, "conditions": {"gate": "review", "since": DAY, "state": "person", "why": why},
+        "look": {"check": "c/land", "text": "it has changed", "commit": "abc", "at": 5}});
+    let goals = json!([goal("a", "gate", 2, None, more)]);
+    let found = object(&settings, &goals, &Past::default(), &Ask::default());
+    let text = &find(&found, "a")["needs_person"]["text"];
+    assert_eq!(*text, format!("{why}; read the diff"));
+}
+
+#[test]
 fn transcripts_are_not_read_if_they_must_not() {
     let stage = Stage::new();
     fs::create_dir(stage.home()).unwrap();

@@ -310,7 +310,13 @@ pub enum Spot {
 #[serde(rename_all = "snake_case")]
 pub enum Over {
     /// `accept` has its answer.
-    Answered { answer: Answer, message: String },
+    Answered {
+        answer: Answer,
+        message: String,
+        /// The commit of the branch after the check, or nothing
+        #[serde(default)]
+        commit: String,
+    },
     /// pefleet was told to end, and has ended it.
     Stopped,
     /// It has lost its pefleet, and has ended since.

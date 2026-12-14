@@ -121,11 +121,17 @@ fn note(
                 // An errand holds them in any case.
                 note += match goal.keeps_at_gate() || goal.has_errand() {
                     true => " (holding resources)",
+                    false if goal.look_again().is_some() => " (without its resources)",
                     false => " (without its resources: another goal had them)",
                 };
             }
+            let look = goal.look_again();
+            if let Some(look) = &look {
+                note += &format!(": {look}");
+            }
             if let Some(own) = own_note(goal) {
-                note += &format!(": {own}");
+                let mark = if look.is_some() { ";" } else { ":" };
+                note += &format!("{mark} {own}");
             }
             let warned = goal.warned();
             if !warned.is_empty() {
@@ -161,7 +167,11 @@ pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<S
     let at_gate = matches!(goal.status(), Status::Gate { .. });
     let mut notes: Vec<String> = match why_parked(goal) {
         Some(why) => return Some(why),
-        None => own_note(goal).filter(|_| at_gate).into_iter().collect(),
+        None => [goal.look_again(), own_note(goal)]
+            .into_iter()
+            .flatten()
+            .filter(|_| at_gate)
+            .collect(),
     };
     notes.extend(Some(goal.warned()).filter(|warned| !warned.is_empty()));
     notes.extend(why_not_opened(goal));
@@ -191,10 +201,10 @@ fn own_note(goal: &Goal) -> Option<String> {
     Some(step.get("note")).filter(|note| truthy(note)).map(text)
 }
 
-/// Why the conditions of a gate have left it to a person, unless the warnings say so already
+/// Why the conditions of a gate have left it to a person, unless the warnings or what there is to look at say so already
 fn why_not_opened(goal: &Goal) -> Option<String> {
     let reason = goal.conditions()?.reason()?.to_string();
-    (reason != goal.warned()).then_some(reason)
+    (reason != goal.warned() && Some(&reason) != goal.look_again().as_ref()).then_some(reason)
 }
 
 /// What there is to say about a goal that watchers look after

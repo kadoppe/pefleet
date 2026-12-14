@@ -16,8 +16,8 @@ use pefleet::commands;
 use pefleet::drivers::herdr::Herdr;
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Handover, LaunchSpec, Limits, Look, Opening, Place, Presence, Probe, SendAnswer, StartError,
-    Terminal, Worker,
+    Handover, LaunchSpec, Limits, Look, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
+    StartError, Terminal, Worker,
 };
 use pefleet::engine::{Engine, Failure};
 use pefleet::settings::Settings;
@@ -61,8 +61,11 @@ impl Terminal for Trap {
     fn close(&self, workspace: &str) -> bool {
         self.inner.close(workspace)
     }
-    fn notify(&self, title: &str, body: &str) {
-        self.inner.notify(title, body);
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
+        self.inner.notify(title, body)
+    }
+    fn cannot_notify(&self) -> Option<Obstacle> {
+        self.inner.cannot_notify()
     }
     fn handover(&self) -> Option<&dyn Handover> {
         self.inner.handover()

@@ -30,6 +30,7 @@ pefleet add search-docs "Write docs/search.md about the search" --after search@a
 | `done_when.artifacts` | Files that must exist for this step to be complete |
 | `resources` | Resources held only during this step |
 | `past_limit` | `true` lets the step begin although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals that are not [urgent](CONCEPTS.md#putting-a-goal-first). Only for the last step, and only if it is a work step with `resources` of its own, so that such steps do not all run at once |
+| `gate_again_min` | If a check of this step needs a person and nobody looks for this many minutes, the goal goes [back to its gate](#back-to-the-gate) and gives up its resources. Only for a work step with `resources` of its own, right after a gate |
 | `checks` | Programs that decide whether the step is complete. See [Checks](EXTENSIONS.md#checks) |
 | `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
 | `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
@@ -126,7 +127,30 @@ Good to know:
 
 - `reject` at the gate goes back to `suite`, the work step before it. Use `--to impl` if the code has to change.
 - `done`, `reset` and `reject` do not stop a check that is running, for example during `accept`. If that is `trunk/land`, the work can still land after the command. The log says so. If pefleet ends at that moment, it says only that the answer of the check is lost, so look at the trunk yourself. Undo it with git if you do not want it.
-- If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on. If it was `accept` that ran it, the goal stays parked. Use `accept` again.
-- `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it. If `suite` has [several places](CONCEPTS.md#several-places), it blocks only one of them, and other goals can still run their `suite`. See [How long resources are held](CONCEPTS.md#how-long-resources-are-held).
+- If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on. If it was `accept` that ran it, the goal stays parked. Use `accept` again, or `approve` if it is [back at its gate](#back-to-the-gate) by then.
+- `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it, or until it goes [back to its gate](#back-to-the-gate). If `suite` has [several places](CONCEPTS.md#several-places), it blocks only one of them, and other goals can still run their `suite`. See [How long resources are held](CONCEPTS.md#how-long-resources-are-held).
 - A goal with `--after` starts when the other one has landed, from that result. If you use `done` on the other goal instead, the new one starts from work that is not on the trunk, and you are asked before it lands.
 - A goal that started from a tag, a commit or a detached HEAD has no branch to land on, and is parked when `land` begins. Stop the daemon, set `target` of the goal in `queue.json`, start the daemon, and use `continue`.
+
+#### Back to the gate
+
+A goal that is parked in `land` so that you look again keeps all others from landing, for example for a whole night. With `gate_again_min`, it waits for you only for a while:
+
+```json
+{ "name": "land", "prompt_file": "land.md", "resources": ["suite", "land"], "past_limit": true, "gate_again_min": 10,
+  "checks": ["trunk/merged", "suite/ran", "trunk/land"] }
+```
+
+If nobody looks within 10 minutes, the goal goes back to the gate before this step and gives up its resources, so the others can land. Nothing is undone: the branch keeps what the worker did. `list` says why the goal is there:
+
+```text
+search  gate  3/4 await-review  -  -  waiting for review for 5h: look again (trunk/land): Look again, ... After the approval, the worker changed more than ...
+```
+
+- **What you do:** read what the check names, such as `landing.diff`, and then `approve`. That approves the work as it is now, with what the worker added. The goal gets in line again, and the worker merges only what is new. `reject` works as at every gate.
+- **As long as the goal is parked,** nothing is different: `accept` lands it at once. Each check that `accept` runs starts the minutes again. Once the goal is back at the gate, `accept` refuses and says so.
+- **Conditions do not open the gate** for such a goal. A person has to look.
+- This is only about checks that answer `20`. A goal that is parked for another reason, such as a timeout or a question of the worker, stays parked.
+- `trunk/land` also answers `20` if commits of another goal would land too, or if your checkout is in the way. The approval does not change that, so it asks again. Then use `accept` while the goal is parked.
+- Goals that wait for this one with `--after ID@land` wait again, as after a rejection.
+- No shipped pipeline has this key. Goals get a copy of their steps from `add`, so those in the queue stay as they are.

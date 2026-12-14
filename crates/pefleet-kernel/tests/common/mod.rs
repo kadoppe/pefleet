@@ -185,10 +185,18 @@ pub fn landing_queue(rng: &mut Rng) -> Value {
             if rng.chance(30) {
                 gate["watch"] = json!(["w/one"]);
             }
+            if rng.chance(30) {
+                gate["approve_if"] = json!(["gate/one"]);
+            }
             steps.push(gate);
         }
         if rng.chance(80) {
             steps.push(json!({"name": "land", "prompt": "land it", "resources": ["suite", "land"], "past_limit": true}));
+        }
+        let after_gate = steps.len() > 1 && steps[steps.len() - 2]["type"] == "gate";
+        let last = steps.last_mut().unwrap();
+        if after_gate && last["name"] == "land" && rng.chance(70) {
+            last["gate_again_min"] = rng.pick(&[json!(1), json!("2"), json!(0.5)]).clone();
         }
         for step in steps.iter_mut().filter(|s| s["type"] != "gate") {
             if rng.chance(60) {

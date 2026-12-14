@@ -895,6 +895,50 @@ fn a_notifier_and_the_daemon() {
     assert!(text.contains(&running), "{text}");
 }
 
+/// With a PATH that has neither `osascript` nor `notify-send`, as on a server. Nothing else is there either, but that
+/// is for the other sections.
+#[test]
+fn notifications_without_a_program_for_them() {
+    let stage = scene();
+    let bin = stage.dir.join("bin");
+    let told = |backend: &str, own: &str| {
+        let mut command = stage.command(executable(), backend);
+        command.env("PATH", &bin).env("PEFLEET_NOTIFY", own);
+        command.current_dir(stage.dir.join("repo")).arg("doctor");
+        let text = outcome(&stage, command, "").out;
+        assert!(text.contains("\nState: "), "{text}");
+        let lines = later(&text).lines();
+        let about: Vec<_> = lines
+            .skip_while(|line| !line.contains("Nobody would be told"))
+            .take(2)
+            .map(String::from)
+            .collect();
+        about.join("\n")
+    };
+    let missing = "- notify-send is not in the PATH. Nobody would be told when a goal waits for a person\n  Repair: install notify-send if this machine has a desktop, or set PEFLEET_NOTIFY to a program that reaches you";
+    assert_eq!(told("tmux", ""), missing);
+    assert_eq!(told("rex", ""), missing);
+    assert_eq!(told("herdr", ""), "", "it shows them itself");
+    let own = script(&bin.join("own"), "#!/bin/bash");
+    assert_eq!(told("tmux", own.path.to_str().unwrap()), "");
+    script(&bin.join("notify-send"), "#!/bin/bash");
+    assert_eq!(told("tmux", ""), "");
+}
+
+/// Notifications go to the terminal of the setting, also if no goal runs there.
+#[test]
+fn a_missing_terminal_that_is_only_there_for_notifications() {
+    let stage = scene();
+    let more = [("PEFLEET_NOTIFY", ""), ("PEFLEET_HERDR", "no-such-herdr")];
+    let nobody = "no-such-herdr is not in the PATH. Nobody would be told";
+    let text = says(&stage, 1, &more);
+    assert!(every(&text).contains("no-such-herdr"), "{text}");
+    assert!(!text.contains(nobody), "it is said already: {text}");
+    put(&stage, &json!([goal("a", json!({"backend": "rex"}))]));
+    let text = says(&stage, 0, &more);
+    assert!(later(&text).contains(nobody), "{text}");
+}
+
 #[test]
 fn init_names_it() {
     let stage = Stage::new();

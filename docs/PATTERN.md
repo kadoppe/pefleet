@@ -47,7 +47,7 @@ pending ----> launching ----> running ----> done
 ```
 
 `park` means that the goal does not move on by itself and waits for a person. See "Timeouts and
-park". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
+park". The only thing that can happen without one is that it goes back to a gate. See "Landing". `gate` and `waiting` appear when a goal is split into steps. See "Carrying a goal through a
 list of steps" and "Where to put gates". When a step is complete and the next one can begin at once,
 the goal goes straight from `running` back to `launching`. A launch that is put off before its prompt is
 sent goes back to `waiting`.
@@ -1223,6 +1223,16 @@ The work is divided as everywhere else. Merging can need understanding, so the w
 own worktree. Moving the trunk must be right every time, so a program does that: a check at the end of
 the step. It moves the trunk only if that is still the commit that was merged and tested, and git
 itself compares the two. An agent that is told the same would be one forced move away from losing work.
+
+Sometimes the program cannot decide: the worker has changed more than was approved, and a person has to
+look again. The goal is parked then, and holds what keeps landings apart, so a whole night can pass in which
+nothing lands. Letting go at once would be wrong too: if somebody is there, they look within a minute, and
+the goal can land as it was tested. So a step can say how many minutes the goal waits. After that, it goes
+back to the gate before the step, because a gate is the stop that is expected to take long and holds nothing.
+The commit that was checked counts as the arrival there, and the reason stays with the goal. An approval then
+means the work as it is now, and the goal gets in line again. The price is another run of the tests if the trunk
+has moved. No condition can open such a gate, since a program has just asked for a person. The time is a
+key of the step and not a setting, because a step before any approval has no gate to go back to.
 
 The trunk belongs to a person, and is usually checked out where they work. To move only the branch
 would leave their files behind. They would look like changes that undo the landed work, and the next
