@@ -6,6 +6,10 @@ use common::play::{Player, Turn, value};
 use pefleet_kernel::*;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
+use std::panic::resume_unwind;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 
 /// What keeps the conditions from opening a gate: the beginning of each reason. The sequences seldom lead to warnings,
 /// so `spec/` has to do for those.
@@ -51,10 +55,40 @@ fn counts_as(goal: &Goal) -> Option<&'static str> {
     })
 }
 
+/// Play the sequences of these seeds on all cores, and return how often each thing was seen in all of them together.
+/// [`Witness::begin`] forgets everything else between two seeds, so it does not matter which thread plays which.
+fn play_side_by_side(
+    seeds: u64,
+    play: impl Fn(u64, &mut Witness) + Sync,
+) -> HashMap<String, usize> {
+    let next = AtomicU64::new(0);
+    let play_some = || {
+        let mut witness = Witness::default();
+        loop {
+            let seed = next.fetch_add(1, Ordering::Relaxed);
+            if seed >= seeds {
+                return witness.seen;
+            }
+            play(seed, &mut witness);
+        }
+    };
+    let cores = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let mut seen = HashMap::new();
+    thread::scope(|scope| {
+        let threads: Vec<_> = (0..cores).map(|_| scope.spawn(play_some)).collect();
+        for thread in threads {
+            let part = thread.join().unwrap_or_else(|panic| resume_unwind(panic));
+            for (what, count) in part {
+                *seen.entry(what).or_default() += count;
+            }
+        }
+    });
+    seen
+}
+
 #[test]
 fn invariants_hold_in_random_sequences() {
-    let mut witness = Witness::default();
-    for seed in 0..360 {
+    let seen = play_side_by_side(360, |seed, witness| {
         let mut player = Player::new(seed);
         witness.begin(&player);
         for i in 0..80 {
@@ -66,8 +100,8 @@ fn invariants_hold_in_random_sequences() {
             witness.look(&player, turn, &format!("seed {seed}, event {i}"));
         }
         player.end_well();
-        everything_gets_done(&mut player, &mut witness, &format!("seed {seed}"));
-    }
+        everything_gets_done(&mut player, witness, &format!("seed {seed}"));
+    });
     // The sequences are worth nothing if they do not get around.
     for event in [
         "start",
@@ -129,11 +163,11 @@ fn invariants_hold_in_random_sequences() {
         "line reset",
         "line remove",
     ] {
-        let count = witness.seen.get(event).copied().unwrap_or(0);
+        let count = seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }
     for reason in SHUT {
-        let count = witness.seen.get(reason).copied().unwrap_or(0);
+        let count = seen.get(reason).copied().unwrap_or(0);
         assert!(count >= 3, "{reason}: only {count} times");
     }
 }
@@ -141,8 +175,7 @@ fn invariants_hold_in_random_sequences() {
 /// The goals above rarely get as far as a landing that others have to wait for.
 #[test]
 fn invariants_hold_while_goals_land() {
-    let mut witness = Witness::default();
-    for seed in 0..110 {
+    let seen = play_side_by_side(110, |seed, witness| {
         let mut player = Player::landing(seed);
         witness.begin(&player);
         for i in 0..100 {
@@ -159,8 +192,8 @@ fn invariants_hold_while_goals_land() {
             }
         }
         player.end_well();
-        everything_gets_done(&mut player, &mut witness, &format!("landing {seed}"));
-    }
+        everything_gets_done(&mut player, witness, &format!("landing {seed}"));
+    });
     for event in [
         "BEYOND THE LIMIT",
         "URGENT BEYOND THE LIMIT",
@@ -177,11 +210,11 @@ fn invariants_hold_while_goals_land() {
         "BACK AT THE GATE",
         "line fix",
     ] {
-        let count = witness.seen.get(event).copied().unwrap_or(0);
+        let count = seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }
     // Workers seldom get lost here.
-    let count = witness.seen.get("the current step is kept").copied();
+    let count = seen.get("the current step is kept").copied();
     assert!(count >= Some(3), "kept only {count:?} times");
 }
 
