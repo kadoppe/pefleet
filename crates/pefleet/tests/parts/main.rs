@@ -42,6 +42,7 @@ mod reports;
 mod rounds;
 mod settings;
 mod side_by_side;
+mod space;
 mod state;
 mod store;
 mod terminals;

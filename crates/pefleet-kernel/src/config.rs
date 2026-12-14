@@ -27,6 +27,8 @@ pub struct Config {
     pub verify_secs: i64,
     /// May the conditions of a gate open it? Otherwise nobody asks them.
     pub approve_if: bool,
+    /// With fewer bytes free on a disk that goals use, no new one starts. 0 means that nobody looks.
+    pub min_free: u64,
     /// What `{{state}}` stands for in the note of a gate, with `{{id}}` for the ID of the goal. No setting of its own:
     /// it follows from where the state is. Empty if nobody has said it, and then `{{state}}` stays.
     pub goal_state: String,
@@ -51,6 +53,7 @@ impl Default for Config {
             max_errands: 2,
             verify_secs: 15,
             approve_if: true,
+            min_free: 5_000_000_000,
             goal_state: String::new(),
         }
     }

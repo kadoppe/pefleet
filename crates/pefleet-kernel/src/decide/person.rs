@@ -463,6 +463,10 @@ impl Work<'_> {
                     }
                 }
                 Wait::Check => "its own, which has not ended yet".into(),
+                Wait::Disk => {
+                    let shortage = queue.shortage();
+                    shortage.map_or(String::new(), |shortage| shortage.in_words())
+                }
                 Wait::Slot if self.config.max_parallel > 0 => {
                     "only one urgent goal at a time goes beyond the limit".into()
                 }

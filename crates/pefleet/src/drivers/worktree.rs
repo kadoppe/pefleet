@@ -1143,6 +1143,10 @@ impl<T> Told<T> {
 }
 
 impl Workspace for Worktrees {
+    fn root(&self, cwd: &Path) -> PathBuf {
+        self.root_of(cwd)
+    }
+
     fn look(&self, probe: &Probe) -> Option<Look> {
         Some(match self.git.limited(&["--version"], probe) {
             (End::Exited(0), answer) => {
@@ -1386,6 +1390,10 @@ fn last_line(out: &str) -> String {
 pub struct PlainDirectory;
 
 impl Workspace for PlainDirectory {
+    fn root(&self, cwd: &Path) -> PathBuf {
+        cwd.into()
+    }
+
     fn look(&self, _probe: &Probe) -> Option<Look> {
         None
     }

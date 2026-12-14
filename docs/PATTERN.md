@@ -196,6 +196,22 @@ or sent twice. Facts such as the commit of the branch are looked up again, becau
 changed meanwhile. A person hears of it once, and so does the log. A full disk does not take an
 entry either, so the log gets another one when it is over, with the reason.
 
+**A disk that is nearly full** should stop only what would make it worse. Starting a goal makes a new
+worktree, and what is built in there can take gigabytes. A goal under way has its worktree, and when it is
+finished and merged, that goes. So below a limit, no new goal starts, and all others go on. A goal that
+cannot start claims no resource either, or one under way could wait for it.
+
+- The limit is a number of bytes and not a part of the disk. What a worktree takes does not depend on how
+  large the disk is: a tenth of a large server is far too much, and a tenth of a small laptop can be too little.
+- Goals start again only with a fifth more than the limit. With a single number, the first worktree would
+  bring the next shortage.
+- The queue keeps the shortage and when the person was told. So all rounds and commands give the same reason, a
+  restart is no news, and neither is space that goes up and down.
+- The disks of the queue and of the worktrees count. A separate one for temporary files is often small
+  on purpose, and a limit for worktrees would block it for ever.
+- How much the old worktrees take is not said, because adding that up can take minutes. The message only
+  counts them.
+
 **A queue that cannot be read** stops all goals too, for example after a person has edited it and left
 out a comma. A round then does nothing but look again, and the person hears of it once. Most programs
 do not replace a file in one go when they save it, so a single look proves nothing, and nobody hears of

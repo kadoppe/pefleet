@@ -60,6 +60,7 @@ This is what keeps it free of input and output:
 | `daemon.rs` | Which process is the daemon: starting, finding and stopping it |
 | `launch.rs`, `setup.rs` | The worker of a goal, and the command that prepares its worktree |
 | `facts.rs` | Looking up what the kernel asks for, without judging it |
+| `space.rs` | How much room there is on the disks that goals use. Whether it is enough is in `disk.rs` of the kernel |
 | `own.rs` | Asking again whether the files in the state are the person's own, before they are used |
 | `request.rs` | The text that a worker gets |
 | `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |

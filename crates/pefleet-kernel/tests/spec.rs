@@ -597,6 +597,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
     let unstamped = [
         "start",
         "slept",
+        "disk",
         "learned",
         "reject",
         "continue",

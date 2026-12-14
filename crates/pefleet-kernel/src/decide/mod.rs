@@ -3,6 +3,7 @@
 mod change;
 mod check;
 mod conditions;
+mod disk;
 mod goals;
 mod launch;
 mod person;
@@ -41,6 +42,7 @@ pub fn decide(
     match event {
         Event::Start {} => work.start(),
         Event::Slept { secs } => work.slept(*secs),
+        Event::Disk { least } => work.look_at_disk(least.as_ref()),
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
         Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,

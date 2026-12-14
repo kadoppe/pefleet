@@ -1171,7 +1171,8 @@ impl Queue {
         let summary: Vec<String> = groups.map(|g| format!("{}={}", g[0], g.len())).collect();
         Outlook {
             busy: self.active()
-                + self.claimable(config).len()
+                // There can be room on the disk again without a person.
+                + self.with_room().claimable(config).len()
                 + self.open_errands()
                 + checks
                 + asking

@@ -1,5 +1,6 @@
 //! What can happen to a goal. In JSON, an event is an object with its name in `type`.
 
+use crate::disk::Room;
 use crate::effect::What;
 use crate::json::Map;
 use crate::queue::Stamp;
@@ -21,6 +22,12 @@ pub enum Event {
     /// not know.
     Slept {
         secs: i64,
+    },
+    /// Somebody has looked how much room there is. `least` is the disk with the least, or nothing if the system does
+    /// not say.
+    Disk {
+        #[serde(default)]
+        least: Option<Room>,
     },
 
     // --- Launching ---
@@ -352,6 +359,7 @@ impl Event {
             | Event::Remove { .. } => true,
             Event::Start {}
             | Event::Slept { .. }
+            | Event::Disk { .. }
             | Event::Learned { .. }
             | Event::Launched { .. }
             | Event::LaunchFailed { .. }
@@ -598,6 +606,7 @@ impl Event {
             Event::CheckOver { why, .. } => !matches!(why, Over::Crashed | Over::Stuck(_)),
             Event::Start { .. }
             | Event::Slept { .. }
+            | Event::Disk { .. }
             | Event::Observed { .. }
             | Event::StartCheck { .. }
             | Event::Look { .. }

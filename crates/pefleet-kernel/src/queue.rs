@@ -146,6 +146,18 @@ impl Queue {
         self.top.insert("slept".into(), entries.into());
     }
 
+    /// What is beside the goals. Null if there is nothing
+    pub(crate) fn top(&self, key: &str) -> &Value {
+        self.top.get(key).unwrap_or(&Value::Null)
+    }
+    /// The order of the other keys stays.
+    pub(crate) fn set_top(&mut self, key: &str, value: Option<Value>) {
+        match value {
+            Some(value) => drop(self.top.insert(key.into(), value)),
+            None => self.top.retain(|known, _| known != key),
+        }
+    }
+
     /// Keep such entries beyond their goal. Without any, the queue gets no key for them.
     pub(crate) fn keep_opened(&mut self, entries: Vec<Value>) {
         if entries.is_empty() {

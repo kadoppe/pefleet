@@ -69,6 +69,8 @@ setup() {
   export PEFLEET_MAX_PARALLEL=2 PEFLEET_TIMEOUT_MIN=60 PEFLEET_PARK_HOLDS=1
   # Tests work without worktrees by default. Only the worktree tests turn them on, through setup_repo
   export PEFLEET_WORKTREE=0 PEFLEET_REQUIRE_COMMIT=1
+  # The disk of whoever runs the tests can be nearly full
+  export PEFLEET_MIN_FREE_GB=0
   # By default run ends once no goal can progress on its own, so that a test can wait for it to finish.
   # Staying up while goals wait for a person is the real default. Dedicated tests check it with PEFLEET_WAIT_HUMAN=1
   export PEFLEET_WAIT_HUMAN=0

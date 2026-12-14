@@ -18,7 +18,7 @@ use crate::engine::{Engine, Failure, Refused, now, write_entry};
 use crate::project::{self, Standing};
 use crate::settings::Settings;
 use crate::tidy::{self, Pass, Staying};
-use crate::{daemon, facts, files, history, queues, stop, store, verdicts};
+use crate::{daemon, facts, files, history, queues, space, stop, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
@@ -225,9 +225,26 @@ impl Engine {
         next.is_none_or(|goal| goal.id() == id)
     }
 
+    /// Let the kernel know how much room there is on the disks. If it is too little, only goals under way go on.
+    fn look_at_disk(&self) {
+        let Some(queue) = self.look() else {
+            return;
+        };
+        let least = space::least(&self.settings, &queue);
+        let looked = contain(|| {
+            let asked = self.ask(None, &|_| Event::Disk {
+                least: least.clone(),
+            })?;
+            asked.map_or(Ok(()), |settled| self.follow(settled).map(drop))
+        });
+        self.end("looking at the free space", looked);
+    }
+
     /// Start and resume goals as long as there is room.
     fn start_goals(&self) {
         while !self.is_over() {
+            // Before each one, because the worktree of the last one has taken some.
+            self.look_at_disk();
             match contain(|| self.ask(None, &|_| Event::Start {})) {
                 Ok(Some(settled)) => {
                     let id = settled.effects.iter().find_map(|effect| match effect {

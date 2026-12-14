@@ -19,13 +19,14 @@ use std::time::Duration;
 use pefleet_kernel::Config;
 
 use crate::drivers::claude::ClaudeCode;
+use crate::drivers::disk::FileSystems;
 use crate::drivers::git::{self, ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
 use crate::drivers::include::Include;
 use crate::drivers::program::{Program, before_fork};
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{self, PlainDirectory, Worktrees};
-use crate::drivers::{Harness, Limits, Need, Terminal, Tool, Workspace};
+use crate::drivers::{Disk, Harness, Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
@@ -33,7 +34,7 @@ use crate::values::Values;
 
 /// docs/REFERENCE.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other
 /// settings in [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 39] = [
+const DEFAULTS: [(&str, &str); 40] = [
     ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),
@@ -41,6 +42,7 @@ const DEFAULTS: [(&str, &str); 39] = [
     ("PEFLEET_AGENT_ARGS", ""),
     ("PEFLEET_ORCHESTRATE_NAME", ""),
     ("PEFLEET_MAX_PARALLEL", "2"),
+    ("PEFLEET_MIN_FREE_GB", "5"),
     ("PEFLEET_TICK_SECS", "20"),
     ("PEFLEET_WAIT_HUMAN", "1"),
     ("PEFLEET_TIMEOUT_MIN", "60"),
@@ -76,6 +78,8 @@ const DEFAULTS: [(&str, &str); 39] = [
 ];
 
 const HEAD: &str = "HEAD";
+/// As those who sell disks count, and macOS
+const GB: u64 = 1_000_000_000;
 const PROJECT: &str = "PEFLEET_PROJECT";
 const SETUP: &str = "PEFLEET_WORKTREE_SETUP";
 
@@ -505,6 +509,8 @@ pub struct Settings {
     pub stop: Option<&'static AtomicBool>,
     /// How to get a terminal by its name. Only tests want another one.
     pub terminals: Terminals,
+    /// Who knows how much room there is. Only tests want another one.
+    pub disk: &'static dyn Disk,
     merge_after: bool,
     transcripts: Option<PathBuf>,
     transcript_tail: usize,
@@ -601,6 +607,7 @@ impl Settings {
                 max_errands: read.count("PEFLEET_MAX_ERRANDS")?,
                 verify_secs: read.number("PEFLEET_VERIFY_SECS")?,
                 approve_if: read.on("PEFLEET_APPROVE_IF"),
+                min_free: read.count::<u64>("PEFLEET_MIN_FREE_GB")?.saturating_mul(GB),
                 goal_state: files::goal_state_pattern(&home),
             },
             base: read.text(project::BASE),
@@ -619,6 +626,7 @@ impl Settings {
             },
             stop: None,
             terminals: Settings::real_terminal,
+            disk: &FileSystems,
             merge_after: read.on("PEFLEET_MERGE_AFTER"),
             transcripts: read
                 .on("PEFLEET_TRANSCRIPT")

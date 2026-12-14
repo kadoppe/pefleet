@@ -74,6 +74,9 @@ the record goes away, and the log says so. Nothing else happens.
 `slept` is about no goal. It says for how many seconds the machine was asleep, and the key `slept` of the queue keeps that. Every limit for a worker or a check leaves that time out,
 and those for a person do not. `sleep.json` has the cases about it.
 
+`disk` is about no goal either. It says how many bytes are free on the disk with the least room, in `least`, which is missing if nobody knows. With less than `min_free` of `config`, the key `disk` of the queue gets
+`path`, `limit`, `since` and `told_at`, and no goal starts that is `pending`, until a fifth more than the limit is free. If only `told_at` is there, goals start, and it says when a person was last told. `disk.json` has the cases about it.
+
 A verdict from outside has `stop`, with the `gate` and the `since` (the `gate_since` of the stop) that it is for. If `stop` also has `commit`, the verdict counts only
 if the `commit` of the event, where the branch is now, is the same. An event without one is refused then. `verdicts.json` has the cases about it.
 

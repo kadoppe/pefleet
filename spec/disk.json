@@ -1,0 +1,501 @@
+[
+  {
+    "name": "too little room is written down, and a person hears of it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ]
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 4999999999
+      }
+    },
+    "top": {
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "do": [
+      {
+        "log": "WARN little disk space is left: only 4.9 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+      },
+      {
+        "notify": {
+          "title": "pefleet: little disk space is left",
+          "body": "only 4.9 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+        }
+      }
+    ]
+  },
+  {
+    "name": "exactly the limit is enough",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ]
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 5000000000
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "the notice names the command that removes worktrees, if there are some",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/a"
+        },
+        {
+          "id": "b",
+          "prompt": "do a",
+          "status": "done",
+          "worktree": "/w/b"
+        },
+        {
+          "id": "c",
+          "prompt": "do a",
+          "status": "done"
+        },
+        {
+          "id": "d",
+          "prompt": "do a",
+          "status": "gate",
+          "worktree": "/w/d"
+        }
+      ]
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 0
+      }
+    },
+    "top": {
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "do": [
+      {
+        "log": "WARN little disk space is left: only 0 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. `pefleet clean` removes the worktrees of 2 done goals. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+      },
+      {
+        "notify": {
+          "title": "pefleet: little disk space is left",
+          "body": "only 0 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. `pefleet clean` removes the worktrees of 2 done goals. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+        }
+      }
+    ]
+  },
+  {
+    "name": "the same shortage is told once",
+    "now": 20000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 1000000000
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "a little more than the limit does not end it",
+    "now": 20000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 5999999999
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "a fifth more than the limit ends it",
+    "now": 20000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 6000000000
+      }
+    },
+    "top": {
+      "disk": {
+        "told_at": 10000
+      }
+    },
+    "do": [
+      {
+        "log": "INFO new goals can start again after 2h46m, in which little disk space was left"
+      }
+    ]
+  },
+  {
+    "name": "the queue keeps when a person was told",
+    "now": 10600,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 6000000000
+      }
+    },
+    "top": {
+      "disk": {
+        "told_at": 10000
+      }
+    },
+    "do": [
+      {
+        "log": "INFO new goals can start again after 10m00s, in which little disk space was left"
+      }
+    ]
+  },
+  {
+    "name": "another one within an hour is only for the log",
+    "now": 13599,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 1000000000
+      }
+    },
+    "top": {
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 13599,
+        "told_at": 10000
+      }
+    },
+    "do": [
+      {
+        "log": "INFO little disk space is left: only 1 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+      }
+    ]
+  },
+  {
+    "name": "after an hour, a person hears of another one",
+    "now": 13600,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 1000000000
+      }
+    },
+    "top": {
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 13600,
+        "told_at": 13600
+      }
+    },
+    "do": [
+      {
+        "log": "WARN little disk space is left: only 1 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+      },
+      {
+        "notify": {
+          "title": "pefleet: little disk space is left",
+          "body": "only 1 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+        }
+      }
+    ]
+  },
+  {
+    "name": "if nobody knows how much is free, goals start",
+    "now": 20000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk"
+    },
+    "top": {
+      "disk": {
+        "told_at": 10000
+      }
+    },
+    "do": [
+      {
+        "log": "INFO new goals can start again after 2h46m, in which little disk space was left"
+      }
+    ]
+  },
+  {
+    "name": "with a limit of 0, it does not matter how much is free",
+    "config": {
+      "min_free": 0
+    },
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ]
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/w",
+        "free": 0
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "another limit or another disk is written down, and nobody is told again",
+    "config": {
+      "min_free": 10000000000
+    },
+    "now": 20000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "least": {
+        "path": "/x",
+        "free": 1000000000
+      }
+    },
+    "top": {
+      "disk": {
+        "path": "/x",
+        "limit": 10000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "a goal that has not started does not start with too little room",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "urgent_at": 9000
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 9000,
+        "told_at": 9000
+      }
+    },
+    "event": {
+      "type": "start"
+    },
+    "do": []
+  },
+  {
+    "name": "one that is under way goes on, and an urgent one that cannot start does not keep its resource",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending",
+          "urgent_at": 9000,
+          "resources": [
+            "db"
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do a",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {
+              "name": "one",
+              "prompt": "x"
+            },
+            {
+              "name": "two",
+              "prompt": "y",
+              "resources": [
+                "db"
+              ]
+            }
+          ]
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 9000,
+        "told_at": 9000
+      }
+    },
+    "event": {
+      "type": "start"
+    },
+    "change": {
+      "b": {
+        "set": {
+          "status": "launching",
+          "claimed_at": 10000
+        }
+      }
+    },
+    "do": [
+      {
+        "launch": {
+          "goal": "b"
+        }
+      }
+    ]
+  }
+]

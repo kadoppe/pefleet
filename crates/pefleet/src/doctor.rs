@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
+use pefleet_kernel::disk::{Room, in_gb};
 use pefleet_kernel::json::items;
 use pefleet_kernel::queue::is_of_newer;
 use pefleet_kernel::{Goal, Queue, Status};
@@ -18,7 +19,7 @@ use crate::options::Done;
 use crate::place::{self, logical};
 use crate::request::Requests;
 use crate::scratch::Scratch;
-use crate::{allow, conf, daemon, facts, files, launch, queue_check, stop, tracker};
+use crate::{allow, conf, daemon, facts, files, launch, queue_check, space, stop, tracker};
 
 /// How long a terminal, an agent or another program may take to answer. Only the questions about a repository have no
 /// limit, as in a launch.
@@ -190,6 +191,9 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
     if let Some(obstacle) = allow::stops(settings) {
         report.add(Scope::Every, obstacle);
     }
+    if let Some(queue) = &queue {
+        look_at_disk(engine, queue, &mut report);
+    }
     look_at_terminals(engine, probe, &unfinished, &mut report);
     let agent = settings.harness().look(probe);
     let answers = matches!(agent, Look::Fine(_));
@@ -275,6 +279,23 @@ fn look_at_queue(engine: &Engine, conf_is_fine: bool, report: &mut Report) -> Op
         }
         // It ends with one of those two.
         Err(Failure::Usage | Failure::Exit(_)) => None,
+    }
+}
+
+/// Asked anew, because no round may have looked since somebody has made room.
+fn look_at_disk(engine: &Engine, queue: &Queue, report: &mut Report) {
+    let config = &engine.settings.kernel;
+    let Some(Room { path, free }) = space::least(&engine.settings, queue) else {
+        return;
+    };
+    if queue.is_too_little(free, config) {
+        let free = in_gb(free);
+        let needed = in_gb(queue.enough_room(config));
+        let why = format!(
+            "only {free} are free on the disk of {path}. No new goal starts with less than {needed}, and those under way go on"
+        );
+        let repair = format!("make room there. {}", queue.how_to_make_room());
+        report.add(Scope::Every, Obstacle { why, repair });
     }
 }
 
