@@ -172,6 +172,7 @@ fn a_daemon_that_was_killed_ran_until_a_goal_last_went_on_by_itself() {
     );
     let run = |pid, limit, from, to| Run {
         pid,
+        version: Some("0.7.0".into()),
         limit,
         from,
         to,
