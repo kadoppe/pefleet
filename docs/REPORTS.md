@@ -198,11 +198,11 @@ If the queue cannot be read, the view stays as it was for up to 3 seconds, becau
 
 `d` shows what the branch of a goal has changed since it left the branch that the work goes to, in the pager that you have set for git. When you close the pager, the view comes back as it was.
 
-- Changes that are not committed yet are not in there. If there are no others, you are told so.
-- Many pagers end by themselves if everything fits on the screen. So if the pager ends within 2 seconds, or if git fails, press any key to go back.
+- Changes that are not committed yet are not in there, and after a merge there are none any more. If there is nothing to show, you are told so.
+- Many pagers end by themselves if everything fits on the screen. So if the pager ends within 2 seconds, or if git fails, press any key to go back. If git itself needs longer than that for a short diff, the view can come back too early. Press `d` again then.
 - `d` does nothing for a goal without a worktree, such as one that has not started.
 - It changes nothing, and takes no lock that could be in the way of the worker. It does not use a program that you have set with `diff.external`, but the pager can be one such as `delta`.
-- With `--from FILE`, git looks at the directory that the file names, so this only works on the computer that the file is from.
+- With `--from FILE`, git looks at the directory that the file names, so this only works on the computer that the file is from. git uses the settings of that repository, which can start programs, so do not press `d` with a file that you do not trust.
 - If `top` is told to end by a signal, it does so when you close the pager.
 
 ### Several queues

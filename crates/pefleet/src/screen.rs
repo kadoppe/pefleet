@@ -586,15 +586,20 @@ impl Screen {
         let deaf = stop::Deaf::to_keys();
         give_back();
         let text = work();
+        // Somebody has stopped this together with the program, and has ended both from the shell. The terminal is that of
+        // the shell then, and to touch it would stop this again.
+        if self.is_told_to_end() && !self.is_in_front() {
+            return Err("told to end".into());
+        }
         self.take_keys_at_once()?;
         drop(deaf);
         // SAFETY: this takes plain numbers.
         unsafe { libc::tcflush(self.input, libc::TCIFLUSH) };
         self.typed.clear();
         self.shown = None;
-        // What a pager changes, in case it could not undo it: colors, the keys, the mouse, the cursor
-        self.write("\x1b[0m\x1b[?1l\x1b>\x1b[?1000l\x1b[?1006l\x1b[?7h\x1b[?25h")?;
+        self.write(USUAL)?;
         if let Some(text) = text {
+            let text = text.replace(char::is_control, " ");
             let between = if text.is_empty() { "" } else { "\r\n" };
             self.write(&format!(
                 "\r\n{text}{between}\x1b[7mPress any key to go back\x1b[0m"
@@ -710,6 +715,13 @@ impl Screen {
         }
     }
 
+    /// Does the terminal listen to this process, and not to another job of the shell? Also true if the shell has no jobs.
+    fn is_in_front(&self) -> bool {
+        // SAFETY: both only return a number.
+        let (front, own) = unsafe { (libc::tcgetpgrp(self.input), libc::getpgrp()) };
+        front == -1 || front == own
+    }
+
     /// Has a signal told pefleet to end?
     pub fn is_told_to_end(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
@@ -797,14 +809,17 @@ fn open() -> std::sync::MutexGuard<'static, Option<Open>> {
     OPEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Takes back what this or a pager that was killed has changed: colors, the keys, the mouse, the end of a line, the cursor
+const USUAL: &str = "\x1b[0m\x1b[?1l\x1b>\x1b[?1000l\x1b[?1006l\x1b[?7h\x1b[?25h";
+
 /// Make the terminal as it was. Does nothing the second time.
 fn give_back() {
     let Some(open) = open().take() else { return };
     // SAFETY: these take plain numbers. If the terminal does not take what is still on its way to it, that has to go, or
     // the next lines would wait for it forever.
     unsafe { libc::tcflush(open.output, libc::TCOFLUSH) };
-    let end = "\x1b[?2026l\x1b[0m\x1b[?7h\x1b[?25h\x1b[?1049l";
-    let _ = send(open.output, end, None);
+    let end = format!("\x1b[?2026l{USUAL}\x1b[?1049l");
+    let _ = send(open.output, &end, None);
     // What was typed and not read goes away, so that it does not end up in the shell.
     // SAFETY: the pointer is valid for the time of the call, and the system has filled in what is behind it.
     unsafe {

@@ -5,6 +5,7 @@ mod common;
 use std::fs;
 use std::io::Write;
 use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::panic;
 use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
@@ -284,22 +285,34 @@ echo $$ > "$STUB/git.pid"
     script(&stage.agents().join("git"), &text);
 }
 
+/// The control character must not get to the terminal.
+const BETWEEN: &str = "main...b\x07";
+
 /// `top` with the details of a goal, whose diff is on its way
 fn with_a_diff(stage: &Stage, pty: &mut Pty, more: &[(&str, &str)]) -> Child {
+    let file = file_with_diffs(stage);
+    let top = pty.start_with(stage, &["--from", &file], more);
+    open_a_diff(pty);
+    top
+}
+
+fn file_with_diffs(stage: &Stage) -> String {
     let mut object: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(object(stage)).unwrap()).unwrap();
     for goal in object["goals"].as_array_mut().unwrap() {
-        goal["diff"] = json!(["git", "-C", "/w", "diff", "main...b"]);
+        goal["diff"] = json!(["git", "-C", "/w", "diff", BETWEEN]);
     }
     let file = stage.dir.join("diff.json");
     write(&file, &object.to_string());
-    let top = pty.start_with(stage, &["--from", file.to_str().unwrap()], more);
+    file.to_str().unwrap().into()
+}
+
+fn open_a_diff(pty: &mut Pty) {
     pty.wait_until_it_shows("QUEUE");
     pty.keys.write_all(b"\x1b[B\r").unwrap();
     pty.wait_until_it_shows("esc back");
     // The second key is from before the diff, so it must not end the view.
     pty.keys.write_all(b"dq").unwrap();
-    top
 }
 
 /// The view is there again with what was open, and gives back the terminal as it was before all of this.
@@ -341,8 +354,8 @@ fn a_diff_gets_the_terminal_until_the_person_closes_it() {
     assert_eq!(
         stage.calls("git.log"),
         [
-            "locks=0 dir= -C /w diff --no-ext-diff --quiet main...b --",
-            "locks=0 dir= -C /w diff --no-ext-diff main...b --"
+            "locks=0 dir= -C /w -c safe.bareRepository=explicit diff --no-ext-diff --quiet main...b\x07 --",
+            "locks=0 dir= -C /w -c safe.bareRepository=explicit diff --no-ext-diff main...b\x07 --"
         ]
     );
 }
@@ -352,7 +365,7 @@ fn what_nobody_could_read_yet_stays_until_a_key() {
     for (changes, show, shown) in [
         (1, "echo 'THE DIFF'", "THE DIFF"),
         (1, "echo 'fatal: no'; exit 128", "fatal: no"),
-        (0, "", "main...b has no changes"),
+        (0, "", "main...b  has no changes"),
     ] {
         let stage = Stage::new();
         fake_git(&stage, changes, show);
@@ -387,8 +400,8 @@ fn the_terminal_is_right_after_a_pager_that_could_not_clean_up() {
         .unwrap();
     // SAFETY: `top` has started this process and waits for it, so the number still belongs to it.
     unsafe { libc::kill(pid, libc::SIGKILL) };
-    pty.wait_for(ANY_KEY);
-    pty.wait_for("\x1b[?1l");
+    // It does not matter whether the view waits for a key, which depends on how fast this was.
+    pty.wait_for_times("\x1b[?1000l", 2);
     pty.keys.write_all(b" ").unwrap();
     comes_back(top, &mut pty, &before);
 }
@@ -410,7 +423,11 @@ fn without_git_the_view_says_so_and_comes_back() {
 #[test]
 fn a_signal_to_end_counts_once_the_pager_is_closed() {
     let stage = Stage::new();
-    fake_git(&stage, 1, "echo 'THE DIFF'; read -r");
+    fake_git(
+        &stage,
+        1,
+        "echo 'THE DIFF'; read -r; stty raw -echo <&1; kill -9 $$",
+    );
     let mut pty = Pty::new();
     let before = pty.settings();
     let mut top = with_a_diff(&stage, &mut pty, &[]);
@@ -422,7 +439,57 @@ fn a_signal_to_end_counts_once_the_pager_is_closed() {
     pty.keys.write_all(b"\n").unwrap();
     assert_eq!(top.wait().unwrap().code(), Some(143));
     assert_eq!(pty.settings(), before);
+    // Also what the pager could not undo
+    pty.wait_for_times("\x1b[?1l", 2);
     assert_eq!(pty.text().matches(BEGIN).count(), 1);
+}
+
+#[test]
+fn a_shell_can_stop_the_pager_and_go_on_with_it_or_end_it() {
+    let stage = Stage::new();
+    fake_git(&stage, 1, "echo 'THE DIFF'; while :; do read -r; done");
+    let mut pty = Pty::new();
+    let mut shell = stage.command("bash", "herdr");
+    shell.args(["--norc", "--noprofile", "-i"]);
+    pty.give_to(&mut shell);
+    shell.stderr(pty.inside.try_clone().unwrap());
+    // SAFETY: both are allowed between fork and exec, and touch no memory.
+    unsafe {
+        shell.pre_exec(|| {
+            let is_own = libc::setsid() != -1 && libc::ioctl(0, libc::TIOCSCTTY as _, 0) != -1;
+            is_own
+                .then_some(())
+                .ok_or_else(std::io::Error::last_os_error)
+        });
+    }
+    let mut shell = shell.spawn().unwrap();
+    let top = format!(
+        "{} top --from {}\n",
+        common::executable().display(),
+        file_with_diffs(&stage)
+    );
+    pty.keys.write_all(top.as_bytes()).unwrap();
+    pty.wait_for(BEGIN);
+    open_a_diff(&mut pty);
+    pty.wait_for("THE DIFF");
+    pty.keys.write_all(b"\x1a").unwrap();
+    pty.wait_for("Stopped");
+    pty.keys.write_all(b"fg\n").unwrap();
+    // The shell says which job goes on.
+    pty.wait_for_times("top --from", 3);
+    thread::sleep(Duration::from_millis(300));
+    pty.keys.write_all(b"\x1a").unwrap();
+    pty.wait_for_times("Stopped", 2);
+    pty.keys.write_all(b"kill %1\n").unwrap();
+    // The shell says how a job has ended before its next prompt.
+    let end = Instant::now() + Duration::from_secs(20);
+    while !pty.text().contains("Exit 143") {
+        assert!(Instant::now() < end, "it is still there: {:?}", pty.text());
+        pty.keys.write_all(b"\n").unwrap();
+        thread::sleep(Duration::from_millis(100));
+    }
+    pty.keys.write_all(b"exit\n").unwrap();
+    assert!(shell.wait().is_ok());
 }
 
 /// What is read can be on a disk that does not answer.

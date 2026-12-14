@@ -75,14 +75,21 @@ impl Repo<'_> {
         git.env
             .push(("GIT_OPTIONAL_LOCKS".into(), Some("0".into())));
         let run = |options: &[&str]| {
-            let args = [&["diff", "--no-ext-diff"], options, &[between, "--"]].concat();
+            // Files in a project can look like a bare repository, with settings that start programs. A worktree is none.
+            let first = [
+                "-c",
+                "safe.bareRepository=explicit",
+                "diff",
+                "--no-ext-diff",
+            ];
+            let args = [&first, options, &[between, "--"]].concat();
             git.on_terminal(&self.args(&args))
         };
         // A pager with nothing in it would not say why.
         match run(&["--quiet"]).map(|status| status.code()) {
             Ok(Some(0)) => {
                 return Some(format!(
-                    "{between} has no changes. What is not committed yet is not in there."
+                    "{between} has no changes. Nothing is committed yet, or it is merged already."
                 ));
             }
             Ok(Some(1)) => {}
