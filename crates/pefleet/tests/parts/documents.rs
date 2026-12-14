@@ -264,3 +264,25 @@ fn the_settings_of_the_shipped_extensions_are_on_a_page() {
     let missing: Vec<_> = names.iter().filter(|name| !docs.contains(*name)).collect();
     assert!(missing.is_empty(), "on no page in docs/: {missing:?}");
 }
+
+/// GitHub shows the drawing as an image, where no script runs and nothing is fetched. A name without its keyframes would
+/// leave a part of the story standing from the beginning, and an animation with another length would drift away.
+#[test]
+fn the_drawing_in_the_readme_stands_alone() {
+    let drawing = read(&root().join("docs/story.svg"));
+    let rest = drawing.replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
+    for outside in ["<script", "<foreignObject", "://", "@import", "@font-face"] {
+        assert!(!rest.contains(outside), "{outside} in docs/story.svg");
+    }
+    let (still, moving) = drawing
+        .split_once("@media (prefers-reduced-motion: no-preference)")
+        .expect("nothing is said about people who want less motion");
+    assert!(!still.contains("animation:") && !still.contains("animation-name:"));
+    assert_eq!(moving.matches("animation: ").count(), 1);
+    let names = between(moving, "animation-name: ", ' ');
+    assert!(!names.is_empty());
+    for name in names {
+        let frames = format!("@keyframes {name} {{");
+        assert_eq!(moving.matches(&frames).count(), 1, "{frames}");
+    }
+}
