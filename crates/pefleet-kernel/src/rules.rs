@@ -5,6 +5,7 @@ use crate::config::Config;
 use crate::event::{By, Origin};
 use crate::json::{Map, alt, get, int, items, same, text, truthy, unique};
 use crate::queue::{Duty, Goal, Queue, Step, minutes, object_at};
+use crate::sleeps::Sleeps;
 use crate::status::{Phase, Status, Time};
 use crate::waits::{Wait, sorted};
 use serde::Serialize;
@@ -37,7 +38,7 @@ pub(crate) fn full(taken: impl Iterator<Item = String>, config: &Config) -> Vec<
     full.map(|same| same[0].clone()).collect()
 }
 
-fn strings(value: &Value) -> impl Iterator<Item = String> {
+pub(crate) fn strings(value: &Value) -> impl Iterator<Item = String> {
     items(value).iter().map(text)
 }
 
@@ -268,7 +269,7 @@ impl Goal {
                 artifacts: none.clone(),
                 checks: alt(gate("watch_checks"), &none).clone(),
                 timeout_min: self.get("timeout_min").clone(),
-                push: self.steps_so_far().any(|s| s.flag("push")),
+                push: self.may_have_pushed(),
                 any_branch: self.may_stray(),
             };
         }
@@ -381,9 +382,10 @@ impl Goal {
 
     /// For how long the worker has been silent. Counts from the last record, the request or the nudge,
     /// whichever is newest. Otherwise the age of older records would count as a stall right after a request.
-    pub fn silence(&self, last_record: Time, now: Time) -> i64 {
+    /// The time that the machine slept is no silence.
+    pub fn silence(&self, last_record: Time, now: Time, sleeps: &Sleeps) -> i64 {
         let asked = self.int("started_at").max(self.int("nudged_at"));
-        (now - last_record.max(asked)).max(0)
+        sleeps.awake(last_record.max(asked), now)
     }
 
     /// Since when the worker has been seen at a dialog, if it is. During a check of its result, that does not matter.
@@ -1045,11 +1047,12 @@ mod tests {
             Value::Object(map) => Goal(map),
             _ => unreachable!(),
         };
+        let none = Sleeps::default();
         let asked = goal(json!({"id": "a", "started_at": 100}));
-        assert_eq!(asked.silence(150, 160), 10);
-        assert_eq!(asked.silence(50, 160), 60);
+        assert_eq!(asked.silence(150, 160, &none), 10);
+        assert_eq!(asked.silence(50, 160, &none), 60);
         let nudged = goal(json!({"id": "a", "started_at": 100, "nudged_at": 155}));
-        assert_eq!(nudged.silence(150, 160), 5);
-        assert_eq!(nudged.silence(170, 160), 0);
+        assert_eq!(nudged.silence(150, 160, &none), 5);
+        assert_eq!(nudged.silence(170, 160, &none), 0);
     }
 }

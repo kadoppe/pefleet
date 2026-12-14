@@ -2289,7 +2289,7 @@
       ]
     },
     "event": {"type": "reset", "goal": "a"},
-    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["step", "reached", "conditions"]}},
+    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000, "reset_at": 10000}, "unset": ["step", "reached", "conditions"]}},
     "do": [{"log": "MARK a: set to pending by a person"}]
   },
   {

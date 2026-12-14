@@ -2,6 +2,7 @@
 
 mod adopt;
 mod allow;
+mod asleep;
 mod author;
 pub mod chain;
 mod change;
@@ -39,6 +40,7 @@ mod shown;
 pub mod state;
 pub mod stop;
 pub mod store;
+mod tidy;
 mod times;
 mod tokens;
 mod top;

@@ -7,11 +7,11 @@ use std::path::{Path, PathBuf};
 
 use pefleet_kernel::json::alt;
 use pefleet_kernel::text::agent_name;
-use pefleet_kernel::{Facts, Goal, Need, Record, Screen, Time, Transcript, Worker as State};
+use pefleet_kernel::{Facts, Goal, Need, Queue, Record, Screen, Time, Transcript, Worker as State};
 
 use crate::drivers::git::Repo;
 use crate::drivers::processes::Processes;
-use crate::drivers::{Harness, Place, Presence, Status, Terminal, Worker, Workspace};
+use crate::drivers::{Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace};
 use crate::request::{DONE_MARK, HUMAN_MARK, Requests};
 use crate::settings::Settings;
 
@@ -72,6 +72,17 @@ pub fn without_terminal(settings: &Settings, goal: &Goal) -> Option<String> {
     missing.then(|| format!("there is no terminal called {name}"))
 }
 
+/// See [`Terminal::stranger`]. A terminal that does not exist does not answer.
+pub fn stranger(settings: &Settings, goal: &Goal) -> Result<Option<String>, NoAnswer> {
+    let terminal = terminal(settings, goal).ok_or(NoAnswer)?;
+    terminal.stranger(&Handle::of(goal).worker())
+}
+
+/// Why nobody knows what the worker does, after [`Presence::NoAnswer`]
+pub fn why_silent(settings: &Settings, goal: &Goal) -> String {
+    without_terminal(settings, goal).unwrap_or_else(|| NO_ANSWER.into())
+}
+
 /// The record of the session that got the current request
 pub fn session(harness: &dyn Harness, goal: &Goal) -> Option<PathBuf> {
     let token = goal.text("token")?;
@@ -82,9 +93,9 @@ pub fn session(harness: &dyn Harness, goal: &Goal) -> Option<PathBuf> {
 }
 
 /// For how long the worker has been silent, in seconds. `None` if nobody knows.
-pub fn silence(harness: &dyn Harness, goal: &Goal, now: Time) -> Option<i64> {
+pub fn silence(harness: &dyn Harness, queue: &Queue, goal: &Goal, now: Time) -> Option<i64> {
     let last = harness.last_record(&session(harness, goal)?)?;
-    Some(goal.silence(last, now))
+    Some(goal.silence(last, now, &queue.sleeps()))
 }
 
 /// The commit of the branch of a goal, or nothing. The worktree may be on another branch.

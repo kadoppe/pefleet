@@ -14,7 +14,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change the program.
 
 ## Building and testing
 
-You need Rust 1.88 or later, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
+You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
 
 ```bash
 # The parts of the program
@@ -251,6 +251,7 @@ tests/fake-tmux              stand-in for tmux
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
+tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system
 tests/fake-stty              stand-in for stty
 tests/fake-notify            stand-in for the notification program
 ```

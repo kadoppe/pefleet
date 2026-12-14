@@ -257,6 +257,7 @@ impl Work<'_> {
             goal: &goal,
             facts,
             config: self.config,
+            sleeps: self.queue.sleeps(),
             now: self.now,
         };
         if let Err(why) = look.park_ready()? {
@@ -459,6 +460,7 @@ impl Work<'_> {
                 "park_reason",
                 "done_ready_at",
                 "released",
+                "kept",
                 "conditions",
                 "look",
             ]);
@@ -468,6 +470,10 @@ impl Work<'_> {
             }
             if status == "pending" {
                 g.leave_stop();
+                // What was committed before says nothing about the work that begins now.
+                if !g.get("base_commit").is_null() {
+                    g.set("reset_at", now);
+                }
                 g.del(&[
                     "step",
                     "prompted_step",
@@ -475,6 +481,9 @@ impl Work<'_> {
                     "attempts",
                     "check_state",
                     "warnings",
+                    "cleaned_at",
+                    "cleaning",
+                    "tidied",
                 ]);
             } else {
                 g.forget_later_arrivals();

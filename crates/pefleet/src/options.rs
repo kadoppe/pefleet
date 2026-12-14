@@ -19,6 +19,36 @@ pub fn told<T>(why: impl Into<String>) -> Result<T, Failure> {
     Err(Failure::Told(why.into()))
 }
 
+/// Goals that were over leave their files behind, and prompts of other goals may name those. So a new goal must not
+/// take them over.
+pub fn unused(settings: &Settings, id: &str) -> Done {
+    let Some(notes) = files::left_behind(settings, id) else {
+        return Ok(());
+    };
+    let (notes, rm) = (notes.display(), settings.command(&format!("rm {id}")));
+    told(format!(
+        "{id} was finished before, and its notes are in {notes}. Use another ID, or delete them with: {rm}"
+    ))
+}
+
+/// The problems of a goal that is new or was changed. If it builds on a goal that has left the queue by itself, say what to do.
+pub fn explained(settings: &Settings, failure: Failure, after: &[String]) -> Failure {
+    let Failure::Lines(mut lines) = failure else {
+        return failure;
+    };
+    for dependency in after {
+        let id = dependency.split('@').next().unwrap_or_default();
+        let unknown = lines.contains(&format!("unknown goal in after: {dependency}"));
+        if let Some(notes) = files::left_behind(settings, id).filter(|_| unknown) {
+            lines += &format!(
+                "\n{id} is finished and has left the queue (see {}). Leave it out of --after, and make sure that the goal starts from a branch with its work (--base)",
+                notes.join("goal.json").display()
+            );
+        }
+    }
+    Failure::Lines(lines)
+}
+
 pub fn need_queue(engine: &Engine) -> Done {
     if engine.store.path.is_file() {
         return Ok(());

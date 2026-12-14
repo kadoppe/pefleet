@@ -1,6 +1,9 @@
 //! Goals with a worktree of their own
 
-use crate::scene::play;
+use std::thread::sleep;
+use std::time::Duration;
+
+use crate::scene::{Scene, play, play_on_one_terminal};
 
 #[test]
 fn clean_removes_the_worktree_of_a_done_goal_and_keeps_its_branch() {
@@ -25,5 +28,380 @@ fn clean_removes_the_worktree_of_a_done_goal_and_keeps_its_branch() {
 
         s.refused("clean b");
         assert!(s.worktree("b").exists());
+    });
+}
+
+/// Goals that are done, each with a commit of its own that is merged
+fn merged(s: &mut Scene, ids: &[&str]) {
+    s.repository();
+    s.set("PEFLEET_WATCH_SECS", "0");
+    // A round stops cleaning up after this time. Here it has to get to the end also on a busy computer.
+    s.set("PEFLEET_TICK_SECS", "60");
+    for id in ids {
+        s.run(&format!("add {id} 'goal {id}'"));
+        s.behave(id, &format!("commit:{id}.txt"));
+    }
+    s.run("tick");
+    s.run("tick");
+    for id in ids {
+        assert_eq!(s.status(id), "done");
+        s.git(&format!("merge -q --no-edit pefleet/{id}"));
+    }
+}
+
+#[track_caller]
+fn is_whole(s: &Scene, id: &str) {
+    assert!(s.worktree(id).join(format!("{id}.txt")).exists());
+    assert_eq!(s.status(id), "done");
+    assert!(!s.tip(&format!("pefleet/{id}")).is_empty());
+    assert!(!s.goal_dir(id).join("goal.json").exists());
+}
+
+#[track_caller]
+fn has_gone(s: &Scene, id: &str) {
+    assert!(!s.worktree(id).exists());
+    assert!(!s.has_branch(&format!("pefleet/{id}")));
+    assert!(s.has_left(id));
+}
+
+#[test]
+fn cleaning_up_waits_for_a_terminal_that_does_not_answer() {
+    play(|s| {
+        merged(s, &["a"]);
+        s.terminal_answers(false);
+        s.run("tick");
+        s.run("tick");
+        is_whole(s, "a");
+        let said = s.run("list");
+        assert!(said.contains("the terminal does not answer"), "{said}");
+        assert_eq!((s.closed(), s.notices()), (0, 0));
+        s.refused("clean a");
+        is_whole(s, "a");
+
+        s.terminal_answers(true);
+        s.run("tick");
+        has_gone(s, "a");
+    });
+}
+
+/// The worker would go on in a directory that is gone.
+#[test]
+fn a_worktree_stays_if_the_place_of_its_worker_cannot_be_closed() {
+    play(|s| {
+        merged(s, &["a", "b"]);
+        // It answers when it is asked about the worker, and then no more.
+        s.on_close("touch \"$STUB/unreachable\"; exit 1");
+        s.run("tick");
+        is_whole(s, "a");
+        is_whole(s, "b");
+        assert_eq!(s.notices(), 0, "a terminal comes back by itself");
+
+        s.terminal_answers(true);
+        s.on_close("exit 1");
+        let said = s.refused("clean a");
+        assert!(said.contains("does not close its place"), "{said}");
+        is_whole(s, "a");
+
+        s.on_close("exit 0");
+        s.run("tidy");
+        has_gone(s, "a");
+        has_gone(s, "b");
+    });
+}
+
+#[test]
+fn a_worker_that_is_gone_does_not_keep_its_worktree() {
+    play(|s| {
+        merged(s, &["a"]);
+        s.worker_exits("a");
+        s.on_close("exit 1");
+        s.run("tick");
+        has_gone(s, "a");
+    });
+}
+
+/// What git would refuse is found out before, so that the worker keeps its place.
+#[test]
+fn the_place_stays_open_if_the_worktree_stays() {
+    play(|s| {
+        merged(s, &["a"]);
+        let worktree = s.worktree("a");
+        s.git(&format!("worktree lock '{}'", worktree.display()));
+        s.run("tick");
+        is_whole(s, "a");
+        assert_eq!(s.closed(), 0);
+        assert!(s.run("list").contains("kept: it is locked"));
+        s.refused("clean a");
+        assert_eq!(s.closed(), 0);
+
+        s.git(&format!("worktree unlock '{}'", worktree.display()));
+        s.run("clean a");
+        assert!(!worktree.exists());
+    });
+}
+
+#[test]
+fn a_goal_that_was_cleaned_up_stays_in_the_history() {
+    play(|s| {
+        merged(s, &["a"]);
+        s.run("tick");
+        has_gone(s, "a");
+        let state: serde_json::Value = serde_json::from_str(&s.run("state")).unwrap();
+        assert!(state["goals"].as_array().unwrap().is_empty());
+        assert!(state["done"].to_string().contains("\"a\""), "{state}");
+    });
+}
+
+#[test]
+fn the_daemon_stays_until_the_terminal_answers() {
+    play(|s| {
+        merged(s, &["a"]);
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.set("PEFLEET_TICK_SECS", "0.2");
+        s.terminal_answers(false);
+        let mut daemon = s.daemon();
+        s.wait_until("the log says why it stays", || {
+            let log = s.log();
+            log.contains("cannot be cleaned up yet: a (in main, the terminal does not answer)")
+        });
+        assert!(daemon.is_running());
+        is_whole(s, "a");
+
+        s.terminal_answers(true);
+        assert_eq!(daemon.ends(), Some(0));
+        has_gone(s, "a");
+    });
+}
+
+/// The name of an agent goes away when a person renames it, or ends it and starts another one in its place.
+#[test]
+fn a_place_that_somebody_uses_is_not_closed() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        let pane = s.goal("a")["pane"].as_str().unwrap().to_string();
+        s.agent_is_now("a", "mine", &pane);
+        s.agent_is_now("b", "pf-b", "w77:p1");
+        s.run("tick");
+        is_whole(s, "a");
+        is_whole(s, "b");
+        let said = s.run("list");
+        assert!(said.contains("in main, another agent is in its place"));
+        assert!(said.contains("in main, its worker is in another workspace"));
+        s.refused("clean a");
+        s.refused("clean b");
+        is_whole(s, "a");
+        is_whole(s, "b");
+        assert_eq!(s.closed(), 0);
+    });
+}
+
+#[test]
+fn a_goal_that_a_person_resets_while_its_place_closes_keeps_its_worktree() {
+    play(|s| {
+        merged(s, &["a"]);
+        s.behave("a", "working");
+        s.on_close("\"$PEFLEET\" reset a");
+        s.run("tick");
+        assert_eq!(s.closed(), 1);
+        assert!(s.worktree("a").join("a.txt").exists());
+        assert_eq!(s.status("a"), "pending");
+        assert!(!s.log().contains("KEEP"));
+    });
+}
+
+/// The commit is on the branch, so nothing is lost. But no person has said that this goal is over.
+#[test]
+fn a_goal_that_gets_a_commit_while_its_worktree_goes_does_not_leave() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        let commit = "git -C '{}' commit -q --allow-empty -m late";
+        s.on_close(&commit.replace("{}", s.worktree("a").to_str().unwrap()));
+        s.run("tick");
+        s.run("tick");
+        assert!(!s.worktree("a").exists());
+        assert_eq!(s.status("a"), "done");
+        assert!(s.has_branch("pefleet/a"));
+        assert!(s.run("list").contains("not in main any more"));
+
+        s.run("clean a");
+        s.run("tick");
+        assert!(s.has_left("a") && s.has_branch("pefleet/a"));
+    });
+}
+
+/// The worker is idle, and closing its place would also end the agent next to it.
+#[test]
+fn a_place_with_another_agent_next_to_the_worker_is_not_closed() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        let pane = s.goal("a")["pane"].as_str().unwrap().to_string();
+        let next_to_it = pane.replace(":p1", ":p2");
+        assert_ne!(pane, next_to_it);
+        s.agent_comes("mine", &next_to_it);
+        s.run("tick");
+        is_whole(s, "a");
+        assert_eq!(s.closed(), 0);
+        assert!(s.run("list").contains("another agent is in its place"));
+    });
+}
+
+#[test]
+fn a_goal_on_the_branch_of_a_person_does_not_leave_either_after_a_late_commit() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.set("PEFLEET_TICK_SECS", "60");
+        s.git("branch mine");
+        s.run("add a A --branch mine");
+        s.behave("a", "commit:a.txt");
+        s.run("tick");
+        s.run("tick");
+        s.git("merge -q --no-edit mine");
+        let commit = "git -C '{}' commit -q --allow-empty -m late";
+        s.on_close(&commit.replace("{}", s.worktree("a").to_str().unwrap()));
+        s.run("tick");
+        s.run("tick");
+        assert!(!s.worktree("a").exists());
+        assert_eq!(s.status("a"), "done");
+        assert!(s.run("list").contains("not in main any more"));
+    });
+}
+
+#[test]
+fn a_goal_with_a_late_commit_does_not_leave_when_its_target_goes() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.set("PEFLEET_TICK_SECS", "60");
+        s.git("branch feature");
+        s.run("add a A --base feature");
+        s.behave("a", "commit:a.txt");
+        s.run("tick");
+        s.run("tick");
+        s.git("branch -f feature pefleet/a");
+        let commit = "git -C '{}' commit -q --allow-empty -m late";
+        s.on_close(&commit.replace("{}", s.worktree("a").to_str().unwrap()));
+        s.run("tick");
+        assert!(!s.worktree("a").exists());
+        assert!(s.run("list").contains("not in feature any more"));
+        s.git("branch -D feature");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+
+        s.run("clean a");
+        s.run("tick");
+        assert!(s.has_left("a") && s.has_branch("pefleet/a"));
+    });
+}
+
+#[test]
+fn if_the_removal_cannot_be_locked_the_worktree_stays() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        let locks = s.home().join("check-runs");
+        let _ = std::fs::remove_dir_all(&locks);
+        std::fs::write(&locks, "").unwrap();
+        s.run("tick");
+        is_whole(s, "a");
+        assert!(!s.goal("a")["workdir"].is_null());
+        assert!(s.log().contains("KEEP a: cannot lock its removal"));
+
+        std::fs::remove_file(&locks).unwrap();
+        s.run("tick");
+        has_gone(s, "a");
+    });
+}
+
+#[test]
+fn a_commit_during_the_removal_of_another_worktree_is_seen() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        let commit = "git -C '{}' commit -q --allow-empty -m late";
+        s.on_close(&commit.replace("{}", s.worktree("b").to_str().unwrap()));
+        s.run("tick");
+        has_gone(s, "a");
+        is_whole(s, "b");
+        assert_eq!(s.closed(), 1);
+    });
+}
+
+#[test]
+fn two_do_not_remove_the_same_worktree() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        // A round comes while `clean` is at it.
+        let round = "mkdir \"$STUB/once\" || exit 1; \"$PEFLEET\" tick; \"$PEFLEET\" clean a && exit 1; exit 0";
+        s.on_close(round);
+        s.run("clean a");
+        assert!(!s.worktree("a").exists());
+        assert_eq!((s.closed(), s.notices()), (1, 0));
+        assert!(!s.log().contains("KEEP"));
+        s.run("tick");
+        has_gone(s, "a");
+    });
+}
+
+#[test]
+fn no_answer_about_another_worker_in_the_worktree_keeps_it() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        s.set("PEFLEET_WORKTREE", "0");
+        s.set("PEFLEET_TIDY", "0");
+        let place = s.worktree("a");
+        s.run(&format!("add d D --cwd '{}'", place.display()));
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("d"), "done");
+        s.set("PEFLEET_TIDY", "1");
+        s.edit("d", "backend", "gone".into());
+        s.run("tick");
+        is_whole(s, "a");
+        let said = s.run("list");
+        assert!(said.contains("d has its worktree too, and there is no terminal called gone"));
+    });
+}
+
+/// An answer that is only on the screen is lost with the place.
+#[test]
+fn a_result_without_commits_that_no_person_has_approved_stays() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_REQUIRE_COMMIT", "0");
+        s.extension("gate/all", "exit 0");
+        s.steps(&serde_json::json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/all"]},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        sleep(Duration::from_millis(1100)); // the opening has to be later than the start, in seconds
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+        assert!(s.worktree("a").exists());
+        assert_eq!(s.closed(), 0);
+        assert!(s.run("list").contains("it has no commits"));
+    });
+}
+
+#[test]
+fn nothing_can_wait_for_a_goal_that_has_left() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        s.set("PEFLEET_TIDY", "0");
+        s.run("add c C");
+        s.run("change c --after b");
+        s.run("tidy");
+        assert!(s.has_left("a"));
+        assert_eq!(s.status("b"), "done", "c waits for it");
+
+        let said = s.refused("change c --after a");
+        assert!(
+            said.contains("a is finished and has left the queue"),
+            "{said}"
+        );
+        s.run("change c --not-after b");
+        s.run("tidy");
+        assert!(s.has_left("b"));
     });
 }
