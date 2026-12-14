@@ -12,6 +12,7 @@ pub mod github;
 pub mod herdr;
 pub mod include;
 mod merges;
+pub mod orca;
 pub mod processes;
 pub mod program;
 pub mod reports;
@@ -46,14 +47,14 @@ impl Place {
     }
 }
 
-/// Herdr finds a worker by its name, Rex by its place, and tmux by both.
+/// Herdr finds a worker by its name, Rex by its place, and tmux and Orca by both.
 #[derive(Clone, Copy, Debug)]
 pub struct Worker<'a> {
     pub name: &'a str,
     pub place: &'a Place,
 }
 
-/// How to start the agent. Herdr wants its kind, Rex and tmux run the kind as a command.
+/// How to start the agent. Herdr wants its kind, the others run the kind as a command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchSpec {
     pub kind: String,

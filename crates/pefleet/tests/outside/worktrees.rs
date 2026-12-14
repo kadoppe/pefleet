@@ -32,7 +32,7 @@ fn clean_removes_the_worktree_of_a_done_goal_and_keeps_its_branch() {
 }
 
 /// Goals that are done, each with a commit of its own that is merged
-fn merged(s: &mut Scene, ids: &[&str]) {
+pub fn merged(s: &mut Scene, ids: &[&str]) {
     s.repository();
     s.set("PEFLEET_WATCH_SECS", "0");
     // A round stops cleaning up after this time. Here it has to get to the end also on a busy computer.
@@ -50,7 +50,7 @@ fn merged(s: &mut Scene, ids: &[&str]) {
 }
 
 #[track_caller]
-fn is_whole(s: &Scene, id: &str) {
+pub fn is_whole(s: &Scene, id: &str) {
     assert!(s.worktree(id).join(format!("{id}.txt")).exists());
     assert_eq!(s.status(id), "done");
     assert!(!s.tip(&format!("pefleet/{id}")).is_empty());
@@ -58,7 +58,7 @@ fn is_whole(s: &Scene, id: &str) {
 }
 
 #[track_caller]
-fn has_gone(s: &Scene, id: &str) {
+pub fn has_gone(s: &Scene, id: &str) {
     assert!(!s.worktree(id).exists());
     assert!(!s.has_branch(&format!("pefleet/{id}")));
     assert!(s.has_left(id));

@@ -32,6 +32,11 @@ fn scene() -> Stage {
 }
 
 fn ask(stage: &Stage, backend: &str, more: &[(&str, &str)]) -> Outcome {
+    pefleet(stage, "doctor", backend, more)
+}
+
+fn pefleet(stage: &Stage, command: &str, backend: &str, more: &[(&str, &str)]) -> Outcome {
+    let word = command;
     let mut command = stage.command(executable(), backend);
     let repo = stage.dir.join("repo");
     let path = std::env::var("PATH").unwrap();
@@ -41,7 +46,7 @@ fn ask(stage: &Stage, backend: &str, more: &[(&str, &str)]) -> Outcome {
         .env("PATH", path)
         .current_dir(&repo)
         .env("PWD", &repo);
-    command.envs(more.iter().copied()).arg("doctor");
+    command.envs(more.iter().copied()).arg(word);
     outcome(stage, command, "")
 }
 
@@ -433,7 +438,7 @@ fn a_queue_with_problems() {
         ]),
     );
     let text = says(&stage, 1, &[]);
-    let why = "- a: there is no terminal called zellij (use one of: herdr rex tmux)\n";
+    let why = "- a: there is no terminal called zellij (use one of: herdr rex tmux orca)\n";
     assert!(some(&text).starts_with(why), "{text}");
     assert!(
         text.ends_with("\n1 thing would stop a goal.\n"),
@@ -996,4 +1001,137 @@ fn init_names_it() {
         out.ends_with(": PEFLEET_HOME=DIR/home pefleet doctor\n"),
         "{out}"
     );
+}
+
+// --- Mistakes of the first setup -----------------------------------------------------
+
+/// A scene with these commands, which leave a mark when they run
+fn with_commands(names: &[&str]) -> Stage {
+    let stage = scene();
+    for name in names {
+        let text = "#!/bin/bash\necho \"${0##*/} $*\" >> \"$STUB/ran\"\n";
+        script(&stage.dir.join("bin").join(name), text);
+    }
+    stage
+}
+
+#[test]
+fn a_setting_without_quotes_runs_a_command() {
+    let stage = with_commands(&["npm", "ci"]);
+    let conf = stage.home().join("pefleet.conf");
+    for (text, line, written, command) in [
+        ("# mine\nPEFLEET_WORKTREE_SETUP=npm ci\n", 2, "npm ci", "ci"),
+        ("PEFLEET_WORKTREE_SETUP= npm ci # all", 1, " npm ci", "npm"),
+    ] {
+        write(&conf, text);
+        let why = format!(
+            "line {line} of pefleet.conf does not set PEFLEET_WORKTREE_SETUP, so it has no effect: PEFLEET_WORKTREE_SETUP={written}. For bash, the value ends at the first space, and what follows is a command, which runs each time you call pefleet"
+        );
+        let repair = format!(
+            "put the whole value into quotes: PEFLEET_WORKTREE_SETUP='npm ci'. If you do want to run {command}, write env before PEFLEET_WORKTREE_SETUP"
+        );
+        let check = pefleet(&stage, "check", "herdr", &[]);
+        assert_eq!(check.code, Some(0), "{}", check.err);
+        let expected = format!("OK: DIR/home\n{why}. Repair: {repair}\n");
+        assert_eq!(check.out, expected);
+        let doctor = says(&stage, 0, &[]);
+        assert_eq!(later(&doctor), format!("- {why}\n  Repair: {repair}"));
+        assert!(doctor.contains("\nFine: queue (0 goals); "));
+        // What the environment says is not from the file.
+        let given = [("PEFLEET_WORKTREE_SETUP", "make")];
+        assert_eq!(pefleet(&stage, "check", "herdr", &given).out, expected);
+    }
+}
+
+#[test]
+fn a_setting_that_has_its_value_is_no_mistake() {
+    let stage = with_commands(&["npm", "ci"]);
+    let conf = stage.home().join("pefleet.conf");
+    for text in [
+        "PEFLEET_WORKTREE_SETUP='npm ci'\n",
+        "PEFLEET_WORKTREE_SETUP=npm ci\nPEFLEET_WORKTREE_SETUP='npm ci'\n",
+        "env PEFLEET_WORKTREE_SETUP=npm ci\n",
+        // Not a setting of pefleet
+        "PEFLEET_TOKEN=secret ci\n",
+    ] {
+        write(&conf, text);
+        let check = pefleet(&stage, "check", "herdr", &[]);
+        let said = (check.code, &*check.out, &*check.err);
+        assert_eq!(said, (Some(0), "OK: DIR/home\n", ""), "{text}");
+    }
+    let doctor = says(&stage, 0, &[]);
+    assert!(doctor.contains("\nFine: settings and queue (0 goals); "));
+}
+
+/// Looking for the mistake must not run the file once more.
+#[test]
+fn the_file_runs_once() {
+    let stage = with_commands(&["ci"]);
+    let text = "PEFLEET_WORKTREE_SETUP=npm ci\n";
+    write(&stage.home().join("pefleet.conf"), text);
+    for (n, command) in ["check", "doctor"].iter().enumerate() {
+        pefleet(&stage, command, "herdr", &[]);
+        assert_eq!(stage.calls("ran").len(), n + 1, "{command}");
+    }
+}
+
+#[test]
+fn a_state_that_git_does_not_ignore() {
+    let stage = scene();
+    let repo = stage.dir.join("repo");
+    let says_it = |home: &str, command: &str| {
+        let home = repo.join(home).to_string_lossy().into_owned();
+        pefleet(&stage, command, "herdr", &[("PEFLEET_HOME", &home)]).out
+    };
+    let why = |home: &str| {
+        format!(
+            "git does not ignore DIR/repo/{home}, so a person or a worker can commit what is in it by accident, such as the queue, notes and logs, and these can contain private things"
+        )
+    };
+    let repair = "add this line to DIR/repo/.gitignore: ";
+
+    // `doctor` says it also before there is a directory.
+    let expected = format!("- {}\n  Repair: {repair}.pefleet/", why(".pefleet"));
+    assert_eq!(later(&says_it(".pefleet", "doctor")), expected);
+    let expected = format!("\n{}. Repair: {repair}.pefleet/\n", why(".pefleet"));
+    let out = says_it(".pefleet", "init");
+    assert!(out.contains(&expected), "{out}");
+    let expected = format!("\n{}. Repair: {repair}/sub/a\\[b/\n", why("sub/a[b"));
+    let out = says_it("sub/a[b", "init");
+    assert!(out.contains(&expected), "{out}");
+
+    let is_said = || says_it(".pefleet", "doctor").contains("git does not ignore");
+    assert!(is_said());
+    for (file, text) in [
+        (".gitignore", ".pefleet/\n"),
+        (".gitignore", "/.pefleet/*\n!/.pefleet/rules/\n"),
+        (".git/info/exclude", ".pefleet/\n"),
+    ] {
+        write(&repo.join(file), text);
+        assert!(!is_said(), "{file}: {text}");
+        fs::remove_file(repo.join(file)).unwrap();
+    }
+    // Some rules are committed on purpose. git has to go on showing new ones.
+    write(&repo.join(".pefleet/rules/all.md"), "Be kind.\n");
+    run_git(&repo, &["add", ".pefleet/rules"]);
+    let text = says_it(".pefleet", "doctor");
+    let expected = format!(
+        "{repair}.pefleet/*\nAfter it, add a line for each file or directory in there that you commit, such as: !.pefleet/rules/"
+    );
+    assert!(text.contains(&expected), "{text}");
+    write(&repo.join(".gitignore"), "queue.json\n*.log\n");
+    assert!(!is_said());
+    // So is a queue that somebody has added themselves.
+    write(&repo.join(".gitignore"), "*.log\n");
+    assert!(is_said());
+    run_git(&repo, &["add", ".pefleet/queue.json"]);
+    assert!(!is_said());
+
+    // git looks neither behind a link nor into another repository.
+    fs::create_dir(repo.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", repo.join("link")).unwrap();
+    let text = says_it("link", "doctor");
+    assert!(text.contains(&format!("{repair}/real/\n")), "{text}");
+    run_git(&repo.join("real"), &["init", "-q"]);
+    assert!(!says_it("link", "doctor").contains("git does not ignore"));
 }

@@ -18,7 +18,7 @@ use crate::common::pty::Pty;
 use crate::common::{Stage, executable, read, repository, root, run_git, script, write};
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
-const TERMINALS: [&str; 3] = ["herdr", "rex", "tmux"];
+const TERMINALS: [&str; 4] = ["herdr", "rex", "tmux", "orca"];
 
 const TICK_SECS: &str = "PEFLEET_TICK_SECS";
 
@@ -33,6 +33,11 @@ pub fn play(story: impl Fn(&mut Scene) + Sync) {
 /// Play a story that has nothing to do with the terminal. It is only there so that the goals get on.
 pub fn play_on_one_terminal(story: impl Fn(&mut Scene) + Sync) {
     play_on(&TERMINALS[..1], &story);
+}
+
+/// Play a story that only this terminal has.
+pub fn play_only_on(terminal: &'static str, story: impl Fn(&mut Scene) + Sync) {
+    play_on(&[terminal], &story);
 }
 
 /// The same, and pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move. The programs that it
@@ -84,7 +89,7 @@ fn play_once(terminal: &'static str, story: &impl Fn(&mut Scene)) {
 
 /// A queue of its own, with a terminal and whatever the test adds
 pub struct Scene {
-    stage: Stage,
+    pub stage: Stage,
     terminal: &'static str,
     settings: Vec<(String, String)>,
 }
@@ -106,6 +111,7 @@ impl Scene {
             ("PEFLEET_PARK_HOLDS", "1"),
             ("PEFLEET_REX_READY_SECS", "3"),
             ("PEFLEET_TMUX_READY_SECS", "3"),
+            ("PEFLEET_ORCA_READY_SECS", "3"),
             // The daemon ends when no goal can go on by itself. To stay then is the real default.
             ("PEFLEET_WAIT_HUMAN", "0"),
         ] {
@@ -415,7 +421,7 @@ exec git \"$@\"",
         self.stage.agent(&format!("pf-{id}"), "idle 99");
     }
 
-    /// Under tmux, what counts is what the hooks of the worker report. Elsewhere there are none.
+    /// Under tmux and in Orca, what counts is what the hooks of the worker report. Elsewhere there are none.
     #[track_caller]
     fn report(&self, id: &str, event: &Value) {
         let Ok(launches) = fs::read_dir(self.home().join("workers").join(id)) else {
@@ -514,6 +520,7 @@ exec git \"$@\"",
         self.stage.count("calls.log", "workspace create")
             + self.stage.count("rex-calls.log", "new ")
             + self.stage.count("tmux-calls.log", "new-session ")
+            + self.stage.count("orca-calls.log", "terminal create ")
     }
 
     /// How many places of workers were closed
@@ -521,6 +528,7 @@ exec git \"$@\"",
         self.stage.count("calls.log", "workspace close")
             + self.stage.count("rex-calls.log", "kill ")
             + self.stage.count("tmux-calls.log", "kill-pane ")
+            + self.stage.count("orca-calls.log", "terminal close ")
     }
 
     // --- What came of it ---

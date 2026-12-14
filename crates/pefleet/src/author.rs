@@ -16,12 +16,13 @@ use pefleet_kernel::json::{get, items, text};
 use pefleet_kernel::{Answer, Goal, Queue, Status};
 use serde_json::{Value, json};
 
+use crate::drivers::Obstacle;
 use crate::drivers::git::Repo;
 use crate::drivers::program::End;
 use crate::engine::{Engine, Failure, now, say};
 use crate::extension::{self, Outcome, Places};
 use crate::options::{Done, Options, need_queue, told};
-use crate::place::logical;
+use crate::place::{self, logical};
 use crate::preview::{AfterCheck, AfterWatcher, Answered, Before};
 use crate::scratch::Scratch;
 use crate::settings::Settings;
@@ -112,18 +113,8 @@ fn create(settings: &Settings, words: &[&str]) -> Done {
     let try_it = settings.command(&format!("extension run {name}{option}"));
     say(&format!("Try it:  {try_it}"));
     say(&format!("Use it:  {place}"));
-    let git = settings.git();
-    let repo = Repo {
-        git: &git,
-        dir: &settings.cwd,
-    };
-    if repo.is_ignored(&path) == Some(false) {
-        // As the file at the top of the repository has to say it, wherever the person is
-        let home = settings.home.strip_prefix(&settings.cwd);
-        say(&format!(
-            "git does not ignore {}/ yet. Put it into .gitignore, so that it does not get into a commit by accident.",
-            home.unwrap_or(&settings.home).display()
-        ));
+    if let Some(Obstacle { why, repair }) = place::not_ignored(settings, &[&path]) {
+        say(&format!("{why}. Repair: {repair}"));
     }
     Ok(())
 }

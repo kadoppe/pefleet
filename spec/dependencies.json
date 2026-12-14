@@ -198,5 +198,162 @@
     "event": {"type": "start"},
     "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
     "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "goals that have started from the work of a rejected goal know it, also through another goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "x", "status": "gate", "step": 2, "gate_since": 1000,
+          "reached": {"try": {"at": 900, "commit": "c1"}, "look": {"at": 1000, "commit": "c2"}},
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "try", "prompt": "x"}, {"name": "look", "type": "gate"}]
+        },
+        {"id": "third", "prompt": "x", "status": "running", "token": "t3", "base_commit": "b3", "after": ["second"]},
+        {"id": "second", "prompt": "x", "status": "done", "token": "t2", "base_commit": "b2", "after": ["other", "a@look"]},
+        {"id": "earlier", "prompt": "x", "status": "running", "token": "t4", "base_commit": "c1", "after": ["a@try"]},
+        {"id": "launching", "prompt": "x", "status": "launching", "after": ["a@look"]},
+        {"id": "cut-short", "prompt": "x", "status": "park", "base_commit": "c2", "after": ["a@look"]},
+        {"id": "known", "prompt": "x", "status": "running", "token": "t5", "after": ["a@look"],
+          "rejected_bases": [{"goal": "a", "commit": "c0", "at": 500}]},
+        {"id": "failed", "prompt": "x", "status": "park", "after": ["a@look"]},
+        {"id": "new", "prompt": "x", "status": "pending", "after": ["a@look"]},
+        {"id": "own-base", "prompt": "x", "status": "running", "token": "t8", "base": "main", "base_commit": "m", "after": ["a@look"]},
+        {"id": "both", "prompt": "x", "status": "running", "token": "t9", "after": ["second", "a@try", "a@look"]},
+        {"id": "other", "prompt": "x", "status": "done", "token": "t6", "base_commit": "b6"},
+        {"id": "unknown", "prompt": "x", "status": "running", "token": "t7", "after": ["a@one"]}
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting", "reserved": false, "step": 1, "nudges": 0,
+          "feedback": [{"step": "try", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      },
+      "third": {"set": {"rejected_bases": [{"goal": "a", "commit": "c2", "at": 10000}]}},
+      "second": {"set": {"rejected_bases": [{"goal": "a", "commit": "c2", "at": 10000}]}},
+      "earlier": {"set": {"rejected_bases": [{"goal": "a", "commit": "c1", "at": 10000}]}},
+      "launching": {"set": {"rejected_bases": [{"goal": "a", "commit": "c2", "at": 10000}]}},
+      "both": {"set": {"rejected_bases": [{"goal": "a", "commit": "c2", "at": 10000}]}},
+      "cut-short": {"set": {"rejected_bases": [{"goal": "a", "commit": "c2", "at": 10000}]}}
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 2/3 try"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "what was approved stays approved if the goal only goes back to a step after the gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "x", "status": "park", "step": 2, "parked_at": 1000, "reached": {"look": {"at": 900, "commit": "c1"}},
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate"}, {"name": "land", "prompt": "x"}]
+        },
+        {"id": "b", "prompt": "x", "status": "running", "token": "t", "base_commit": "c1", "after": ["a@look"]}
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "to": "land", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting", "reserved": false, "nudges": 0,
+          "feedback": [{"step": "land", "from": "land", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        }
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 3/3 land"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a rejection back to a step before the gate takes the approval back",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "x", "status": "park", "step": 2, "parked_at": 1000, "reached": {"look": {"at": 900, "commit": "c1"}},
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate"}, {"name": "land", "prompt": "x"}]
+        },
+        {"id": "b", "prompt": "x", "status": "running", "token": "t", "base_commit": "c1", "after": ["a@look"]}
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "to": "one", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting", "reserved": false, "step": 0, "nudges": 0,
+          "feedback": [{"step": "one", "from": "land", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        }
+      },
+      "b": {"set": {"rejected_bases": [{"goal": "a", "commit": "c1", "at": 10000}]}}
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a goal that starts anew has none of the work that was rejected before, only what another goal brings along",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "x", "status": "done", "rejected_bases": [{"goal": "z", "commit": "c9", "at": 400}]},
+        {"id": "b", "prompt": "x", "status": "pending", "after": ["a"], "rejected_bases": [{"goal": "y", "commit": "c1", "at": 500}]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {
+      "b": {"set": {"status": "launching", "claimed_at": 10000, "rejected_bases": [{"goal": "z", "commit": "c9", "at": 10000}]}}
+    },
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a goal that goes on with its branch keeps the rejected work",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "x", "status": "pending", "base_commit": "c1", "rejected_bases": [{"goal": "y", "commit": "c1", "at": 500}]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "whoever approves a goal with rejected work in it hears of that, unless the other goal went through to its end",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "x", "status": "running"},
+        {"id": "landed", "prompt": "x", "status": "done", "marked_by_human_at": 700, "done_at": 800},
+        {
+          "id": "b", "prompt": "x", "status": "gate", "step": 1, "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "x"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "x"}],
+          "rejected_bases": [{"goal": "a", "commit": "c1", "at": 500}, {"goal": "landed", "commit": "c2", "at": 500}, {"goal": "gone", "commit": "c3", "at": 500}]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "b", "by": {"source": "human", "via": "cli"}, "commit": "abc"},
+    "change": {
+      "b": {
+        "set": {
+          "status": "waiting", "reserved": false, "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"two": {"at": 10000, "commit": "abc"}}
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE b: approved 2/3 look"},
+      {"reply": "b: it started from work of a, gone that was rejected later. If a check stops it for that, read why before you use accept"},
+      {"reply": "b: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
   }
 ]
