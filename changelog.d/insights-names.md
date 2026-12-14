@@ -5,4 +5,4 @@
 
 ### Changed
 
-- `pefleet insights` shows what it measured also if too few goals moved to say what to change. Before, it only said that it cannot tell.
+- `pefleet insights` shows what it measured also if too few goals moved to say what to change. With so few, causes of waiting that are too small for a line otherwise have one too. Before, it only said that it cannot tell.

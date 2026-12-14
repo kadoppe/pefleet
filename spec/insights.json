@@ -1688,7 +1688,7 @@
     ]
   },
   {
-    "name": "where a person was waited for, the longest first: all visits of a goal to a gate count together, without its errands. It is still there only if it has not left until now, also after the period",
+    "name": "where a person was waited for, the longest first: all visits of a goal to a gate count together, without its errands. Whether it is still there is about now, also if it came back after the period",
     "steps": [
       {"name": "work"},
       {"name": "look", "type": "gate"}
@@ -1742,8 +1742,21 @@
           "person": {
             "waits": [
               {"goal": "b", "secs": 400, "still": false},
-              {"goal": "a", "secs": 250, "still": false},
+              {"goal": "a", "secs": 250, "still": true},
               {"goal": "c", "secs": 250, "still": false}
+            ]
+          }
+        }
+      },
+      {
+        "from": 210,
+        "to": 290,
+        "expect": {
+          "person": {
+            "waits": [
+              {"goal": "b", "secs": 80, "still": false},
+              {"goal": "a", "secs": 80, "still": true},
+              {"goal": "c", "secs": 80, "still": false}
             ]
           }
         }

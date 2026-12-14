@@ -128,7 +128,10 @@ fn waiting(found: &Insights) -> Vec<String> {
     if found.waiting.is_empty() {
         return vec!["No goal under way waited for anything".into()];
     }
-    let (causes, other) = found.causes();
+    let (causes, other) = match found.why_not {
+        Some(WhyNot::FewGoals) => found.all_causes(),
+        _ => found.causes(),
+    };
     let row = |what: &str, secs: i64, goals: String| vec![what.into(), fmt_secs(secs), goals];
     let mut rows = vec![vec![
         "GOALS UNDER WAY WAITED FOR".into(),
@@ -200,22 +203,24 @@ fn slots(found: &Insights) -> String {
 /// Goals that had not started although nothing that they come after was left. The table above is not about them.
 fn not_started(found: &Insights) -> Option<String> {
     let (waited, end) = (found.not_started.waited_secs, found.not_started.end);
-    if waited == Some(0) && end.unwrap_or(0) == 0 {
+    if (waited, end) == (Some(0), Some(0)) {
         return None;
     }
-    let count = end.map_or("unknown".into(), |end| plural(end, "goal"));
+    let count = match end {
+        Some(1) => "1 goal was ready to start at the end of this time".into(),
+        Some(end) => format!("{end} goals were ready to start at the end of this time"),
+        None => "How many goals were ready to start is not recorded".into(),
+    };
     let waited = match waited {
-        // One that was added counts only from the next line of the history on.
         Some(0) => "No wait of such goals for a slot is recorded".into(),
+        // Adding a goal or changing its `after` leaves no line in the history.
         Some(secs) => format!(
-            "Such goals waited at least {} with all slots taken",
+            "Such goals waited about {} with all slots taken",
             fmt_secs(secs)
         ),
         None => "How long such goals waited is not recorded".into(),
     };
-    Some(format!(
-        "READY   Not started at the end of this time: {count}. {waited}"
-    ))
+    Some(format!("READY   {count}. {waited}"))
 }
 
 fn person(found: &Insights) -> String {

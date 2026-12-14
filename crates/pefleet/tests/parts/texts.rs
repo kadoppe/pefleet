@@ -580,7 +580,7 @@ fn what_insights_says() {
     assert_eq!(found["from"], at("2026-12-12 20:10:00"));
 }
 
-/// With few goals, `insights` judges nothing, but shows what it has. Three goals wait to start, and one is at a gate until
+/// With few goals, `insights` judges nothing, but shows what it has, also why a single goal waited. Three goals wait to start, and one is at a gate until
 /// now.
 #[test]
 fn what_insights_says_about_few_goals() {
@@ -622,14 +622,23 @@ fn what_insights_says_about_few_goals() {
             Some(("work/starting", 60)),
             (0, Some("parked")),
         ),
+        line(300, "launch", "c", None, (0, starting)),
         line(
             330,
             "continue",
             "b",
             Some(("work/parked", 300)),
+            (0, Some("waiting")),
+        ),
+        line(400, "remove", "c", Some(("work/starting", 300)), (0, None)),
+        line(
+            400,
+            "launch",
+            "b",
+            Some(("work/waiting", 330)),
             (0, starting),
         ),
-        line(780, "remove", "b", Some(("work/starting", 330)), (0, None)),
+        line(780, "remove", "b", Some(("work/starting", 400)), (0, None)),
     ];
     history::append(&stage.home(), &lines).unwrap();
     let period = [
