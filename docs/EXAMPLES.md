@@ -11,7 +11,7 @@ If several people work on the repository, each with a queue of their own, read [
 
 **Before you copy one,** [set up your repository](INSTALL.md#in-a-repository-of-your-own), and run `pefleet doctor`. Nobody answers when a worker asks for a permission at night, so [allow what it needs](../README.md#before-you-run-it) beforehand. Run the commands at the top of your main checkout, because some of them write files in `.pefleet` there. If the daemon runs already, leave out `pefleet start`.
 
-**The output is real, but the agents were not.** It comes from a small program that keeps bookmarks, with the [stand-ins of the tests](TERMINALS.md#what-has-been-tested) in place of the terminal and the workers. So minutes and hours are seconds here. Only the paths are shortened.
+**What pefleet prints here is real, but the agents were not.** It comes from a small program that keeps bookmarks, with the [stand-ins of the tests](TERMINALS.md#what-has-been-tested) in place of the terminal and the workers. A script wrote the code, the design and the question of the worker. Minutes and hours are seconds here. Only the paths are shortened.
 
 All four end on your local branch, here `main`, and nothing is pushed. If you work with pull requests, the pipelines that end in `-pr` [do that instead](PIPELINES.md#shipped-pipelines-and-checks).
 
@@ -19,7 +19,7 @@ All four end on your local branch, here `main`, and nothing is pushed. If you wo
 
 **The situation:** you have a list of small things that nobody gets around to. You want to find them done in the morning, and to look at each one before it goes in.
 
-**Before you start,** think of the night. Your computer has to stay awake. And a goal that is parked while it runs all tests, for example with a question, keeps the others from running theirs until you are back. With this setting, they go on. [How long resources are held](CONCEPTS.md#how-long-resources-are-held) says what else it changes. The daemon reads it when it starts, so restart one that runs already:
+**Before you start,** think of the night. A goal that is parked while it runs all tests, for example with a question, keeps the others from running theirs until you are back. With this setting, they go on. [How long resources are held](CONCEPTS.md#how-long-resources-are-held) says what else it changes. The daemon reads it when it starts, so restart one that runs already:
 
 ```bash
 echo 'PEFLEET_PARK_HOLDS=0' >> .pefleet/pefleet.conf
