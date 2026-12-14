@@ -75,7 +75,13 @@ fn play_side_by_side(
     let cores = thread::available_parallelism().map_or(1, NonZeroUsize::get);
     let mut seen = HashMap::new();
     thread::scope(|scope| {
-        let threads: Vec<_> = (0..cores).map(|_| scope.spawn(play_some)).collect();
+        // A panic says the name of its thread.
+        let test = thread::current().name().unwrap_or("a test").to_string();
+        let start = |_| {
+            let thread = thread::Builder::new().name(test.clone());
+            thread.spawn_scoped(scope, play_some).unwrap()
+        };
+        let threads: Vec<_> = (0..cores).map(start).collect();
         for thread in threads {
             let part = thread.join().unwrap_or_else(|panic| resume_unwind(panic));
             for (what, count) in part {

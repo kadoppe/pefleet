@@ -253,7 +253,7 @@ impl Stage {
     }
 
     /// Settings with stand-ins that know this stage by themselves. The others find it through the environment,
-    /// which a test cannot set for its own process.
+    /// which a test cannot set for its own process. They are links into this repository, so do not write to them.
     pub fn settings_for_rounds(&self, more: &[(&str, &str)]) -> Settings {
         let tests = root().join("tests");
         if !self.dir.join("tests").exists() {
