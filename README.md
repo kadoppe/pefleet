@@ -35,9 +35,9 @@ You need one of these three terminals. The workers run in it.
 You also need:
 
 - [Claude Code](https://claude.com/claude-code). Other agents may work, but none has been tried. See [Terminals and agents](#terminals-and-agents).
-- git, and bash 3.2 or later. The bash that comes with macOS is enough.
-- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The two pipelines that land on the trunk do not use the GitHub CLI.
-- git 2.38 or later, if you use these two.
+- git, and bash 3.2 or later. The bash that comes with macOS is enough. Workers on Herdr also need `ps` and `stty`, which only very small Linux systems lack.
+- jq 1.6 or later and the [GitHub CLI](https://cli.github.com/), logged in, for the [pipelines, checks and watchers that come with pefleet](#shipped-pipelines-and-checks). You need neither if you use only your own. The GitHub CLI 2.4 of Ubuntu 22.04 is too old for `github/pr`, which both `-pr` pipelines use, so [install a current one](https://github.com/cli/cli/blob/trunk/docs/install_linux.md) there. The two pipelines that land on the trunk do not use the GitHub CLI.
+- git 2.38 or later, if you use these two. Ubuntu 22.04 has 2.34, so install a newer one there if you need them. bash, jq and tmux are new enough there, and all four are in Ubuntu 24.04 and Debian 13.
 - macOS. The tests also pass on Linux, but pefleet has not been used there with a real terminal and agent.
 
 Versions tried: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
@@ -54,6 +54,14 @@ With Homebrew, on Apple silicon and Linux. This brings jq if your system has non
 brew install kadoppe/tap/pefleet
 ```
 
+On Ubuntu 22.04 and 24.04 and on Debian 13, with the package of a release, for arm64 and amd64. Download `pefleet_<version>_<arch>.deb` from the [releases](https://github.com/kadoppe/pefleet/releases). `dpkg --print-architecture` says which one is yours.
+
+```bash
+sudo apt install ./pefleet_<version>_<arch>.deb
+```
+
+This brings git, and jq too unless you have switched off recommended packages. tmux and the GitHub CLI are only suggested, so install them yourself if you use them. There is no apt repository, so **this package does not update itself**, and `apt upgrade` never finds a new version. `sudo apt remove pefleet` removes everything but your queues. Run `pefleet stop` for each queue first, because a daemon that runs goes on without it.
+
 Or download the archive for your system from the [releases](https://github.com/kadoppe/pefleet/releases), unpack it, and link `pefleet` into a directory in your `PATH`. Leave the executable next to the directories that come with it. macOS blocks an archive that a browser has downloaded, because pefleet is not notarized. Get it with `curl -LO` or `gh release download` instead.
 
 Or build it from source, with Rust 1.88 or later. Here too, the executable has to stay where it is, because it finds its files from there:
@@ -69,9 +77,11 @@ ln -s "$PWD/target/release/pefleet" /usr/local/bin/pefleet    # or another direc
 
 ### Updating
 
+With Homebrew, `brew upgrade pefleet`. On Ubuntu and Debian, install the package of the new version in the same way as the first one.
+
 A daemon that runs during an update goes on with the old version and its files. To change to the new one, run `pefleet stop` and then `pefleet start`. Workers and the queue stay as they are. If `start` says `already running`, the old daemon is still finishing something, such as a prompt that it is sending. Try again a little later. Do not stop it while a goal is being launched, if you can wait: [that goal can end up parked](#when-a-goal-waits-for-a-person) at the next start.
 
-The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, or next to the executable.
+The same goes for the prompts, pipelines, checks and watchers that come with pefleet: the daemon copies them when it starts, so an edit of the originals does not reach it. An update can also replace the originals. Put files of your own into `prompts/`, `pipelines/` and `extensions/` in `$PEFLEET_HOME`, which is [`.pefleet` in the main checkout](#where-the-state-is) by default. They win over the shipped ones of the same name, and a change to them needs no restart. To start from a shipped file, look in `$(brew --prefix pefleet)/libexec`, in `/usr/lib/pefleet` if you have installed the package for Ubuntu and Debian, or next to the executable.
 
 ## Quick start
 
@@ -1642,6 +1652,7 @@ The real runs below were made with `pefleet.sh`, the bash script that pefleet wa
 - **Real run of `github/conflicts` and `github/ci`, on Herdr on macOS:** one goal with two stacked pull requests. The remote was local, and a script took the place of the GitHub CLI. The worker asked for a decision about one conflict, carried the solution of the next one up the stack, and fixed a check that failed because of somebody else's commit. Each watcher has also been run on its own for public pull requests on GitHub, without changing them.
 - **Real run of `adopt`, on Herdr on macOS:** an agent that was started by hand, taken over at a gate with its worktree. It kept its conversation and its transcript was found. An errand, a rejection, an approval, `clean` (the agent kept running), `rm` and the way back to the old name worked too.
 - **The two skills, on macOS:** each with one request to a fresh agent, pefleet 0.5.0 and a throwaway queue, with the stand-ins in place of the terminal and the workers. Neither has been tried with real workers, and waiting for events over a longer time has not been tried.
+- **The package for Ubuntu and Debian:** installed, updated while a daemon ran, and removed, in containers with Ubuntu 22.04 and 24.04 on arm64, with a stand-in for Herdr and the agent. On Debian 13, only installed and removed.
 - **Never tried for real:** a daemon that was started outside of Herdr, or whose terminal was closed, `orchestrate` in a terminal, `adopt` without an agent, watchers and errands on Rex and in tmux, a request to a worker in tmux that is still busy, errands with pull requests on GitHub, `quick-pr`, `full-trunk` and `quick-trunk`, a gate that opened by itself, closing stale drafts, gate verdicts from a real review tool, and Linux.
 
 ## Known limits
@@ -1698,7 +1709,7 @@ CHANGELOG.md                 what is new in each version
 changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
-packaging/                   what a release needs, with the Homebrew formula
+packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian
 tests/cargo.sh               runs the tests in Rust, several programs side by side
 tests/run.sh                 more tests for the whole program, in bash
 tests/extensions.sh          tests for the scripts in extensions/, without pefleet
@@ -1709,6 +1720,7 @@ tests/fake-tmux              stand-in for tmux
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
+tests/fake-stty              stand-in for stty
 tests/fake-notify            stand-in for the notification program
 ```
 

@@ -20,8 +20,8 @@
 #   - be a single file that can be copied, linked and replaced by a rename
 #   - find pipelines/, prompts/ and extensions/ with the content of this repository
 #   - stay the process that was started, also for run. A wrapper has to use exec
-#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_TMUX, PEFLEET_CLAUDE, PEFLEET_PS and PEFLEET_NOTIFY
-#     instead of the real ones, and the agent of a worker by its name in PATH
+#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_TMUX, PEFLEET_CLAUDE, PEFLEET_PS, PEFLEET_STTY and
+#     PEFLEET_NOTIFY instead of the real ones, and the agent of a worker by its name in PATH
 #   - read queue.json again for every decision, and replace it with a rename
 #   - share the queue with other versions of pefleet. The lock is the directory queue.json.lock with the PID of
 #     its owner in the file pid, and is stale only if that process is dead. The file comes a moment after the
@@ -74,7 +74,7 @@ setup() {
   # Read only the made-up transcripts a test puts here, never the real ones of the user
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"
   # The process list also comes only from a table the test writes
-  export PEFLEET_PS="$ROOT/tests/fake-ps"
+  export PEFLEET_PS="$ROOT/tests/fake-ps" PEFLEET_STTY="$ROOT/tests/fake-stty"
   mkdir -p "$STUB/behavior"
   # Without this, tests that expect nothing but refusals would pass with an executable that can do nothing
   p init >/dev/null && [ -s "$PEFLEET_HOME/queue.json" ] || fail "init does not create a queue, so nothing can be tested"
@@ -2776,10 +2776,13 @@ terminal_test_unavailable_process_info_falls_back_to_stall() {
   export PEFLEET_MAX_PARALLEL=3
   quiet p tick; age_start a; age_start b; age_start c
   transcript_tool a 700; transcript_tool b 700; transcript_tool c 700
-  # a: Herdr gives no process information for the pane
+  # a: there is no process information for the pane. Herdr also has to say who would read the nudge
   procs b running; rm "$STUB/procinfo/$(field a .pane)" 2>/dev/null
+  [ "$PEFLEET_BACKEND" != herdr ] || echo none > "$STUB/procinfo/$(field a .pane)"
   quiet p tick
-  eq 2 "$(calls '^agent prompt pf-a')" "without process information, nudge as usual"
+  if [ "$PEFLEET_BACKEND" = herdr ]; then
+    eq 1 "$(calls '^agent prompt pf-a')"; has "$(field a .park_reason)" "the terminal does not answer"
+  else eq 2 "$(calls '^agent prompt pf-a')" "without process information, nudge as usual"; fi
   eq 1 "$(calls '^agent prompt pf-b')" "goals with process information are still told apart"
   # c: the process list is not available
   mkdir -p "$STUB/procinfo"; echo 100 > "$STUB/procinfo/$(field c .pane)"

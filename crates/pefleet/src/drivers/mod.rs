@@ -347,6 +347,12 @@ pub enum SendAnswer {
     NoSign,
     /// Nothing was typed, and another attempt would fail in the same way.
     CannotType,
+    /// Nothing was typed, because the agent is not in the foreground: it has ended, or a shell has the terminal.
+    NotInFront,
+    /// The terminal did not answer before anything was typed.
+    NoAnswer,
+    /// Nothing was typed for this reason, and it has been waited for long enough.
+    Refused(&'static str),
 }
 
 impl SendAnswer {
@@ -421,12 +427,20 @@ pub trait Terminal: Send + Sync {
 
     fn state(&self, worker: &Worker) -> Presence;
 
-    /// Type a text and press Enter. Only [`SendAnswer::Arrived`] says that the agent received it.
+    /// Type a text and press Enter, but only if the agent is there to read it. Whatever else is in the foreground,
+    /// such as a shell, would take each line for a command. Only [`SendAnswer::Arrived`] says that the agent received
+    /// it.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer;
 
     /// The recent output with wrapped lines joined. Empty if there is none, and `None` if the terminal did not
     /// answer.
     fn read(&self, worker: &Worker) -> Option<String>;
+
+    /// What an agent has left on the screen when it ended, short enough for a message. Empty if that is unknown.
+    fn last_words(&self, worker: &Worker) -> String {
+        let screen = self.read(worker).unwrap_or_default();
+        last_lines(&screen).trim_end().into()
+    }
 
     /// The process group of the agent itself.
     fn process_group(&self, worker: &Worker) -> Option<u32>;
