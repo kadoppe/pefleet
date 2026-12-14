@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 
 use super::{Stage, executable};
 
+/// What `top` writes first, and last
+pub const BEGIN: &str = "\x1b[?1049h\x1b[?25l";
+pub const END: &str = "\x1b[?25h\x1b[?1049l";
+
 /// What a terminal is like
 #[derive(Clone, Copy)]
 pub struct Kind {

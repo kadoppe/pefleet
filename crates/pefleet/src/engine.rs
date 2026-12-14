@@ -13,6 +13,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use pefleet_kernel::queue::is_of_newer;
 use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::times::moves;
 use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
@@ -27,6 +28,10 @@ use crate::store::{Locked, Store};
 /// With hardly any space left, writing can work and fail in turns. A person hears of another outage only if it is still
 /// there so long after the last notification. The log has each of them.
 const TELL_AGAIN: Duration = Duration::from_secs(5 * 60);
+
+/// How long a queue that cannot be read gets before another look. Somebody may be saving it, and then only a part of it
+/// is there for a moment.
+const SECOND_LOOK: Duration = Duration::from_secs(1);
 
 /// Why a command ends without success
 #[derive(Debug, PartialEq, Eq)]
@@ -52,6 +57,8 @@ pub enum Refused {
     Kernel(Refusal),
     /// The queue could not be locked, read or replaced, so it is as it was.
     NoQueue(String),
+    /// It could not be read under the lock, and nobody has looked a second time yet.
+    Unreadable(String),
     Failure(Failure),
 }
 
@@ -95,10 +102,20 @@ pub struct Engine {
     sleeper: Option<Sleeper>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Trouble {
+    /// The queue can be read, but not locked or written.
+    Write,
+    Read,
+    /// It cannot be read, because a newer pefleet has written it.
+    Newer,
+}
+
 /// The queue cannot be read or written, and the log says so.
 struct Outage {
     since: Time,
     why: String,
+    trouble: Trouble,
     /// Has a person been told?
     told: bool,
 }
@@ -138,7 +155,7 @@ impl Engine {
         }
     }
 
-    fn write_sleep_in(&self, lock: &Locked) -> Result<(), String> {
+    fn write_sleep_in(&self, lock: &Locked) -> Result<(), Refused> {
         let Some(sleeper) = &self.sleeper else {
             return Ok(());
         };
@@ -147,10 +164,11 @@ impl Engine {
         };
         let event = Event::Slept { secs: news.secs };
         // The kernel refuses a damaged queue. Nothing else is decided then either, apart from what a person wants.
-        let Ok(decision) = decide(&lock.read()?, &event, &self.settings.kernel, now()) else {
+        let queue = lock.read().map_err(Refused::Unreadable)?;
+        let Ok(decision) = decide(&queue, &event, &self.settings.kernel, now()) else {
             return Ok(());
         };
-        lock.replace(&decision.queue)?;
+        lock.replace(&decision.queue).map_err(Refused::NoQueue)?;
         sleeper.is_written(&news);
         for effect in decision.effects {
             if let Effect::Log(text) = effect {
@@ -179,6 +197,28 @@ impl Engine {
         self.settings.stopped() || (self.anchor.1.is_some() && self.is_lost())
     }
 
+    /// The queue, for whatever a round does. Nobody hears of one that can be read again a moment later. In an outage,
+    /// there is no second look, because it would hold up each part of a round.
+    pub fn read(&self) -> Result<Queue, Refused> {
+        let mut found = self.store.read();
+        let is_known = self.outage().is_some();
+        if found.is_err() && !is_known && self.pause(SECOND_LOOK) {
+            found = self.store.read();
+        }
+        let was_unreadable = |outage: &Outage| outage.trouble != Trouble::Write;
+        if found.is_ok() && self.outage().as_ref().is_some_and(was_unreadable) {
+            self.end_outage();
+        }
+        found.map_err(Refused::NoQueue)
+    }
+
+    /// What keeps the queue from being read now, if anything does
+    fn unreadable(&self) -> Option<(Trouble, String)> {
+        let why = self.store.read().err()?;
+        let newer = self.store.json().is_ok_and(|queue| is_of_newer(&queue));
+        Some((if newer { Trouble::Newer } else { Trouble::Read }, why))
+    }
+
     /// Decide on the queue as it is under the lock, and write the result. `before_write` gets the new queue
     /// once the kernel has agreed, and can still prevent the write. It runs under the lock, which others
     /// wait for, so it must not take long. The lock is gone when this returns.
@@ -187,9 +227,16 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
-        let lock = self.store.lock().map_err(Refused::NoQueue)?;
-        let settled = self.settle_in(&lock, event, before_write);
-        drop(lock);
+        let settled = loop {
+            let lock = self.store.lock().map_err(Refused::NoQueue)?;
+            let settled = self.settle_in(&lock, event, before_write);
+            drop(lock);
+            match settled {
+                // The second look comes without the lock, for which others wait.
+                Err(Refused::Unreadable(_)) => drop(self.read()?),
+                settled => break settled,
+            }
+        };
         if settled.as_ref().is_ok_and(|s| s.queue != s.before) {
             self.end_outage();
         }
@@ -205,8 +252,8 @@ impl Engine {
     ) -> Result<Settled, Refused> {
         // The time comes first. So no sleep is in it that the queue does not know of.
         let now = now();
-        self.write_sleep_in(lock).map_err(Refused::NoQueue)?;
-        let before = lock.read().map_err(Refused::NoQueue)?;
+        self.write_sleep_in(lock)?;
+        let before = lock.read().map_err(Refused::Unreadable)?;
         let Decision {
             queue,
             effects,
@@ -234,14 +281,34 @@ impl Engine {
         if self.is_lost() {
             return false;
         }
-        let (is_new, is_due, text) = {
+        let known = self.outage().as_ref().map(|outage| outage.trouble);
+        let mut now = self.unreadable();
+        // One outage can turn into another, such as when a person edits the queue while the disk is full.
+        let is_other = |now: &Option<(Trouble, String)>| {
+            let now = now.as_ref().map(|(trouble, _)| *trouble);
+            known.is_some() && now.is_some() && now != known
+        };
+        if is_other(&now) && self.pause(SECOND_LOOK) {
+            now = self.unreadable();
+        }
+        let is_new = known.is_none() || is_other(&now);
+        let (is_due, text) = {
             let mut outage = self.outage();
-            let is_new = outage.is_none();
-            let outage = outage.get_or_insert_with(|| Outage {
-                since: now(),
-                why: why.into(),
-                told: false,
-            });
+            if is_new {
+                let since = outage
+                    .as_ref()
+                    .map_or_else(crate::engine::now, |old| old.since);
+                let (trouble, why) = now.unwrap_or((Trouble::Write, why.into()));
+                *outage = Some(Outage {
+                    since,
+                    why,
+                    trouble,
+                    told: false,
+                });
+            }
+            let Some(outage) = outage.as_mut() else {
+                return true;
+            };
             let mut last = self
                 .told_outage
                 .lock()
@@ -251,8 +318,17 @@ impl Engine {
                 outage.told = true;
                 *last = Some(Instant::now());
             }
-            let text = format!("{}. The goals wait until that works again", outage.why);
-            (is_new, is_due, text)
+            let until = match outage.trouble {
+                // A daemon stays the program that it was started with, so this one will never read that queue.
+                Trouble::Newer => {
+                    "you have updated pefleet, stopped the daemon and started it again"
+                }
+                Trouble::Read | Trouble::Write => "that works again",
+            };
+            (
+                is_due,
+                format!("{}. The goals wait until {until}", outage.why),
+            )
         };
         if is_new {
             self.log(&format!("ERROR the queue cannot be used: {text}"));
@@ -274,10 +350,25 @@ impl Engine {
             && self.tell_outage(why)
     }
 
+    /// The queue for an answer, which waits until it can be read.
+    pub fn read_at_last(&self) -> Result<Queue, Refused> {
+        loop {
+            match self.read() {
+                Err(Refused::NoQueue(why)) if self.outlast(&why) => {}
+                found => return found,
+            }
+        }
+    }
+
     /// Find out whether an outage is over, also if there is nothing to write. Otherwise the next one would look like a
     /// part of it, and nobody would hear of that.
     pub fn look_at_outage(&self) {
         if self.outage().is_none() || self.is_lost() {
+            return;
+        }
+        // If it could not be read, that it can be is enough. Whoever has repaired it may still have it open, so it is
+        // not written without need.
+        if self.read().is_ok() && self.outage().is_none() {
             return;
         }
         let works = || {

@@ -1,0 +1,9 @@
+[
+  { "name": "design", "type": "agent", "prompt_file": "design.md", "resources": ["paper"], "timeout_min": 30,
+    "done_when": { "artifacts": ["{{state}}/{{id}}.md"] } },
+  { "name": "look", "type": "gate", "hold": true, "note": "{{id}} {{branch}} {{base}} {{target}} {{state}}",
+    "watch": ["watcher"], "watch_checks": ["after", { "run": "hint", "on_fail": "warn" }] },
+  { "name": "build", "prompt": "Build what was designed", "push": true, "any_branch": true,
+    "checks": ["after", { "run": "hint", "on_fail": "warn" }] },
+  { "name": "release", "prompt": "Release it", "resources": ["line"], "past_limit": true, "timeout_min": 5 }
+]

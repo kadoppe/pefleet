@@ -1,6 +1,6 @@
 # Changelog
 
-What users notice, newest version first. The version is that of the program. Before 1.0, any version can need a change on your side. If so, its section begins with that. What the next version brings is in `changelog.d/`, one file per change.
+What users notice, newest version first. The version is that of the program. [What stays stable](docs/STABILITY.md) is a short list. Everything else can change with any version, and if that needs a change on your side, the section of the version begins with it. What the next version brings is in `changelog.d/`, one file per change.
 
 ## Unreleased
 

@@ -65,14 +65,14 @@ A project can set only these:
 - `PEFLEET_BASE`, `PEFLEET_TIMEOUT_MIN`, `PEFLEET_SETUP_TIMEOUT_SECS`, `PEFLEET_EXTENSION_TIMEOUT_SECS`
 - for the [checks and watchers that come with pefleet](PIPELINES.md#shipped-pipelines-and-checks): `PEFLEET_REVIEW_AGENT`, `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`, `PEFLEET_GITHUB_CI_IGNORE`, `PEFLEET_GITHUB_CLOSE_STALE`
 
-It cannot choose the agent or its arguments, the terminal, or the programs that pefleet calls. A version that sets anything else cannot be allowed, and neither can one with a `PEFLEET_BASE` that your repository does not have. If the branch has another name there, set `PEFLEET_BASE` in your `pefleet.conf`.
+It cannot choose the agent or its arguments, the terminal, or the programs that pefleet calls. A version that sets anything else cannot be allowed, and neither can one with a `PEFLEET_BASE` that your repository does not have. If the branch has another name there, set `PEFLEET_BASE` in your `pefleet.conf`. A version is also refused if one of its pipelines has a [key that pefleet does not know](PIPELINES.md#steps-and-gates). If that key needs a newer pefleet, update.
 
 ### What `allow` does not cover
 
 - **What a check or the setup calls in the worktree.** If a check runs `make test`, the worker can change the Makefile. What a worker must not change belongs into `.pefleet-project`.
 - **A worker that wants to get around it.** There is no sandbox. A worker without permission checks can write to `$PEFLEET_HOME`, or run `pefleet allow`. This only keeps its normal work, such as edits, commits and merges, from changing its own checks.
 - **Other files of the repository that programs read by themselves,** such as `.claude/`.
-- **Files that match a pattern later.** `.env*` also copies the `.env.production` of next month. And `.gitignore`, which nobody has to allow, decides with the patterns what is copied.
+- **Files that match a pattern later.** `.env*` also copies the `.env.production` of next month. And `.gitignore`, which nobody has to allow, decides with the patterns what is copied. The one of the branch that a goal starts from [has to ignore it too](WORKTREES.md#copying-untracked-files).
 
 ### Moving over
 

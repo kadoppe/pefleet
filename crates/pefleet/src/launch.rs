@@ -36,7 +36,7 @@ impl Engine {
     }
 
     fn put_off(&self, id: &str) -> Chain<Queue> {
-        let queue = self.store.read()?;
+        let queue = self.read_at_last()?;
         let Some(seen) = launching(&queue, id) else {
             return Ok(queue);
         };
@@ -47,7 +47,7 @@ impl Engine {
     }
 
     fn park(&self, id: &str) -> Chain<Queue> {
-        let queue = self.store.read()?;
+        let queue = self.read_at_last()?;
         let Some(seen) = launching(&queue, id) else {
             return Ok(queue);
         };

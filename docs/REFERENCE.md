@@ -119,6 +119,8 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 
 To change what a goal waits for, its prompt, its steps or its place, use [`change`](OPERATING.md#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](../examples/queue.sample.json) shows a complete queue.
 
+**The form of this file belongs to the version that you use,** and [can change with any other](STABILITY.md#never). Programs should read [`state`](REPORTS.md#the-whole-queue-for-other-programs) or [`gates`](GATES.md#gate-verdicts-from-other-tools) instead.
+
 | Key | Meaning |
 |---|---|
 | `id` | Up to 29 lowercase letters, digits and hyphens, starting with a letter |
@@ -171,7 +173,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 
 Beside `goals`, there are four more keys of pefleet:
 
-- `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A daemon that still runs with the older version has to be [stopped and started again](INSTALL.md#updating). A queue without this key counts as version 1.
+- `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A daemon that still runs with the older version [notifies you once](OPERATING.md#the-daemon) and does nothing until it is [stopped and started again](INSTALL.md#updating). A queue without this key counts as version 1.
 - `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 - `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
 - `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.

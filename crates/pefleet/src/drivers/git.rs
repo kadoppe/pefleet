@@ -556,7 +556,8 @@ impl Repo<'_> {
         self.names(&args)
     }
 
-    /// Those of these paths that git would ignore here. They need not exist. A directory needs a slash at its end.
+    /// Those of these paths that git would ignore here. They need not exist, but git takes what is not
+    /// there for a file.
     pub(super) fn ignores(&self, paths: &[&Path]) -> Vec<PathBuf> {
         let mut input = Vec::new();
         for path in paths {

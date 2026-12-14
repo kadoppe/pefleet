@@ -229,6 +229,8 @@ You are notified again about `20` or a broken watcher only after the watcher has
 
 ### What you can rely on
 
+[What stays stable](STABILITY.md) says what does not change before 2.0. This is how it works now, and what that means for an extension:
+
 - The exit codes keep their meaning. Variables and settings can be added, but are not renamed. A variable without a value is empty and not missing.
 - An extension runs at the top of the goal's worktree, without standard input and with your permissions. Without worktrees, it runs where the worker started, which can be a subdirectory. A path for git that begins with `:/`, such as `:/src/`, is right in both cases.
 - The first 4,000 characters of the standard output are the message. Control characters are taken out.
@@ -251,7 +253,7 @@ Checks and watchers get these variables, and every `PEFLEET_*` setting, includin
 | `PEFLEET_GOAL_REJECTED_BASES` | The goals that were rejected after this one had started from their work, directly or through another goal. One per line: the ID, a blank, and the commit with that work. It stays when that work has landed or is no longer in the branch, so ask git. Mostly empty |
 | `PEFLEET_GOAL_STATUS` | The [status](CONCEPTS.md#goal-status) of the goal. `park` means that a person runs the check with `accept` |
 | `PEFLEET_GOAL_TRANSCRIPT` | The transcript of the worker, if there is one |
-| `PEFLEET_STEP`, `PEFLEET_STEP_ATTEMPT`, `PEFLEET_STEP_STARTED_AT` | The step, how often it has been started, and when (epoch seconds). For `watch_checks`, the time is that of the errand |
+| `PEFLEET_STEP`, `PEFLEET_STEP_ATTEMPT`, `PEFLEET_STEP_STARTED_AT` | The step, how often it has been started, and when (epoch seconds). For `watch_checks`, the time is that of the errand. At a gate, so for a watcher or a [condition](GATES.md#conditions-of-your-own), the step is the gate, but the time is still that of the last work step, or empty if there was none. It is not the `since` that a [verdict](GATES.md#gate-verdicts-from-other-tools) needs: take that from `pefleet gates` |
 | `PEFLEET_STEP_COMMIT` | The commit at which the goal reached the step. After a gate, that is the one that was approved. Empty for the first step |
 | `PEFLEET_STEP_APPROVED_BY` | Who opened the last gate that the goal has passed: `person`, `verdict` for a [verdict from another tool](GATES.md#gate-verdicts-from-other-tools), or `conditions`. Empty before the first one |
 | `PEFLEET_ERRAND_KEY` | The key of the errand while `watch_checks` run, otherwise empty |

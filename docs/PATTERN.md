@@ -196,6 +196,13 @@ or sent twice. Facts such as the commit of the branch are looked up again, becau
 changed meanwhile. A person hears of it once, and so does the log. A full disk does not take an
 entry either, so the log gets another one when it is over, with the reason.
 
+**A queue that cannot be read** stops all goals too, for example after a person has edited it and left
+out a comma. A round then does nothing but look again, and the person hears of it once. Most programs
+do not replace a file in one go when they save it, so a single look proves nothing, and nobody hears of
+it before a second one a moment later. A newer pefleet may have written the queue in a form that this
+one does not know. The daemon can only say that it has to be replaced itself. In all these cases it
+writes nothing to the file, because it would have to guess what was in there.
+
 ## How completion is decided
 
 Agents sometimes write "done" when the work is not finished. The tests fail, a file was forgotten,
@@ -482,8 +489,18 @@ copy sits where the agent can read it, and a mistake can put it into a commit. H
 - **Only files that git ignores.** Any other file could be committed when the worker commits all its
   changes at once. An ignored file does not end up in a commit and does not violate "no uncommitted
   changes".
+- **Git has to ignore the copy as well.** The new worktree can be of a branch with other rules. Those of the
+  checkout say nothing about what a worker can commit there.
 - **Nothing is overwritten.** If the worktree already has a file at that path, for example a tracked
   one, it stays as it is.
+
+A file that the new branch does not ignore could also be copied and then hidden in this worktree only. Git
+has no good place for that. All worktrees of a repository share `info/exclude`. A setting
+`core.excludesFile` for one worktree needs an extension in the configuration of the repository, which
+belongs to the person, and it takes the place of the file that they have set for themselves. And a line
+with `!` in the `.gitignore` of the branch goes before both, so the file could still be committed. So the
+file is left out, and the person decides: a line of their own in `info/exclude` is enough for all branches
+without such a line.
 
 A path that cannot be copied does not stop the goal. What was copied, and what was not and why, is
 recorded in the queue and the log, where a wrong path shows up. The exception is a path outside the
@@ -500,8 +517,6 @@ all people is worth having, although patterns name more than one sees. What make
 - **A directory that is ignored as a whole has to be named in the pattern.** Such directories hold installed
   packages. Looking into them takes long, and an `.env` in there is hardly the one that was meant. For the
   same reason, the other patterns do not count in a directory that one of them names.
-- **Git has to ignore the copy as well.** The new worktree can be of a branch with other rules, and patterns
-  apply to every goal without anybody thinking of that.
 - **Other repositories are left out,** such as worktrees that another tool keeps in an ignored directory, and
   so is the state of the orchestrator.
 
@@ -1787,6 +1802,35 @@ run without permission checks. The same push that shares them could run anything
 
 This is no protection against a worker that wants to get around it. Without a sandbox, it could change the copy, or
 give the permission itself.
+
+## What is promised, and what is not
+
+[What stays stable](STABILITY.md) is a short list, and it holds until 2.0. Something is on it if programs outside of
+pefleet need it, if its names have not changed so far or nothing else does the same, and if a test from outside can
+notice a break. So it has the answers of checks, the files with verdicts, the JSON that programs read, the keys of
+steps, and the commands that a script needs.
+
+Everything else is left out for a reason:
+
+- **What is new.** Conditions for gates, trackers and the files of a project have hardly been used. Their
+  form can only get better if it may change.
+- **What is for people.** Texts get better with nearly every version. A program that reads them would stop
+  that, and it has the JSON.
+- **The queue.** It holds the inner state, which changes with the rules. `state` and `gates` are there so that nobody has to
+  read it.
+- **The inside.** The interface for terminals has changed in most releases, because each new terminal showed
+  what the others had hidden.
+
+**The promise has a price.** Up to 0.9.0, at least nine changes would have been against it, such as
+other names for the pipelines, a time limit for notifications, and cleaning up without being asked. Each had a good
+reason. With the promise, such a change comes as a new name or a new setting, or switched off, and the old form
+stays beside it.
+
+**Whoever changes an interface changes its test too.** So a test alone does not keep a promise. What does is something
+from before that has to go on working: scripts, steps and a list of names as a user would have written them, in files
+that nobody edits once they were in a release. The old forms are then tested without a list of them. A key that keeps
+its name and gets another meaning can still slip through, if none of these files looks at it. That is left to the
+review.
 
 ## What the minimal implementation does not do
 

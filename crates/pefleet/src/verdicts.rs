@@ -113,7 +113,7 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
     let put_back = || !file.exists() && fs::rename(&claimed, &file).is_ok();
     let event = read(&claimed, name).map_err(Halt::Refused);
     let settled = event.and_then(|mut event| {
-        let queue = engine.store.read()?;
+        let queue = engine.read()?;
         match &mut event {
             // A rejection needs it only for the comparison.
             Event::Reject { stop, .. } if !names_commit(stop.as_ref()) => {}
@@ -139,11 +139,12 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
         Err(Halt::Refused(refusal)) if refusal.kind == Kind::Wait && put_back() => {}
         Err(Halt::Refused(refusal)) => {
             // Was it the verdict, or is another goal damaged? Then it counts once that is repaired.
-            let queue = engine.store.read();
-            if let Err(why) = queue.and_then(|queue| queue.check_usable())
+            let queue = engine.read().map_err(Halt::from);
+            let usable = queue.and_then(|queue| Ok(queue.check_usable()?));
+            if let Err(halt) = usable
                 && put_back()
             {
-                return Err(Halt::Crash(why));
+                return Err(halt);
             }
             ignore(engine, &claimed, name, &refusal.text);
         }
@@ -159,7 +160,7 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
 /// Is this an approval for the current stop of a goal whose worker is on an errand? It has to wait, because the
 /// errand may still change what was approved.
 fn has_to_wait(engine: &Engine, file: &Path, name: &str) -> Chain<bool> {
-    let queue = engine.store.read()?;
+    let queue = engine.read()?;
     let Ok(event) = read(file, name) else {
         return Ok(false);
     };

@@ -40,7 +40,7 @@ pub struct Period {
     pub to: Time,
 }
 
-/// This is what `pefleet insights --json` prints, so keys must keep their meaning. Durations are seconds. Those of
+/// This is what `pefleet insights --json` prints, whose keys docs/STABILITY.md does not promise yet. Durations are seconds. Those of
 /// several goals at once add up.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Insights {
