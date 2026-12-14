@@ -50,12 +50,12 @@ more='query($ids: [ID!]!, $edits: String, $events: String) { nodes(ids: $ids) { 
 
 # Put the answer to a query ($1) with these variables ($2) into the file answer. An issue that is gone is no failure:
 # it is null, and then gh fails although there is an answer. The header asks for IDs in the new form. Without it, old
-# issues have another ID, until GitHub changes that.
+# issues have another ID, until GitHub changes that. An empty answer is a good one for jq -e before 1.7, but not with -s.
 ask() {
   jq -n --arg query "$1 $issue" --argjson variables "$2" '{$query, $variables}' \
     | "$PEFLEET_GH" api graphql --hostname "$host" -H "X-Github-Next-Global-ID: 1" --input - >"$dir/answer" 2>"$dir/err" \
-    || jq -e '(.data | type) == "object" and all(.errors[]; .type == "NOT_FOUND")' "$dir/answer" >/dev/null 2>&1 || later
-  jq -e '(.data | type) == "object"' "$dir/answer" >/dev/null 2>&1 || later "unexpected answer"
+    || jq -s -e '.[0] | (.data | type) == "object" and all(.errors[]; .type == "NOT_FOUND")' "$dir/answer" >/dev/null 2>&1 || later
+  jq -s -e '(.[0].data | type) == "object"' "$dir/answer" >/dev/null 2>&1 || later "unexpected answer"
 }
 # jq 1.6 takes no variable whose name is a keyword, such as $label.
 variables() { jq -cn --arg owner "$owner" --arg name "$name" --arg wanted "$PEFLEET_GITHUB_ACCEPTED" '{$owner, $name} + '"$1" "${@:2}"; }
