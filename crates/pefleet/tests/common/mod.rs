@@ -94,6 +94,26 @@ pub fn script(path: &Path, text: &str) -> Program {
     Program::new(path)
 }
 
+/// A git in `dir` that writes down what it is asked, without what comes before the command. With the file for that
+pub fn git_that_counts(dir: &Path) -> (Program, PathBuf) {
+    let asked = dir.join("git-was-asked");
+    let text = format!(
+        "#!/bin/bash
+printf '%s\\n' \"$*\" | sed -E 's/^((-c [^ ]+|-C [^ ]+|--no-replace-objects) )*//' >> '{}'
+PATH=\"${{PATH#\"${{0%/*}}\":}}\" exec git \"$@\"",
+        asked.display()
+    );
+    fs::create_dir_all(dir).unwrap();
+    (script(&dir.join("git"), &text), asked)
+}
+
+/// What such a git was asked since the last time
+pub fn asked(file: &Path) -> Vec<String> {
+    let asked = read(file);
+    write(file, "");
+    asked.lines().map(String::from).collect()
+}
+
 /// Start a program that notices every signal, however the tests were started. With `nohup` or in the background of a
 /// script, this process ignores some, and a program inherits that. But it does not inherit a handler, so for this moment,
 /// one that does nothing takes the place.

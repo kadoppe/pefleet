@@ -8,7 +8,9 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{Silence, Start, git_env, read, repository, run_git, script, write};
+use common::{
+    Silence, Start, asked, git_env, git_that_counts, read, repository, run_git, script, write,
+};
 use pefleet::daemon;
 use pefleet::settings::{Loaded, Stop, load};
 
@@ -813,6 +815,55 @@ fn no_command_uses_a_queue_that_comes_with_the_repository() {
         assert_eq!(outcome.code, Some(1), "{command}");
         let why = "pefleet: DIR/repo/.pefleet is part of the repository";
         assert!(outcome.err.starts_with(why), "{}", outcome.err);
+    }
+}
+
+/// Every round asks this, and whoever is about to use something in there.
+#[test]
+fn git_is_asked_once_whose_the_queue_is() {
+    let mut start = scene();
+    queue(&start.dir.join("repo/.pefleet"));
+    let bin = start.dir.join("counts");
+    let (_, file) = git_that_counts(&bin);
+    let path = start.given.environment.get_mut(OsStr::new("PATH")).unwrap();
+    *path = format!("{}:{}", bin.display(), path.display()).into();
+    let place = at(&mut start, "repo").settings.place.unwrap();
+    asked(&file);
+    assert_eq!(format!("{:?}", place.standing()), "Own");
+    let found = asked(&file);
+    let expected = [
+        "rev-parse --show-toplevel --git-common-dir --is-inside-work-tree --git-path index.lock",
+        "ls-files -z",
+    ];
+    assert_eq!(found, expected);
+}
+
+/// A pull can put something else in the place of an ignored directory. Until it ends, only the lock tells.
+#[test]
+fn a_git_that_begins_during_the_question_is_noticed() {
+    for replace in ["true", "ln -s a/b .pefleet", "touch .pefleet"] {
+        let mut start = scene();
+        let repo = start.dir.join("repo");
+        queue(&repo.join(".pefleet"));
+        queue(&repo.join("a/b"));
+        let bin = start.dir.join("busy");
+        fs::create_dir(&bin).unwrap();
+        let text = format!(
+            "#!/bin/bash
+case \"$*\" in *ls-files*)
+  [ ! -e '{0}/../begin' ] || (cd '{0}' && touch .git/index.lock && mv .pefleet ../old && {1}) ;;
+esac
+PATH=\"${{PATH#*:}}\" exec git \"$@\"",
+            repo.display(),
+            replace.replace("true", "mv ../old .pefleet")
+        );
+        script(&bin.join("git"), &text);
+        let path = start.given.environment.get_mut(OsStr::new("PATH")).unwrap();
+        *path = format!("{}:{}", bin.display(), path.display()).into();
+        let place = at(&mut start, "repo").settings.place.unwrap();
+        write(&start.dir.join("begin"), "");
+        let expected = format!("Busy({:?})", repo.join(".git/index.lock"));
+        assert_eq!(format!("{:?}", place.standing()), expected, "{replace}");
     }
 }
 

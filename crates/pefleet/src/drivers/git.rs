@@ -163,12 +163,19 @@ impl Repo<'_> {
         self.dir.join(common).canonicalize().ok()
     }
 
-    /// The path from the top to the directory, without a slash at the end.
-    pub fn prefix(&self) -> String {
-        let prefix = self
-            .ask(&["rev-parse", "--show-prefix"])
-            .unwrap_or_default();
-        prefix.strip_suffix('/').unwrap_or(&prefix).into()
+    /// The top of the working tree as above, and the path from there to the directory, without a slash at the end
+    pub fn toplevel_and_prefix(&self) -> Option<(PathBuf, String)> {
+        // The one in the middle says true here. The paths around it can have line breaks.
+        let words = [
+            "rev-parse",
+            "--show-prefix",
+            "--is-inside-work-tree",
+            "--show-toplevel",
+        ];
+        let both = self.ask(&words)?;
+        let (prefix, top) = both.split_once("\ntrue\n")?;
+        let prefix = prefix.strip_suffix('/').unwrap_or(prefix);
+        Some((top.into(), prefix.into()))
     }
 
     /// The main checkout, even from inside another worktree.
@@ -444,6 +451,26 @@ impl Repo<'_> {
         }
     }
 
+    /// The branch that is checked out, `None` on a detached HEAD, and how many lines [`Repo::status`] has. Fails if git
+    /// does.
+    pub fn hear_branch_and_changes(&self) -> Result<(Option<String>, usize), String> {
+        // Nobody asks here how far the branch is from its upstream, which can take long.
+        let args = ["status", "--porcelain=v2", "--branch", "--no-ahead-behind"];
+        let dir = self.dir.display();
+        let status = match self.git.answer(&self.args(&args)) {
+            (Some(0), status) => status,
+            (None, _) => return Err(format!("git does not answer in {dir}")),
+            _ => return Err(format!("git status does not answer in {dir}")),
+        };
+        // # branch.head main
+        let (about, changes): (Vec<&str>, Vec<&str>) =
+            status.lines().partition(|line| line.starts_with("# "));
+        let mut about = about.iter();
+        let branch = about.find_map(|line| line.strip_prefix("# branch.head "));
+        let branch = branch.filter(|branch| *branch != "(detached)");
+        Ok((branch.map(String::from), changes.len()))
+    }
+
     /// How many uncommitted changes and untracked files there are, whatever the settings of the repository hide.
     /// `None` if git cannot tell.
     pub fn changes(&self) -> Option<usize> {
@@ -614,12 +641,7 @@ impl Repo<'_> {
     }
 
     fn exactly(&self, args: &[&str]) -> Result<Vec<u8>, String> {
-        let args = self.exact(args);
-        let (known, bytes) = self.git.bytes(&args);
-        if !known {
-            return Err(self.git.merged(&args).1);
-        }
-        Ok(bytes)
+        self.git.told(&self.exact(args)).map_err(|(_, why)| why)
     }
 
     /// `Ok(None)` outside of a repository, in a bare one, or without git. Compares what git says, so it needs `LC_ALL=C`.
@@ -630,14 +652,14 @@ impl Repo<'_> {
             &format!("{reference}^{{commit}}"),
         ]);
         // If there is no such commit, git repeats the question and fails.
-        let (known, answer) = self.git.output(&args);
+        let (known, answer, why) = match self.git.told(&args) {
+            Ok(answer) => (true, answer, String::new()),
+            Err((answer, why)) => (false, answer, why),
+        };
+        let answer = String::from_utf8_lossy(&answer);
         let mut lines = answer.lines();
         let Some(common) = lines.next() else {
-            let why = self.git.merged(&args).1;
-            // A bare repository has no files of its own to look at.
-            let mut outside = ["not a git repository", "cannot use bare repository"].iter();
-            let outside =
-                outside.any(|words| why.contains(words)) || !self.git.succeeds(&["--version"]);
+            let outside = is_outside(&why) || !self.git.succeeds(&["--version"]);
             return if outside { Ok(None) } else { Err(why) };
         };
         let common = self.dir.join(common);
@@ -674,6 +696,12 @@ impl Repo<'_> {
         let (_, message) = commit.split_once("\n\n")?;
         message.lines().next().map(String::from)
     }
+}
+
+/// Does git say that there is no repository? A bare one has no files of its own to look at. Needs `LC_ALL=C`.
+pub fn is_outside(why: &str) -> bool {
+    let mut outside = ["not a git repository", "cannot use bare repository"].iter();
+    outside.any(|words| why.contains(words))
 }
 
 /// An argument for a path from the top, in which no character means anything else

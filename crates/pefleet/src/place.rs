@@ -123,6 +123,15 @@ pub enum Standing {
     Unknown(String),
 }
 
+/// A working tree that a path may be a part of
+struct Tree {
+    top: PathBuf,
+    /// Those that lead there
+    ways: Vec<Way>,
+    /// See [`Repo::index_lock`]. `None` if git has not said it yet.
+    lock: Option<PathBuf>,
+}
+
 struct Repository {
     top: Option<PathBuf>,
     /// `None` if it is bare, or if git cannot tell
@@ -290,24 +299,32 @@ impl Place {
 
     /// The same question for a process that has been running for a while. Files can have come meanwhile.
     pub fn standing(&self) -> Standing {
-        match self.tracked(&self.home) {
+        let trees = match self.trees(&self.home) {
+            Err(why) => return Standing::Unknown(why),
+            Ok(trees) => trees,
+        };
+        match self.tracked_in(&trees, &self.home) {
             Err(why) => return Standing::Unknown(why),
             Ok(Some(tracked)) => return Standing::Tracked(self.why_not(&tracked)),
             Ok(None) => {}
         }
         // While git changes a working tree, the new files are there already, but only this file beside the index
-        // tells. It goes away when the new index appears. So look for it after the question and not before.
-        match self.lock_of_git() {
+        // tells. It goes away when the new index appears. So look for it after the question and not before. Where it
+        // would be is known from before, as a path that does not lead through the home: git may be replacing that.
+        match self.lock_of_git(trees) {
             Err(why) => Standing::Unknown(why),
             Ok(Some(lock)) => Standing::Busy(lock),
             Ok(None) => Standing::Own,
         }
     }
 
-    fn lock_of_git(&self) -> Result<Option<PathBuf>, String> {
+    fn lock_of_git(&self, trees: Vec<Tree>) -> Result<Option<PathBuf>, String> {
         let git = &self.git;
-        for (tree, _) in self.trees(&self.home)? {
-            let lock = Repo { git, dir: &tree }.index_lock()?;
+        for Tree { top, lock, .. } in trees {
+            let lock = match lock {
+                Some(lock) => Some(lock),
+                None => Repo { git, dir: &top }.index_lock()?,
+            };
             if let Some(lock) = lock.filter(|lock| lock.exists()) {
                 return Ok(Some(lock));
             }
@@ -322,17 +339,21 @@ impl Place {
     /// What makes a file or directory, if the place was found through the repository, a part of that. Fails if git
     /// cannot tell.
     pub fn tracked(&self, path: &Path) -> Result<Option<Tracked>, String> {
+        self.tracked_in(&self.trees(path)?, path)
+    }
+
+    fn tracked_in(&self, trees: &[Tree], path: &Path) -> Result<Option<Tracked>, String> {
         let git = &self.git;
-        for (tree, ways) in self.trees(path)? {
-            let files = Repo { git, dir: &tree }.tracked().map_err(|why| {
+        for Tree { top, ways, .. } in trees {
+            let files = Repo { git, dir: top }.tracked().map_err(|why| {
                 format!(
                     "git cannot tell whether {} is part of the repository:\n{why}\nTo use it without asking git: {}",
                     path.display(),
                     self.anyway(&self.home)
                 )
             })?;
-            if let Some((file, part)) = ways.iter().find_map(|way| first_on(way, &tree, &files)) {
-                let file = file.clone();
+            if let Some((file, part)) = ways.iter().find_map(|way| first_on(way, top, &files)) {
+                let (tree, file) = (top.clone(), file.clone());
                 return Ok(Some(Tracked { tree, file, part }));
             }
         }
@@ -341,7 +362,7 @@ impl Place {
 
     /// The working trees of the repository that a path may be a part of, and the ways that lead there. Fails if git
     /// gives no answer, because one that is missing could be the one that has the path.
-    fn trees(&self, path: &Path) -> Result<Vec<(PathBuf, Vec<Way>)>, String> {
+    fn trees(&self, path: &Path) -> Result<Vec<Tree>, String> {
         if !self.found {
             return Ok(Vec::new());
         }
@@ -355,20 +376,30 @@ impl Place {
             Some(dir) => self.tree_of(dir)?,
             None => None,
         };
-        let mut trees: Vec<PathBuf> = self.checkout.iter().cloned().chain(own).collect();
-        trees.dedup();
-        let with_ways = trees.into_iter().map(|tree| {
+        let is_own = |top: &PathBuf| own.as_ref().is_some_and(|(own, _)| own == top);
+        let checkout = self.checkout.clone().filter(|top| !is_own(top));
+        let trees = checkout.map(|top| (top, None)).into_iter().chain(own);
+        let trees = trees.map(|(top, lock)| {
             let paths = [Some(path), resolved.as_deref()].into_iter().flatten();
-            let ways: Vec<_> = paths.filter_map(|path| way(&tree, path)).collect();
-            (tree, ways)
+            let ways = paths.filter_map(|path| way(&top, path)).collect();
+            Tree { top, ways, lock }
         });
-        Ok(with_ways.filter(|(_, ways)| !ways.is_empty()).collect())
+        Ok(trees.filter(|tree| !tree.ways.is_empty()).collect())
     }
 
     /// The working tree that a directory is in, if it belongs to this repository: a worktree, or a submodule, also
-    /// one that git has left behind. Another repository, such as the notes of a person, is theirs.
-    fn tree_of(&self, dir: &Path) -> Result<Option<PathBuf>, String> {
-        let words = ["rev-parse", "--show-toplevel", "--git-common-dir"];
+    /// one that git has left behind. Another repository, such as the notes of a person, is theirs. With the tree comes
+    /// where [`Repo::index_lock`] would be.
+    fn tree_of(&self, dir: &Path) -> Result<Option<(PathBuf, Option<PathBuf>)>, String> {
+        let words = [
+            "rev-parse",
+            "--show-toplevel",
+            "--git-common-dir",
+            // It says true here. The paths around it can have line breaks.
+            "--is-inside-work-tree",
+            "--git-path",
+            "index.lock",
+        ];
         let (code, answer) = self.git.answer(&in_dir(dir, &words));
         if code.is_none() {
             return Err(format!("git does not answer in {}", dir.display()));
@@ -377,9 +408,19 @@ impl Place {
             let common = dir.join(common).canonicalize().ok()?;
             Some(common.starts_with(self.common.as_ref()?))
         };
-        let answer = answer.split_once('\n').filter(|_| code == Some(0));
-        let ours = answer.filter(|(_, common)| is_ours(common) == Some(true));
-        Ok(ours.map(|(top, _)| top.into()))
+        let parts = || {
+            let (trees, lock) = answer.rsplit_once("\ntrue\n")?;
+            let (top, common) = trees.split_once('\n')?;
+            Some((top, common, lock))
+        };
+        let ours =
+            parts().filter(|(_, common, _)| code == Some(0) && is_ours(common) == Some(true));
+        Ok(ours.map(|(top, _, lock)| {
+            // git has named it as seen from this directory, which can be a link a moment later.
+            let lock = dir.join(lock);
+            let place = lock.parent().and_then(|place| place.canonicalize().ok());
+            (top.into(), place.map(|place| place.join("index.lock")))
+        }))
     }
 
     /// What a person calls the project of this queue. It is the same from everywhere in a repository.

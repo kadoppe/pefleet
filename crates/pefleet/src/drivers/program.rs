@@ -166,6 +166,31 @@ impl Program {
         }
     }
 
+    /// The standard output if the program ended with 0, or else why it did not, and what it had said until then. This is
+    /// for whoever needs the reason, and would have to ask a second time for it.
+    pub(super) fn told<S: AsRef<OsStr>>(&self, args: &[S]) -> Result<Vec<u8>, (Vec<u8>, String)> {
+        let Some(probe) = self.patience() else {
+            let run = |mut command: Command| apart(&mut command).output();
+            return match self.start(args, run) {
+                Ok(output) if output.status.success() => Ok(output.stdout),
+                Ok(output) => Err((output.stdout, text(&output.stderr))),
+                Err(error) => Err((Vec::new(), self.cannot_run(&error))),
+            };
+        };
+        let said = self.outputs(args, &probe);
+        self.note(said.end);
+        match said.end {
+            End::Exited(0) => Ok(said.out),
+            End::TimedOut => Err((Vec::new(), self.too_slow(&probe))),
+            _ => Err((said.out, text(&said.err))),
+        }
+    }
+
+    fn too_slow(&self, probe: &Probe) -> String {
+        let (program, secs) = (self.path.to_string_lossy(), probe.limit.as_secs());
+        format!("{program} has not answered within {secs}s")
+    }
+
     /// Standard output and standard error in the order in which they were written, and whether the
     /// program ended with 0. If it cannot be started, the text says why.
     pub fn merged<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, String) {
@@ -173,10 +198,7 @@ impl Program {
             let (end, said) = self.limited(args, &probe);
             self.note(end);
             return match (end, said) {
-                (End::TimedOut, _) => {
-                    let (program, secs) = (self.path.to_string_lossy(), probe.limit.as_secs());
-                    (false, format!("{program} has not answered within {secs}s"))
-                }
+                (End::TimedOut, _) => (false, self.too_slow(&probe)),
                 (end, said) => (end == End::Exited(0), said),
             };
         }

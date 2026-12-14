@@ -22,35 +22,28 @@ pub const LIMIT: Duration = Duration::from_secs(10);
 /// How often to look again if branches move or go while git is asked about them
 const LOOKS: usize = 3;
 
-/// What git says about a repository now
-struct Known {
-    branches: Vec<Ref>,
+/// The local branches of a repository now
+struct Branches(Vec<Ref>);
+
+/// Who works in a repository now
+struct Users {
     worktrees: Vec<Listed>,
     rebasing: Vec<String>,
 }
 
-impl Known {
-    fn ask(repo: &Repo) -> Result<Known, String> {
-        let dir = repo.dir.display();
-        let branches = repo
-            .refs(&["refs/heads"])
-            .ok_or_else(|| format!("git does not list the branches of {dir}"))?;
-        let worktrees = repo.worktrees();
-        // It has at least the main checkout.
-        if worktrees.is_empty() {
-            return Err(format!("git does not list the worktrees of {dir}"));
-        }
-        let rebasing = repo.rebasing();
-        Ok(Known {
-            branches,
-            worktrees,
-            rebasing: rebasing.ok_or_else(|| format!("git does not answer about {dir}"))?,
-        })
+impl Branches {
+    /// Also gives those of the `others` that are there, by their full names.
+    fn ask(repo: &Repo, others: &[&str]) -> Result<(Branches, Vec<Ref>), String> {
+        let names = [&["refs/heads"], others].concat();
+        let failed = || format!("git does not list the branches of {}", repo.dir.display());
+        let refs = repo.refs(&names).ok_or_else(failed)?.into_iter();
+        let (branches, others) = refs.partition(|found| found.name.starts_with(LOCAL));
+        Ok((Branches(branches), others))
     }
 
     fn branch(&self, name: &str) -> Option<&Ref> {
         let wanted = format!("{LOCAL}{name}");
-        self.branches.iter().find(|branch| branch.name == wanted)
+        self.0.iter().find(|branch| branch.name == wanted)
     }
 
     /// The branch of a goal, if this is certainly a branch of its own. Otherwise the reason, and nothing if there is
@@ -62,11 +55,27 @@ impl Known {
             let why = format!("its branch is another name for {}", found.symbolic);
             return Err(Some(why));
         }
-        if self.branches.iter().filter(same).count() > 1 {
+        if self.0.iter().filter(same).count() > 1 {
             let why = "another branch differs from its branch only in upper and lower case";
             return Err(Some(why.into()));
         }
         Ok(found)
+    }
+}
+
+impl Users {
+    fn ask(repo: &Repo) -> Result<Users, String> {
+        let dir = repo.dir.display();
+        let worktrees = repo.worktrees();
+        // It has at least the main checkout.
+        if worktrees.is_empty() {
+            return Err(format!("git does not list the worktrees of {dir}"));
+        }
+        let rebasing = repo.rebasing();
+        Ok(Users {
+            worktrees,
+            rebasing: rebasing.ok_or_else(|| format!("git does not answer about {dir}"))?,
+        })
     }
 
     /// Who uses the branch at this moment. git would not notice if it was deleted meanwhile.
@@ -96,23 +105,27 @@ fn short(name: &str) -> &str {
     name.strip_prefix(REMOTE).unwrap_or(name)
 }
 
+fn target_of(work: &Work) -> Option<&str> {
+    work.target.as_deref().filter(|target| !target.is_empty())
+}
+
+/// The base of the work, such as `origin/main`, with what would have to be the name of a remote, if that is where the
+/// target branch is.
+fn base_at_remote(work: &Work) -> Option<(&str, &str)> {
+    let base = work.base.as_deref()?;
+    let remote = base.strip_suffix(target_of(work)?)?.strip_suffix('/')?;
+    (!remote.is_empty()).then_some((base, remote))
+}
+
 /// The names of the refs that the work is meant for, the local branch first
-fn candidates(known: &Known, remotes: &[String], work: &Work, target: &str) -> Vec<String> {
+fn candidates(branches: &Branches, remotes: &[String], work: &Work, target: &str) -> Vec<String> {
     let mut names = Vec::new();
-    if let Some(local) = known.branch(target) {
+    if let Some(local) = branches.branch(target) {
         names.push(local.name.clone());
         names.push(local.upstream.clone());
     }
-    let is_target = |base: &&String| {
-        let mut remotes = remotes.iter();
-        remotes.any(|remote| **base == format!("{remote}/{target}"))
-    };
-    names.extend(
-        work.base
-            .iter()
-            .filter(is_target)
-            .map(|base| format!("{REMOTE}{base}")),
-    );
+    let base = base_at_remote(work).filter(|(_, at)| remotes.iter().any(|remote| remote == at));
+    names.extend(base.map(|(base, _)| format!("{REMOTE}{base}")));
     // What was only pushed is not merged.
     let pushed = format!("/{}", work.branch).to_ascii_lowercase();
     names.retain(|name| {
@@ -136,25 +149,37 @@ pub fn landed(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>
 
 /// One look, which takes several calls of git. If a branch has moved or gone in between, as when another pefleet cleans
 /// up, the answers about it are from different moments and say nothing together. Then nobody can tell about this one.
+///
+/// Every round looks, and most of the time nothing is merged. So git is asked the rest only if something is.
 fn look(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>, String> {
-    let known = Known::ask(repo)?;
     let failed = || format!("git does not answer about {}", repo.dir.display());
-    let remotes = repo.known_remotes().ok_or_else(failed)?;
-    let target_of = |work: &Work| work.target.clone().filter(|target| !target.is_empty());
+    let mut asked: Vec<String> = works
+        .iter()
+        .filter_map(|work| Some(format!("{REMOTE}{}", base_at_remote(work)?.0)))
+        .collect();
+    asked.sort_unstable();
+    asked.dedup();
+    let others: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let (branches, others) = Branches::ask(repo, &others)?;
+    let remotes = match asked.is_empty() {
+        true => Vec::new(),
+        false => repo.known_remotes().ok_or_else(failed)?,
+    };
     let wanted: Vec<Vec<String>> = works
         .iter()
         .map(|work| {
-            let target = target_of(work);
-            target.map_or(Vec::new(), |target| {
-                candidates(&known, &remotes, work, &target)
+            target_of(work).map_or(Vec::new(), |target| {
+                candidates(&branches, &remotes, work, target)
             })
         })
         .collect();
+    // The upstream of a target can be another one.
     let mut remote: Vec<&str> = wanted.iter().flatten().map(String::as_str).collect();
-    remote.retain(|name| name.starts_with(REMOTE));
+    remote.retain(|name| name.starts_with(REMOTE) && !asked.iter().any(|asked| asked == name));
     remote.sort_unstable();
     remote.dedup();
-    let mut refs = known.branches.clone();
+    let mut refs = branches.0.clone();
+    refs.extend(others);
     if !remote.is_empty() {
         refs.extend(repo.refs(&remote).ok_or_else(failed)?);
     }
@@ -165,11 +190,13 @@ fn look(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>, Stri
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
 
     // Many goals have the same target, so git is asked once for each commit and not for each goal.
-    // For each, the branches that it contains and those that it does not contain.
-    let mut merged: HashMap<String, [BTreeSet<(String, String)>; 2]> = HashMap::new();
+    // For each, the branches that it does not contain, and those that it contains.
+    let mut outside: HashMap<&str, BTreeSet<(String, String)>> = HashMap::new();
+    let mut inside: HashMap<&str, BTreeSet<(String, String)>> = HashMap::new();
+    let mut users = None;
     let mut answers = Vec::new();
     for ((work, wanted), name) in works.iter().zip(&wanted).zip(&names) {
-        let own = match known.own(&work.branch) {
+        let own = match branches.own(&work.branch) {
             Ok(own) => own,
             Err(why) => {
                 answers.push(Ok(why.map_or(Landed::NoBranch, Landed::Unknown)));
@@ -196,32 +223,40 @@ fn look(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>, Stri
             answers.push(Ok(Landed::Unknown(why)));
             continue;
         }
-        let mut answer = Ok(Landed::NotYet { into: target });
+        let into = target.into();
+        let mut answer = Ok(Landed::NotYet { into });
         let unclear = |what| Err(format!("git does not say whether {what}"));
         for found in targets {
-            if !merged.contains_key(&found.commit) {
-                let ask = |contained| repo.merged_into(&found.commit, &names, contained);
-                let inside = ask(true).ok_or_else(failed)?;
-                let outside = ask(false).ok_or_else(failed)?;
-                merged.insert(found.commit.clone(), [inside, outside]);
-            }
-            let [inside, outside] = &merged[&found.commit];
+            let commit = &*found.commit;
             let seen = ((*name).to_string(), own.commit.clone());
-            let is_inside = inside.contains(&seen);
-            // That it is not among the merged ones is no proof: it may not be there any more.
-            if !is_inside && !outside.contains(&seen) {
+            let ask = |contained| repo.merged_into(commit, &names, contained);
+            if !outside.contains_key(commit) {
+                outside.insert(commit, ask(false).ok_or_else(failed)?);
+            }
+            if outside[commit].contains(&seen) {
+                continue;
+            }
+            // That it is not among those is no proof: it may not be there any more.
+            if !inside.contains_key(commit) {
+                inside.insert(commit, ask(true).ok_or_else(failed)?);
+            }
+            if !inside[commit].contains(&seen) {
                 answer = unclear("its branch is merged");
                 continue;
             }
+            let users = match &mut users {
+                Some(users) => users,
+                none => none.insert(Users::ask(repo)?),
+            };
             // The worktree can have another branch, with work that nobody has merged.
-            let head = known.head_of(work.worktree.as_ref());
+            let head = users.head_of(work.worktree.as_ref());
             let head = head.filter(|head| *head != own.commit);
-            let head_too = head.map_or(Some(true), |head| repo.contains(&found.commit, head));
-            let Some(head_too) = head_too.or((!is_inside).then_some(false)) else {
+            let head_too = head.map_or(Some(true), |head| repo.contains(commit, head));
+            let Some(head_too) = head_too else {
                 answer = unclear("what its worktree has checked out is merged");
                 continue;
             };
-            if is_inside && head_too {
+            if head_too {
                 let start = work.started.as_ref();
                 let has_moved =
                     start.is_some_and(|start| !start.is_empty() && *start != own.commit);
@@ -240,7 +275,7 @@ fn look(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>, Stri
                     target_commit: found.commit.clone(),
                     into: short(&found.name).into(),
                     has_commits,
-                    in_use: known.in_use(&work.branch),
+                    in_use: users.in_use(&work.branch),
                 }));
                 break;
             }
@@ -253,8 +288,9 @@ fn look(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>, Stri
 /// See [`super::Workspace::delete_branch`].
 pub fn delete_branch(repo: &Repo, proof: &Proof, note: &str) -> Result<bool, String> {
     let is_as_proved = || -> Result<bool, String> {
-        let known = Known::ask(repo)?;
-        let own = known.own(&proof.branch);
+        let (branches, _) = Branches::ask(repo, &[])?;
+        let users = Users::ask(repo)?;
+        let own = branches.own(&proof.branch);
         let target = repo.refs(&[&proof.target]);
         let target = target
             .iter()
@@ -264,7 +300,7 @@ pub fn delete_branch(repo: &Repo, proof: &Proof, note: &str) -> Result<bool, Str
             && target.is_some_and(|found| {
                 found.commit == proof.target_commit && found.symbolic.is_empty()
             })
-            && known.in_use(&proof.branch).is_none())
+            && users.in_use(&proof.branch).is_none())
     };
     if !is_as_proved()? {
         return Ok(false);

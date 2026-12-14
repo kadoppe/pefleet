@@ -285,7 +285,10 @@ impl Worktrees {
     ///
     /// Fails only if pefleet has been told to end: what was cut off says nothing about the remote.
     fn fetch(&self, top: &Path, reference: &str, tell: Tell) -> Result<(), String> {
-        let remotes = self.repo(top).remotes();
+        let remotes = match reference.contains('/') {
+            true => self.repo(top).remotes(),
+            false => Vec::new(),
+        };
         let Some((remote, branch)) = remotes.iter().find_map(|remote| {
             let branch = reference.strip_prefix(remote.as_str())?.strip_prefix('/')?;
             Some((remote, branch))
@@ -459,9 +462,14 @@ impl Worktrees {
 
     /// Is there something to start from, and is that about the branch or the worktree of this goal? This goes the way of
     /// `prepare`, but makes nothing and does not fetch.
-    fn foresee_start(&self, spec: &WorkspaceSpec, top: &Path, main: &Path) -> (Look, bool) {
+    fn foresee_start(
+        &self,
+        spec: &WorkspaceSpec,
+        top: &Path,
+        main: &Path,
+        worktrees: &[Listed],
+    ) -> (Look, bool) {
         let repo = self.repo(top);
-        let worktrees = repo.worktrees();
         let listed: Vec<PathBuf> = worktrees.iter().map(|known| known.path.clone()).collect();
         let place = self.recorded(spec, &listed).unwrap_or_else(|| {
             let root = self.root_of(main);
@@ -969,13 +977,13 @@ impl Worktrees {
                 "not a git repository: {cwd} (set PEFLEET_WORKTREE=0 to work without worktrees)"
             )
         };
-        let top = cwd.toplevel().ok_or_else(not_git)?;
-        let prefix = cwd.prefix();
+        let (top, prefix) = cwd.toplevel_and_prefix().ok_or_else(not_git)?;
         let repo = self.repo(&top);
-        let main = repo.main_checkout().ok_or_else(not_git)?;
-        let find = || {
-            let listed: Vec<PathBuf> = repo.worktrees().into_iter().map(|w| w.path).collect();
-            let place = match self.recorded(spec, &listed) {
+        let list = || -> Vec<PathBuf> { repo.worktrees().into_iter().map(|w| w.path).collect() };
+        let listed = list();
+        let main = listed.first().cloned().ok_or_else(not_git)?;
+        let find = |listed: &[PathBuf]| {
+            let place = match self.recorded(spec, listed) {
                 Some(place) => place,
                 None => {
                     let root = self.root_of(&main);
@@ -987,17 +995,17 @@ impl Worktrees {
                     made.map_err(failed)?.join(&spec.id)
                 }
             };
-            let way = self.way(spec, &repo, &place, &listed);
+            let way = self.way(spec, &repo, &place, listed);
             self.need_answers(&top)?;
             Ok::<_, String>((way.map_err(|obstacle| obstacle.why)?, place))
         };
-        let (mut way, mut place) = find()?;
+        let (mut way, mut place) = find(&listed)?;
         if matches!(way, Way::Anew) {
             self.remove(&main, &place)
                 .map_err(|why| format!("{why}, and use continue"))?;
             let text = format!("removed an unfinished worktree: {}", place.display());
             tell(Fact::Log(Level::Info, text));
-            (way, place) = find()?;
+            (way, place) = find(&list())?;
         }
 
         let (wt, branch) = (place.display(), &spec.branch);
@@ -1155,10 +1163,11 @@ impl Workspace for Worktrees {
         }
         let cwd = self.repo(&spec.cwd);
         let places = cwd.toplevel().and_then(|top| {
-            let main = self.repo(&top).main_checkout()?;
-            Some((top, main))
+            let worktrees = self.repo(&top).worktrees();
+            let main = worktrees.first()?.path.clone();
+            Some((top, main, worktrees))
         });
-        let Some((top, main)) = places else {
+        let Some((top, main, worktrees)) = places else {
             let place = spec.cwd.display();
             let (_, why) = self.git_in(&spec.cwd, &["rev-parse", "--show-toplevel"]);
             return Look::obstacle(
@@ -1167,7 +1176,7 @@ impl Workspace for Worktrees {
             )
             .into();
         };
-        let (start, own) = self.foresee_start(spec, &top, &main);
+        let (start, own) = self.foresee_start(spec, &top, &main, &worktrees);
         let from = match &start {
             Look::Obstacle(_) => None,
             _ if own => Some(StartsFrom::Own),
@@ -1217,11 +1226,10 @@ impl Workspace for Worktrees {
     fn inspect(&self, dir: &Path) -> Result<Option<Inspection>, String> {
         let git = &self.for_questions();
         let repo = Repo { git, dir };
-        let branch = repo.hear_current_branch()?;
-        let uncommitted = match repo.hear_status() {
-            Ok(changes) => changes.len(),
+        let (branch, uncommitted) = match repo.hear_branch_and_changes() {
+            Ok(found) => found,
             // There is nothing to commit in a directory that is gone.
-            Err(_) if !dir.exists() => 0,
+            Err(_) if !dir.exists() => (None, 0),
             Err(why) => return Err(why),
         };
         Ok(Some(Inspection {

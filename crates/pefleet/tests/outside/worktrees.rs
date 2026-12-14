@@ -274,7 +274,7 @@ fn the_daemon_stays_if_the_queue_changes_while_it_asks_git() {
         s.behave("b", "working");
         // The first question is that of cleaning up, and the second one that of the decision whether to stay.
         let person = "\"$PEFLEET\" rm a >/dev/null 2>&1; \"$PEFLEET\" add b B >/dev/null 2>&1";
-        s.before_git("--merged", 2, person);
+        s.before_git("--no-merged", 2, person);
         let mut daemon = s.daemon();
         s.wait_until("b runs or the daemon ends", || {
             s.log().contains("START b") || !daemon.is_running()
