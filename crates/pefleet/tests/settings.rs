@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -10,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use common::{Start, Temp, root, write};
 use pefleet::files;
-use pefleet::settings::{Loaded, Stop};
+use pefleet::settings::{Loaded, Settings, Stop};
 
 fn value(loaded: &Loaded, name: &str) -> String {
     let value = loaded.settings.values().get(name);
@@ -38,6 +39,17 @@ fn settings_without_a_file() {
     assert!(loaded.environment.is_empty());
     // With this, pefleet.sh marked its daemon. Checks must not see it.
     assert!(!settings.values().contains_key("PEFLEET_SNAPSHOT"));
+}
+
+#[test]
+fn seen_from_another_queue_the_files_of_goals_are_where_the_home_is() {
+    let start = Start::new(&[]);
+    let settings = Settings::from_values(start.dir.to_path_buf(), BTreeMap::new());
+    let mut settings = settings.unwrap();
+    assert_eq!(settings.kernel.goal_state, ".pefleet/goals/{{id}}");
+    settings.look_from(&start.given);
+    let of_goals = start.dir.join(".pefleet/goals/{{id}}");
+    assert_eq!(settings.kernel.goal_state, of_goals.to_str().unwrap());
 }
 
 /// The defaults that `texts/environment.txt` does not show, because a stage sets them. From the table in

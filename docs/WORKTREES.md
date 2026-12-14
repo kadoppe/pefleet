@@ -189,7 +189,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 Before you use it:
 
 - Stop whatever has driven the work so far. pefleet cannot see another orchestrator.
-- Put files that earlier steps would have left outside the repository, such as `design.md` or `prs.json`, into `$PEFLEET_HOME/goals/<goal ID>/`. Do it first: a running daemon can start the step within seconds.
+- Put files that earlier steps would have left outside the repository, such as `design.md` or `prs.json`, into `$PEFLEET_HOME/goals/<goal ID>/`. The note of a shipped gate can name `design.md` too, whether it is there or not. Do it first: a running daemon can start the step within seconds.
 - If you have updated pefleet, restart the daemon. An old one does not know that a goal can have its worktree elsewhere.
 
 `adopt` checks everything before it changes anything. Among other things, it refuses

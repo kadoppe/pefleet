@@ -537,8 +537,9 @@ impl Goal {
         let notes: Vec<String> = self.stop_note().into_iter().chain(of_step).collect();
         (!notes.is_empty()).then(|| notes.join("; "))
     }
-    /// Replace the placeholders in a text of the pipeline that a person reads. They are those of the prompt files. One
-    /// for which the queue has no value stays, because a person sees what that means, and a gap would mislead.
+    /// Replace the placeholders in a text of the pipeline that a person reads. They are those of the prompt files,
+    /// which `request.rs` of the program replaces, so a new one belongs there too. One for which the queue has no value
+    /// stays, because a person sees what that means, and a gap would mislead.
     fn fill_in(&self, text: &str, config: &Config) -> String {
         let state = config.goal_state.replace("{{id}}", self.id());
         let own = |key| self.text(key).unwrap_or_default();
