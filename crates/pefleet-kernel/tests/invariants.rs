@@ -148,6 +148,8 @@ fn invariants_hold_while_goals_land() {
         "URGENT WITHOUT A SLOT",
         "LETS ANOTHER PASS",
         "STUCK",
+        "SIDE BY SIDE",
+        "TOO MANY",
         "line fix",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
@@ -166,7 +168,7 @@ fn everything_gets_done(player: &mut Player, witness: &mut Witness, who: &str) {
         let turn = turn.or_else(|| {
             let queue = &player.queue;
             let left = || format!("{who}, event {i} of the end: {}", queue.to_json());
-            let left_in_line = line(queue, "", player.config.park_holds);
+            let left_in_line = line(queue, "", &player.config);
             assert!(left_in_line.is_empty(), "nobody goes on. {}", left());
             let stuck = queue.goals().iter().filter(|g| is_stuck(g)).count();
             assert_eq!(queue.outlook(&player.config).busy, stuck, "{}", left());
@@ -213,8 +215,37 @@ fn is_stuck(goal: &Goal) -> bool {
     goal.running_check().is_some_and(|check| check.stuck)
 }
 
+/// How many goals may hold this resource at the same time? The default is one.
+fn places(config: &Config, name: &str) -> usize {
+    config.places.get(name).map_or(1, |places| places.get())
+}
+
+/// The goals that hold this resource
+fn holders<'a>(queue: &'a Queue, name: &str, config: &Config) -> Vec<&'a str> {
+    let goals = queue.goals().iter();
+    let holds = |g: &&Goal| g.holds(config.park_holds).iter().any(|held| held == name);
+    goals.filter(holds).map(|g| g.id()).collect()
+}
+
+/// Is it doing something that ends without a person?
+fn is_at_work(goal: &Goal) -> bool {
+    let status = goal.get("status");
+    let check = goal.running_check().is_some() && !is_stuck(goal);
+    *status == "launching" || *status == "running" || !goal.get("errand").is_null() || check
+}
+
+/// Do goals at work have all places of something that this one needs?
+fn is_in_use(queue: &Queue, goal: &Goal, config: &Config) -> bool {
+    goal.needs().iter().any(|name| {
+        let mut users = holders(queue, name, config);
+        users.retain(|id| *id != goal.id() && is_at_work(queue.goal(id).unwrap()));
+        users.len() >= places(config, name)
+    })
+}
+
 /// The goals that wait and need no person to go on. A person has just acted on `moving`, or it goes on by itself.
-fn line<'a>(queue: &'a Queue, moving: &str, park_holds: bool) -> Vec<&'a Goal> {
+fn line<'a>(queue: &'a Queue, moving: &str, config: &Config) -> Vec<&'a Goal> {
+    let park_holds = config.park_holds;
     let goals = queue.goals().iter();
     let person = goals.clone().filter(|g| {
         let stopped = *g.get("status") == "gate" || *g.get("status") == "park";
@@ -222,7 +253,8 @@ fn line<'a>(queue: &'a Queue, moving: &str, park_holds: bool) -> Vec<&'a Goal> {
         let asks = ["due", "asking"].contains(&state(&g.json().clone().into()).as_str());
         g.id() != moving && (is_stuck(g) || stopped && g.get("errand").is_null() && !asks)
     });
-    let blocked: Vec<String> = person
+    // Each of them takes one place of what it holds.
+    let taken: Vec<String> = person
         .flat_map(|g| match is_stuck(g) {
             true => g.holds(park_holds),
             false => g.holds_by_status(park_holds),
@@ -234,7 +266,14 @@ fn line<'a>(queue: &'a Queue, moving: &str, park_holds: bool) -> Vec<&'a Goal> {
     };
     let goals = goals.filter(waits).filter(|g| g.running_check().is_none());
     goals
-        .filter(|g| !g.needs().iter().any(|name| blocked.contains(name)))
+        .filter(|g| {
+            let holds = g.holds(park_holds);
+            let free = |name: &String| {
+                let count = taken.iter().filter(|other| *other == name).count();
+                holds.contains(name) || count < places(config, name)
+            };
+            g.needs().iter().all(free)
+        })
         .collect()
 }
 
@@ -279,21 +318,32 @@ impl Witness {
                 continue;
             };
             let had = old.holds(ph);
-            let ahead = line(before, goal.id(), ph).into_iter().filter(|other| {
+            let ahead = line(before, goal.id(), config).into_iter().filter(|other| {
                 other.id() != goal.id() && place(before, other) < place(before, goal)
             });
-            let claimed: Vec<String> = ahead.flat_map(Goal::needs).collect();
+            let ahead: Vec<&Goal> = ahead.collect();
             let begins = goal.status() == Status::Launching && old.status() != goal.status();
             let reserves = goal.status() == Status::Waiting { reserved: true };
             if begins || reserves {
                 let mut took = goal.holds(ph).into_iter().filter(|r| !had.contains(r));
-                let passed = took.find(|r| claimed.contains(r));
+                let passed = took.find(|r| {
+                    let others = holders(before, r, config);
+                    let claims = ahead
+                        .iter()
+                        .filter(|other| other.needs().contains(r) && !others.contains(&other.id()));
+                    let claims = claims.count();
+                    claims > 0 && others.len() + claims >= places(config, r)
+                });
                 assert!(passed.is_none(), "{} takes {passed:?}", goal.id());
             }
             let running = matches!(old.status(), Status::Running { .. });
             if running && matches!(goal.status(), Status::Waiting { .. }) {
-                let held = before.held_except(goal.id(), ph);
-                if goal.needs().iter().all(|name| !held.contains(name)) {
+                let free = |name: &String| {
+                    let mut others = holders(before, name, config);
+                    others.retain(|id| *id != goal.id());
+                    others.len() < places(config, name)
+                };
+                if goal.needs().iter().all(free) {
                     *self.seen.entry("LETS ANOTHER PASS".into()).or_default() += 1;
                 }
             }
@@ -323,11 +373,11 @@ impl Witness {
         let active = |g: &&Goal| *g.get("status") == "launching" || *g.get("status") == "running";
         let full = after.goals().iter().filter(active).count() >= config.max_parallel;
         if full && after.goals().iter().filter(active).any(urgent) {
-            let ready = after.claimable(ph).into_iter().any(urgent);
+            let ready = after.claimable(config).into_iter().any(urgent);
             *self.seen.entry("URGENT WITHOUT A SLOT".into()).or_default() += usize::from(ready);
         }
         // The first in line starts, or waits for something that ends without a person.
-        assert!(line(after, "", ph).is_empty() || after.outlook(config).busy > 0);
+        assert!(line(after, "", config).is_empty() || after.outlook(config).busy > 0);
     }
 
     fn check(&mut self, player: &Player, turn: &Turn) {
@@ -466,6 +516,15 @@ impl Witness {
                     token,
                 });
                 assert!(resumed == checked.is_none());
+                let token = "unused".into();
+                let carried_on = possible(Event::Continue {
+                    goal: goal_id(),
+                    text: String::new(),
+                    alive: true,
+                    token,
+                });
+                let excused = checked.is_some() || is_in_use(queue, goal, config);
+                assert!(carried_on || excused || !config.park_holds);
             }
 
             // 7. A done goal has no record of reaching a step that comes after the one where it ended.
@@ -484,7 +543,7 @@ impl Witness {
                 assert_eq!(before.get("steps"), goal.get("steps"));
             }
         }
-        check_resources(queue, config);
+        self.check_resources(&turn.before, queue, config);
         self.check_line(event, &turn.before, queue, config);
         check_openings(&turn.before, queue);
         assert_eq!(queue.to_json()["later"], json!([1, null]));
@@ -747,6 +806,36 @@ impl Witness {
             _ => panic!("done without a reason"),
         }
     }
+
+    /// 1. No goal gets a resource that has no place left. If a person lowers the number, or lets parked goals hold
+    ///    something again, those who hold it stay. But none of them begins to work while others use all places.
+    /// 6. A goal that waits holds all that it needs, or nothing. So goals that wait do not wait for each other.
+    fn check_resources(&mut self, before: &Queue, after: &Queue, config: &Config) {
+        for goal in after.goals() {
+            let holds = goal.holds(config.park_holds);
+            for name in &holds {
+                let (had, have) = (holders(before, name, config), holders(after, name, config));
+                let (new, fit) = (
+                    !had.contains(&goal.id()),
+                    have.len() <= places(config, name),
+                );
+                assert!(fit || !new, "{name} has no place for {}", goal.id());
+                if have.len() > 1 {
+                    let what = if fit { "SIDE BY SIDE" } else { "TOO MANY" };
+                    *self.seen.entry(what.into()).or_default() += 1;
+                }
+            }
+            let launches = before.goal(goal.id()).map(Goal::status) != Some(Status::Launching);
+            if launches && goal.status() == Status::Launching {
+                let in_use = is_in_use(after, goal, config);
+                assert!(!in_use, "{} works with what is in use", goal.id());
+            }
+            let waits = matches!(goal.status(), Status::Waiting { .. });
+            if waits && goal.running_check().is_none() && !holds.is_empty() {
+                assert!(goal.needs().iter().all(|name| holds.contains(name)));
+            }
+        }
+    }
 }
 
 fn state(goal: &Value) -> String {
@@ -792,28 +881,4 @@ fn check_usage(before: Option<&Goal>, goal: &Goal) {
     assert_eq!(tokens(&asked), tokens(&expected));
     let lost = |(old, new): (&usage::Asked, &usage::Asked)| old.counted && !new.counted;
     assert!(!expected.iter().zip(&asked).any(lost));
-}
-
-fn check_resources(queue: &Queue, config: &Config) {
-    let ph = config.park_holds;
-    let is_waiting = |g: &Goal| matches!(g.status(), Status::Waiting { .. });
-    for (i, a) in queue.goals().iter().enumerate() {
-        let holds = a.holds(ph);
-        for b in &queue.goals()[i + 1..] {
-            // 1. A resource belongs to one goal.
-            let both = b.holds(ph).iter().any(|r| holds.contains(r));
-            assert!(!both, "{} and {}", a.id(), b.id());
-        }
-        // 6. Goals that wait do not wait for each other.
-        if let Status::Waiting { reserved } = a.status() {
-            let checked = a.running_check().is_some();
-            assert!(reserved || checked || holds.is_empty());
-            let others = queue
-                .goals()
-                .iter()
-                .filter(|g| g.id() != a.id() && is_waiting(g));
-            let taken: Vec<String> = others.flat_map(|g| g.holds(ph)).collect();
-            assert!(!reserved || a.needs().iter().all(|r| !taken.contains(r)));
-        }
-    }
 }

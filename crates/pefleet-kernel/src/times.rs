@@ -311,6 +311,12 @@ impl Move {
     }
 }
 
+/// Where a goal is, in the form of a line of the history. `since` is about this place. None if it is not under way
+pub fn present(goal: &Goal, now: Time) -> Option<Move> {
+    let place = Place::of(goal)?;
+    Some(Move::new("present", Some(goal), goal, Some(place), now))
+}
+
 /// The commit at which a goal has come to another step just now. A rejection leaves the record of an earlier arrival.
 fn arrival(was: Option<&Goal>, goal: &Goal, now: Time) -> Option<String> {
     if was.is_some_and(|was| was.step_idx() == goal.step_idx()) {

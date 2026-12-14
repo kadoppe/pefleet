@@ -1,5 +1,6 @@
 //! The files that goals refer to by name, and where pefleet keeps those of a goal.
 
+use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
@@ -8,7 +9,9 @@ use pefleet_kernel::json::{get, items, text};
 use pefleet_kernel::{Goal, Status};
 use serde_json::Value;
 
+use crate::drivers::program::Program;
 use crate::drivers::terminals;
+use crate::place::quoted;
 use crate::project;
 use crate::settings::{Settings, Setup};
 use crate::store;
@@ -71,6 +74,9 @@ pub fn keep(settings: &Settings) -> Result<PathBuf, String> {
         let copies = project::copies(&unfinished);
         fs::create_dir(&copies).map_err(|error| failed(&copies, error))?;
         copy_dir(dir, &copies.join(version))?;
+        if let Some(repo) = &settings.project.repo {
+            project::keep_repo(&unfinished, repo).map_err(|error| failed(&copies, error))?;
+        }
     }
     fs::rename(&unfinished, &copy).map_err(|error| failed(&copy, error))?;
     Ok(copy)
@@ -222,7 +228,8 @@ pub fn references(step: &Value) -> Vec<(&'static str, String)> {
     prompts.into_iter().chain(extensions).collect()
 }
 
-/// The programs that an extension says it needs: `# pefleet-needs: jq gh`
+/// What an extension says it needs, one word each: `# pefleet-needs: jq gh pefleet>=0.6`. [`Settings::tool`] knows what
+/// a word means.
 pub fn needs(extension: &Path) -> Vec<String> {
     let lines = declared(extension, "needs").unwrap_or_default();
     let words = lines.iter().flat_map(|line| line.split_whitespace());
@@ -287,9 +294,26 @@ pub fn pipelines(settings: &Settings) -> Vec<String> {
     names
 }
 
-/// The files and terminals that goals refer to and that do not exist, one line each. This is checked when a goal is
-/// added, because otherwise it would come up hours later.
-pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal>) -> Vec<String> {
+/// Something that a goal cannot use
+pub struct Flaw {
+    pub why: String,
+    /// What a person can do about it, if there is one way
+    pub repair: Option<String>,
+}
+
+impl fmt::Display for Flaw {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.why)?;
+        match &self.repair {
+            Some(repair) => write!(f, ". Repair: {repair}"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The files and terminals that goals refer to and that do not exist, and extensions that cannot be executed. This is
+/// checked when a goal is added, because otherwise it would come up hours later.
+pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal>) -> Vec<Flaw> {
     let mut missing = Vec::new();
     for goal in goals {
         // Also if it is done: its worker may still be there for its watchers.
@@ -297,21 +321,99 @@ pub fn missing<'a>(settings: &Settings, goals: impl IntoIterator<Item = &'a Goal
             && terminals::find(name).is_none()
         {
             let (id, all) = (goal.id(), terminals::names(" "));
-            missing.push(format!(
-                "{id}: there is no terminal called {name} (use one of: {all})"
-            ));
+            missing.push(Flaw {
+                why: format!("{id}: there is no terminal called {name} (use one of: {all})"),
+                repair: None,
+            });
         }
         if matches!(goal.status(), Status::Done { .. }) {
             continue;
         }
         for (kind, name) in items(goal.get("steps")).iter().flat_map(references) {
-            if find(settings, kind, &name).is_none() {
-                let id = goal.id();
-                missing.push(format!("{id}: no such file in {kind}: {name}"));
+            let id = goal.id();
+            let Some(path) = find(settings, kind, &name) else {
+                let looked = looked(settings, kind, &name);
+                missing.push(Flaw {
+                    why: format!("{id}: no such file in {kind}: {name}{looked}"),
+                    repair: None,
+                });
+                continue;
+            };
+            if kind == "extensions" && !is_executable(&path) {
+                missing.push(Flaw {
+                    why: format!("{id}: not executable: {name}"),
+                    repair: Some(make_executable(settings, &path)),
+                });
             }
         }
     }
     missing
+}
+
+/// Where a file was looked for in vain, in brackets
+fn looked(settings: &Settings, kind: &str, name: &str) -> String {
+    if let Err(why) = places(settings) {
+        return format!(" ({why})");
+    }
+    if Path::new(name).is_absolute() {
+        return String::new();
+    }
+    let own = settings.home.join(kind);
+    let project = match settings.project.dir {
+        Some(_) => ", in those of the project",
+        None => "",
+    };
+    format!(
+        " (looked in {}{project} and in those that come with pefleet)",
+        own.display()
+    )
+}
+
+pub fn is_executable(path: &Path) -> bool {
+    Program::new(path).find().is_some()
+}
+
+/// How a person can make an extension executable
+pub fn make_executable(settings: &Settings, path: &Path) -> String {
+    match origin(settings, path) {
+        // The copy has to stay as it was allowed.
+        Some((Origin::Project, name)) => format!(
+            "git update-index --chmod=+x {}/extensions/{}, commit that to the base branch, and use allow",
+            project::DIR,
+            name.display()
+        ),
+        _ => format!("chmod +x {}", quoted(path)),
+    }
+}
+
+/// An extension as a message names it. Where the copies of pefleet are says nothing to a person.
+pub fn called(settings: &Settings, path: &Path) -> String {
+    let Some((origin, name)) = origin(settings, path) else {
+        return path.display().to_string();
+    };
+    let whose = match origin {
+        Origin::Own => "",
+        Origin::Project => " of the project",
+        Origin::Shipped => " of pefleet",
+    };
+    format!("extensions/{}{whose}", name.display())
+}
+
+/// Who an extension comes from
+enum Origin {
+    Own,
+    Project,
+    Shipped,
+}
+
+/// The name that goals use comes with it. `None` for a file that is in none of the places.
+fn origin<'a>(settings: &Settings, path: &'a Path) -> Option<(Origin, &'a Path)> {
+    let below = |dir: &Path| path.strip_prefix(dir.join("extensions")).ok();
+    let project = settings.project.dir.as_deref().and_then(below);
+    let project = project.map(|name| (Origin::Project, name));
+    let own = || below(&settings.home).map(|name| (Origin::Own, name));
+    let shipped = || below(&settings.dir).map(|name| (Origin::Shipped, name));
+    project.or_else(own).or_else(shipped)
 }
 
 fn state_path(settings: &Settings, id: &str) -> Option<PathBuf> {

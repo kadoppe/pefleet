@@ -365,9 +365,25 @@ impl Engine {
     /// allow another version, and only the next daemon uses it.
     fn look_at_project(&self, told: &mut BTreeSet<Option<String>>) {
         let (found, what) = match self.settings.standing() {
-            Standing::New(found) => (found, "there are files for pefleet in"),
-            Standing::Changed(found) => (found, "there is another version of"),
-            Standing::Gone(found) => (found, "there is no longer a"),
+            // It may be there for other tools, so nobody is called for it.
+            Standing::New(found) if found.dir.is_none() => {
+                if told.insert(found.version) {
+                    self.log(&format!(
+                        "PROJECT new worktrees do not get the files that {} names, until you have allowed it with: {}",
+                        project::INCLUDE,
+                        self.settings.command("allow")
+                    ));
+                }
+                return;
+            }
+            Standing::New(found) => {
+                let names = found.names();
+                (found, format!("there are files for pefleet in {names}"))
+            }
+            Standing::Changed(found, names) => {
+                (found, format!("there is another version of {names}"))
+            }
+            Standing::Gone(found, names) => (found, format!("there is no longer a {names}")),
             Standing::Unknown(why) => {
                 // No version has this name. It is no news about the project, so nobody is called.
                 if told.insert(Some("unknown".into())) {
@@ -384,8 +400,7 @@ impl Engine {
             return;
         }
         let news = format!(
-            "{what} {} on {}. Nothing changes until you have looked at it with: {}",
-            project::DIR,
+            "{what} on {}. Nothing changes until you have looked at it with: {}",
             found.reference,
             self.settings.command("allow")
         );

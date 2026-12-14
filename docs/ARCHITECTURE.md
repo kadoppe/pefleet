@@ -23,9 +23,9 @@ commands  ──▶  orchestrator  ──▶  kernel
 | Drivers | `crates/pefleet/src/drivers` | One tool each. `mod.rs` has the traits and the types that they share | The queue, and what a goal is in the middle of. They do not read the environment or the settings by themselves, but get both from the caller |
 | Commands | `main.rs`, `commands.rs`, and a module for each larger command | What a person types and reads | Nothing is further out, so no module of another layer may use these |
 
-Three files in `drivers/` are no drivers but helpers that the other layers may use as well: `program.rs`
-runs any program, `delivery.rs` starts a worker and gives it a request through any `Terminal`, and
-`terminals.rs` has the table of all terminals.
+Some files in `drivers/` are no drivers but helpers that the other layers may use as well: `program.rs`
+runs any program, `delivery.rs` starts a worker and gives it a request through any `Terminal`,
+`terminals.rs` has the table of all terminals, and `include.rs` finds the ignored files that patterns name.
 
 The compiler keeps the kernel apart, because it is a crate of its own that does not depend on
 `crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that
@@ -71,8 +71,8 @@ This is what keeps it free of input and output:
 | `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. Nothing is decided by it |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, the terminals from the table in `drivers/terminals.rs`. It knows the agent by name |
 | `values.rs` | Reading a setting as a number, a path and so on. The drivers of terminals use it too, for their own settings |
-| `project.rs` | What a project brings in `.pefleet-project`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
-| `queue_check.rs` | Whether the queue is valid, and the files and terminals it names exist |
+| `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
+| `queue_check.rs` | Whether the queue is valid, whether the files and terminals it names exist, and whether its extensions are executable |
 | `stop.rs` | Being told to end |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
@@ -96,6 +96,8 @@ Three things hold for all of them:
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The README says what one gets and answers, for [checks](../README.md#checks), for [watchers](../README.md#watching-goals-that-wait) and for [conditions](../README.md#conditions-of-your-own) |
 | A command | `commands::run`, `usage.txt` and the README. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
+| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `screen.rs` is the terminal of the person, with its keys |
+| Something that a program wants to show about the queue | A key in `state.rs`, with its meaning in the README. What follows from the queue alone is worked out in the kernel, like who waits for whom in `waits.rs` |
 | A setting | `DEFAULTS` and `Settings` in `settings.rs`, or the `KIND` of the terminal if only that one has it. Also the README, and `crates/pefleet/tests/texts/environment.txt`. If a rule needs it, it also goes into the kernel's `Config` |
 | A pipeline or a request | `pipelines/` or `prompts/` |
 

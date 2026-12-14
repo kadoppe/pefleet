@@ -21,10 +21,11 @@ use pefleet_kernel::Config;
 use crate::drivers::claude::ClaudeCode;
 use crate::drivers::git::{ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
+use crate::drivers::include::Include;
 use crate::drivers::program::Program;
 use crate::drivers::terminals::{self, KINDS, Kind, Needs};
 use crate::drivers::worktree::{PlainDirectory, Worktrees};
-use crate::drivers::{Limits, Terminal, Tool, Workspace};
+use crate::drivers::{Limits, Need, Terminal, Tool, Workspace};
 use crate::files;
 use crate::place::{self, Place, is_same, logical, quoted};
 use crate::project::{self, Allowed, InUse, Standing};
@@ -32,7 +33,7 @@ use crate::values::Values;
 
 /// README.md explains them. Those of a single terminal are in its [`Kind`], and those that depend on other settings in
 /// [`Settings::from_values`].
-const DEFAULTS: [(&str, &str); 34] = [
+const DEFAULTS: [(&str, &str); 35] = [
     ("PEFLEET_BACKEND", KINDS[0].name),
     ("PEFLEET_CLAUDE", "claude"),
     ("PEFLEET_NOTIFY", ""),
@@ -52,6 +53,7 @@ const DEFAULTS: [(&str, &str); 34] = [
     ("PEFLEET_TRANSCRIPT_TAIL", "200"),
     ("PEFLEET_VERIFY_SECS", "15"),
     ("PEFLEET_READ_LINES", "400"),
+    ("PEFLEET_PLACES", ""),
     ("PEFLEET_PARK_HOLDS", "1"),
     ("PEFLEET_WORKTREE", "1"),
     ("PEFLEET_WORKTREE_ROOT", ""),
@@ -282,15 +284,16 @@ fn project_files(
     let home = cwd.join(given("PEFLEET_HOME").map(PathBuf::from).unwrap_or_default());
     let kept = kept.and_then(|kept| kept(&home));
     let found = project::in_use(&home, kept.as_deref());
-    let read = found.and_then(|dir| {
+    let read = found.and_then(|(dir, repo)| {
         let names = shipped_names(set, cwd);
         let values = dir.as_ref().map(|dir| project::settings(dir, &names));
         let values = values.transpose().map_err(|wrong| wrong.join("\n"))?;
-        Ok((dir, values.unwrap_or_default()))
+        Ok((dir, repo, values.unwrap_or_default()))
     });
     match read {
-        Ok((dir, values)) => {
+        Ok((dir, repo, values)) => {
             project.dir = dir;
+            project.repo = repo;
             (project, values)
         }
         Err(why) => {
@@ -555,6 +558,7 @@ impl Settings {
             backend,
             kernel: Config {
                 max_parallel: read.count("PEFLEET_MAX_PARALLEL")?,
+                places: read.places("PEFLEET_PLACES")?,
                 park_holds: read.on("PEFLEET_PARK_HOLDS"),
                 timeout_min: read.number("PEFLEET_TIMEOUT_MIN")?,
                 idle_grace_secs: read.number("PEFLEET_IDLE_GRACE_SECS")?,
@@ -598,6 +602,11 @@ impl Settings {
             Some(home) => format!("PEFLEET_HOME={} pefleet {words}", quoted(home)),
             None => format!("pefleet {words}"),
         }
+    }
+
+    /// What a person calls the project of this queue
+    pub fn project_name(&self) -> &str {
+        &self.project_name
     }
 
     /// The name of the session in which a person talks to an agent about this queue
@@ -706,7 +715,11 @@ impl Settings {
             git: &git,
             dir: &self.cwd,
         };
-        project::standing(repo, &base, allowed.as_ref())
+        match project::standing(repo, &base, allowed.as_ref()) {
+            // Without worktrees, nobody needs to know that there are patterns for them.
+            Standing::New(found) if found.dir.is_none() && !self.kernel.worktree => Standing::None,
+            standing => standing,
+        }
     }
 
     /// The repository of the project is the one in which pefleet works, whatever a hook says about another one.
@@ -722,6 +735,7 @@ impl Settings {
     pub fn use_shipped(&mut self, dir: PathBuf) {
         if self.project.on {
             self.project.dir = project::kept(&dir);
+            self.project.repo = project::kept_repo(&dir);
         }
         self.values.insert("PEFLEET_DIR".into(), dir.clone().into());
         self.dir = dir;
@@ -804,6 +818,16 @@ impl Settings {
         }
     }
 
+    /// Which ignored files the project wants in each worktree, as far as the person has allowed it
+    fn include(&self) -> Option<Include> {
+        let patterns = self.project.dir.as_ref()?.join(project::INCLUDE);
+        Some(Include {
+            repo: self.project.repo.clone()?,
+            never: self.home.clone(),
+            patterns: Some(patterns).filter(|patterns| patterns.is_file())?,
+        })
+    }
+
     pub fn worktrees(&self) -> Worktrees {
         let read = Values(&self.values);
         let root = read.path("PEFLEET_WORKTREE_ROOT");
@@ -811,6 +835,7 @@ impl Settings {
             git: self.git(),
             root: (!root.as_os_str().is_empty()).then_some(root),
             copy: read.text("PEFLEET_WORKTREE_COPY"),
+            include: self.include(),
             merge_after: self.merge_after,
             base: self.base.clone(),
             fetch_log: self.home.join("fetch.log"),
@@ -827,8 +852,14 @@ impl Settings {
         }
     }
 
-    /// A program that an extension needs. The extensions take the one for GitHub from a setting.
-    pub fn tool(&self, name: &str) -> Box<dyn Tool> {
+    /// What a word in the line `# pefleet-needs:` of an extension stands for: a program or, as `pefleet>=0.6`, a version
+    /// of pefleet. The extensions take the program for GitHub from a setting.
+    pub fn tool(&self, word: &str) -> Box<dyn Tool> {
+        let name = match Need::read(word) {
+            Need::Program(name) => name,
+            Need::Since(version) => return Box::new(version),
+            Need::Unclear(need) => return Box::new(need),
+        };
         if name != "gh" {
             return Box::new(Program::new(name));
         }

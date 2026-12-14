@@ -51,7 +51,8 @@ impl Terminal for Scripted {
         unreachable!()
     }
     fn read(&self, _: &Worker) -> Option<String> {
-        unreachable!()
+        self.calls.lock().unwrap().push("words");
+        Some("its last words\n".into())
     }
     fn process_group(&self, _: &Worker) -> Option<u32> {
         unreachable!()
@@ -123,12 +124,12 @@ fn request_that_may_have_been_typed_is_watched_for_and_never_sent_again() {
     let calls = "ask look send look look".into();
     let (delivery, seen, warnings) = give(unknown, false);
     assert_eq!(
-        (delivery, seen, warnings),
-        (Delivery::NotRepeated, calls, 1)
+        (&delivery, seen, warnings),
+        (&Delivery::NotRepeated, calls, 1)
     );
     let why =
         "cannot confirm that the prompt arrived (not sent again, because it may have been typed)";
-    assert_eq!(delivery.failure(), Some(why));
+    assert_eq!(delivery.failure().as_deref(), Some(why));
 }
 
 #[test]
@@ -158,7 +159,7 @@ fn terminal_that_refuses_at_a_dialog_is_not_asked_again() {
         assert_eq!((calls.as_str(), warnings), ("ask look send", 0));
         assert_eq!(delivery, Delivery::Blocked);
         let why = "the agent is waiting for an approval or an answer (prompt not sent)";
-        assert_eq!(delivery.failure(), Some(why));
+        assert_eq!(delivery.failure().as_deref(), Some(why));
     }
 }
 
@@ -192,6 +193,31 @@ fn terminal_that_cannot_type_is_not_asked_again() {
         let found = give(&[SendAnswer::CannotType], works);
         assert_eq!(found, (Delivery::NotSent, "ask look send".into(), 0));
     }
+}
+
+#[test]
+fn terminal_without_the_agent_in_front_is_not_asked_again() {
+    let gone = |typed| Delivery::NotInFront {
+        typed,
+        words: "its last words".into(),
+    };
+    let found = give(&[SendAnswer::NotInFront], true);
+    assert_eq!(found, (gone(false), "ask look send words".into(), 0));
+    let why = "the agent does not run in its terminal any more (prompt not sent): its last words";
+    assert_eq!(found.0.failure().as_deref(), Some(why));
+    // The first attempt may have typed it.
+    let found = give(&[SendAnswer::Accepted, SendAnswer::NotInFront], false);
+    let calls = "ask look send look look ask look send words".into();
+    assert_eq!(found, (gone(true), calls, 1));
+    let why = "the agent does not run in its terminal any more (the prompt may have been typed): its last words";
+    assert_eq!(found.0.failure().as_deref(), Some(why));
+}
+
+#[test]
+fn terminal_that_refuses_for_a_reason_is_not_asked_again() {
+    let found = give(&[SendAnswer::Refused("it is asleep")], true);
+    assert_eq!(found.0.failure().as_deref(), Some("it is asleep"));
+    assert_eq!((found.1.as_str(), found.2), ("ask look send", 0));
 }
 
 #[test]

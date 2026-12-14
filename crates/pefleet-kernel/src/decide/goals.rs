@@ -106,7 +106,7 @@ impl Work<'_> {
                 g.object("adopted").insert("agent".into(), record);
             }
         });
-        let held = self.queue.held_except(&id, self.config.park_holds);
+        let held = self.queue.held_except(&id, self.config);
         let goal = self.goal(&id);
         let mut taken = goal.holds(self.config.park_holds);
         taken.retain(|r| held.contains(r));

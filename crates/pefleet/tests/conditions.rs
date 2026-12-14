@@ -199,11 +199,14 @@ fn whatever_goes_wrong_leads_to_a_person() {
     for (condition, reason) in [
         (
             "echo why >&2; exit 1",
-            "gate/a: it is broken (exit code 1): why ",
+            "gate/a: it is broken (exit code 1) [extensions/gate/a, output in extension-logs/a.gate.a.err]: why",
         ),
         ("echo fix it; exit 10", "gate/a: fix it"),
         ("exit 30", "gate/a: it does not say why"),
-        ("sleep 30", "gate/a: it took longer than 1s"),
+        (
+            "sleep 30",
+            "gate/a: it took longer than 1s (PEFLEET_EXTENSION_TIMEOUT_SECS)",
+        ),
         (touch, "uncommitted changes: 1"),
         (
             commit,

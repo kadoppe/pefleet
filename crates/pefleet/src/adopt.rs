@@ -573,7 +573,8 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let is_sound = !matches!(&trial, Err(refusal) if refusal.kind == Kind::Problems);
     if is_sound && let Event::Adopt { goal, .. } = &event {
         let alone = Queue::from_json(json!({"goals": [goal]}))?;
-        let mut missing = files::missing(settings, alone.goals());
+        let missing = files::missing(settings, alone.goals()).into_iter();
+        let mut missing: Vec<String> = missing.map(|flaw| flaw.to_string()).collect();
         missing.extend(
             alone
                 .goals()

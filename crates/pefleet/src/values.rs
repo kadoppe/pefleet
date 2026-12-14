@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -36,6 +37,27 @@ impl Values<'_> {
     pub fn count<T: TryFrom<i64>>(&self, name: &str) -> Result<T, String> {
         let number = self.number(name)?.max(0);
         T::try_from(number).map_err(|_| self.not_a_number(name))
+    }
+
+    /// Names and numbers, such as `suite=2`, separated by blanks
+    pub fn places(&self, name: &str) -> Result<BTreeMap<String, NonZeroUsize>, String> {
+        let text = self.text(name);
+        let mut places = BTreeMap::new();
+        for word in text.split_whitespace() {
+            let given = word
+                .split_once('=')
+                .filter(|(resource, _)| !resource.is_empty());
+            let given = given.and_then(|(resource, n)| Some((resource, n.parse().ok()?)));
+            // A name that is there twice has two numbers, and nobody can say which one is meant.
+            let new =
+                given.is_some_and(|(resource, n)| places.insert(resource.into(), n).is_none());
+            if !new {
+                return Err(format!(
+                    "invalid {name}: {text} (resources with a number from 1 are needed, each of them once, such as suite=2)"
+                ));
+            }
+        }
+        Ok(places)
     }
 
     /// May have a fraction, as for `sleep`

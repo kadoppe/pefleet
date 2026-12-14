@@ -62,7 +62,7 @@ with `after`: a goal does not start until all the goals listed there are done.
 
 The other is exclusion. When two goals change the schema, either may go first, but they must not run
 at the same time. This is declared with `resources`: goals that name the same resource never run
-together.
+together, unless it has several places.
 
 ```json
 { "id": "tags-schema",  "after": [],              "resources": ["db-schema"] }
@@ -80,10 +80,15 @@ The reverse does not work either. Exclusion only promises that two goals do not 
 time. It says nothing about which one goes first.
 
 Which goals can start should be a function of the queue and nothing else. A goal can start when its
-state is `pending`, every entry in `after` is met, no other goal holds a resource it declares, and no
+state is `pending`, every entry in `after` is met, each resource it declares has a free place, and no
 goal that is ahead of it needs one.
 The minimal implementation puts this in one function, `claimable`. Because it is a function, the
 same calculation can also show why a goal has not started (the WAITING-ON column of `list`).
+
+Not every resource exists only once. Running all tests is declared as a resource because the machine is
+slow, not because two runs would disturb each other. So a resource can have several places, and then as many
+goals hold it at a time. The number is a setting and not part of the goal or the step: it depends on the
+machine, two pipelines could contradict each other, and goals that are in the queue would keep an old one.
 
 Which states hold resources is a design choice. Running goals obviously do. The open question is
 goals that wait for a person. By default, a parked goal keeps its resources, because parking only
@@ -458,9 +463,10 @@ The minimal implementation can copy listed files from the original checkout into
 question to settle is what not to copy. Untracked files often contain secrets such as credentials. A
 copy sits where the agent can read it, and a mistake can put it into a commit. Hence these limits:
 
-- **Nothing is copied by default.** Each path has to be listed, in the settings or in the goal.
-- **No patterns.** Something like `.env*` pulls in files its author did not have in mind. Only the
-  path as written counts. Listing a directory copies its contents.
+- **Nothing is copied by default.** Each path has to be listed, in the settings or in the goal, or
+  named by a file of the repository that the person has allowed.
+- **No patterns in the settings and in a goal.** Something like `.env*` pulls in files its author did
+  not have in mind. Only the path as written counts. Listing a directory copies its contents.
 - **Nothing outside the repository.** Absolute paths, paths that climb to a parent directory and
   git's own directory are refused.
 - **Only files that git ignores.** Any other file could be committed when the worker commits all its
@@ -472,6 +478,22 @@ copy sits where the agent can read it, and a mistake can put it into a commit. H
 A path that cannot be copied does not stop the goal. What was copied, and what was not and why, is
 recorded in the queue and the log, where a wrong path shows up. The exception is a path outside the
 repository listed in a goal itself: validation already rejects that when the goal is added.
+
+Several tools read `.worktreeinclude`, a file of the repository with patterns. One list for all tools and
+all people is worth having, although patterns name more than one sees. What makes up for that:
+
+- **It needs a permission,** like the [other files that a project brings](#files-that-a-project-brings). Otherwise a
+  pull could put a secret in front of an agent. The person is shown which files the patterns name at that
+  moment. But without the permission, no work stops: the file may be there for other tools, and all
+  that is missing is a copy.
+- **Git does the matching,** so a pattern means the same as in `.gitignore`.
+- **A directory that is ignored as a whole has to be named in the pattern.** Such directories hold installed
+  packages. Looking into them takes long, and an `.env` in there is hardly the one that was meant. For the
+  same reason, the other patterns do not count in a directory that one of them names.
+- **Git has to ignore the copy as well.** The new worktree can be of a branch with other rules, and patterns
+  apply to every goal without anybody thinking of that.
+- **Other repositories are left out,** such as worktrees that another tool keeps in an ignored directory, and
+  so is the state of the orchestrator.
 
 Files are copied only when the worktree is created. A reused one holds the worker's unfinished
 state, and the orchestrator should not quietly bring back a file that the worker deleted.
@@ -585,8 +607,9 @@ arrive" from "it arrived, but we missed it". In the second case, sending again g
 instruction twice, and the agent does the work twice. If two attempts cannot be confirmed, the cause
 is probably not one that more attempts would solve, and the goal is parked.
 
-The drivers for Herdr and Rex only use whether the command succeeded. If it failed, that counts as
-"not typed", and the prompt is sent again at once. If it was cut off at its time limit, nobody knows. A terminal may know more, and then its answer
+The drivers for Herdr and Rex mostly use only whether the command succeeded. If it failed, that counts as
+"not typed", and the prompt is sent again at once. But if Herdr says that it has typed nothing because the
+agent is not there or sits at a dialog, that counts. If it was cut off at its time limit, nobody knows. A terminal may know more, and then its answer
 decides. If nothing was typed, the prompt is sent again at once. If it was typed, or if the terminal
 does not know, the orchestrator waits for a change as above, but never sends again: a goal that
 waits for a person is better than the same work done twice. If the terminal refused because the
@@ -603,6 +626,22 @@ If the agent is already blocked by an approval or a question, nothing is sent. T
 dialog could choose an option nobody intended. For the same reason, an agent that stops at a dialog
 right after starting is not started again. On Herdr, in a directory that was not trusted yet, the
 agent stopped at the question whether to trust the folder, and the goal was parked this way.
+
+**A request is typed only if the agent itself will read it.** Under Herdr, a worker runs in a shell, and that
+shell comes back when the agent ends. It would run each line of a request as a command. Two questions are
+needed. Is the agent in the foreground, and not the shell? And does it read yet? What is typed while a
+program starts stays in the terminal, and the shell gets it if the program ends first. That happened: an
+agent took 5 seconds to end with an error about its arguments, Herdr called it ready after 3, and the shell
+ran the request. So the driver asks for the mode of the terminal. While a program starts, the terminal hands
+over whole lines, and an agent that draws its own input line switches that off. A start waits for that. A
+request does not wait, because a person may act on the goal meanwhile. If nobody can tell, nothing is typed.
+
+The agent can still end between the question and the typing. The driver asks right before it calls Herdr,
+which takes some hundredths of a second, and Herdr looks at the foreground once more itself before it types.
+What is left is an agent that ends in that moment, or after it without having read the text. Under Rex and in
+tmux, the agent is the command of its place. No shell comes back when it ends, so there is nothing to ask.
+
+If the agent is gone, the goal is parked at once, with the last words of the agent in the reason.
 
 ## Keeping the terminal replaceable
 
@@ -655,9 +694,10 @@ The differences between the terminals stay inside the backend functions.
   separately, with a moment in between. The agent needs time to take in a long paste, and an Enter
   that arrives too early is lost.
 - **Starting.** Under Herdr, the agent is started from a shell in the new place. That shell may not
-  be ready yet, so a failed start is worth retrying. Under Rex, the agent is the block's own
-  command. If it exits at startup, there is nothing left to retry in, and the failure is final. Orca
-  types a line into a login shell, which may be any. So the line has only what all shells read in the
+  be ready yet, so a failed start is worth retrying. Herdr calls an agent ready if it shows nothing unusual
+  for 3 seconds, so the driver also waits until the agent reads its terminal. Under Rex, the agent is the block's own
+  command. If it exits at startup, there is nothing left to retry in, and the failure is final.
+  Orca types a line into a login shell, which may be any. So the line has only what all shells read in the
   same way, and the shell ends with the agent. Otherwise it would run the next request as commands.
 - **Addressing.** Rex is addressed with the block ID stored in the goal, not with a label, because
   labels need not be unique. According to its guide, the ID also keeps working after a person moves
@@ -996,6 +1036,13 @@ shortens the time that a working tree and a worker are kept around.
 
 Keeping is not taking. A goal that holds a resource and needs it for its next step goes on with it, and a
 reservation counts. Otherwise the goal ahead would wait for the holder, and the holder for the goal ahead.
+
+If a resource has several places, the rule is about the last one: those who hold it count, and those ahead who
+need it and do not hold it. A goal that waits for a person blocks one place, and only when all are
+blocked like that do the others leave the line. A person can lower the number while more goals than that hold
+the resource. Then those at work count, and the others wait for them, so the surplus goes away by itself. A
+goal that has reserved a place does not wait for one that only holds it too, reserved or parked. Otherwise the
+two would wait for each other.
 
 The price is that a resource can be idle while the goal ahead waits for a second one. The goal ahead does not
 reserve the first one, because holding one resource while waiting for another leads to deadlocks. Keeping clear
