@@ -1,6 +1,10 @@
+### What you have to do
+
+- If a script of yours names several goals in one `approve`, `accept`, `done`, `reset` or `rm`, give each goal a command of its own. Only the first one counted before, and now the command fails.
+
 ### Changed
 
-- `approve`, `accept`, `done`, `reset` and `rm` refuse more words than one ID, change nothing then, and say what to use instead. `pefleet approve ID but rename it first` used to approve and to ignore the rest. A script that names several goals in one of these commands has reached only the first one, and fails now.
+- `approve`, `accept`, `done`, `reset` and `rm` refuse more words than one ID, change nothing then, and say what to use instead. `pefleet approve ID but rename it first` used to approve and to ignore the rest.
 
 ### Fixed
 
