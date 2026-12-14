@@ -13,10 +13,12 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 4999999999
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 4999999999
+        }
+      ]
     },
     "top": {
       "disk": {
@@ -52,10 +54,12 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 5000000000
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 5000000000
+        }
+      ]
     },
     "do": []
   },
@@ -91,10 +95,12 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 0
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 0
+        }
+      ]
     },
     "top": {
       "disk": {
@@ -136,10 +142,12 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 1000000000
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 1000000000
+        }
+      ]
     },
     "do": []
   },
@@ -163,10 +171,12 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 5999999999
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 5999999999
+        }
+      ]
     },
     "do": []
   },
@@ -190,10 +200,12 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 6000000000
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 6000000000
+        }
+      ]
     },
     "top": {
       "disk": {
@@ -226,10 +238,12 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 6000000000
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 6000000000
+        }
+      ]
     },
     "top": {
       "disk": {
@@ -259,10 +273,12 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 1000000000
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 1000000000
+        }
+      ]
     },
     "top": {
       "disk": {
@@ -295,10 +311,12 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 1000000000
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 1000000000
+        }
+      ]
     },
     "top": {
       "disk": {
@@ -339,7 +357,8 @@
       }
     },
     "event": {
-      "type": "disk"
+      "type": "disk",
+      "rooms": []
     },
     "top": {
       "disk": {
@@ -369,15 +388,93 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/w",
-        "free": 0
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 0
+        }
+      ]
     },
     "do": []
   },
   {
-    "name": "another limit or another disk is written down, and nobody is told again",
+    "name": "one that began too soon after the last notice is told if it lasts until an hour is over",
+    "now": 13600,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 13000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 1000000000
+        }
+      ]
+    },
+    "top": {
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 13000,
+        "told_at": 13600
+      }
+    },
+    "do": [
+      {
+        "log": "WARN little disk space is left: only 1 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+      },
+      {
+        "notify": {
+          "title": "pefleet: little disk space is left",
+          "body": "only 1 GB are free on the disk of /w. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+        }
+      }
+    ]
+  },
+  {
+    "name": "before that it stays quiet",
+    "now": 13599,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 13000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 1000000000
+        }
+      ]
+    },
+    "do": []
+  },
+  {
+    "name": "another limit is written down, and nobody is told again",
     "config": {
       "min_free": 10000000000
     },
@@ -399,20 +496,234 @@
     },
     "event": {
       "type": "disk",
-      "least": {
-        "path": "/x",
-        "free": 1000000000
-      }
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 1000000000
+        }
+      ]
     },
     "top": {
       "disk": {
-        "path": "/x",
+        "path": "/w",
         "limit": 10000000000,
         "since": 10000,
         "told_at": 10000
       }
     },
     "do": []
+  },
+  {
+    "name": "with a lower limit, what is free can be enough at once",
+    "config": {
+      "min_free": 4000000000
+    },
+    "now": 20000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 4000000000
+        }
+      ]
+    },
+    "top": {
+      "disk": {
+        "told_at": 10000
+      }
+    },
+    "do": [
+      {
+        "log": "INFO new goals can start again after 2h46m, in which little disk space was left"
+      }
+    ]
+  },
+  {
+    "name": "the fifth more is only for the disk that was short",
+    "now": 20000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 500000000000
+        },
+        {
+          "path": "/x",
+          "free": 5000000000
+        }
+      ]
+    },
+    "top": {
+      "disk": {
+        "told_at": 10000
+      }
+    },
+    "do": [
+      {
+        "log": "INFO new goals can start again after 2h46m, in which little disk space was left"
+      }
+    ]
+  },
+  {
+    "name": "as long as the first disk is short, another one is no news",
+    "now": 20000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 5999999999
+        },
+        {
+          "path": "/x",
+          "free": 1000000000
+        }
+      ]
+    },
+    "do": []
+  },
+  {
+    "name": "then the other one is told",
+    "now": 20000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 6000000000
+        },
+        {
+          "path": "/x",
+          "free": 1000000000
+        }
+      ]
+    },
+    "top": {
+      "disk": {
+        "path": "/x",
+        "limit": 5000000000,
+        "since": 20000,
+        "told_at": 20000
+      }
+    },
+    "do": [
+      {
+        "log": "WARN little disk space is left: only 1 GB are free on the disk of /x. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+      },
+      {
+        "notify": {
+          "title": "pefleet: little disk space is left",
+          "body": "only 1 GB are free on the disk of /x. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+        }
+      }
+    ]
+  },
+  {
+    "name": "or only written to the log, if the last notice is less than an hour old",
+    "now": 11000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "pending"
+        }
+      ],
+      "disk": {
+        "path": "/w",
+        "limit": 5000000000,
+        "since": 10000,
+        "told_at": 10000
+      }
+    },
+    "event": {
+      "type": "disk",
+      "rooms": [
+        {
+          "path": "/w",
+          "free": 6000000000
+        },
+        {
+          "path": "/x",
+          "free": 1000000000
+        }
+      ]
+    },
+    "top": {
+      "disk": {
+        "path": "/x",
+        "limit": 5000000000,
+        "since": 11000,
+        "told_at": 10000
+      }
+    },
+    "do": [
+      {
+        "log": "INFO little disk space is left: only 1 GB are free on the disk of /x. No new goal starts until 6 GB are, and those under way go on. PEFLEET_MIN_FREE_GB sets another limit, and 0 switches this off"
+      }
+    ]
   },
   {
     "name": "a goal that has not started does not start with too little room",

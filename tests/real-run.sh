@@ -235,6 +235,7 @@ PEFLEET_BACKEND=$TERMINAL
 PEFLEET_AGENT_ARGS="--model haiku"
 PEFLEET_NOTIFY=true
 PEFLEET_TICK_SECS=2
+PEFLEET_MIN_FREE_GB=0
 PEFLEET_DIALOG_SECS=30
 CONF
     "$PEFLEET" add "$GOAL" "A trial of pefleet with a tiny text file" --steps-file "$steps" --artifact greeting.txt

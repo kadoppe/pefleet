@@ -203,7 +203,7 @@ cannot start claims no resource either, or one under way could wait for it.
 
 - The limit is a number of bytes and not a part of the disk. What a worktree takes does not depend on how
   large the disk is: a tenth of a large server is far too much, and a tenth of a small laptop can be too little.
-- Goals start again only with a fifth more than the limit. With a single number, the first worktree would
+- Goals start again only when the disk that was short has a fifth more than the limit. With a single number, the first worktree would
   bring the next shortage.
 - The queue keeps the shortage and when the person was told. So all rounds and commands give the same reason, a
   restart is no news, and neither is space that goes up and down.

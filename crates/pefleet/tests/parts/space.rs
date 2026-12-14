@@ -108,6 +108,7 @@ fn the_disks_of_the_queue_and_of_worktrees_count() {
     let new = json!({"id": "c", "prompt": "x", "status": "pending", "cwd": "/repo/c"});
     put(&stage, &json!([done, gate, new]));
     let dir = stage.dir.display().to_string();
+    let here = format!("{dir}.worktrees");
     let disks = Disks::new();
     let look = |short: &str, more: &[(&str, &str)]| {
         let mut all = vec![
@@ -117,7 +118,7 @@ fn the_disks_of_the_queue_and_of_worktrees_count() {
         ];
         all.extend(more);
         let free = |dir: &str| Some(if dir == short { 1 } else { 100 });
-        let all_of_them = [&*dir, "/done", "/open", "/repo", "/root", "/"];
+        let all_of_them = [&*dir, &*here, "/done", "/open", "/repo", "/root", "/"];
         disks.are(&all_of_them.map(|dir| (dir, free(dir))));
         engine(&stage, disks, &all).tick();
         queue(&stage)["disk"]["path"].as_str().map(String::from)
@@ -129,6 +130,8 @@ fn the_disks_of_the_queue_and_of_worktrees_count() {
     assert_eq!(look("/repo", &[]), Some("/repo/c.worktrees".into()));
     assert_eq!(look("/repo", &root), None);
     assert_eq!(look("/root", &root), Some("/root/of/worktrees".into()));
+    // Nobody works in the repository in which the daemon was started.
+    assert_eq!(look(&here, &[]), None);
 }
 
 #[test]

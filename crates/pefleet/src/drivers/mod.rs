@@ -768,7 +768,7 @@ pub struct Space {
 /// Where the worker of a goal works.
 pub trait Workspace: Send + Sync {
     /// Below which directory the place of a new goal would be. Its tool is not asked, so if the goal begins deep in a
-    /// repository, this is only on the same disk.
+    /// repository, this is not the exact place.
     fn root(&self, cwd: &Path) -> PathBuf;
 
     /// Is the tool there that this needs? `None` if it needs none.

@@ -27,8 +27,8 @@ pub struct Shortage {
     pub since: Time,
 }
 
-/// Goals start again only with a fifth more than the limit. Otherwise the first one could bring the next shortage.
-fn enough(limit: u64) -> u64 {
+/// How much a disk needs that has been short. With only the limit, the first new goal could bring the next shortage.
+pub fn enough(limit: u64) -> u64 {
     limit.saturating_add(limit / 5)
 }
 
@@ -63,17 +63,16 @@ impl Queue {
         Shortage::deserialize(self.disk()).ok()
     }
 
-    /// Would a round start no new goal with so much room?
-    pub fn is_too_little(&self, free: u64, config: &Config) -> bool {
-        free < self.enough_room(config)
-    }
-
-    /// With how many free bytes would a round start new goals?
-    pub fn enough_room(&self, config: &Config) -> u64 {
-        match self.shortage() {
-            Some(_) => enough(config.min_free),
-            None => config.min_free,
-        }
+    /// The disk that keeps new goals from starting, if any of these does. One that has been short stays so until there is
+    /// a fifth more. For all others the limit counts, and for that one too if a person has changed it.
+    pub fn short_of<'a>(&self, rooms: &'a [Room], config: &Config) -> Option<&'a Room> {
+        let limit = config.min_free;
+        let old = self.shortage().filter(|old| old.limit == limit);
+        let is_old = |room: &&Room| old.as_ref().is_some_and(|old| old.path == room.path);
+        let same = rooms.iter().find(is_old);
+        let same = same.filter(|room| room.free < enough(limit));
+        let least = rooms.iter().min_by_key(|room| room.free);
+        same.or(least.filter(|room| room.free < limit))
     }
 
     /// The same queue with enough room

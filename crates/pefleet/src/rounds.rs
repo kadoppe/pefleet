@@ -230,10 +230,10 @@ impl Engine {
         let Some(queue) = self.look() else {
             return;
         };
-        let least = space::least(&self.settings, &queue);
+        let rooms = space::rooms(&self.settings, &queue);
         let looked = contain(|| {
             let asked = self.ask(None, &|_| Event::Disk {
-                least: least.clone(),
+                rooms: rooms.clone(),
             })?;
             asked.map_or(Ok(()), |settled| self.follow(settled).map(drop))
         });

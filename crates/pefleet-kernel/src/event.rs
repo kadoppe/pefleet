@@ -23,11 +23,10 @@ pub enum Event {
     Slept {
         secs: i64,
     },
-    /// Somebody has looked how much room there is. `least` is the disk with the least, or nothing if the system does
-    /// not say.
+    /// Somebody has looked how much room there is. Each disk comes once, and one is
+    /// missing if the system does not say.
     Disk {
-        #[serde(default)]
-        least: Option<Room>,
+        rooms: Vec<Room>,
     },
 
     // --- Launching ---

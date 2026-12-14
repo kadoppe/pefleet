@@ -363,8 +363,11 @@ pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Mov
             });
         }
     }
-    let ready =
-        |goal: &&Goal| goal.status() == Status::Pending && after.unmet_after(goal).is_empty();
+    // More slots would not help those that wait for room on a disk.
+    let is_short = after.shortage().is_some();
+    let ready = |goal: &&Goal| {
+        goal.status() == Status::Pending && after.unmet_after(goal).is_empty() && !is_short
+    };
     let ready = (!moves.is_empty()).then(|| after.goals().iter().filter(ready).count());
     for line in &mut moves {
         line.ready = ready;

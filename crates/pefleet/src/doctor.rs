@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use pefleet_kernel::disk::{Room, in_gb};
+use pefleet_kernel::disk::{Room, enough, in_gb};
 use pefleet_kernel::json::items;
 use pefleet_kernel::queue::is_of_newer;
 use pefleet_kernel::{Goal, Queue, Status};
@@ -285,14 +285,12 @@ fn look_at_queue(engine: &Engine, conf_is_fine: bool, report: &mut Report) -> Op
 /// Asked anew, because no round may have looked since somebody has made room.
 fn look_at_disk(engine: &Engine, queue: &Queue, report: &mut Report) {
     let config = &engine.settings.kernel;
-    let Some(Room { path, free }) = space::least(&engine.settings, queue) else {
-        return;
-    };
-    if queue.is_too_little(free, config) {
-        let free = in_gb(free);
-        let needed = in_gb(queue.enough_room(config));
+    let rooms = space::rooms(&engine.settings, queue);
+    if let Some(Room { path, free }) = queue.short_of(&rooms, config) {
+        let free = in_gb(*free);
+        let needed = in_gb(enough(config.min_free));
         let why = format!(
-            "only {free} are free on the disk of {path}. No new goal starts with less than {needed}, and those under way go on"
+            "only {free} are free on the disk of {path}. No new goal starts until {needed} are, and those under way go on"
         );
         let repair = format!("make room there. {}", queue.how_to_make_room());
         report.add(Scope::Every, Obstacle { why, repair });

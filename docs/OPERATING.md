@@ -161,15 +161,15 @@ It waits for a person at 2/3 await-review
 
 ### When little disk space is left
 
-With less than 5 GB free, no new goal starts, and you are notified once. Goals under way go on, because they need what is left, and only their end frees some again. New ones start by themselves as soon as a fifth more than the limit is free, which is 6 GB.
+With less than 5 GB free, no new goal starts, and you are notified once. Goals under way go on, because they need what is left, and only their end frees some again. New ones start by themselves as soon as that disk has a fifth more than the limit, which is 6 GB.
 
-- **Which disks count:** the one with `$PEFLEET_HOME`, the one where worktrees go, and those on which unfinished goals work. If one of them is short, no new goal starts. The directory for temporary files does not count if it is on another disk.
+- **Which disks count:** the one with `$PEFLEET_HOME`, and those with the worktrees of unfinished goals, also of goals that get theirs later. If one of them is short, no new goal starts. The directory for temporary files does not count if it is on another disk.
 - **What says so:** `list` shows `disk` under WAITING-ON and the reason under NOTE. NEEDS YOU in `top` and `doctor` have the reason too, and `wait` reports it once as a `warning`. `doctor` looks anew, and the others say what the last round has found.
 - **To make room,** remove the worktrees of finished goals that you do not need any more, with [`pefleet clean`](WORKTREES.md#cleaning-up). The notification says how many there are.
 - **If you always have little space and do not mind,** set `PEFLEET_MIN_FREE_GB=0` in [`pefleet.conf`](REFERENCE.md#settings), then stop and start the daemon. Another number sets another limit.
-- If the space goes up and down around the limit, you hear of it again after an hour at the earliest. The log has every change.
+- If the space goes up and down around the limit, you hear of it again after an hour at the earliest, and only if too little is left then. The log has every change.
 - "Under way" means everything but `pending`. If the worker of such a goal is gone, the goal gets a new one, also now. A goal that is `pending` again, after `reset`, or after `continue` at its first step when its worker is gone, counts as new.
-- If the system does not say how much is free, goals start as always.
+- If the system does not say within 2 seconds how much is free on a disk, for example because a network is gone, that disk does not count.
 
 ## When a goal waits for a person
 

@@ -34,7 +34,7 @@ fn with_little_disk_space_only_goals_under_way_go_on() {
         assert_eq!(state["goals"][1]["waits_for"][0]["kind"], "disk");
         assert_eq!(state["disk"]["limit"], 1_000_000_000_000_000_000_u64);
         let said = s.refused("doctor");
-        assert!(said.contains("No new goal starts with less than"), "{said}");
+        assert!(said.contains("No new goal starts until"), "{said}");
 
         s.set(LIMIT, "0");
         s.run("tick");
