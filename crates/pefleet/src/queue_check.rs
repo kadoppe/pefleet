@@ -1,8 +1,8 @@
 //! Is the queue valid? `check` says so, `run` and `tick` refuse to work with one that is not, and `doctor` looks at
 //! this too.
 
-use pefleet_kernel::Queue;
-use pefleet_kernel::problems::{branch_clashes, problems};
+use pefleet_kernel::problems::{branch_clashes, problems, unknown_keys};
+use pefleet_kernel::{Queue, Status};
 use serde_json::Value;
 
 use crate::engine::{Engine, Failure};
@@ -29,6 +29,28 @@ pub fn inspect(engine: &Engine) -> Result<(Queue, Vec<Flaw>), Failure> {
     queue.check_types()?;
     found.extend(files::missing(&engine.settings, queue.goals()));
     Ok((queue, found))
+}
+
+/// A hint for each goal with keys in its steps that pefleet does not know. `add` refuses them, so they come from an
+/// older or a newer version, or from a person who has edited the queue. The goal goes on as if they were not there.
+pub fn ignored(engine: &Engine, queue: &Queue) -> Vec<Flaw> {
+    let goals = queue.goals().iter();
+    let unfinished = goals.filter(|goal| !matches!(goal.status(), Status::Done { .. }));
+    let found = unfinished.filter_map(|goal| {
+        let unknown = unknown_keys(goal.get("steps"));
+        (!unknown.is_empty()).then(|| Flaw {
+            why: format!(
+                "{}: {}. pefleet ignores such a key. It is misspelled, or needs a newer pefleet",
+                goal.id(),
+                unknown.join("; ")
+            ),
+            repair: Some(format!(
+                "if it is misspelled, stop the daemon, correct it in {}, and start the daemon again. If it needs a newer pefleet, update. A key of your own can stay",
+                engine.store.path.display()
+            )),
+        })
+    });
+    found.collect()
 }
 
 fn cannot(why: String) -> Failure {

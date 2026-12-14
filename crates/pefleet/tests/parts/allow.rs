@@ -616,6 +616,21 @@ fn only_the_allowed_copy_runs() {
     assert!(s.copy(&version).is_dir());
 }
 
+/// The copy that was allowed is not the place to change anything.
+#[test]
+fn an_unknown_key_in_a_pipeline_of_the_project_is_corrected_there() {
+    let s = Scene::new();
+    let steps = r#"[{"name": "one", "prompt": "x", "chekcs": ["tests"]}]"#;
+    s.project(&[("pipelines/ours.json", steps)]);
+    s.allow();
+    let found = s.run(&["add", "a", "A", "--pipeline", "ours"]);
+    assert_eq!(found.code, Some(1));
+    has(
+        &found.err,
+        "Change it in .pefleet-project/pipelines/ours.json, commit that to the base branch, and use allow\n",
+    );
+}
+
 #[test]
 fn what_a_person_has_wins() {
     let s = Scene::new();

@@ -83,7 +83,12 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
             }
             "--pipeline" => wish.steps = read_pipeline(settings, value)?,
             "--steps-file" => {
-                wish.steps = read_steps(&settings.here.join(value), "step definitions", value)?;
+                wish.steps = read_steps(
+                    settings,
+                    &settings.here.join(value),
+                    "step definitions",
+                    value,
+                )?;
             }
             "--branch" => wish.branch = value,
             "--at" => wish.at = value,
