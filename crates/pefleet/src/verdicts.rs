@@ -2,7 +2,9 @@
 //! verdicts, and the next round applies it like the commands `approve` and `reject`.
 //!
 //! Each file is claimed with a rename first, so that a daemon and a `tick` running at the same time do not
-//! apply one verdict twice. Applied files move to `applied/`, the others to `ignored/` along with the reason.
+//! apply one verdict twice. Applied files move to `applied/`, the others to `ignored/` along with the reason. If a
+//! process ends while it has one, the next round of another one puts the file back. The verdict may have been applied
+//! by then, and the goal is not at that stop any more. So the rules refuse it the second time.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +17,8 @@ use serde_json::{Deserializer, Value};
 
 use crate::chain::{Chain, Halt, contain};
 use crate::engine::{Engine, local_time, now};
-use crate::{facts, store};
+use crate::facts;
+use crate::store::{self, is_alive};
 
 /// Process all verdicts in the directory.
 pub fn apply(engine: &Engine) {
@@ -24,9 +27,8 @@ pub fn apply(engine: &Engine) {
 
 fn apply_all(engine: &Engine) -> Chain<()> {
     let dir = &engine.settings.verdicts;
-    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
-    let mut names: Vec<String> = entries
-        .filter_map(|entry| entry.file_name().into_string().ok())
+    put_back_left(engine, dir);
+    let mut names: Vec<String> = names_in(dir)
         .filter(|name| name.ends_with(".json") && !name.starts_with('.'))
         .filter(|name| dir.join(name).is_file())
         .collect();
@@ -40,12 +42,62 @@ fn apply_all(engine: &Engine) -> Chain<()> {
     Ok(())
 }
 
+fn names_in(dir: &Path) -> impl Iterator<Item = String> {
+    let entries = fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.filter_map(|entry| entry.file_name().into_string().ok())
+}
+
+const TAKING: &str = ".taking.";
+
+/// The name of a file while a process has it
+fn claim(dir: &Path, pid: u32, name: &str) -> PathBuf {
+    dir.join(format!("{TAKING}{pid}.{name}"))
+}
+
+/// Which process has this file, and its name before that. `None` if it is no claim.
+fn claimed_by(file: &str) -> Option<(u32, &str)> {
+    let (pid, name) = file.strip_prefix(TAKING)?.split_once('.')?;
+    let pid = pid.parse().ok().filter(|pid| *pid > 0)?;
+    (name.ends_with(".json") && !name.starts_with('.')).then_some((pid, name))
+}
+
+/// Put back what a process had when it ended. This one applies one verdict after the other, so at this moment a claim
+/// with its own number is a leftover too.
+fn put_back_left(engine: &Engine, dir: &Path) {
+    let own = process::id();
+    let is_gone = |pid: u32| pid == own || i32::try_from(pid).is_ok_and(|pid| !is_alive(pid));
+    let files: Vec<String> = names_in(dir).collect();
+    let left = files.iter().filter_map(|file| claimed_by(file));
+    let mut left: Vec<(u32, &str)> = left.filter(|(pid, _)| is_gone(*pid)).collect();
+    // Its own first, because the others get such a name in between.
+    left.sort_by_key(|(pid, name)| (*pid != own, *pid, *name));
+    for (pid, name) in left {
+        let (file, claimed) = (dir.join(name), claim(dir, own, name));
+        // Only one process succeeds with this. The others do not touch the claim of a process that lives.
+        if pid != own && fs::rename(claim(dir, pid, name), &claimed).is_err() {
+            continue;
+        }
+        if file.exists() {
+            ignore(
+                engine,
+                &claimed,
+                name,
+                "there is a newer verdict with this name",
+            );
+        } else if fs::rename(&claimed, &file).is_ok() {
+            engine.log(&format!(
+                "WARN the verdict {name} is taken up again: the process {pid} ended while it had it"
+            ));
+        }
+    }
+}
+
 fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
     let file = dir.join(name);
     if has_to_wait(engine, &file, name)? {
         return Ok(());
     }
-    let claimed = dir.join(format!(".taking.{}.{name}", process::id()));
+    let claimed = claim(dir, process::id(), name);
     if fs::rename(&file, &claimed).is_err() {
         return Ok(()); // Another process has it.
     }
@@ -81,10 +133,7 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
             {
                 return Err(Halt::Crash(why));
             }
-            let why = refusal.text;
-            let moved = move_to(&claimed, dir, "ignored", name);
-            let _ = fs::write(format!("{}.reason", moved.display()), format!("{why}\n"));
-            engine.log(&format!("VERDICT ignored: {name} ({why})"));
+            ignore(engine, &claimed, name, &refusal.text);
         }
         Err(halt) => {
             // Nothing was decided.
@@ -104,6 +153,12 @@ fn has_to_wait(engine: &Engine, file: &Path, name: &str) -> Chain<bool> {
     };
     let decision = decide(&queue, &event, &engine.settings.kernel, now());
     Ok(decision.is_err_and(|refusal| refusal.kind == Kind::Wait))
+}
+
+fn ignore(engine: &Engine, claimed: &Path, name: &str, why: &str) {
+    let moved = move_to(claimed, &engine.settings.verdicts, "ignored", name);
+    let _ = fs::write(format!("{}.reason", moved.display()), format!("{why}\n"));
+    engine.log(&format!("VERDICT ignored: {name} ({why})"));
 }
 
 fn move_to(claimed: &Path, dir: &Path, place: &str, name: &str) -> PathBuf {
