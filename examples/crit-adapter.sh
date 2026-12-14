@@ -5,7 +5,10 @@
 # there, your open comments become the feedback of a rejection, each with its path and lines. An approval in crit counts
 # only with --approve. If you end the review in another way, pefleet hears nothing.
 #
-# For another tool, replace the function "review". Everything below it is the same for every tool.
+# If the worker has written a story about exactly these commits, crit shows the changes in its chapters.
+# examples/crit-story.md asks the worker for one.
+#
+# For another tool, replace the function "review", and leave out "add_story". Everything below them is the same for every tool.
 #
 # Usage: crit-adapter.sh <goal ID> [--approve] [--base REF]
 #   --approve      if you approve in crit, approve the gate
@@ -26,8 +29,35 @@ fail() { say "$*"; exit 1; }
 
 tool="crit"     # who has decided, for the queue and the log
 
-# review <base> <commit> <file>: let the person review what has changed between two commits, and wait until they are done.
-# It runs at the top of the goal's worktree, and returns
+# add_story <base> <commit> <state>: give crit the story of the worker about these commits, if there is one. The worker
+# puts it into the state directory of the goal. The name of the file says which commits it is about, because crit would
+# also take an older one if the same places have changed. Nothing here decides anything, and without a story the review
+# goes on.
+add_story() {
+  local range="$1..$2" stories="$3/crit-story" said pid left tries=0
+  [ -d "$stories" ] || return 0
+  if [ ! -f "$stories/$range.json" ]; then
+    say "The worker has written no story about exactly these commits, so crit shows the changes without one."; return 0
+  fi
+  say "Giving crit the story of the worker ..."
+  # crit looks at the story, and says in JSON what it leaves out. --refresh takes the place of an earlier one about the
+  # same commits, and keeps the comments.
+  if ! said=$("$CRIT" story --no-ignore --range "$range" --story-file "$stories/$range.json" --refresh --no-open 2>&1); then
+    say "crit did not take the story, so the review opens without it. It said:"; say "$said"; return 0
+  fi
+  grep '^note: ' <<<"$said" >&2
+  left=$(sed -n '/^{/p' <<<"$said" | jq -r '.missing // [] | length')
+  [ "${left:-0}" = 0 ] || say "The story leaves out $left of the changed places. crit shows them under \"Support\"."
+  # This has started a server, and opened nothing. crit keeps the story, so end that one, and let the review begin with
+  # its own.
+  pid=$(sed -n 's/^Started .*PID \([0-9]*\)).*/\1/p' <<<"$said")
+  [ -n "$pid" ] || return 0
+  kill "$pid"
+  while [ "$tries" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; tries=$((tries + 1)); done
+}
+
+# review <base> <commit> <file> <state>: let the person review what has changed between two commits, and wait until they
+# are done. <state> is the directory for files of this goal. It runs at the top of the goal's worktree, and returns
 #   0  if they have approved
 #   10 if they want changes. What they want is in <file> then
 #   anything else if there is no decision. It has said why
@@ -38,6 +68,7 @@ review() {
   if [ "$("$CRIT" config | jq -r .quiet)" = true ]; then
     say "Your configuration of crit has \"quiet\". This script needs it switched off."; return 2
   fi
+  add_story "$base" "$commit" "$4"
   # crit ends with 0 whatever happens, and says on its standard error what it was. The standard output is a request for
   # an agent. -i lets tee live until crit has ended, also after Ctrl-C. crit also reads a configuration in the worktree,
   # and with --no-ignore, the worker cannot hide files from you there.
@@ -105,7 +136,8 @@ tip() { git -C "$worktree" rev-parse --verify --quiet "refs/heads/$branch^{commi
 commit=$(tip) || fail "There is no branch $branch in $worktree."
 
 state=$("$PEFLEET" state) || exit 1
-verdicts="${PEFLEET_VERDICT_DIR:-$(jq -r .queue.home <<<"$state")/verdicts}"
+home=$(jq -r .queue.home <<<"$state")
+verdicts="${PEFLEET_VERDICT_DIR:-$home/verdicts}"
 if [ -z "$from" ]; then
   from=$(jq -r --arg goal "$goal" '.goals[] | select(.goal == $goal) | .target // ""' <<<"$state")
   [ -n "$from" ] || fail "$goal is not meant for a branch. Say with --base what to compare it with."
@@ -117,7 +149,7 @@ base=$(git -C "$worktree" merge-base "$from" "$commit") ||
 
 scratch=$(mktemp -d) || exit 1
 trap 'rm -rf "${scratch:?}"' EXIT
-(cd "$worktree" || exit 1; review "$base" "$commit" "$scratch/feedback")
+(cd "$worktree" || exit 1; review "$base" "$commit" "$scratch/feedback" "$home/goals/$goal")
 case $? in
   0) verdict="approve" ;;
   10) verdict="reject" ;;

@@ -259,6 +259,7 @@ changelog.d/                 what is new since the last one, one file per change
 examples/queue.sample.json   a sample queue for a made-up project
 examples/verdict-adapter.sh  a sample adapter for a made-up review tool
 examples/crit-adapter.sh     one for a real tool, crit, that a person starts for one goal
+examples/crit-story.md       a rule that lets the worker write a story for crit, which that adapter shows
 packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian.
                              promised.sh compares crates/pefleet/tests/promised/ with the newest one
 tests/cargo.sh               runs the tests in Rust, several programs side by side

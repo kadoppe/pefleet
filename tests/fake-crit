@@ -12,6 +12,17 @@ comments="$STUB/crit-comments.json"; [ -e "$comments" ] || echo '[]' > "$comment
 session=2a8eebe2edaa
 server() { cat "$STUB/crit-server" 2>/dev/null; }
 runs() { kill -0 "$(server)" 2>/dev/null; }
+start() {
+  sleep 60 >/dev/null 2>&1 &
+  echo $! > "$STUB/crit-server"
+  echo "Started crit daemon at http://localhost:50195 (session $session, PID $!)" >&2
+}
+known() {  # known <range>: both ends are commits
+  local commit
+  for commit in "${1%..*}" "${1#*..}"; do
+    git rev-parse --verify --quiet "$commit^{commit}" >/dev/null || { echo "SHA $commit not present locally" >&2; exit 1; }
+  done
+}
 
 case "$1" in
   config) cat "$STUB/crit-config.json" 2>/dev/null || echo '{"host": "127.0.0.1"}' ;;
@@ -19,14 +30,30 @@ case "$1" in
     [ "$*" = "comments --json --session $session" ] || { echo "unknown: $*" >&2; exit 1; }
     runs || { echo "no active review session $session" >&2; exit 1; }
     cat "$comments" ;;
+  story)
+    [ "$2 $3" = "--no-ignore --range" ] || { echo "unknown: $*" >&2; exit 1; }
+    known "$4"
+    case "$5" in
+      --guide) echo "# Author a crit story" ;;
+      --prep) printf '=== SCOPE ===\nbase_sha: %s\nhead_sha: %s\n' "${4%..*}" "${4#*..}" > "$6"; echo "$6" ;;
+      --story-file)
+        [ "$7 $8" = "--refresh --no-open" ] || { echo "unknown: $*" >&2; exit 1; }
+        # It looks at much more, but not at whether the story is about these commits.
+        if ! jq -e '.prologue.overview' "$6" >/dev/null 2>&1; then
+          echo '{"ok":false,"indexed":3,"placed":0}'
+          echo "story prologue must include title, overview, key_changes, and risks" >&2; exit 1
+        fi
+        echo '{"ok":false,"indexed":3,"placed":2,"missing":["(b.txt, 1)"],"auto_repaired":true}'
+        mkdir -p "$STUB/crit-stories"; cp "$6" "$STUB/crit-stories/$4"
+        echo "Story saved." >&2
+        if runs; then echo "Updated the open review at http://localhost:50195" >&2; else start; fi ;;
+      *) echo "unknown: $*" >&2; exit 1 ;;
+    esac ;;
   --no-ignore)
     [ "$2" = --range ] || { echo "unknown: $*" >&2; exit 1; }
-    for commit in "${3%..*}" "${3#*..}"; do
-      git rev-parse --verify --quiet "$commit^{commit}" >/dev/null || { echo "SHA $commit not present locally" >&2; exit 1; }
-    done
-    sleep 60 >/dev/null 2>&1 &
-    echo $! > "$STUB/crit-server"
-    echo "Started crit daemon at http://localhost:50195 (session $session, PID $!)" >&2
+    known "$3"
+    cat "$STUB/crit-stories/$3" > "$STUB/crit-shown" 2>/dev/null
+    if runs; then echo "Connected to crit daemon at http://localhost:50195 (session $session)" >&2; else start; fi
     case "$("$STUB/crit-person" | tail -n 1)" in
       finish)
         if [ "$(jq length "$comments")" = 0 ]; then
