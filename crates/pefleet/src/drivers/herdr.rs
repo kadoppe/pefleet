@@ -197,9 +197,9 @@ fn error_in(said: &Outputs) -> Option<String> {
     })
 }
 
-/// Herdr has no agent with this name, or no such pane. Any other error says nothing about the agent.
+/// Herdr has no agent with this name. Any other error says nothing about the agent.
 fn is_unknown(said: &Outputs) -> bool {
-    error_in(said).is_some_and(|code| ["agent_not_found", "pane_not_found"].contains(&&*code))
+    error_in(said).is_some_and(|code| code == "agent_not_found")
 }
 
 /// The pane in which an agent is now. A person may have moved it.
