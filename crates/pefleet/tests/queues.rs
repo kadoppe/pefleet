@@ -274,7 +274,12 @@ fn a_note_that_leads_nowhere_is_skipped() {
     }
     write(&scene.notes().join("half.json"), "{\"home\": \"/");
     write(&scene.notes().join("other.json"), "{\"version\": 9}");
-    write(&moved.join("new/queue.json"), "{\"goals\": []}");
+    fs::create_dir(moved.join("new")).unwrap();
+    fs::copy(
+        moved.join(".pefleet/queue.json"),
+        moved.join("new/queue.json"),
+    )
+    .unwrap();
     run_git(&moved, &["config", "pefleet.home", "new"]);
     fs::remove_dir_all(&gone).unwrap();
     let (all, complaints) = scene.all("elsewhere");
