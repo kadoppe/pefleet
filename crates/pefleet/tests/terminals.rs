@@ -805,7 +805,7 @@ const SENT_ONCE: Delivery = Delivery::Arrived { sends: 1 };
 
 #[test]
 fn tmux_says_what_is_missing_if_the_agent_does_not_report() {
-    let nothing = "nothing has reported it. Maybe it asks whether to trust the directory";
+    let nothing = "nothing has reported it. Maybe it shows its first-run screen, wants a login, or asks whether to trust the directory";
     let hooks = "no hook has reported. Maybe hooks are switched off (disableAllHooks, --bare, managed settings)";
     for (files, why) in [
         (&["no-hooks", "unlisted"][..], nothing),

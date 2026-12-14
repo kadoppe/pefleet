@@ -280,7 +280,7 @@ impl Event {
         Some(Event::new(event, goal, at, text))
     }
 
-    /// What outside programs get. The README says what the keys mean, and promises that this stays so.
+    /// What outside programs get. docs/OPERATING.md says what the keys mean, and promises that this stays so.
     fn json(&self) -> Value {
         json!({"event": self.event, "goal": self.goal, "at": self.at, "text": self.text})
     }
