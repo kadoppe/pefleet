@@ -38,7 +38,7 @@ tests/extensions.sh
 cargo build --release
 tests/run.sh
 
-# Only one of the groups: general, herdr, rex or tmux
+# Only one of the groups: general, herdr, rex, tmux or orca
 tests/run.sh --group tmux
 
 # Every test on one terminal, as before a release
@@ -250,7 +250,8 @@ tests/lib.sh                 what these two share
 tests/fake-herdr             stand-in for the herdr CLI and the agent
 tests/fake-rex               stand-in for the rex CLI
 tests/fake-tmux              stand-in for tmux
-tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux
+tests/fake-orca              stand-in for the orca CLI and the shells in its terminals
+tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux and Orca
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system

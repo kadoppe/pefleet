@@ -2,13 +2,14 @@
 
 ## Requirements
 
-You need one of these three terminals. The workers run in it.
+You need one of these four terminals. The workers run in it.
 
 | Terminal | What must hold |
 |---|---|
 | [Herdr](https://herdr.dev) (default) | Herdr is running. Start pefleet inside one of its panes. It should also work from any other terminal, but that has never been tried, and [a named session](OPERATING.md#the-daemon) has to be set there |
 | [Rex](https://www.superlogical.com/rex) | The `rex` CLI works. You can run pefleet from any terminal |
 | [tmux](https://github.com/tmux/tmux) | Version 3.2 or later, and Claude Code 2.1.335 or later as the agent. You can run pefleet from any terminal |
+| [Orca](https://github.com/stablyai/orca) | Orca is running and knows your repository, its `orca` command works, and Claude Code 2.1.335 or later is the agent. macOS only. See [Workers in Orca](TERMINALS.md#workers-in-orca) before you start Orca for the first time. You can run pefleet from any terminal |
 
 You also need:
 
@@ -18,9 +19,9 @@ You also need:
 - git 2.38 or later, if you use these two. Ubuntu 22.04 has 2.34, so install a newer one there if you need them. bash, jq and tmux are new enough there, and all four are in Ubuntu 24.04 and Debian 13.
 - macOS or Linux. On Ubuntu 24.04 (arm64), pefleet 0.7.0 has run in tmux 3.4 [with a stand-in for the agent](TERMINALS.md#what-has-been-tested). Nobody has used it on Linux with a real agent, or with Herdr or Rex.
 
-Versions tried on macOS: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
+Versions tried on macOS: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Orca 1.4.309, Claude Code 2.1.346.
 
-[`pefleet doctor`](REFERENCE.md#check-or-doctor) says whether the terminal, the agent and git are there, whether you are logged in to Claude Code, and whether jq and the GitHub CLI are there if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux shows when a goal starts.
+[`pefleet doctor`](REFERENCE.md#check-or-doctor) says whether the terminal, the agent and git are there, whether you are logged in to Claude Code, and whether jq and the GitHub CLI are there if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux or Orca shows when a goal starts.
 
 ## Install
 
@@ -92,11 +93,11 @@ If Claude Code asks something after all, such as whether you trust the folder, o
 pefleet continue hello
 ```
 
-In tmux, the log says [how to look at the worker](TERMINALS.md#workers-in-tmux). The daemon exits when every goal is done and its work is merged.
+In [tmux](TERMINALS.md#workers-in-tmux) and [Orca](TERMINALS.md#workers-in-orca), the log says how to look at the worker. The daemon exits when every goal is done and its work is merged.
 
 ## In a repository of your own
 
-In Claude Code, the skill `setup` does this with you: install the [plugin](OPERATING.md#skills-for-claude-code) and say "Set up pefleet here". By hand, you need only `pefleet init`, `.pefleet/` in `.gitignore`, and `pefleet doctor` before the first `start`. With Rex or tmux, also put `PEFLEET_BACKEND=rex` or `PEFLEET_BACKEND=tmux` into `.pefleet/pefleet.conf`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
+In Claude Code, the skill `setup` does this with you: install the [plugin](OPERATING.md#skills-for-claude-code) and say "Set up pefleet here". By hand, you need only `.pefleet/` in `.gitignore`, `pefleet init`, which tells you if git does not ignore the directory yet, and `pefleet doctor` before the first `start`. With Rex, tmux or Orca, also put `PEFLEET_BACKEND=rex`, `PEFLEET_BACKEND=tmux` or `PEFLEET_BACKEND=orca` into `.pefleet/pefleet.conf`. Commit your `.claude/settings.json` if your permissions are there: a worktree has only what is committed.
 
 For real work, give a goal a [pipeline](PIPELINES.md#shipped-pipelines-and-checks). `quick-trunk` implements it, runs all tests, waits for your approval and puts the result on your branch. `quick-pr` ends in a pull request instead:
 

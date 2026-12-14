@@ -1140,7 +1140,7 @@ fn the_help_goes_to_whoever_asks_for_it() {
     for line in [
         "Usage: pefleet <command>",
         "  --version  ",
-        " --backend herdr|rex|tmux\n",
+        " --backend herdr|rex|tmux|orca\n",
     ] {
         assert!(commands::usage().contains(line), "{line}");
     }
@@ -1628,7 +1628,8 @@ fn what_an_extension_learns_about_its_goal() {
         "worktree": *stage.dir, "branch": "b", "repo": "/r", "base_commit": "abc", "token": "0a1b",
         "transcript": stage.dir.join("projects/-w/s.jsonl"), "transcript_token": "0a1b",
         "target": "main", "reached": {"one": {"at": 5, "commit": "def"}},
-        "workdir": stage.dir.join("sub"), "attempts": {"one": 3}, "step_started_at": 77});
+        "workdir": stage.dir.join("sub"), "attempts": {"one": 3}, "step_started_at": 77,
+        "rejected_bases": [{"goal": "c", "commit": "fed", "at": 70}]});
     let errand = json!({"id": "a", "prompt": "x", "status": "gate", "cwd": *stage.dir, "steps": steps, "step": 1,
         "errand": {"key": "conflict:1 2", "watcher": "w", "at": 88}, "step_started_at": 77});
     let show = |names: &str| format!("env | grep -E '^({names}|PWD=)' | LC_ALL=C sort");

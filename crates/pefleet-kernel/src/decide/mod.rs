@@ -169,7 +169,8 @@ pub fn decide(
             to,
             by,
             stop,
-        } => work.reject(goal, text, to.as_deref(), by, stop.as_ref())?,
+            commit,
+        } => work.reject(goal, text, to.as_deref(), by, stop.as_ref(), commit)?,
         Event::Continue {
             goal,
             text,
@@ -515,11 +516,18 @@ impl Work<'_> {
         if let Some(note) = goal.gate_note(self.config) {
             body += &format!("  {note}");
         }
+        let rejected = self.queue.rejected_base_note(goal);
+        if let Some(rejected) = &rejected {
+            body += &format!("  ({rejected})");
+        }
         let warned = goal.warned();
         if !warned.is_empty() {
             body += &format!("  ({warned})");
         }
         let mut place = label;
+        if let Some(rejected) = rejected {
+            place += &format!(" ({rejected})");
+        }
         let again = goal.look_again();
         // If it has come back to look again, the log says what it has given up.
         if *goal.get("released") == true && again.is_none() {

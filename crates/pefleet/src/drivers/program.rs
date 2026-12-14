@@ -138,10 +138,17 @@ impl Program {
     }
 
     pub fn succeeds<S: AsRef<OsStr>>(&self, args: &[S]) -> bool {
+        self.code(args) == Some(0)
+    }
+
+    /// The exit code, for a program that says something with it. `None` if it has not ended by itself, or if it cannot
+    /// be started.
+    pub(super) fn code<S: AsRef<OsStr>>(&self, args: &[S]) -> Option<i32> {
         if let Some(probe) = self.patience() {
-            return self.finish(args, &probe) == End::Exited(0);
+            let end = self.finish(args, &probe);
+            return end.is_answer().then(|| end.code());
         }
-        self.status(args).is_ok_and(|status| status.success())
+        self.status(args).ok()?.code()
     }
 
     pub(super) fn status<S: AsRef<OsStr>>(&self, args: &[S]) -> io::Result<ExitStatus> {

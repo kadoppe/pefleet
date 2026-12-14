@@ -13,5 +13,6 @@ mod gates;
 mod goals;
 mod issues;
 mod landing;
+mod orca;
 mod top;
 mod worktrees;

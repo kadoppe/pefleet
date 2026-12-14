@@ -17,6 +17,7 @@ impl Work<'_> {
             return;
         };
         let now = self.now;
+        self.queue.settle_rejected_bases(&id, now);
         self.update(&id, |g| {
             g.set("status", "launching");
             g.set("claimed_at", now);

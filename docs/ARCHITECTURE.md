@@ -72,6 +72,7 @@ This is what keeps it free of input and output:
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
 | `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. This is only the file. What its lines say about the past is in `past.rs` of the kernel. Nothing is decided by it |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, the terminals from the table in `drivers/terminals.rs`. It knows the agent by name |
+| `conf.rs` | A hint for a line of `pefleet.conf` without quotes, which runs a command and sets nothing. It looks at single lines, and never runs the file |
 | `queues.rs` | The notes about the queues of a user, and the settings of each of them |
 | `values.rs` | Reading a setting as a number, a path and so on. The drivers of terminals use it too, for their own settings |
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
@@ -115,7 +116,7 @@ Four things hold for all of them:
 Add to the module that owns the subject. If a file serves a second subject, give that one a module.
 
 **Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
-has Herdr, Rex and tmux behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
+has Herdr, Rex, tmux and Orca behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
 agent are read.
 
 ## What does not follow the rule today
