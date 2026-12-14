@@ -233,8 +233,8 @@ fn request_that_is_too_long_is_not_sent_again_and_its_size_is_told() {
 
 #[test]
 fn size_is_told_if_it_may_be_why_a_request_did_not_arrive() {
-    let long = "x".repeat(64 * 1024 + 1);
-    let size = ". The request has 65537 bytes, which may be too much for the terminal. Keep the long part in a file, and let the text only name that file";
+    let long = "x".repeat(32 * 1024 + 1);
+    let size = ". The request has 32769 bytes, which may be too much for the terminal. Keep the long part in a file, and let the text only name that file";
     for delivery in [
         Delivery::Unconfirmed,
         Delivery::NotRepeated,

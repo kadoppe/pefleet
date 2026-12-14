@@ -185,6 +185,10 @@ pub fn until_option<'a, 'b>(words: &'b [&'a str]) -> (&'b [&'a str], &'b [&'a st
     words.split_at(options.unwrap_or(words.len()))
 }
 
+/// A longer text is not repeated in an answer. It comes from a file then, as in `$(cat FILE)`, and its line breaks are
+/// gone.
+const LONGEST_SHOWN: usize = 500;
+
 /// Refuse a text without quotes: it comes as several words, and only the first one would count. The answer has the
 /// command as it should be. `before` is what stands before the text, `options` what comes after it, and `what` says
 /// what the text is for.
@@ -199,13 +203,24 @@ pub fn need_one_text(
     if text.iter().skip(1).all(|word| word.is_empty()) || options.contains(&PROMPT_FILE) {
         return Ok(());
     }
+    let joined = text.join(" ");
+    if joined.len() > LONGEST_SHOWN {
+        return told(format!(
+            "the {what} has to be one argument, so put it in quotes, as in \"$(cat FILE)\", or use {PROMPT_FILE} FILE"
+        ));
+    }
     let shown = |word: &&str| quoted(Path::new(word));
     let mut words: Vec<String> = before.iter().map(shown).collect();
-    words.push(quoted(Path::new(&text.join(" "))));
+    words.push(quoted(Path::new(&joined)));
     words.extend(options.iter().map(shown));
     let command = settings.command(&words.join(" "));
+    // Nobody can tell from here whether such a word is an option or belongs to the text.
+    let options = match options.is_empty() {
+        true => "",
+        false => " (if the words from the first -- on belong to it, put them into the quotes too)",
+    };
     told(format!(
-        "the {what} has to be one argument, so put it in quotes: {command}"
+        "the {what} has to be one argument, so put it in quotes{options}: {command}"
     ))
 }
 

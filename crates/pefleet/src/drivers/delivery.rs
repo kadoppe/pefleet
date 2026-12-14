@@ -95,9 +95,10 @@ pub enum Delivery {
 /// What a person can do about a text that is too long
 pub const SHORTEN: &str = "Keep the long part in a file, and let the text only name that file";
 
-/// Some terminals have a limit for a request and do not say that it was reached. Every one of them takes this many
-/// bytes, so the length of a shorter request is not the reason.
-const ALWAYS_FITS: usize = 64 * 1024;
+/// Some terminals have a limit and do not say that it was reached. The lowest that one of them promises is 64 KiB for a
+/// message, which also has to hold the marks for line breaks and what goes with the text. So a request up to this
+/// length should fit.
+const SHOULD_FIT: usize = 32 * 1024;
 
 impl Delivery {
     /// The reason to give up, if it is one. `request` is the text that was to be sent.
@@ -108,7 +109,7 @@ impl Delivery {
             self,
             Delivery::Unconfirmed | Delivery::NotRepeated | Delivery::NotSent
         );
-        Some(match is_open && length > ALWAYS_FITS {
+        Some(match is_open && length > SHOULD_FIT {
             true => format!(
                 "{why}. The request has {length} bytes, which may be too much for the terminal. {SHORTEN}"
             ),

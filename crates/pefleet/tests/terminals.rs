@@ -560,8 +560,11 @@ fn herdr_agent_that_is_slow_to_read_is_waited_for() {
 #[test]
 fn herdr_says_that_a_request_is_too_long() {
     let stage = Stage::new();
-    let herdr = stage.herdr();
+    let mut herdr = stage.herdr();
     let place = start(&herdr, &stage, &NOWHERE).0.unwrap();
+    // On macOS, the environment counts too.
+    let filler = ("FILLER".into(), Some("x".repeat(8 * 1024).into()));
+    herdr.program.env.push(filler);
     for text in [
         // The server would take it, but the system does not start the command.
         "x".repeat(1024 * 1024 - 1100),

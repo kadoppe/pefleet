@@ -31,12 +31,12 @@ The goal stays parked, and the goals after it stay pending, until you decide.
 
 ## A request that is too long
 
-A request has the prompt of the goal, the text of the step, the rules and the feedback, and [each terminal](TERMINALS.md#terminals-and-agents) takes only so much. pefleet never shortens one. If it is too long for Herdr, nothing is sent, and the goal is parked with the size and the limit as its reason. The other terminals do not say that the size was the problem. So if a request of more than 64 KiB does not arrive, the reason names its size as a possible cause.
+A request has the prompt of the goal, the text of the step, the rules and the feedback, and [each terminal](TERMINALS.md#terminals-and-agents) takes only so much. pefleet never shortens one. If it is too long for Herdr, nothing is sent, and the goal is parked with the size and the limit as its reason. An [errand](EXTENSIONS.md#watching-goals-that-wait) fails with that reason instead. The other terminals do not say that the size was the problem. So if a request of more than 32 KiB does not arrive, the reason names its size as a possible cause.
 
-Keep the long part in a file that the worker can read, and let the text only name that file. Then use `continue`:
+Keep the long part in a file that the worker can read, and let the text only name that file. Then use `continue`. If you gave it a text before, give it again, because a text that did not arrive is not kept:
 
 - A prompt file or a rule is read anew for each request, so just shorten it.
-- The prompt of a goal that has started and the feedback are in [`queue.json`](REFERENCE.md#queuejson). Shorten them there.
+- The prompt of a goal that has started and the feedback are in [`queue.json`](REFERENCE.md#queuejson). Stop the daemon before you shorten them there.
 
 `add`, `adopt`, `change`, `reject` and `continue` refuse a single text of more than 100,000 bytes at once. They do not add up what else will be in the request, because rules can change and feedback comes later.
 

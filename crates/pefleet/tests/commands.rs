@@ -290,11 +290,18 @@ fn a_text_without_quotes_is_refused_with_the_right_command() {
     ] {
         let words: Vec<&str> = words.split(' ').collect();
         let (code, said) = ask(&stage, &words);
-        let start = format!("pefleet: the {what} has to be one argument, so put it in quotes: ");
+        let start = format!("pefleet: the {what} has to be one argument, so put it in quotes");
         assert!(said.starts_with(&start), "{words:?}: {said}");
+        // An option may be a word of the text, and the command would cut it off.
+        let warns = said.contains("if the words from the first -- on belong to it");
+        assert_eq!(warns, words[0] != "continue", "{said}");
         assert!(said.ends_with(&format!("pefleet {right}\n")), "{said}");
         assert_eq!(code, Some(1), "{words:?}");
     }
+    // As from `$(cat FILE)`
+    let words = [&["add", "b"], &["word"; 200][..]].concat();
+    let why = "pefleet: the prompt has to be one argument, so put it in quotes, as in \"$(cat FILE)\", or use --prompt-file FILE\n";
+    assert_eq!(ask(&stage, &words), (Some(1), why.into()));
     assert_eq!(read(&stage.queue()), before);
 }
 

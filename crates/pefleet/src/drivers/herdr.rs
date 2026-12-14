@@ -80,7 +80,7 @@ const SILENT: &str = "Herdr does not answer";
 const TOO_LONG: &str = if cfg!(target_os = "linux") {
     "Herdr gets it as an argument, and Linux allows less than 128 KiB for one"
 } else {
-    "Herdr takes less than 1 MiB for it and what goes with it"
+    "Herdr takes less than 1 MiB with what goes with it, and line breaks and quotes count twice"
 };
 /// The server of Herdr takes a line of JSON with at most this many bytes, and closes the connection at a longer one
 /// (`MAX_INITIAL_REQUEST_BYTES`, read in the source of 0.9.5).
