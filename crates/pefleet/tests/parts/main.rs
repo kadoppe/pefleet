@@ -10,10 +10,10 @@ mod common;
 use std::collections::BTreeSet;
 use std::env;
 use std::fs;
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::time::Duration;
 
-use common::{Started, within};
+use common::{Started, Temp, within};
 
 mod allow;
 mod author;
@@ -64,14 +64,18 @@ fn signals_reach_what_the_tests_start_however_they_were_started() {
         "top::it_gives_the_terminal_back_however_it_ends",
         "rounds::an_interrupt_does_not_make_a_worker_look_gone",
     ]);
-    again.stdout(Stdio::piped()).stderr(Stdio::piped());
+    // Not a pipe, which would stop it when it says much.
+    let dir = Temp::new();
+    let said = dir.join("said");
+    let file = fs::File::create(&said).unwrap();
+    again.stdout(file.try_clone().unwrap()).stderr(file);
     let mut again = Started(again.spawn().unwrap());
     // Longer than a test in there waits, so that this one can show what it says.
     within(Duration::from_secs(60), || {
         again.try_wait().unwrap().is_some()
     });
-    let output = again.output();
-    let said = String::from_utf8_lossy(&output.stdout);
+    drop(again);
+    let said = common::read(&said);
     assert!(said.contains("2 passed; 0 failed"), "{said}");
 }
 

@@ -10,7 +10,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Session, Silence, Stage, Started, executable, read, repository, script, write};
+use common::{
+    Session, Silence, Stage, Started, executable, read, repository, script,
+    start_with_usual_signals, write,
+};
 use pefleet::chain::Halt;
 use pefleet::checks::Locks;
 use pefleet::commands;
@@ -1201,7 +1204,7 @@ case "$*" in *'{when}'*) [ -e '{pid}' ] || {{ echo $$ > '{pid}'; sleep 1; }} ;; 
     script(&path, &text);
     command.current_dir(stage.dir.join("repo")).arg("tick");
     command.env("PEFLEET_VERIFY_SECS", "1").process_group(0);
-    let mut child = Started(command.spawn().unwrap());
+    let mut child = start_with_usual_signals(&mut command);
     wait_for(&pid);
     sleep(Duration::from_millis(100));
     // SAFETY: sends a signal to the group of a child that has not been waited for.

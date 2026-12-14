@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::json;
 
-use crate::common::{Started, commit, read, root, run_git, write};
+use crate::common::{Started, commit, read, root, run_git, start_with_usual_signals, write};
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 const GOAL: &str = "two-step-trial";
@@ -210,7 +210,7 @@ fn a_run_that_is_cut_off_at_its_very_beginning_leaves_no_daemon() {
         s.run("add mine 'Not for the script'");
         prepared(s);
         s.behave(GOAL, "working");
-        let mut running = Started(s.real_run(&[]).stdout(Stdio::piped()).spawn().unwrap());
+        let mut running = start_with_usual_signals(s.real_run(&[]).stdout(Stdio::piped()));
         // The output of the daemon goes there, so it has just begun.
         let begun = place(s).join("repo/.pefleet/run.txt");
         s.wait_until("the daemon begins", || begun.exists());

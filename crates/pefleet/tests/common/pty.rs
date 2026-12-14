@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Stage, Started, executable};
+use super::{Stage, Started, executable, start_with_usual_signals};
 
 /// What `top` writes first, and last
 pub const BEGIN: &str = "\x1b[?1049h\x1b[?25l";
@@ -207,6 +207,6 @@ impl Pty {
         command.arg("top").args(words);
         self.give_to(&mut command);
         command.envs(more.iter().copied());
-        Started(command.stderr(Stdio::piped()).spawn().unwrap())
+        start_with_usual_signals(command.stderr(Stdio::piped()))
     }
 }

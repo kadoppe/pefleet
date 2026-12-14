@@ -6,7 +6,7 @@ use crate::common;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -15,17 +15,6 @@ use common::{Outcome, Stage, Started, executable, outcome, read, repository, run
 use serde_json::{Value, json};
 
 struct Scene(Stage);
-
-/// A daemon that ends with the test
-struct Daemon(Child);
-
-impl Drop for Daemon {
-    fn drop(&mut self) {
-        // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
-        unsafe { libc::kill(self.0.id().cast_signed(), libc::SIGTERM) };
-        let _ = self.0.wait();
-    }
-}
 
 impl Scene {
     fn new() -> Scene {
@@ -78,11 +67,11 @@ impl Scene {
         assert_eq!(ended.code, Some(0), "{}", ended.err);
     }
 
-    fn daemon(&self, place: &str) -> Daemon {
+    fn daemon(&self, place: &str) -> Started {
         let mut command = self.command(place, &["run"]);
         command.env("PEFLEET_WAIT_HUMAN", "1");
         command.stdout(Stdio::null()).stderr(Stdio::null());
-        let daemon = Daemon(command.spawn().unwrap());
+        let daemon = Started(command.spawn().unwrap());
         let end = Instant::now() + Duration::from_secs(20);
         while !read(&self.dir(place).join(".pefleet/pefleet.log")).contains("RUN waiting") {
             assert!(Instant::now() < end, "the daemon does not run");

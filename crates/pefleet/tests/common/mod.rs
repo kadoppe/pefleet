@@ -15,7 +15,7 @@ use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{self, Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Once};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -94,30 +94,42 @@ pub fn script(path: &Path, text: &str) -> Program {
     Program::new(path)
 }
 
-/// Let the programs that tests start notice every signal, however the tests were started. With `nohup` or in the
-/// background of a script, this process ignores some, and a program inherits that. But it does not inherit a handler,
-/// so one that does nothing takes the place, and this process still goes on.
+/// Start a program that notices every signal, however the tests were started. With `nohup` or in the background of a
+/// script, this process ignores some, and a program inherits that. But it does not inherit a handler, so for this moment,
+/// one that does nothing takes the place.
 ///
-/// A `pre_exec` in each command could do the same, but then the standard library uses `fork`. See `before_fork` in
+/// This is only for tests that send such a signal. What the others start can go on after the terminal was closed.
+///
+/// A `pre_exec` could do the same, but then the standard library uses `fork`. See `before_fork` in
 /// `src/drivers/program.rs`.
-fn pass_on_no_ignored_signal() {
+pub fn start_with_usual_signals(command: &mut Command) -> Started {
     extern "C" fn nothing(_: libc::c_int) {}
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM] {
-            // SAFETY: sigaction is a plain C structure, for which all zeros is a valid value. The pointers are valid
-            // for the time of the calls, and the handler does nothing, which is allowed at any moment.
-            unsafe {
-                let mut action: libc::sigaction = std::mem::zeroed();
-                libc::sigaction(signal, std::ptr::null(), &mut action);
-                if action.sa_sigaction == libc::SIG_IGN {
-                    action.sa_sigaction = nothing as *const () as libc::sighandler_t;
-                    action.sa_flags = libc::SA_RESTART;
-                    libc::sigaction(signal, &action, std::ptr::null_mut());
-                }
+    // Two at once could take the handler of each other for what was there before.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let signals = [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM];
+    let ignored = signals.map(|signal| {
+        // SAFETY: sigaction is a plain C structure, for which all zeros is a valid value. The pointers are valid for the
+        // time of the calls, and the handler does nothing, which is allowed at any moment.
+        unsafe {
+            let mut before: libc::sigaction = std::mem::zeroed();
+            libc::sigaction(signal, std::ptr::null(), &mut before);
+            let is_ignored = before.sa_sigaction == libc::SIG_IGN;
+            if is_ignored {
+                let mut handler = before;
+                handler.sa_sigaction = nothing as *const () as libc::sighandler_t;
+                handler.sa_flags = libc::SA_RESTART;
+                libc::sigaction(signal, &handler, std::ptr::null_mut());
             }
+            (signal, before, is_ignored)
         }
     });
+    let child = command.spawn();
+    for (signal, before, _) in ignored.iter().filter(|(_, _, is_ignored)| *is_ignored) {
+        // SAFETY: `before` is what the system said about this signal.
+        unsafe { libc::sigaction(*signal, before, std::ptr::null_mut()) };
+    }
+    Started(child.unwrap())
 }
 
 /// How long a test waits for a program to end before it fails
@@ -146,7 +158,8 @@ impl Started {
         self.0.wait()
     }
 
-    /// Wait, and give back what it has said. That must be little, because nobody reads it before the end.
+    /// Wait, and give back what it has said. That must be little, because nobody reads it before the end. Whatever else
+    /// has the pipe by then is waited for without a limit, so nothing that goes on may have it.
     #[track_caller]
     pub fn output(mut self) -> Output {
         let status = self.wait().unwrap();
@@ -209,7 +222,6 @@ pub struct Stage {
 
 impl Stage {
     pub fn new() -> Self {
-        pass_on_no_ignored_signal();
         let dir = Temp::new();
         let stub = dir.join("stub");
         fs::create_dir(&stub).unwrap();
