@@ -218,3 +218,38 @@ This is for the maintainer. **A version is one commit.** That commit is pushed a
 **If something is wrong before step 7,** delete the draft and the tag, here and on GitHub. Repair it in a commit on top of the release commit, and tag that one. If `main` has moved on, do this on a branch that starts at the release commit, and merge it into `main` afterwards. **After step 7,** only a new version can repair it, because people have the checksums.
 
 To try the workflow without a release, start it by hand on GitHub. It then builds and tests, and makes no draft.
+
+## Files
+
+```text
+crates/pefleet-kernel/       the rules: what happens to a queue of goals
+crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which,
+                             and tests/outside/ has tests for the whole program
+spec/                        the rules as data, for any implementation
+extensions/                  checks, watchers and conditions for gates that come with pefleet
+pipelines/, prompts/         pipelines and their requests
+claude-plugin/               the skills for Claude Code
+.claude-plugin/              makes this repository a place to install them from
+docs/PATTERN.md              the design and its reasons
+docs/ARCHITECTURE.md         the layers of the program, and where something new goes
+CONTRIBUTING.md              how to report a problem, how to build and test, and what a change needs
+SECURITY.md                  how to report a vulnerability, and what counts as one
+CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
+CHANGELOG.md                 what is new in each version
+changelog.d/                 what is new since the last one, one file per change
+examples/queue.sample.json   a sample queue for a made-up project
+examples/verdict-adapter.sh  a sample adapter for a made-up review tool
+packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian
+tests/cargo.sh               runs the tests in Rust, several programs side by side
+tests/run.sh                 more tests for the whole program, in bash
+tests/extensions.sh          tests for the scripts in extensions/, without pefleet
+tests/lib.sh                 what these two share
+tests/fake-herdr             stand-in for the herdr CLI and the agent
+tests/fake-rex               stand-in for the rex CLI
+tests/fake-tmux              stand-in for tmux
+tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux
+tests/fake-gh                stand-in for the GitHub CLI
+tests/fake-ps                stand-in for ps
+tests/fake-stty              stand-in for stty
+tests/fake-notify            stand-in for the notification program
+```
