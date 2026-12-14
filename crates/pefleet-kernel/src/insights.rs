@@ -15,7 +15,7 @@ use crate::json::{get, items, text};
 use crate::past::{Hole, Past, Run, Stay};
 use crate::queue::{Goal, Queue, Step};
 use crate::status::{Status, Time};
-use crate::times::{State, present};
+use crate::times::{Move, State, present};
 
 // These come from looking at one day, so the documentation does not promise them.
 
@@ -335,8 +335,13 @@ impl Stay {
 /// history knows last about a goal depends on the queue.
 fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> (Vec<Stay>, Vec<Hole>) {
     let mut last: HashMap<&str, Time> = HashMap::new();
+    // The same without fixes, after which a goal stays where it is
+    let mut arrived: HashMap<&str, Time> = HashMap::new();
     for line in &past.moves {
         last.insert(&line.goal, line.at);
+        if line.event != "fix" {
+            arrived.insert(&line.goal, line.at);
+        }
     }
     let newer = |id: &str| last.get(id).is_some_and(|at| *at >= as_of);
     let mut stays: Vec<Stay> = Vec::new();
@@ -363,13 +368,13 @@ fn places(past: &Past, queue: &Queue, period: Period, as_of: Time) -> (Vec<Stay>
             }
             continue;
         };
-        let same = |stay: &&&Stay| {
-            here.since == Some(stay.from)
-                && here.state == Some(stay.state)
-                && here.step == stay.step
-        };
-        if stay.filter(same).is_some() {
-            stays.push((*open[goal.id()]).clone());
+        // An older copy of the queue, perhaps one that a person has put back
+        let left = arrived.get(goal.id()).copied();
+        if here
+            .since
+            .is_some_and(|since| left.is_some_and(|left| since < left))
+        {
+            stays.extend(stay.map(|stay| (*stay).clone()));
             continue;
         }
         let begin = stay.map(|stay| stay.from).or_else(|| {
@@ -488,7 +493,10 @@ fn walk(
     cuts.dedup();
 
     let mut coming = stays.iter().peekable();
-    let mut lines = past.moves.iter().peekable();
+    // The clock can have been set back.
+    let mut lines: Vec<&Move> = past.moves.iter().collect();
+    lines.sort_by_key(|line| line.at);
+    let mut lines = lines.into_iter().peekable();
     let mut here: Vec<&Stay> = Vec::new();
     let mut ready = None;
     let mut ready_secs = Some(0);
@@ -601,7 +609,7 @@ fn visits(past: &Past, period: Period, found: &mut Insights, steps: &mut Steps) 
     }
     let mut here: HashMap<&str, Visit> = HashMap::new();
     let mut moved: BTreeSet<&str> = BTreeSet::new();
-    for line in past.moves.iter().take_while(|line| line.at < period.to) {
+    for line in past.moves.iter().filter(|line| line.at < period.to) {
         let counts = line.at >= period.from;
         if line.event == "fix" {
             if let Some(check) = line.check.as_ref().filter(|_| counts) {
@@ -751,6 +759,11 @@ fn changes_nothing(found: &Insights, name: &str) -> bool {
         })
 }
 
+/// Was the limit 0 for a while? Then goals waited because a person wanted it so.
+fn was_closed(found: &Insights) -> bool {
+    found.limits.iter().any(|limit| limit.limit == 0)
+}
+
 /// Is this the last step, with resources, and did goals wait before it although these were free?
 fn needs_only_a_slot(found: &Insights, goal: &Goal, i: usize) -> bool {
     let last = i + 1 == goal.step_count();
@@ -760,10 +773,13 @@ fn needs_only_a_slot(found: &Insights, goal: &Goal, i: usize) -> bool {
             counts(secs, &goals)
         }
     };
-    last && goal.step(i).as_ref().is_some_and(fits)
+    last && !was_closed(found) && goal.step(i).as_ref().is_some_and(fits)
 }
 
 fn about_the_limit(found: &Insights, config: &Config) -> Option<Suggestion> {
+    if was_closed(found) {
+        return None;
+    }
     let span = found.to - found.from;
     let limit = found.limits.last()?.limit;
     if found.slots.full_secs * 10 < span * FULL_TENTHS {

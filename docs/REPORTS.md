@@ -74,7 +74,7 @@ SLOTS   all taken 98% of the time (limit 4, 5, 6): impl 49%, design 39%, suite 6
 PERSON  1h18m at gates, 49m09s parked. Goals under way waited 26s for what parked goals held
 
 TRY
-- Drop the step suite. land has all of its resources and checks, and suite has changed no commit in 10 of 10 goals.
+- Drop the step suite. land has all of its resources and checks, and suite has changed no commit in 10 of 10 runs.
   Then an error shows only in land, after the steps in between. Look whether a later request needs what suite writes.
 - Set "past_limit": true for the step land. Goals waited 21m20s before it for nothing but a slot.
   Then one more goal can work at a time.
@@ -87,21 +87,21 @@ NOT NOW
 
 - **The minutes of goals are added up.** If two goals wait for the same at once, they count twice.
 - **A goal under way has started and is not done.** Those that have not started do not count as waiting, because a long list of plans is no bottleneck. So this does not show whom a goal at a gate held up that others come `after`.
-- **A goal waits for the first of its resources that another goal had,** or that had no [place](CONCEPTS.md#several-places) left, and otherwise for a slot if all were taken. Causes that were too small for a line are in `other`, and so is the time until the next round, while a goal kept clear for one ahead of it, or while no daemon ran. `--json` has all of them.
+- **A goal waits for the first of its resources that another goal had,** or that had no [place](CONCEPTS.md#several-places) left, and otherwise for a slot if all were taken. Causes that were too small for a line are in `other`, and so is the time until the next round, while a goal kept clear for one ahead of it, or while no daemon ran. A goal at a gate with `hold` counts as having no resources, so what waits for it is in `other` too. `--json` has all of them.
 - **SLOTS** says what the workers were used for, and not what others waited for. The step with the most work is often not the one that holds things up.
-- **PERSON** also says for how long nobody worked and nothing could go on without a person, if that was ten minutes or more.
+- **PERSON** also says for how long nobody worked while goals were at gates or parked, if that was ten minutes or more. Gates that open by themselves with `approve_if` are in it. So is the time after a daemon was killed, until the next one starts.
 - **AGAIN** is there if a check often asked for a fix in the same step, or goals were often sent back from one.
 
-**These numbers say what happened, and not how much time a change would save.** Whoever no longer waits for one thing may wait for the next. There is no suggestion about people, parked goals and checks, because only you know the reasons. These are the suggestions, and each goes away once no goal needs it any more:
+**These numbers say what happened, and not how much time a change would save.** Whoever no longer waits for one thing may wait for the next. There is no suggestion about people, parked goals and checks, because only you know the reasons. These are the suggestions, and the first two go away once no goal needs them any more:
 
 | Suggestion | When | What can be wrong with it |
 |---|---|---|
 | Drop a step | Others waited for it, it hardly ever changed the commit, and a later step has all of its resources and checks | A step can be there for something that no key shows |
 | `past_limit` for the last step | Goals waited before it although its resources were free | One more worker at a time |
-| A higher limit | All slots were taken for most of the time, others were ready, and goals under way hardly waited | The numbers do not show what the limit protects: your tokens, the machine and your own time |
-| No higher limit now | All slots were taken, but goals under way waited a lot | |
+| A higher limit | All slots were taken for most of the time, others were ready, and goals under way hardly waited | Others count as ready if those that they come `after` are done, also if their resources are taken. And the numbers do not show what the limit protects: your tokens, the machine and your own time |
+| No higher limit now | All slots were taken, but goals under way waited a lot | If they waited only for slots, a higher limit does help them |
 
-If it cannot tell, it says why: nothing is recorded for that time, too few goals moved, or lines are missing for too much of it, for example because an older pefleet ran. After a change, look at a later period with the same command. Change one thing at a time, and give it some days. [The design](PATTERN.md#what-holds-up-the-others) has more.
+If the limit was `0` for a while, there is no suggestion about slots. If it cannot tell, it says why: nothing is recorded for that time, too few goals moved, or lines are missing for too much of it, for example because an older pefleet ran. After a change, look at a later period with the same command. Change one thing at a time, and give it some days. [The design](PATTERN.md#what-holds-up-the-others) has more.
 
 **`insights` or `BOTTLENECK` in `top`?** `top`, and `bottleneck` in [`state`](#the-whole-queue-for-other-programs), answer "What holds up most of the goals in line at this moment?" There, goals that have not started count too, and pefleet goes on from holder to holder up to the last one. `insights` answers "What did goals under way wait for in this period?", with the goal that had it at that moment. It names no single bottleneck, because there can be several in a day.
 
@@ -123,7 +123,7 @@ All times are in seconds since 1970, and durations in seconds. Those of several 
 | Key | Meaning |
 |---|---|
 | `from`, `to` | The period. If the history begins later than you asked, `from` is its beginning |
-| `complete` | `false` if it is not known for every moment where the goals under way were, or if nothing is recorded |
+| `complete` | `false` if it is not known for every moment where the goals under way were, or if nothing is recorded. A goal that is gone from the queue without a line, for example because an older pefleet removed it, does not count from its last line on, and does not change this |
 | `why_not` | Why there are no suggestions, whatever the numbers are: `no_history`, `few_goals` (fewer than 5 moved) or `holes` (too much time is unknown). Otherwise `null` |
 | `moved` | How many goals came to another step or state |
 | `known_secs`, `unknown_secs` | The time of goals under way for which it is known where they were, and the one for which it is not |
@@ -131,8 +131,8 @@ All times are in seconds since 1970, and durations in seconds. Those of several 
 | `done` | The goals that got done, with `goal`, `at` and `last_step`. Not those that a person has set to `done` before they started |
 | `waiting` | What goals under way waited for, the largest first. Each combination is there, also a short one |
 | `in_line` | How many goals under way waited at the `start` and at the `end` |
-| `slots` | `full_secs` is how long all slots were taken, and `ready_secs` the part of it in which other goals could have started. `null` if that is not known for all of it. A goal that you add counts only from the next move of any goal on |
-| `person` | `gate_secs` and `parked_secs` are the time of goals at gates and of parked ones. `alone_secs` is how long nobody worked although a daemon ran, while a goal was at a gate or parked |
+| `slots` | `full_secs` is how long all slots were taken, and `ready_secs` the part of it in which other goals had not started although those that they come `after` were done. Their resources may have been taken. `null` if that is not known for all of it. A goal that you add counts only from the next move of any goal on |
+| `person` | `gate_secs` and `parked_secs` are the time of goals at gates and of parked ones. `alone_secs` is how long nobody worked although a daemon ran, while a goal was at a gate or parked. A daemon that was killed counts as running until the next one starts |
 | `steps` | The steps at which goals were, see below |
 | `suggestions` | `kind` is `drop_step` (`step`, and `repeated_by` is the later one), `past_limit` (`step`), `raise_limit` (`limit` is the one at the end of the period) or `keep_limit` (the same). The last one says what not to do |
 

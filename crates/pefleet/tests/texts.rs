@@ -357,6 +357,9 @@ fn busy_hours(from: i64) -> Vec<Value> {
     for i in 1..=3 {
         line(i, "long", "fix", 0, "starting", json!({"check": "lint"}));
     }
+    for i in 1..=2 {
+        line(i, "long", "fix", 0, "starting", json!({"check": "twice"}));
+    }
     for i in 0..10 {
         let (goal, at) = (format!("g{i}"), 100 * i);
         line(at, &goal, "launch", 1, "starting", json!({}));
@@ -459,6 +462,39 @@ fn what_insights_says() {
     fs::remove_file(history::path(&stage.home())).unwrap();
     history::append(&stage.home(), &lines).unwrap();
     text += &session(&stage, "herdr", &[&until("2026-12-12 20:30:00")]);
+    // The same from a version that did not count the goals that are ready
+    for line in &mut lines {
+        line["ready"] = Value::Null;
+    }
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &lines).unwrap();
+    text += &session(&stage, "herdr", &[&until("2026-12-12 20:30:00")]);
+
+    // Nobody worked, and the limit changed twice. Before the first daemon, it is that of the settings.
+    let mut parked: Vec<Value> = Vec::new();
+    for goal in ["c", "d", "e", "f", "g"] {
+        parked.push(line(begin, "park", goal, None, Some("parked")));
+        parked.push(line(
+            begin + 1200,
+            "remove",
+            goal,
+            Some("work/parked"),
+            None,
+        ));
+    }
+    for (after, limit) in [(300, 3), (600, 7)] {
+        parked.push(history::run(
+            begin + after,
+            1,
+            "0.7.0",
+            limit,
+            &BTreeMap::new(),
+        ));
+    }
+    write(&stage.home().join("config"), "PEFLEET_MAX_PARALLEL=7\n");
+    fs::remove_file(history::path(&stage.home())).unwrap();
+    history::append(&stage.home(), &parked).unwrap();
+    text += &session(&stage, "herdr", &[&until("2026-12-12 20:30:00")]);
 
     // A line is missing for most of the time.
     let mut lines = busy_hours(at("2026-12-12 20:10:00"));
@@ -468,7 +504,8 @@ fn what_insights_says() {
     lines.push(last);
     fs::remove_file(history::path(&stage.home())).unwrap();
     history::append(&stage.home(), &lines).unwrap();
-    text += &session(&stage, "herdr", &[&until("2026-12-12 20:59")]);
+    let commands = [until("2026-12-12 20:59"), until("2026-12-12 20:43")];
+    text += &session(&stage, "herdr", &commands.each_ref().map(|c| &c[..]));
     expect("insights.txt", &text);
     assert_eq!(read(&stage.queue()), before, "looking changes nothing");
 

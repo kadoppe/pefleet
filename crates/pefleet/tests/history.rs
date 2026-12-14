@@ -8,7 +8,7 @@ use std::num::NonZeroUsize;
 
 use common::{Stage, Temp, read, run, write};
 use pefleet::history;
-use pefleet_kernel::past::{Past, Run, Stay};
+use pefleet_kernel::past::{Hole, Past, Run, Stay};
 use pefleet_kernel::times::State;
 use serde_json::{Value, json};
 
@@ -120,6 +120,33 @@ fn a_hole_shows_also_if_the_goal_came_back() {
         line(900, "done", Some(("look/gate", 800)), "look", None),
     ];
     assert_eq!(past(&lines, 0).stays, []);
+}
+
+#[test]
+fn a_move_in_the_same_second_that_does_not_fit_leaves_a_hole() {
+    let lines = [
+        line(100, "start", None, "one", Some("working")),
+        line(900, "done", Some(("look/gate", 100)), "look", None),
+    ];
+    let found = past(&lines, 0);
+    assert_eq!(found.stays, []);
+    let hole = Hole {
+        goal: "a".into(),
+        from: 100,
+        to: 900,
+    };
+    assert_eq!(found.holes, [hole]);
+}
+
+#[test]
+fn nothing_ends_before_it_began_if_the_clock_was_set_back() {
+    let lines = [
+        line(100, "start", None, "one", Some("working")),
+        line(50, "done", Some(("one/working", 100)), "one", None),
+    ];
+    let found = past(&lines, 0);
+    assert_eq!(found.since, Some(50));
+    assert_eq!(found.stays, [stay("one", State::Working, 100, Some(100))]);
 }
 
 #[test]

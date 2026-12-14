@@ -204,7 +204,7 @@ fn person(found: &Insights) -> String {
     let held = held.filter(|part| part.holder == Some(Holder::Parked));
     let held: i64 = held.map(|part| part.secs).sum();
     let because = match held {
-        0 => "No goal under way stood still because of that".into(),
+        0 => "No goal under way waited for what parked goals held".into(),
         _ => format!(
             "Goals under way waited {} for what parked goals held",
             fmt_secs(held)
@@ -217,7 +217,7 @@ fn person(found: &Insights) -> String {
     );
     if person.alone_secs >= CAUSE_SECS {
         line += &format!(
-            ". For {}, nothing could go on without a person",
+            ". For {}, nobody worked while goals were there",
             fmt_secs(person.alone_secs)
         );
     }
@@ -256,7 +256,7 @@ fn suggestion(found: &Insights, one: &Suggestion) -> Vec<String> {
             let (same, all) = numbers.map_or((0, 0), |step| (step.same_commit, step.passed));
             (
                 format!(
-                    "Drop the step {step}. {repeated_by} has all of its resources and checks, and {step} has changed no commit in {same} of {all} goals."
+                    "Drop the step {step}. {repeated_by} has all of its resources and checks, and {step} has changed no commit in {same} of {all} runs."
                 ),
                 format!(
                     "Then an error shows only in {repeated_by}, after the steps in between. Look whether a later request needs what {step} writes."
@@ -275,9 +275,9 @@ fn suggestion(found: &Insights, one: &Suggestion) -> Vec<String> {
         }
         Suggestion::RaiseLimit { limit } => (
             format!(
-                "A higher PEFLEET_MAX_PARALLEL than {limit}. Goals were ready to start, and goals under way hardly waited."
+                "A higher PEFLEET_MAX_PARALLEL than {limit}. Others waited for a slot to start, and goals under way hardly waited."
             ),
-            "The numbers do not show what the limit protects, such as your tokens, this machine and your own time.".into(),
+            "Look whether the resources of these goals are free. The numbers also do not show what the limit protects, such as your tokens, this machine and your own time.".into(),
         ),
         Suggestion::KeepLimit { .. } => (
             "A higher PEFLEET_MAX_PARALLEL: goals under way already wait, and more of them would join the line.".into(),
@@ -289,4 +289,37 @@ fn suggestion(found: &Insights, one: &Suggestion) -> Vec<String> {
         lines.push(format!("  {but}"));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_period_is_typed_as_a_span_or_as_a_local_time() {
+        let now = 1_797_200_000;
+        let of = |since, until| period(since, until, now).map(|found| (found.from, found.to));
+        assert_eq!(of("24h", None), Some((now - 86_400, now)));
+        assert_eq!(of("7d", Some("30m")), Some((now - 604_800, now - 1800)));
+        let time = local_time(now - 3600);
+        assert_eq!(of(&time, None), Some((now - 3600, now)));
+        let minute = &time[..time.len() - 3];
+        let whole = format!("{minute}:00");
+        assert_eq!(of(minute, None), of(&whole, None));
+        let later = local_time(now + 3600);
+        assert_eq!(of("1h", Some(&later)), Some((now - 3600, now)));
+        for wrong in [
+            "",
+            "h",
+            "0h",
+            "-1h",
+            "3",
+            "3w",
+            "2026-02-30 10:00",
+            "2026-12-13",
+        ] {
+            assert_eq!(of(wrong, None), None, "{wrong}");
+            assert_eq!(of("1h", Some(wrong)), None, "{wrong}");
+        }
+    }
 }

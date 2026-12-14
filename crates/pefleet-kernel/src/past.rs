@@ -96,8 +96,8 @@ impl Past {
             let Some(at) = get(&line, "at").as_i64() else {
                 continue;
             };
-            past.since.get_or_insert(at);
             // The clock can have been set back.
+            past.since = Some(past.since.map_or(at, |since| since.min(at)));
             let end = |run: Run, to: Time| Run {
                 to: Some(to.max(run.from)),
                 ..run

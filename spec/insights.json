@@ -1517,5 +1517,174 @@
         "expect": {"slots": {"full_secs": 8000}, "suggestions": []}
       }
     ]
+  },
+  {
+    "name": "the clock was ahead for a while. What came after it was set back counts all the same",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [9000, "z", "launch", "one", "starting", {"ready": 0}],
+      [9001, "z", "done", "one", null, {"ready": 0}],
+      [100, "a", "launch", "one", "starting", {"ready": 3}],
+      [100, "b", "launch", "one", "starting", {"ready": 3}],
+      [100, "c", "launch", "one", "starting", {"ready": 3}],
+      [100, "d", "launch", "one", "starting", {"ready": 3}],
+      [100, "e", "launch", "one", "starting", {"ready": 3}],
+      [200, "a", "done", "one", null, {"ready": 3}],
+      [200, "b", "done", "one", null, {"ready": 3}],
+      [200, "c", "done", "one", null, {"ready": 3}],
+      [200, "d", "done", "one", null, {"ready": 3}],
+      [200, "e", "done", "one", null, {"ready": 3}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 300,
+        "config": {"max_parallel": 5},
+        "expect": {
+          "from": 100,
+          "why_not": null,
+          "moved": 5,
+          "known_secs": 500,
+          "slots": {"full_secs": 100, "ready_secs": 100}
+        }
+      }
+    ]
+  },
+  {
+    "name": "with the limit 0, a person wanted that nothing starts. So there is no suggestion about slots",
+    "steps": [
+      {"name": "work"},
+      {"name": "land", "resources": ["l"]}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 0},
+      [0, "g0", "wait", "land", "waiting"],
+      [0, "g1", "wait", "land", "waiting"],
+      [0, "g2", "wait", "land", "waiting"],
+      [0, "g3", "wait", "land", "waiting"],
+      [0, "g4", "wait", "land", "waiting"],
+      [0, "g5", "wait", "land", "waiting"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {"why_not": null, "slots": {"full_secs": 1000}, "suggestions": []}
+      }
+    ]
+  },
+  {
+    "name": "the queue is older than the history, such as a copy that a person has put back: the history is right",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [0, "a", "wait", "one", "waiting"],
+      [400, "a", "launch", "one", "starting"],
+      [450, "a", "fix", "one", "starting", {"check": "x"}],
+      [0, "b", "wait", "one", "waiting"],
+      [300, "b", "remove", "one", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "waiting", "step": 0, "times": {"since": 0, "step": "one", "state": "waiting", "at": 0, "steps": {}}}, {"id": "b", "status": "waiting", "step": 0, "times": {"since": 0, "step": "one", "state": "waiting", "at": 0, "steps": {}}}],
+        "as_of": 1000,
+        "expect": {"known_secs": 1300, "unknown_secs": 0, "steps": [{"step": "one", "working": 600}]}
+      }
+    ]
+  },
+  {
+    "name": "a fix is no move: the queue is right about a goal that stayed where it was",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [100, "a", "start", "one", "working"],
+      [450, "a", "fix", "one", "working", {"check": "x"}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "running", "step": 0, "times": {"since": 0, "step": "one", "state": "working", "at": 100, "steps": {}}}],
+        "as_of": 1000,
+        "expect": {"known_secs": 900, "unknown_secs": 0}
+      }
+    ]
+  },
+  {
+    "name": "do not drop a step because goals waited for one that was parked there",
+    "steps": [
+      {"name": "work"},
+      {"name": "test", "resources": ["t"], "checks": ["c"]},
+      {"name": "look", "type": "gate"},
+      {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}
+    ],
+    "lines": [
+      [1000, "p", "launch", "test", "starting"],
+      [1000, "p", "park", "test", "parked"],
+      [1000, "w0", "wait", "land", "waiting"],
+      [1000, "w1", "wait", "land", "waiting"],
+      [1000, "w2", "wait", "land", "waiting"],
+      [1300, "g0", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g0", "arrive", "look", "gate", {"commit": "c"}],
+      [1300, "g1", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g1", "arrive", "look", "gate", {"commit": "c"}],
+      [1300, "g2", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g2", "arrive", "look", "gate", {"commit": "c"}],
+      [1300, "g3", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g3", "arrive", "look", "gate", {"commit": "c"}],
+      [1300, "g4", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g4", "arrive", "look", "gate", {"commit": "c"}],
+      [1300, "g5", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g5", "arrive", "look", "gate", {"commit": "c"}],
+      [1300, "g6", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g6", "arrive", "look", "gate", {"commit": "c"}],
+      [1300, "g7", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g7", "arrive", "look", "gate", {"commit": "c"}],
+      [1300, "g8", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g8", "arrive", "look", "gate", {"commit": "c"}],
+      [1300, "g9", "launch", "test", "starting", {"commit": "c"}],
+      [1300, "g9", "arrive", "look", "gate", {"commit": "c"}]
+    ],
+    "looks": [
+      {
+        "from": 1000,
+        "to": 2000,
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {
+          "steps": [{"step": "test", "passed": 10, "same_commit": 10}, {"step": "look"}, {"step": "land"}],
+          "waiting": [{"holder": "parked", "secs": 3000}],
+          "suggestions": []
+        }
+      }
+    ]
+  },
+  {
+    "name": "steps are in the order of the pipeline, also if one comes earlier in another pipeline",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [0, "a", "launch", "two", "starting", {"index": 5}],
+      [0, "b", "launch", "one", "starting", {"index": 3}],
+      [1, "c", "launch", "two", "starting", {"index": 1}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 10,
+        "expect": {"steps": [{"step": "two"}, {"step": "one"}]}
+      }
+    ]
   }
 ]
