@@ -1,0 +1,1521 @@
+[
+  {
+    "name": "an afternoon: goals under way wait mostly for the tests, which a later step repeats. After an hour, the limit was raised, and that was no help",
+    "steps": [
+      {"name": "design"},
+      {"name": "impl", "checks": ["reviewed"]},
+      {"name": "suite", "resources": ["suite"], "checks": ["suite/ran"]},
+      {"name": "review", "type": "gate"},
+      {"name": "land", "resources": ["suite", "land"], "checks": ["merged", "suite/ran", "landed"]}
+    ],
+    "lines": [
+      {"at": 1, "event": "run", "pid": 1, "version": "0.7.0", "limit": 4},
+      [8834, "amber", "start", "impl", "working"],
+      [9785, "birch", "start", "impl", "working"],
+      [9969, "cedar", "arrive", "review", "gate", {"commit": "c-cedar"}],
+      [9970, "delta", "start", "suite", "working", {"commit": "c-delta"}],
+      [9990, "ember", "wait", "suite", "waiting", {"commit": "c-ember"}],
+      [9996, "flint", "start", "impl", "working"],
+      [10006, "cedar", "approve", "land", "waiting"],
+      [10097, "amber", "wait", "suite", "waiting", {"commit": "c-amber"}],
+      [10097, "delta", "arrive", "review", "gate", {"commit": "c-delta"}],
+      [10098, "amber", "start", "suite", "working"],
+      [10104, "grove", "start", "design", "working"],
+      [10224, "amber", "arrive", "review", "gate", {"commit": "c-amber"}],
+      [10226, "cedar", "start", "land", "working"],
+      [10347, "cedar", "done", "land", null],
+      [10349, "ember", "start", "suite", "working"],
+      [10378, "delta", "approve", "land", "waiting"],
+      [10378, "amber", "approve", "land", "waiting"],
+      [10469, "ember", "arrive", "review", "gate", {"commit": "c-ember"}],
+      [10471, "amber", "start", "land", "working"],
+      [10589, "ember", "approve", "land", "waiting"],
+      [10633, "amber", "done", "land", null],
+      [10634, "delta", "start", "land", "working"],
+      [10775, "delta", "done", "land", null],
+      [10777, "ember", "start", "land", "working"],
+      [10918, "birch", "wait", "suite", "waiting", {"commit": "c-birch"}],
+      [10919, "ember", "done", "land", null],
+      [10920, "birch", "start", "suite", "working"],
+      [10926, "heron", "start", "design", "working"],
+      {"at": 11043, "event": "run", "pid": 1, "version": "0.7.0", "limit": 4},
+      [11064, "birch", "arrive", "review", "gate", {"commit": "c-birch"}],
+      [11069, "iris", "start", "design", "working"],
+      [11135, "jade", "arrive", "review", "gate", {"commit": "c-jade"}],
+      [11190, "jade", "approve", "land", "waiting"],
+      {"at": 11235, "event": "run", "pid": 1, "version": "0.7.0", "limit": 5},
+      [11241, "jade", "start", "land", "working"],
+      [11343, "grove", "start", "impl", "working"],
+      [11384, "jade", "done", "land", null],
+      [11389, "kelp", "start", "design", "working"],
+      [11390, "birch", "approve", "land", "waiting"],
+      [11532, "flint", "start", "suite", "working", {"commit": "c-flint"}],
+      [11632, "grove", "park", "impl", "parked"],
+      [11634, "heron", "start", "impl", "working"],
+      [11639, "lilac", "start", "design", "working"],
+      [11720, "flint", "arrive", "review", "gate", {"commit": "c-flint"}],
+      [11721, "birch", "start", "land", "working"],
+      [11863, "flint", "approve", "land", "waiting"],
+      [11864, "birch", "done", "land", null],
+      [11865, "flint", "start", "land", "working"],
+      [11887, "iris", "start", "impl", "working"],
+      [12090, "flint", "park", "land", "parked"],
+      [12095, "maple", "start", "design", "working"],
+      [12114, "flint", "done", "land", null],
+      {"at": 12126, "event": "run", "pid": 1, "version": "0.7.0", "limit": 5},
+      [12369, "kelp", "arrive", "review", "gate", {"commit": "c-kelp"}],
+      [12375, "north", "start", "impl", "working"],
+      [12397, "heron", "start", "suite", "working", {"commit": "c-heron"}],
+      [12499, "lilac", "arrive", "review", "gate", {"commit": "c-lilac"}],
+      [12505, "olive", "start", "design", "working"],
+      [12546, "heron", "arrive", "review", "gate", {"commit": "c-heron"}],
+      [12551, "pearl", "start", "design", "working"],
+      [12573, "kelp", "done", "review", null],
+      [12573, "lilac", "done", "review", null],
+      {"at": 12582, "event": "run", "pid": 1, "version": "0.7.0", "limit": 5},
+      [13229, "maple", "start", "impl", "working"],
+      [13271, "north", "start", "suite", "working", {"commit": "c-north"}],
+      [13312, "north", "arrive", "review", "gate", {"commit": "c-north"}],
+      [13318, "quartz", "start", "impl", "working"],
+      [13340, "olive", "start", "impl", "working"],
+      [13342, "iris", "start", "suite", "working", {"commit": "c-iris"}],
+      [13463, "pearl", "arrive", "review", "gate", {"commit": "c-pearl"}],
+      [13469, "raven", "start", "impl", "working"],
+      [13490, "iris", "arrive", "review", "gate", {"commit": "c-iris"}],
+      [13496, "slate", "start", "design", "working"],
+      [13564, "pearl", "done", "review", null],
+      [13684, "heron", "approve", "land", "waiting"],
+      [13684, "north", "approve", "land", "waiting"],
+      {"at": 14127, "event": "run", "pid": 1, "version": "0.7.0", "limit": 5},
+      {"at": 14161, "event": "run", "pid": 1, "version": "0.7.0", "limit": 6},
+      [14163, "heron", "start", "land", "working"],
+      [14410, "slate", "start", "impl", "working"],
+      [14432, "heron", "park", "land", "parked"],
+      [14438, "tulip", "start", "design", "working"],
+      [14458, "heron", "done", "land", null],
+      [14525, "iris", "approve", "land", "waiting"],
+      [14531, "grove", "accept", "suite", "waiting", {"commit": "c-grove"}],
+      [14561, "quartz", "start", "suite", "working", {"commit": "c-quartz"}],
+      [14582, "raven", "wait", "suite", "waiting", {"commit": "c-raven"}],
+      [14589, "umber", "start", "design", "working"],
+      [14630, "olive", "wait", "suite", "waiting", {"commit": "c-olive"}],
+      [14638, "violet", "start", "design", "working"],
+      [14779, "quartz", "arrive", "review", "gate", {"commit": "c-quartz"}],
+      [14780, "raven", "start", "suite", "working"],
+      [14898, "quartz", "approve", "land", "waiting"],
+      {"at": 14900, "event": "run", "pid": 1, "version": "0.7.0", "limit": 6},
+      [14981, "raven", "arrive", "review", "gate", {"commit": "c-raven"}],
+      [14982, "quartz", "start", "land", "working"],
+      [15207, "quartz", "done", "land", null],
+      [15208, "grove", "start", "suite", "working"],
+      [15230, "umber", "start", "impl", "working"],
+      [15270, "violet", "arrive", "review", "gate", {"commit": "c-violet"}],
+      [15276, "willow", "start", "impl", "working"],
+      [15297, "tulip", "arrive", "review", "gate", {"commit": "c-tulip"}],
+      [15303, "yarrow", "start", "impl", "working"],
+      [15385, "tulip", "done", "review", null],
+      [15385, "violet", "done", "review", null]
+    ],
+    "looks": [
+      {
+        "from": 10000,
+        "to": 15386,
+        "config": {"max_parallel": 6},
+        "goals": [{"id": "next", "status": "pending"}],
+        "causes": [[{"kind": "resource", "name": "suite", "used_by": "suite", "holder": "working", "secs": 3231}, {"kind": "resource", "name": "suite", "used_by": "land", "holder": "working", "secs": 1639}, {"kind": "slot", "name": null, "used_by": null, "holder": null, "secs": 1310}], 70],
+        "expect": {
+          "complete": true,
+          "why_not": null,
+          "moved": 24,
+          "unknown_secs": 0,
+          "limits": [{"at": 10000, "limit": 4}, {"at": 11235, "limit": 5}, {"at": 14161, "limit": 6}],
+          "in_line": {"start": 1, "end": 3},
+          "slots": {"full_secs": 5259, "ready_secs": null},
+          "person": {"gate_secs": 4736, "parked_secs": 2949, "alone_secs": 0},
+          "steps": [{"step": "design", "working": 10532}, {"step": "impl", "working": 13078}, {"step": "suite", "working": 1610, "held": {"suite": 1610}, "passed": 10, "same_commit": 10}, {"step": "review", "working": 0, "sent_back": 0}, {"step": "land", "working": 1571, "held": {"suite": 1621, "land": 1621}}],
+          "suggestions": [{"kind": "drop_step", "step": "suite", "repeated_by": "land"}, {"kind": "past_limit", "step": "land"}, {"kind": "keep_limit", "limit": 6}]
+        }
+      },
+      {
+        "from": 10000,
+        "to": 14161,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "next", "status": "pending"}],
+        "expect": {
+          "why_not": null,
+          "in_line": {"start": 1, "end": 2},
+          "suggestions": [{"kind": "past_limit", "step": "land"}, {"kind": "keep_limit", "limit": 5}]
+        }
+      },
+      {
+        "from": 10000,
+        "to": 15386,
+        "config": {"max_parallel": 6},
+        "goals": [{"id": "next", "status": "running", "step": 4}],
+        "expect": {"suggestions": [{"kind": "keep_limit", "limit": 6}]}
+      }
+    ]
+  },
+  {
+    "name": "without a history, nothing can be told",
+    "lines": [],
+    "looks": [
+      {
+        "from": 100,
+        "to": 200,
+        "expect": {
+          "from": 100,
+          "to": 200,
+          "complete": false,
+          "why_not": "no_history",
+          "waiting": [],
+          "suggestions": []
+        }
+      }
+    ]
+  },
+  {
+    "name": "the history begins within the period, so the period begins there. Before it, nothing is known",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [100, "a", "launch", "one", "starting"],
+      [101, "b", "launch", "one", "starting"],
+      [102, "c", "launch", "one", "starting"],
+      [103, "d", "launch", "one", "starting"],
+      [104, "e", "launch", "one", "starting"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "expect": {"from": 100, "to": 1000, "complete": true, "why_not": null, "moved": 5}
+      },
+      {
+        "from": 0,
+        "to": 100,
+        "expect": {"from": 0, "to": 100, "why_not": "no_history", "moved": 0, "complete": false}
+      }
+    ]
+  },
+  {
+    "name": "fewer than five goals came to another place: the numbers are there, but no suggestion. A goal that was removed later, or never started, has not moved",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [100, "a", "launch", "one", "starting"],
+      [101, "b", "launch", "one", "starting"],
+      [102, "c", "launch", "one", "starting"],
+      [102, "d", "launch", "one", "starting"],
+      [103, "b", "wait", "two", "waiting"],
+      [104, "f", "remove", "one", null],
+      [105, "g", "done", "one", null],
+      [150, "d", "fix", "one", "starting", {"check": "x"}],
+      [200, "e", "launch", "one", "starting"]
+    ],
+    "looks": [
+      {
+        "from": 100,
+        "to": 200,
+        "expect": {
+          "why_not": "few_goals",
+          "moved": 4,
+          "done": [],
+          "steps": [{"step": "one", "working": 298}, {"step": "two", "working": 0}],
+          "suggestions": []
+        }
+      },
+      {
+        "from": 100,
+        "to": 201,
+        "expect": {"why_not": null, "moved": 5}
+      }
+    ]
+  },
+  {
+    "name": "a line is missing: nobody knows where the goal was until the next one. With more than a tenth of the time, there is no suggestion",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "a", "launch", "one", "starting"],
+      [0, "b", "launch", "one", "starting"],
+      [0, "c", "launch", "one", "starting"],
+      [0, "d", "launch", "one", "starting"],
+      [0, "x", "launch", "one", "starting"],
+      [1000, "x", "wait", "two", "waiting", {"was": "one/working", "since": 500}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 5000,
+        "expect": {
+          "complete": false,
+          "why_not": null,
+          "unknown_secs": 1000,
+          "known_secs": 24000,
+          "steps": [{"step": "one", "working": 20000}, {"step": "two"}],
+          "suggestions": [{"kind": "keep_limit", "limit": 1}]
+        }
+      },
+      {
+        "from": 0,
+        "to": 1999,
+        "expect": {"why_not": "holes", "unknown_secs": 1000, "known_secs": 8995, "suggestions": []}
+      },
+      {
+        "from": 500,
+        "to": 1000,
+        "expect": {"unknown_secs": 500, "known_secs": 2000}
+      },
+      {
+        "from": 1000,
+        "to": 2000,
+        "expect": {"unknown_secs": 0, "complete": true}
+      }
+    ]
+  },
+  {
+    "name": "exactly a tenth of the time is unknown: that is not too much",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [0, "a", "launch", "one", "starting"],
+      [0, "b", "launch", "one", "starting"],
+      [0, "c", "launch", "one", "starting"],
+      [0, "d", "launch", "one", "starting"],
+      [0, "x", "launch", "one", "starting"],
+      [500, "x", "wait", "two", "waiting", {"since": 7}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "expect": {"why_not": null, "unknown_secs": 500, "known_secs": 4500}
+      },
+      {
+        "from": 0,
+        "to": 999,
+        "expect": {"why_not": "holes", "unknown_secs": 500, "known_secs": 4495}
+      }
+    ]
+  },
+  {
+    "name": "a goal was under way before the first line about it: since when it was at that place is in the line",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 2},
+      [900, "a", "wait", "two", "waiting", {"was": "one/working", "since": 400}],
+      [900, "b", "wait", "two", "waiting", {"was": "one/working", "since": null}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "expect": {"unknown_secs": 1400, "known_secs": 200}
+      }
+    ]
+  },
+  {
+    "name": "what a goal waits for at each moment: the first of its resources that another one has, or else a slot, or else something that is not recorded",
+    "steps": [
+      {"name": "one"},
+      {"name": "db", "resources": ["db"]},
+      {"name": "both", "resources": ["io", "db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 2},
+      [0, "w", "launch", "db", "starting"],
+      [10, "w", "start", "db", "working"],
+      [0, "a", "wait", "both", "waiting"],
+      [100, "v", "launch", "both", "starting"],
+      [200, "w", "arrive", "look", "gate"],
+      [300, "v", "arrive", "look", "gate"],
+      [400, "x", "launch", "one", "starting"],
+      [450, "y", "launch", "one", "starting"],
+      [500, "a", "launch", "both", "starting"],
+      [600, "a", "arrive", "look", "gate"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 600,
+        "expect": {
+          "waiting": [{"before": "both", "kind": "other", "name": null, "used_by": null, "holder": null, "slots_full": false, "secs": 150, "goals": ["a"]}, {"before": "both", "kind": "resource", "name": "db", "used_by": "db", "holder": "working", "slots_full": false, "secs": 100, "goals": ["a"]}, {"before": "both", "kind": "resource", "name": "io", "used_by": "both", "holder": "working", "slots_full": false, "secs": 100, "goals": ["a"]}, {"before": "both", "kind": "resource", "name": "io", "used_by": "both", "holder": "working", "slots_full": true, "secs": 100, "goals": ["a"]}, {"before": "both", "kind": "slot", "name": null, "used_by": null, "holder": null, "slots_full": true, "secs": 50, "goals": ["a"]}],
+          "slots": {"full_secs": 250},
+          "steps": [{"step": "one", "held": {}}, {"step": "db", "working": 200, "held": {"db": 200}}, {"step": "both", "working": 300, "held": {"io": 300, "db": 300}}, {"step": "look", "working": 0}]
+        }
+      }
+    ]
+  },
+  {
+    "name": "who holds a resource: a goal on an errand and a parked one, but not one at a gate or one that waits. Parked goals only if the settings say so",
+    "steps": [
+      {"name": "one"},
+      {"name": "db", "resources": ["db"]},
+      {"name": "both", "resources": ["io", "db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 9},
+      [0, "a", "wait", "db", "waiting"],
+      [0, "b", "wait", "db", "waiting"],
+      [0, "h", "launch", "db", "starting"],
+      [100, "h", "park", "db", "parked"],
+      [200, "h", "accept", "look", "gate"],
+      [300, "h", "errand", "look", "errand", {"resources": ["db"]}],
+      [400, "h", "return", "look", "gate"],
+      [400, "e", "launch", "one", "starting"],
+      [400, "f", "launch", "one", "starting"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 500,
+        "expect": {
+          "person": {"gate_secs": 200, "parked_secs": 100, "alone_secs": 200},
+          "waiting": [{"kind": "other", "secs": 400, "goals": ["a", "b"]}, {"kind": "resource", "used_by": "db", "holder": "working", "secs": 200}, {"kind": "resource", "used_by": "db", "holder": "parked", "secs": 200}, {"kind": "resource", "used_by": "look", "holder": "errand", "secs": 200}],
+          "steps": [{"step": "one"}, {"step": "db", "working": 100, "held": {"db": 200}}, {"step": "look", "working": 0, "held": {"db": 100}}]
+        }
+      },
+      {
+        "from": 100,
+        "to": 200,
+        "config": {"park_holds": false},
+        "expect": {"waiting": [{"kind": "other", "secs": 200}], "steps": [{"step": "db", "held": {}}]}
+      }
+    ]
+  },
+  {
+    "name": "a resource with two places is only taken if both are. Who has had it longest counts. The line of the daemon goes before the settings",
+    "steps": [
+      {"name": "one"},
+      {"name": "db", "resources": ["db"]},
+      {"name": "both", "resources": ["io", "db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 9, "places": {"db": 2}},
+      [0, "a", "wait", "db", "waiting"],
+      [0, "w", "launch", "both", "starting"],
+      [100, "v", "launch", "db", "starting"],
+      [200, "w", "arrive", "look", "gate"],
+      {"at": 300, "event": "run", "pid": 2, "version": "0.7.0", "limit": 9}
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 300,
+        "expect": {
+          "waiting": [{"kind": "other", "secs": 200}, {"kind": "resource", "name": "db", "used_by": "both", "secs": 100}]
+        }
+      },
+      {
+        "from": 300,
+        "to": 400,
+        "config": {"places": {"db": 2}},
+        "expect": {"waiting": [{"kind": "other", "secs": 100}]}
+      },
+      {
+        "from": 300,
+        "to": 400,
+        "expect": {"waiting": [{"kind": "resource", "name": "db", "used_by": "db", "secs": 100}]}
+      }
+    ]
+  },
+  {
+    "name": "a goal has waited since before the period, and waits on after it",
+    "steps": [
+      {"name": "one"},
+      {"name": "db", "resources": ["db"]},
+      {"name": "both", "resources": ["io", "db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 9},
+      [0, "a", "wait", "db", "waiting"],
+      [0, "w", "launch", "db", "starting"],
+      [100, "b", "wait", "db", "waiting"],
+      [500, "b", "reset", "one", null],
+      [600, "c", "wait", "db", "waiting"]
+    ],
+    "looks": [
+      {
+        "from": 200,
+        "to": 600,
+        "expect": {
+          "in_line": {"start": 2, "end": 1},
+          "waiting": [{"kind": "resource", "secs": 700, "goals": ["a", "b"]}]
+        }
+      },
+      {
+        "from": 100,
+        "to": 601,
+        "expect": {"in_line": {"start": 2, "end": 2}}
+      },
+      {
+        "from": 99,
+        "to": 500,
+        "expect": {"in_line": {"start": 1, "end": 2}}
+      }
+    ]
+  },
+  {
+    "name": "a cause gets a line from three goals and ten minutes on. Goals before different steps count together",
+    "steps": [
+      {"name": "one"},
+      {"name": "db", "resources": ["db"]},
+      {"name": "both", "resources": ["io", "db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 9},
+      [0, "w", "launch", "db", "starting"],
+      [0, "g0", "wait", "db", "waiting"],
+      [200, "g0", "reset", "one", null],
+      [0, "g1", "wait", "db", "waiting"],
+      [200, "g1", "reset", "one", null],
+      [0, "g2", "wait", "db", "waiting"],
+      [200, "g2", "reset", "one", null],
+      [1000, "k", "wait", "both", "waiting"],
+      [1001, "l", "wait", "db", "waiting"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 600,
+        "causes": [[{"kind": "resource", "name": "db", "used_by": "db", "holder": "working", "secs": 600}], 0]
+      },
+      {
+        "from": 1,
+        "to": 600,
+        "causes": [[], 597]
+      },
+      {
+        "from": 1001,
+        "to": 1700,
+        "causes": [[], 1398]
+      }
+    ]
+  },
+  {
+    "name": "only two goals",
+    "steps": [
+      {"name": "one"},
+      {"name": "db", "resources": ["db"]},
+      {"name": "both", "resources": ["io", "db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 9},
+      [0, "w", "launch", "db", "starting"],
+      [0, "g0", "wait", "db", "waiting"],
+      [700, "g0", "reset", "one", null],
+      [0, "g1", "wait", "db", "waiting"],
+      [700, "g1", "reset", "one", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 800,
+        "causes": [[], 1400]
+      }
+    ]
+  },
+  {
+    "name": "the same cause before two steps, as one line and as two parts",
+    "steps": [
+      {"name": "one"},
+      {"name": "db", "resources": ["db"]},
+      {"name": "both", "resources": ["io", "db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 9},
+      [0, "w", "launch", "db", "starting"],
+      [0, "a", "wait", "db", "waiting"],
+      [0, "b", "wait", "db", "waiting"],
+      [0, "c", "wait", "both", "waiting"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 300,
+        "causes": [[{"kind": "resource", "name": "db", "used_by": "db", "holder": "working", "secs": 900, "goals": ["a", "b", "c"]}], 0],
+        "expect": {"waiting": [{"before": "db", "secs": 600}, {"before": "both", "secs": 300}]}
+      }
+    ]
+  },
+  {
+    "name": "what has no known cause never gets a line",
+    "steps": [
+      {"name": "one"},
+      {"name": "db", "resources": ["db"]},
+      {"name": "both", "resources": ["io", "db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 9},
+      [0, "a", "wait", "db", "waiting"],
+      [0, "b", "wait", "db", "waiting"],
+      [0, "c", "wait", "db", "waiting"],
+      [0, "d", "wait", "db", "waiting"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "causes": [[], 4000]
+      }
+    ]
+  },
+  {
+    "name": "all slots are taken by starting and working goals. How long others were ready is only known if every line says it",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 2},
+      [0, "a", "launch", "one", "starting", {"ready": 0}],
+      [100, "b", "launch", "one", "starting", {"ready": 1}],
+      [200, "a", "start", "one", "working", {"ready": 0}],
+      [300, "b", "park", "one", "parked", {"ready": 0}],
+      [400, "b", "continue", "one", "working"],
+      [500, "a", "done", "two", null, {"ready": 0}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 400,
+        "expect": {"slots": {"full_secs": 200, "ready_secs": 100}}
+      },
+      {
+        "from": 150,
+        "to": 400,
+        "expect": {"slots": {"full_secs": 150, "ready_secs": 50}}
+      },
+      {
+        "from": 0,
+        "to": 600,
+        "expect": {
+          "slots": {"full_secs": 300, "ready_secs": null},
+          "done": [{"goal": "a", "at": 500, "last_step": "two"}]
+        }
+      }
+    ]
+  },
+  {
+    "name": "the limit is that of the daemon that ran last, and before the first one that of the settings",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [0, "a", "launch", "one", "starting"],
+      {"at": 100, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      {"at": 200, "event": "stop", "pid": 1},
+      {"at": 300, "event": "run", "pid": 1, "version": "0.7.0", "limit": 2},
+      {"at": 400, "event": "run", "pid": 2, "version": "0.7.0", "limit": 2}
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 500,
+        "config": {"max_parallel": 7},
+        "expect": {
+          "limits": [{"at": 0, "limit": 7}, {"at": 100, "limit": 1}, {"at": 300, "limit": 2}],
+          "slots": {"full_secs": 200}
+        }
+      },
+      {
+        "from": 100,
+        "to": 300,
+        "expect": {"limits": [{"at": 100, "limit": 1}]}
+      }
+    ]
+  },
+  {
+    "name": "nobody worked, and a goal was at a gate or parked: nothing could go on without a person. Not if no daemon ran, or nobody needed one",
+    "steps": [
+      {"name": "one"},
+      {"name": "db", "resources": ["db"]},
+      {"name": "both", "resources": ["io", "db"]},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 2},
+      [0, "a", "launch", "one", "starting"],
+      [100, "a", "arrive", "look", "gate"],
+      [300, "a", "errand", "look", "errand"],
+      [400, "a", "return", "look", "gate"],
+      [500, "a", "reject", "one", "waiting"],
+      [600, "a", "park", "one", "parked"],
+      [700, "b", "start", "one", "working"],
+      [750, "b", "done", "look", null],
+      {"at": 800, "event": "stop", "pid": 1}
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "expect": {"person": {"gate_secs": 300, "parked_secs": 400, "alone_secs": 450}}
+      }
+    ]
+  },
+  {
+    "name": "goals that got done, but not if they had to start anew, or had not started",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [0, "a", "launch", "one", "starting"],
+      [0, "b", "launch", "one", "starting"],
+      [0, "c", "launch", "one", "starting"],
+      [5, "c", "done", "one", null],
+      [10, "a", "done", "two", null],
+      [20, "b", "done", "one", null],
+      [30, "b", "reset", "one", null],
+      [40, "d", "done", "one", null]
+    ],
+    "looks": [
+      {
+        "from": 10,
+        "to": 50,
+        "expect": {"done": [{"goal": "a", "at": 10, "last_step": "two"}]}
+      },
+      {
+        "from": 0,
+        "to": 30,
+        "expect": {
+          "done": [{"goal": "c", "at": 5, "last_step": "one"}, {"goal": "a", "at": 10, "last_step": "two"}, {"goal": "b", "at": 20, "last_step": "one"}]
+        }
+      }
+    ]
+  },
+  {
+    "name": "visits: a goal that came to a step with a known commit and went on to the next one. After a rejection the commit is unknown, and an errand or a park is no new visit",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"},
+      {"name": "look", "type": "gate"},
+      {"name": "last"}
+    ],
+    "lines": [
+      [0, "a", "launch", "one", "starting"],
+      [10, "a", "start", "two", "working", {"commit": "c1"}],
+      [15, "a", "park", "two", "parked"],
+      [16, "a", "continue", "two", "working"],
+      [20, "a", "arrive", "look", "gate", {"commit": "c1"}],
+      [25, "a", "errand", "look", "errand"],
+      [26, "a", "return", "look", "gate"],
+      [30, "a", "reject", "two", "waiting"],
+      [40, "a", "arrive", "look", "gate", {"commit": "c2"}],
+      [50, "a", "approve", "last", "waiting", {"commit": "c3"}],
+      [60, "a", "done", "last", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 100,
+        "expect": {
+          "steps": [{"step": "one", "passed": 0, "same_commit": 0, "sent_back": 0, "fixes": []}, {"step": "two", "passed": 1, "same_commit": 1, "sent_back": 0, "fixes": []}, {"step": "look", "passed": 1, "same_commit": 0, "sent_back": 1, "fixes": []}, {"step": "last", "passed": 0, "same_commit": 0, "sent_back": 0, "fixes": []}]
+        }
+      },
+      {
+        "from": 20,
+        "to": 31,
+        "expect": {
+          "steps": [{"step": "two", "passed": 1, "sent_back": 0}, {"step": "look", "passed": 0, "sent_back": 1}]
+        }
+      },
+      {
+        "from": 21,
+        "to": 30,
+        "expect": {"steps": [{"step": "look", "passed": 0, "sent_back": 0}]}
+      }
+    ]
+  },
+  {
+    "name": "no visit: steps were passed over, or a line is missing, or the goal began anew",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"},
+      {"name": "look", "type": "gate"},
+      {"name": "last"}
+    ],
+    "lines": [
+      [0, "a", "start", "one", "working", {"commit": "c1"}],
+      [10, "a", "start", "look", "gate", {"commit": "c1"}],
+      [0, "b", "start", "one", "working", {"commit": "c1"}],
+      [10, "b", "start", "two", "working", {"commit": "c1", "was": "look/gate"}],
+      [0, "d", "start", "one", "working", {"commit": "c1"}],
+      [5, "d", "reset", "one", null],
+      [10, "d", "start", "two", "working", {"commit": "c1"}],
+      [0, "e", "start", "one", "working", {"commit": "c1"}],
+      [5, "e", "reject", "one", "waiting", {"was": "one/working"}],
+      [10, "e", "start", "two", "working", {"commit": "c1"}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 20,
+        "expect": {
+          "steps": [{"step": "one", "passed": 0, "sent_back": 1}, {"step": "two", "passed": 0}, {"step": "look"}]
+        }
+      }
+    ]
+  },
+  {
+    "name": "checks that asked for a fix, for each step",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"},
+      {"name": "look", "type": "gate"},
+      {"name": "last"}
+    ],
+    "lines": [
+      [0, "a", "start", "one", "working"],
+      [1, "a", "fix", "one", "working", {"check": "x"}],
+      [2, "a", "fix", "one", "working", {"check": "y"}],
+      [3, "a", "fix", "one", "working", {"check": "x"}],
+      [4, "a", "start", "two", "working"],
+      [5, "a", "fix", "two", "working", {"check": "x"}],
+      [9, "a", "fix", "two", "working", {"check": "x"}]
+    ],
+    "looks": [
+      {
+        "from": 1,
+        "to": 9,
+        "expect": {
+          "steps": [{"step": "one", "fixes": [{"check": "x", "times": 2}, {"check": "y", "times": 1}]}, {"step": "two", "fixes": [{"check": "x", "times": 1}]}]
+        }
+      }
+    ]
+  },
+  {
+    "name": "the queue says whether a goal still is where the history saw it last. If not, nobody knows when it left",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [0, "a", "launch", "one", "starting"],
+      [100, "a", "start", "one", "working"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "running", "step": 0, "times": {"since": 0, "step": "one", "state": "working", "at": 100, "steps": {}}}],
+        "as_of": 1000,
+        "expect": {"known_secs": 1000, "unknown_secs": 0}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "running", "step": 1, "times": {"since": 0, "step": "two", "state": "working", "at": 700, "steps": {}}}],
+        "as_of": 1000,
+        "expect": {"known_secs": 400, "unknown_secs": 600}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "running", "step": 0, "times": {"since": 0, "step": "one", "state": "working", "at": 700, "steps": {}}}],
+        "as_of": 1000,
+        "expect": {"known_secs": 400, "unknown_secs": 600}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "done", "step": 1, "done_at": 800}],
+        "as_of": 1000,
+        "expect": {"known_secs": 100, "unknown_secs": 700}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "pending", "step": 0}],
+        "as_of": 1000,
+        "expect": {"known_secs": 100, "unknown_secs": 0}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [],
+        "as_of": 1000,
+        "expect": {"known_secs": 100, "unknown_secs": 0}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "pending", "step": 0}],
+        "as_of": 100,
+        "expect": {"known_secs": 1000, "unknown_secs": 0}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "waiting", "step": 1}],
+        "as_of": 1000,
+        "expect": {"known_secs": 100, "unknown_secs": 900}
+      }
+    ]
+  },
+  {
+    "name": "an older pefleet has started a goal, so there is no line about it. The time since its own record began is unknown until it came to where it is",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      [0, "b", "launch", "one", "starting"],
+      [100, "b", "done", "two", null],
+      [200, "c", "launch", "one", "starting"],
+      [200, "c", "done", "one", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "waiting", "step": 1, "times": {"since": 300, "step": "two", "state": "waiting", "at": 600, "steps": {}}}],
+        "as_of": 1000,
+        "expect": {"known_secs": 500, "unknown_secs": 300}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "a", "status": "waiting", "step": 1, "times": {"since": -50, "step": "two", "state": "waiting", "at": 600, "steps": {}}}],
+        "as_of": 1000,
+        "expect": {"known_secs": 500, "unknown_secs": 600}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "b", "status": "waiting", "step": 1, "times": {"since": 0, "step": "two", "state": "waiting", "at": 600, "steps": {}}}],
+        "as_of": 1000,
+        "expect": {"known_secs": 500, "unknown_secs": 500}
+      }
+    ]
+  },
+  {
+    "name": "drop a step that others waited for, that changes nothing, and that a later one repeats, as long as a goal still has it before it",
+    "steps": [
+      {"name": "work"},
+      {"name": "test", "resources": ["t"], "checks": ["c"]},
+      {"name": "look", "type": "gate"},
+      {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}
+    ],
+    "lines": [
+      [1000, "g0", "wait", "test", "waiting", {"commit": "c0"}],
+      [1000, "g1", "wait", "test", "waiting", {"commit": "c1"}],
+      [1000, "g2", "wait", "test", "waiting", {"commit": "c2"}],
+      [1000, "g3", "wait", "test", "waiting", {"commit": "c3"}],
+      [1000, "g4", "wait", "test", "waiting", {"commit": "c4"}],
+      [1000, "g5", "wait", "test", "waiting", {"commit": "c5"}],
+      [1000, "g6", "wait", "test", "waiting", {"commit": "c6"}],
+      [1000, "g7", "wait", "test", "waiting", {"commit": "c7"}],
+      [1000, "g8", "wait", "test", "waiting", {"commit": "c8"}],
+      [1000, "g9", "wait", "test", "waiting", {"commit": "c9"}],
+      [1000, "g0", "launch", "test", "starting"],
+      [1100, "g0", "arrive", "look", "gate", {"commit": "c0"}],
+      [1100, "g1", "launch", "test", "starting"],
+      [1200, "g1", "arrive", "look", "gate", {"commit": "c1"}],
+      [1200, "g2", "launch", "test", "starting"],
+      [1300, "g2", "arrive", "look", "gate", {"commit": "c2"}],
+      [1300, "g3", "launch", "test", "starting"],
+      [1400, "g3", "arrive", "look", "gate", {"commit": "c3"}],
+      [1400, "g4", "launch", "test", "starting"],
+      [1500, "g4", "arrive", "look", "gate", {"commit": "n4"}],
+      [1500, "g5", "launch", "test", "starting"],
+      [1600, "g5", "arrive", "look", "gate", {"commit": "c5"}],
+      [1600, "g6", "launch", "test", "starting"],
+      [1700, "g6", "arrive", "look", "gate", {"commit": "c6"}],
+      [1700, "g7", "launch", "test", "starting"],
+      [1800, "g7", "arrive", "look", "gate", {"commit": "c7"}],
+      [1800, "g8", "launch", "test", "starting"],
+      [1900, "g8", "arrive", "look", "gate", {"commit": "c8"}],
+      [1900, "g9", "launch", "test", "starting"],
+      [2000, "g9", "arrive", "look", "gate", {"commit": "c9"}]
+    ],
+    "looks": [
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {
+          "steps": [{"step": "test", "passed": 10, "same_commit": 9}, {"step": "look"}],
+          "suggestions": [{"kind": "drop_step", "step": "test", "repeated_by": "land"}]
+        }
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "waiting", "step": 1}],
+        "expect": {"suggestions": [{"kind": "drop_step", "step": "test", "repeated_by": "land"}]}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "running", "step": 0}],
+        "expect": {"suggestions": [{"kind": "drop_step", "step": "test", "repeated_by": "land"}]}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "running", "step": 1}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "done", "step": 0}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending"}, {"id": "y", "status": "pending"}],
+        "expect": {"suggestions": [{"kind": "drop_step", "step": "test", "repeated_by": "land"}]}
+      },
+      {
+        "from": 1101,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2000,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {"suggestions": []}
+      }
+    ]
+  },
+  {
+    "name": "do not drop a step if the later one leaves out something, if it only warns, or if the step needs or checks nothing",
+    "steps": [
+      {"name": "work"},
+      {"name": "test", "resources": ["t"], "checks": ["c"]},
+      {"name": "look", "type": "gate"},
+      {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}
+    ],
+    "lines": [
+      [1000, "g0", "wait", "test", "waiting", {"commit": "c0"}],
+      [1000, "g1", "wait", "test", "waiting", {"commit": "c1"}],
+      [1000, "g2", "wait", "test", "waiting", {"commit": "c2"}],
+      [1000, "g3", "wait", "test", "waiting", {"commit": "c3"}],
+      [1000, "g4", "wait", "test", "waiting", {"commit": "c4"}],
+      [1000, "g5", "wait", "test", "waiting", {"commit": "c5"}],
+      [1000, "g6", "wait", "test", "waiting", {"commit": "c6"}],
+      [1000, "g7", "wait", "test", "waiting", {"commit": "c7"}],
+      [1000, "g8", "wait", "test", "waiting", {"commit": "c8"}],
+      [1000, "g9", "wait", "test", "waiting", {"commit": "c9"}],
+      [1000, "g0", "launch", "test", "starting"],
+      [1100, "g0", "arrive", "look", "gate", {"commit": "c0"}],
+      [1100, "g1", "launch", "test", "starting"],
+      [1200, "g1", "arrive", "look", "gate", {"commit": "c1"}],
+      [1200, "g2", "launch", "test", "starting"],
+      [1300, "g2", "arrive", "look", "gate", {"commit": "c2"}],
+      [1300, "g3", "launch", "test", "starting"],
+      [1400, "g3", "arrive", "look", "gate", {"commit": "c3"}],
+      [1400, "g4", "launch", "test", "starting"],
+      [1500, "g4", "arrive", "look", "gate", {"commit": "c4"}],
+      [1500, "g5", "launch", "test", "starting"],
+      [1600, "g5", "arrive", "look", "gate", {"commit": "c5"}],
+      [1600, "g6", "launch", "test", "starting"],
+      [1700, "g6", "arrive", "look", "gate", {"commit": "c6"}],
+      [1700, "g7", "launch", "test", "starting"],
+      [1800, "g7", "arrive", "look", "gate", {"commit": "c7"}],
+      [1800, "g8", "launch", "test", "starting"],
+      [1900, "g8", "arrive", "look", "gate", {"commit": "c8"}],
+      [1900, "g9", "launch", "test", "starting"],
+      [2000, "g9", "arrive", "look", "gate", {"commit": "c9"}]
+    ],
+    "looks": [
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "resources": ["t"], "checks": ["c"]}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["t", "l"], "checks": ["b"]}]}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "resources": ["t"], "checks": ["c"]}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c", "on_fail": "warn"}]}]}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "resources": ["t"], "checks": ["c"]}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["l"], "checks": ["b", {"run": "c"}]}]}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "resources": ["t"], "checks": ["c"]}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}], "type": "gate"}]}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "resources": ["t"], "checks": [{"run": "c", "on_fail": "warn"}]}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}]}],
+        "expect": {"suggestions": [{"kind": "drop_step", "step": "test", "repeated_by": "land"}]}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "resources": ["t"], "checks": ["c", "d"]}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}]}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "resources": ["t", "u"], "checks": ["c"]}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}]}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "resources": ["t"]}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}]}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "checks": ["c"]}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}]}],
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "test", "resources": ["t"], "checks": ["c"], "type": "gate"}, {"name": "look", "type": "gate"}, {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}]}],
+        "expect": {"suggestions": []}
+      }
+    ]
+  },
+  {
+    "name": "do not drop a step that changed the commit of two goals in ten",
+    "steps": [
+      {"name": "work"},
+      {"name": "test", "resources": ["t"], "checks": ["c"]},
+      {"name": "look", "type": "gate"},
+      {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}
+    ],
+    "lines": [
+      [1000, "g0", "wait", "test", "waiting", {"commit": "c0"}],
+      [1000, "g1", "wait", "test", "waiting", {"commit": "c1"}],
+      [1000, "g2", "wait", "test", "waiting", {"commit": "c2"}],
+      [1000, "g3", "wait", "test", "waiting", {"commit": "c3"}],
+      [1000, "g4", "wait", "test", "waiting", {"commit": "c4"}],
+      [1000, "g5", "wait", "test", "waiting", {"commit": "c5"}],
+      [1000, "g6", "wait", "test", "waiting", {"commit": "c6"}],
+      [1000, "g7", "wait", "test", "waiting", {"commit": "c7"}],
+      [1000, "g8", "wait", "test", "waiting", {"commit": "c8"}],
+      [1000, "g9", "wait", "test", "waiting", {"commit": "c9"}],
+      [1000, "g0", "launch", "test", "starting"],
+      [1100, "g0", "arrive", "look", "gate", {"commit": "c0"}],
+      [1100, "g1", "launch", "test", "starting"],
+      [1200, "g1", "arrive", "look", "gate", {"commit": "c1"}],
+      [1200, "g2", "launch", "test", "starting"],
+      [1300, "g2", "arrive", "look", "gate", {"commit": "c2"}],
+      [1300, "g3", "launch", "test", "starting"],
+      [1400, "g3", "arrive", "look", "gate", {"commit": "c3"}],
+      [1400, "g4", "launch", "test", "starting"],
+      [1500, "g4", "arrive", "look", "gate", {"commit": "n4"}],
+      [1500, "g5", "launch", "test", "starting"],
+      [1600, "g5", "arrive", "look", "gate", {"commit": "n5"}],
+      [1600, "g6", "launch", "test", "starting"],
+      [1700, "g6", "arrive", "look", "gate", {"commit": "c6"}],
+      [1700, "g7", "launch", "test", "starting"],
+      [1800, "g7", "arrive", "look", "gate", {"commit": "c7"}],
+      [1800, "g8", "launch", "test", "starting"],
+      [1900, "g8", "arrive", "look", "gate", {"commit": "c8"}],
+      [1900, "g9", "launch", "test", "starting"],
+      [2000, "g9", "arrive", "look", "gate", {"commit": "c9"}]
+    ],
+    "looks": [
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {"suggestions": []}
+      }
+    ]
+  },
+  {
+    "name": "do not drop a step that nobody waited for",
+    "steps": [
+      {"name": "work"},
+      {"name": "test", "resources": ["t"], "checks": ["c"]},
+      {"name": "look", "type": "gate"},
+      {"name": "land", "resources": ["t", "l"], "checks": ["b", {"run": "c"}]}
+    ],
+    "lines": [
+      [1000, "g0", "launch", "test", "starting", {"commit": "c0"}],
+      [1100, "g0", "arrive", "look", "gate", {"commit": "c0"}],
+      [1100, "g1", "launch", "test", "starting", {"commit": "c1"}],
+      [1200, "g1", "arrive", "look", "gate", {"commit": "c1"}],
+      [1200, "g2", "launch", "test", "starting", {"commit": "c2"}],
+      [1300, "g2", "arrive", "look", "gate", {"commit": "c2"}],
+      [1300, "g3", "launch", "test", "starting", {"commit": "c3"}],
+      [1400, "g3", "arrive", "look", "gate", {"commit": "c3"}],
+      [1400, "g4", "launch", "test", "starting", {"commit": "c4"}],
+      [1500, "g4", "arrive", "look", "gate", {"commit": "c4"}],
+      [1500, "g5", "launch", "test", "starting", {"commit": "c5"}],
+      [1600, "g5", "arrive", "look", "gate", {"commit": "c5"}],
+      [1600, "g6", "launch", "test", "starting", {"commit": "c6"}],
+      [1700, "g6", "arrive", "look", "gate", {"commit": "c6"}],
+      [1700, "g7", "launch", "test", "starting", {"commit": "c7"}],
+      [1800, "g7", "arrive", "look", "gate", {"commit": "c7"}],
+      [1800, "g8", "launch", "test", "starting", {"commit": "c8"}],
+      [1900, "g8", "arrive", "look", "gate", {"commit": "c8"}],
+      [1900, "g9", "launch", "test", "starting", {"commit": "c9"}],
+      [2000, "g9", "arrive", "look", "gate", {"commit": "c9"}]
+    ],
+    "looks": [
+      {
+        "from": 1000,
+        "to": 2001,
+        "config": {"max_parallel": 5},
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {"suggestions": []}
+      }
+    ]
+  },
+  {
+    "name": "let the last step begin beyond the limit if goals waited before it for nothing but a slot, and as long as that is not so",
+    "steps": [
+      {"name": "work"},
+      {"name": "land", "resources": ["l"]}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "w", "launch", "work", "starting"],
+      [0, "v", "launch", "work", "starting"],
+      [0, "v", "park", "work", "parked"],
+      [0, "u", "wait", "work", "waiting"],
+      [0, "g0", "wait", "land", "waiting"],
+      [0, "g1", "wait", "land", "waiting"],
+      [0, "g2", "wait", "land", "waiting"],
+      [200, "g0", "reset", "work", null],
+      [200, "g1", "reset", "work", null],
+      [200, "g2", "reset", "work", null],
+      [200, "u", "reset", "work", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {"suggestions": [{"kind": "past_limit", "step": "land"}, {"kind": "keep_limit", "limit": 1}]}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "running", "step": 0}],
+        "expect": {"suggestions": [{"kind": "past_limit", "step": "land"}, {"kind": "keep_limit", "limit": 1}]}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "running", "step": 1}],
+        "expect": {"suggestions": [{"kind": "keep_limit", "limit": 1}]}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "land", "resources": ["l"], "past_limit": true}]}],
+        "expect": {"suggestions": [{"kind": "keep_limit", "limit": 1}]}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "land", "resources": []}]}],
+        "expect": {"suggestions": [{"kind": "keep_limit", "limit": 1}]}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "land", "resources": ["l"], "type": "gate"}]}],
+        "expect": {"suggestions": [{"kind": "keep_limit", "limit": 1}]}
+      },
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "pending", "steps": [{"name": "work"}, {"name": "land", "resources": ["l"]}, {"name": "more"}]}],
+        "expect": {"suggestions": [{"kind": "keep_limit", "limit": 1}]}
+      }
+    ]
+  },
+  {
+    "name": "not if they waited before it for less than ten minutes",
+    "steps": [
+      {"name": "work"},
+      {"name": "land", "resources": ["l"]}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "w", "launch", "work", "starting"],
+      [0, "v", "launch", "work", "starting"],
+      [0, "v", "park", "work", "parked"],
+      [0, "u", "wait", "work", "waiting"],
+      [0, "g0", "wait", "land", "waiting"],
+      [0, "g1", "wait", "land", "waiting"],
+      [0, "g2", "wait", "land", "waiting"],
+      [199, "g0", "reset", "work", null],
+      [199, "g1", "reset", "work", null],
+      [199, "g2", "reset", "work", null],
+      [199, "u", "reset", "work", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {"moved": 6, "suggestions": [{"kind": "keep_limit", "limit": 1}]}
+      }
+    ]
+  },
+  {
+    "name": "not if only two goals waited before it",
+    "steps": [
+      {"name": "work"},
+      {"name": "land", "resources": ["l"]}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "w", "launch", "work", "starting"],
+      [0, "v", "launch", "work", "starting"],
+      [0, "v", "park", "work", "parked"],
+      [0, "u", "wait", "work", "waiting"],
+      [0, "g0", "wait", "land", "waiting"],
+      [0, "g1", "wait", "land", "waiting"],
+      [500, "g0", "reset", "work", null],
+      [500, "g1", "reset", "work", null],
+      [500, "u", "reset", "work", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "goals": [{"id": "z", "status": "pending"}],
+        "expect": {"moved": 5, "suggestions": [{"kind": "keep_limit", "limit": 1}]}
+      }
+    ]
+  },
+  {
+    "name": "a higher limit: all slots were taken, goals under way waited for no more than a tenth of the time of the work, and others were ready. Not if somebody has raised it since",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "v", "launch", "one", "starting", {"ready": 2}],
+      [0, "b", "park", "one", "parked", {"ready": 2}],
+      [0, "c", "park", "one", "parked", {"ready": 2}],
+      [0, "d", "park", "one", "parked", {"ready": 2}],
+      [0, "e", "park", "one", "parked", {"ready": 2}],
+      [0, "a", "wait", "two", "waiting", {"ready": 2}],
+      [1000, "a", "park", "two", "parked", {"ready": 2}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 10000,
+        "config": {"max_parallel": 1},
+        "expect": {
+          "slots": {"full_secs": 10000, "ready_secs": 10000},
+          "suggestions": [{"kind": "raise_limit", "limit": 1}]
+        }
+      },
+      {
+        "from": 0,
+        "to": 10000,
+        "config": {"max_parallel": 2},
+        "expect": {"suggestions": []}
+      },
+      {
+        "from": 0,
+        "to": 9999,
+        "config": {"max_parallel": 1},
+        "expect": {"suggestions": [{"kind": "keep_limit", "limit": 1}]}
+      }
+    ]
+  },
+  {
+    "name": "no higher limit if nothing was ready",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "v", "launch", "one", "starting", {"ready": 0}],
+      [0, "b", "park", "one", "parked", {"ready": 0}],
+      [0, "c", "park", "one", "parked", {"ready": 0}],
+      [0, "d", "park", "one", "parked", {"ready": 0}],
+      [0, "e", "park", "one", "parked", {"ready": 0}],
+      [0, "a", "wait", "two", "waiting", {"ready": 0}],
+      [1000, "a", "park", "two", "parked", {"ready": 0}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 10000,
+        "config": {"max_parallel": 1},
+        "expect": {"suggestions": []}
+      }
+    ]
+  },
+  {
+    "name": "no higher limit if others were ready for only half of the time",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "v", "launch", "one", "starting", {"ready": 2}],
+      [0, "b", "park", "one", "parked", {"ready": 2}],
+      [0, "c", "park", "one", "parked", {"ready": 2}],
+      [0, "d", "park", "one", "parked", {"ready": 2}],
+      [0, "e", "park", "one", "parked", {"ready": 2}],
+      [0, "a", "wait", "two", "waiting", {"ready": 2}],
+      [1000, "a", "park", "two", "parked", {"ready": 2}],
+      [5000, "b", "park", "one", "parked", {"ready": 0, "since": 0}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 10000,
+        "config": {"max_parallel": 1},
+        "expect": {"slots": {"ready_secs": 5000}, "suggestions": []}
+      }
+    ]
+  },
+  {
+    "name": "others were ready for a bit more than half of the time",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "v", "launch", "one", "starting", {"ready": 2}],
+      [0, "b", "park", "one", "parked", {"ready": 2}],
+      [0, "c", "park", "one", "parked", {"ready": 2}],
+      [0, "d", "park", "one", "parked", {"ready": 2}],
+      [0, "e", "park", "one", "parked", {"ready": 2}],
+      [0, "a", "wait", "two", "waiting", {"ready": 2}],
+      [1000, "a", "park", "two", "parked", {"ready": 2}],
+      [5001, "b", "park", "one", "parked", {"ready": 0, "since": 0}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 10000,
+        "config": {"max_parallel": 1},
+        "expect": {"slots": {"ready_secs": 5001}, "suggestions": [{"kind": "raise_limit", "limit": 1}]}
+      }
+    ]
+  },
+  {
+    "name": "no higher limit if it is not known whether others were ready",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "v", "launch", "one", "starting", {"ready": null}],
+      [0, "b", "park", "one", "parked", {"ready": null}],
+      [0, "c", "park", "one", "parked", {"ready": null}],
+      [0, "d", "park", "one", "parked", {"ready": null}],
+      [0, "e", "park", "one", "parked", {"ready": null}],
+      [0, "a", "wait", "two", "waiting", {"ready": null}],
+      [1000, "a", "park", "two", "parked", {"ready": null}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 10000,
+        "config": {"max_parallel": 1},
+        "expect": {"slots": {"ready_secs": null}, "suggestions": []}
+      }
+    ]
+  },
+  {
+    "name": "nothing about the limit if the slots were not all taken for four fifths of the time",
+    "steps": [
+      {"name": "one"},
+      {"name": "two"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "v", "launch", "one", "starting", {"ready": 2}],
+      [0, "b", "park", "one", "parked", {"ready": 2}],
+      [0, "c", "park", "one", "parked", {"ready": 2}],
+      [0, "d", "park", "one", "parked", {"ready": 2}],
+      [0, "e", "park", "one", "parked", {"ready": 2}],
+      [0, "a", "wait", "two", "waiting", {"ready": 2}],
+      [5000, "a", "park", "two", "parked", {"ready": 2}],
+      [8000, "v", "done", "two", null, {"ready": 2}]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 10000,
+        "config": {"max_parallel": 1},
+        "expect": {"slots": {"full_secs": 8000}, "suggestions": [{"kind": "keep_limit", "limit": 1}]}
+      },
+      {
+        "from": 0,
+        "to": 10001,
+        "config": {"max_parallel": 1},
+        "expect": {"slots": {"full_secs": 8000}, "suggestions": []}
+      }
+    ]
+  }
+]

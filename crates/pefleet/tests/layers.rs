@@ -51,7 +51,9 @@ const LAYERS: &[&[&str]] = &[
         "verdicts",
     ],
     // Commands: what a person types and reads. First what other commands may use
-    &["list", "opened", "options", "state", "times", "wait"],
+    &[
+        "insights", "list", "opened", "options", "state", "times", "wait",
+    ],
     &["adopt", "allow", "author", "doctor", "orchestrate", "top"],
     &["commands"],
 ];

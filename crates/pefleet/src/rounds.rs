@@ -287,8 +287,10 @@ impl Engine {
         self.settings.use_shipped(files::keep(&self.settings)?);
         post.announce()?;
         let pid = process::id();
-        let limit = self.settings.kernel.max_parallel;
-        self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
+        let config = &self.settings.kernel;
+        let (limit, places) = (config.max_parallel, &config.places);
+        let version = env!("CARGO_PKG_VERSION");
+        self.remember(&[history::run(now(), pid, version, limit, places)]);
         let ended = self.rounds(&post);
         // Another home in its place has a history of its own.
         if !post.is_lost() {

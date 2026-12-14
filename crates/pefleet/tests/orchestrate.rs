@@ -88,7 +88,7 @@ fn pefleet_becomes_the_agent() {
     typed.unwrap();
     let pid = child.id().to_string();
     assert_eq!(child.wait().unwrap().code(), Some(7), "that of the agent");
-    let briefing = "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in DIR/repo/.pefleet. `pefleet help` lists the commands.";
+    let briefing = "In this session, a person looks after a queue of pefleet, which runs coding agents in parallel from a queue of goals. The state of this queue is in DIR/repo/.pefleet. `pefleet help` lists the commands. If the person asks what slows them down, run `pefleet insights --json`.";
     // The arguments for workers are not among them.
     let expected = [
         &pid,

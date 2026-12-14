@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pefleet_kernel::json::{alt, get, items, text};
+use pefleet_kernel::past::{Past, Stay};
 use pefleet_kernel::times::{Move, present};
 use pefleet_kernel::{Config, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::drivers::{Act, Call, Harness, Mark};
-use crate::history::{Past, Stay};
 use crate::settings::Settings;
 use crate::{facts, list};
 
@@ -336,7 +336,7 @@ fn trace(queue: &Queue, past: &Past, now: Time, span: i64) -> Vec<Value> {
     let here: Vec<Stay> = queue
         .goals()
         .iter()
-        .filter_map(|goal| stay_of(present(goal, now)?))
+        .filter_map(|goal| Stay::of(present(goal, now)?))
         .collect();
     let ended = past.stays.iter().filter(|stay| stay.to.is_some());
     let mut stays: Vec<&Stay> = ended.chain(&here).collect();
@@ -347,21 +347,6 @@ fn trace(queue: &Queue, past: &Past, now: Time, span: i64) -> Vec<Value> {
             "resources": stay.resources, "state": stay.state, "from": stay.from, "to": stay.to})
     });
     stays.collect()
-}
-
-/// None if nobody knows since when the goal has been there
-fn stay_of(place: Move) -> Option<Stay> {
-    Some(Stay {
-        goal: place.goal,
-        step: place.step,
-        index: place.index,
-        of: place.of,
-        gate: place.gate,
-        resources: place.resources,
-        state: place.state?,
-        from: place.since?,
-        to: None,
-    })
 }
 
 /// What got done since then. A goal that had to start anew is not done.

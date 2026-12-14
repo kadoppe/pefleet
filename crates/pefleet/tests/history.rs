@@ -2,10 +2,13 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::num::NonZeroUsize;
 
 use common::{Stage, Temp, read, run, write};
-use pefleet::history::{self, Past, Run, Stay};
+use pefleet::history;
+use pefleet_kernel::past::{Past, Run, Stay};
 use pefleet_kernel::times::State;
 use serde_json::{Value, json};
 
@@ -156,16 +159,27 @@ fn what_cannot_be_read_costs_only_its_own_line() {
 }
 
 #[test]
+fn a_daemon_says_how_many_places_there_are() {
+    let places = BTreeMap::from([("db".to_string(), NonZeroUsize::new(2).unwrap())]);
+    let lines = [
+        json!({"at": 1, "event": "run", "pid": 1, "limit": 2}),
+        history::run(2, 2, "0.7.0", 2, &places),
+    ];
+    let found = past(&lines, 0).runs.into_iter().map(|run| run.places);
+    assert_eq!(found.collect::<Vec<_>>(), [None, Some(places)]);
+}
+
+#[test]
 fn a_daemon_that_was_killed_ran_until_a_goal_last_went_on_by_itself() {
     let found = past(
         &[
-            history::run(100, 1, "0.7.0", 2),
+            history::run(100, 1, "0.7.0", 2, &BTreeMap::new()),
             history::stop(200, 1),
-            history::run(300, 2, "0.7.0", 3),
+            history::run(300, 2, "0.7.0", 3, &BTreeMap::new()),
             line(350, "launch", None, "one", Some("starting")),
             // A person
             line(450, "done", Some(("one/starting", 350)), "one", None),
-            history::run(500, 3, "0.7.0", 6),
+            history::run(500, 3, "0.7.0", 6, &BTreeMap::new()),
             history::stop(600, 2),
         ],
         150,
@@ -174,6 +188,7 @@ fn a_daemon_that_was_killed_ran_until_a_goal_last_went_on_by_itself() {
         pid,
         version: Some("0.7.0".into()),
         limit,
+        places: Some(BTreeMap::new()),
         from,
         to,
     };
@@ -196,7 +211,7 @@ fn pefleet(stage: &Stage, words: &[&str]) -> String {
 /// A queue with a goal that goes from one step to a gate
 fn with_goal() -> Stage {
     let stage = Stage::new();
-    let settings = "PEFLEET_WORKTREE=0\nPEFLEET_VERIFY_SECS=1\nPEFLEET_IDLE_GRACE_SECS=0\nPEFLEET_WAIT_HUMAN=0\nPEFLEET_TICK_SECS=1\n";
+    let settings = "PEFLEET_WORKTREE=0\nPEFLEET_VERIFY_SECS=1\nPEFLEET_IDLE_GRACE_SECS=0\nPEFLEET_WAIT_HUMAN=0\nPEFLEET_TICK_SECS=1\nPEFLEET_PLACES=db=1\n";
     write(&stage.home().join("pefleet.conf"), settings);
     let steps = json!([{"name": "one", "prompt": "ONE", "resources": ["db"]}, {"name": "look", "type": "gate"}]);
     let file = stage.dir.join("steps.json");
@@ -233,6 +248,7 @@ fn every_move_and_every_daemon_gets_a_line() {
     let found: Vec<String> = lines.iter().map(short).collect();
     assert_eq!(found, expected, "{text}");
     assert_eq!(lines[0]["limit"], 2);
+    assert_eq!(lines[0]["places"], json!({"db": 1}));
     let at = &lines[2]["at"];
     let since = &lines[1]["at"];
     let start = format!(
