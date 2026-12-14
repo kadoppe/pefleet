@@ -186,7 +186,7 @@ On a terminal with less than 110 columns or 38 lines, there is a **small view** 
 | Ctrl-L | Draw everything again |
 | `q`, Ctrl-C | Quit |
 
-If the queue cannot be read, the view stays as it was for up to 3 seconds, because somebody may be writing the file. After that, NEEDS YOU says why, and the goals come back as soon as the queue can be read. If what is shown is more than 15 seconds old, for example because a disk does not answer, the first line says how old it is. `top` keeps the settings from its start, so start it again after you have changed `pefleet.conf`.
+If the queue cannot be read, the view stays as it was for up to 3 seconds, because somebody may be writing the file. After that, NEEDS YOU says why, and the goals come back as soon as the queue can be read. If only a value in there is wrong, NEEDS YOU says which, and the goals stay in view. If what is shown is more than 15 seconds old, for example because a disk does not answer, the first line says how old it is. `top` keeps the settings from its start, so start it again after you have changed `pefleet.conf`.
 
 `pefleet top --from FILE` shows a file instead, with what [`pefleet state --work`](#the-whole-queue-for-other-programs) has printed, and reads it again each second. [`crates/pefleet/tests/texts/top.json`](../crates/pefleet/tests/texts/top.json) is an example. `t` cannot show more of the past than the file has.
 
@@ -232,6 +232,7 @@ $ pefleet state | jq -c '.goals[] | {goal, status, waits_for}'
 - `--span` is how far back `trace` goes: `30m`, `3h` or `7d`. The default is `3h`.
 - **`--work` adds what the workers use their tools for.** These texts can contain secrets, for example in a command. Without it, they are `null`. No prompts and no feedback are in there in any case. But as in `list`, there are the reasons for which goals are parked and the notes of watchers. Such a reason can quote a worker that asked for a decision, or the output of a command that failed. So do not publish the object without a look.
 - If the queue cannot be read, `queue.problem` says why, `goals` is empty, and the exit code is 1. The message is also on the standard error.
+- If it can be read, but [a value in there is wrong](OPERATING.md#the-daemon) or two goals have the same ID, `queue.problem` says where, and all goals wait. `goals` and everything else are there as usual, and the exit code is 0.
 - `--all` prints one object for each of [your queues](#several-queues), each on a line of its own. The exit code is then 0 even if a queue cannot be read, and there may be no line at all.
 
 All times are in seconds since 1970, and durations in seconds.

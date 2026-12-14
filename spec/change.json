@@ -775,7 +775,7 @@
       ]
     },
     "event": {"type": "change", "goal": "a", "place": "first"},
-    "refuse": {"kind": "no", "text": "cannot read queue.json: b: after: not an array of strings"}
+    "refuse": {"kind": "damaged", "text": "cannot read queue.json: b: after: not an array of strings"}
   },
   {
     "name": "a goal that is launching gets another place, and nothing else of it changes",

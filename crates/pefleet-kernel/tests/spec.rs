@@ -704,6 +704,7 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
 fn refusal_json(refusal: &Refusal, expected: &Value) -> Value {
     let mut actual = match refusal.kind {
         Kind::No | Kind::Problems => json!({"kind": "no", "text": refusal.text}),
+        Kind::Damaged => json!({"kind": "damaged", "text": refusal.text}),
         Kind::Wait => json!({"kind": "wait", "text": refusal.text}),
         Kind::Stale => json!({"kind": "stale"}),
         Kind::Need(Need::Check(i)) => json!({"kind": "need", "fact": {"check": i}}),

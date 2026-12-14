@@ -96,20 +96,19 @@ impl Engine {
         });
     }
 
-    /// The queue, or nothing to do if it cannot be read. A person hears of that once, and the next step of the round
-    /// tries again.
+    /// The queue, or nothing to do if it cannot be read or is damaged. A person hears of that once, and the next step of
+    /// the round tries again.
     pub(crate) fn look(&self) -> Option<Queue> {
-        match self.read() {
-            Ok(queue) => Some(queue),
-            Err(refused) => {
-                if let Refused::NoQueue(why) = refused
-                    && !self.settings.stopped()
-                {
-                    self.tell_outage(&why);
-                }
-                None
-            }
+        let found = self.read().and_then(|queue| {
+            queue.check_usable().map_err(Refused::NoQueue)?;
+            Ok(queue)
+        });
+        if let Some(why) = found.as_ref().err().and_then(Refused::outage)
+            && !self.settings.stopped()
+        {
+            self.tell_outage(why);
         }
+        found.ok()
     }
 
     /// Handle every goal that is like this now. Tells whether there was one.
@@ -151,7 +150,7 @@ impl Engine {
 
     /// Deal with what another process has left unfinished.
     fn recover(&self, id: &str, like: fn(&Goal) -> bool) -> Chain<()> {
-        let queue = self.read()?;
+        let queue = self.read_goal_at_last(id)?;
         let Some(goal) = queue.goal(id).filter(|goal| like(goal)) else {
             return Ok(());
         };
@@ -332,7 +331,7 @@ impl Engine {
         ended
     }
 
-    /// Nobody knows whether the last process has sent the prompt. False if the queue cannot be read yet: no other part
+    /// Nobody knows whether the last process has sent the prompt. False if the queue cannot be used yet: no other part
     /// of a round looks at such a goal.
     fn recover_launches(&self) -> bool {
         if self.look().is_none() {
@@ -383,7 +382,7 @@ impl Engine {
                 return Err(self.interrupted());
             }
             // Decide from this one look at the queue. A person may hand a goal back at any moment, and between
-            // two looks it would be missing from both. And a queue that cannot be read does not mean that
+            // two looks it would be missing from both. And a queue that cannot be used does not mean that
             // nothing is left to do.
             if let Some(queue) = self.look() {
                 let mut outlook = queue.outlook(&self.settings.kernel);

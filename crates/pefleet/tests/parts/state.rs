@@ -685,6 +685,37 @@ fn a_queue_that_cannot_be_read_is_a_state_too() {
     );
 }
 
+/// The workers go on, so somebody may want to see their goals. `list` shows them too.
+#[test]
+fn a_damaged_queue_has_a_problem_and_its_goals() {
+    let stage = Stage::new();
+    let a =
+        json!({"id": "a", "prompt": "x", "status": "running", "token": "t1", "timeout_min": "1h"});
+    let twin = json!({"id": "b", "prompt": "x", "status": "pending"});
+    for (goals, why) in [
+        (
+            json!([a, twin]),
+            "cannot read queue.json: a: timeout_min: not a number",
+        ),
+        (json!([twin, twin]), "duplicate ID: b"),
+    ] {
+        put(&stage, &goals);
+        let found = run(&stage, "herdr", &["state"], "");
+        let object = parsed(&found.out);
+        assert_eq!(found.code, Some(0));
+        assert_eq!(object["queue"]["problem"], why);
+        assert_eq!(object["goals"].as_array().unwrap().len(), 2);
+        assert!(object["slots"]["taken"].is_number());
+
+        let found = run(&stage, "herdr", &["list"], "");
+        assert_eq!(found.code, Some(0));
+        assert_eq!(found.out.lines().count(), 3, "{}", found.out);
+        let said =
+            format!("{why}. No goal goes on until that is repaired in DIR/home/queue.json\n");
+        assert_eq!(found.err, said);
+    }
+}
+
 #[test]
 fn wrong_arguments_are_explained() {
     let stage = Stage::new();

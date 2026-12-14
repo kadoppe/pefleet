@@ -12,11 +12,13 @@ mod watch;
 use crate::config::Config;
 use crate::effect::{Decision, Effect, Kind, Refusal, What};
 use crate::event::{By, Event};
+use crate::json::get;
 use crate::queue::{Goal, Queue, Stamp};
 use crate::status::Time;
 use crate::text::fmt_secs;
 use crate::waits::in_words;
 use crate::{problems, text, times, usage};
+use serde_json::Value;
 
 /// Decide what follows from an event. Nothing has happened yet when this returns: the caller writes the queue,
 /// and then does what the effects say.
@@ -282,25 +284,31 @@ impl Work<'_> {
             | Event::CheckOver { goal, .. }
             | Event::Cleaned { goal, .. }
             | Event::Counted { goal, .. } => {
-                let mut same = self.queue.goals().iter().filter(|g| g.id() == goal);
-                let Some(goal) = same.next() else {
-                    return Ok(());
-                };
-                if same.next().is_some() {
-                    return Err(Refusal::no(format!("duplicate ID: {}", goal.id())));
-                }
-                // The end of a check that nobody needs only removes its record. Otherwise nobody could remove a
-                // damaged goal.
-                let unwanted = matches!(event, Event::CheckOver { .. })
-                    && (!goal.is_busy() || goal.running_check().is_some_and(|c| c.cancelled));
-                if unwanted {
+                if matches!(event, Event::CheckOver { .. }) && self.needs_no_check(goal) {
                     return Ok(());
                 }
-                return goal.check_types().map_err(Refusal::no);
+                return self.queue.check_goal(goal).map_err(Refusal::damaged);
             }
+            Event::CheckAnswered { goal, .. } if self.needs_no_check(goal) => return Ok(()),
             _ => {}
         }
-        self.queue.check_usable().map_err(Refusal::no)
+        self.queue.check_usable().map_err(Refusal::damaged)
+    }
+
+    /// Does nobody need the answer of the check that runs for this goal? Then its end only removes the record, and a
+    /// damaged goal does not prevent that. Otherwise nobody could remove such a goal.
+    fn needs_no_check(&self, id: &str) -> bool {
+        let mut same = self.queue.goals().iter().filter(|goal| goal.id() == id);
+        let (Some(goal), None) = (same.next(), same.next()) else {
+            return false;
+        };
+        // A person has said so. Otherwise this follows from where the goal is, if that can be read.
+        let cancelled = *get(goal.get("check_run"), "cancelled") == true;
+        let readable = |key| matches!(goal.get(key), Value::Null | Value::String(_));
+        let errand = matches!(goal.get("errand"), Value::Null | Value::Object(_));
+        let known = readable("status") && readable("token") && errand;
+        let unwanted = || !goal.is_busy() || goal.running_check().is_some_and(|c| c.cancelled);
+        cancelled || (known && unwanted())
     }
 
     /// The problems of the queue as it is now

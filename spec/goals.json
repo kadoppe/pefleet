@@ -1399,7 +1399,7 @@
       ]
     },
     "event": {"type": "retire", "goal": "a"},
-    "refuse": {"kind": "no", "text": "duplicate ID: a"}
+    "refuse": {"kind": "damaged", "text": "duplicate ID: a"}
   },
   {
     "name": "a damaged goal is next to it",
@@ -1411,7 +1411,7 @@
       ]
     },
     "event": {"type": "retire", "goal": "a"},
-    "refuse": {"kind": "no", "text": "cannot read queue.json: b: resources: not an array of strings"}
+    "refuse": {"kind": "damaged", "text": "cannot read queue.json: b: resources: not an array of strings"}
   },
   {
     "name": "work is taken over at a gate with a note for the person, who hears of it",

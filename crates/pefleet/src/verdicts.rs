@@ -137,19 +137,9 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
         }
         // An errand has started after we looked, or git does not answer.
         Err(Halt::Refused(refusal)) if refusal.kind == Kind::Wait && put_back() => {}
-        Err(Halt::Refused(refusal)) => {
-            // Was it the verdict, or is another goal damaged? Then it counts once that is repaired.
-            let queue = engine.read().map_err(Halt::from);
-            let usable = queue.and_then(|queue| Ok(queue.check_usable()?));
-            if let Err(halt) = usable
-                && put_back()
-            {
-                return Err(halt);
-            }
-            ignore(engine, &claimed, name, &refusal.text);
-        }
+        Err(Halt::Refused(refusal)) => ignore(engine, &claimed, name, &refusal.text),
         Err(halt) => {
-            // Nothing was decided.
+            // Nothing was decided, for example because another goal is damaged. It counts once that is repaired.
             put_back();
             return Err(halt);
         }

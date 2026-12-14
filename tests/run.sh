@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=272-680500440
+GENERAL_TESTS=271-1593908381
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -2333,16 +2333,6 @@ test_done_during_a_check_warns_about_a_busy_worker() {
   finish_busy() { echo "working 50" > "$STUB/agents/pf-a"; p "done" a; }
   during_check tick finish_busy
   has "$(plog)" "WARN a: its worker pf-a is still working, but these resources will be free when the check slow has ended: db. Stop"
-}
-
-test_goal_that_is_damaged_during_a_check_can_be_removed() {
-  slow_check 'exit 0'; quiet p add a "A" --steps-file "$(two_steps)"; quiet p tick
-  # shellcheck disable=SC2329  # during_check calls it
-  damage() { jq '.goals[0].timeout_min = true' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
-  during_check tick damage
-  has "$(plog)" "cannot read queue.json: a: timeout_min"
-  ok quiet p "done" a; ok quiet p rm a
-  : > "$PEFLEET_HOME/pefleet.log"   # the crash was expected
 }
 
 # --- What the answer of a check stands for ---

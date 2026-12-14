@@ -203,6 +203,14 @@ it before a second one a moment later. A newer pefleet may have written the queu
 one does not know. The daemon can only say that it has to be replaced itself. In all these cases it
 writes nothing to the file, because it would have to guess what was in there.
 
+**A damaged value,** such as a time limit of "1h", or a second goal with the same ID, stops all goals as
+well, although the file can be read. The damaged goal alone could stand still only if no decision about
+another one needed it. But whether a goal may start depends on the status, the steps and the resources
+of all others. Reading a damaged value as nothing could give a resource away that somebody holds. So the
+daemon treats this like a queue that cannot be read, and names the goal and the key. What
+has already happened is different: the launch of a goal next to the damaged one is written down as far as
+it needs only that goal. Any other answer is kept until the repair.
+
 ## How completion is decided
 
 Agents sometimes write "done" when the work is not finished. The tests fail, a file was forgotten,
@@ -489,8 +497,18 @@ copy sits where the agent can read it, and a mistake can put it into a commit. H
 - **Only files that git ignores.** Any other file could be committed when the worker commits all its
   changes at once. An ignored file does not end up in a commit and does not violate "no uncommitted
   changes".
+- **Git has to ignore the copy as well.** The new worktree can be of a branch with other rules. Those of the
+  checkout say nothing about what a worker can commit there.
 - **Nothing is overwritten.** If the worktree already has a file at that path, for example a tracked
   one, it stays as it is.
+
+A file that the new branch does not ignore could also be copied and then hidden in this worktree only. Git
+has no good place for that. All worktrees of a repository share `info/exclude`. A setting
+`core.excludesFile` for one worktree needs an extension in the configuration of the repository, which
+belongs to the person, and it takes the place of the file that they have set for themselves. And a line
+with `!` in the `.gitignore` of the branch goes before both, so the file could still be committed. So the
+file is left out, and the person decides: a line of their own in `info/exclude` is enough for all branches
+without such a line.
 
 A path that cannot be copied does not stop the goal. What was copied, and what was not and why, is
 recorded in the queue and the log, where a wrong path shows up. The exception is a path outside the
@@ -507,8 +525,6 @@ all people is worth having, although patterns name more than one sees. What make
 - **A directory that is ignored as a whole has to be named in the pattern.** Such directories hold installed
   packages. Looking into them takes long, and an `.env` in there is hardly the one that was meant. For the
   same reason, the other patterns do not count in a directory that one of them names.
-- **Git has to ignore the copy as well.** The new worktree can be of a branch with other rules, and patterns
-  apply to every goal without anybody thinking of that.
 - **Other repositories are left out,** such as worktrees that another tool keeps in an ignored directory, and
   so is the state of the orchestrator.
 

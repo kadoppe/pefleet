@@ -9,7 +9,7 @@ Three rules that are easy to miss:
 - A refused `accept` changes nothing, not even the warnings of the checks that had already run.
 - If a key of any goal has a value of the wrong type, or two goals have the same ID, most events are refused. `finish`, `reset` and `remove` always work,
   and what a launch or a removed worktree (`cleaned`) reports needs only its own goal to be readable.
-  So does `check_over`, and not even that if nobody needs the check any more.
+  So does `check_over`, and not even that if nobody needs the check any more. Then `check_answered` is taken as well.
 
 ## A case
 
@@ -119,6 +119,7 @@ In the event `counted`, `answers` has what the caller knows about each request: 
 | `kind` | Meaning | Also given |
 |---|---|---|
 | `no` | Not allowed | `text`, which people see |
+| `damaged` | A key of a goal has a value of the wrong type, or two goals have the same ID. An answer about something that has happened has to be kept until that is repaired | `text` |
 | `wait` | Not now. The verdict has to be tried again later | `text` |
 | `stale` | The goal has moved on | `text` in some cases |
 | `need` | A fact is missing. The caller has to find it out and ask again | `fact`: `worker`, `record`, `screen`, `unmet`, `commands`, `commit`, `head`, `arrival`, or `{"check": 1}` for the second check |

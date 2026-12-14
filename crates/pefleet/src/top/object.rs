@@ -50,6 +50,11 @@ pub fn queues(object: &Value) -> Vec<&Value> {
     }
 }
 
+/// Can the queue be read, although there is something in it with which nothing goes on? Then its goals are there.
+pub fn is_damaged(queue: &Value) -> bool {
+    !queue["queue"]["problem"].is_null() && !queue["slots"]["taken"].is_null()
+}
+
 /// How many goals of a queue are not done
 pub fn open(queue: &Value) -> usize {
     let all = list(queue, "goals").iter();

@@ -96,6 +96,8 @@ pub enum Kind {
     No,
     /// The new goal would be a problem. The text has the problems, one per line.
     Problems,
+    /// The rules cannot read the queue, or two goals have one ID. The text says where. Ask again when that is repaired.
+    Damaged,
     /// The goal has moved on since the question was asked, or is gone. The answer does not count any more.
     Stale,
     /// Not now. Keep the verdict and try again later.
@@ -131,6 +133,12 @@ impl Refusal {
         Refusal {
             kind: Kind::No,
             text: text.into(),
+        }
+    }
+    pub(crate) fn damaged(text: String) -> Refusal {
+        Refusal {
+            kind: Kind::Damaged,
+            text,
         }
     }
     pub(crate) fn problems(problems: &[String]) -> Refusal {

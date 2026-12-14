@@ -579,36 +579,184 @@ fn a_linked_home_is_not_named() {
     assert_eq!(f.named("*"), "x");
 }
 
+const NOT_IGNORED_THERE: &str = "not ignored by git on the branch of the new worktree (it could get committed; \
+                                 a line in .git/info/exclude counts for every branch)";
+
+impl Fixture {
+    /// What is copied into the worktree of a new goal that starts from this branch, and what is not. Whatever it is,
+    /// git must not see any of it.
+    fn supplied(
+        &self,
+        id: &str,
+        base: &str,
+        copy: &[&str],
+    ) -> (Vec<String>, Vec<(String, String)>) {
+        let mut spec = self.spec(id);
+        spec.base = Some(base.into());
+        spec.copy = copy.iter().copied().map(String::from).collect();
+        let (prepared, facts) = self.prepare(&spec);
+        let dir = prepared.unwrap().dir;
+        let seen = run_git(&dir, &["status", "--porcelain", "-uall"]);
+        assert_eq!(seen, "", "{facts:?}");
+        let copied = facts.into_iter().find_map(|fact| match fact {
+            Fact::Copied { paths, skipped } => Some((paths, skipped)),
+            _ => None,
+        });
+        let (paths, skipped) = copied.unwrap();
+        for path in &paths {
+            assert!(dir.join(path).symlink_metadata().is_ok(), "{path}");
+        }
+        for (path, _) in &skipped {
+            assert!(dir.join(path).symlink_metadata().is_err(), "{path}");
+        }
+        (paths, skipped)
+    }
+}
+
+fn because(why: &str, paths: &[&str]) -> Vec<(String, String)> {
+    paths
+        .iter()
+        .map(|path| (path.to_string(), why.into()))
+        .collect()
+}
+
 /// The rules in the checkout are not those of the branch that the goal starts from.
 #[test]
 fn what_a_new_worktree_does_not_ignore_stays_out() {
     let mut f = fixture();
     run_git(&f.repo, &["branch", "old"]);
-    commit_text(&f.repo, ".gitignore", "*.local\n:x/\n");
+    commit_text(&f.repo, ".gitignore", "*.local\n:x/\nmine/\n.env\n");
     write(&f.repo.join("x.local"), "");
     write(&f.repo.join(":x/y"), "");
+    write(&f.repo.join("deep/mine/y"), "");
+    write(&f.repo.join(".env"), "");
     f.include("*.local\n:x/\n");
+    f.worktrees.copy = ".env".into();
+    let all = [":x", "x.local", ".env", "deep/mine"];
+    assert_eq!(f.supplied("a", "main", &["deep/mine/"]).0, all);
+    let (copied, skipped) = f.supplied("b", "old", &["deep/mine/"]);
+    assert!(copied.is_empty(), "{copied:?}");
+    assert_eq!(skipped, because(NOT_IGNORED_THERE, &all));
+    assert!(
+        !f.root.join("b/deep").exists(),
+        "nothing is left of the question"
+    );
+    // What the reason says helps.
+    let exclude = f.repo.join(".git/info/exclude");
+    write(&exclude, "*.local\n:x/\nmine/\n.env\n");
+    assert_eq!(f.supplied("c", "old", &["deep/mine/"]).0, all);
+}
+
+/// A rule for what is in a directory is none for the directory, and another one can take some of it back.
+#[test]
+fn a_directory_is_copied_only_if_it_is_ignored_itself() {
+    let mut f = fixture();
+    run_git(&f.repo, &["branch", "old"]);
+    commit_text(&f.repo, ".gitignore", "cache/\nbuild/\n");
+    run_git(&f.repo, &["checkout", "-q", "old"]);
+    commit_text(
+        &f.repo,
+        ".gitignore",
+        "cache/*\n!cache/.env\nbuild/*\n!build/.env\n",
+    );
+    run_git(&f.repo, &["checkout", "-q", "main"]);
+    for path in ["cache/.env", "cache/x", "build/.env", "build/x"] {
+        write(&f.repo.join(path), "");
+    }
+    f.include("build/\n");
+    let all = ["build", "cache"];
+    assert_eq!(f.supplied("a", "main", &["cache"]).0, all);
+    let skipped = f.supplied("b", "old", &["cache"]).1;
+    assert_eq!(skipped, because(NOT_IGNORED_THERE, &all));
+}
+
+/// Git reads such a file where it is copied to, also if it does not track it.
+#[test]
+fn copied_rules_take_nothing_back() {
+    let f = fixture();
+    run_git(&f.repo, &["branch", "old"]);
+    commit_text(&f.repo, ".gitignore", "cache/\nrules/\n");
+    run_git(&f.repo, &["checkout", "-q", "old"]);
+    commit_text(&f.repo, ".gitignore", "cache/*\nrules/*\n");
+    run_git(&f.repo, &["checkout", "-q", "main"]);
+    write(&f.repo.join("cache/.gitignore"), "!.env\n");
+    write(&f.repo.join("cache/.env"), "");
+    write(&f.repo.join("rules/.gitignore"), "more\n");
+    let wishes = ["cache/.gitignore", "cache/.env", "rules/.gitignore"];
+    let (copied, skipped) = f.supplied("a", "old", &wishes);
+    assert_eq!(copied, wishes[1..]);
+    let why = "has rules with `!` (git could stop ignoring other copied files)";
+    assert_eq!(skipped, because(why, &wishes[..1]));
+    // Git does not read it in a directory that is ignored itself.
+    assert_eq!(f.supplied("b", "main", &wishes).0, wishes);
+}
+
+/// The branch can have another repository where the checkout has a directory.
+#[test]
+fn a_path_that_git_cannot_judge_stops_no_other() {
+    let f = fixture();
+    run_git(&f.repo, &["branch", "old"]);
+    commit_text(&f.repo, ".gitignore", "*.local\n");
+    run_git(&f.repo, &["checkout", "-q", "old"]);
+    commit_text(&f.repo, ".gitignore", "*.local\n");
+    let module = format!("160000,{},lib", f.head());
+    run_git(&f.repo, &["update-index", "--add", "--cacheinfo", &module]);
+    run_git(&f.repo, &["commit", "-q", "-m", "module"]);
+    run_git(&f.repo, &["checkout", "-q", "main"]);
+    write(&f.repo.join("lib/x.local"), "");
+    write(&f.repo.join("z.local"), "");
+    let (copied, skipped) = f.supplied("a", "old", &["lib/x.local", "z.local"]);
+    assert_eq!(copied, ["z.local"]);
+    let why = "git cannot tell whether the new worktree ignores it";
+    assert_eq!(skipped, because(why, &["lib/x.local"]));
+}
+
+/// The same name can be written with a letter and its accent as one character or as two. Git on macOS makes one of it.
+#[cfg(target_os = "macos")]
+#[test]
+fn accents_are_compared_as_git_status_does() {
+    let f = fixture();
+    let (one, two) = ("caf\u{e9}.env", "cafe\u{301}.env");
+    run_git(&f.repo, &["branch", "old"]);
+    commit_text(&f.repo, ".gitignore", one);
+    run_git(&f.repo, &["checkout", "-q", "old"]);
+    commit_text(&f.repo, ".gitignore", two);
+    run_git(&f.repo, &["checkout", "-q", "main"]);
+    write(&f.repo.join(two), "");
+    assert_eq!(f.supplied("a", "main", &[two]).0, [two]);
+    let skipped = f.supplied("b", "old", &[two]).1;
+    assert_eq!(skipped, because(NOT_IGNORED_THERE, &[two]));
+}
+
+/// The branch can have a link where the checkout has a directory. It can lead out of the worktree.
+#[test]
+fn nothing_is_copied_through_a_link() {
+    let f = fixture();
+    run_git(&f.repo, &["branch", "old"]);
+    commit_text(&f.repo, ".gitignore", "*.local\n");
+    run_git(&f.repo, &["checkout", "-q", "old"]);
+    let outside = f.t.join("outside");
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, f.repo.join("config")).unwrap();
+    write(&f.repo.join(".gitignore"), "*.local\n");
+    run_git(&f.repo, &["add", "config", ".gitignore"]);
+    run_git(&f.repo, &["commit", "-q", "-m", "link"]);
+    run_git(&f.repo, &["checkout", "-q", "main"]);
+    write(&f.repo.join("config/x.local"), "");
+    write(&f.repo.join("config/dir.local/y"), "");
+    write(&f.repo.join("z.local"), "");
+    let wishes = ["config/x.local", "config/dir.local", "z.local"];
     let mut spec = f.spec("a");
-    let (prepared, facts) = f.prepare(&spec);
-    let dir = prepared.unwrap().dir;
-    assert!(
-        dir.join("x.local").exists() && dir.join(":x/y").exists(),
-        "{facts:?}"
-    );
-    spec = f.spec("b");
     spec.base = Some("old".into());
+    spec.copy = wishes.map(String::from).into();
     let (prepared, facts) = f.prepare(&spec);
-    let dir = prepared.unwrap().dir;
-    assert!(!dir.join("x.local").exists() && !dir.join(":x").exists());
-    let why = "not ignored by git (it could get committed)";
-    assert!(
-        facts.contains(&Fact::Copied {
-            paths: vec![],
-            skipped: [":x", "x.local"]
-                .map(|path| (path.into(), why.into()))
-                .into(),
-        })
-    );
+    prepared.unwrap();
+    let copied = Fact::Copied {
+        paths: vec!["z.local".into()],
+        skipped: because("behind a link in the worktree", &wishes[..2]),
+    };
+    assert!(facts.contains(&copied), "{facts:?}");
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
 
 /// There is a limit to what git is told about, and that must not change the answer.

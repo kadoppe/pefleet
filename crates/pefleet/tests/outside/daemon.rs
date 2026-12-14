@@ -30,6 +30,26 @@ fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
     });
 }
 
+#[test]
+fn stop_with_a_goal_leaves_the_daemon_alone() {
+    play_on_one_terminal(|s| {
+        s.set("PEFLEET_WAIT_HUMAN", "1");
+        s.run("add a A");
+        s.behave("a", "human");
+        let mut daemon = s.daemon();
+        s.wait_until("run waits", || s.log().contains("RUN waiting"));
+
+        let said = s.refused("stop a");
+        assert!(said.contains("pefleet done a."), "{said}");
+        assert!(said.contains("pefleet rm a."), "{said}");
+        assert!(said.contains("pefleet clean a."), "{said}");
+        assert!(said.ends_with("\nusage: stop\n"), "{said}");
+        assert!(daemon.is_running());
+        assert!(s.run("stop").contains("Stopped the daemon"));
+        daemon.ends();
+    });
+}
+
 /// The queue is written to a file beside it first. A directory in its place is like a full disk.
 const FILLS: &str = r#"echo x >> "$PEFLEET_HOME/runs"
 mkdir -p "$PEFLEET_HOME/queue.json.tmp.$(cat "$PEFLEET_HOME/daemon.pid")/full""#;
@@ -81,6 +101,53 @@ fn a_daemon_goes_on_by_itself_once_the_queue_can_be_read_again() {
         s.finish("a");
         assert_eq!(daemon.ends(), Some(0));
         assert_eq!((s.status("a").as_str(), s.notices()), ("done", 1));
+    });
+}
+
+#[test]
+fn a_daemon_goes_on_by_itself_once_a_value_is_repaired() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        let mut daemon = s.daemon();
+        s.wait_until("it works", || s.status("a") == "running");
+        s.edit("a", "timeout_min", json!("1h"));
+        s.wait_until("a person hears of it", || s.notices() > 0);
+        let before = s.log();
+        // There is a round every 0.2 seconds.
+        sleep(Duration::from_secs(1));
+        assert_eq!((s.log(), s.notices()), (before, 1));
+        assert!(daemon.is_running());
+
+        s.edit("a", "timeout_min", json!(60));
+        s.finish("a");
+        assert_eq!(daemon.ends(), Some(0));
+        assert_eq!((s.status("a").as_str(), s.notices()), ("done", 1));
+    });
+}
+
+/// The answer of its check waits for the repair. Who does not want to repair the goal can still get rid of it.
+#[test]
+fn a_goal_that_is_damaged_during_a_check_can_be_removed() {
+    play_on_one_terminal(|s| {
+        let slow = r#"touch "$PEFLEET_HOME/started"
+until [ -e "$PEFLEET_HOME/go" ]; do sleep 0.1; done"#;
+        s.extension("slow", slow);
+        s.steps(&json!([{"name": "one", "prompt": "ONE", "checks": ["slow"]}]));
+        s.run("add a A --steps-file steps.json");
+        let mut daemon = s.daemon();
+        s.wait_until("the check runs", || s.home().join("started").exists());
+        s.edit("a", "timeout_min", json!(true));
+        fs::write(s.home().join("go"), "").unwrap();
+        s.wait_until("a person hears of it", || s.notices() > 0);
+        assert!(s.log().contains("cannot read queue.json: a: timeout_min"));
+        assert_eq!(s.status("a"), "running");
+
+        s.run("done a");
+        s.wait_until("the check is over", || s.goal("a")["check_run"].is_null());
+        s.run("rm a");
+        assert_eq!(daemon.ends(), Some(0));
+        assert_eq!(s.notices(), 1);
     });
 }
 

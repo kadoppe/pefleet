@@ -265,10 +265,20 @@ fn what_is_missing_is_said() {
 
     let mut broken = object();
     broken["queue"]["problem"] = json!("the file ends in the middle");
+    broken["slots"]["taken"] = Value::Null;
     broken["goals"] = json!([]);
     let grid = draw(&broken);
     find(&grid, "✖ the queue cannot be read");
     find(&grid, "the file ends in the middle");
+
+    // This one can be read, and its goals are there.
+    let mut damaged = object();
+    damaged["queue"]["problem"] = json!("duplicate ID: a");
+    let grid = draw(&damaged);
+    find(&grid, "✖ the queue is damaged");
+    find(&grid, "duplicate ID: a");
+    find(&grid, "search");
+    assert_eq!(ink(&small(&damaged), "QUEUE DAMAGED"), RED);
 
     let empty = json!({"as_of": 1797172200, "daemon": {"since": 1797172100}, "goals": []});
     let grid = draw(&empty);
@@ -643,6 +653,7 @@ fn several_queues_are_in_one_view() {
     infra["goals"] = json!([{"goal": "dns", "status": "pending", "steps": [], "waits_for": []}]);
     let mut lost = named("lost", "/a/lost/.pefleet");
     lost["queue"]["problem"] = json!("the file ends in the middle");
+    lost["slots"]["taken"] = Value::Null;
     lost["goals"] = json!([]);
 
     let all = merged(&[&shop, &web, &infra, &lost], 0);
@@ -654,6 +665,9 @@ fn several_queues_are_in_one_view() {
     assert_eq!(ink(&grid, "3/4  web 3/4  infra NO DAEMON"), CYAN);
     assert_eq!(ink(&grid, "NO DAEMON"), RED);
     assert_eq!(ink(&grid, "UNREADABLE"), RED);
+    let mut damaged = web.clone();
+    damaged["queue"]["problem"] = json!("duplicate ID: a");
+    assert_eq!(super::heads::how(&damaged), ("DAMAGED".into(), RED));
     // The largest one, and not that of a person
     assert_eq!(behind(&grid, " BOTTLENECK web/suite 4 "), AMBER);
     // Steps of the same name share a column, and with them their goals.
@@ -921,6 +935,7 @@ fn the_small_view_says_what_is_missing() {
 
     let mut broken = empty.clone();
     broken["queue"]["problem"] = json!("it ends in the middle");
+    broken["slots"]["taken"] = Value::Null;
     let grid = small(&broken);
     find(&grid, "NO QUEUE");
     find(&grid, "the queue cannot be read: it ends in the middle");

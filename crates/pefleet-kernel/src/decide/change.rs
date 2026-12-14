@@ -84,7 +84,7 @@ impl Work<'_> {
         if !new.is_empty() {
             return Err(Refusal::problems(&new));
         }
-        self.queue.check_types().map_err(Refusal::no)?;
+        self.queue.check_types().map_err(Refusal::damaged)?;
         Ok(problems)
     }
 

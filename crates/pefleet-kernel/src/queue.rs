@@ -97,6 +97,17 @@ impl Queue {
         }
     }
 
+    /// Can the rules read this goal, and does its ID stand for no other? Enough for what has already happened to it. One
+    /// that is gone is fine too.
+    pub fn check_goal(&self, id: &str) -> Result<(), String> {
+        let mut same = self.goals.iter().filter(|goal| goal.id() == id);
+        match (same.next(), same.next()) {
+            (Some(_), Some(_)) => Err(format!("duplicate ID: {id}")),
+            (Some(goal), None) => goal.check_types(),
+            (None, _) => Ok(()),
+        }
+    }
+
     /// For each goal here, the same one in an earlier queue. A change can give goals another place. If several have an
     /// id, the first belongs to the first.
     pub(crate) fn pairs<'a>(&self, before: &'a Queue) -> Vec<Option<&'a Goal>> {
@@ -394,6 +405,23 @@ impl Stamp {
             .zip(&now.0)
             .enumerate()
             .all(|(i, (a, b))| json::same(a, b) || (i == 4 && !done))
+    }
+
+    /// The same for a goal that may be damaged by now: a value that cannot be read does not say that somebody has moved
+    /// the goal.
+    pub fn may_match(&self, now: &Stamp) -> bool {
+        let mut now = now.clone();
+        for (i, (then, value)) in self.0.iter().zip(&mut now.0).enumerate() {
+            let readable = match i {
+                0 | 1 => value.is_string(),
+                2 => value.as_u64().is_some(),
+                _ => true,
+            };
+            if !readable && !value.is_null() {
+                *value = then.clone();
+            }
+        }
+        self.matches(&now)
     }
 }
 
