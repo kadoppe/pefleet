@@ -48,8 +48,8 @@ help-remove  pending  1/4 impl  -      slot        -
 ```text
 ID           STATUS  STEP              QUIET  WAITING-ON  NOTE
 same-twice   park    1/4 impl          -      -           needs a human decision: Should the second add be an error, or do nothing and say so?
-empty-list   gate    3/4 await-review  -      -           waiting for review for 3s: review the changes. Approving puts them on the trunk
-help-remove  gate    3/4 await-review  -      -           waiting for review for 1s: review the changes. Approving puts them on the trunk
+empty-list   gate    3/4 await-review  -      -           waiting for review for 3s: review the changes. Approving puts them on main
+help-remove  gate    3/4 await-review  -      -           waiting for review for 1s: review the changes. Approving puts them on main
 ```
 
 Look at the changes of each goal, and at what the worker says about the tests:
@@ -104,7 +104,7 @@ cat > .pefleet/pipelines/design-first.json <<'END'
   { "name": "verify", "prompt_file": "verify.md", "timeout_min": 180 },
   { "name": "suite", "prompt_file": "suite.md", "timeout_min": 180, "resources": ["suite"],
     "done_when": { "artifacts": ["{{state}}/suite.md"] }, "checks": ["suite/ran"] },
-  { "name": "await-review", "type": "gate", "note": "review the design and the changes. Approving puts them on the trunk" },
+  { "name": "await-review", "type": "gate", "note": "review the design and the changes. Approving puts them on {{target}}. The design: {{state}}/design.md" },
   { "name": "land", "prompt_file": "land.md", "timeout_min": 180, "resources": ["suite", "land"], "past_limit": true,
     "checks": ["trunk/merged", "suite/ran", "trunk/land"] }
 ]
@@ -193,7 +193,7 @@ Then `tags-list` works while the table still waits for you, and `tags-add` waits
 
 ```text
 ID           STATUS   STEP              QUIET  WAITING-ON         NOTE
-tags-schema  gate     3/4 await-review  -      -                  waiting for review for 1s: review the changes. Approving puts them on the trunk
+tags-schema  gate     3/4 await-review  -      -                  waiting for review for 1s: review the changes. Approving puts them on main
 tags-add     pending  1/4 impl          -      after:tags-schema  -
 tags-list    running  1/4 impl          0s     -                  -
 ```
