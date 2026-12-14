@@ -698,3 +698,31 @@ fn an_option_is_no_value_of_the_one_before_it() {
     let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
     assert_eq!(queue["goals"][0]["agent_args"], "--verbose");
 }
+
+/// A pipeline can come from somebody else, and nobody has looked at the names in it yet.
+#[test]
+fn what_is_in_a_pipeline_cannot_change_what_the_terminal_shows() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let file = stage.dir.join("steps.json");
+    let name = "one\u{1b}[8m\nAdded b";
+    for (steps, why) in [
+        (
+            json!([{"name": name, "prompt": "x"}]),
+            "b: malformed step name: one\\u{1b}[8m\\nAdded b\n",
+        ),
+        (
+            json!([{"name": name, "prompt": "x", "chekcs": []}]),
+            "DIR/steps.json: step one\\u{1b}[8m\\nAdded b: unknown key \"chekcs\"\n",
+        ),
+        (
+            json!([{"name": "one", "prompt_file": name}]),
+            "b: no such file in prompts: one\\u{1b}[8m\\nAdded b (looked in ",
+        ),
+    ] {
+        write(&file, &steps.to_string());
+        let (code, said) = ask(&stage, &["add", "b", "x", "--steps-file", "DIR/steps.json"]);
+        assert!(said.starts_with(why), "{said:?}");
+        assert_eq!(code, Some(1));
+    }
+}

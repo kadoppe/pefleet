@@ -4,6 +4,7 @@
 use crate::json::{alt, get, items, order, same, text, truthy};
 use crate::queue::{check_version, minutes};
 use crate::rules::dependency;
+use crate::text::visible;
 use serde_json::{Value, json};
 
 /// How the line about goals that wait for each other begins. It names all goals that cannot be resolved, so it changes
@@ -125,7 +126,8 @@ pub fn problems(queue: &Value) -> Result<Vec<String>, String> {
     })?);
     out.extend(all(&step_problems)?);
     out.extend(cycle(&goals)?);
-    Ok(out)
+    // Names and other values can come from a pipeline that nobody has looked at.
+    Ok(out.iter().map(|line| visible(line)).collect())
 }
 
 fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), String> {
@@ -334,7 +336,8 @@ pub fn unknown_keys(steps: &Value) -> Vec<String> {
         let mut look = |value: &Value, known: &[&str], place: &str| {
             let keys = value.as_object().into_iter().flat_map(|map| map.keys());
             for key in keys.filter(|key| !known.contains(&key.as_str())) {
-                out.push(format!("step {name}: unknown key {}{place}", json!(key)));
+                let line = format!("step {name}: unknown key {}{place}", json!(key));
+                out.push(visible(&line));
             }
         };
         look(step, &KNOWN_KEYS, "");
