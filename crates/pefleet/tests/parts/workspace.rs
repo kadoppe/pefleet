@@ -1777,7 +1777,13 @@ fn a_removal_that_git_refuses_leaves_no_mark() {
     let mut f = fixture();
     let (wt, spec) = (f.root.join("a"), f.spec("a"));
     f.prepare(&spec).0.unwrap();
-    let draft = format!("echo > '{}/draft'", wt.display());
+    // If pefleet died now, the mark would be there.
+    let mark = f.repo.join(".git/worktrees/a/pefleet-unfinished");
+    let draft = format!(
+        "[ -e '{}' ] && echo > '{}/draft'",
+        mark.display(),
+        wt.display()
+    );
     f.worktrees.git = busy_git(&f, "worktree remove", &draft);
     let why = f.worktrees.remove(&f.repo, &wt).unwrap_err();
     assert!(why.starts_with("uncommitted or untracked files"), "{why}");
