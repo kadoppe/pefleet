@@ -11,7 +11,7 @@ use pefleet_kernel::{Facts, Goal, Need, Queue, Record, Screen, Time, Transcript,
 
 use crate::drivers::git::Repo;
 use crate::drivers::processes::Processes;
-use crate::drivers::{Harness, Place, Presence, Status, Terminal, Worker, Workspace};
+use crate::drivers::{Harness, NoAnswer, Place, Presence, Status, Terminal, Worker, Workspace};
 use crate::request::{DONE_MARK, HUMAN_MARK, Requests};
 use crate::settings::Settings;
 
@@ -50,6 +50,11 @@ fn terminal(settings: &Settings, goal: &Goal) -> Option<Box<dyn Terminal>> {
     settings.terminal(backend(settings, goal))
 }
 
+/// The command with which a person gets to see the worker of a goal, if its terminal has one. Asks nobody.
+pub fn how_to_look(settings: &Settings, goal: &Goal) -> Option<String> {
+    terminal(settings, goal)?.how_to_look(&Handle::of(goal).place)
+}
+
 /// For everybody who does not know what to do without an answer
 pub const NO_ANSWER: &str = "the terminal does not answer";
 
@@ -65,6 +70,17 @@ pub fn without_terminal(settings: &Settings, goal: &Goal) -> Option<String> {
     let name = backend(settings, goal);
     let missing = settings.terminal(name).is_none();
     missing.then(|| format!("there is no terminal called {name}"))
+}
+
+/// See [`Terminal::stranger`]. A terminal that does not exist does not answer.
+pub fn stranger(settings: &Settings, goal: &Goal) -> Result<Option<String>, NoAnswer> {
+    let terminal = terminal(settings, goal).ok_or(NoAnswer)?;
+    terminal.stranger(&Handle::of(goal).worker())
+}
+
+/// Why nobody knows what the worker does, after [`Presence::NoAnswer`]
+pub fn why_silent(settings: &Settings, goal: &Goal) -> String {
+    without_terminal(settings, goal).unwrap_or_else(|| NO_ANSWER.into())
 }
 
 /// The record of the session that got the current request

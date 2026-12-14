@@ -582,19 +582,42 @@ the directory that receives verdicts from outside.
 Without worktrees, there is no setup either. The working directory is then the user's own checkout,
 which should already be prepared.
 
-### Why cleaning up is not automatic
+### When cleaning up may be automatic
 
-A worktree stays when its goal is done. Completion looks at the declaration, the artifacts and the
-commits, not at what the changes say. Removing the working tree before a person has looked at them
-would remove the place to look. For a parked goal, the working tree itself is what there is to
-examine.
+Being done is not enough. Completion looks at the declaration, the artifacts and the commits, not at
+what the changes say. Removing the working tree before a person has looked at them would remove the
+place to look. For a parked goal, the working tree itself is what there is to examine.
 
-Cleaning up is a separate command, `clean`, that a person runs. It only handles finished goals,
-leaves the removal to git, and never forces it. If there are uncommitted changes or untracked files
-that are not ignored, git refuses and the worktree stays. git does not refuse if `HEAD`
-is detached at a commit that no branch or tag contains, so pefleet looks for that itself and keeps such
-a worktree too. Branches are never deleted, so the results remain on them. The worker's place in the
-terminal loses its working directory, so it is closed, but only if the worktree was removed. A worktree
+A merge shows that somebody has looked, or has left the decision to a pipeline that lands the work. So
+a goal is over when it is done and its last commit is in the branch that it was meant for. This is the
+only proof. A squash or a rebase makes other commits, and that their patch looks the same is not
+enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. An
+empty branch is in every target, and so is one that has only caught up with it. Its result may be only on
+the screen, so it counts only if the approval of a person was the end of the goal. Conditions do not see a screen. Whatever cannot be proved stays, and `list` says why.
+
+There are two steps. First the worktree goes, and then the branch together with the entry in the queue.
+The entry is last, because nothing else says what is left. Each pass looks at everything anew, so it
+also goes on where another one was cut off. The second step happens under the lock of the queue:
+otherwise somebody could add a goal in between that builds on this one. The branch is deleted in one
+transaction that also checks that the target has not moved. No hooks run in it, because one that hangs
+would hold the lock. The entry waits as long as another goal names it in `after`.
+Between the two steps, the work can stop being merged: somebody commits once more, or moves the target
+back. So the goal remembers in `tidied` that no person has said that it is over, and then it stays.
+
+If a worktree cannot be removed, a person hears of it once, and not in every round. For this, the goal
+remembers the reason in `kept`.
+
+The removal of the worktree is left to git and never forced, for `clean` as well. If there are
+uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. Some
+things git does not refuse, so pefleet looks for them itself: a `HEAD` that is detached at a commit
+that no branch or tag contains, untracked files that a setting hides, and files whose changes git was
+told not to show. All this is asked before anything is changed, because the worker's place in the terminal
+goes first: a worker whose terminal does not answer would otherwise go on in a directory that is gone. So
+without an answer, or if the place cannot be closed, the worktree stays. The same holds if somebody else
+is at work in that place: Herdr finds a worker by its name, and a person can have renamed it or started
+another agent there. Whoever removes a worktree holds a lock for that goal, because to anybody else a
+directory that is half gone looks like one with changes. If the place is closed and git
+then refuses after all, because something has changed in that moment, the next pass goes on. A worktree
 that does not exist any more, and that git does not list either, counts as removed: pefleet may have
 died before it wrote that down, and the rest still has to be done.
 
@@ -682,7 +705,7 @@ server may be down, or the call may hang. Every call has a time limit, because o
 up all goals. If no answer counted as gone, the goal would be parked and resumed with a new agent, while
 the old one still writes in the same worktree. So only a terminal that says that there is no such worker
 makes it gone. Without an answer nothing is concluded: the goal stays as it is and only its timeout
-counts. No agent is started, and a person who resumes the goal is refused. A request whose sending was
+counts. No agent is started, nothing is cleaned up, and a person who resumes the goal is refused. A request whose sending was
 cut off may have arrived, so it is not sent again.
 
 The state does not have to come from the terminal. tmux knows which process runs in a pane, and
@@ -1423,7 +1446,8 @@ terminal, and the daemon carries on from the changed queue in its next round. Pa
 included because a person can send them back to work too, and because the daemon watches whether
 they complete after all.
 
-The daemon ends when no goal waits for a person either, for example when all goals are done. If the
+The daemon ends when no goal waits for a person either, for example when all goals are done and
+cleaned up. It also stays for finished work that nobody has merged yet, if it can notice the merge. If the
 person does nothing, it never ends. That is acceptable because waiting costs little. For a goal at a
 gate without watchers, a round does nothing but look for verdicts. For a parked goal, it reads the
 state and output of the worker. It never calls an agent. To end it earlier, use the stop command or
@@ -1610,6 +1634,17 @@ forgotten in the background would otherwise keep the next one from running. Each
 began, and while both run, both tell the same. What the forgotten one tells while no other runs reaches
 nobody. That is why a new agent begins with the goals that wait now.
 
+An agent that waits in the background also acts in the foreground, and what its own command brings about is no news to
+it. So the log says who gave a command, right behind what that command has decided, and the one that waits leaves out
+its own. Who that is comes from the agent itself, which names its session to every command that it runs. That needs no
+setting, and it tells two agents on one queue apart, and a person from both. A mark that only said "a command" would
+hide the approval of a person in another terminal. The programs that the orchestrator starts do not inherit the name:
+they can outlive the command, and a person who answers through one of them is not that agent. If the command moved the position on, it would hide it from
+everybody, and a wait that runs already would not notice. Where the session is unknown, the event is told: one that
+is told twice costs little, and one that is never told costs a lot. For the same reason, only the decision of the
+command itself counts, and not what comes of it later. Programs get everything, because one that an agent has
+started may pass the events on to somebody else.
+
 Which events count follows from one rule: those for which a person gets a notification, and those that say
 that something went wrong or came to its end. A gate that opened without a person is there too, because no notification
 tells of it. A nudge is not among them, because the orchestrator deals
@@ -1625,6 +1660,10 @@ current one. That is not history, but it keeps the promise that goals which buil
 start from a fixed commit. Nothing else is made up: there is no token and no request, so nobody can
 accept a step that the worker was never given.
 
+Whoever takes work over often knows why it needs a person now. At a work step, the goal can be parked with that reason.
+At a gate, it waits for a person anyway, so the reason becomes a note beside the one of the pipeline. It belongs to that
+one stop, and not to the step: once the person has decided, it is answered, and after a rejection the work is another.
+
 An agent is taken over by renaming it, because the orchestrator finds workers by a name that follows
 from the goal ID. The terminal guarantees that the name is unique, so the rename is also the claim.
 It comes before the write to the queue, and both happen under the queue lock. The other way round,
@@ -1638,7 +1677,7 @@ The command touches things that the orchestrator did not make, so it checks ever
 refuses when in doubt. It is easier to allow more later than to repair a branch that two workers
 used.
 
-For the same reason, the goal remembers what it did not create. Cleaning up closes the place of a
+For the same reason, the goal remembers what it did not create. Such work is never cleaned up by itself. Cleaning up closes the place of a
 worker, but not a terminal that a person has opened, where other work may be running. A branch that
 was taken over is not created again after it is gone, because a new one under the name of an open
 pull request would look like the old one. Setup does not run in a worktree that somebody else has

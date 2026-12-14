@@ -8,6 +8,8 @@
 #   blocks/<block>   the agent's name. Gone once the session is killed
 #   typed/<block>    text written but not submitted yet
 #   down             if this file exists, ls finds no server. Without --autostart=false, ls fails here in any case
+#   unreachable      if this file exists, every call fails, but not because there is no server
+#   on-close         a script of the test that runs before a session is killed. If it fails, the session stays
 #   no-tab-rename    if this file exists, window rename fails
 set -u
 STUB="${STUB:?STUB is not set}"
@@ -15,6 +17,7 @@ HERDR="$(dirname "$0")/fake-herdr"
 mkdir -p "$STUB/blocks" "$STUB/typed" "$STUB/panes" "$STUB/agents"
 echo "$*" | head -1 >> "$STUB/rex-calls.log"
 fail() { echo "rex: $1" >&2; exit 1; }
+[ ! -f "$STUB/unreachable" ] || fail "the server does not answer"
 
 # Options come before "--", in any order
 words=(); block=""; cwd=""
@@ -46,6 +49,7 @@ case "${words[*]:0:1}" in
     "$HERDR" agent start "$name" --pane "block:$n" >/dev/null 2>&1
     echo "{\"session_id\":\"session:$n\",\"initial_windows\":[{\"block_ids\":[\"block:$n\"]}]}" ;;
   kill)
+    [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || fail "not killed"
     rm -f "$STUB/blocks/block:${words[1]#session:}" ;;
   block)
     case "${words[2]}" in

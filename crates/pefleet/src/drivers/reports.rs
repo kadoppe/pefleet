@@ -87,6 +87,7 @@ impl Reports {
         let program = Program {
             path: agent.into(),
             env: self.env.clone(),
+            patience: None,
         };
         let answer = self.call(&program, &["--version"], &dir.join("version")).1;
         let answer = String::from_utf8_lossy(&answer);
@@ -208,6 +209,7 @@ impl Reports {
         let program = Program {
             path: program.into(),
             env,
+            patience: None,
         };
         let call = CALLS.fetch_add(1, Ordering::Relaxed);
         let out = launch.dir.join(format!("list.{}.{call}", process::id()));

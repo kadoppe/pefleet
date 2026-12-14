@@ -372,6 +372,7 @@
       "what": "step",
       "reason": "cannot confirm that the prompt arrived (sent twice)"
     },
+    "own": false,
     "change": {
       "a": {
         "set": {"status": "park", "park_reason": "cannot confirm that the prompt arrived (sent twice)", "parked_at": 10000}

@@ -1,8 +1,9 @@
 //! The one place where a decision of the kernel gets into the queue. What follows from it is in [`crate::chain`].
 
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, IsTerminal, Write};
 use std::mem::ManuallyDrop;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::MetadataExt;
@@ -18,7 +19,7 @@ use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
 use serde_json::{Value, json};
 
 use crate::asleep::Sleeper;
-use crate::drivers::{self, program::Program};
+use crate::drivers::{self, Harness, program::Program};
 use crate::history;
 use crate::settings::Settings;
 use crate::store::{Locked, Store};
@@ -73,6 +74,8 @@ pub struct Settled {
     pub queue: Queue,
     /// What to do now, in this order
     pub effects: Vec<Effect>,
+    /// It answers a command, as [`Decision::own`] says.
+    pub own: bool,
 }
 
 pub struct Engine {
@@ -204,8 +207,11 @@ impl Engine {
         let now = now();
         self.write_sleep_in(lock).map_err(Refused::NoQueue)?;
         let before = lock.read().map_err(Refused::NoQueue)?;
-        let Decision { queue, effects } =
-            decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
+        let Decision {
+            queue,
+            effects,
+            own,
+        } = decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
         before_write(&queue)?;
         if queue != before {
             lock.replace(&queue).map_err(Refused::NoQueue)?;
@@ -218,6 +224,7 @@ impl Engine {
             before,
             queue,
             effects,
+            own,
         })
     }
 
@@ -327,7 +334,31 @@ impl Engine {
 
     /// Write a line to the log and to the standard error.
     pub fn log(&self, text: &str) {
-        write_entry(&self.settings.home, &self.settings.log, text);
+        write_entry(&self.settings.home, &self.settings.log, text, None);
+    }
+
+    /// The same for what a command has decided. The log also says who gave it, if that is known.
+    pub fn log_own(&self, text: &str) {
+        let asker = self.asker();
+        write_entry(
+            &self.settings.home,
+            &self.settings.log,
+            text,
+            asker.as_deref(),
+        );
+    }
+
+    /// The session of the agent that has run this command. `None` for anybody else.
+    ///
+    /// Variables are inherited, also by the shell of a person in a terminal that an agent has opened. That person has
+    /// a terminal in front of them, and an agent reads from a file or a pipe.
+    pub fn asker(&self) -> Option<String> {
+        if std::io::stderr().is_terminal() {
+            return None;
+        }
+        let given = &self.settings.given.as_ref()?.environment;
+        let variable = |name: &str| given.get(OsStr::new(name))?.to_str().map(String::from);
+        self.settings.harness().asker(&variable)
     }
 
     pub fn notify(&self, title: &str, body: &str) {
@@ -380,9 +411,13 @@ pub fn entry(text: &str) -> String {
     format!("{} {text}", local_time(now()))
 }
 
+/// Begins the entry that says who gave the command that led to the entry before it. It is one of its own, so that this
+/// one looks the same for everybody who reads the log.
+pub const ASKED_BY: &str = "COMMAND from ";
+
 /// Write an entry to the log and to the standard error. For a daemon in the background, both are the same file, which
-/// then gets it once.
-pub fn write_entry(home: &Path, log: &Path, text: &str) {
+/// then gets it once. Only the log gets the `asker`.
+pub fn write_entry(home: &Path, log: &Path, text: &str, asker: Option<&str>) {
     let line = entry(text);
     if let Some(dir) = log.parent() {
         create_log_dir(home, dir);
@@ -391,8 +426,11 @@ pub fn write_entry(home: &Path, log: &Path, text: &str) {
     if !file.as_ref().is_ok_and(is_standard_error) {
         complain(&line);
     }
+    let mark = asker.map_or(String::new(), |asker| {
+        entry(&format!("{ASKED_BY}{asker}")) + "\n"
+    });
     // One write, so that the lines of two processes do not mix
-    let written = file.and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
+    let written = file.and_then(|mut file| file.write_all(format!("{line}\n{mark}").as_bytes()));
     if let Err(error) = written {
         complain(&format!("cannot write {}: {error}", log.display()));
     }

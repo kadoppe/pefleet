@@ -12,7 +12,29 @@ use std::time::{Duration, Instant};
 
 use super::{Stage, executable};
 
-/// A terminal of 150 x 44, and what has been written to it so far
+/// What a terminal is like
+#[derive(Clone, Copy)]
+pub struct Kind {
+    pub columns: u16,
+    pub lines: u16,
+    /// These characters take two columns.
+    pub wide: &'static str,
+    /// Does it say where its cursor is?
+    pub answers: bool,
+}
+
+impl Default for Kind {
+    fn default() -> Kind {
+        Kind {
+            columns: 150,
+            lines: 44,
+            wide: "",
+            answers: true,
+        }
+    }
+}
+
+/// A terminal, and what has been written to it so far
 pub struct Pty {
     pub keys: fs::File,
     pub inside: OwnedFd,
@@ -21,12 +43,29 @@ pub struct Pty {
 
 impl Pty {
     pub fn new() -> Pty {
-        let pty = Pty::stuck();
+        Pty::like(Kind::default())
+    }
+
+    pub fn like(kind: Kind) -> Pty {
+        let pty = Pty::open(kind);
         let (mut reader, to) = (pty.keys.try_clone().unwrap(), pty.written.clone());
         thread::spawn(move || {
-            let mut bytes = [0; 4096];
+            const WHERE: &str = "\x1b[6n";
+            let (mut bytes, mut answered) = ([0; 4096], 0);
             while let Ok(read @ 1..) = reader.read(&mut bytes) {
-                to.lock().unwrap().extend(&bytes[..read]);
+                let mut written = to.lock().unwrap();
+                written.extend(&bytes[..read]);
+                let text = String::from_utf8_lossy(&written).into_owned();
+                drop(written);
+                // Each question comes after a character at the beginning of a line.
+                let asked: Vec<&str> = text.split_inclusive(WHERE).collect();
+                let asked = asked.iter().filter(|part| part.ends_with(WHERE));
+                for part in asked.skip(answered).filter(|_| kind.answers) {
+                    let ch = part.trim_end_matches(WHERE).chars().next_back().unwrap();
+                    let column = if kind.wide.contains(ch) { 3 } else { 2 };
+                    let _ = reader.write_all(format!("\x1b[1;{column}R").as_bytes());
+                    answered += 1;
+                }
             }
         });
         pty
@@ -34,10 +73,14 @@ impl Pty {
 
     /// One that nobody reads, so that it soon takes nothing more
     pub fn stuck() -> Pty {
+        Pty::open(Kind::default())
+    }
+
+    fn open(kind: Kind) -> Pty {
         let (mut outside, mut inside) = (0, 0);
         let mut size = libc::winsize {
-            ws_row: 44,
-            ws_col: 150,
+            ws_row: kind.lines,
+            ws_col: kind.columns,
             ws_xpixel: 0,
             ws_ypixel: 0,
         };
@@ -136,14 +179,23 @@ impl Pty {
     pub fn give_to(&self, command: &mut Command) {
         let inside = || Stdio::from(self.inside.try_clone().unwrap());
         command.env("COLORTERM", "truecolor");
+        command.env("TERM", "xterm-256color");
+        command.env("LC_ALL", "en_US.UTF-8");
         command.env_remove("SSH_CONNECTION");
+        command.env_remove("NO_COLOR");
         command.stdin(inside()).stdout(inside());
     }
 
     pub fn start(&self, stage: &Stage, words: &[&str]) -> Child {
+        self.start_with(stage, words, &[])
+    }
+
+    /// With these variables too
+    pub fn start_with(&self, stage: &Stage, words: &[&str], more: &[(&str, &str)]) -> Child {
         let mut command: Command = stage.command(executable(), "herdr");
         command.arg("top").args(words);
         self.give_to(&mut command);
+        command.envs(more.iter().copied());
         command.stderr(Stdio::piped()).spawn().unwrap()
     }
 }

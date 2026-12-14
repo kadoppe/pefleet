@@ -1,6 +1,6 @@
 {
   "name": "pefleet",
-  "description": "Put goals into the queue of pefleet, and look after it",
+  "description": "Set up pefleet in a repository, learn it, put goals into its queue, and look after it",
   "author": { "name": "pefleet" },
   "homepage": "https://github.com/kadoppe/pefleet",
   "repository": "https://github.com/kadoppe/pefleet",

@@ -1,9 +1,12 @@
-//! The command `extension`, for somebody who writes a check or a watcher. `extension run` runs one here and now, for
-//! real, and says what pefleet would do with its answer. Nothing of pefleet changes by that: the extension gets a
-//! state directory and logs of its own, and the answer goes only to [`crate::preview`].
+//! The command `extension`, for somebody who writes a check or a watcher. `extension new` creates one that works at
+//! once. `extension run` runs one here and now, for real, and says what pefleet would do with its answer. Nothing of
+//! pefleet changes by a run: the extension gets a state directory and logs of its own, and the answer goes only to
+//! [`crate::preview`].
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
@@ -24,17 +27,127 @@ use crate::scratch::Scratch;
 use crate::settings::Settings;
 use crate::{files, stop};
 
-const USAGE: &str =
-    "usage: extension run NAME|./FILE [--watch] [--goal ID] [--base REF] [--for-real]
-It runs the program for real and without a sandbox";
+const USAGE: &str = "usage: extension new NAME [--watch] [--python]
+       extension run NAME|./FILE [--watch] [--goal ID] [--base REF] [--for-real]
+`run` runs the program for real and without a sandbox";
 /// The ID and the step of a goal that is made up
 const TRY: &str = "try";
 
 pub fn run(engine: &Engine, words: &[&str]) -> Done {
     match words {
+        ["new", rest @ ..] => create(&engine.settings, rest),
         ["run", rest @ ..] => try_out(engine, &Wish::read(rest)?),
         _ => told(USAGE),
     }
+}
+
+// --- A new one -----------------------------------------------------------------------
+
+fn create(settings: &Settings, words: &[&str]) -> Done {
+    let mut options = Options::of(words);
+    let (mut name, mut watch, mut python) = ("", false, false);
+    while let Some(word) = options.pop() {
+        match word {
+            "--watch" => watch = options.flag(word)?,
+            "--python" => python = options.flag(word)?,
+            _ if word.starts_with('-') => return told(format!("unknown option: {word}")),
+            _ if name.is_empty() => name = word,
+            _ => return told(USAGE),
+        }
+    }
+    if name.is_empty() {
+        return told(USAGE);
+    }
+    if !is_good_name(name) {
+        return told(format!(
+            "not a good name: {name}. Use letters, digits and -, _ or ., and / for a directory. It would be created in {}",
+            settings.home.join("extensions").display()
+        ));
+    }
+    // There, 0 opens a gate without a person, and these templates say 0 whenever they find nothing.
+    if name
+        .split('/')
+        .next()
+        .is_some_and(|it| it.eq_ignore_ascii_case("gate"))
+    {
+        return told(
+            "names that begin with gate/ are for conditions, which open a gate without you. There is no template for them",
+        );
+    }
+    let path = settings.home.join("extensions").join(name);
+    if let Some(other) = files::find(settings, "extensions", name).filter(|it| *it != path) {
+        let other = files::called(settings, &other);
+        return told(format!(
+            "there is {other} already, and yours would take its place in every goal. Use another name"
+        ));
+    }
+    let template = match (watch, python) {
+        (false, false) => include_str!("templates/check.sh"),
+        (false, true) => include_str!("templates/check.py"),
+        (true, false) => include_str!("templates/watcher.sh"),
+        (true, true) => include_str!("templates/watcher.py"),
+    };
+    files::create_dir(path.parent().unwrap_or(&path))?;
+    write_program(&path, template).map_err(|error| match error.kind() {
+        ErrorKind::AlreadyExists => format!("already exists: {}", path.display()),
+        _ => format!("cannot create {}: {error}", path.display()),
+    })?;
+
+    let (does, option, place) = match watch {
+        false => (
+            "finds added lines with TODO",
+            "",
+            format!("\"checks\": [\"{name}\"] in a step"),
+        ),
+        true => (
+            "notices when the branch that the goal is meant for has moved on",
+            " --watch",
+            format!("\"watch\": [\"{name}\"] in a gate"),
+        ),
+    };
+    let file = shown(settings, &path);
+    say(&format!(
+        "Created {file}. It {does}. Change it to what you need."
+    ));
+    let try_it = settings.command(&format!("extension run {name}{option}"));
+    say(&format!("Try it:  {try_it}"));
+    say(&format!("Use it:  {place}"));
+    let git = settings.git();
+    let repo = Repo {
+        git: &git,
+        dir: &settings.cwd,
+    };
+    if repo.is_ignored(&path) == Some(false) {
+        // As the file at the top of the repository has to say it, wherever the person is
+        let home = settings.home.strip_prefix(&settings.cwd);
+        say(&format!(
+            "git does not ignore {}/ yet. Put it into .gitignore, so that it does not get into a commit by accident.",
+            home.unwrap_or(&settings.home).display()
+        ));
+    }
+    Ok(())
+}
+
+/// Nothing that leads out of the directory, that a shell or JSON reads as something else, or that looks like an option
+fn is_good_name(name: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+    name.split('/')
+        .all(|part| !part.is_empty() && !part.starts_with(['.', '-']) && part.chars().all(plain))
+}
+
+/// It becomes executable only once it is complete, because the beginning of a script can say that all is fine.
+fn write_program(path: &Path, text: &str) -> io::Result<()> {
+    let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+    let written = file.write_all(text.as_bytes()).and_then(|()| {
+        let mut permissions = file.metadata()?.permissions();
+        let mode = permissions.mode();
+        permissions.set_mode(mode | (mode & 0o444) >> 2);
+        file.set_permissions(permissions)
+    });
+    if written.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    written
 }
 
 /// What the person has typed

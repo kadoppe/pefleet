@@ -151,6 +151,7 @@ fn program(home: &Path, goal: &Goal, worktree: &Path, workdir: &Path) -> Program
     Program {
         path: "bash".into(),
         env,
+        patience: None,
     }
 }
 

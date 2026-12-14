@@ -1,0 +1,24 @@
+ pefleet   slots 6/6   suite dark-mode   land dark-mode                                                            22:48
+
+ NEEDS YOU 1                                                   WAITING 10   for suite, which dark-mode holds (parked)
+  dark-mode        ●●●!   land            17s  holds up 18      stock-on-demand  ●○◇○   suite            5m
+     parked: check trunk/land: Look again, then use accept ~    cart             ●●●○   land             1m
+                                                                tags             ●●○◇○  suite           41m
+ RUNNING 6                                                      news             ●●●●○  land            21m
+  tax-rules        ◐○◇○   impl            26m                   search           ●●○◇○  suite          1h03
+  catalog          ◐○◇○   impl            22m                   images           ●●○◇○  suite           44m
+  faq              ◐○○◇○  design          11m   quiet 4m        export           ●●○◇○  suite           45m
+  mail-queue       ◐○◇○   impl             6m   quiet 3m        login            ●○◇○   suite            2m
+  old-prices       ◐○◇○   impl             2m                   vouchers         ●●●○   land            20m
+  map              ◐◇     design          11s                   gift-cards       ●●●○   land            16m
+
+                                                               NEXT 12
+                                                                price-list       after news
+                                                                wish-list        after news
+                                                                delivery-times   after wish-list, login
+                                                                orders           after tax-rules
+                                                                help-page        after orders
+                                                                password-change  after login
+                                                                offers           after cart
+                                                                +5
+ ↑↓ select   enter open   ? help   q quit

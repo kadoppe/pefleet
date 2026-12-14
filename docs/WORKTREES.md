@@ -9,7 +9,7 @@ Each goal works in a git worktree of its own, created from the repository in its
 | Location | `<repository>.worktrees/<goal ID>`, next to the repository. If `cwd` is a subdirectory, the worker starts in the same subdirectory of the worktree. Once a goal has a worktree, it keeps that one as long as it exists |
 | Branch | `pefleet/<goal ID>`, or the one you set with `--branch` |
 | Reuse | An existing worktree is used as it is. If only the branch is left, the new worktree continues from that branch |
-| Cleanup | Only when you run `clean` |
+| Cleanup | When the work is merged, or when you run `clean`. See [Cleaning up](#cleaning-up) |
 
 ### Starting point
 
@@ -25,6 +25,23 @@ pefleet does not resolve merge conflicts. It undoes the merge, removes the new w
 
 ### Cleaning up
 
+When a goal is done and its work is merged, the next round cleans up after it: it removes the worktree, closes the worker's place in the terminal with everything that is open in it, deletes the branch and takes the goal out of the queue. The notes of the goal in `$PEFLEET_HOME/goals/<goal ID>/` stay, and `goal.json` there has all that the queue knew about it.
+
+**Files that git ignores are deleted with the worktree**, such as build output, or a local `.env` that was copied into it. Nothing else is lost:
+
+- **Merged** means that the last commit of the branch is in the branch the goal was meant for (`target`), in the local one or in what was last fetched of the remote one. pefleet does not fetch for this. A merge commit and a fast-forward count.
+- **A squash or a rebase does not count**, because the commits are other ones then. That includes most pull requests. Use `pefleet clean ID` for such a goal.
+- **A branch is never deleted** if it is not merged, if pefleet did not create it, or if another goal uses it. Branches on a remote are never touched.
+- **A worktree stays** if it has uncommitted changes or untracked files. You get one notification, and pefleet tries again later. It also stays while the worker is busy or asks something, and while another goal works in it. It stays too if you have locked it (`git worktree lock`).
+- **The worker's place is closed first.** If the terminal does not answer or does not close it, the worktree stays, because an agent may still work there. In Herdr, it also stays if another agent is in the same workspace, for example one that you have started or renamed there, or if the worker is in another workspace by now. The next rounds try again.
+- **A goal without commits stays**, unless its end was your own approval. A gate that [opened by itself](GATES.md#gates-that-open-by-themselves) does not count. Its result may be only on the screen. pefleet looks for commits in the reflog of the branch, since the last `reset`. Without a reflog it finds none.
+- **Work that was [taken over](#taking-over-existing-work) stays**, until you use `clean`.
+- **A goal that others name in `after` stays in the queue** until they have left it.
+
+`list` says for each done goal why it is still there. `PEFLEET_TIDY=0` turns all this off in the rounds, and `pefleet tidy` does it once by hand.
+
+To end a goal yourself, whether it is merged or not:
+
 ```bash
 # All finished goals
 pefleet clean
@@ -33,7 +50,9 @@ pefleet clean
 pefleet clean tags-schema
 ```
 
-`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker [was taken over](#taking-over-existing-work). That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, or whose `HEAD` is detached at a commit that no branch or tag contains. Files that git ignores are deleted with the worktree. Branches are always kept. `rm` removes a goal from the queue and keeps both its worktree and its branch.
+`clean` removes the worktree of a finished goal and closes the worker's place, unless the worker [was taken over](#taking-over-existing-work). That also ends watching. It keeps a worktree that has uncommitted changes or untracked files, or files whose changes git was told not to show, or whose `HEAD` is detached at a commit that no branch or tag contains. It also keeps one if the terminal does not answer, does not close the place or has another agent in it. If the worker was taken over, `clean` does not ask the terminal: that agent goes on, in a directory that is gone. The next round takes the goal out of the queue, and deletes its branch if that is merged. `rm` removes a goal from the queue and keeps both its worktree and its branch.
+
+The ID of a goal that has left the queue like this cannot be used again while its notes are there. `pefleet rm ID` deletes them. Leave it out of `--after` too, and make sure that the new goal starts from a branch with its work.
 
 ### Copying untracked files
 
@@ -137,7 +156,8 @@ Git has to ignore `.model-cache` without a slash at the end of the pattern, beca
 ```bash
 # The pull requests are open and wait for a review. Keep the agent and its conversation
 pefleet adopt search "Build the search API" --pipeline full-pr --at await-review \
-  --branch feature/search --worktree ../search --agent searcher --base origin/main
+  --branch feature/search --worktree ../search --agent searcher --base origin/main \
+  --note "Decide whether the new index may stay"
 
 # Only a branch is left. A new worker goes on with the implementation
 pefleet adopt tags "Add tags to bookmarks" --pipeline quick-pr --at impl --branch feature/tags
@@ -145,7 +165,7 @@ pefleet adopt tags "Add tags to bookmarks" --pipeline quick-pr --at impl --branc
 
 `--at` names a gate or a work step:
 
-- At a gate, the goal waits there for you.
+- At a gate, the goal waits there for you. With `--note TEXT`, you also get a notification with that text, and the text stands before the note of the gate in `list`, `gates` and `state`. It is about this one stop: after `approve` or `reject`, it is gone, also if the goal comes back to the gate.
 - At a work step, it is `waiting`, and the next round gives that step to the worker.
 - At a work step with `--park REASON`, it is parked there. `list` shows the reason. `continue` gives the whole step to the worker. `accept` works only after that, because the worker has not declared anything to pefleet yet.
 
@@ -159,6 +179,7 @@ All steps before that count as reached, at the commit the branch is at now. From
 | `--worktree PATH` | The worktree of the work. It is used where it is. Without it, the next work step creates one at the usual place |
 | `--agent NAME\|PANE` | A running agent in that worktree, by its name or its pane ID. Herdr only. pefleet renames it to `pf-<goal ID>`. Without it, the next work step starts a new worker. Until then, there is nobody for errands, so the watchers of a gate do not run |
 | `--park REASON` | Park the goal at the work step |
+| `--note TEXT` | At a gate: what the person has to decide, or why the work was taken over |
 | `--base REF` | The branch the work is meant for, such as `origin/main`. Defaults to `PEFLEET_BASE`. With `HEAD`, that is the branch checked out in the main checkout |
 | `--base-commit SHA` | Where the branch started. Defaults to the commit it shares with the base |
 | `--asked WATCHER=KEY` | An [errand](EXTENSIONS.md#watching-goals-that-wait) that the worker has had before. It is not sent again. Repeatable |

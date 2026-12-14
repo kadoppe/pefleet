@@ -440,6 +440,58 @@ pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// What is left of a goal in the directory with its files, after it has left the queue
+enum Left {
+    Nothing,
+    /// The entry of the goal, as pefleet has written it down
+    Entry(PathBuf),
+    /// A file of that name that is not from pefleet
+    Other(PathBuf),
+}
+
+fn left_of(settings: &Settings, id: &str) -> Left {
+    let Some(dir) = state_path(settings, id) else {
+        return Left::Nothing;
+    };
+    let file = dir.join("goal.json");
+    let found = match fs::read(&file) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes).unwrap_or_default(),
+        // A file that cannot be read is there.
+        Err(error) if error.kind() != ErrorKind::NotFound => Value::Null,
+        Err(_) => return Left::Nothing,
+    };
+    if found["id"] == id && found["status"] == "done" {
+        Left::Entry(file)
+    } else {
+        Left::Other(file)
+    }
+}
+
+/// The directory with the files of a goal that has left the queue after it was over, if there is one
+pub fn left_behind(settings: &Settings, id: &str) -> Option<PathBuf> {
+    match left_of(settings, id) {
+        Left::Entry(file) => file.parent().map(Path::to_path_buf),
+        Left::Nothing | Left::Other(_) => None,
+    }
+}
+
+/// Write down the entry of a goal that leaves the queue. Readers never see half of it.
+pub fn keep_entry(settings: &Settings, goal: &Goal) -> Result<(), String> {
+    let id = goal.id();
+    if let Left::Other(file) = left_of(settings, id) {
+        return Err(format!("{} is not from pefleet", file.display()));
+    }
+    let file = goal_state(settings, id)?.join("goal.json");
+    let new = file.with_extension(format!("json.tmp.{}", std::process::id()));
+    let text = serde_json::to_string_pretty(goal.json()).map_err(|error| error.to_string())?;
+    fs::write(&new, format!("{text}\n"))
+        .and_then(|()| fs::rename(&new, &file))
+        .map_err(|error| {
+            let _ = fs::remove_file(&new);
+            format!("cannot write {}: {error}", file.display())
+        })
+}
+
 pub fn create_dir(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))
 }
