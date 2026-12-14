@@ -6,8 +6,8 @@ use super::full::{
     AMBER, Area, BG, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, ago, block, color, panel,
 };
 use super::object::{
-    Kind, Steps, Wait, at_work, done, goals, holds_up, list, merged, number, numbers, text,
-    under_way, waits,
+    Kind, Steps, Wait, at_dialog, at_work, done, goals, holds_up, list, merged, number, numbers,
+    text, under_way, waits,
 };
 use crate::screen::{Color, Grid, Style, columns, cut, mix};
 
@@ -99,11 +99,6 @@ fn line_columns(object: &Value, steps: &Steps, most: usize) -> Vec<Column> {
         });
     }
     all
-}
-
-/// Does the worker ask something? Its goal can be at work, or at a gate with an errand.
-fn at_dialog(goal: &Value) -> bool {
-    text(&goal["needs_person"], "why") == "dialog"
 }
 
 /// The mark of a goal, and whether it is bright

@@ -289,6 +289,11 @@ fn a_worker_at_a_dialog_is_to_be_answered_in_its_terminal() {
     let marks = picture.lines().find(|line| line.contains("● ○")).unwrap();
     assert_eq!(marks.matches('?').count(), 2, "{marks}");
     assert!(!marks.contains('◆'), "{marks}");
+
+    // The same at the top, also for a goal that is done and has an errand
+    find(&grid, "you 3 ");
+    object["goals"][0]["needs_person"] = object["goals"][2]["needs_person"].clone();
+    find(&draw(&object), "you 4 ");
 }
 
 #[test]

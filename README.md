@@ -352,7 +352,7 @@ All times are in seconds since 1970, and durations in seconds.
 | `daemon` | `pid`, `version` and `since` of the daemon, or `null` if none runs. The last two are `null` if the history does not know it |
 | `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` and [urgent goals](#who-goes-first). It is `null` if the queue cannot be read |
 | `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if nobody has it. With several [places](#several-places), it can be free although somebody is in there |
-| `order` | The goals that wait for their turn, the next one first. See [Who goes first](#who-goes-first). Goals that need something that only a person can free are not in it |
+| `order` | The goals that wait for their turn, the next one first. See [Who goes first](#who-goes-first). Goals that need something that only a person can free are not in it. Those behind a worker at a dialog are, because it can go on by itself |
 | `bottleneck` | What most goals in line wait for in the end, or `null`. See below |
 | `goals` | The goals, see below |
 | `pulse` | How busy the workers are: `counts` has the number of records that they wrote in each part of the last hour. A part has `every` seconds |
