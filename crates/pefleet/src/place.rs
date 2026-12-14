@@ -440,41 +440,52 @@ fn has_queue(state: &Path) -> bool {
     has("queue.json") || has("pefleet.log")
 }
 
-/// What to do if git would take the queue and the logs into a commit. It says nothing if git ignores or tracks them,
-/// whatever else in the directory is part of a repository: some people commit their rules, for example. And it says
-/// nothing if git cannot tell, or if the directory is not in the repository in which pefleet works.
-pub fn not_ignored(settings: &Settings) -> Option<Obstacle> {
+/// What to do if git would take the queue, the log or one of the `others` into a commit. It says nothing if git ignores
+/// or tracks them, whatever else in the directory is part of a repository: some people commit their rules, for example.
+/// And it says nothing if git cannot tell, or if the directory is not in the repository in which pefleet works.
+pub fn not_ignored(settings: &Settings, others: &[&Path]) -> Option<Obstacle> {
     let git = settings.git_for_project();
     let repo = Repo {
         git: &git,
         dir: &settings.cwd,
     };
     let home = settings.cwd.join(&settings.home);
-    let is_open = |name: &&str| {
-        let path = home.join(name);
-        repo.is_ignored(&path) == Some(false) && repo.is_tracked(&path) == Some(false)
-    };
-    ["queue.json", "pefleet.log"].into_iter().find(is_open)?;
     let top = repo.toplevel()?;
-    // Before `init`, there may be no such directory.
+    // git does not look behind a link. Before `init`, there may be no such directory.
     let real = home.canonicalize().ok().or_else(|| {
         let above = home.parent()?.canonicalize().ok()?;
         Some(above.join(home.file_name()?))
     })?;
     let inside = real.strip_prefix(&top).ok()?;
-    if inside.as_os_str().is_empty() {
+    let own = Repo {
+        git: &git,
+        dir: &real,
+    };
+    // Of a repository inside of this one, git commits no files.
+    if inside.as_os_str().is_empty() || real.is_dir() && own.toplevel().as_ref() != Some(&top) {
         return None;
     }
+    let files = ["queue.json", "pefleet.log"].map(|name| real.join(name));
+    let others = others
+        .iter()
+        .filter_map(|path| Some(real.join(path.strip_prefix(&settings.home).ok()?)));
+    files.into_iter().chain(others).find(|path| {
+        repo.is_ignored(path) == Some(false) && repo.is_tracked(path) == Some(false)
+    })?;
+    let (file, line) = (top.join(".gitignore"), pattern(inside));
+    let file = file.display();
     Some(Obstacle {
         why: format!(
-            "git does not ignore {}, so a person or a worker can commit the queue, notes and logs in it by accident, and these can contain private things",
+            "git does not ignore {}, so a person or a worker can commit what is in it by accident, such as the queue, notes and logs, and these can contain private things",
             home.display()
         ),
-        repair: format!(
-            "add this line to {}: {}",
-            top.join(".gitignore").display(),
-            pattern(inside)
-        ),
+        repair: match repo.is_tracked(&real) {
+            // Otherwise git would not show what is new in there.
+            Some(true) => format!(
+                "add this line to {file}: {line}*\nAfter it, add a line for each file or directory in there that you commit, such as: !{line}rules/"
+            ),
+            _ => format!("add this line to {file}: {line}"),
+        },
     })
 }
 

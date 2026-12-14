@@ -113,7 +113,7 @@ fn create(settings: &Settings, words: &[&str]) -> Done {
     let try_it = settings.command(&format!("extension run {name}{option}"));
     say(&format!("Try it:  {try_it}"));
     say(&format!("Use it:  {place}"));
-    if let Some(Obstacle { why, repair }) = place::not_ignored(settings) {
+    if let Some(Obstacle { why, repair }) = place::not_ignored(settings, &[&path]) {
         say(&format!("{why}. Repair: {repair}"));
     }
     Ok(())

@@ -176,7 +176,7 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         let repair = repair.unwrap_or_default();
         report.add(Scope::Later, Obstacle { why, repair });
     }
-    if let Some(obstacle) = place::not_ignored(settings) {
+    if let Some(obstacle) = place::not_ignored(settings, &[]) {
         report.add(Scope::Later, obstacle);
     }
     let goals = queue.as_ref().map_or(&[][..], |queue| queue.goals());

@@ -981,7 +981,7 @@ fn a_setting_without_quotes_runs_a_command() {
             "# mine\nPEFLEET_SETUP_CMD=npm install\n",
             why(2, "PEFLEET_SETUP_CMD", "npm install"),
             format!(
-                "{quoted}: PEFLEET_SETUP_CMD='npm install'. If you want to run install, write env before PEFLEET_SETUP_CMD"
+                "{quoted}: PEFLEET_SETUP_CMD='npm install'. If you want to run install, write env before PEFLEET_SETUP_CMD. pefleet itself has no setting of this name. If no extension of yours reads it, look the name up in docs/REFERENCE.md"
             ),
         ),
         (
@@ -997,7 +997,19 @@ fn a_setting_without_quotes_runs_a_command() {
         (
             "PEFLEET_WORKTREE_COPY=.env no-such-file",
             why(1, "PEFLEET_WORKTREE_COPY", ".env no-such-file"),
-            format!("{quoted}: PEFLEET_WORKTREE_COPY='.env no-such-file'"),
+            "put colons between the paths: PEFLEET_WORKTREE_COPY='.env:no-such-file'".into(),
+        ),
+        (
+            "PEFLEET_WORKTREE_SETUP= npm ci",
+            why(1, "PEFLEET_WORKTREE_SETUP", " npm"),
+            format!(
+                "{quoted}: PEFLEET_WORKTREE_SETUP='npm ci'. If you want to run npm, write env before PEFLEET_WORKTREE_SETUP"
+            ),
+        ),
+        (
+            "PEFLEET_STALL_SECS=90 no-seconds",
+            why(1, "PEFLEET_STALL_SECS", "90 no-seconds"),
+            "write nothing but the value, and quotes around it if it has a space".into(),
         ),
     ] {
         write(&conf, text);
@@ -1021,6 +1033,8 @@ fn a_file_that_is_a_script_is_no_mistake() {
     for text in [
         "PEFLEET_WORKTREE_SETUP='npm install'\nPEFLEET_AGENT_ARGS=\"--model x\"\n",
         "PEFLEET_TOKEN=secret helper\nPEFLEET_BACKEND=herdr helper\nPEFLEET_NOTIFY=npm helper\n",
+        "PEFLEET_DEBUG=true helper\nPEFLEET_STAGE=test helper\n",
+        "if command -v no-such; then PEFLEET_T=x no-such; fi\n[ -x ./no ] && PEFLEET_T=x ./no\n",
         "tell() { helper; }\nPEFLEET_TOOL=npm tell\n",
         // What the other file defines is not known.
         "echo 'tell() { helper; }' > \"$STUB/more\"\n. \"$STUB/more\"\nPEFLEET_TOKEN=x tell\n",
@@ -1059,7 +1073,7 @@ fn a_state_that_git_does_not_ignore() {
     };
     let why = |home: &str| {
         format!(
-            "git does not ignore DIR/repo/{home}, so a person or a worker can commit the queue, notes and logs in it by accident, and these can contain private things"
+            "git does not ignore DIR/repo/{home}, so a person or a worker can commit what is in it by accident, such as the queue, notes and logs, and these can contain private things"
         )
     };
     let repair = "add this line to DIR/repo/.gitignore: ";
@@ -1085,10 +1099,14 @@ fn a_state_that_git_does_not_ignore() {
         assert!(!is_said(), "{file}: {text}");
         fs::remove_file(repo.join(file)).unwrap();
     }
-    // Some rules are committed on purpose, and git ignores the rest.
+    // Some rules are committed on purpose. git has to go on showing new ones.
     write(&repo.join(".pefleet/rules/all.md"), "Be kind.\n");
     run_git(&repo, &["add", ".pefleet/rules"]);
-    assert!(is_said());
+    let text = says_it(".pefleet", "doctor");
+    let expected = format!(
+        "{repair}.pefleet/*\nAfter it, add a line for each file or directory in there that you commit, such as: !.pefleet/rules/"
+    );
+    assert!(text.contains(&expected), "{text}");
     write(&repo.join(".gitignore"), "queue.json\n*.log\n");
     assert!(!is_said());
     // So is a queue that somebody has added themselves.
@@ -1096,4 +1114,12 @@ fn a_state_that_git_does_not_ignore() {
     assert!(is_said());
     run_git(&repo, &["add", ".pefleet/queue.json"]);
     assert!(!is_said());
+
+    // git looks neither behind a link nor into another repository.
+    fs::create_dir(repo.join("real")).unwrap();
+    std::os::unix::fs::symlink("real", repo.join("link")).unwrap();
+    let text = says_it("link", "doctor");
+    assert!(text.contains(&format!("{repair}/real/\n")), "{text}");
+    run_git(&repo.join("real"), &["init", "-q"]);
+    assert!(!says_it("link", "doctor").contains("git does not ignore"));
 }

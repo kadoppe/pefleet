@@ -218,7 +218,7 @@ fn init(engine: &Engine) -> Done {
     file.write_all(empty.as_bytes())
         .map_err(|error| cannot(path, error))?;
     say(&format!("Created {}", path.display()));
-    if let Some(Obstacle { why, repair }) = place::not_ignored(&engine.settings) {
+    if let Some(Obstacle { why, repair }) = place::not_ignored(&engine.settings, &[]) {
         say(&format!("{why}. Repair: {repair}"));
     }
     say(&format!(

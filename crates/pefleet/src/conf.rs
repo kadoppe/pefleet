@@ -9,13 +9,16 @@ use std::fs;
 
 use crate::drivers::program::Program;
 use crate::files::Flaw;
-use crate::settings::Settings;
+use crate::settings::{Holds, Settings};
 
 /// After one of these, a word can stand for something that is not known here.
 const CHANGES_WORDS: [&str; 5] = [".", "source", "eval", "cd", "pushd"];
 
 /// What bash runs without a file. Those that are also words of its grammar are none after an assignment.
 const BUILTINS: &str = ". : [ alias bg bind break builtin caller cd command compgen complete compopt continue declare dirs disown echo enable eval exec exit export false fc fg getopts hash help history jobs kill let local logout mapfile popd printf pushd pwd read readarray readonly return set shift shopt source suspend test times trap true type typeset ulimit umask unalias unset wait";
+
+/// Common values that are programs too. Nobody wants to run one of these as the beginning of a command line.
+const VALUES: [&str; 4] = ["true", "false", "yes", "test"];
 
 /// What is wrong with the file, each with the line to write instead
 pub fn slips(settings: &Settings) -> Vec<Flaw> {
@@ -24,13 +27,16 @@ pub fn slips(settings: &Settings) -> Vec<Flaw> {
         .place
         .as_ref()
         .map_or(&settings.home, |it| &it.home);
-    let Ok(text) = fs::read(home.join("pefleet.conf")) else {
+    let file = home.join("pefleet.conf");
+    // Reading a pipe would wait for somebody who writes.
+    let text = Some(&file).filter(|it| it.is_file()).map(fs::read);
+    let Some(Ok(text)) = text else {
         return Vec::new();
     };
     let script = Script::read(&text);
     let found = script.prefixed.iter();
     let found = found.filter(|it| !settings.is_set_by_conf(&it.name));
-    found.filter_map(|it| script.judge(it)).collect()
+    found.filter_map(|it| script.judge(it, settings)).collect()
 }
 
 /// A command with a setting before it
@@ -47,14 +53,14 @@ struct Prefixed {
 /// What is known about the file without running it
 #[derive(Debug, Default)]
 struct Script {
-    /// Those outside of functions and other groups in braces
+    /// Those that run whenever the file does: outside of functions, conditions and loops
     prefixed: Vec<Prefixed>,
     commands: BTreeSet<String>,
     functions: BTreeSet<String>,
 }
 
 impl Script {
-    fn judge(&self, it: &Prefixed) -> Option<Flaw> {
+    fn judge(&self, it: &Prefixed, settings: &Settings) -> Option<Flaw> {
         let Prefixed {
             line,
             name,
@@ -62,31 +68,49 @@ impl Script {
             command,
             rest,
         } = it;
-        if !is_plain(command) || self.functions.contains(command) {
+        if self.functions.contains(command) {
             return None;
         }
         let exists = |word: &str| Program::new(word).find().is_some();
-        let is_known = !CHANGES_WORDS.iter().any(|it| self.commands.contains(*it));
+        let is_sure = !CHANGES_WORDS.iter().any(|it| self.commands.contains(*it));
         let is_builtin = BUILTINS.split(' ').any(|it| it == command);
-        let is_lost = is_known && !is_builtin && !exists(command);
+        let is_lost = is_sure && is_plain(command) && !is_builtin && !exists(command);
         // A value that begins like a command line, where nobody would give a single word to another program
-        let is_cut = is_plain(value)
-            && match Settings::is_known(name) {
-                true => Settings::is_command_line(name),
-                false => !command.contains('/') && (value.starts_with('-') || exists(value)),
-            };
+        let holds = settings.holds(name);
+        let is_cut = match holds {
+            Holds::CommandLine => value.is_empty() || is_plain(value),
+            Holds::Unknown => {
+                let begins = value.starts_with('-') || exists(value);
+                let is_word = is_plain(value) && !VALUES.contains(&value.as_str());
+                is_word && begins && is_plain(command) && !command.contains('/')
+            }
+            _ => false,
+        };
         if !is_lost && !is_cut {
             return None;
         }
         let why = format!(
             "line {line} of pefleet.conf does not set {name}, so it has no effect: {name}={value} {command}. For bash, the value ends at the first space, and what follows is a command, which runs each time you call pefleet"
         );
-        let mut repair = match rest.contains(['\'', '\n']) || rest.contains("PEFLEET_") {
-            true => "put the whole value into quotes".into(),
-            false => format!("put the whole value into quotes: {name}='{rest}'"),
+        // Whether the rest of the line belongs to the value is not always clear.
+        let is_clear = !rest.contains(['\'', '"', '\n', ';']) && !rest.contains("PEFLEET_");
+        let mut repair = match holds {
+            Holds::Word => {
+                "write nothing but the value, and quotes around it if it has a space".into()
+            }
+            Holds::Paths if is_clear => {
+                let paths: Vec<&str> = rest.split_whitespace().collect();
+                format!("put colons between the paths: {name}='{}'", paths.join(":"))
+            }
+            Holds::Paths => "put colons between the paths, and the whole value into quotes".into(),
+            _ if is_clear => format!("put the whole value into quotes: {name}='{rest}'"),
+            _ => "put the whole value into quotes".into(),
         };
         if !is_lost {
             repair += &format!(". If you want to run {command}, write env before {name}");
+        }
+        if holds == Holds::Unknown {
+            repair += ". pefleet itself has no setting of this name. If no extension of yours reads it, look the name up in docs/REFERENCE.md";
         }
         Some(Flaw {
             why,
@@ -97,8 +121,10 @@ impl Script {
     fn read(text: &[u8]) -> Script {
         let mut script = Script::default();
         let mut reader = Reader { text, at: 0 };
-        // How many groups in braces this is in. Most of them are functions.
+        // How many conditions, loops and groups in braces this is in
         let mut depth = 0_usize;
+        // Does it depend on another command whether this one runs? And has nothing come after that one yet?
+        let (mut depends, mut joined) = (false, false);
         // Can the next word be a command?
         let mut begins = true;
         let mut setting: Option<(usize, String, usize)> = None;
@@ -125,10 +151,13 @@ impl Script {
                         reader.skip_document(&end, tabs);
                     }
                     (begins, setting) = (true, None);
+                    depends &= joined;
                 }
                 b'&' if reader.peek(1) == Some(b'>') => reader.at += 1,
                 b';' | b'&' | b'|' | b')' => {
-                    reader.at += 1;
+                    joined = byte == b'|' || byte == b'&' && reader.peek(1) == Some(b'&');
+                    depends = joined;
+                    reader.at += if reader.peek(1) == Some(byte) { 2 } else { 1 };
                     (begins, setting) = (true, None);
                 }
                 b'<' | b'>' => {
@@ -165,6 +194,7 @@ impl Script {
                 _ => {
                     let start = reader.at;
                     let word = lossy(reader.word());
+                    joined = false;
                     // `2>` is a redirection with a number.
                     let is_number = word.bytes().all(|byte| byte.is_ascii_digit());
                     if !begins || is_number && matches!(reader.peek(0), Some(b'<' | b'>')) {
@@ -179,7 +209,7 @@ impl Script {
                         continue;
                     }
                     if let Some((line, name, value)) = setting.take() {
-                        if depth == 0 && open.is_none() {
+                        if depth == 0 && !depends && open.is_none() {
                             let mut found = Reader { text, at: value };
                             let found = Prefixed {
                                 line,
@@ -192,13 +222,13 @@ impl Script {
                         }
                     } else {
                         match &*word {
-                            "if" | "then" | "elif" | "else" | "while" | "until" | "do" | "!"
-                            | "time" => continue,
-                            "{" => {
+                            "then" | "elif" | "else" | "do" | "!" | "time" => continue,
+                            "{" | "if" | "while" | "until" => {
                                 depth += 1;
                                 continue;
                             }
-                            "}" => depth = depth.saturating_sub(1),
+                            "for" | "case" | "select" => depth += 1,
+                            "}" | "fi" | "done" | "esac" => depth = depth.saturating_sub(1),
                             "function" => {
                                 reader.skip_blanks();
                                 script.functions.insert(lossy(reader.word()));
@@ -381,20 +411,16 @@ mod tests {
             ("\n  PEFLEET_X=npm  ci # why\n", 2, "npm", "ci", "npm  ci"),
             ("A=1 PEFLEET_X=a b\n", 1, "a", "b", "a b"),
             ("PEFLEET_X=a b && c d; e\nf", 1, "a", "b", "a b && c d; e"),
-            ("if true; then PEFLEET_X=a b; fi", 1, "a", "b", "a b; fi"),
+            ("if x; then y; fi; PEFLEET_X=a b", 1, "a", "b", "a b"),
+            ("[ x ] && A=1\nPEFLEET_X=a b", 2, "a", "b", "a b"),
+            ("PEFLEET_X= a b", 1, "", "a", "a b"),
             ("PEFLEET_X=a \\\n  b\n", 1, "a", "b", "a \\\n  b"),
             ("PEFLEET_X='a b' c", 1, "'a b'", "c", "'a b' c"),
             ("f() { x; }\nPEFLEET_X=a b", 2, "a", "b", "a b"),
             ("cat <<E\nit's\nE\nPEFLEET_X=a b", 4, "a", "b", "a b"),
             ("cat <<-'E'\n\tE\nPEFLEET_X=a b", 3, "a", "b", "a b"),
             ("A=\"$(echo \"it's\")\"\nPEFLEET_X=a b", 2, "a", "b", "a b"),
-            (
-                "case $A in a) PEFLEET_X=a b;; esac",
-                1,
-                "a",
-                "b",
-                "a b;; esac",
-            ),
+            ("case $A in a) x;; esac\nPEFLEET_X=a b", 2, "a", "b", "a b"),
         ] {
             let expected =
                 [line.to_string().as_str(), "PEFLEET_X", value, command, rest].map(String::from);
@@ -428,6 +454,11 @@ mod tests {
             "f() {\n  PEFLEET_X=npm install\n}\nfunction g { PEFLEET_X=a b; }",
             "PEFLEET_X=1 >x helper\nPEFLEET_X=1 &>x helper\nPEFLEET_X=1 2>x helper",
             "OTHER=npm install",
+            // Whether it runs is up to something else.
+            "if x; then PEFLEET_X=npm install; fi",
+            "for a in b; do\nPEFLEET_X=npm install\ndone",
+            "case $A in a) PEFLEET_X=npm install;; esac",
+            "x && PEFLEET_X=npm install\nx ||\n PEFLEET_X=npm install",
             "PEFLEET_X=1; npm install\nPEFLEET_X=1 && npm install",
             // Broken, so that nothing is known after it
             "A='\nPEFLEET_X=npm install",
