@@ -14,7 +14,8 @@ use crate::chain::{Chain, Halt};
 use crate::engine::Engine;
 use crate::place::{Standing, is_same};
 
-/// After this, somebody hears of what git keeps waiting. And no answer counts as a no.
+/// After this, somebody hears of what git keeps waiting. And no answer counts as a no, but never the first time: a git
+/// that hangs can take as long as this for one.
 const PATIENCE: Duration = Duration::from_secs(60);
 const PAUSE: Duration = Duration::from_millis(100);
 
@@ -22,6 +23,7 @@ impl Engine {
     /// Ask right before something in the directory is used. Between the answer and the use there are only moments.
     pub fn need_own_home(&self) -> Chain<()> {
         let mut asking = Instant::now();
+        let mut again = false;
         loop {
             if self.settings.stopped() {
                 return Err(Halt::Stopped);
@@ -32,13 +34,17 @@ impl Engine {
             match place.standing() {
                 Standing::Own => return Ok(()),
                 Standing::Tracked(why) => return Err(self.refuse(why)),
-                Standing::Unknown(why) if asking.elapsed() >= PATIENCE => {
+                Standing::Unknown(why) if again && asking.elapsed() >= PATIENCE => {
                     return Err(self.refuse(why));
                 }
-                Standing::Unknown(_) => sleep(PAUSE),
+                Standing::Unknown(_) => {
+                    again = true;
+                    sleep(PAUSE);
+                }
                 Standing::Busy(lock) => {
                     self.wait_for_git(&lock);
                     asking = Instant::now();
+                    again = false;
                 }
             }
         }

@@ -22,6 +22,10 @@ If the worker sits at a dialog, close the dialog before you use `continue`. If t
 
 If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
 
+If git does not answer a question within 60 seconds, the round goes on with the other goals. Without an answer, a step does not end, and the goal stays as it is until git answers or the goal times out. The log says `git does not answer about the work`. It says the same if `git status` fails, so run that in the worktree to see why. A check is asked again, and parks the goal if that does not help for long. A verdict from another tool waits. A gate with conditions goes to a person. Creating a worktree has no such limit, and neither has its removal itself, because git changes something then. If git hangs there, or if it cannot even be killed, the round hangs too.
+
+If git hangs in the repository that has the queue, the daemon asks a second time, then stops and tells you. It cannot know then whether a pull has brought files into the directory of the queue.
+
 A parked worker may still finish. pefleet sends it nothing, but keeps watching. When the conditions are met, `list` says so:
 
 ```text

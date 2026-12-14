@@ -14,5 +14,5 @@ Divide the finished work into branches that can be reviewed and released one aft
 
 - `base` is the branch that the pull request goes to: `{{target}}` for the first one, and the branch before it for the others.
 - The last branch has to contain exactly the same files as `{{branch}}`. Check it with `git diff {{branch}} <last branch> --`.
-- Keep `{{branch}}` as it is.
+- Keep `{{branch}}` as it is. There is one exception: if branches from an earlier round have fixes that `{{branch}}` lacks, keep those fixes, and merge the last branch into `{{branch}}` once it has everything.
 - If you cannot say why a part is safe to release on its own, divide the work differently.

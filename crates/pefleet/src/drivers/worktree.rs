@@ -34,6 +34,9 @@ pub struct Worktrees {
     pub fetch_log: PathBuf,
     /// The time limit for getting the latest state of a remote branch.
     pub fetch_limit: Duration,
+    /// The one for each question about a worktree that is there. Preparing and removing one has none: git changes
+    /// something then, which can take long, and would be left half done.
+    pub limit: Duration,
     /// Set when pefleet is told to end, to end that as well. It does not get the signals of pefleet.
     pub stop: Option<&'static AtomicBool>,
 }
@@ -53,6 +56,10 @@ impl Worktrees {
             git: &self.git,
             dir,
         }
+    }
+
+    fn for_questions(&self) -> Program {
+        self.git.within(self.limit, &self.scratch)
     }
 
     /// Both outputs of git in a directory, and whether it succeeded.
@@ -765,12 +772,20 @@ impl Workspace for Worktrees {
         })
     }
 
-    fn inspect(&self, dir: &Path) -> Option<Inspection> {
-        let repo = self.repo(dir);
-        Some(Inspection {
-            branch: repo.current_branch(),
-            uncommitted: repo.status().len(),
-        })
+    fn inspect(&self, dir: &Path) -> Result<Option<Inspection>, String> {
+        let git = &self.for_questions();
+        let repo = Repo { git, dir };
+        let branch = repo.hear_current_branch()?;
+        let uncommitted = match repo.hear_status() {
+            Ok(changes) => changes.len(),
+            // There is nothing to commit in a directory that is gone.
+            Err(_) if !dir.exists() => 0,
+            Err(why) => return Err(why),
+        };
+        Ok(Some(Inspection {
+            branch,
+            uncommitted,
+        }))
     }
 
     /// git does the removal, without --force: it refuses if there are uncommitted changes or untracked
@@ -780,7 +795,8 @@ impl Workspace for Worktrees {
     /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
     /// died before it could write that down.
     fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String> {
-        let asked = self.repo(repo);
+        let git = &self.for_questions();
+        let asked = Repo { git, dir: repo };
         let listed = asked.worktrees();
         // It has at least the main checkout. Without an answer, nobody knows what would be lost.
         if listed.is_empty() {
@@ -816,7 +832,7 @@ impl Workspace for Worktrees {
         if is_gone(dir) {
             return Ok(());
         }
-        let (worktree, shown) = (self.repo(dir), dir.display());
+        let (worktree, shown) = (Repo { git, dir }, dir.display());
         let hidden = worktree.hidden_files();
         let hidden = hidden.ok_or_else(|| format!("git does not list the files of {shown}"))?;
         if let Some(file) = hidden.first() {
@@ -829,7 +845,7 @@ impl Workspace for Worktrees {
             return Err("git does not remove a worktree with initialised submodules".into());
         }
         let status = ["status", "--porcelain", "--ignore-submodules=none"];
-        match self.git_in(dir, &[&SHOW_ALL[..], &status].concat()) {
+        match git.merged(&worktree.args(&[&SHOW_ALL[..], &status].concat())) {
             (true, changes) if changes.is_empty() => Ok(()),
             (true, _) => Err(format!("uncommitted or untracked files in {shown}")),
             (false, out) => Err(last_line(&out)),
@@ -945,8 +961,8 @@ impl Workspace for PlainDirectory {
         })
     }
 
-    fn inspect(&self, _dir: &Path) -> Option<Inspection> {
-        None
+    fn inspect(&self, _dir: &Path) -> Result<Option<Inspection>, String> {
+        Ok(None)
     }
 
     fn removable(&self, _repo: &Path, _dir: &Path) -> Result<(), String> {

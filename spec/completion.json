@@ -712,6 +712,30 @@
     ]
   },
   {
+    "name": "git does not answer whether the work is finished: nothing follows",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 6500, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "", "git_silent": true}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "git has not answered when the time is over",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 6399, "prompted_step": 0}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "", "git_silent": true}, "token": "t2"},
+    "change": {
+      "a": {"set": {"status": "park", "park_reason": "timed out (60 min, agent status: idle, git does not answer)", "parked_at": 10000}}
+    },
+    "do": [
+      {"log": "PARK a: timed out (60 min, agent status: idle, git does not answer)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "timed out (60 min, agent status: idle, git does not answer)"}}
+    ]
+  },
+  {
     "name": "the terminal does not answer: nothing follows, and nothing else is asked",
     "now": 10000,
     "queue": {

@@ -1460,6 +1460,38 @@
     ]
   },
   {
+    "name": "git does not answer about a parked goal: nothing is announced, and nothing is taken back",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "token": "t1", "prompted_step": 0, "park_reason": "why", "parked_at": 9000}
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "git_silent": true},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "git has gone silent after a parked goal met its conditions",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "park", "token": "t1", "prompted_step": 0, "park_reason": "why", "parked_at": 9000, "done_ready_at": 9500}
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "git_silent": true},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
     "name": "that is announced once",
     "now": 10000,
     "queue": {
