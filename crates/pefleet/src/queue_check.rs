@@ -45,7 +45,7 @@ pub fn ignored(engine: &Engine, queue: &Queue) -> Vec<Flaw> {
                 unknown.join("; ")
             ),
             repair: Some(format!(
-                "stop the daemon, correct it in {}, and start the daemon again. A key of your own can stay",
+                "if it is misspelled, stop the daemon, correct it in {}, and start the daemon again. If it needs a newer pefleet, update. A key of your own can stay",
                 engine.store.path.display()
             )),
         })

@@ -166,7 +166,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 
 Beside `goals`, there are four more keys of pefleet:
 
-- `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A queue without this key counts as version 1.
+- `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A daemon that still runs with the older version has to be [stopped and started again](INSTALL.md#updating). A queue without this key counts as version 1.
 - `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 - `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
 - `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.

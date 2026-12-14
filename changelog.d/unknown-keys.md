@@ -1,6 +1,6 @@
 ### What you have to do
 
-- If you have pipelines or files with steps of your own, take out every key that is not in the table under "Steps and gates" in the documentation, such as a comment. `add`, `adopt` and `change` refuse such a file now, and say which key it is. Goals that are in the queue already go on.
+- If you have pipelines or files with steps of your own, take out every key that is not in the table under "Steps and gates" in the documentation, such as a comment. `add`, `adopt` and `change` refuse such a file now, and say which key it is. `pefleet check` does not look into these files. Goals that are in the queue already go on.
 
 ### Changed
 

@@ -303,7 +303,7 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
 }
 
 /// Everything that a step can have. A new key has to be added here, or nobody can use it.
-const STEP_KEYS: [&str; 17] = [
+pub(crate) const KNOWN_KEYS: [&str; 17] = [
     "name",
     "type",
     "prompt",
@@ -337,7 +337,7 @@ pub fn unknown_keys(steps: &Value) -> Vec<String> {
                 out.push(format!("step {name}: unknown key {}{place}", json!(key)));
             }
         };
-        look(step, &STEP_KEYS, "");
+        look(step, &KNOWN_KEYS, "");
         look(get(step, "done_when"), &["artifacts"], " in done_when");
         for key in ["checks", "watch_checks"] {
             for check in items(get(step, key)) {

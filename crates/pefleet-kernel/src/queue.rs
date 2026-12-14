@@ -761,3 +761,15 @@ pub struct Check<'a> {
     /// Does the goal go on if it fails?
     pub warns: bool,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_of_a_step_with_a_type_is_known() {
+        for (key, _) in STEP_KEYS {
+            assert!(crate::problems::KNOWN_KEYS.contains(key), "{key}");
+        }
+    }
+}

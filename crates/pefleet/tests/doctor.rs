@@ -1073,7 +1073,7 @@ fn a_key_in_the_queue_that_nobody_knows_is_only_a_hint() {
         &json!([goal("a", json!({"steps": steps})), goal("b", done)]),
     );
     let why = "a: step one: unknown key \"chekcs\"; step one: unknown key \"why\". pefleet ignores such a key. It is misspelled, or needs a newer pefleet";
-    let repair = "stop the daemon, correct it in DIR/home/queue.json, and start the daemon again. A key of your own can stay";
+    let repair = "if it is misspelled, stop the daemon, correct it in DIR/home/queue.json, and start the daemon again. If it needs a newer pefleet, update. A key of your own can stay";
     let check = pefleet(&stage, "check", "herdr", &[]);
     let expected = format!("OK: DIR/home\n{why}. Repair: {repair}\n");
     assert_eq!((check.code, check.out), (Some(0), expected));
