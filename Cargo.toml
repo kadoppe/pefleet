@@ -8,6 +8,11 @@ version = "0.9.0"
 
 # Never set `panic = "abort"` in a profile. A round catches a panic, so that only one goal suffers from it.
 
+# Backtraces keep their files and lines, and a first build takes about a sixth less CPU time. Only a debugger misses the
+# variables: for that, build with CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
 # The kernel plays long random sequences in its tests. Optimized, they take a fraction of the time, and that is more
 # than the kernel takes longer to build. The checks of a debug build, such as those for overflow, stay on.
 [profile.dev.package.pefleet-kernel]
