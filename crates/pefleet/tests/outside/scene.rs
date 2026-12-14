@@ -39,7 +39,7 @@ pub fn play_on_one_terminal(story: impl Fn(&mut Scene) + Sync) {
 /// starts see the real ones, and so does a daemon that `start` begins.
 ///
 /// A static program, like the one for Linux in a release, loads no library. With that, the test passes without testing
-/// anything. `FAKE_CLOCK=required` makes this a failure, and CI sets it, so that the tests run there in any case.
+/// anything. `FAKE_CLOCK=required` makes this a failure. CI sets it, so that nobody misses it if they stop running there.
 pub fn play_with_fake_clock(story: impl Fn(&mut Scene) + Sync) {
     if is_static(&under_test()) {
         let required = std::env::var_os("FAKE_CLOCK").is_some_and(|value| value == "required");
@@ -670,14 +670,15 @@ fn under_test() -> PathBuf {
     path
 }
 
-/// Only if that is certain. A script that starts pefleet is not, and without its library a test of the clock fails.
+/// Only if that is certain, which it is not for a script that starts pefleet. Then the tests run, and most of them fail
+/// if the clock is the real one.
 fn is_static(program: &Path) -> bool {
     if !cfg!(target_os = "linux") {
         return false;
     }
     let mut readelf = Command::new("readelf");
     readelf.arg("--dynamic").arg(program);
-    let output = readelf.output().expect("readelf, which comes with cc");
+    let output = readelf.output().expect("readelf, from the binutils");
     // It fails if this is no executable for Linux.
     output.status.success() && !String::from_utf8_lossy(&output.stdout).contains("(NEEDED)")
 }
