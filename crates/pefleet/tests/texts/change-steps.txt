@@ -3,7 +3,7 @@ small is DIR/home/pipelines/small.json
 busy: impl, review, land (gone: suite; new: land)
 ! TIME CHANGE busy: steps impl, review, land (gone: suite; new: land)
 $ pefleet change busy --pipeline lost
-! busy: no such file in prompts: docs.md
+! busy: no such file in prompts: docs.md (looked in DIR/home/prompts and in those that come with pefleet)
 (exit code 1)
 $ pefleet change waits --pipeline old
 old is DIR/home/pipelines/old.json
@@ -21,7 +21,7 @@ $ pefleet change new --pipeline small
 small is DIR/home/pipelines/small.json
 new has nothing left that small would change
 $ pefleet change new --pipeline lost
-! new: no such file in prompts: docs.md
+! new: no such file in prompts: docs.md (looked in DIR/home/prompts and in those that come with pefleet)
 (exit code 1)
 $ pefleet change new --pipeline nothing
 ! pefleet: no such pipeline: nothing (there are: full-pr, full-trunk, lost, old, quick-pr, quick-trunk, small)

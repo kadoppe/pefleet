@@ -213,7 +213,7 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<(Map, Option<Spot>), 
                 ask_person = options.flag(option)?;
                 continue;
             }
-            "--first" | "--ahead-of" if place.is_some() => return told(ADD_USAGE),
+            "--first" | "--ahead-of" if place.is_some() => return told(with_terminals(ADD_USAGE)),
             "--first" | "--ahead-of" => {
                 place = Some(options.spot(option)?);
                 continue;
