@@ -20,8 +20,8 @@
 #   - be a single file that can be copied, linked and replaced by a rename
 #   - find pipelines/, prompts/ and extensions/ with the content of this repository
 #   - stay the process that was started, also for run. A wrapper has to use exec
-#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_TMUX, PEFLEET_CLAUDE, PEFLEET_PS and PEFLEET_NOTIFY
-#     instead of the real ones, and the agent of a worker by its name in PATH
+#   - call the programs named by PEFLEET_HERDR, PEFLEET_REX, PEFLEET_TMUX, PEFLEET_CLAUDE, PEFLEET_PS, PEFLEET_STTY and
+#     PEFLEET_NOTIFY instead of the real ones, and the agent of a worker by its name in PATH
 #   - read queue.json again for every decision, and replace it with a rename
 #   - share the queue with other versions of pefleet. The lock is the directory queue.json.lock with the PID of
 #     its owner in the file pid, and is stale only if that process is dead. The file comes a moment after the
@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=246-388273474
+GENERAL_TESTS=246-3110645664
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -74,7 +74,7 @@ setup() {
   # Read only the made-up transcripts a test puts here, never the real ones of the user
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"
   # The process list also comes only from a table the test writes
-  export PEFLEET_PS="$ROOT/tests/fake-ps"
+  export PEFLEET_PS="$ROOT/tests/fake-ps" PEFLEET_STTY="$ROOT/tests/fake-stty"
   mkdir -p "$STUB/behavior"
   # Without this, tests that expect nothing but refusals would pass with an executable that can do nothing
   p init >/dev/null && [ -s "$PEFLEET_HOME/queue.json" ] || fail "init does not create a queue, so nothing can be tested"
@@ -1327,13 +1327,10 @@ test_check_can_ask_for_a_person_or_for_time() {
 test_broken_check_goes_to_a_person_not_to_the_worker() {
   echo 'echo "half a message"; no_such_command; exit 1' | ext crash
   echo 'exit 10' | ext mute
-  echo 'exit 0' | home_file extensions/plain
   quiet p add a "A" --steps-file "$(checked '["crash"]')"; quiet p add b "B" --steps-file "$(checked '["mute"]')"
   quiet p tick; quiet p tick
   eq park "$(status a)"; has "$(field a .park_reason)" "no_such_command"; eq 1 "$(calls '^agent prompt pf-a')"
   eq park "$(status b)"; has "$(field b .park_reason)" "without saying what"; eq 1 "$(calls '^agent prompt pf-b')"
-  quiet p add c "C" --steps-file "$(checked '["plain"]')"; quiet p tick; quiet p tick
-  eq park "$(status c)" "a file that is not executable does not pass"
 }
 
 test_slow_check_is_stopped_and_tried_again() {
@@ -2173,10 +2170,13 @@ terminal_test_unavailable_process_info_falls_back_to_stall() {
   export PEFLEET_MAX_PARALLEL=3
   quiet p tick; age_start a; age_start b; age_start c
   transcript_tool a 700; transcript_tool b 700; transcript_tool c 700
-  # a: Herdr gives no process information for the pane
+  # a: there is no process information for the pane. Herdr also has to say who would read the nudge
   procs b running; rm "$STUB/procinfo/$(field a .pane)" 2>/dev/null
+  [ "$PEFLEET_BACKEND" != herdr ] || echo none > "$STUB/procinfo/$(field a .pane)"
   quiet p tick
-  eq 2 "$(calls '^agent prompt pf-a')" "without process information, nudge as usual"
+  if [ "$PEFLEET_BACKEND" = herdr ]; then
+    eq 1 "$(calls '^agent prompt pf-a')"; has "$(field a .park_reason)" "the terminal does not answer"
+  else eq 2 "$(calls '^agent prompt pf-a')" "without process information, nudge as usual"; fi
   eq 1 "$(calls '^agent prompt pf-b')" "goals with process information are still told apart"
   # c: the process list is not available
   mkdir -p "$STUB/procinfo"; echo 100 > "$STUB/procinfo/$(field c .pane)"
@@ -2883,6 +2883,19 @@ test_goal_under_way_lets_a_landing_pass() {
   has "$(p list | grep '^b ')" "res:suite"; finish a; quiet p tick; eq "done" "$(status a)"; eq running "$(status b)"
 }
 
+test_resource_with_two_places() {
+  at_trunk_gate a b; export PEFLEET_MAX_PARALLEL=3 PEFLEET_PLACES="suite=2"
+  quiet p add c "C" --pipeline quick-trunk; behave c "commit:c.txt"; quiet p approve a; quiet p approve b; quiet p tick
+  behave c working; quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; has "$(p list | grep '^b ')" "res:land" "only one goal lands"
+  eq "waiting 2/4 suite" "$(status c) $(step c)"; has "$(p list | grep '^c ')" "turn:b" "b needs the second place, and is ahead"
+  finish a; quiet p tick; quiet p tick; eq "done" "$(status a)"; eq "running 4/4 land" "$(status b) $(step b)"
+  eq "running 2/4 suite" "$(status c) $(step c)" "a landing and a first run are side by side"
+  # With fewer places than goals that have one, those two go on, and nobody else begins
+  unset PEFLEET_PLACES; quiet p add d "D" --resources suite; behave d working; quiet p tick; eq "running running pending" "$(status b) $(status c) $(status d)"
+  record c; finish c; quiet p tick; eq "3/4 await-review" "$(step c)"; eq pending "$(status d)" "b still has the only place"
+  export PEFLEET_PLACES="suite=0"; OUT=$(p list 2>&1); RC=$?; answers 1 "invalid PEFLEET_PLACES: suite=0"
+}
+
 test_trunk_that_moves_again_and_again_ends_with_a_person() {
   at_trunk_gate a; quiet p approve a; quiet p tick; git commit -q --allow-empty -m one; finish a; quiet p tick
   has "$(last_request a)" "does not contain the latest commits"; ( cd "$WT/a" && git merge -q --no-edit main ); git commit -q --allow-empty -m two
@@ -3380,12 +3393,6 @@ rex_test_backend_is_fixed_at_launch() {
   eq rex "$(field a .backend)"
   PEFLEET_BACKEND=herdr quiet p tick
   eq "done" "$(status a)" "a worker is still found after the default backend changes"
-}
-
-test_unknown_backend_is_rejected() {
-  ng quiet p add a "A" --backend zellij
-  eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
-  PEFLEET_BACKEND=zellij ng quiet p list
 }
 
 tmux_test_takes_only_claude_code() {

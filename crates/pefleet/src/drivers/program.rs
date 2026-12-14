@@ -123,6 +123,25 @@ impl Program {
         })
     }
 
+    /// What the program makes of its standard input, whatever the exit code is. Empty if it cannot be started.
+    pub(super) fn made_of<S: AsRef<OsStr>>(&self, args: &[S], input: &[u8]) -> Vec<u8> {
+        let run = |mut command: Command| -> io::Result<Vec<u8>> {
+            let mut child = apart(&mut command)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()?;
+            let stdin = child.stdin.take();
+            // It may answer before it has read everything, and then each would wait for the other.
+            let output = thread::scope(|scope| {
+                scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(input)));
+                child.wait_with_output()
+            })?;
+            Ok(output.stdout)
+        };
+        self.start(args, run).unwrap_or_default()
+    }
+
     /// Both outputs in the order in which they were written, and how the program ended. It is stopped if it takes
     /// longer than the limit.
     ///

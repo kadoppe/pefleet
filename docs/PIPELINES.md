@@ -1,0 +1,132 @@
+# Steps, pipelines and landing
+
+## Steps and gates
+
+A goal can have steps that run in order. A **work step** gives the worker a request, and is checked for completion like a goal. A **gate** stops the goal until a person approves, unless you let it [open by itself](GATES.md#gates-that-open-by-themselves). The same worker does all the steps.
+
+Put the steps in a JSON file, for example `steps.json`:
+
+```json
+[
+  { "name": "design", "prompt": "Write a design note in notes/search.md. Do not implement anything yet.",
+    "done_when": { "artifacts": ["notes/search.md"] } },
+  { "name": "design-review", "type": "gate", "note": "read notes/search.md" },
+  { "name": "impl", "prompt": "Implement the design in notes/search.md.", "resources": ["db-schema"] },
+  { "name": "acceptance", "type": "gate", "hold": true, "note": "try it out" }
+]
+```
+
+```bash
+pefleet add search "Add full-text search for bookmarks" --steps-file steps.json
+pefleet add search-docs "Write docs/search.md about the search" --after search@acceptance
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | Name of the step, unique within the goal. Same format as a goal ID, up to 24 characters |
+| `type` | `agent` (a work step, the default) or `gate`. The first step must be a work step |
+| `prompt` | The request. A work step needs this or `prompt_file`. The goal's own `prompt` is sent before it |
+| `prompt_file` | A file with the request, looked up in `$PEFLEET_HOME/prompts/` and then among those that come with pefleet |
+| `done_when.artifacts` | Files that must exist for this step to be complete |
+| `resources` | Resources held only during this step |
+| `past_limit` | `true` lets the step begin although `PEFLEET_MAX_PARALLEL` goals run already, and before other goals that are not [urgent](CONCEPTS.md#putting-a-goal-first). Only for the last step, and only if it is a work step with `resources` of its own, so that such steps do not all run at once |
+| `checks` | Programs that decide whether the step is complete. See [Checks](EXTENSIONS.md#checks) |
+| `timeout_min` | Timeout of this step in minutes. Defaults to that of the goal |
+| `push` | `true` lets the worker push in this step. Without it, the request tells the worker not to |
+| `any_branch` | `true` lets the step end on a branch other than that of the goal, for example to split the work. Everything still has to be committed |
+| `hold` | For a gate: `true` keeps resources while it waits |
+| `note` | For a gate: a short note shown to the person |
+| `approve_if` | For a gate: programs that can open it without a person. See [Gates that open by themselves](GATES.md#gates-that-open-by-themselves) |
+| `watch`, `watch_checks` | For a gate: programs that look after the goal while it waits. See [Watching goals that wait](EXTENSIONS.md#watching-goals-that-wait) |
+
+`push` changes what the request says. It does not enforce anything: an agent that has the credentials can push in any step.
+
+The paths in `done_when.artifacts` can contain `{{state}}` and `{{id}}`. In a goal with steps, only the artifacts listed on the steps count. `--artifact` applies to goals without steps.
+
+### Prompt files and rules
+
+A prompt file is read when the step starts, so an edit of your own files applies to the next request without restarting the daemon. [Shipped ones](INSTALL.md#updating) are read when the daemon starts. It can contain these placeholders:
+
+| Placeholder | Becomes |
+|---|---|
+| `{{id}}` | The goal ID |
+| `{{branch}}` | The branch of the goal |
+| `{{base}}` | The commit the branch started from. For a branch that already existed, the commit it shares with the starting point of the goal |
+| `{{target}}` | The branch the work is meant for, for example as the base of a pull request: the goal's `base` or `PEFLEET_BASE`, without the name of the remote. With `HEAD`, the branch that is checked out in `cwd` when the worktree is created. Tags and commits are not branches, so the goal has none then |
+| `{{state}}` | `$PEFLEET_HOME/goals/<goal ID>`, a directory for files that do not belong in the repository |
+
+Rules are text added to every request. Put those for all steps in `$PEFLEET_HOME/rules/all.md`, and those for one step in `$PEFLEET_HOME/rules/<step name>.md`. They can contain the same placeholders. A project can bring [rules and prompts for everybody](TEAM.md#sharing-with-a-team).
+
+### Shipped pipelines and checks
+
+| Pipeline | Steps |
+|---|---|
+| `full-pr` | `requirements`, `design`, `impl`, `split`, `pr`, `verify`, and the gate `await-review` |
+| `full-trunk` | `requirements`, `design`, `impl`, `verify`, `suite`, the gate `await-review`, and `land` |
+| `quick-pr` | `impl`, `pr`, and the gate `await-review` |
+| `quick-trunk` | `impl`, `suite`, the gate `await-review`, and `land` |
+
+```bash
+pefleet add search "Build the search API" --pipeline full-pr
+```
+
+The first half of the name says how the work starts: `full` with a design, `quick` with the implementation. The second half says where it ends. `full-pr` was called `overnight` up to version 0.4.0, and `quick-pr` was called `quick`.
+
+All of them need worktrees and Claude Code. Designs, notes and records go to `{{state}}`, outside the repository, so the agent also needs permission to write there.
+
+- **`-pr`** ends in draft pull requests on GitHub. While a goal waits for your review, and after that until `clean`, its pull requests are [watched](EXTENSIONS.md#shipped-watchers) for conflicts and failed checks. These pipelines need the [GitHub CLI](https://cli.github.com/), a remote, and an agent that may push. They leave running all tests to your CI.
+- **`-trunk`** ends on the branch that the work is meant for, in your local repository. All tests run in the step `suite` before you are asked. See [Landing on the trunk](#landing-on-the-trunk).
+
+The step `suite` runs what your repository asks for before a change goes in. It holds the resource `suite`, so two goals never run all tests at the same time, unless you give it [several places](CONCEPTS.md#several-places). To add it to a pipeline of your own, for example because you have no CI, copy the step from `quick-trunk`.
+
+Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/prompts/` to change it. Often a rule for the step is enough.
+
+| Check | Sends the worker back when | Settings |
+|---|---|---|
+| `review/ran` | it has not started another agent in this step | `PEFLEET_REVIEW_AGENT`: the type of agent that has to run. By default any agent counts, whatever its task was |
+| `split/check` | `segments.json` is malformed, a branch lacks commits of the one before it, or the last branch does not have the same files as the branch of the goal | |
+| `suite/ran` | there is no record that all tests passed on the files it has now. The worker writes the commit to `{{state}}/tested`. The check cannot see whether the tests really ran | |
+| `trunk/merged` | its branch does not contain the latest commits of the trunk | |
+| `trunk/land` | as for the two checks above. Otherwise it [puts the work on the trunk](#landing-on-the-trunk) | |
+| `github/pr` | a branch has no pull request, or the pull request is at another commit or goes to another branch | `PEFLEET_GITHUB_CLOSE_STALE=1`: close drafts of this goal that a new split left behind |
+| `github/screenshots` | the goal changes certain files, and no pull request has an uploaded picture | `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`: regular expressions. Without the first, the check always passes |
+
+`github/pr` and `github/screenshots` ask again later when GitHub cannot be reached. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `full-pr`, a missing screenshot is only a warning.
+
+The pull request of a goal that builds on another one with `--after` goes to the same branch. Until the other goal is merged, it contains that goal's changes too.
+
+### Landing on the trunk
+
+In `full-trunk` and `quick-trunk`, approving at the gate means: this may go into the **trunk**, the branch that the work is meant for. That is `{{target}}`, usually the branch that was checked out when the goal started. The step `land` then does this:
+
+1. The worker merges the current trunk into the branch of the goal, and resolves conflicts. It asks you if a conflict needs a decision about behavior.
+2. If that changed any file, it runs all tests again.
+3. The check `trunk/land` moves the trunk forward to the result. It never forces anything.
+
+An approved goal does not wait for a slot, because `land` has `past_limit`, and it comes before all others but [urgent ones](CONCEPTS.md#putting-a-goal-first) when `suite` has a free place. While it lands, it counts towards `PEFLEET_MAX_PARALLEL`, so no new goal starts in the meantime if the limit is reached.
+
+Goals land one after the other, each tested on top of the one before. **Nothing is pushed.** pefleet does not fetch either, so if somebody else has pushed in the meantime, you find out when you push.
+
+**Your checkout.** If the trunk is checked out in the main checkout, your files are updated with it, as `git merge` does. That leaves out the directories of submodules. Unstaged changes, staged changes and untracked files stay as they are. If one of them is in the way, or you are in the middle of a merge, a rebase or the like, nothing changes and the goal is parked. The same happens if another worktree has the trunk checked out. Git hooks do not run when the trunk moves.
+
+**What you approved.** The merge can change the result after your approval. If only files with conflicts differ from what git makes of the commit you approved and the trunk, the work lands. The log names these files, and `git show --remerge-diff <merge>` shows how they were resolved. If the worker changed other files too, for example because a test failed after the merge, the goal is parked and you look again. The difference is in `{{state}}/landing.diff`. You are also asked if the work of another goal would land with this one, because it builds on that goal or has merged its branch, and that one has not landed.
+
+If the gate [opened by itself](GATES.md#gates-that-open-by-themselves), nobody has looked, so `trunk/land` trusts the worker less. A resolved conflict may then only keep what both sides did. If the worker wrote a new line there, changed one, or left out a part of either side, the goal is parked and you look. The same goes for a conflict in a file that was renamed, in a binary file, and for a link or a changed mode.
+
+When a goal is parked in `land`:
+
+| Command | What it does |
+|---|---|
+| `accept` | Runs the checks again, and lands the goal if nothing is in the way any more. Use it when you have looked at the difference, or cleared your checkout |
+| `continue` | Lets the worker go on. Use it if the trunk has moved, for example because you committed your changes to it |
+| `reject` | Goes back to `suite`, or to `--to impl`, and then through the gate again |
+| `done` | Ends the goal. **It does not land**, unless `trunk/land` is already running. The same goes for `done` at the gate. You can still run `git merge pefleet/<goal ID>` yourself |
+
+Good to know:
+
+- `reject` at the gate goes back to `suite`, the work step before it. Use `--to impl` if the code has to change.
+- `done`, `reset` and `reject` do not stop a check that is running, for example during `accept`. If that is `trunk/land`, the work can still land after the command. The log says so. If pefleet ends at that moment, it says only that the answer of the check is lost, so look at the trunk yourself. Undo it with git if you do not want it.
+- If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on. If it was `accept` that ran it, the goal stays parked. Use `accept` again.
+- `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it. If `suite` has [several places](CONCEPTS.md#several-places), it blocks only one of them, and other goals can still run their `suite`. See [How long resources are held](CONCEPTS.md#how-long-resources-are-held).
+- A goal with `--after` starts when the other one has landed, from that result. If you use `done` on the other goal instead, the new one starts from work that is not on the trunk, and you are asked before it lands.
+- A goal that started from a tag, a commit or a detached HEAD has no branch to land on, and is parked when `land` begins. Stop the daemon, set `target` of the goal in `queue.json`, start the daemon, and use `continue`.

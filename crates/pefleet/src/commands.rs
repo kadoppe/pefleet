@@ -15,17 +15,25 @@ use serde_json::{Value, json};
 
 use crate::chain::{Chain, Halt};
 use crate::daemon::{Started, Stopped};
-use crate::drivers::{self, Presence};
-use crate::engine::{Engine, Failure, Refused, complain, now, say};
+use crate::drivers::{self, Presence, terminals};
+use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::settings::Settings;
 use crate::{
-    adopt, allow, author, daemon, doctor, facts, files, launch, list, opened, orchestrate,
-    queue_check, rounds, stop, times, tokens, wait,
+    adopt, allow, author, daemon, doctor, facts, files, history, launch, list, opened, orchestrate,
+    queue_check, rounds, state, stop, times, tokens, top, wait,
 };
 
-pub const USAGE: &str = include_str!("usage.txt");
+/// The help
+pub fn usage() -> String {
+    with_terminals(include_str!("usage.txt"))
+}
 
-const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend herdr|rex|tmux] [--ask-person] [--steps-file JSON | --pipeline NAME]";
+/// Put the names of the terminals into a text about the options.
+pub fn with_terminals(text: &str) -> String {
+    text.replace("{{terminals}}", &terminals::names("|"))
+}
+
+const ADD_USAGE: &str = "usage: add <id> <prompt> [--after a,b@STEP]... [--resources r,s]... [--timeout-min N] [--cwd DIR] [--base REF] [--branch NAME] [--agent-args ARGS] [--artifact PATH]... [--copy PATH]... [--setup CMD] [--backend {{terminals}}] [--ask-person] [--steps-file JSON | --pipeline NAME]";
 const ASK_PERSON_USAGE: &str = "usage: ask-person <id>... | --all";
 const OPENED_USAGE: &str = "usage: opened [--since 12h|2d|\"YYYY-MM-DD HH:MM\"] [--json]";
 const REJECT_USAGE: &str = "usage: reject <id> <feedback, or - to read standard input> [--to STEP]";
@@ -72,7 +80,9 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "next" => next(engine),
         "gates" => gates(engine),
         "opened" => show_opened(engine, rest),
+        "state" => show_state(engine, rest),
         "times" => show_times(engine, rest),
+        "top" => show_top(engine, rest),
         "wait" => wait_for_news(engine, rest),
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
@@ -98,6 +108,28 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "orchestrate" => orchestrate::run(engine, rest),
         "extension" => author::run(engine, rest),
         _ => Err(Failure::Usage),
+    }
+}
+
+fn show_top(engine: &Engine, rest: &[&str]) -> Done {
+    const USAGE: &str = "usage: top --from FILE [--still]";
+    let mut options = Options::of(rest);
+    let (mut from, mut still) = (None, false);
+    while let Some(option) = options.pop() {
+        match option {
+            "--still" => still = true,
+            "--from" => from = Some(options.value_of(option)?),
+            _ => return told(USAGE),
+        }
+    }
+    let Some(from) = from else {
+        return told(USAGE);
+    };
+    let from = engine.settings.here.join(from);
+    match top::run(&from, still, local_time) {
+        Ok(top::End::Left) => Ok(()),
+        Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
+        Err(why) => told(why),
     }
 }
 
@@ -259,7 +291,7 @@ pub fn separated(names: &str) -> Vec<&str> {
 fn new_goal(settings: &Settings, words: &[&str]) -> Result<Map, Failure> {
     let (id, prompt, options) = match words {
         [id, prompt, options @ ..] if !id.is_empty() && !prompt.is_empty() => (id, prompt, options),
-        _ => return told(ADD_USAGE),
+        _ => return told(with_terminals(ADD_USAGE)),
     };
     let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = ("", "", "");
@@ -367,7 +399,8 @@ fn add(engine: &Engine, words: &[&str]) -> Done {
     // The goal is added and checked under one lock. Nothing is written if there is a problem.
     let mut files_exist = |queue: &Queue| {
         let goal = queue.goals().last();
-        let mut missing = files::missing(&engine.settings, goal);
+        let missing = files::missing(&engine.settings, goal).into_iter();
+        let mut missing: Vec<String> = missing.map(|flaw| flaw.to_string()).collect();
         missing.extend(goal.and_then(|goal| launch::refusal(&engine.settings, goal)));
         if missing.is_empty() {
             return Ok(());
@@ -402,7 +435,8 @@ fn check(engine: &Engine) -> Done {
     need_queue(engine)?;
     let (_, found) = queue_check::inspect(engine)?;
     if !found.is_empty() {
-        return told(found.join("\n"));
+        let lines: Vec<String> = found.iter().map(files::Flaw::to_string).collect();
+        return told(lines.join("\n"));
     }
     // With the place, because it does not depend on the directory that the person is in
     say(&format!("OK: {}", engine.settings.home.display()));
@@ -415,7 +449,7 @@ fn check(engine: &Engine) -> Done {
 fn next(engine: &Engine) -> Done {
     need_queue(engine)?;
     let queue = engine.store.read()?;
-    for goal in queue.claimable(engine.settings.kernel.park_holds) {
+    for goal in queue.claimable(&engine.settings.kernel) {
         say(goal.id());
     }
     Ok(())
@@ -525,6 +559,39 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
     };
     say(table.trim_end_matches('\n'));
     Ok(())
+}
+
+/// Print how things are in the queue, as one JSON object for programs. If the queue cannot be read, the object says so
+/// too, because a program that asks again and again has nothing else to show.
+fn show_state(engine: &Engine, words: &[&str]) -> Done {
+    const USAGE: &str = "usage: state [--span 3h] [--work]";
+    let mut ask = state::Ask::default();
+    let mut words = Options::of(words);
+    while let Some(word) = words.pop() {
+        match word {
+            "--work" => ask.texts = true,
+            "--span" => match state::span(words.value_of(word)?) {
+                Some(span) => ask.span = span,
+                None => return told("--span has to be a time such as 30m, 3h or 7d"),
+            },
+            _ => return told(USAGE),
+        }
+    }
+    let settings = &engine.settings;
+    let past = history::since(&settings.home, 0).unwrap_or_else(|why| {
+        complain(&format!("pefleet: {why}. The past is missing"));
+        history::Past::default()
+    });
+    // After the history, so that a goal that moves meanwhile shows where it is, and not where it was.
+    let queue = match need_queue(engine) {
+        Ok(()) => engine.store.read(),
+        Err(Failure::Told(why)) => Err(why),
+        Err(other) => return Err(other),
+    };
+    let daemon = daemon::running(&settings.home);
+    let found = state::object(settings, queue.as_ref(), &past, daemon, now(), &ask);
+    say(&found.to_string());
+    queue.map(drop).map_err(Failure::Told)
 }
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {
@@ -751,6 +818,11 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
     let goal = queue.goal(&id).filter(parked);
+    if let Some(why) = goal.and_then(|goal| facts::without_terminal(&engine.settings, goal)) {
+        return told(format!(
+            "{id}: {why}. The goal stays parked. Repair its backend in queue.json first. If it had a worker, name the terminal of that one"
+        ));
+    }
     let alive = match goal.map(|goal| facts::presence(&engine.settings, goal)) {
         Some(Presence::Alive { .. }) => true,
         Some(Presence::Gone) | None => false,
@@ -886,13 +958,14 @@ fn adopted_note(settings: &Settings, goal: &Goal) -> Option<String> {
         return None;
     }
     let name = agent_name(goal.id());
-    let old = get(agent, "name");
-    let how = if truthy(old) {
-        let old = text(old);
-        format!("To give it its old name back: herdr agent rename {name} {old}")
-    } else {
-        format!("To take its name away: herdr agent rename {name} --clear")
+    let old = Some(get(agent, "name")).filter(|old| truthy(old)).map(text);
+    let terminal = settings.terminal(facts::backend(settings, goal))?;
+    let undo = terminal.handover()?.undo(&name, old.as_deref());
+    let what = match old {
+        Some(_) => "To give it its old name back",
+        None => "To take its name away",
     };
+    let how = format!("{what}: {undo}");
     Some(format!(
         "The agent {name} was taken over, so it keeps running. {how}"
     ))

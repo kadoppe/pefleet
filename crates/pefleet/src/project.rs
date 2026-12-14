@@ -1,15 +1,17 @@
-//! The files that a project brings for everybody who works on it: `.pefleet-project`, as committed on the base branch.
-//! They are programs and instructions to agents, so pefleet uses only a copy that the person has allowed, until they
-//! allow another one.
+//! The files that a project brings for everybody who works on it: `.pefleet-project`, as committed on the base branch,
+//! and `.worktreeinclude` beside it, which other tools read too. They are programs, instructions to agents, and names of
+//! files that agents get to see. So pefleet uses only a copy that the person has allowed, until they allow another one.
 //!
-//! A version is the ID of the git tree, which changes with every byte, name and executable bit in the directory. The
-//! copies are in `project/<version>/` in the directory of the queue, and `project/allowed.json` says which one counts.
+//! A version is the ID of the git tree, which changes with every byte, name and executable bit in the directory, and
+//! that of the file, as in `TREE+BLOB`. What does not exist is left out. The copies are in `project/<version>/` in the directory of the queue, and `project/allowed.json` says which one counts.
 //! To use it, git is not needed. Git only tells whether there is a new one.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process;
@@ -18,16 +20,20 @@ use pefleet_kernel::Time;
 use pefleet_kernel::json::{get, int};
 use serde_json::{Value, json};
 
-use crate::drivers::git::Repo;
+use crate::drivers::git::{Entry, Repo};
 
 /// In the repository
 pub const DIR: &str = ".pefleet-project";
 pub const SETTINGS: &str = "settings.conf";
 pub const SETUP: &str = "setup";
+/// At the top of the repository, and beside the others in a copy
+pub const INCLUDE: &str = ".worktreeinclude";
 
 /// In the directory of the queue, and in what a daemon keeps
 const COPIES: &str = "project";
 const RECORD: &str = "allowed.json";
+/// Beside the copy that a daemon keeps: the repository for which it was allowed
+const REPO: &str = "repo";
 
 pub fn copies(home: &Path) -> PathBuf {
     home.join(COPIES)
@@ -40,6 +46,8 @@ pub struct InUse {
     pub on: bool,
     /// The copy. Its name is the version.
     pub dir: Option<PathBuf>,
+    /// The repository for which it was allowed, as in [`Allowed`]
+    pub repo: Option<PathBuf>,
     /// Why there should be one, but cannot be used
     pub broken: Option<String>,
 }
@@ -126,6 +134,18 @@ impl Allowed {
         Ok(Some(dir))
     }
 
+    /// Or only the file beside it?
+    fn has_dir(&self) -> bool {
+        self.files.keys().any(|name| name != INCLUDE)
+    }
+
+    pub fn names(&self) -> Names {
+        Names {
+            dir: self.has_dir(),
+            include: self.files.contains_key(INCLUDE),
+        }
+    }
+
     /// As JSON would give it back, for a path that is not UTF-8
     fn is_for(&self, repo: &Path) -> bool {
         self.repo.to_string_lossy() == repo.to_string_lossy()
@@ -133,18 +153,59 @@ impl Allowed {
 }
 
 pub fn is_version(text: &str) -> bool {
-    [40, 64].contains(&text.len()) && text.bytes().all(|b| b.is_ascii_hexdigit())
+    let is_id =
+        |id: &str| [40, 64].contains(&id.len()) && id.bytes().all(|b| b.is_ascii_hexdigit());
+    text.split('+').count() <= 2 && text.split('+').all(is_id)
+}
+
+/// What a message is about: the directory, the file, or both
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Names {
+    pub dir: bool,
+    pub include: bool,
+}
+
+impl Names {
+    /// With the verb after it
+    pub fn with(self, one: &str, two: &str) -> String {
+        let verb = if self.dir && self.include { two } else { one };
+        format!("{self} {verb}")
+    }
+}
+
+impl fmt::Display for Names {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match (self.dir, self.include) {
+            (_, false) => write!(f, "{DIR}"),
+            (false, true) => write!(f, "{INCLUDE}"),
+            (true, true) => write!(f, "{DIR} and {INCLUDE}"),
+        }
+    }
 }
 
 /// The files to use: those of the daemon that runs, or else the allowed ones. `daemon` is what it keeps.
-pub fn in_use(home: &Path, daemon: Option<&Path>) -> Result<Option<PathBuf>, String> {
+/// With the repository for which they were allowed
+pub fn in_use(
+    home: &Path,
+    daemon: Option<&Path>,
+) -> Result<(Option<PathBuf>, Option<PathBuf>), String> {
     if let Some(daemon) = daemon {
-        return Ok(kept(daemon));
+        return Ok((kept(daemon), kept_repo(daemon)));
     }
     match Allowed::read(home)? {
-        Some(allowed) => allowed.copy(home),
-        None => Ok(None),
+        Some(allowed) => Ok((allowed.copy(home)?, Some(allowed.repo))),
+        None => Ok((None, None)),
     }
+}
+
+/// Note the repository in what a daemon keeps. The person may allow the files of another one while it runs.
+pub fn keep_repo(daemon: &Path, repo: &Path) -> io::Result<()> {
+    fs::write(daemon.join(COPIES).join(REPO), repo.as_os_str().as_bytes())
+}
+
+pub fn kept_repo(daemon: &Path) -> Option<PathBuf> {
+    let repo = fs::read(daemon.join(COPIES).join(REPO)).ok()?;
+    Some(OsString::from_vec(repo).into())
 }
 
 /// The copy of the project among the files that a daemon keeps
@@ -206,7 +267,7 @@ pub fn unchanged(dir: &Path, recorded: &BTreeMap<String, String>) -> Result<(), 
     if let Some(file) = files.iter().find(other) {
         return wrong(&file.path, "is not what you have allowed any more");
     }
-    let single = [SETTINGS, SETUP].map(String::from).into_iter();
+    let single = [SETTINGS, SETUP, INCLUDE].map(String::from).into_iter();
     let mut names: Vec<String> = single.filter(|name| dir.join(name).exists()).collect();
     names.extend(DIRS.iter().flat_map(|kind| names_below(dir, kind)));
     let litter = |part: &str| ["__pycache__", ".DS_Store"].contains(&part);
@@ -357,10 +418,70 @@ fn assignment<'a>(
 /// What is on the base branch
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
-    /// `None` if the directory does not exist there
+    /// `None` if there is neither the directory nor the file
     pub version: Option<String>,
+    /// The tree of the directory. `allow` says what is wrong if it is something else.
+    pub dir: Option<String>,
+    /// The content of the file
+    pub include: Option<String>,
+    /// Is there something else under the name of the file, such as a link? It is for other tools too, so that is no
+    /// mistake. pefleet goes on without it.
+    pub odd_include: bool,
     pub reference: String,
     pub commit: String,
+}
+
+impl Found {
+    fn new(entries: Vec<Entry>, reference: &str, commit: String) -> Found {
+        let (mut dir, mut include, mut odd_include) = (None, None, false);
+        for Entry { mode, id, path } in entries {
+            if path == Path::new(DIR) {
+                dir = Some(id);
+            } else if mode.starts_with("100") {
+                include = Some(id);
+            } else {
+                odd_include = true;
+            }
+        }
+        let ids: Vec<&str> = [&dir, &include]
+            .into_iter()
+            .flatten()
+            .map(|id| &**id)
+            .collect();
+        Found {
+            version: (!ids.is_empty()).then(|| ids.join("+")),
+            dir,
+            include,
+            odd_include,
+            reference: reference.into(),
+            commit,
+        }
+    }
+
+    pub fn names(&self) -> Names {
+        Names {
+            dir: self.dir.is_some(),
+            include: self.include.is_some(),
+        }
+    }
+
+    /// What is different from the version that has been allowed
+    fn changes(&self, allowed: &Allowed) -> Names {
+        let ids: Vec<&str> = allowed
+            .version
+            .iter()
+            .flat_map(|it| it.split('+'))
+            .collect();
+        let before = allowed.names();
+        let differs = |now: &Option<String>, before: bool| match now {
+            Some(id) => !ids.contains(&&**id),
+            None => before,
+        };
+        Names {
+            dir: differs(&self.dir, before.dir),
+            include: differs(&self.include, before.include),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -373,7 +494,7 @@ pub struct Look {
     pub found: Result<Found, String>,
 }
 
-/// Look for the directory on the base branch. `None` outside of a repository.
+/// Look for the files on the base branch. `None` outside of a repository.
 pub fn look(repo: Repo, base: &str) -> Result<Option<Look>, String> {
     let Some(lead) = repo.lead(base)? else {
         return Ok(None);
@@ -383,13 +504,8 @@ pub fn look(repo: Repo, base: &str) -> Result<Option<Look>, String> {
         .commit
         .ok_or_else(|| format!("there is no commit {base}"))
         .and_then(|commit| {
-            // Not only directories. `allow` says what is wrong with something else.
-            let entry = repo.entry(&commit, DIR)?;
-            Ok(Found {
-                version: entry.map(|entry| entry.id),
-                reference: base.into(),
-                commit,
-            })
+            let entries = repo.at_top(&commit, &[DIR, INCLUDE])?;
+            Ok(Found::new(entries, base, commit))
         });
     Ok(Some(Look {
         repo: lead.common,
@@ -404,12 +520,13 @@ pub enum Standing {
     /// The project has no such files.
     None,
     Same,
-    /// Nothing has been allowed yet.
+    /// Nothing has been allowed yet, or not more than the file beside the directory. Without the directory, nobody has
+    /// to do anything: then there is only that file, which may be there for other tools.
     New(Found),
-    /// Another version has been allowed.
-    Changed(Found),
-    /// The directory is gone.
-    Gone(Found),
+    /// Another version has been allowed. With what is different
+    Changed(Found, Names),
+    /// All of it is gone. With what it was
+    Gone(Found, Names),
     /// What has been allowed belongs to this other repository.
     Elsewhere(PathBuf),
     /// Git cannot tell.
@@ -425,21 +542,33 @@ pub fn standing(repo: Repo, base: &str, allowed: Option<&Allowed>) -> Standing {
         Ok(None) => return Standing::Unknown("there is no repository here, or no git".into()),
         Err(why) => return Standing::Unknown(why),
     };
-    if let Some(allowed) = allowed.filter(|allowed| !allowed.is_for(&look.repo)) {
+    let elsewhere = allowed.filter(|allowed| !allowed.is_for(&look.repo));
+    if let Some(allowed) = elsewhere.filter(|allowed| allowed.has_dir()) {
         return Standing::Elsewhere(allowed.repo.clone());
     }
+    // Patterns alone stop nobody, and they are not used in another repository.
+    let allowed = allowed.filter(|_| elsewhere.is_none());
     let found = match look.found {
         Ok(found) => found,
         // As without a project. Whatever needs the branch says that it is not there.
         Err(_) if allowed.is_none() && !look.has_commit => return Standing::None,
         Err(why) => return Standing::Unknown(why),
     };
-    match (&found.version, allowed.and_then(|it| it.version.as_ref())) {
-        (None, None) => Standing::None,
-        (Some(_), None) => Standing::New(found),
-        (None, Some(_)) => Standing::Gone(found),
-        (Some(now), Some(then)) if now == then => Standing::Same,
-        (Some(_), Some(_)) => Standing::Changed(found),
+    let Some(allowed) = allowed else {
+        return match found.version {
+            None => Standing::None,
+            Some(_) => Standing::New(found),
+        };
+    };
+    if found.version == allowed.version {
+        return Standing::Same;
+    }
+    let names = found.changes(allowed);
+    match &found.version {
+        None => Standing::Gone(found, names),
+        // The checks of the team must not be missing without anybody noticing.
+        Some(_) if found.dir.is_some() && !allowed.has_dir() => Standing::New(found),
+        Some(_) => Standing::Changed(found, names),
     }
 }
 
@@ -466,6 +595,23 @@ mod tests {
         ];
         let expected = expected.map(|(name, value)| (name.to_string(), value.into()));
         assert_eq!(values, Ok(Values::from(expected)));
+    }
+
+    #[test]
+    fn a_version_has_one_or_two_ids() {
+        let id = "0123456789abcdef0123456789abcdef01234567";
+        assert!(is_version(id) && is_version(&format!("{id}+{id}")));
+        for wrong in [
+            "",
+            "+",
+            "..",
+            &id[1..],
+            &format!("{id}+"),
+            &format!("+{id}"),
+        ] {
+            assert!(!is_version(wrong), "{wrong}");
+        }
+        assert!(!is_version(&format!("{id}+{id}+{id}")));
     }
 
     #[test]

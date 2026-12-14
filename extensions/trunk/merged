@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Check that the branch of the goal contains the branch it is meant for, the trunk. That one can move at any
-# time. This check is apart from trunk/land so that merging it once more does not use up the fix for other
-# problems.
+# Check: the branch of the goal contains the branch it is meant for, the trunk. That one can move at any time. This
+# check is apart from trunk/land so that merging it once more does not use up the fix for other problems.
 set -uo pipefail
 person() { printf '%s\n' "$*"; exit 20; }
 target="${PEFLEET_GOAL_TARGET:-}"; branch="${PEFLEET_GOAL_BRANCH:-}"

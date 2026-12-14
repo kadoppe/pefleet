@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
+# Check: the worker has started another agent during this step, to review its work. A review from before the step,
+# for example before a rejection, does not count.
 # pefleet-needs: jq
-# Check that the worker started another agent during this step, to review its work. A review from before
-# the step, for example before a rejection, does not count.
 #   PEFLEET_REVIEW_AGENT   the type of agent that has to run. Empty: any agent, whatever its task was
 set -uo pipefail
 : "${PEFLEET_REVIEW_AGENT:=}"

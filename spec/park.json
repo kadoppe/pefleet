@@ -156,6 +156,50 @@
     "refuse": {"kind": "no", "text": "a needs resources that another goal holds (res:db). Try again when they are free"}
   },
   {
+    "name": "a parked goal and one at work hold the same resource, after park_holds was turned on: the first one has to wait",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "resources": ["db"]
+        },
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "alive": true, "token": "t2"},
+    "refuse": {"kind": "no", "text": "a needs resources that another goal holds (res:db). Try again when they are free"}
+  },
+  {
+    "name": "the number of places was lowered, and another parked goal holds the resource too: one of them can go on",
+    "config": {"places": {"db": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "prompted_step": 0,
+          "park_reason": "why",
+          "parked_at": 9000,
+          "resources": ["db"]
+        },
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "alive": true, "token": "t2"},
+    "change": {"a": {"set": {"status": "launching", "token": "t2", "nudges": 0}, "unset": ["park_reason"]}},
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}]
+  },
+  {
     "name": "the worker is gone at the first step: a fresh start",
     "now": 10000,
     "queue": {

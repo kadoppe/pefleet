@@ -269,6 +269,20 @@
     "do": [{"log": "INFO a: the launch was put off"}]
   },
   {
+    "name": "the launch was put off, and a parked goal holds the resource too, after the number was lowered: the goal keeps its place",
+    "config": {"places": {"db": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "launching", "resources": ["db"]},
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "launch_put_off", "goal": "a"},
+    "change": {"a": {"set": {"status": "waiting", "reserved": true}}},
+    "do": [{"log": "INFO a: the launch was put off"}]
+  },
+  {
     "name": "a person has reset the goal before the launch was put off",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending", "marked_by_human_at": 9}]},

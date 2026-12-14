@@ -79,6 +79,8 @@ tests/cargo.sh --locked        # or cargo test --workspace --locked
 shellcheck path/to/script    # every script that you changed. tests/run.sh and tests/extensions.sh need -x -S warning
 ```
 
+The tests of the package for Ubuntu and Debian need `dpkg-deb`. Where it is missing, as on most Macs, they pass without testing anything, and only `--nocapture` shows that. CI has it on Linux. `packaging/try-deb.sh` installs and removes a package in a container, as the release workflow does. Its first lines say how to start it.
+
 GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
 ## What a change needs
@@ -89,7 +91,7 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
-- **The README**, if something in it is no longer true or is missing. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
+- **The documentation**, if something in it is no longer true or is missing. Each subject has one page in `docs/`, and the table in the [README](README.md#documentation) says which. Commands, options, settings and keys of `queue.json` are in [docs/REFERENCE.md](docs/REFERENCE.md), and a new one also needs a word on the page about its subject. Change the README only if the installation, the quick start or what pefleet is in a sentence has changed, or for a new page. Do not rename a heading without need, because links and the skills use it. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).
 
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough.
@@ -202,8 +204,8 @@ This is for the maintainer. **A version is one commit.** That commit is pushed a
 
    If this fails, see what GitHub has before you go on: `git fetch origin && git merge-base --is-ancestor "$commit" origin/main && echo there`. If it says `there`, only the tag is missing, so go on with `git tag`, or with the last push if the tag exists here. If it does not, and the reason is that `main` has moved on at GitHub, undo the release with `git revert "$commit"`, which also brings the files back. Then pull and begin again.
 
-6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, a version without a section in the changelog, and a commit that still has files in `changelog.d/`. Otherwise it builds and tests, and creates a draft. Read the draft when the run is green.
-7. Publish the draft. Before that, nobody can download the archives without an account.
+6. The tag starts the workflow "Release". It refuses a tag that does not fit the version, a version without a section in the changelog, and a commit that still has files in `changelog.d/`. Otherwise it builds and tests, installs the packages for Ubuntu and Debian once, and creates a draft. Read the draft when the run is green.
+7. Publish the draft. Before that, nobody can download the archives and packages without an account.
 8. Update the formula in the tap, the repository `homebrew-tap` of the same owner. From the top of this repository, with the path of your clone of the tap:
 
    ```bash
@@ -216,3 +218,39 @@ This is for the maintainer. **A version is one commit.** That commit is pushed a
 **If something is wrong before step 7,** delete the draft and the tag, here and on GitHub. Repair it in a commit on top of the release commit, and tag that one. If `main` has moved on, do this on a branch that starts at the release commit, and merge it into `main` afterwards. **After step 7,** only a new version can repair it, because people have the checksums.
 
 To try the workflow without a release, start it by hand on GitHub. It then builds and tests, and makes no draft.
+
+## Files
+
+```text
+crates/pefleet-kernel/       the rules: what happens to a queue of goals
+crates/pefleet/              the program around them. Its tests/layers.rs says which module may use which,
+                             and tests/outside/ has tests for the whole program
+spec/                        the rules as data, for any implementation
+extensions/                  checks, watchers and conditions for gates that come with pefleet
+pipelines/, prompts/         pipelines and their requests
+claude-plugin/               the skills for Claude Code
+.claude-plugin/              makes this repository a place to install them from
+docs/PATTERN.md              the design and its reasons
+docs/ARCHITECTURE.md         the layers of the program, and where something new goes
+docs/                        the other pages are for users. The table in README.md says what is where
+CONTRIBUTING.md              how to report a problem, how to build and test, and what a change needs
+SECURITY.md                  how to report a vulnerability, and what counts as one
+CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
+CHANGELOG.md                 what is new in each version
+changelog.d/                 what is new since the last one, one file per change
+examples/queue.sample.json   a sample queue for a made-up project
+examples/verdict-adapter.sh  a sample adapter for a made-up review tool
+packaging/                   what a release needs, with the Homebrew formula and the package for Ubuntu and Debian
+tests/cargo.sh               runs the tests in Rust, several programs side by side
+tests/run.sh                 more tests for the whole program, in bash
+tests/extensions.sh          tests for the scripts in extensions/, without pefleet
+tests/lib.sh                 what these two share
+tests/fake-herdr             stand-in for the herdr CLI and the agent
+tests/fake-rex               stand-in for the rex CLI
+tests/fake-tmux              stand-in for tmux
+tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux
+tests/fake-gh                stand-in for the GitHub CLI
+tests/fake-ps                stand-in for ps
+tests/fake-stty              stand-in for stty
+tests/fake-notify            stand-in for the notification program
+```
