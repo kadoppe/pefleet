@@ -27,7 +27,13 @@ fn settings_without_a_file() {
     assert_eq!(settings.home, start.dir.join(".pefleet"));
     assert_eq!(settings.queue, start.dir.join(".pefleet/queue.json"));
     assert_eq!(settings.dir, root().canonicalize().unwrap());
-    assert_eq!(settings.kernel, pefleet_kernel::Config::default());
+    // The only thing here that no default can say
+    let of_goals = start.dir.join(".pefleet/goals/{{id}}");
+    let kernel = pefleet_kernel::Config {
+        goal_state: of_goals.to_str().unwrap().into(),
+        ..pefleet_kernel::Config::default()
+    };
+    assert_eq!(settings.kernel, kernel);
     assert_eq!(settings.tick, Duration::from_secs(20));
     assert!(loaded.environment.is_empty());
     // With this, pefleet.sh marked its daemon. Checks must not see it.
