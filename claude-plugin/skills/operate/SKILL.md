@@ -86,7 +86,7 @@ If the goal has passed that point, do not send it back for this. All later steps
 | A check was broken or got no answer, for example from GitHub | The work may be fine, so do not send the worker back. Find the cause. When it is gone, `accept` runs the checks again |
 | The worker is still busy, or got the last request after all | Leave it. `wait` reports `ready` when it has finished |
 | It is finished after all, and was parked only because of a timeout, a stall or the like | Look at the result, then `accept` |
-| The request was too long, or its size is named as a possible cause | Shorten what makes it long, and keep that part in a file that the text names. See "A request that is too long" in the documentation. Then `continue` |
+| The request was too long, or its size is named as a possible cause | Shorten what makes it long, and keep that part in a file that the text names. If that is the prompt of the goal or its feedback, stop the daemon and shorten it in `queue.json`. Then `continue` |
 | It stopped halfway, or on the wrong track within the step | `continue` with what to do differently |
 | The mistake was made in an earlier step | `reject --to` that step, with what is wrong and what right looks like. Without `--to` it goes back one work step |
 
