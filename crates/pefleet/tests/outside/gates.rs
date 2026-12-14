@@ -197,18 +197,21 @@ fn a_change_of_documents_opens_a_gate_and_anything_else_waits() {
             s.behave(id, &format!("commit:{file}"));
         }
         let _daemon = s.daemon();
-        let waits = |id: &str| s.goal(id)["conditions"]["state"] == "person";
-        s.wait_until("all have arrived", || {
-            s.status("a") == "done" && waits("b") && waits("c")
+        // pefleet writes the queue first, and then the log.
+        s.wait_until("the log has all three answers", || {
+            let log = s.log();
+            [
+                " (gate/docs: 1 line in 1 document)",
+                "GATE b: waiting for a person at 2/2 look (gate/docs: src/b.rs is no document)",
+                "(gate/docs: rules/c.md is protected)",
+            ]
+            .iter()
+            .all(|answer| log.contains(answer))
         });
-        let log = s.log();
-        assert!(log.contains(" (gate/docs: 1 line in 1 document)"), "{log}");
-        let no = "GATE b: waiting for a person at 2/2 look (gate/docs: src/b.rs is no document)";
-        assert!(log.contains(no), "{log}");
-        assert!(
-            log.contains("(gate/docs: rules/c.md is protected)"),
-            "{log}"
-        );
+        assert_eq!(s.status("a"), "done");
+        for id in ["b", "c"] {
+            assert_eq!(s.goal(id)["conditions"]["state"], "person", "{id}");
+        }
     });
 }
 
