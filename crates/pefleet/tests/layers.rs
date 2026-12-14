@@ -32,7 +32,7 @@ const LAYERS: &[&[&str]] = &[
     // Drivers: carry out what they are told. What they need to know comes from the caller
     &["drivers"],
     // Setting: where the state is and what the person has set. Picks the drivers
-    &["files", "place", "project", "settings"],
+    &["files", "place", "project", "queues", "settings"],
     // Facts: find out what the kernel asks for, without judging it
     &["checks", "extension", "facts", "request"],
     // Orchestrator: carries out the decisions of the kernel
@@ -51,15 +51,25 @@ const LAYERS: &[&[&str]] = &[
         "verdicts",
     ],
     // Commands: what a person types and reads. First what other commands may use
-    &["list", "opened", "options", "state", "times", "wait"],
-    &["adopt", "allow", "author", "doctor", "orchestrate", "top"],
+    &[
+        "insights", "list", "opened", "options", "state", "times", "wait",
+    ],
+    &[
+        "adopt",
+        "allow",
+        "author",
+        "change",
+        "doctor",
+        "orchestrate",
+        "top",
+    ],
     &["commands"],
 ];
 
 /// Modules that may use less than their row says: the module, and all that it may use of pefleet.
 const ONLY: &[(&str, &[&str])] = &[
     // It shows an object that anybody can read. What a view needs has to be in there, so that others can build one too
-    ("top", &["screen", "state"]),
+    ("top", &["screen"]),
 ];
 
 /// The files in `drivers/` that know one tool each. A directory with the same name belongs to the file.
@@ -98,28 +108,7 @@ const NAMED: &[(&str, usize)] = &[
 ];
 
 /// Who uses something against the rules: the module, what it uses, and why that is so
-const EXCEPTIONS: &[(&str, &str, &str)] = &[
-    (
-        "adopt",
-        "commands",
-        "both read the same options, which have no module of their own yet",
-    ),
-    (
-        "author",
-        "commands",
-        "it shares the options, the type of the answer and two helpers, which have no module of their own yet",
-    ),
-    (
-        "doctor",
-        "commands",
-        "it answers like every command, and the type for that is there",
-    ),
-    (
-        "orchestrate",
-        "commands",
-        "it shares the type of the answer and two helpers, which have no module of their own yet",
-    ),
-];
+const EXCEPTIONS: &[(&str, &str, &str)] = &[];
 
 const HERE: &str = "crates/pefleet/tests/layers.rs";
 const PROGRAM: &str = "crates/pefleet/src/";
@@ -593,14 +582,15 @@ fn the_view_knows_only_the_object_and_the_screen() {
         ("\nuse crate::engine::now;", "`engine`"),
         ("\nuse crate::{screen::Grid, store::Store};", "`store`"),
         ("\nuse super::super::settings;", "`settings`"),
+        ("\nuse crate::state::Watcher;", "`state`"),
         ("\nuse pefleet_kernel::Queue;", "`pefleet_kernel`"),
     ] {
         assert_told(
             &told(file, text),
-            &["top/panels.rs:2", what, "`screen` and `state`"],
+            &["top/panels.rs:2", what, "only use `screen`"],
         );
     }
-    let fine = "use super::object::text;\nuse crate::{screen::Grid, state::Watcher, top::full};";
+    let fine = "use super::object::text;\nuse crate::{screen::Grid, top::full};";
     assert!(told(file, fine).is_empty());
 }
 

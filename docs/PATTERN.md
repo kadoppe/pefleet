@@ -183,7 +183,16 @@ is read again for every decision.
 
 A goal that was parked because its next step could not begin has not crashed. Parking is an ordinary
 decision with its reason in the queue. The round takes everything that ended without a decision for a
-crash. That includes a goal that could not be parked because the queue could not be written.
+crash.
+
+**A queue that cannot be written.** A full disk stops all goals at once, so it is no fault of one of
+them. What matters is what was under way. If nothing has happened yet, the decision is dropped, and the
+next round makes it again. But an answer, such as "the prompt has arrived", exists only in the memory of
+the process. Without it, the goal would stay `launching`, and nobody could tell whether its worker has
+the prompt. So the process keeps the answer and tries again until it is written. Nothing is started
+or sent twice. Facts such as the commit of the branch are looked up again, because the work may have
+changed meanwhile. A person hears of it once, and so does the log. A full disk does not take an
+entry either, so the log gets another one when it is over, with the reason.
 
 ## How completion is decided
 
@@ -1080,6 +1089,37 @@ is no option for the mark when a goal is added, so that an agent that adds goals
 No rule sets it either. That only a person uses the command is an agreement, as with approving a gate: the
 orchestrator cannot tell a worker with a shell from a person.
 
+### Changing goals that are in the queue
+
+Plans change while a queue runs: a goal turns out to need another one first, or something new is more pressing.
+Stopping the daemon and editing the file works, but whatever another command writes in between is lost, and an edit of
+the order can look harmless and drop a goal. So a change is a decision like any other, under the same lock, and all
+parts of it are made together or not at all.
+
+Dependencies end with the start. They answer two questions: when a goal may start, and what its branch starts from.
+Once there is a branch, both are settled, and accepting another dependency would promise something that does not
+happen. The prompt ends there too, because the worker has it. Taking a dependency away is allowed at any time all the
+same. The entry of a started goal means nothing any more, but one that names a goal which is gone makes the whole queue
+invalid, so there has to be a way to repair that. For the same reason, a change is refused only for problems that it
+brings in, and not for those that are there already.
+
+Steps end one after the other, when they begin. What a worker has been given stays, because its work is there and the
+record of the goal counts on it. A step that a goal only waits for can go, and that matters most: the goal may be waiting
+hours for the turn at a step that nobody wants any more. It then arrives at what comes next, with the commit it had.
+Nobody asks whether a waiting goal has begun its step, so the record has to say it. Where it cannot, for example after a
+goal was parked there, the step counts as begun. An unneeded step costs time, a dropped one can cost work.
+
+The new steps come from a pipeline and not from a command that drops one, so the next goal gets the same ones. pefleet
+does not know which pipeline a goal came from, and the last begun step that both have says where to go on.
+
+A place does not end with the start, because it also decides who gets a slot or a resource next among goals under way.
+It is relative to other goals and no number, for the reason given for urgent goals: numbers have to be looked up, and
+they shift while the orchestrator adds and removes goals.
+
+Whoever keeps putting goals first can keep another one waiting for ever. Nothing prevents that, since the person decides,
+but nobody remembers who was passed last week. So the queue counts it for each goal and shows it where the next decision is
+made. Only what a person does counts. A goal that is passed because of the rules of the line has not lost its place.
+
 ### What happened between steps
 
 When running on Herdr, the first step completed unattended and the goal stopped at its gate, but the
@@ -1477,6 +1517,37 @@ those that were taken over. A number that is known to be too small is more usefu
 wrong.
 
 No rule depends on these numbers, so a damaged record never stops a goal.
+
+### What holds up the others
+
+Sums do not say what to change. On the afternoon for which this was worked out by hand, the step with the
+largest sum was the implementation. But up to six of these ran side by side, and nobody waited for them. What
+finished work waited for was a short step that only one goal could do at a time: all tests. Half of that time
+was a first run before the review, which a later step repeated, and which had changed nothing in ten of ten
+goals. Other simple rules were wrong too:
+
+- **"All slots are taken, so allow more workers."** They are always taken while there is something to start. With
+  more workers, the line for the tests grew from two goals to ten.
+- **"The resource was free for 40% of the time, so it is not scarce."** Goals came in bunches, and waited all the
+  same.
+- **"People took longer than the tests."** They did, but hardly a goal under way stood still because of that. In
+  the morning of the same day, they were what everything waited for. So there is no single answer for a whole day.
+
+What helps is to go from one change to the next and to ask each time: which goals under way wait, for what, and
+who has it? For that, sums are not enough. So the orchestrator also writes a history beside the queue, with a
+line for each move. Nothing is decided by it, and it keeps goals that are gone from the queue. The analysis only
+says what happened. It does not foretell what a change saves: one attempt to replay a day with other settings
+was off by almost half.
+
+It suggests something only where the answer is known, and says what can be wrong with it. Everything else gets a
+number. A person at a gate, a check that often asks for a fix, or a goal that was sent back has reasons that no
+record shows.
+
+**How to use it.** Look at a period in which you worked as usual. Change one thing, and write down when and why.
+Leave it until about ten goals have started and landed, and for at least two days: goals that wait in the same
+line are not independent, so one bad hour looks like ten slow goals. Then look again, and keep the change or take
+it back. On the day above, four changes came within two and a half hours, and nobody can tell what each of them
+did.
 
 ### What the work costs
 

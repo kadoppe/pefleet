@@ -21,7 +21,7 @@ commands  ──▶  orchestrator  ──▶  kernel
 | Kernel | `crates/pefleet-kernel` | The rules: what an event does to the queue, and what has to be done then | Files, clocks, processes, the environment, any tool |
 | Orchestrator | `crates/pefleet/src`, see below | How to carry out a decision of the kernel and come back with the answer | Which terminal or agent it deals with. The rules belong to the kernel |
 | Drivers | `crates/pefleet/src/drivers` | One tool each. `mod.rs` has the traits and the types that they share | The queue, and what a goal is in the middle of. They do not read the environment or the settings by themselves, but get both from the caller |
-| Commands | `main.rs`, `commands.rs`, and a module for each larger command | What a person types and reads | Nothing is further out, so no module of another layer may use these |
+| Commands | `main.rs`, `commands.rs`, a module for each larger command, and `options.rs` with what they share | What a person types and reads | Nothing is further out, so no module of another layer may use these |
 
 Some files in `drivers/` are no drivers but helpers that the other layers may use as well: `program.rs`
 runs any program, `delivery.rs` starts a worker and gives it a request through any `Terminal`,
@@ -68,20 +68,26 @@ This is what keeps it free of input and output:
 | `verdicts.rs` | Verdicts on gates from other programs |
 | `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
 | `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
-| `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. Nothing is decided by it |
+| `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. This is only the file. What its lines say about the past is in `past.rs` of the kernel. Nothing is decided by it |
 | `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, the terminals from the table in `drivers/terminals.rs`. It knows the agent by name |
+| `queues.rs` | The notes about the queues of a user, and the settings of each of them |
 | `values.rs` | Reading a setting as a number, a path and so on. The drivers of terminals use it too, for their own settings |
 | `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
 | `queue_check.rs` | Whether the queue is valid, whether the files and terminals it names exist, and whether its extensions are executable |
 | `stop.rs` | Being told to end |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
-Three things hold for all of them:
+Four things hold for all of them:
 
 - **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Only `init`
-  writes the file directly, to create it.
+  writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
+  whether that works again.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.
+- **An answer waits until it can be written.** If the queue cannot be read or written, `Engine::ask` tries again
+  as long as it takes, without the lock, and finds the facts out anew. `Event::is_answer` says for which events.
+  The others fail, and the next round or the person asks again. So an event of that kind does not go to
+  `Engine::settle` directly.
 - **Nothing slow happens under the lock**, so a goal can change while something runs. Most answers carry
   the `Stamp` of the goal from before, and do not count if the goal has moved on. The answer of a check
   carries the name of its run instead. What a launch has made is recorded in any case.
@@ -96,8 +102,9 @@ Three things hold for all of them:
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
 | A command | `commands::run`, `usage.txt`, [REFERENCE.md](REFERENCE.md#commands) and the page about its subject. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
-| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `screen.rs` is the terminal of the person, with its keys |
+| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `commands.rs` gives `top.rs` the `Watcher` of `state.rs` as a function that looks at the queue, one for each queue. Several objects become one in `top/all.rs`, so a panel seldom has to know how many queues there are. `screen.rs` is the terminal of the person, with its keys |
 | Something that a program wants to show about the queue | A key in `state.rs`, with its meaning in [REPORTS.md](REPORTS.md#the-whole-queue-for-other-programs). What follows from the queue alone is worked out in the kernel, like who waits for whom in `waits.rs` |
+| Something that follows from the past | A finding in the kernel's `insights.rs`, with a case in `spec/insights.json`. It gets the history as `past.rs` has read it. The words for it, and the names of settings, are in the command `insights.rs` |
 | A setting | `DEFAULTS` and `Settings` in `settings.rs`, or the `KIND` of the terminal if only that one has it. Also [REFERENCE.md](REFERENCE.md#settings), the page about its subject, and `crates/pefleet/tests/texts/environment.txt`. If a rule needs it, it also goes into the kernel's `Config` |
 | A pipeline or a request | `pipelines/` or `prompts/` |
 
@@ -119,4 +126,4 @@ Do not take these as examples.
 - Only preparing, inspecting and removing a worktree is behind the trait `Workspace`. For other questions,
   several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
-  writes the empty queue. `adopt.rs` uses its helpers.
+  writes the empty queue.

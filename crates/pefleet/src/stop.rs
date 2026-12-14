@@ -66,6 +66,25 @@ fn listen_to(signal: libc::c_int, flags: libc::c_int) {
     }
 }
 
+/// Do something, such as starting a thread, while this thread gets no signal that pefleet listens to. A thread that starts
+/// meanwhile never gets one, so it goes to another, and interrupts what that one waits for.
+pub fn without_signals<T>(work: impl FnOnce() -> T) -> T {
+    // SAFETY: sigset_t is plain data, which sigemptyset fills in. All pointers are valid for the time of the calls.
+    let before = unsafe {
+        let (mut ours, mut before): (libc::sigset_t, libc::sigset_t) = std::mem::zeroed();
+        libc::sigemptyset(&mut ours);
+        for signal in SIGNALS.into_iter().chain([libc::SIGQUIT]) {
+            libc::sigaddset(&mut ours, signal);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &ours, &mut before);
+        before
+    };
+    let result = work();
+    // SAFETY: `before` is what the system said about this thread.
+    unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &before, std::ptr::null_mut()) };
+    result
+}
+
 /// What a shell reports for a program that the signal has ended
 pub fn exit_code() -> i32 {
     128 + SIGNAL.load(Ordering::Relaxed)

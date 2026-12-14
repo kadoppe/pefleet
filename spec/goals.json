@@ -1038,5 +1038,66 @@
       }
     },
     "do": [{"log": "MARK a: set to pending by a person"}]
+  },
+  {
+    "name": "a goal is added ahead of all others",
+    "config": {"max_parallel": 1},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "z", "prompt": "do z", "status": "done"},
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "c", "prompt": "do c", "status": "pending", "passed": 1}
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending"}, "place": "first"},
+    "added": [{"id": "a", "prompt": "do a", "status": "pending"}],
+    "order": ["z", "a", "b", "c"],
+    "change": {"c": {"set": {"passed": 2}}},
+    "do": [
+      {"reply": "Added a"},
+      {"log": "CHANGE a: added ahead of b, c"},
+      {"reply": "a is now ahead of b, c (passed 2 times now)"},
+      {"reply": "Waiting for: slot"}
+    ]
+  },
+  {
+    "name": "a goal is added ahead of one other",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "b", "prompt": "do b", "status": "pending"}, {"id": "c", "prompt": "do c", "status": "pending"}]
+    },
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending"}, "place": {"ahead_of": "c"}},
+    "added": [{"id": "a", "prompt": "do a", "status": "pending"}],
+    "order": ["b", "a", "c"],
+    "change": {"c": {"set": {"passed": 1}}},
+    "do": [
+      {"reply": "Added a"},
+      {"log": "CHANGE a: added ahead of c"},
+      {"reply": "a is now ahead of c"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "there is nobody to be ahead of",
+    "now": 10000,
+    "queue": {"goals": [{"id": "z", "prompt": "do z", "status": "done"}]},
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending"}, "place": "first"},
+    "added": [{"id": "a", "prompt": "do a", "status": "pending"}],
+    "do": [{"reply": "Added a"}, {"reply": "The next round starts it (use run or tick if no daemon is running)"}]
+  },
+  {
+    "name": "ahead of a goal that is done: nothing is added",
+    "now": 10000,
+    "queue": {"goals": [{"id": "b", "prompt": "do b", "status": "done"}]},
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending"}, "place": {"ahead_of": "b"}},
+    "refuse": {"kind": "no", "text": "b is done"}
+  },
+  {
+    "name": "ahead of a goal that is not there",
+    "now": 10000,
+    "queue": {"goals": []},
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending"}, "place": {"ahead_of": "b"}},
+    "refuse": {"kind": "no", "text": "no such goal: b"}
   }
 ]

@@ -1,6 +1,6 @@
 # The rules of pefleet as data
 
-Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller.
+Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means.
 The cases belong to no programming language, so that another implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
 Three rules that are easy to miss:
@@ -13,7 +13,7 @@ Three rules that are easy to miss:
 
 ## A case
 
-Every file except `states.json`, `views.json` and `problems.json` is an array of cases:
+Every file except `states.json`, `views.json`, `problems.json` and `insights.json` is an array of cases:
 
 ```json
 {
@@ -34,6 +34,7 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 | `queue` | `queue.json` before the event |
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
+| `order` | The IDs of all goals afterwards, if they are in another order. Without it the order has to stay |
 | `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
@@ -67,6 +68,8 @@ A case gives `seen` only if it is about an old answer. Otherwise the test fills 
 the record goes away, and the log says so. Nothing else happens.
 
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
+
+`change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.
 
 `conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
 that sender, or is not `asking` any more, the answer is `stale`.
@@ -154,6 +157,22 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 | `problems` | The lines that `check` prints, in this order. As long as there are any, no round runs and no goal is added. `null` if the queue is too far from what is expected to look for them |
 | `branch_clashes` | The lines about goals that would work on the same branch. Only `add` and `check` report these |
 | `unreadable` | Why most commands refuse the queue, whether or not `check` finds problems: a key has a value of the wrong type, or something in the array is no goal at all. This is the text of the kernel. The executable puts "cannot read queue.json: " before it if it does not begin with that. A case without it expects that they accept the queue, if its `problems` are empty |
+
+## `insights.json`
+
+This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and `looks`: what is found when somebody looks at a period.
+
+A line is an object as in the file, or short: `[100, "a", "launch", "one", "starting"]` has `at`, `goal`, `event`, `step` and `state`. A sixth entry is an object with other keys, such as `commit` or `ready`.
+`index`, `of`, `gate` and `resources` come from the `steps` of the case, and `was` and `since` from the line before about this goal, unless the sixth entry has them. What is nowhere is `null`.
+
+| Key of a look | Meaning |
+|---|---|
+| `from`, `to` | The period |
+| `config` | As above |
+| `goals` | The goals in the queue as it is now. One without `steps` has those of the case. Can be missing |
+| `as_of` | When the queue was read. What the history says after that is right, and not the queue. If it is missing, that is all of the history |
+| `expect` | What `pefleet insights --json` prints. Keys that are not named here are not compared, but an array has to have all of its entries |
+| `causes` | The causes that are worth a line of their own, and the seconds of all others |
 
 ## Do the cases notice a broken rule?
 

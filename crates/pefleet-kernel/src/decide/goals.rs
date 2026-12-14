@@ -2,7 +2,7 @@
 
 use super::{Done, Work, stale};
 use crate::effect::{Effect, Refusal};
-use crate::event::{AdoptedAgent, Asked};
+use crate::event::{AdoptedAgent, Asked, Spot};
 use crate::json::{Map, text};
 use crate::problems::branch_clashes;
 use crate::queue::Goal;
@@ -32,7 +32,7 @@ impl Work<'_> {
         Ok(id.to_string())
     }
 
-    pub fn add(&mut self, goal: &Map) -> Done {
+    pub fn add(&mut self, goal: &Map, place: Option<&Spot>) -> Done {
         let id = self.put_in(goal)?;
         let mut problems = self.check_problems()?;
         problems.extend(branch_clashes(
@@ -44,6 +44,10 @@ impl Work<'_> {
         }
         self.queue.check_types().map_err(Refusal::no)?;
         self.reply(format!("Added {id}"));
+        if let Some(spot) = place {
+            self.put_ahead(&id, spot, true)?;
+            self.reply_what_now(&id, true);
+        }
         Ok(())
     }
 

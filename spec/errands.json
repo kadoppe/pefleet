@@ -601,7 +601,7 @@
       "name": "w/x",
       "waited": false,
       "answer": "fix",
-      "message": "key 1\nfix this",
+      "message": "key 1\n\nThe build fails on main: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx and more\nFix it.",
       "facts": {"worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
@@ -610,13 +610,13 @@
       "a": {
         "set": {
           "errands": [{"key": "key 1", "result": "done", "told": true}],
-          "watching": {"w/x": {"note": "an errand did not fix this: fix this "}}
+          "watching": {"w/x": {"note": "an errand did not fix this: The build fails on main: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "request": "\nThe build fails on main: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx and more\nFix it."}}
         }
       }
     },
     "do": [
       {"log": "WATCH a: w/x asks again for key 1"},
-      {"notify": {"title": "pefleet: a needs a person", "body": "w/x: an errand did not fix this: fix this "}},
+      {"notify": {"title": "pefleet: a needs a person", "body": "w/x: an errand did not fix this:  The build fails on main: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx and more Fix it. "}},
       {"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}
     ]
   },
@@ -655,6 +655,11 @@
       "facts": {"worker": "idle", "record": "none"},
       "token": "t2",
       "sender": 77
+    },
+    "change": {
+      "a": {
+        "set": {"watching": {"w/x": {"note": "its errand failed: x", "request": "fix this"}}}
+      }
     },
     "do": [{"run_watcher": {"goal": "a", "index": 1, "name": "w/y", "waited": false}}]
   },

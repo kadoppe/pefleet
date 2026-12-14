@@ -73,6 +73,8 @@ setup() {
   export PEFLEET_WAIT_HUMAN=0
   # Read only the made-up transcripts a test puts here, never the real ones of the user
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"
+  # Daemons leave notes about their queues there, and the real ones are none of a test's business
+  export XDG_STATE_HOME="$T/state-home"
   # The process list also comes only from a table the test writes
   export PEFLEET_PS="$ROOT/tests/fake-ps" PEFLEET_STTY="$ROOT/tests/fake-stty"
   mkdir -p "$STUB/behavior"

@@ -1,12 +1,14 @@
 # For `cargo mutants`, which breaks the code in small ways and reports what no test notices.
 # spec/README.md says how to run it.
 
-# The rules about what happens to a goal and what a queue may contain, and how a goal is read. Not covered: what
-# these are built on, such as json.rs and text.rs.
+# The rules about what happens to a goal and what a queue may contain, how a goal is read, and what the past
+# means. Not covered: what these are built on, such as json.rs and text.rs.
 examine_globs = [
     "crates/pefleet-kernel/src/rules.rs",
     "crates/pefleet-kernel/src/line.rs",
     "crates/pefleet-kernel/src/decide/**/*.rs",
+    "crates/pefleet-kernel/src/insights.rs",
+    "crates/pefleet-kernel/src/past.rs",
     "crates/pefleet-kernel/src/problems.rs",
     "crates/pefleet-kernel/src/queue.rs",
     "crates/pefleet-kernel/src/times.rs",

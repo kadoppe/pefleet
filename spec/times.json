@@ -2128,5 +2128,180 @@
         }
       }
     ]
+  },
+  {
+    "name": "a goal under way keeps its record when another one passes it, and so does one that moves",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "times": {
+            "since": 100,
+            "at": 200,
+            "step": "main",
+            "state": "working",
+            "steps": {"main": {"visits": 1, "starting": 100}}
+          },
+          "token": "t1",
+          "started_at": 200,
+          "step_started_at": 200,
+          "claimed_at": 100
+        },
+        {"id": "c", "prompt": "do c", "status": "pending"},
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "times": {
+            "since": 100,
+            "at": 200,
+            "step": "main",
+            "state": "working",
+            "steps": {"main": {"visits": 1, "starting": 100}}
+          },
+          "token": "t2",
+          "started_at": 200,
+          "step_started_at": 200,
+          "claimed_at": 100
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b", "c"],
+    "change": {"c": {"set": {"passed": 1}}},
+    "moves": [],
+    "do": [
+      {"log": "CHANGE a: moved ahead of b, c"},
+      {"reply": "a is now ahead of b, c"},
+      {"reply": "It is running, at its last step, so its place makes no difference any more"}
+    ]
+  },
+  {
+    "name": "the same next to a goal that is added ahead of it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "times": {
+            "since": 100,
+            "at": 200,
+            "step": "main",
+            "state": "working",
+            "steps": {"main": {"visits": 1, "starting": 100}}
+          },
+          "token": "t1",
+          "started_at": 200,
+          "step_started_at": 200,
+          "claimed_at": 100
+        }
+      ]
+    },
+    "event": {"type": "add", "goal": {"id": "a", "prompt": "do a", "status": "pending"}, "place": "first"},
+    "added": [{"id": "a", "prompt": "do a", "status": "pending"}],
+    "order": ["a", "b"],
+    "moves": [],
+    "do": [
+      {"reply": "Added a"},
+      {"log": "CHANGE a: added ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "The next round starts it (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the time that a goal has waited for a step stays when another one takes its place, also if that is gone",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "waiting",
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "suite", "prompt": "do suite", "resources": ["suite"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"]}
+          ],
+          "step": 2,
+          "token": "t1",
+          "workdir": "/w",
+          "prompted_step": 1,
+          "claimed_at": 100,
+          "times": {
+            "since": 100,
+            "at": 9000,
+            "step": "suite",
+            "state": "waiting",
+            "steps": {"impl": {"visits": 1, "starting": 100, "working": 8800}}
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "review", "type": "gate"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "steps": [
+            {"name": "design", "prompt": "do design"},
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ],
+          "status": "gate",
+          "gate_since": 10000,
+          "times": {
+            "since": 100,
+            "at": 10000,
+            "step": "review",
+            "state": "gate",
+            "steps": {
+              "impl": {"visits": 1, "starting": 100, "working": 8800},
+              "suite": {"waiting": 1000},
+              "review": {"visits": 1}
+            }
+          }
+        }
+      }
+    },
+    "moves": [
+      {
+        "at": 10000,
+        "event": "arrive",
+        "goal": "a",
+        "was": "suite/waiting",
+        "since": 9000,
+        "step": "review",
+        "index": 2,
+        "of": 4,
+        "gate": true,
+        "resources": [],
+        "state": "gate",
+        "commit": null,
+        "ready": 0
+      }
+    ],
+    "do": [
+      {"log": "CHANGE a: steps design, impl, review, land (gone: suite; changed: land)"},
+      {"reply": "a: design, impl, review, land (gone: suite; changed: land)"},
+      {"log": "GATE a: waiting for a person at 3/4 review"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/4 review"}},
+      {"reply": "It waits for a person at 3/4 review"}
+    ]
   }
 ]

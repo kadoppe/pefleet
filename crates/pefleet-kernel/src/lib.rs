@@ -9,8 +9,10 @@ pub mod config;
 mod decide;
 pub mod effect;
 pub mod event;
+pub mod insights;
 pub mod json;
 mod line;
+pub mod past;
 pub mod problems;
 pub mod queue;
 pub mod rules;
@@ -23,7 +25,9 @@ pub mod waits;
 pub use config::Config;
 pub use decide::decide;
 pub use effect::{Decision, Effect, Kind, Need, Refusal, What};
-pub use event::{Answer, By, Event, Fact, Facts, Origin, Over, Record, Screen, Transcript, Worker};
+pub use event::{
+    Answer, By, Event, Fact, Facts, Origin, Over, Record, Screen, Spot, Transcript, Worker,
+};
 pub use queue::{Check, Duty, Goal, Queue, Stamp, Step};
 pub use rules::{ForPerson, Opening};
 pub use status::{CheckRun, Conditions, Phase, Status, Time};
