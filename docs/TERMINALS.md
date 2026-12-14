@@ -9,9 +9,13 @@
 | The worker's place | A workspace labeled `pefleet:<id>`, listed under the one of its repository | A session labeled `pefleet:<id>`, with the worker as its only block | A session called `pf-<id>` on a tmux server of pefleet's own |
 | `PEFLEET_AGENT_KIND` | Passed to `herdr agent start --kind` | The command to run | The command to run. It has to be `claude` |
 | Which agents can work | Those Herdr supports | Those that report their state to Rex | Claude Code only. `add` refuses others |
+| A request gets there | As an argument of `herdr agent prompt` | Through the standard input of `rex send` | Through the standard input of `tmux load-buffer` |
+| The longest request | Less than 128 KiB on Linux, and less than 1 MiB on macOS | Rex names no number. Its server has a limit for a message, which is at least 64 KiB | tmux has none |
 | Notifications | Herdr's own | The desktop: `osascript` on macOS, `notify-send` elsewhere | As with Rex |
 
 None of them opens a new place in front of what you are looking at.
+
+On macOS, the 1 MiB for Herdr also has to hold the environment of pefleet, and line breaks and quotes count twice. The limits of the three come from their source or documentation and were not tried with the real programs. What happens to a request that is too long is in [When something is in the way](TROUBLESHOOTING.md#a-request-that-is-too-long).
 
 Under Rex, pefleet reads the worker's state from `program_status`. An agent that is running but has reported no state counts as blocked, as if it were [at a dialog](OPERATING.md#a-worker-at-a-dialog). Claude Code is the only agent checked.
 

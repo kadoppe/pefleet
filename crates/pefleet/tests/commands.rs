@@ -180,7 +180,7 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
             ("DIR/blank", "the {} is empty: DIR/blank"),
             (
                 "DIR/long",
-                "the {} is too long: DIR/long (100001 bytes, at most 100000)",
+                "the {} is too long: DIR/long (100001 bytes, at most 100000). Keep the long part in a file, and let the text only name that file",
             ),
             ("-", "the {} is empty: standard input"),
             ("DIR/latin", "the {} is not text in UTF-8: DIR/latin"),
@@ -247,6 +247,65 @@ fn a_file_that_cannot_be_a_prompt_changes_nothing() {
         assert_eq!(ask(&stage, &words), (Some(1), why), "{words:?}");
     }
     assert_eq!(read(&stage.queue()), before);
+}
+
+#[test]
+fn a_text_without_quotes_is_refused_with_the_right_command() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([
+            {"id": "new", "prompt": "x", "status": "pending"},
+            {"id": "stuck", "prompt": "x", "status": "park", "step": 0, "steps": [{"name": "one", "prompt": "x"}]},
+        ]),
+    );
+    let before = read(&stage.queue());
+    for (words, what, right) in [
+        ("continue stuck go on", "text", "continue stuck 'go on'"),
+        (
+            "continue stuck don't use --first",
+            "text",
+            r"continue stuck 'don'\''t use --first'",
+        ),
+        (
+            "add b fix it --after new",
+            "prompt",
+            "add b 'fix it' --after new",
+        ),
+        (
+            "adopt b fix it --branch x",
+            "prompt",
+            "adopt b 'fix it' --branch x",
+        ),
+        (
+            "change new --first --prompt fix it --after new",
+            "prompt",
+            "change new --first --prompt 'fix it' --after new",
+        ),
+        (
+            "reject stuck try again --to one",
+            "feedback",
+            "reject stuck 'try again' --to one",
+        ),
+    ] {
+        let words: Vec<&str> = words.split(' ').collect();
+        let (code, said) = ask(&stage, &words);
+        let start = format!("pefleet: the {what} has to be one argument, so put it in quotes: ");
+        assert!(said.starts_with(&start), "{words:?}: {said}");
+        assert!(said.ends_with(&format!("pefleet {right}\n")), "{said}");
+        assert_eq!(code, Some(1), "{words:?}");
+    }
+    assert_eq!(read(&stage.queue()), before);
+}
+
+#[test]
+fn a_text_in_the_command_has_the_same_limit_as_one_from_a_file() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let long = "x".repeat(100_001);
+    let why = "pefleet: the prompt is too long (100001 bytes, at most 100000). Keep the long part in a file, and let the text only name that file\n";
+    assert_eq!(ask(&stage, &["add", "a", &long]), (Some(1), why.into()));
+    assert_eq!(ask(&stage, &["add", "a", &long[1..]]).0, Some(0));
 }
 
 #[test]
