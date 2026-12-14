@@ -345,8 +345,10 @@ fn a_key_that_only_the_agents_get() {
 
     let settings = stage.dir.join("repo/.claude/settings.local.json");
     fs::create_dir(settings.parent().unwrap()).unwrap();
-    write(&settings, r#"{"env": {"ANTHROPIC_API_KEY": "x"}}"#);
-    assert!(says(&stage, 0, &[]).contains(LOGIN));
+    for key in ["ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_API_KEY"] {
+        write(&settings, &format!(r#"{{"env": {{"{key}": "x"}}}}"#));
+        assert!(says(&stage, 0, &[]).contains(LOGIN), "{key}");
+    }
     // In a linked worktree, those of the main checkout count too.
     let linked = stage.dir.join("linked");
     let path = linked.to_str().unwrap();
