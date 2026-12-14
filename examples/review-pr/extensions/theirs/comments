@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Check: GitHub will probably take comments.json as a review. It has only the keys of a pending review, is about the
+# commit that "get" has fetched, and each comment begins with how much it matters and is about lines in the diff.
+# "send" also runs this, right before it sends the file.
+# pefleet-needs: jq
+#
+# What it prints goes to an agent. So it names a comment by its number, and repeats no text of the pull request.
+set -uo pipefail
+file=$PEFLEET_GOAL_STATE/comments.json
+# Each comment has to begin with one of these. If you change them, change them in prompts/review-pr.md too.
+words='["Must change:", "Should change:", "Suggestion:"]'
+
+theirs=$(git rev-parse --verify --quiet 'refs/worktree/theirs^{commit}')
+base=$(git rev-parse --verify --quiet 'refs/worktree/base^{commit}')
+[ -n "$theirs" ] && [ -n "$base" ] || { echo "The pull request is not here yet. Get it first, as the request says."; exit 10; }
+
+jq -e -s 'length == 1 and (.[0] | type == "object")' "$file" >/dev/null 2>&1; rc=$?
+[ "$rc" -le 128 ] || { echo "jq was killed" >&2; exit 1; }
+[ "$rc" -eq 0 ] || { echo "$file has to be one JSON object."; exit 10; }
+
+# The lines that the diff shows, with three around each change as on GitHub: side, first, last and path of each hunk.
+# Every line of a file begins with a blank, + or - there, so it cannot be taken for a header.
+shown=$(git -c core.quotePath=false diff-tree -r -p -M -U3 --no-color --no-ext-diff --no-textconv \
+  --src-prefix=a/ --dst-prefix=b/ "$base" "$theirs" | LC_ALL=C awk '
+  function name(line) { line = substr(line, 5); sub(/\t$/, "", line); return line == "/dev/null" ? "" : substr(line, 3) }
+  function hunk(side, range, part) {
+    if (split(substr(range, 2), part, ",") < 2) part[2] = 1
+    if (part[2] > 0) printf "%s\t%d\t%d\t%s\n", side, part[1], part[1] + part[2] - 1, path
+  }
+  /^diff --git / { header = 1 }
+  header && /^--- / { path = name($0) }
+  header && /^\+\+\+ / { if (name($0) != "") path = name($0) }
+  /^@@ / { header = 0; hunk("LEFT", $2); hunk("RIGHT", $3) }') ||
+  { echo "cannot compare the pull request with its base" >&2; exit 1; }
+
+# shellcheck disable=SC2016  # the $ in the filter of jq
+problems=$(jq -R -s -r --slurpfile review "$file" --arg theirs "$theirs" --argjson words "$words" '
+  def number: type == "number" and . > 0 and . == floor;
+  def text: type == "string" and test("\\S");
+  [split("\n")[] | select(. != "") | split("\t") | {side: .[0], from: (.[1] | tonumber), to: (.[2] | tonumber), path: .[3]}] as $shown
+  | def problem:
+      if type != "object" then "has to be an object"
+      elif (keys - ["path", "line", "side", "start_line", "start_side", "body"]) != [] then
+        "may only have the keys path, line, side, start_line, start_side and body"
+      elif (.path | text | not) or (.line | number | not) or (.side | IN("LEFT", "RIGHT") | not) then
+        "needs a path, a line that is a number, and LEFT or RIGHT as its side"
+      elif (has("start_line") or has("start_side"))
+        and ((.start_line | number | not) or .start_line >= .line or .start_side != .side) then
+        "needs a start_line before its line, and a start_side that is the same as its side. For a single line, leave both out"
+      elif (.body | text | not) or (.body as $body | any($words[]; . as $word | $body | startswith($word) and (ltrimstr($word) | text)) | not) then
+        "needs a body that begins with one of these, and goes on after it: \($words | join(" "))"
+      elif . as $one | any($shown[]; .path == $one.path and .side == $one.side
+        and .from <= ($one.start_line // $one.line) and .to >= $one.line) | not then
+        "is not about lines that the diff shows in one piece for this path and side. Correct it, or move it to review.md"
+      else empty end;
+  $review[0]
+  | (if (keys - ["commit_id", "body", "comments"]) != [] then "It may only have the keys commit_id, body and comments." else empty end),
+    (if .commit_id != $theirs then "commit_id is not the commit that git rev-parse worktree/theirs prints. Review that one." else empty end),
+    (if .body | text then empty else "body has to be a summary that the author can read." end),
+    (if .comments | type != "array" then "comments has to be an array."
+     else .comments | to_entries[] | .key as $at | .value | problem | "Comment \($at + 1), counted from 1, \(.)." end)
+' <<<"$shown" 2>/dev/null) || { echo "jq could not look at $file" >&2; exit 1; }
+[ -n "$problems" ] || exit 0
+echo "GitHub would not take $file, or the author would not understand it:"
+printf '%s\n' "$problems"
+exit 10

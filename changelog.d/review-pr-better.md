@@ -1,0 +1,3 @@
+### Changed
+
+- The example that [reviews a pull request of somebody else](https://github.com/kadoppe/pefleet/blob/main/docs/EXAMPLES.md#reviewing-a-pull-request-of-somebody-else) is easier to use. Its files are in [`examples/review-pr`](https://github.com/kadoppe/pefleet/tree/main/examples/review-pr) now. The agent also writes a summary for the author, and begins each comment with how much it matters. A check finds comments that GitHub would not take before you see them. A script sends the review for you, as a pending one that only you can see. It sends nothing if there are new commits, unless you want that, or if you have a pending review there already. If you have copied the example before, copy it again.
