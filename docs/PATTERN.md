@@ -1270,6 +1270,11 @@ There are two ways out of a gate.
 
 An approval moves the goal to its next step. If the gate was the last step, the goal is done.
 
+An approval is for the commit that git named just before the write, because git is not asked under the lock.
+If somebody commits in between, the gate still opens, but the queue has the commit that was seen. So this is the same
+as a commit right after the approval, and the landing compares both with what was approved (see "Landing"). A
+pipeline of your own that pushes after a gate has no such comparison, whenever the commit was made.
+
 A rejection sends the goal back to an earlier work step with feedback. By default that is the work
 step right before the gate, and an earlier one can be named. All steps after it run again in order.
 If the goal goes back to the design, it passes through the implementation and the gates in between

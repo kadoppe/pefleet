@@ -145,6 +145,75 @@ fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land(
     });
 }
 
+/// pefleet looks at the branch, somebody commits, and then pefleet writes that the gate is open. The approval is for the
+/// commit that was seen, so the landing notices the other one.
+#[test]
+fn what_is_committed_while_a_gate_opens_does_not_land_unseen() {
+    for way in ["conditions", "verdict", "cli"] {
+        play_on_one_terminal(|s| {
+            s.repository();
+            s.extension("gate/agrees", "echo fine");
+            let mut gate = json!({"name": "look", "type": "gate"});
+            if way == "conditions" {
+                gate["approve_if"] = json!(["gate/agrees"]);
+            }
+            s.steps(&json!([
+                {"name": "impl", "prompt": "I"},
+                gate,
+                {"name": "land", "prompt": "L", "checks": ["trunk/land"]},
+            ]));
+            s.run("add a A --steps-file steps.json");
+            s.behave("a", "commit:a.txt");
+            s.run("tick");
+            s.behave("a", "working");
+            let (main, seen) = (s.tip("main"), s.tip("pefleet/a"));
+
+            let commit = format!(
+                "(cd '{}' && echo later > later.txt && git add later.txt && git commit -q -m later)",
+                s.worktree("a").display()
+            );
+            // Right after git has said where the branch is
+            let after = format!("git \"$@\"; {commit}; exit 0");
+            let branch = "refs/heads/pefleet/a^{commit}";
+            match way {
+                // The last question before the answer is written. The branch comes before it.
+                "conditions" => s.before_git("--untracked-files=normal", 1, &commit),
+                "verdict" => {
+                    s.run("tick");
+                    let gate: Value = serde_json::from_str(&s.run("gates")).unwrap();
+                    let mut verdict = json!({"verdict": "approve"});
+                    for key in ["goal", "gate", "since", "commit"] {
+                        verdict[key] = gate[key].clone();
+                    }
+                    let file = s.home().join("verdicts/v.json");
+                    write(&file, &verdict.to_string());
+                    s.before_git(branch, 1, &after);
+                }
+                _ => {
+                    s.run("tick");
+                    s.before_git(branch, 1, &after);
+                    s.run("approve a");
+                }
+            }
+            s.run("tick");
+            assert_eq!(s.step("a"), "3/3 land", "{way}: {}", s.log());
+            let via = s.goal("a")["approvals"][0]["via"].clone();
+            assert!(via.as_str().unwrap().starts_with(way), "{via}");
+            assert_eq!(s.goal("a")["reached"]["land"]["commit"], *seen.trim());
+            let later = s.tip("pefleet/a");
+            assert_ne!(later, seen, "{way}: nobody has committed");
+
+            write(&s.goal_dir("a").join("tested"), &later);
+            s.finish("a");
+            s.run("tick");
+            assert_eq!(s.status("a"), "park", "{way}");
+            let why = "the worker changed more than the conflicts: later.txt";
+            assert!(s.log().contains(why), "{way}: {}", s.log());
+            assert_eq!(s.tip("main"), main, "{way}");
+        });
+    }
+}
+
 /// Let the worker of a goal merge main and finish the step `land`.
 fn finish_landing(s: &Scene, id: &str) {
     s.git(&format!(
