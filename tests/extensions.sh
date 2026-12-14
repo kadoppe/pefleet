@@ -187,6 +187,24 @@ test_github_pr_keeps_its_list_if_jq_is_killed() {
   for at in '. + [$p]' '-r .url' '-r .state' '-r .baseRefName' '-r .headRefOid' 'IN($now'; do
     JQ_DIES_AT="$at"; run_ext github/pr; answers 1; ok rm "$T/died"; ok cmp "$T/before" "$S/prs.json"
   done
+  # Nothing else reads the list then
+  unset PEFLEET_GITHUB_CLOSE_STALE; JQ_DIES_AT='. + [$p]'; run_ext github/pr; answers 1; ok rm "$T/died"; ok cmp "$T/before" "$S/prs.json"
+}
+
+test_github_pr_blames_nobody_if_jq_is_killed() {
+  goal_with_work; two_segments; pull pefleet/a-1 1 MERGED; pull pefleet/a-2 2; jq_dies_at '@tsv'
+  run_ext github/pr; answers 1 "jq was killed"; JQ_DIES_AT='.state != "OPEN"'; run_ext github/pr; answers 1 "jq was killed"
+  change_pull 1 '.headRefOid = "f" * 40'; JQ_DIES_AT='.headRefOid == $c'; run_ext github/pr; answers 1 "jq was killed"
+}
+
+test_github_watchers_if_jq_is_killed() {
+  local at; goal_with_work; pull pefleet/a 1; write_prs; change_pull 1 '.mergeable = "CONFLICTING"'
+  set_checks 1 "$(check_run a FAILURE)" "$(check_run b "")"; jq_dies_at x
+  for at in '{url, branch, state}' '"UNKNOWN"))[0]' '.mergeable == "CONFLICTING")'; do
+    JQ_DIES_AT="$at"; run_ext github/conflicts; answers 1; ok rm "$T/died"
+  done
+  for at in '!= "MERGED") | .url' '--arg v unknown' '--arg v running'; do JQ_DIES_AT="$at"; run_ext github/ci; answers 1; ok rm "$T/died"; done
+  set_checks 1 "$(check_run a FAILURE)"; JQ_DIES_AT='--arg v failed'; run_ext github/ci; answers 1; ok rm "$T/died"
 }
 
 test_github_screenshots_check() {

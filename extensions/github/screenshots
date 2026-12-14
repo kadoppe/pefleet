@@ -22,10 +22,11 @@ files=$(grep -E -e "$PEFLEET_SCREENSHOT_PATHS" <<<"$files"); [ $? -le 1 ] || exi
 [ -n "$files" ] || exit 0
 
 urls=$(jq -r '.[].url' "$prs") || exit 1
-later() { echo "cannot ask GitHub: $(tail -1 <<<"$1")"; exit 30; }
+err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
+later() { echo "cannot ask GitHub: ${1:-$(tail -1 "$err")}"; exit 30; }
 for url in $urls; do
   # A description can be empty. The text before it tells that apart from no answer.
-  body=$("$PEFLEET_GH" pr view "$url" --json body --jq '"body: " + .body' 2>&1) || later "$body"
+  body=$("$PEFLEET_GH" pr view "$url" --json body --jq '"body: " + .body' 2>"$err") || later
   [ -n "$body" ] || later "unexpected answer about $url"
   # This is where GitHub puts pictures that are uploaded into a description.
   ! grep -q 'github\.com/user-attachments/assets/' <<<"$body" || exit 0

@@ -81,6 +81,7 @@ case "$1 ${2:-}" in
   # An empty name is no filter for the real one either.
   "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select($b == "" or .branch == $b) | del(.body, .branch, .mergeable, .baseTip, .checks))' "$prs" ;;
   "pr view")
+    echo "hint: there is something else you could do" >&2
     if [ "${6:-}" = --jq ]; then jq -r --arg u "$3" ".[] | select(.url == \$u) | $7" "$prs"
     else jq --arg u "$3" '.[] | select(.url == $u)' "$prs"; fi ;;
   "pr close") change "$3" '.state = "CLOSED"' ;;

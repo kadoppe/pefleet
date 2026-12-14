@@ -49,7 +49,7 @@ else map(.commits.nodes[0].commit) | (map(.oid) | unique) as $oids
             link: (.detailsUrl // .targetUrl // "" | if test("^https?://[!-~]+$") and length <= 200 then . else "" end)}))}
         else empty end end end'
 
-live="[]"
+live="[]"; urls=$(jq -r '.[] | select(.state != "MERGED") | .url' "$prs") || exit 1
 while IFS= read -r url; do
   [ -n "$url" ] || continue
   host=${url#*://}; host=${host%%/*}
@@ -58,7 +58,7 @@ while IFS= read -r url; do
   pr=$(jq -s -c --arg url "$url" "$summary" <<<"$out" 2>/dev/null)
   [ -n "$pr" ] || later "unexpected answer about $url"
   live=$(jq -c --slurpfile p <(printf '%s' "$pr") '. + $p | map(select(.state == "OPEN"))' <<<"$live") || exit 1
-done <<<"$(jq -r '.[] | select(.state != "MERGED") | .url' "$prs")"
+done <<<"$urls"
 
 if [ -n "$PEFLEET_GITHUB_CI_IGNORE" ]; then
   names=$(jq -r '[.[].checks[].name] | unique[]' <<<"$live") || exit 1
@@ -66,9 +66,9 @@ if [ -n "$PEFLEET_GITHUB_CI_IGNORE" ]; then
   live=$(jq -c --arg i "$ignored" '($i | split("\n")) as $i | map(.checks |= map(select(.name | IN($i[]) | not)))' <<<"$live") || exit 1
 fi
 has() { jq -r --arg v "$1" 'map(select(any(.checks[]; .verdict == $v)))[0].url // empty' <<<"$live"; }
-url=$(has unknown); [ -z "$url" ] || later "unexpected state of a check on $url"
-url=$(has running); [ -z "$url" ] || { echo "checks are still running on $url"; exit 30; }
-[ -n "$(has failed)" ] || exit 0
+url=$(has unknown) || exit 1; [ -z "$url" ] || later "unexpected state of a check on $url"
+url=$(has running) || exit 1; [ -z "$url" ] || { echo "checks are still running on $url"; exit 30; }
+url=$(has failed) || exit 1; [ -n "$url" ] || exit 0
 
 segments="$PEFLEET_GOAL_STATE/segments.json"; [ -s "$segments" ] || segments=""
 single=$(jq --arg b "$PEFLEET_GOAL_BRANCH" 'length == 1 and .[0].branch == $b' "$prs")
