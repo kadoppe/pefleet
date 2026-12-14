@@ -1,10 +1,12 @@
 //! A terminal for tests that are not about one. It is there so that a goal gets on, starts no program, and plays the
 //! workers too.
 //!
-//! Its state is in the files of `tests/fake-herdr`, so what [`super::Stage`] can do with the workers there works here as
+//! Its state is in the files of `tests/fake-herdr`, so what [`crate::common::Stage`] can do with the workers there works here as
 //! well: `agents/`, `out/`, `behavior/`, `panes/`, `procinfo/`, `calls.log` and `notify.log`. Of the behaviors it knows
-//! those in [`Plain::act`]. `parts/terminals.rs` holds it to what all terminals have in common. If a story passes only
-//! because it is better behaved than a real one, add what it lacks there first.
+//! those in [`Plain::act`]. `parts/terminals.rs` holds it to what the stand-in for Herdr answers.
+//!
+//! It never fails: every request arrives, every agent starts, and every question has an answer. A test about the
+//! opposite needs a real driver, as in `rounds.rs`.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -16,7 +18,7 @@ use pefleet::drivers::{
 };
 use pefleet::settings::Settings;
 
-use super::{read, write};
+use crate::common::{read, write};
 
 pub struct Plain {
     /// The directory `stub` of the stage
@@ -83,7 +85,10 @@ impl Terminal for Plain {
 
     fn open(&self, opening: &Opening) -> Result<Place, String> {
         self.called(&format!("workspace create {}", opening.label));
-        let workspace = opening.label.replace(':', "-");
+        // No place is used twice.
+        let calls = self.stub.join("calls.log");
+        let count = read(&calls).matches("workspace create").count();
+        let workspace = format!("w{count}");
         let pane = format!("{workspace}-pane");
         write(&self.file("panes", &pane), opening.dir.to_str().unwrap());
         Ok(Place {
@@ -151,7 +156,9 @@ impl Terminal for Plain {
 
     fn process_group(&self, worker: &Worker) -> Option<u32> {
         let pane = worker.place.pane.as_deref()?;
-        read(&self.file("procinfo", pane)).trim().parse().ok()
+        let group = read(&self.file("procinfo", pane));
+        // Without the file, one that is in no table of processes
+        Some(group.trim().parse().unwrap_or(99))
     }
 
     fn close(&self, workspace: &str) -> bool {

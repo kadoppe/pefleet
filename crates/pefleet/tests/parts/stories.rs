@@ -1,26 +1,29 @@
 //! Stories: what pefleet looks up, decides, sends and writes while goals get on, and what happens if two act at once.
 //! They are like the tests in `outside/`, but the commands and rounds run inside of the test, and the terminal is
-//! [`Plain`](crate::common::plain::Plain). That costs a quarter of the CPU time.
+//! [`Plain`](crate::plain::Plain). That costs a quarter of the CPU time.
 //!
 //! What such a test cannot have: the terminal as its subject, what a command prints, its exit code, a signal, the daemon,
 //! or two processes that both launch or send. pefleet tells its own launches and errands from those of others by the PID,
 //! and here all have the same. Whether a check runs is told by a lock on its file, so a thread can stand in for a second
-//! process there. All that belongs in `outside/`.
+//! process there, until the check is overdue: then its owner is looked up by the PID too. All that belongs in `outside/`.
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::thread;
 use std::time::Duration;
 
 use pefleet::commands;
-use pefleet::engine::{Engine, Failure};
+use pefleet::engine::Failure;
 use pefleet::settings::Settings;
 use serde_json::{Value, json};
 
-use crate::common::plain::plain;
 use crate::common::{Stage, read, script, within, words, write};
+use crate::plain::plain;
 
-/// A queue of its own, with the helpers of `outside/scene.rs` that stories need. They have the same names there.
+static NEVER: AtomicBool = AtomicBool::new(false);
+
+/// A queue of its own, with the helpers of `outside/scene.rs` that stories need. Those that are there too have the same names.
 struct Scene {
     stage: Stage,
 }
@@ -44,15 +47,12 @@ impl Scene {
             ("PEFLEET_NOTIFY", ""),
         ]);
         settings.terminals = plain;
+        // Otherwise `accept` and `tick` would take over Ctrl-C from the program of the tests.
+        settings.stop = Some(&NEVER);
         settings
     }
 
     fn try_run(&self, line: &str) -> Result<(), Failure> {
-        // As a command, it would take over Ctrl-C from the program of the tests.
-        if line == "tick" {
-            Engine::new(self.settings()).tick();
-            return Ok(());
-        }
         commands::run(self.settings(), &words(line))
     }
 
@@ -86,7 +86,7 @@ impl Scene {
         script(&path, &format!("#!/usr/bin/env bash\n{text}"));
     }
 
-    /// What the worker of a goal does with its next request. See [`crate::common::plain::Plain`].
+    /// What the worker of a goal does with its next request. See [`crate::plain::Plain`].
     fn behave(&self, id: &str, behavior: &str) {
         self.stage.behave(&format!("pf-{id}"), behavior);
     }
@@ -329,7 +329,10 @@ fn done_during_accept_stands() {
         assert_eq!(s.status("a"), "park");
         s.slow_check("exit 0");
         let accepted = s.during_check("accept a", || s.run("done a"));
-        assert!(accepted.is_err(), "the later decision counts");
+        let Err(Failure::Told(why)) = accepted else {
+            panic!("the later decision counts: {accepted:?}")
+        };
+        assert!(why.contains("a changed in the meantime"), "{why}");
         assert_eq!(s.status("a"), "done");
     });
 }

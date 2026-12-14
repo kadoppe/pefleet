@@ -109,10 +109,9 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "issues",
     ];
     let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");
-    if words
-        .first()
-        .is_some_and(|word| waits.contains(&word.as_str()) || asks_tracker(word))
-    {
+    let waits = |word: &String| waits.contains(&word.as_str()) || asks_tracker(word);
+    // Who brings a flag, such as a test, listens to signals without our help.
+    if settings.stop.is_none() && words.first().is_some_and(waits) {
         settings.stop = Some(stop::listen());
     }
     if files::go_with_daemon(words.first().map(String::as_str))

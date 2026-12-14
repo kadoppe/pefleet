@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
-use common::plain::Plain;
+use crate::plain::Plain;
 use common::{Stage, info, pace, read, root, script, warn, write};
 use pefleet::drivers::delivery::{Checkout, Delivery, deliver, launch};
 use pefleet::drivers::herdr::Herdr;
@@ -450,6 +450,7 @@ fn answers(t: &dyn Terminal, stage: &Stage) -> Vec<String> {
         &deliver(t, &at(&place), nudge, &pace(), &mut go_on, tell),
     );
     say("screen", &t.read(&at(&place)));
+    say("another group", &t.process_group(&at(&place)));
     say("no group", &t.process_group(&at(&NOWHERE)));
     stage.processes(place.pane.as_ref().unwrap(), None);
     say("group", &t.process_group(&at(&place)));
@@ -459,6 +460,8 @@ fn answers(t: &dyn Terminal, stage: &Stage) -> Vec<String> {
     say("gone", &t.state(&at(&place)));
     say("to nobody", &give(t, &place));
     say("close", &t.close(place.workspace.as_ref().unwrap()));
+    let again = start(t, stage, &place).0.unwrap();
+    say("a new place", &(again != place));
     say("notify", &t.notify("title", "body"));
     for (log, call) in [
         ("calls.log", "workspace create"),
@@ -472,10 +475,10 @@ fn answers(t: &dyn Terminal, stage: &Stage) -> Vec<String> {
     answers
 }
 
-/// The terminal of `stories.rs` must not be better behaved than a real one, or stories pass and users fail. What a driver
-/// has to do in the same situations is tested above.
+/// If the terminal of `stories.rs` were better behaved than the others, stories would pass and users fail. This is about
+/// what it can do. It never fails by itself, and what drivers do then is tested above.
 #[test]
-fn the_plain_terminal_answers_like_a_real_one() {
+fn the_plain_terminal_answers_like_the_stand_in_for_herdr() {
     let (plain, real) = (Stage::new(), Stage::new());
     let stub = plain.stub.clone();
     let found = answers(&Plain { stub }, &plain);

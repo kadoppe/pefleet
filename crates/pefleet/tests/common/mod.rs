@@ -4,7 +4,6 @@
 //! program needs comes with its `Program`.
 #![allow(dead_code)] // each test file uses only a part
 
-pub mod plain;
 pub mod pty;
 
 use std::collections::BTreeMap;
