@@ -251,6 +251,21 @@ fn a_warning_lets_the_goal_pass_until_the_next_attempt() {
 }
 
 #[test]
+fn a_long_message_is_shortened_for_the_person() {
+    story(|s| {
+        let lines = r#"for i in 1 2 3 4 5 6 7 8 9 10; do printf "%0100d\n" "$i"; done; exit 20"#;
+        s.extension("long", lines);
+        s.add("a", &checked(&json!(["long"])), "");
+        s.run("tick");
+        s.run("tick");
+        let reason = s.reason("a");
+        assert!(reason.len() < 400, "too long for a notification: {reason}");
+        let whole = read(&s.home().join("extension-logs/a.long.out"));
+        assert_eq!(whole.lines().count(), 10);
+    });
+}
+
+#[test]
 fn every_check_has_its_own_try_and_all_run_again_after_a_fix() {
     story(|s| {
         s.extension("team/file", WANTS_FILE);
