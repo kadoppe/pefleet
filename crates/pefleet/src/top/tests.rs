@@ -4,6 +4,7 @@ use std::{mem, ptr, thread};
 
 use serde_json::{Value, json};
 
+use super::all::{merged, turns};
 use super::full::{self, AMBER, BG, BLUE, CYAN, EMBER, GREEN, INK, Look, PINK, RED, SPANS};
 use super::object::Steps;
 use super::{Beside, is_for_a_moment, parse, turn};
@@ -39,6 +40,7 @@ fn look(object: &Value) -> Look<'static> {
         span: full::FIRST_SPAN,
         tint: true,
         turns: &NO_TURNS,
+        many: false,
         local: utc,
     }
 }
@@ -482,7 +484,8 @@ fn half_an_object_is_none() {
     assert!(parse(b"[1]", true).is_err());
     assert!(parse(b"{\"a\": 1}", true).is_err());
     let two = parse(b"{\"as_of\": 1}\n{\"as_of\": 2}\n", true).unwrap();
-    assert_eq!(two["as_of"], 1);
+    assert_eq!(two, [json!({"as_of": 1}), json!({"as_of": 2})]);
+    assert!(parse(b"{\"as_of\": 1}\n{\"as_of\": ", true).is_err());
 }
 
 #[test]
@@ -603,4 +606,121 @@ fn a_queue_that_cannot_be_read_for_a_moment_stays_on_the_screen() {
         &at(100, Some("half")),
         &at(101, Some("other"))
     ));
+}
+
+/// The object as that of a queue of this name
+fn named(name: &str, home: &str) -> Value {
+    let mut object = object();
+    object["queue"] = json!({"name": name, "home": home, "call": format!("cd {home} && pefleet"), "problem": null});
+    object
+}
+
+#[test]
+fn several_queues_are_in_one_view() {
+    let shop = named("shop", "/a/shop/.pefleet");
+    let mut web = named("web", "/a/web/.pefleet");
+    web["quiet_from"] = json!(1000);
+    let more = web["goals"][5].clone();
+    web["goals"].as_array_mut().unwrap().push(more);
+    web["bottleneck"]["goals"] = json!(["tags", "export", "theme", "print"]);
+    let mut infra = named("infra", "/a/infra/.pefleet");
+    infra["daemon"] = Value::Null;
+    infra["bottleneck"] =
+        json!({"kind": "person", "name": "a", "goals": ["a", "b", "c", "d", "e"]});
+    for key in ["trace", "wire", "done"] {
+        infra[key] = json!([]);
+    }
+    infra["goals"] = json!([{"goal": "dns", "status": "pending", "steps": [], "waits_for": []}]);
+    let mut lost = named("lost", "/a/lost/.pefleet");
+    lost["queue"]["problem"] = json!("the file ends in the middle");
+    lost["goals"] = json!([]);
+
+    let all = merged(&[&shop, &web, &infra, &lost], 0);
+    let wide = Look {
+        size: (230, 60),
+        ..look(&all)
+    };
+    let grid = full::draw(&all, &wide);
+    assert_eq!(ink(&grid, "3/4  web 3/4  infra NO DAEMON"), CYAN);
+    assert_eq!(ink(&grid, "NO DAEMON"), RED);
+    assert_eq!(ink(&grid, "UNREADABLE"), RED);
+    // The largest one, and not that of a person
+    assert_eq!(behind(&grid, " BOTTLENECK web/suite 4 "), AMBER);
+    // Steps of the same name share a column, and with them their goals.
+    find(&grid, "land 4");
+    // The goals keep their queues wherever they are.
+    for text in [
+        "✖ infra",
+        "no daemon runs, 1 goal is open: cd /a/infra/.pefleet && pefleet run",
+        "the queue cannot be read: the file ends in the middle",
+        "◆ web/pager",
+        "suite ◂ 2  shop/search has it",
+        "└─web/docs",
+        "& shop/tags",
+        "│ web/upload ",
+        "14:29:56 web/search ",
+    ] {
+        find(&grid, text);
+    }
+    // Each queue has its own limit for this.
+    assert_eq!(grid.text().matches("quiet 4m").count(), 1);
+    let seen = BTreeMap::from([("search".to_string(), 3)]);
+    let turns = turns([(&shop, &NO_TURNS), (&web, &seen)].into_iter());
+    assert_eq!(turns, BTreeMap::from([("web/search".to_string(), 3)]));
+}
+
+#[test]
+fn queues_of_the_same_name_are_told_apart() {
+    let queues = [
+        named("app", "/work/one/app/.pefleet"),
+        named("app", "/work/two/app/.pefleet"),
+        named("web", "/work/web/.pefleet"),
+    ];
+    let names = |objects: &[&Value]| -> Vec<String> {
+        let all = merged(objects, 0);
+        let queues = all["queues"].as_array().unwrap().iter();
+        queues
+            .map(|queue| queue["queue"]["name"].as_str().unwrap().into())
+            .collect()
+    };
+    let [one, two, web] = &queues;
+    assert_eq!(names(&[one, two, web]), ["one/app", "two/app", "web"]);
+    assert_eq!(names(&[one, web]), ["app", "web"]);
+    // A home beside the one that is in a directory of its name
+    let beside = named("app", "/work/one/app");
+    let all = names(&[one, &beside]);
+    assert_ne!(all[0], all[1]);
+}
+
+#[test]
+fn records_of_the_same_time_are_added() {
+    let with = |as_of: i64, counts: Value| json!({"as_of": as_of, "goals": [], "pulse": {"every": 5, "counts": counts}});
+    let newest = with(1005, json!([1, 2, 3]));
+    let same = with(1009, json!([10, 20, 30]));
+    let before = with(1004, json!([100, 200, 300]));
+    let old = with(5, json!([7, 7, 7]));
+    let all = merged(&[&newest, &same, &before, &old], 0);
+    assert_eq!(all["as_of"], 1009);
+    assert_eq!(all["pulse"]["counts"], json!([211.0, 322.0, 33.0]));
+}
+
+#[test]
+fn an_old_object_among_new_ones_says_so() {
+    let shop = named("shop", "/a/shop/.pefleet");
+    let mut web = named("web", "/a/web/.pefleet");
+    web["as_of"] = json!(shop["as_of"].as_i64().unwrap() - 120);
+    let grid = draw(&merged(&[&shop, &web], 0));
+    assert_eq!(ink(&grid, "2m ago"), AMBER);
+    find(&grid, "web 3/4 2m ago");
+    assert!(!grid.text().contains("as it was"));
+    // Many queues do not push the time away.
+    let many: Vec<Value> = (0..30)
+        .map(|n| named(&format!("queue-{n}"), &format!("/{n}/.pefleet")))
+        .collect();
+    let grid = draw(&merged(&many.iter().collect::<Vec<_>>(), 0));
+    find(&grid, "queue-0 3/4");
+    find(&grid, "+2");
+    find(&grid, "14:30:00");
+    // And none at all is said too.
+    find(&draw(&merged(&[], 1797172200)), "no queue has a daemon");
 }

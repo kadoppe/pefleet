@@ -299,6 +299,8 @@ impl Stage {
         command
             .env("PATH", path)
             .env("STUB", &self.stub)
+            // Where daemons leave notes about their queues
+            .env("XDG_STATE_HOME", self.dir.join("state-home"))
             .env("LC_ALL", "en_US.UTF-8")
             .envs(self.variables(backend))
             .current_dir(&*self.dir)

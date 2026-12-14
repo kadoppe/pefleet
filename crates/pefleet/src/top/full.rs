@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 
 use super::object::{Kind, Steps, at_dialog, at_work, done, goals, list, number, text, under_way};
-use super::{panels, past, pulse};
+use super::{heads, panels, past, pulse};
 use crate::screen::{Color, Grid, Style, columns, mix};
 
 pub const BG: Color = [0x03, 0x08, 0x05];
@@ -52,6 +52,8 @@ pub struct Look<'a> {
     pub tint: bool,
     /// How often the worker of a goal has written something since the start
     pub turns: &'a BTreeMap<String, usize>,
+    /// Can the person choose one of several queues?
+    pub many: bool,
     /// `YYYY-MM-DD hh:mm:ss` where the person is
     pub local: fn(i64) -> String,
 }
@@ -291,21 +293,31 @@ fn layout(object: &Value, height: usize) -> Layout {
     }
 }
 
-fn head(grid: &mut Grid, object: &Value, look: &Look) {
+/// The name of the queue and its daemon. Returns the column after them.
+fn head_of_one(grid: &mut Grid, object: &Value, look: &Look, x: usize) -> usize {
     let queue = &object["queue"];
     let daemon = &object["daemon"];
-    let mut x = grid.put(1, 0, "▓▒░", GREEN);
-    x = grid.put(x, 0, " pefleet ", block(GREEN));
-    x = grid.put(x, 0, "░▒▓ ", GREEN);
-    x = grid.put(x, 0, &crate::screen::cut(text(queue, "name"), 20), MID) + 2;
-    x = match daemon.is_null() {
+    let x = grid.put(x, 0, &crate::screen::cut(text(queue, "name"), 20), MID) + 2;
+    let end = match daemon.is_null() {
         true => grid.put(x, 0, "○ NO DAEMON", Style::bold(RED)),
         false => {
             let up = number(daemon, "since").map(|since| ago(look.now - since));
             let up = format!("● up {}", up.unwrap_or_default());
             grid.put(x, 0, &up, Style::bold(GREEN))
         }
-    } + 2;
+    };
+    end + 2
+}
+
+fn head(grid: &mut Grid, object: &Value, look: &Look) {
+    let mut x = grid.put(1, 0, "▓▒░", GREEN);
+    x = grid.put(x, 0, " pefleet ", block(GREEN));
+    x = grid.put(x, 0, "░▒▓ ", GREEN);
+    let several = object["queues"].as_array();
+    x = match several {
+        Some(queues) => heads::draw(grid, queues, look, x),
+        None => head_of_one(grid, object, look, x),
+    };
 
     let count = |states: &[&str]| goals(object, states).len();
     let taken = number(&object["slots"], "taken").unwrap_or(0).max(0) as usize;
@@ -343,6 +355,8 @@ fn head(grid: &mut Grid, object: &Value, look: &Look) {
         end -= columns(&old) + 2;
         grid.put(end, 0, &old, AMBER);
     }
+    // Several queues have said it already, each for itself.
+    let facts = facts.into_iter().skip(usize::from(several.is_some()));
     for (name, value, color) in facts {
         if x + columns(name) + columns(&value) + 4 > end {
             break;
@@ -367,8 +381,12 @@ fn keys(grid: &mut Grid, look: &Look, y: usize) {
         ("t", "longer"),
         ("T", "shorter"),
         ("m", movement),
+        ("tab", "queue"),
         ("q", "quit"),
     ] {
+        if key == "tab" && !look.many {
+            continue;
+        }
         x = grid.put(x, y, &format!("[{key}]"), Style::bold(GREEN));
         x = grid.put(x, y, &format!(" {what}  "), DIM);
     }

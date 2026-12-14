@@ -18,9 +18,10 @@ use crate::daemon::{Started, Stopped};
 use crate::drivers::{self, Presence, terminals};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::settings::Settings;
+use crate::store::Store;
 use crate::{
     adopt, allow, author, daemon, doctor, facts, files, history, launch, list, opened, orchestrate,
-    queue_check, rounds, state, stop, times, tokens, top, wait,
+    queue_check, queues, rounds, state, stop, times, tokens, top, wait,
 };
 
 /// The help
@@ -115,32 +116,44 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
 }
 
 fn show_top(engine: Engine, rest: &[&str]) -> Done {
-    const USAGE: &str = "usage: top [--from FILE] [--no-text] [--still]";
+    const USAGE: &str = "usage: top [--all | --from FILE] [--no-text] [--still]";
     let mut options = Options::of(rest);
-    let (mut from, mut texts, mut still) = (None, true, false);
+    let (mut from, mut all, mut texts, mut still) = (None, false, true, false);
     while let Some(option) = options.pop() {
         match option {
             "--still" => still = true,
+            "--all" => all = true,
             "--no-text" => texts = false,
             "--from" => from = Some(options.value_of(option)?),
             _ => return told(USAGE),
         }
     }
     let from = match from {
+        Some(_) if all => return told("use either --all or --from"),
         Some(file) => top::From::File {
             path: engine.settings.here.join(file),
             texts,
         },
         None => {
-            need_queue(&engine)?;
-            let state = engine.settings.command("state");
+            let own = need_queue(&engine);
+            if !all {
+                own?;
+            }
+            let state = engine
+                .settings
+                .command(if all { "state --all" } else { "state" });
             if !top::has_terminal() {
                 return told(format!(
                     "top needs a terminal to show something in. For programs, this prints the same as JSON: {state}"
                 ));
             }
-            let mut watcher = state::Watcher::new(engine.settings, texts);
-            top::From::Look(Box::new(move |span| watcher.look(span)))
+            match all {
+                true => top::From::Looks(eyes_for_all(engine, texts)?),
+                false => {
+                    let mut watcher = state::Watcher::new(engine.settings, texts);
+                    top::From::Look(Box::new(move |span| watcher.look(span)))
+                }
+            }
         }
     };
     match top::run(from, still, local_time) {
@@ -148,6 +161,36 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
         Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
         Err(why) => told(why),
     }
+}
+
+/// One for each queue, that of this place first. All that can ask or say something happens before there is a view.
+fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
+    let others = other_queues(&engine);
+    let own = need_queue(&engine).is_ok().then_some(engine.settings);
+    let mut eyes = Vec::new();
+    let is_own = own.is_some();
+    for (settings, n) in own.into_iter().chain(others).zip(0..) {
+        let (name, home) = (
+            settings.project_name().into(),
+            settings.home.to_string_lossy().into(),
+        );
+        let mut watcher = state::Watcher::new(settings, texts);
+        let look = move |span| match watcher.look(span) {
+            found if is_own && n == 0 || state::is_alive(&found) => found,
+            _ => Value::Null,
+        };
+        eyes.push(top::Eye {
+            name,
+            home,
+            look: Box::new(look),
+        });
+    }
+    if eyes.is_empty() {
+        return told(
+            "no queue is known. There is none here, and one elsewhere is known once its daemon has started",
+        );
+    }
+    Ok(eyes)
 }
 
 pub fn told<T>(why: impl Into<String>) -> Result<T, Failure> {
@@ -158,9 +201,12 @@ pub fn need_queue(engine: &Engine) -> Done {
     if engine.store.path.is_file() {
         return Ok(());
     }
-    let path = engine.store.path.display();
-    let init = engine.settings.command("init");
-    told(format!("no queue at {path} (create it with: {init})"))
+    told(no_queue(&engine.settings))
+}
+
+fn no_queue(settings: &Settings) -> String {
+    let (path, init) = (settings.queue.display(), settings.command("init"));
+    format!("no queue at {path} (create it with: {init})")
 }
 
 /// The first argument, which must not be empty
@@ -587,12 +633,14 @@ fn show_times(engine: &Engine, words: &[&str]) -> Done {
 /// Print how things are in the queue, as one JSON object for programs. If the queue cannot be read, the object says so
 /// too, because a program that asks again and again has nothing else to show.
 fn show_state(engine: &Engine, words: &[&str]) -> Done {
-    const USAGE: &str = "usage: state [--span 3h] [--work]";
+    const USAGE: &str = "usage: state [--span 3h] [--work] [--all]";
     let mut ask = state::Ask::default();
+    let mut all = false;
     let mut words = Options::of(words);
     while let Some(word) = words.pop() {
         match word {
             "--work" => ask.texts = true,
+            "--all" => all = true,
             "--span" => match state::span(words.value_of(word)?) {
                 Some(span) => ask.span = span,
                 None => return told("--span has to be a time such as 30m, 3h or 7d"),
@@ -600,16 +648,39 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
             _ => return told(USAGE),
         }
     }
-    let settings = &engine.settings;
+    if !all {
+        let (found, problem) = state_of(&engine.settings, &ask);
+        say(&found.to_string());
+        return problem.map_or(Ok(()), told);
+    }
+    let own = need_queue(engine).is_ok().then_some(&engine.settings);
+    for (settings, is_own) in own
+        .map(|own| (own, true))
+        .into_iter()
+        .chain(other_queues(engine).iter().map(|other| (other, false)))
+    {
+        // An object that says why it is empty is an answer too.
+        let (found, _) = state_of(settings, &ask);
+        if is_own || state::is_alive(&found) {
+            say(&found.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Everything about a queue, and why that cannot be read, if so
+fn state_of(settings: &Settings, ask: &state::Ask) -> (Value, Option<String>) {
     let past = history::since(&settings.home, 0).unwrap_or_else(|why| {
         complain(&format!("pefleet: {why}. The past is missing"));
         history::Past::default()
     });
     // After the history, so that a goal that moves meanwhile shows where it is, and not where it was.
-    let queue = match need_queue(engine) {
-        Ok(()) => engine.store.read(),
-        Err(Failure::Told(why)) => Err(why),
-        Err(other) => return Err(other),
+    let queue = match settings.queue.is_file() {
+        true => Store {
+            path: settings.queue.clone(),
+        }
+        .read(),
+        false => Err(no_queue(settings)),
     };
     let daemon = daemon::running(&settings.home);
     let sessions = &mut state::Sessions::default();
@@ -620,10 +691,18 @@ fn show_state(engine: &Engine, words: &[&str]) -> Done {
         daemon,
         sessions,
         now(),
-        &ask,
+        ask,
     );
-    say(&found.to_string());
-    queue.map(drop).map_err(Failure::Told)
+    (found, queue.err())
+}
+
+/// The queues of this user that a daemon has noted, without the one of this place
+fn other_queues(engine: &Engine) -> Vec<Settings> {
+    let (others, refused) = queues::others(&engine.settings, daemon::kept);
+    for why in refused {
+        complain(&format!("pefleet: {why}"));
+    }
+    others
 }
 
 fn wait_for_news(engine: &Engine, words: &[&str]) -> Done {

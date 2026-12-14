@@ -447,6 +447,8 @@ pub struct Settings {
     linked: Option<PathBuf>,
     /// `PEFLEET_HOME` from the environment, absolute
     given_home: Option<PathBuf>,
+    /// Is this process about several queues, and this one not that of its own directory?
+    elsewhere: bool,
     /// What this process was started with, before `pefleet.conf`. `None` if the settings were not loaded from that
     pub given: Option<Given>,
     /// Where the queue was found. `None` only in tests
@@ -547,6 +549,7 @@ impl Settings {
             here: cwd.clone(),
             linked: None,
             given_home: None,
+            elsewhere: false,
             given: None,
             place: None,
             refusal: OnceLock::new(),
@@ -600,10 +603,32 @@ impl Settings {
     /// A command that a person can copy from a message. Without `PEFLEET_HOME`, it finds the same queue from
     /// everywhere in the repository.
     pub fn command(&self, words: &str) -> String {
-        match &self.given_home {
-            Some(home) => format!("PEFLEET_HOME={} pefleet {words}", quoted(home)),
-            None => format!("pefleet {words}"),
+        format!("{} {words}", self.call())
+    }
+
+    /// How to call pefleet for this queue, from the directory of this process
+    pub fn call(&self) -> String {
+        let call = match &self.given_home {
+            Some(home) => format!("PEFLEET_HOME={} pefleet", quoted(home)),
+            None => "pefleet".into(),
+        };
+        match self.elsewhere {
+            true => format!("cd {} && {call}", quoted(&self.cwd)),
+            false => call,
         }
+    }
+
+    /// `PEFLEET_HOME` as it was given, absolute
+    pub fn given_home(&self) -> Option<&Path> {
+        self.given_home.as_deref()
+    }
+
+    /// From now on, these are used in a process that is in another directory.
+    pub fn look_from_elsewhere(&mut self) {
+        self.elsewhere = true;
+        // `pefleet.conf` may have set relative ones.
+        self.home = self.cwd.join(&self.home);
+        self.transcripts = self.transcripts.take().map(|dir| self.cwd.join(dir));
     }
 
     /// What a person calls the project of this queue

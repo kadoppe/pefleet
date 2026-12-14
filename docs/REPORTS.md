@@ -70,6 +70,7 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 |---|---|
 | `t`, `T` | Show a longer or a shorter time: 1, 3, 12 or 24 hours, or 7 days |
 | `m` | Stop what moves only for decoration, or start it again. `--still` begins without it |
+| `tab` | With [several queues](#several-queues), show the next one alone, and after the last one all of them again |
 | Ctrl-L | Draw everything again |
 | `q`, Ctrl-C | Quit |
 
@@ -78,6 +79,19 @@ If the queue cannot be read, the view stays as it was for up to 3 seconds, becau
 `pefleet top --from FILE` shows a file instead, with what [`pefleet state --work`](#the-whole-queue-for-other-programs) has printed, and reads it again each second. [`crates/pefleet/tests/texts/top.json`](../crates/pefleet/tests/texts/top.json) is an example. `t` cannot show more of the past than the file has.
 
 The terminal needs at least 110 columns and 38 lines. If `COLORTERM` is `truecolor` or `24bit`, it gets exact colors, otherwise the nearest of 256.
+
+### Several queues
+
+`pefleet top --all` shows all your queues in one view, from whatever directory you call it. The name of the queue comes before each goal, as in `web/search`, and steps of the same name share a column. The first line has the slots of each queue, or `NO DAEMON`. `tab` shows one queue alone.
+
+- **pefleet knows a queue from the first start of its daemon.** The daemon leaves a note about where its queue is in `~/.local/state/pefleet/queues`, or below `XDG_STATE_HOME` if you have set that. If it cannot write the note, the log says so, and the daemon goes on. You can delete a note at any time, and the next start of the daemon writes it again.
+- Shown are the queue of the directory you are in, and those with a daemon or an open goal. If two projects have the same name, the directories above them come before it.
+- **`--all` runs the `pefleet.conf` of each queue that it knows**, as every command in that repository does. If the directory of a queue [has become part of its repository](REFERENCE.md#where-the-state-is), nothing in there is used, and the queue is not shown. You are told why when `top` starts, and see it again when you quit.
+- `PEFLEET_*` variables in your environment do not count for the other queues. What you have set only in the environment of their daemon is not known, except for `PEFLEET_HOME`.
+- `top` looks for queues when it starts. Start it again to see one that is new.
+- If one queue gives no answer, the others go on. The first line says how old it is.
+
+`pefleet state --all` prints the same queues as JSON, one line for each, and `top --from FILE` shows such a file too.
 
 ## The whole queue for other programs
 
@@ -93,13 +107,14 @@ $ pefleet state | jq -c '.goals[] | {goal, status, waits_for}'
 - `--span` is how far back `trace` goes: `30m`, `3h` or `7d`. The default is `3h`.
 - **`--work` adds what the workers use their tools for.** These texts can contain secrets, for example in a command. Without it, they are `null`. No prompts and no feedback are in there in any case. But as in `list`, there are the reasons for which goals are parked and the notes of watchers. Such a reason can quote a worker that asked for a decision, or the output of a command that failed. So do not publish the object without a look.
 - If the queue cannot be read, `queue.problem` says why, `goals` is empty, and the exit code is 1. The message is also on the standard error.
+- `--all` prints one object for each of [your queues](#several-queues), each on a line of its own. The exit code is then 0 even if a queue cannot be read, and there may be no line at all.
 
 All times are in seconds since 1970, and durations in seconds.
 
 | Key | Meaning |
 |---|---|
 | `as_of` | The time at which all of this is right |
-| `queue` | `name` of the project, `home` (the directory with the state) and `problem` |
+| `queue` | `name` of the project, `home` (the directory with the state), `call` (how to call pefleet for this queue from where you are, such as `cd /path/web && pefleet`) and `problem` |
 | `daemon` | `pid`, `version` and `since` of the daemon, or `null` if none runs. The last two are `null` if the history does not know it |
 | `slots` | `limit` is the `PEFLEET_MAX_PARALLEL` that the daemon goes by, or that of the settings if that is not known. `taken` can be higher, because of steps with `past_limit` and [urgent goals](CONCEPTS.md#who-goes-first). It is `null` if the queue cannot be read |
 | `resources` | Each resource with its `name` and the goals in `held_by`, which is empty if nobody has it. With several [places](CONCEPTS.md#several-places), it can be free although somebody is in there |

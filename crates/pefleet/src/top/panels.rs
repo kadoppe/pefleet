@@ -6,8 +6,8 @@ use super::full::{
     AMBER, Area, BG, CYAN, DIM, GREEN, INK, Look, MID, PINK, RED, ago, block, color, panel,
 };
 use super::object::{
-    Kind, Steps, Wait, at_dialog, at_work, done, goals, holds_up, list, merged, number, numbers,
-    text, under_way, waits,
+    Kind, Steps, Wait, at_dialog, at_work, call, done, goals, holds_up, list, merged,
+    more_for_names, number, numbers, open, queues, text, under_way, waits,
 };
 use crate::screen::{Color, Grid, Style, columns, cut, mix};
 
@@ -150,9 +150,14 @@ pub fn line(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: A
         let end = grid.put(x, top, &title, Style::bold(column.color)) + 1;
         let end = grid.put(end, top, &count, if goals.is_empty() { DIM } else { INK });
         if most.is_some_and(|(_, at)| at == i) {
-            let word = format!(" BOTTLENECK {} {} ", text(jam, "name"), jammed.len());
-            if end + 2 + columns(&word) < x + wide {
-                grid.put(end + 2, top, &word, block(AMBER));
+            let word =
+                |of: &str| format!(" BOTTLENECK {of}{} {} ", text(jam, "name"), jammed.len());
+            let fits = |word: &String| end + 2 + columns(word) < x + wide;
+            // Among several queues, its own comes first, if there is room.
+            let queue = jam["queue"].as_str().map(|queue| format!("{queue}/"));
+            let words = [word(&queue.unwrap_or_default()), word("")];
+            if let Some(word) = words.iter().find(|word| fits(word)) {
+                grid.put(end + 2, top, word, block(AMBER));
             } else {
                 grid.put(end - count.len(), top, &count, Style::bold(AMBER));
             }
@@ -225,13 +230,16 @@ pub fn workers(
     };
     let all = at_work.iter().map(|goal| numbers(goal, "activity"));
     let top = all.flatten().fold(1.0, f64::max);
-    let curve_width = (area.width - 52).min(30);
+    let more = more_for_names(object, grid.width);
+    let curve_width = (area.width - 52 - more).min(30);
     let curve_x = area.right() - 1 - curve_width;
     let quiet_from = number(object, "quiet_from").unwrap_or(QUIET);
     for (goal, n) in at_work.iter().zip(0..shown) {
         let y = area.y + 1 + n * lines;
         let name = text(goal, "goal");
         let here = color(steps.kind(text(goal, "step")));
+        // Of several queues, each has its own limit.
+        let quiet_from = number(goal, "quiet_from").unwrap_or(quiet_from);
         let quiet = number(goal, "quiet").filter(|quiet| *quiet >= quiet_from);
         let turns = look.turns.get(name).copied().unwrap_or(0);
         let turning = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏".chars().nth(turns % 10).unwrap_or('⠋');
@@ -241,8 +249,8 @@ pub fn workers(
             here
         };
         grid.set(area.x + 2, y, turning, alive, None, true);
-        grid.put(area.x + 4, y, &cut(name, 16), Style::bold(INK));
-        let x = way(grid, steps, goal, (area.x + 21, y));
+        grid.put(area.x + 4, y, &cut(name, 16 + more), Style::bold(INK));
+        let x = way(grid, steps, goal, (area.x + 21 + more, y));
         let since = number(goal, "since").map_or(String::new(), |since| ago(look.now - since));
         let end = curve_x - 2;
         let mut left = end - columns(&since);
@@ -366,6 +374,7 @@ fn needs(object: &Value) -> Vec<Need> {
         });
     }
     needs.sort_by_key(|need| (std::cmp::Reverse(need.holds_up), need.since));
+    let is_one = object["queues"].is_null();
     let missing = |title: &str, why: String| Need {
         mark: '✖',
         color: RED,
@@ -374,17 +383,32 @@ fn needs(object: &Value) -> Vec<Need> {
         holds_up: 0,
         why,
     };
-    let all = list(object, "goals").iter();
-    let open = all.filter(|goal| text(goal, "status") != "done").count();
-    if object["daemon"].is_null() && open > 0 {
-        let goals = if open == 1 { "goal is" } else { "goals are" };
-        let why = format!("{open} {goals} open. Start it with: pefleet run");
-        needs.insert(0, missing("no daemon runs", why));
+    let mut first = Vec::new();
+    for queue in queues(object) {
+        let name = text(&queue["queue"], "name");
+        if let Some(problem) = queue["queue"]["problem"].as_str() {
+            let what = "the queue cannot be read";
+            first.push(match is_one {
+                true => missing(what, problem.into()),
+                false => missing(name, format!("{what}: {problem}")),
+            });
+        }
+        let open = open(queue);
+        if queue["daemon"].is_null() && open > 0 {
+            let goals = if open == 1 { "goal is" } else { "goals are" };
+            let (call, what) = (call(queue), "no daemon runs");
+            first.push(match is_one {
+                true => missing(
+                    what,
+                    format!("{open} {goals} open. Start it with: {call} run"),
+                ),
+                // The command can be long.
+                false => missing(name, format!("{what}, {open} {goals} open: {call} run")),
+            });
+        }
     }
-    if let Some(problem) = object["queue"]["problem"].as_str() {
-        needs.insert(0, missing("the queue cannot be read", problem.into()));
-    }
-    needs
+    first.extend(needs);
+    first
 }
 
 /// How high NEEDS YOU is when it has `upper` lines together with QUEUE. With two lines for each goal if they fit
@@ -481,13 +505,14 @@ pub fn queue(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
     );
     let waits = waits(object);
     if waits.is_empty() {
-        let all = list(object, "goals").iter();
-        let open = all.filter(|goal| text(goal, "status") != "done").count();
-        let text = match open {
-            0 => "no goals. Add one: pefleet add ID \"what to do\"",
-            _ => "nobody waits for another goal",
+        let text = match list(object, "goals")
+            .iter()
+            .any(|goal| text(goal, "status") != "done")
+        {
+            false => format!("no goals. Add one: {} add ID \"what to do\"", call(object)),
+            true => "nobody waits for another goal".into(),
         };
-        grid.put(area.x + 2, area.y + 1, text, DIM);
+        grid.put(area.x + 2, area.y + 1, &text, DIM);
         return;
     }
     let in_two = if area.width > 60 { 2 } else { 1 };
@@ -551,16 +576,17 @@ pub fn wire(grid: &mut Grid, object: &Value, look: &Look, area: Area) {
     if events.is_empty() {
         grid.put(area.x + 2, area.y + 1, "nothing has happened yet", DIM);
     }
+    let more = more_for_names(object, grid.width);
     let newest = events.iter().rev().take(area.inside());
     for (event, n) in newest.zip(0..) {
         let y = area.bottom() - 1 - n;
         let old = n as f64;
         let time = number(event, "at").map_or(String::new(), |at| look.time(at));
         grid.put(area.x + 2, y, &time, mix(DIM, BG, 0.2));
-        let goal = cut(text(event, "goal"), 15);
+        let goal = cut(text(event, "goal"), 15 + more);
         let ink = mix(INK, BG, (0.04 * old).min(0.5));
         grid.put(area.x + 11, y, &goal, ink);
-        let x = area.x + 27;
+        let x = area.x + 27 + more;
         let end = area.right() - 1;
         let step = text(event, "step");
         let (word, color) = match text(event, "event") {

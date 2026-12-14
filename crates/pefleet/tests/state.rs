@@ -680,11 +680,11 @@ fn a_queue_that_cannot_be_read_is_a_state_too() {
 fn wrong_arguments_are_explained() {
     let stage = Stage::new();
     put(&stage, &json!([]));
-    let usage = "usage: state [--span 3h] [--work]";
+    let usage = "usage: state [--span 3h] [--work] [--all]";
     let span = "--span has to be a time such as 30m, 3h or 7d";
     for (words, why) in [
         (&["state", "a"][..], usage),
-        (&["state", "--all"], usage),
+        (&["state", "--every"], usage),
         (&["state", "--span", "3"], span),
         (&["state", "--span", "0h"], span),
         (&["state", "--span", "é"], span),

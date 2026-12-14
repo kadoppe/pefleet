@@ -3,7 +3,9 @@
 //!
 //! Of pefleet, this uses nothing but the screen. Whoever wants another view can build it from the same object.
 
+mod all;
 mod full;
+mod heads;
 mod object;
 mod panels;
 mod past;
@@ -11,13 +13,14 @@ mod pulse;
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::screen::{self, Depth, Screen};
 use full::{FIRST_SPAN, Look, SPANS};
@@ -30,12 +33,23 @@ pub enum End {
     Signal,
 }
 
-/// Gives the object as it is now, with this many seconds of the past.
+/// Gives the object as it is now, with this many seconds of the past. `null` if there is nothing to show, which only
+/// counts next to other queues.
 pub type Eyes = Box<dyn FnMut(i64) -> Value + Send>;
 
-/// Where the object comes from
+/// One of several queues
+pub struct Eye {
+    /// Both as in the object, for as long as there is none
+    pub name: String,
+    pub home: String,
+    pub look: Eyes,
+}
+
+/// Where the objects come from
 pub enum From {
     Look(Eyes),
+    /// Several queues
+    Looks(Vec<Eye>),
     /// Somebody else writes it. Without `texts`, what the workers use their tools for is not shown.
     File {
         path: PathBuf,
@@ -77,7 +91,8 @@ fn show(source: &mut Source, still: bool, local: fn(i64) -> String) -> Result<En
         if source.read_again() {
             screen.forget();
         }
-        let now = source.object["as_of"].as_i64().unwrap_or(0);
+        let (seen, many) = source.picture();
+        let now = seen.object["as_of"].as_i64().unwrap_or(0);
         let look = Look {
             size: screen.size(),
             now,
@@ -86,10 +101,11 @@ fn show(source: &mut Source, still: bool, local: fn(i64) -> String) -> Result<En
             still,
             span,
             tint: depth == Depth::Full,
-            turns: &source.turns,
+            turns: &seen.turns,
+            many,
             local,
         };
-        if screen.show(full::draw(&source.object, &look)).is_err() {
+        if screen.show(full::draw(&seen.object, &look)).is_err() {
             return Ok(if screen.is_told_to_end() {
                 End::Signal
             } else {
@@ -117,6 +133,7 @@ fn show(source: &mut Source, still: bool, local: fn(i64) -> String) -> Result<En
                 // Ctrl-L, as elsewhere: something has written over the view.
                 '\u{c}' => screen.forget(),
                 't' => span = (span + 1) % SPANS.len(),
+                '\t' => source.choose_next(),
                 'T' => span = (span + SPANS.len() - 1) % SPANS.len(),
                 _ => {}
             }
@@ -133,11 +150,41 @@ fn real_time() -> i64 {
 /// For how many seconds the view shows the queue as it was, when it cannot be read. Somebody may be writing it.
 const MOMENT: i64 = 3;
 
-/// The object, and where the next one comes from
-struct Source {
+/// What the view knows about a queue
+struct Seen {
+    /// `null` while there is nothing to show
     object: Value,
     /// How often the worker of each goal has written something, as far as anybody saw
     turns: BTreeMap<String, usize>,
+}
+
+impl Seen {
+    fn new(object: Value) -> Seen {
+        Seen {
+            object,
+            turns: BTreeMap::new(),
+        }
+    }
+
+    fn take(&mut self, next: Value) {
+        if !is_for_a_moment(&self.object, &next) {
+            turn(&mut self.turns, &self.object, &next);
+            self.object = next;
+        }
+    }
+
+    fn home(&self) -> &str {
+        object::text(&self.object["queue"], "home")
+    }
+}
+
+/// The queues, and where the next objects come from
+struct Source {
+    queues: Vec<Seen>,
+    /// The home of the queue that the person has chosen. If it has nothing to show any more, all others come back.
+    chosen: Option<String>,
+    /// All queues in one, as long as nothing has changed
+    all: Option<Seen>,
     feed: Feed,
     /// Why no object comes any more
     broken: Option<String>,
@@ -150,7 +197,8 @@ enum Feed {
         bytes: Vec<u8>,
         read_at: Instant,
     },
-    Thread(Beside),
+    /// One for each queue
+    Threads(Vec<Beside>),
 }
 
 /// A thread that looks, so that the view still answers when a look takes long. It ends when this is dropped, but nobody
@@ -175,6 +223,16 @@ impl Beside {
             latest,
             thread: Some(thread),
         }
+    }
+
+    fn take(&self) -> Option<Value> {
+        let mut latest = self.latest.lock().unwrap_or_else(PoisonError::into_inner);
+        latest.take()
+    }
+
+    fn is_over(&self) -> bool {
+        let thread = self.thread.as_ref();
+        thread.is_none_or(JoinHandle::is_finished)
     }
 
     /// Why the thread has ended, if it has. It only does by itself when something in it is broken.
@@ -221,14 +279,19 @@ fn until_the_next_second() -> Duration {
 
 impl Source {
     fn open(from: From) -> Result<Source, String> {
-        let (object, feed) = match from {
+        let span = SPANS[FIRST_SPAN].0;
+        let (objects, feed) = match from {
             From::Look(mut look) => {
                 // The first time before there is a view, so that Ctrl-C ends it as usual.
-                let span = SPANS[FIRST_SPAN].0;
-                (look(span), Feed::Thread(Beside::start(look, span)))
+                let object = look(span);
+                (vec![object], Feed::Threads(vec![Beside::start(look, span)]))
+            }
+            From::Looks(eyes) => {
+                let (objects, threads) = first_looks(eyes, span);
+                (objects, Feed::Threads(threads))
             }
             From::File { path, texts } => {
-                let (bytes, object) = whole_file(&path, texts)?;
+                let (bytes, objects) = whole_file(&path, texts)?;
                 let read_at = Instant::now();
                 let feed = Feed::File {
                     path,
@@ -236,50 +299,135 @@ impl Source {
                     bytes,
                     read_at,
                 };
-                (object, feed)
+                (objects, feed)
             }
         };
         Ok(Source {
-            object,
-            turns: BTreeMap::new(),
+            queues: objects.into_iter().map(Seen::new).collect(),
+            chosen: None,
+            all: None,
             feed,
             broken: None,
         })
     }
 
-    /// Take the next object if there is one. Returns whether a message of this program may be in the view.
+    /// Take the next objects if there are any. Returns whether a message of this program may be in the view.
     fn read_again(&mut self) -> bool {
-        let (next, why) = match &mut self.feed {
+        let mut why = None;
+        match &mut self.feed {
             Feed::File {
                 path,
                 texts,
                 bytes,
                 read_at,
-            } => (changed_file(path, *texts, bytes, read_at), None),
-            Feed::Thread(beside) => {
-                let why = beside.end();
-                let mut latest = beside.latest.lock().unwrap_or_else(PoisonError::into_inner);
-                (latest.take(), why)
+            } => {
+                if let Some(next) = changed_file(path, *texts, bytes, read_at) {
+                    take_all(&mut self.queues, next);
+                    self.all = None;
+                }
             }
-        };
-        if let Some(next) = next.filter(|next| !is_for_a_moment(&self.object, next)) {
-            turn(&mut self.turns, &self.object, &next);
-            self.object = next;
+            Feed::Threads(threads) => {
+                for (beside, seen) in threads.iter_mut().zip(&mut self.queues) {
+                    why = why.or(beside.end());
+                    if let Some(next) = beside.take() {
+                        seen.take(next);
+                        self.all = None;
+                    }
+                }
+            }
         }
         let is_new = why.is_some();
         self.broken = self.broken.take().or(why);
         is_new
     }
 
+    /// Those that have something to show
+    fn shown(&self) -> impl Iterator<Item = &Seen> {
+        self.queues.iter().filter(|seen| !seen.object.is_null())
+    }
+
+    /// What the view shows, and whether there are several queues to choose from
+    fn picture(&mut self) -> (&Seen, bool) {
+        let many = self.shown().nth(1).is_some();
+        // With several queues, one that is not there is never shown.
+        let chosen = self.queues.iter().position(|seen| {
+            let is_it = !many || self.chosen.as_deref() == Some(seen.home());
+            is_it && !seen.object.is_null()
+        });
+        if let Some(chosen) = chosen {
+            return (&self.queues[chosen], many);
+        }
+        if self.all.is_none() {
+            let objects: Vec<&Value> = self.shown().map(|seen| &seen.object).collect();
+            let object = all::merged(&objects, real_time());
+            let turns = all::turns(self.shown().map(|seen| (&seen.object, &seen.turns)));
+            self.all = Some(Seen { object, turns });
+        }
+        (self.all.as_ref().expect("it has just been made"), many)
+    }
+
+    /// From all queues to the first one, and from the last one back to all
+    fn choose_next(&mut self) {
+        let homes: Vec<&str> = self.shown().map(Seen::home).collect();
+        let chosen = self.chosen.as_deref();
+        let at = homes.iter().position(|home| Some(*home) == chosen);
+        let next = homes.get(at.map_or(0, |at| at + 1));
+        self.chosen = next
+            .filter(|_| homes.len() > 1)
+            .map(|home| home.to_string());
+    }
+
     /// From now on, with this many seconds of the past. Whoever writes a file decides that alone.
     fn want(&mut self, span: i64) {
-        if let Feed::Thread(beside) = &mut self.feed
-            && beside.span != span
-        {
-            beside.span = span;
-            // If the thread has ended, `end` says why.
-            let _ = beside.spans.send(span);
+        if let Feed::Threads(threads) = &mut self.feed {
+            for beside in threads.iter_mut().filter(|beside| beside.span != span) {
+                beside.span = span;
+                // If the thread has ended, `end` says why.
+                let _ = beside.spans.send(span);
+            }
         }
+    }
+}
+
+/// How long the view waits for its first objects. After that, it shows those that are there.
+const FIRST_WAIT: Duration = Duration::from_secs(3);
+
+/// All at once, because one that gets no answer must not keep the others away. No view exists before this is over, so
+/// Ctrl-C ends it as usual.
+fn first_looks(eyes: Vec<Eye>, span: i64) -> (Vec<Value>, Vec<Beside>) {
+    let begun = Instant::now();
+    let start = |eye: Eye| {
+        let unknown = json!({"as_of": real_time(), "goals": [],
+            "queue": {"name": eye.name, "home": eye.home, "problem": "no answer yet"}});
+        (unknown, Beside::start(eye.look, span))
+    };
+    let looks = eyes.into_iter().map(start);
+    let looks = looks.collect::<Vec<_>>().into_iter();
+    looks
+        .map(|(unknown, beside)| {
+            let first = loop {
+                // One that breaks says why later.
+                let over = begun.elapsed() > FIRST_WAIT || beside.is_over();
+                match beside.take() {
+                    Some(first) => break Some(first),
+                    None if over => break None,
+                    None => thread::sleep(Duration::from_millis(5)),
+                }
+            };
+            (first.unwrap_or(unknown), beside)
+        })
+        .unzip()
+}
+
+/// The queues in a file can be others than before.
+fn take_all(queues: &mut Vec<Seen>, next: Vec<Value>) {
+    let mut before = mem::take(queues);
+    for object in next {
+        let home = object::text(&object["queue"], "home");
+        let same = before.iter().position(|seen| seen.home() == home);
+        let mut seen = same.map_or_else(|| Seen::new(Value::Null), |at| before.remove(at));
+        seen.take(object);
+        queues.push(seen);
     }
 }
 
@@ -291,13 +439,13 @@ fn is_for_a_moment(shown: &Value, next: &Value) -> bool {
 }
 
 /// Somebody may be writing the file at this moment, so this waits a bit for the end of the object.
-fn whole_file(path: &Path, texts: bool) -> Result<(Vec<u8>, Value), String> {
+fn whole_file(path: &Path, texts: bool) -> Result<(Vec<u8>, Vec<Value>), String> {
     let cannot = |why: String| format!("cannot read {}: {why}", path.display());
     let begun = Instant::now();
     loop {
         let bytes = fs::read(path).map_err(|error| cannot(error.to_string()))?;
         match parse(&bytes, texts) {
-            Ok(object) => return Ok((bytes, object)),
+            Ok(objects) => return Ok((bytes, objects)),
             Err(_) if begun.elapsed() < Duration::from_secs(2) && is_file(path) => {
                 thread::sleep(Duration::from_millis(50));
             }
@@ -313,7 +461,7 @@ fn changed_file(
     texts: bool,
     before: &mut Vec<u8>,
     read_at: &mut Instant,
-) -> Option<Value> {
+) -> Option<Vec<Value>> {
     if read_at.elapsed() < Duration::from_secs(1) {
         return None;
     }
@@ -322,9 +470,9 @@ fn changed_file(
         return None;
     }
     let bytes = fs::read(path).ok().filter(|bytes| bytes != before)?;
-    let object = parse(&bytes, texts).ok()?;
+    let objects = parse(&bytes, texts).ok()?;
     *before = bytes;
-    Some(object)
+    Some(objects)
 }
 
 /// Not a pipe: to open one again could wait forever.
@@ -332,21 +480,21 @@ fn is_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|file| file.is_file())
 }
 
-/// The first object in a text. There may be one line for each queue.
-fn parse(text: &[u8], texts: bool) -> Result<Value, String> {
-    let first = serde_json::Deserializer::from_slice(text)
-        .into_iter()
-        .next();
-    match first {
-        Some(Ok(mut object @ Value::Object(_))) if object["as_of"].is_i64() => {
-            if !texts {
-                without_texts(&mut object);
-            }
-            Ok(object)
-        }
-        Some(Err(error)) => Err(error.to_string()),
-        _ => Err("this is not the state of a queue".into()),
+/// The objects in a text, one for each queue
+fn parse(text: &[u8], texts: bool) -> Result<Vec<Value>, String> {
+    let objects = serde_json::Deserializer::from_slice(text).into_iter();
+    let objects: Vec<Value> = objects
+        .collect::<Result<_, _>>()
+        .map_err(|error| error.to_string())?;
+    let is_state = |object: &Value| object.is_object() && object["as_of"].is_i64();
+    if objects.is_empty() || !objects.iter().all(is_state) {
+        return Err("this is not the state of a queue".into());
     }
+    let mut objects = objects;
+    if !texts {
+        objects.iter_mut().for_each(without_texts);
+    }
+    Ok(objects)
 }
 
 /// Take away what the workers use their tools for, as if the object had been made without it.

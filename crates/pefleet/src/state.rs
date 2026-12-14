@@ -232,7 +232,7 @@ pub fn object(
     let acts = || work.iter().flat_map(|work| &work.acts);
     json!({
         "as_of": now,
-        "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "problem": problem},
+        "queue": {"name": settings.project_name(), "home": settings.home.to_string_lossy(), "call": settings.call(), "problem": problem},
         "daemon": daemon,
         "slots": {"limit": config.max_parallel, "taken": problem.is_none().then(|| queue.active())},
         "resources": resources(queue, &config),
@@ -247,6 +247,14 @@ pub fn object(
         "done": done(queue, past, now - ask.span.max(DAY)),
         "wire": wire(all, &work, past, now),
     })
+}
+
+/// Does anything go on in this queue, or should something? Among several, the others are only in the way.
+pub fn is_alive(object: &Value) -> bool {
+    let mut goals = object["goals"].as_array().into_iter().flatten();
+    !object["daemon"].is_null()
+        || !object["queue"]["problem"].is_null()
+        || goals.any(|goal| goal["status"] != "done")
 }
 
 /// The records of a worker that is at work. Of any other one, only those of the last hour, if there are any. `before` is

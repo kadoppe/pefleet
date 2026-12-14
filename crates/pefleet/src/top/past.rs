@@ -7,7 +7,7 @@ use serde_json::Value;
 use super::full::{
     Area, BG, BLUE, DIM, GRAY, GREEN, INK, LINE, Look, MID, PINK, RED, SPANS, color, panel,
 };
-use super::object::{Kind, Steps, done, list, number, text};
+use super::object::{Kind, Steps, done, list, more_for_names, number, text};
 use super::panels::bars;
 use crate::screen::{Color, Grid, Style, cut, mix};
 
@@ -120,17 +120,27 @@ impl Window {
 
 pub fn draw(grid: &mut Grid, object: &Value, look: &Look, steps: &Steps, area: Area) {
     let (span, name) = SPANS[look.span.min(SPANS.len() - 1)];
-    let window = Window::of(object, look, area.width - NAMES - 3);
+    let names = match span < FLOW {
+        true => NAMES + more_for_names(object, grid.width),
+        false => NAMES,
+    };
+    let window = Window::of(object, look, area.width - names - 3);
     let title = if span < FLOW { "TRACE" } else { "FLOW" };
     panel(grid, look, area, (title, BLUE), name, 0.0);
     if span < FLOW {
-        trace(grid, object, steps, area, &window);
+        trace(grid, object, steps, (area, names), &window);
     } else {
         flow(grid, object, look, steps, area, &window);
     }
 }
 
-fn trace(grid: &mut Grid, object: &Value, steps: &Steps, area: Area, window: &Window) {
+fn trace(
+    grid: &mut Grid,
+    object: &Value,
+    steps: &Steps,
+    (area, names): (Area, usize),
+    window: &Window,
+) {
     let mut of_goals: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
     for line in list(object, "trace") {
         let seen = number(line, "to").is_none_or(|to| to > window.from);
@@ -157,10 +167,15 @@ fn trace(grid: &mut Grid, object: &Value, steps: &Steps, area: Area, window: &Wi
     } else {
         rows.len()
     };
-    let x = area.x + NAMES;
+    let x = area.x + names;
     for ((over, _, goal, lines), n) in rows.iter().zip(0..shown) {
         let y = area.y + 1 + n;
-        grid.put(area.x + 2, y, &cut(goal, 16), if *over { DIM } else { INK });
+        grid.put(
+            area.x + 2,
+            y,
+            &cut(goal, names - 3),
+            if *over { DIM } else { INK },
+        );
         for (column, part) in (0..window.columns).zip(0..) {
             if part * 6 % window.columns < 6 {
                 grid.set(x + column, y, '┊', mix(LINE, BG, 0.5), None, false);

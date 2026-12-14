@@ -123,10 +123,14 @@ fn it_refuses_what_it_cannot_show() {
     for (words, why) in [
         (
             &["top", "a"][..],
-            "usage: top [--from FILE] [--no-text] [--still]",
+            "usage: top [--all | --from FILE] [--no-text] [--still]",
         ),
         (&["top"], "no queue at DIR/home/queue.json"),
         (&["top", "--from"], "without a value: --from"),
+        (
+            &["top", "--all", "--from", &file],
+            "use either --all or --from",
+        ),
         (
             &["top", "--from", "DIR/none.json"],
             "cannot read DIR/none.json",

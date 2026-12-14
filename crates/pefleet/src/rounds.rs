@@ -16,7 +16,7 @@ use crate::checks::Locks;
 use crate::drivers::Presence;
 use crate::engine::{Engine, Failure, now, write_entry};
 use crate::project::{self, Standing};
-use crate::{daemon, facts, files, history, store, verdicts};
+use crate::{daemon, facts, files, history, queues, store, verdicts};
 
 const INTERRUPTED: i32 = 130;
 /// For how many seconds after its limit the program of a check may go on before a person hears of it
@@ -289,6 +289,11 @@ impl Engine {
         let pid = process::id();
         let limit = self.settings.kernel.max_parallel;
         self.remember(&[history::run(now(), pid, env!("CARGO_PKG_VERSION"), limit)]);
+        if let Err(why) = queues::note(&self.settings) {
+            self.log(&format!(
+                "WARN {why}. `top --all` and `state --all` will not show this queue elsewhere"
+            ));
+        }
         let ended = self.rounds(&post);
         // Another home in its place has a history of its own.
         if !post.is_lost() {

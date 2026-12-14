@@ -25,6 +25,7 @@ mod place;
 pub mod preview;
 mod project;
 mod queue_check;
+mod queues;
 pub mod request;
 pub mod rounds;
 mod scratch;
