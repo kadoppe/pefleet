@@ -12,7 +12,7 @@ A **goal** is a piece of work with a prompt. The [**daemon**](OPERATING.md#the-d
 6. starts or resumes goals whose dependencies are met and whose resources are free, up to `PEFLEET_MAX_PARALLEL` at a time, and some beyond that. See [Who goes first](#who-goes-first),
 7. runs the watchers of goals that wait, when it is time. See [Watching goals that wait](EXTENSIONS.md#watching-goals-that-wait).
 
-To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace, or a session of Rex or tmux), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal. In tmux, Claude Code itself reports the prompt, and there is only one attempt.
+To start a goal, pefleet creates its worktree, opens a **place** for it in the terminal (a Herdr workspace, a session of Rex or tmux, or a terminal in Orca), starts the agent there and sends the prompt. The agent in that place is the **worker** of the goal. pefleet confirms from a change in the worker's status that the prompt arrived. If it sees no change after two attempts, it parks the goal. In tmux and Orca, Claude Code itself reports the prompt, and there is only one attempt.
 
 ### When a goal is complete
 

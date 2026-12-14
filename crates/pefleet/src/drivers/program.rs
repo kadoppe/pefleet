@@ -98,7 +98,9 @@ impl Program {
             let said = self.outputs(args, &probe);
             return match said.end {
                 End::Exited(code) => (Some(code), text(&said.out)),
-                End::TimedOut | End::Stopped | End::NoDirectory => (None, String::new()),
+                End::TimedOut | End::Stopped | End::NoDirectory | End::ArgumentsTooLong => {
+                    (None, String::new())
+                }
             };
         }
         let run = |mut command: Command| apart(&mut command).stderr(Stdio::null()).output();
@@ -156,10 +158,17 @@ impl Program {
     }
 
     pub fn succeeds<S: AsRef<OsStr>>(&self, args: &[S]) -> bool {
+        self.code(args) == Some(0)
+    }
+
+    /// The exit code, for a program that says something with it. `None` if it has not ended by itself, or if it cannot
+    /// be started.
+    pub(super) fn code<S: AsRef<OsStr>>(&self, args: &[S]) -> Option<i32> {
         if let Some(probe) = self.patience() {
-            return self.finish(args, &probe) == End::Exited(0);
+            let end = self.finish(args, &probe);
+            return end.is_answer().then(|| end.code());
         }
-        self.status(args).is_ok_and(|status| status.success())
+        self.status(args).ok()?.code()
     }
 
     pub(super) fn status<S: AsRef<OsStr>>(&self, args: &[S]) -> io::Result<ExitStatus> {
@@ -475,6 +484,8 @@ pub enum End {
     Stopped,
     /// There is no such directory to run in, or none for the output.
     NoDirectory,
+    /// The system did not start the program, because its arguments are too long, alone or with the environment.
+    ArgumentsTooLong,
 }
 
 impl End {
@@ -490,6 +501,7 @@ impl End {
             End::TimedOut => 124,
             End::Stopped => 143,
             End::NoDirectory => 1,
+            End::ArgumentsTooLong => 126,
         }
     }
 }
@@ -526,8 +538,11 @@ impl<'a> Run<'a> {
             Ok(child) => child,
             Err(error) => {
                 let _ = writeln!(err, "{}", self.program.cannot_run(&error));
-                let missing = error.kind() == io::ErrorKind::NotFound;
-                return End::Exited(if missing { 127 } else { 126 });
+                return match error.kind() {
+                    io::ErrorKind::NotFound => End::Exited(127),
+                    io::ErrorKind::ArgumentListTooLong => End::ArgumentsTooLong,
+                    _ => End::Exited(126),
+                };
             }
         };
         let written = self.input.and_then(|input| write(&mut child, input));

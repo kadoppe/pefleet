@@ -1,0 +1,186 @@
+#!/bin/bash
+# A stand-in for the command line of Orca. It covers only what pefleet calls, and refuses everything else.
+#
+# As with fake-tmux, the agent is played by fake-herdr, so a test describes the worker once. calls.log therefore holds
+# "agent start" and "agent prompt" lines for Orca too. The calls of Orca itself go to orca-calls.log, one per line,
+# and so does what a shell makes of the line that it would get.
+# What the hooks of Claude Code would report goes through the real `pefleet worker-event`. The list of its sessions
+# comes from fake-claude, and the list of processes from fake-ps. Both look into the directories here.
+#
+# State, under $STUB:
+#   orca/<handle>/        one for each terminal: name of the agent, launch, pty (as in JSON), pid, and the line that was
+#                         typed
+#   orca-closed/          what was closed, moved out of the way
+#   unreachable           if this file exists, Orca is not running
+#   on-close              a script of the test that runs before a terminal is closed. If it fails, the terminal stays
+#   orca-unknown          how many more calls say that Orca does not know the worktree
+#   orca-late             how many more calls of `terminal create` say that. Orca knows the repository
+#   orca-repos            the paths of the repositories that were added, for `repo list`
+#   orca-list             a filter of jq that changes the answer of `terminal list`
+#   shell/<handle>        the shell of this terminal stays although the agent has ended
+#   behind/<handle>       the agent runs, but the shell is in front (fake-ps reads this too)
+#   draft/<handle>        text in the input line of the agent
+#   screen/<handle>       what `terminal read` answers about the screen, instead of one line for each row
+#   after-send            a script of the test that runs after a request was submitted, with the launch as its argument
+#   no-hooks              if this file exists, nothing is reported
+#   typed-into-a-shell    what was typed while no agent was in front. The real Orca does that without a word
+set -u
+STUB="${STUB:?STUB is not set}"
+HERE="$(dirname "$0")"
+for dir in orca orca-closed panes agents out; do [ -d "$STUB/$dir" ] || mkdir -p "$STUB/$dir"; done
+call="$*"; printf '%s\n' "${call%%$'\n'*}" >> "$STUB/orca-calls.log"
+[ -z "${ORCA_TERMINAL_HANDLE:-}${ORCA_ENVIRONMENT:-}" ] || { echo "this call seems to come from a worker of Orca" >&2; exit 2; }
+
+done_with() { echo "{\"id\": \"1\", \"ok\": true, \"result\": $1, \"_meta\": {\"runtimeId\": \"r\"}}"; exit 0; }
+refuse() { # refuse <code> [data]. As in the real one, the answer is on the standard output
+  echo "{\"id\": \"1\", \"ok\": false, \"error\": {\"code\": \"$1\", \"message\": \"$1\", \"data\": ${2:-null}}, \"_meta\": {}}"; exit 1
+}
+first_line() { # first_line <file>: put its first line into LINE. Fails if there is no such file
+  LINE=""; [ -f "$1" ] || return 1
+  IFS= read -r LINE < "$1" || true   # read also fails at an empty file
+}
+
+# The options are --name=value, because Orca takes a value that begins with -- for another option
+what="${1:-} ${2:-}"; [ $# -lt 2 ] || shift 2
+worktree=""; title=""; line=""; handle=""; typed=""; enter=""; json=""
+for word in "$@"; do
+  case "$word" in
+    --worktree=path:*) worktree="${word#*:}" ;;
+    --title=*) title="${word#*=}" ;;
+    --command=*) line="${word#*=}" ;;
+    --terminal=*) handle="${word#*=}" ;;
+    --text=*) typed="${word#*=}" ;;
+    --enter) enter=1 ;;
+    --json) json=1 ;;
+    --limit=*|--screen|--wait-submit=*) ;;
+    *) [ "$what $word" = "status --json --json" ] || { echo "stub: unsupported option: $word" >&2; exit 2; } ;;
+  esac
+done
+if [ "$what" = "status --json" ]; then
+  [ ! -f "$STUB/unreachable" ] || done_with '{"app": {"running": false}, "runtime": {"state": "not_running", "reachable": false}}'
+  done_with '{"app": {"running": true}, "runtime": {"state": "ready", "reachable": true, "appVersion": "1.4.0"}}'
+fi
+[ -n "$json" ] || { echo "stub: no --json" >&2; exit 2; }
+[ ! -f "$STUB/unreachable" ] || refuse runtime_unavailable '{"requestSent": false}'
+
+known() { # known <path>: does Orca know this worktree? It compares with the path that git has, letter by letter
+  local dir="$1"
+  if first_line "$STUB/orca-unknown" && [ "$LINE" -gt 0 ]; then echo $((LINE - 1)) > "$STUB/orca-unknown"; return 1; fi
+  [ -d "$dir" ] && [ "$(cd "$dir" && pwd -P)" = "$dir" ] || return 1
+  [ ! -e "$dir/.git" ] || return 0
+  # Below the top of a checkout, or a directory that is no checkout at all
+  while [ "$dir" != "${dir%/*}" ]; do dir="${dir%/*}"; [ ! -e "$dir/.git" ] || return 1; done
+}
+runs() { first_line "$STUB/orca/$1/agent" && NAME="$LINE" && [ -f "$STUB/agents/$NAME" ]; }   # puts the agent into NAME
+is_there() { [ -d "$STUB/orca/$1" ] && { runs "$1" || [ -f "$STUB/shell/$1" ]; }; }
+
+report() { # report <handle> <filter of jq> [text]: what a hook of the agent would say. The filter sees the text as $text
+  local about command file json pid
+  [ ! -f "$STUB/no-hooks" ] || return 0
+  first_line "$STUB/orca/$1/pid"; pid="$LINE"
+  first_line "$STUB/orca/$1/launch"
+  about=$(jq -r --arg session "session-$pid" --arg text "${3:-}" ".hooks.Stop[0].hooks[0]
+    | .command, .args[1], ($2 + {session_id: \$session} | tojson)" "$LINE/settings.json")
+  { read -r command; read -r file; read -r json; } <<< "$about"
+  "$command" worker-event "$file" <<< "$json"
+}
+
+create() {
+  local n dir="$worktree" words other
+  if first_line "$STUB/orca-late" && [ "$LINE" -gt 0 ]; then
+    echo $((LINE - 1)) > "$STUB/orca-late"; refuse selector_not_found
+  fi
+  known "$worktree" || refuse selector_not_found "{\"selector\": \"path:$worktree\"}"
+  # The terminal of an agent that has ended is gone, also when a new agent has the same name
+  for other in "$STUB"/orca/*; do
+    [ ! -d "$other" ] || is_there "${other##*/}" || mv "$other" "$STUB/orca-closed/$$.$RANDOM"
+  done
+  first_line "$STUB/n" || true; n=$(( ${LINE:-0} + 1 )); echo "$n" > "$STUB/n"
+  handle="term_$n"; mkdir "$STUB/orca/$handle"; printf '%s\n' "$line" > "$STUB/orca/$handle/line"
+  [ "${line%; exit}" != "$line" ] || { echo "stub: the shell would outlive the agent: $line" >&2; exit 2; }
+  line="${line%; exit}"
+  # A shell has to read the words. There are only words in it, so nothing is run here
+  if [[ "$line" = "cd '"*"' && "* ]]; then dir="${line#cd \'}"; dir="${dir%%\' && *}"; line="${line#*\' && }"; fi
+  eval "words=($line)"
+  [ "${words[0]}" != exec ] || { echo "stub: Orca does not see an agent after exec" >&2; exit 2; }
+  set -- "${words[@]}"
+  [ "$1" = /usr/bin/env ] || { echo "stub: unexpected line: $line" >&2; exit 2; }; shift
+  while [ "$1" = -u ]; do shift 2; done
+  while [[ "$1" = *=* ]]; do shift; done
+  [ -x "$1" ] && [ "${1##*/}" = claude ] && [ "$2" = --settings ] || { echo "stub: no agent with hooks: $*" >&2; exit 2; }
+  echo "${3%/settings.json}" > "$STUB/orca/$handle/launch"
+  echo "the shell starts the agent -- ${*:4}" >> "$STUB/orca-calls.log"
+  echo "$title" > "$STUB/orca/$handle/agent"; echo "900$n" > "$STUB/orca/$handle/pid"
+  echo "11111111-2222::${worktree//\"/\\\"}@@$n" > "$STUB/orca/$handle/pty"
+  echo "$dir" > "$STUB/panes/$handle"
+  [ ! -e "$STUB/agents/$title" ] || mv "$STUB/agents/$title" "$STUB/orca-closed/$$.agent"
+  "$HERE/fake-herdr" agent start "$title" --pane "$handle" >/dev/null 2>&1
+  [ ! -f "$STUB/agents/$title" ] || report "$handle" '{hook_event_name: "SessionStart", source: "startup"}'
+  first_line "$STUB/orca/$handle/pty"
+  done_with "{\"terminal\": {\"handle\": \"$handle\", \"ptyId\": \"$LINE\", \"processId\": 800$n, \"surface\": \"background\"}}"
+}
+
+send() {
+  local before lines st arrived draft=""
+  is_there "$handle" || refuse terminal_not_writable
+  if ! runs "$handle" || [ -f "$STUB/behind/$handle" ]; then
+    printf '%s\n' "$typed" >> "$STUB/typed-into-a-shell"
+    done_with '{"send": {"accepted": true, "prompt": {"stages": ["input_accepted"], "provider": "unsupported"}}}'
+  fi
+  [ -n "$enter" ] || { echo "stub: no --enter" >&2; exit 2; }
+  if [ -f "$STUB/draft/$handle" ]; then draft=$(<"$STUB/draft/$handle"); fi
+  before=$(wc -l < "$STUB/out/$NAME")
+  arrived=""; ! "$HERE/fake-herdr" agent prompt "$NAME" "$draft$typed" >/dev/null 2>&1 || arrived=1
+  first_line "$STUB/behavior/$NAME" || true
+  if [ -n "$arrived" ] && [ "$LINE" != nodeliver ]; then
+    # shellcheck disable=SC2016  # $text is a variable of jq
+    report "$handle" '{hook_event_name: "UserPromptSubmit",
+      prompt: "<pasted_content id=\"1\">\n\($text)\n</pasted_content id=\"1\">"}' "$draft$typed"
+    read -r st _ < "$STUB/agents/$NAME"
+    if [ "$st" = idle ]; then
+      lines=$(tail -n "+$((before + 1))" "$STUB/out/$NAME" | sed -n 's/^⏺ //p')
+      # shellcheck disable=SC2016  # $text is a variable of jq
+      report "$handle" '{hook_event_name: "Stop", last_assistant_message: $text, background_tasks: []}' "$lines"
+    fi
+  fi
+  [ ! -f "$STUB/after-send" ] || { first_line "$STUB/orca/$handle/launch"; bash "$STUB/after-send" "$LINE"; }
+  done_with '{"send": {"accepted": true, "prompt": {"stages": ["input_accepted", "turn_started"], "provider": "claude"}}}'
+}
+
+case "$what" in
+  "worktree show")
+    known "$worktree" || refuse selector_not_found
+    done_with "{\"worktree\": {\"path\": \"$worktree\"}}" ;;
+  "repo list") done_with "{\"repos\": $(jq -Rnc '[inputs | {id: ., path: .}]' < <(cat "$STUB/orca-repos" 2>/dev/null))}" ;;
+  "terminal create") create ;;
+  "terminal list")
+    all='{"handle": "term_other", "ptyId": "other", "connected": true}'
+    for terminal in "$STUB"/orca/*; do
+      is_there "${terminal##*/}" || continue
+      first_line "$terminal/pty"
+      all="$all, {\"handle\": \"${terminal##*/}\", \"ptyId\": \"$LINE\", \"connected\": true, \"writable\": true}"
+    done
+    list="{\"terminals\": [$all], \"hostScope\": {\"hostIds\": [\"local\"], \"omittedHostIds\": []}, \"truncated\": false}"
+    [ ! -f "$STUB/orca-list" ] || list=$(jq -c -f "$STUB/orca-list" <<< "$list")
+    done_with "$list" ;;
+  "terminal show")
+    [ -d "$STUB/orca/$handle" ] || refuse terminal_handle_stale
+    # Only for one that has ended. Its last words are all that is left
+    done_with "{\"terminal\": {\"handle\": \"$handle\", \"connected\": false, \"preview\": \"$(cat "$STUB/last-words" 2>/dev/null)\"}}" ;;
+  "terminal read")
+    is_there "$handle" || refuse terminal_handle_stale
+    runs "$handle" || true
+    draft=""; [ ! -f "$STUB/draft/$handle" ] || draft=$(<"$STUB/draft/$handle")
+    rows=$(cat "$STUB/screen/$handle" 2>/dev/null || jq -Rsc 'rtrimstr("\n") | split("\n")
+      | {tail: ., tailRows: map({wrapped: false, trailingSpaces: 0})}' "$STUB/out/$NAME")
+    done_with "{\"terminal\": $(jq -c --arg draft "$draft" '{status: "running", source: "screen"} + .
+      + if $draft == "" then {} else {draft: $draft} end' <<< "$rows")}" ;;
+  "terminal send") send ;;
+  "terminal close")
+    is_there "$handle" || refuse terminal_handle_stale
+    [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || refuse terminal_close_failed
+    # The agent ends with its terminal. fake-ps and fake-claude find it here
+    mv "$STUB/orca/$handle" "$STUB/orca-closed/$$.$RANDOM"
+    done_with "{\"close\": {\"handle\": \"$handle\", \"ptyKilled\": true}}" ;;
+  *) echo "stub: unsupported call: $call" >&2; exit 2 ;;
+esac

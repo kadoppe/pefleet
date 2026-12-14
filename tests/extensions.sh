@@ -49,6 +49,7 @@ test_split_check() {
   goal_with_work
   run_ext split/check; answers 10 "There is no"
   echo '{"segments": []}' > "$S/segments.json"; run_ext split/check; answers 10 "non-empty array"
+  echo > "$S/segments.json"; run_ext split/check; answers 10 "non-empty array"
   segments '{"name": "x"}'; run_ext split/check; answers 10 "segments[0] has no branch"
   segments "$(segment all pefleet/a main)"; run_ext split/check; answers 0
   git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a
@@ -68,11 +69,91 @@ two_segments() {
   git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a
   segments "$(segment one pefleet/a-1 "${1:-main}")" "$(segment two pefleet/a-2 pefleet/a-1)"
 }
+# The same files in three segments, made the way the request for the step split says. They share no commit with the goal
+three_segments() {
+  git worktree add -q -b pefleet/a-1 "$T/split" main; ( cd "$T/split" || exit 1
+    git checkout -q pefleet/a -- one.txt; git commit -qm 1
+    git checkout -q -b pefleet/a-2; git checkout -q pefleet/a -- ui; git commit -qm 2
+    git checkout -q -b pefleet/a-3; git checkout -q pefleet/a -- sub; git commit -qm 3 )
+  git worktree remove "$T/split"
+  segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)" "$(segment three pefleet/a-3 pefleet/a-2)"
+}
+# The goal a with such a split. It has changed sub/keep.txt too
+goal_in_three_segments() { goal_with_work; change pefleet/a 'echo 3 > sub/keep.txt'; three_segments; run_ext split/check; answers 0; }
+# Commit on a branch what a command changes. $1: the branch, $2: the command
+change() {
+  local dir; dir=$(mktemp -d "$T/change.XXXXXX")
+  git worktree add -q -f "$dir" "$1" && ( cd "$dir" && eval "$2" && git add -A && { git diff --cached --quiet || git commit -qm "$2"; } ) || fail "cannot change $1: $2"
+  git worktree remove --force "$dir"
+}
 commit_on() { git worktree add -q "$T/wt-$2" "$1" && ( cd "$T/wt-$2" && echo "$2" > "$2" && git add . && git commit -qm "$2" ) && git worktree remove "$T/wt-$2"; }
 
 test_split_check_wants_stacked_segments() {
   goal_with_work; two_segments; commit_on pefleet/a-1 extra
   run_ext split/check; answers 10 "does not contain the latest commits of pefleet/a-1"
+}
+
+test_split_check_after_a_fix_in_the_last_segment() {
+  goal_in_three_segments
+  change pefleet/a-3 'echo fixed > one.txt; echo more > new.txt'; run_ext split/check; answers 0
+  # What comes to the goal later has to come to the segments too
+  change pefleet/a 'echo late > late.txt'; run_ext split/check; answers 10 "late.txt"; has "$OUT" "Keep the fixes"
+  change pefleet/a-3 'echo late > late.txt'; change pefleet/a 'git merge -q -X theirs pefleet/a-3'; run_ext split/check; answers 0
+}
+
+test_split_check_after_a_fix_in_a_segment_in_the_middle() {
+  goal_in_three_segments; change pefleet/a-2 'echo fixed > ui/two.txt'
+  run_ext split/check; answers 10 "pefleet/a-3 does not contain the latest commits of pefleet/a-2"
+  change pefleet/a-3 'git merge -q pefleet/a-2'; run_ext split/check; answers 0
+}
+
+test_split_check_notices_files_that_got_lost_after_the_split() {
+  goal_in_three_segments
+  change pefleet/a-3 'git rm -q ui/two.txt'; run_ext split/check; answers 10 "ui/two.txt"; has "$OUT" "has lost"
+  change pefleet/a-3 'mkdir -p ui; echo 2 > ui/second.txt'; run_ext split/check; answers 0   # only renamed
+  change pefleet/a-3 'echo x > sub/keep.txt'; run_ext split/check; answers 10 "sub/keep.txt"; ng grep -q "ui/two.txt" <<<"$OUT"
+  # It was on purpose, and so the goal does the same
+  change pefleet/a 'git merge -q -X theirs pefleet/a-3; git rm -q ui/two.txt; echo x > sub/keep.txt'; run_ext split/check; answers 0
+}
+
+test_split_check_after_a_merge_of_the_goal_that_dropped_its_work() {
+  goal_in_three_segments; change pefleet/a-3 'echo fixed > one.txt'; change pefleet/a 'echo late > one.txt'
+  run_ext split/check; answers 10 "one.txt"
+  change pefleet/a-3 'git merge -q -X ours pefleet/a'; run_ext split/check; answers 10 "never had the same files"
+}
+
+test_split_check_takes_a_fix_that_undoes_a_change_for_a_fix() {
+  goal_with_work; change pefleet/a 'echo 3 > sub/keep.txt'; change pefleet/a 'echo 1b > one.txt'; three_segments; run_ext split/check; answers 0
+  change pefleet/a-3 'echo 1 > one.txt'; run_ext split/check; answers 0
+}
+
+# A tool that fails must not look like one that has found nothing
+test_split_check_without_the_tools_it_needs() {
+  goal_in_three_segments; change pefleet/a-3 'git rm -q ui/two.txt'; run_ext split/check; answers 10 "has lost"
+  mkdir bin; printf '#!/bin/sh\nexit 2\n' | tee bin/awk > bin/grep; chmod +x bin/awk bin/grep
+  OUT=$(PATH="$PWD/bin:$PATH"; run_ext split/check; echo "$RC $OUT"); has "$OUT" "1 cannot compare"
+}
+
+test_split_check_notices_what_the_goal_has_taken_back() {
+  goal_in_three_segments
+  change pefleet/a 'echo no > no.txt'; change pefleet/a-3 'echo no > no.txt'; run_ext split/check; answers 0
+  change pefleet/a 'git rm -q no.txt'; run_ext split/check; answers 10 "taken something back"
+  change pefleet/a-3 'git rm -q no.txt; echo fix > fix.txt'; run_ext split/check; answers 10 "taken something back"
+  change pefleet/a 'git merge -q -X theirs pefleet/a-3'; run_ext split/check; answers 0
+}
+
+test_split_check_after_a_fix_and_a_merge_of_the_trunk() {
+  goal_in_three_segments; change pefleet/a-3 'echo fixed > one.txt'
+  git merge -q --squash pefleet/a-1 && git commit -qm "one, squashed"; change main 'echo other > other.txt'
+  change pefleet/a-2 'git merge -q main'; change pefleet/a-3 'git merge -q pefleet/a-2'; run_ext split/check; answers 0
+  # A person merges the last pull request into the one below it. The worker takes its segment out
+  change pefleet/a-2 'git merge -q --no-ff pefleet/a-3'; segments "$(segment two pefleet/a-2 main)"; run_ext split/check; answers 0
+}
+
+test_split_check_without_the_commit_that_the_goal_began_with() {
+  goal_in_three_segments; change pefleet/a-3 'echo fixed > one.txt'
+  BASE=""; run_ext split/check; answers 0
+  BASE=$(printf '%040d' 1); run_ext split/check; answers 1 "cannot compare"
 }
 
 test_split_check_after_the_first_merge() {
@@ -144,6 +225,17 @@ test_github_pr_closes_stale_drafts_only_if_asked() {
   eq "CLOSED OPEN" "$(jq -r 'map(.state) | join(" ")' "$STUB/gh.json")"
 }
 
+# With jq 1.6, jq -e ends with 0 if there is no value. Only there, these two can fail.
+test_github_pr_check_after_a_merge_with_a_blank_list() {
+  goal_with_work; pull pefleet/a 1 MERGED; ( cd "$WT/a" && git commit -q --allow-empty -m more )
+  echo > "$S/prs.json"; run_ext github/pr; answers 10 "was merged without"
+}
+test_github_pr_closes_nothing_without_an_answer() {
+  goal_with_work; pull pefleet/a 1; echo '[{"url": "https://github.invalid/pull/9"}]' > "$S/prs.json"
+  export PEFLEET_GITHUB_CLOSE_STALE=1; run_ext github/pr; answers 0
+  eq 1 "$(gh_calls "pr view https://github.invalid/pull/9")"; eq 0 "$(gh_calls "pr close")"
+}
+
 test_github_screenshots_check() {
   goal_with_work; pull pefleet/a 1 OPEN "text"; run_ext github/pr
   run_ext github/screenshots; answers 0
@@ -163,7 +255,7 @@ test_github_watchers_without_pull_requests() {
   local w bad; goal_with_work
   for w in conflicts ci; do
     run_ext "github/$w"; answers 0; echo '[]' > "$S/prs.json"; run_ext "github/$w"; answers 0; eq 0 "$(gh_calls .)"
-    for bad in '' '{}' '[{"url": 1}]' 'no json'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
+    for bad in '' '{}' '[{"url": 1}]' 'no json' '[] []'; do echo "$bad" > "$S/prs.json"; run_ext "github/$w"; answers 1 "is not what"; done
     rm "$S/prs.json"
   done
 }

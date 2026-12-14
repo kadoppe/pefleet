@@ -1140,7 +1140,7 @@ fn the_help_goes_to_whoever_asks_for_it() {
     for line in [
         "Usage: pefleet <command>",
         "  --version  ",
-        " --backend herdr|rex|tmux\n",
+        " --backend herdr|rex|tmux|orca\n",
     ] {
         assert!(commands::usage().contains(line), "{line}");
     }

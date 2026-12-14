@@ -128,7 +128,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: *platforms
-        backend: [herdr, rex, tmux]
+        backend: [herdr, rex, tmux, orca]
     env:
       ARCHIVE: pefleet-${{ needs.version.outputs.version }}-${{ matrix.platform.target }}
     steps:

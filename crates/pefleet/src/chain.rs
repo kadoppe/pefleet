@@ -509,8 +509,9 @@ impl Engine {
             | Delivery::NotSent
             | Delivery::NoAnswer
             | Delivery::NotInFront { .. }
-            | Delivery::Refused(_) => {
-                let why = delivery.failure().unwrap_or_default();
+            | Delivery::Refused(_)
+            | Delivery::TooLong(_) => {
+                let why = delivery.failure(&prompt).unwrap_or_default();
                 self.answer(queue, id, &|_| failed(&why))
             }
         }
@@ -626,7 +627,10 @@ impl Engine {
         let removable = removable.and_then(|_| worktrees.removable(repo, worktree));
         let removed = removable.and_then(|()| {
             // The worker first: if the terminal does not answer, it would go on in a directory that is gone.
-            workspace.map_or(Ok(()), |place| self.close(goal, place))
+            match workspace {
+                Some(place) => self.close(goal, place),
+                None => self.need_no_worker(goal),
+            }
         });
         let removed = match removed {
             Ok(()) => {
@@ -672,6 +676,21 @@ impl Engine {
             Ok(held) => Ok(Some(held)),
             Err(error) if is_taken(&error) => Ok(None),
             Err(error) => Err(error),
+        }
+    }
+
+    /// Fails if a goal whose place nobody knows has a worker all the same: the terminal may have opened it without an
+    /// answer. The agent of a goal that was taken over goes on, as it did before. If the terminal does not answer, there
+    /// is nothing that says that it has ever opened a place.
+    fn need_no_worker(&self, goal: &Goal) -> Result<(), String> {
+        if !goal.get("adopted").is_null() || goal.text("workspace").is_some() {
+            return Ok(());
+        }
+        match facts::presence(&self.settings, goal) {
+            Presence::Alive { .. } => Err(
+                "its worker still runs, and pefleet does not know its place. End it first".into(),
+            ),
+            Presence::Gone | Presence::NoAnswer => Ok(()),
         }
     }
 
