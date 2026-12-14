@@ -19,9 +19,7 @@ pefleet itself never pushes or opens pull requests. It tells the agents not to p
 
 ## Who it is for
 
-Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose. It is too much for one small change, or for work that needs you all the time.
-
-<!-- #40: when to use pefleet and when not takes the place of this section, or of its last sentence with a link to a page. Its heading can change, since nothing links to it. -->
+Use it when you have more work than you want to hand out one prompt at a time, and you want agents to stop and wait for you at the points you choose. It is too much for one small change, or for work that needs you all the time. [When to use pefleet, and when not](docs/WHY.md) says more, and what other tools do better.
 
 ## Before you run it
 
