@@ -28,7 +28,7 @@ Explain each step when it happens, in one or two sentences, and not everything a
    - **No terminal for the workers, or another one than the person uses:** do what "The machine" in the skill `setup` says, and come back here.
    - **The project has files that are not allowed yet.** This is usual for somebody who joins a team. Run `pefleet allow`, which only shows them if there is no terminal. Sum them up: programs that will run on this machine, instructions for agents, ignored files that are copied, and any `approve_if`, with which a gate opens without a person. Ask. After a yes, which counts for this version only, run exactly the command that it has printed.
    - For anything else, use the repair that it names.
-2. `git check-ignore -q .pefleet/queue.json` fails if git would not ignore the queue. Then propose the line `.pefleet/` in `.git/info/exclude`, which changes no file of the repository.
+2. `git check-ignore -q .pefleet/queue.json` fails if git would not ignore the queue. Then propose the line `.pefleet/` in `.git/info/exclude`, which changes no file of the repository. Claude Code asks before it changes a file in `.git`. If that is refused, give them the line to add themselves, and go on when it is there.
 3. Run `pefleet list`. **If there are other goals, the daemon would start them too.** Say which, and ask. If a daemon is running already, which `doctor` says at its end, a goal starts as soon as it is added.
 4. Keep what `git status --short`, `git worktree list` and `git branch` say now, to compare at the end.
 
@@ -64,7 +64,7 @@ Show the person the text of the goal and these two steps. If the project has a p
 
 Say that nothing is pushed: pefleet does not do it, and it tells the worker not to. That is an instruction and no lock. As in this session, Claude Code sends what it reads to its model.
 
-Ask once for adding the goal and starting the daemon. After the yes, write the steps to `STATE/learn-steps.json`, and add the goal with `--steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. How to write the text and pass it on is in the skill `add-goals`. Then run `pefleet doctor` again.
+Ask once for adding the goal and starting the daemon. After the yes, write the steps to `STATE/learn-steps.json`, and add the goal with `--steps-file` and an ID such as `first-goal`. If that ID or the branch `pefleet/first-goal` is taken, use another one. One paragraph without headings is enough for such a goal, and can be passed in single quotes if it has none. For a longer one, see the skill `add-goals`. Then run `pefleet doctor` again.
 
 ## 5. Start and watch
 
@@ -99,7 +99,7 @@ Show what you are going to do, and ask once. **Keep this order.** After `rm`, pe
 
 - Before a merge, look at `git log --oneline HEAD..BRANCH`. If it has more than the commits of this goal, leave the branch and say why.
 - If `clean` keeps the worktree, say why, and do not go on before that is settled.
-- Then remove `STATE/learn-steps.json`, and the directory `<repository>.worktrees` with `rmdir`, which refuses if anything is in it.
+- Then remove `STATE/learn-steps.json`, and the directory `<repository>.worktrees` with `rmdir`, which refuses if anything is in it. Both can need an approval in this session. If it is refused, give them the command.
 - The daemon ends by itself when nothing is left to do. If other goals are there, leave it running.
 
 Compare with what you kept in section 1, and show that. Say what stays: `.pefleet/` with the queue and the log, which git ignores, the line for that if you have added one, and the commit or the branch if they wanted it.

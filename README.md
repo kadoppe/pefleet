@@ -82,13 +82,13 @@ If git asks who you are, or the goal is parked, see [If the quick start stops](d
 
 ## Skills for Claude Code
 
-An agent can add goals for you, look after the queue, and ask you for decisions. Two skills tell it how:
+An agent can set up your repository with you, show you pefleet with a small goal, add goals for you, look after the queue, and ask you for decisions. Four skills tell it how:
 
 ```bash
 claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git
 ```
 
-Restart Claude Code, and say what you want done, or "Take over the queue". [Talking to an agent about the queue](docs/OPERATING.md#talking-to-an-agent-about-the-queue) has more.
+Restart Claude Code, go to your repository, and say "Set up pefleet here" or "Show me pefleet with a small goal". Later, say what you want done, or "Take over the queue". [Talking to an agent about the queue](docs/OPERATING.md#talking-to-an-agent-about-the-queue) has more.
 
 ## Documentation
 

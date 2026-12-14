@@ -37,7 +37,7 @@ Run `pefleet doctor`. It changes nothing, and works without a queue. Look also f
 ## 2. The machine
 
 - Pass on what `doctor` says would stop a goal, with its repairs. A login and the question about trust are for the person.
-- **The terminal in which the workers run.** If none is set yet, ask `doctor` about each one: `PEFLEET_BACKEND=herdr pefleet doctor`, and the same with `rex` and `tmux`. Propose one that is there, first the one that the person is using. It goes into `STATE/pefleet.conf` as `PEFLEET_BACKEND`.
+- **The terminal in which the workers run.** If none is set yet, ask `doctor` about each one: `PEFLEET_BACKEND=herdr pefleet doctor`, and the same with `rex` and `tmux`, each in a call of its own and not in a loop, which Claude Code may refuse. Propose one that is there, first the one that the person is using. It goes into `STATE/pefleet.conf` as `PEFLEET_BACKEND`.
 - **If there is none,** say that the workers need one, so that the person can watch them and answer them. If they have no preference, suggest tmux: the package manager has it, and pefleet can then be started from any terminal. Give the command. "Requirements" in the documentation has the versions, and the other two. Install it only after a yes. The rest of the setup does not have to wait for it.
 
 ## 3. The repository
@@ -64,7 +64,7 @@ Show one table: what, the value, the reason **from this repository**, and the fi
 - **Files to copy:** only small local settings without which the build or the tests fail. Packages and caches are for the setup command. Say that the worker can read each of them, and point out those that look like secrets. "Copying untracked files" in the documentation.
 - **Rules,** three at most: what a worker would do wrong here, and what the instructions for agents do not say. The worker reads those anyway. "Prompt files and rules" in the documentation.
 - **Limits:** only for a reason that you have found, such as an installation that takes longer than a setup may. "Settings" in the documentation. If two goals must not use the same port or database at once, that is no limit. Each goal names it as a resource.
-- **The queue,** with `pefleet init`, and the line `.pefleet/` in `.gitignore`. If the person does not want to change the repository, the line can go into `.git/info/exclude` of this clone.
+- **The queue,** with `pefleet init`, and the line `.pefleet/` in `.gitignore`. If the person does not want to change the repository, the line can go into `.git/info/exclude` of this clone. Claude Code asks before it changes a file in `.git`. If that is refused, give them the line to add themselves, and go on when it is there.
 
 **For whom?** By default for this person alone: everything goes into STATE and touches nobody else. If others work here too, say that it can also be shared, and what that means: the files go into `.pefleet-project/` and `.worktreeinclude`, are committed, and everybody has to allow them. "Sharing with a team" in the documentation.
 

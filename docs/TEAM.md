@@ -27,6 +27,7 @@ pefleet allow
 This shows all files the first time, and what is new later, with a summary at the end. A line that is too long for the terminal goes on in the next one after a `~`. Then it asks. If you agree, pefleet keeps a copy in `$PEFLEET_HOME/project`.
 
 - **Nothing allowed yet:** `add`, `adopt`, `start`, `run`, `tick`, `continue`, `accept` and `change --pipeline` stop and say so. `doctor` names it among the things that stop a goal, and the other commands only mention it.
+- **New in the team?** With the [skills for Claude Code](OPERATING.md#skills-for-claude-code), say "Show me pefleet with a small goal". The agent goes through these files with you first.
 - **A new version on the base branch:** pefleet goes on with the one that you have allowed, and mentions the new one. A running daemon sends one notification for it.
 - **A running daemon keeps the version with which it was started.** After `allow`, use `stop` and then `start`. The workers stay.
 - **If git cannot tell,** for example because the base branch is missing, pefleet goes on with what you have allowed and says so.
