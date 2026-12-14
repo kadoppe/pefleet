@@ -1,14 +1,17 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg"><source media="(prefers-color-scheme: light)" srcset="docs/logo.svg"><img src="docs/logo.svg" width="36" height="39" alt="Logo: three lanes side by side whose tops sweep up like flames, the middle one orange"></picture> pefleet
 
-pefleet runs several coding agents in parallel from a queue of goals. You write down the work, and pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
+pefleet runs several coding agents in parallel from a queue of goals. You write down the work, or tell one session of Claude Code what you want, and pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
 
 <!-- #39: the recording goes here, less than a minute, with a text that says what it shows. Until then, nothing is here. -->
 
-- **Work can build on other work.** A goal can wait for another one, or only until that one reaches a certain step, and start from its branch before you have merged it. Goals that name the same resource do not run at the same time.
-- **Agents do not grade themselves.** A goal is done when the agent has declared it, the files you named exist, and everything is committed. [Checks](docs/EXTENSIONS.md#checks) of your own can ask for more.
-- **You decide where to look.** A goal can have steps, with gates between them where it waits for your approval.
-- **Trouble comes to you.** When a goal times out, stalls or needs an answer, pefleet parks it and sends a notification.
-- **The control is plain code.** pefleet never calls an LLM itself. Locks, timeouts and completion checks are deterministic.
+- **You talk to one session, however many goals run.** With the [plugin for Claude Code](docs/OPERATING.md#skills-for-claude-code), you ask for work and answer there. Only dialogs, such as a login or a permission, are answered in the worker's terminal.
+- **Each goal takes the way that fits it.** A [pipeline that comes with pefleet](docs/PIPELINES.md#shipped-pipelines-and-checks) begins with a design or goes straight to the code. You can [compose your own](docs/PIPELINES.md#steps-and-gates) in JSON, say for an investigation that ends with a report. Checks can be in any language, and terminals, limits and notifications are [settings](docs/REFERENCE.md#settings).
+- **You can queue a whole plan.** A goal can [wait for another one](docs/CONCEPTS.md#dependencies-and-resources), or only until that one reaches a certain step, and start from its branch before that is merged. Goals that need the same resource take turns.
+- **You decide where to look.** Put a gate after any step. Other goals can go on while one waits there, and you [approve it or send it back](docs/GATES.md#approving-and-rejecting) with a sentence to the same worker.
+- **What you approved is what lands.** If the worker changes more than conflicts after your approval, the shipped pipelines that [land on the trunk](docs/PIPELINES.md#landing-on-the-trunk) ask you again and show that part.
+- **No LLM runs the process.** Programs decide what starts next and when a step is complete, by the same rules each time. That uses no tokens. Only the agents do.
+
+Agents do not grade themselves: a step is complete when the agent has declared it, the files you named exist, everything is committed, and your [checks](docs/EXTENSIONS.md#checks) pass. When a goal times out, stalls or needs an answer, it waits for you, and [you get a notification](docs/OPERATING.md#when-a-goal-waits-for-a-person).
 
 pefleet itself never pushes or opens pull requests. It tells the agents not to push either, except in steps that you mark with `push`. pefleet moves a branch of yours only if you choose a pipeline that [lands on the trunk](docs/PIPELINES.md#landing-on-the-trunk), and only after your approval, or that of [conditions that you have put into the pipeline](docs/GATES.md#gates-that-open-by-themselves).
 
