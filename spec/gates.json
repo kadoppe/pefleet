@@ -113,6 +113,178 @@
     ]
   },
   {
+    "name": "it reserves nothing either if a goal ahead in line needs a part of it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "hold": true},
+            {"name": "two", "prompt": "do two", "resources": ["db", "suite"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "what it holds already stays its own, whoever needs that",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["suite"]},
+            {"name": "look", "type": "gate", "hold": true},
+            {"name": "two", "prompt": "do two", "resources": ["suite"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": true,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a goal ahead that waits for this very gate is in line again once it is approved, so nothing new is taken in front of it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["suite"]},
+            {"name": "look", "type": "gate", "hold": true},
+            {"name": "two", "prompt": "do two", "resources": ["suite", "db"]}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "resources": ["db"],
+          "steps": [{"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}]
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "a landing reserves what a goal that is not landing needs",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["suite"]},
+            {"name": "look", "type": "gate", "hold": true},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "waiting", "resources": ["land"]}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": true,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"reply": "a: the next round starts step 3/3 land (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
     "name": "the next step is a gate with hold, and another goal has the resources by now: the goal stops there without them",
     "now": 10000,
     "queue": {
@@ -263,6 +435,43 @@
     "do": [
       {"log": "APPROVE a: approved 3/4 try"},
       {"reply": "a: the next round starts step 4/4 two (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "approved while a parked goal holds the resource too, after the number was lowered: the next gate with hold keeps it",
+    "config": {"places": {"db": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "hold": true},
+            {"name": "try", "type": "gate", "hold": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}]
+        }
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 look"},
+      {"log": "GATE a: waiting for a person at 3/3 try"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/3 try"}}
     ]
   },
   {
@@ -613,6 +822,93 @@
     },
     "do": [
       {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "rejected to a step that needs more, and a goal ahead in line needs that: it reserves nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db", "suite"]},
+            {"name": "two", "prompt": "do two", "resources": ["db"]},
+            {"name": "look", "type": "gate", "hold": true},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "waiting",
+          "step": 1,
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "to": "one", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/4 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the place in line is that of the step it goes back to: a new goal is behind it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 2,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db", "suite"]},
+            {"name": "two", "prompt": "do two", "resources": ["db"]},
+            {"name": "look", "type": "gate", "hold": true},
+            {"name": "land", "prompt": "do land", "resources": ["suite", "land"], "past_limit": true}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "to": "one", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": true,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/4 one"},
       {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
     ]
   },

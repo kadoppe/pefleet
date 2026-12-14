@@ -1,0 +1,2613 @@
+[
+  {
+    "name": "on arrival, the conditions are due, and nobody is told",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 10000, "state": "due"}
+        }
+      }
+    }
+  },
+  {
+    "name": "a gate without conditions is announced as always",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}],
+          "token": "t1",
+          "started_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "gate", "step": 1, "gate_since": 10000, "reached": {"look": {"at": 10000, "commit": "abcdef0123"}}}}},
+    "do": [{"log": "GATE a: waiting for a person at 2/3 look"}, {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look"}}]
+  },
+  {
+    "name": "an empty list is no list",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "approve_if": []}, {"name": "two", "prompt": "do two"}],
+          "token": "t1",
+          "started_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "gate", "step": 1, "gate_since": 10000, "reached": {"look": {"at": 10000, "commit": "abcdef0123"}}}}},
+    "do": [{"log": "GATE a: waiting for a person at 2/3 look"}, {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look"}}]
+  },
+  {
+    "name": "not asked: the setting is off",
+    "config": {"approve_if": false},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 10000, "state": "person", "why": "the settings turn conditions off"}
+        }
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (the settings turn conditions off)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the settings turn conditions off)"}}
+    ]
+  },
+  {
+    "name": "not asked: a person wants to decide",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "ask_person": true
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 10000, "state": "person", "why": "a person wants to decide"}
+        }
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (a person wants to decide)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (a person wants to decide)"}}
+    ]
+  },
+  {
+    "name": "not asked: the goal has been rejected before, even by a tool and at another step",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "feedback": [{"step": "two", "text": "no", "delivered_at": 5, "via": "verdict:x"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 10000, "state": "person", "why": "it has been rejected before"}
+        }
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (it has been rejected before)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (it has been rejected before)"}}
+    ]
+  },
+  {
+    "name": "not asked: there are warnings",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "warnings": [{"step": "one", "check": "c/a", "text": "x"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 10000, "state": "person", "why": "warnings from c/a"}
+        }
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (warnings from c/a)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (warnings from c/a)  (warnings from c/a)"}}
+    ]
+  },
+  {
+    "name": "not asked: the name is not one of a condition",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "trunk/land"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 10000, "state": "person", "why": "trunk/land is not the name of a condition"}
+        }
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (trunk/land is not the name of a condition)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (trunk/land is not the name of a condition)"}}
+    ]
+  },
+  {
+    "name": "not asked: the commit is not known",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": ""}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "conditions": {"gate": "look", "since": 10000, "state": "person", "why": "nobody knows at which commit it has arrived"}
+        }
+      }
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (nobody knows at which commit it has arrived)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (nobody knows at which commit it has arrived)"}}
+    ]
+  },
+  {
+    "name": "a record from an earlier stop, left by an older version, goes away",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "base_commit": "000",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}],
+          "token": "t1",
+          "started_at": 9000,
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {"set": {"status": "gate", "step": 1, "gate_since": 10000, "reached": {"look": {"at": 10000, "commit": "abcdef0123"}}}, "unset": ["conditions"]}
+    },
+    "do": [{"log": "GATE a: waiting for a person at 2/3 look"}, {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look"}}]
+  },
+  {
+    "name": "a person approves, and the next gate has conditions: the next round asks them",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "look-2", "type": "gate", "approve_if": ["gate/c"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}}
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "fff"},
+    "change": {
+      "a": {
+        "set": {
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}, "look-2": {"at": 10000, "commit": "fff"}},
+          "conditions": {"gate": "look-2", "since": 10000, "state": "due"}
+        }
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/4 look"},
+      {"reply": "a: the next round asks the conditions of 3/4 look-2 (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "the same with a verdict: nobody is there for a reply",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "look-2", "type": "gate", "approve_if": ["gate/c"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}}
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "tool", "via": "verdict:x.json"}, "stop": {"gate": "look", "since": 9000}, "commit": "fff"},
+    "change": {
+      "a": {
+        "set": {
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [{"gate": "look", "at": 10000, "source": "tool", "via": "verdict:x.json"}],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}, "look-2": {"at": 10000, "commit": "fff"}},
+          "conditions": {"gate": "look-2", "since": 10000, "state": "due"}
+        }
+      }
+    },
+    "do": [{"log": "VERDICT a: approved gate look (by tool, x.json)"}]
+  },
+  {
+    "name": "accepted: the next round asks the conditions",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "token": "t1",
+          "started_at": 9000,
+          "prompted_step": 0,
+          "park_reason": "x",
+          "parked_at": 5
+        }
+      ]
+    },
+    "event": {"type": "accept", "goal": "a", "facts": {"worker": "idle", "screen": "done", "record": "none", "unmet": [], "commit": "abcdef0123"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"look": {"at": 10000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 10000, "state": "due"},
+          "accepted_by_human_at": 10000
+        },
+        "unset": ["park_reason", "parked_at"]
+      }
+    },
+    "do": [
+      {"log": "ACCEPT a: a person accepted the completion reached while parked"},
+      {"reply": "a: the next round asks the conditions of 2/3 look (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "taken over at the gate: a person decides",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "x", "status": "done"}]},
+    "event": {
+      "type": "adopt",
+      "goal": {
+        "id": "b",
+        "prompt": "x",
+        "branch": "b",
+        "steps": [
+          {"name": "one", "prompt": "do one"},
+          {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+          {"name": "two", "prompt": "do two"}
+        ]
+      },
+      "at": 1,
+      "commit": "abc"
+    },
+    "added": [
+      {
+        "id": "b",
+        "prompt": "x",
+        "branch": "b",
+        "steps": [
+          {"name": "one", "prompt": "do one"},
+          {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+          {"name": "two", "prompt": "do two"}
+        ],
+        "adopted": {"at": 10000},
+        "step": 1,
+        "reached": {"look": {"at": 10000, "commit": "abc"}},
+        "status": "gate",
+        "gate_since": 10000
+      }
+    ],
+    "do": [{"log": "ADOPT b: at 2/3 look (gate), branch b"}]
+  },
+  {
+    "name": "asking needs the commit",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {}},
+    "refuse": {"kind": "need", "fact": "commit"}
+  },
+  {
+    "name": "asking needs the head",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {"commit": "abcdef0123"}},
+    "refuse": {"kind": "need", "fact": "head"}
+  },
+  {
+    "name": "the conditions are asked about the commit of the arrival",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {"commit": "abcdef0123", "head": "eee"}},
+    "change": {
+      "a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "eee", "sender": 77, "at": 10000}}}
+    },
+    "do": [{"run_conditions": {"goal": "a", "names": ["gate/a", "gate/b"]}}]
+  },
+  {
+    "name": "not asked: the branch has moved since the arrival",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {"commit": "fff", "head": "fff"}},
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "its branch has moved since it arrived"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (its branch has moved since it arrived)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (its branch has moved since it arrived)"}}
+    ]
+  },
+  {
+    "name": "not asked: git names no commit",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {"commit": "", "head": "abcdef0123"}},
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "git does not say at which commit the work is"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (git does not say at which commit the work is)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (git does not say at which commit the work is)"}}
+    ]
+  },
+  {
+    "name": "not asked: git names no head",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {"commit": "abcdef0123", "head": ""}},
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "git does not say at which commit the work is"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (git does not say at which commit the work is)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (git does not say at which commit the work is)"}}
+    ]
+  },
+  {
+    "name": "not asked: the setting was switched off since",
+    "config": {"approve_if": false},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {}},
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "the settings turn conditions off"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (the settings turn conditions off)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the settings turn conditions off)"}}
+    ]
+  },
+  {
+    "name": "not asked: somebody has taken the list away since",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {}},
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "the gate has no conditions any more"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (the gate has no conditions any more)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the gate has no conditions any more)"}}
+    ]
+  },
+  {
+    "name": "not asked: another process asks already",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {"commit": "abcdef0123", "head": "abcdef0123"}},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "not asked: a person decides already",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "person", "why": "x"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {"commit": "abcdef0123", "head": "abcdef0123"}},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "not asked: the record is of another stop",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 8999, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {"commit": "abcdef0123", "head": "abcdef0123"}},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "not asked: the record is of another gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look-2", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_conditions", "goal": "a", "sender": 77, "facts": {"commit": "abcdef0123", "head": "abcdef0123"}},
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "all agree: the gate opens for this commit",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "moves": [{"at": 10000, "event": "approve", "goal": "a", "was": "look/gate", "since": 9000, "step": "two", "index": 2, "of": 3, "gate": false, "resources": [], "state": "waiting", "commit": "abcdef0123", "ready": 0}],
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "gate/a, gate/b",
+              "via": "conditions",
+              "commit": "abcdef0123",
+              "base": "000",
+              "said": "gate/a: 12 lines in 2 files; gate/b"
+            }
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}, "two": {"at": 10000, "commit": "abcdef0123"}}
+        },
+        "unset": ["gate_since", "conditions"]
+      }
+    },
+    "do": [{"log": "OPEN a: 2/3 look without a person at abcdef0 (gate/a: 12 lines in 2 files; gate/b)"}]
+  },
+  {
+    "name": "the order of the answers does not matter",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/b", "answer": "fine", "message": ""}, {"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files"}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "gate/a, gate/b",
+              "via": "conditions",
+              "commit": "abcdef0123",
+              "base": "000",
+              "said": "gate/b; gate/a: 12 lines in 2 files"
+            }
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}, "two": {"at": 10000, "commit": "abcdef0123"}}
+        },
+        "unset": ["gate_since", "conditions"]
+      }
+    },
+    "do": [{"log": "OPEN a: 2/3 look without a person at abcdef0 (gate/b; gate/a: 12 lines in 2 files)"}]
+  },
+  {
+    "name": "with hold, the goal reserves what the next step needs",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"], "hold": true},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": true,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "gate/a, gate/b",
+              "via": "conditions",
+              "commit": "abcdef0123",
+              "base": "000",
+              "said": "gate/a: 12 lines in 2 files; gate/b"
+            }
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}, "two": {"at": 10000, "commit": "abcdef0123"}}
+        },
+        "unset": ["gate_since", "conditions"]
+      }
+    },
+    "do": [{"log": "OPEN a: 2/3 look without a person at abcdef0 (gate/a: 12 lines in 2 files; gate/b)"}]
+  },
+  {
+    "name": "the last gate: the goal is done",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]}],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "done",
+          "done_at": 10000,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "gate/a, gate/b",
+              "via": "conditions",
+              "commit": "abcdef0123",
+              "base": "000",
+              "said": "gate/a: 12 lines in 2 files; gate/b"
+            }
+          ]
+        },
+        "unset": ["gate_since", "conditions"]
+      }
+    },
+    "do": [{"log": "OPEN a: 2/2 look without a person at abcdef0 (gate/a: 12 lines in 2 files; gate/b)"}, {"log": "DONE a"}]
+  },
+  {
+    "name": "a gate after the gate has its own conditions",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "look-2", "type": "gate", "approve_if": ["gate/c"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {
+      "a": {
+        "set": {
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "gate/a, gate/b",
+              "via": "conditions",
+              "commit": "abcdef0123",
+              "base": "000",
+              "said": "gate/a: 12 lines in 2 files; gate/b"
+            }
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}, "look-2": {"at": 10000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look-2", "since": 10000, "state": "due"}
+        }
+      }
+    },
+    "do": [{"log": "OPEN a: 2/4 look without a person at abcdef0 (gate/a: 12 lines in 2 files; gate/b)"}]
+  },
+  {
+    "name": "a gate after the gate without conditions stops the goal",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "look-2", "type": "gate"},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {
+      "a": {
+        "set": {
+          "step": 2,
+          "gate_since": 10000,
+          "approvals": [
+            {
+              "gate": "look",
+              "at": 10000,
+              "source": "gate/a, gate/b",
+              "via": "conditions",
+              "commit": "abcdef0123",
+              "base": "000",
+              "said": "gate/a: 12 lines in 2 files; gate/b"
+            }
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}, "look-2": {"at": 10000, "commit": "abcdef0123"}}
+        },
+        "unset": ["conditions"]
+      }
+    },
+    "do": [
+      {"log": "OPEN a: 2/4 look without a person at abcdef0 (gate/a: 12 lines in 2 files; gate/b)"},
+      {"log": "GATE a: waiting for a person at 3/4 look-2"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "3/4 look-2"}}
+    ]
+  },
+  {
+    "name": "stays shut: one answers fix",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": ""}, {"name": "gate/b", "answer": "fix", "message": " src/login.rs is protected \nmore"}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "name": "gate/b", "why": "src/login.rs is protected"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (gate/b: src/login.rs is protected)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (gate/b: src/login.rs is protected)"}}
+    ]
+  },
+  {
+    "name": "stays shut: one answers person",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": ""}, {"name": "gate/b", "answer": "person", "message": " src/login.rs is protected \nmore"}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "name": "gate/b", "why": "src/login.rs is protected"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (gate/b: src/login.rs is protected)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (gate/b: src/login.rs is protected)"}}
+    ]
+  },
+  {
+    "name": "stays shut: one answers later",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": ""}, {"name": "gate/b", "answer": "later", "message": " src/login.rs is protected \nmore"}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "name": "gate/b", "why": "src/login.rs is protected"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (gate/b: src/login.rs is protected)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (gate/b: src/login.rs is protected)"}}
+    ]
+  },
+  {
+    "name": "stays shut: one answers broken",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": ""}, {"name": "gate/b", "answer": "broken", "message": " src/login.rs is protected \nmore"}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "name": "gate/b", "why": "src/login.rs is protected"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (gate/b: src/login.rs is protected)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (gate/b: src/login.rs is protected)"}}
+    ]
+  },
+  {
+    "name": "stays shut: one says nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "person", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "name": "gate/a", "why": "it does not say why"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (gate/a: it does not say why)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (gate/a: it does not say why)"}}
+    ]
+  },
+  {
+    "name": "stays shut: the answers are lost",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {"type": "conditions_answered", "goal": "a", "gate": "look", "since": 9000, "sender": 77, "answers": []},
+    "change": {
+      "a": {
+        "set": {
+          "conditions": {
+            "gate": "look",
+            "since": 9000,
+            "state": "person",
+            "name": "gate/a",
+            "why": "there is no answer. Either pefleet has ended, or the list of conditions has changed"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "GATE a: waiting for a person at 2/3 look (gate/a: there is no answer. Either pefleet has ended, or the list of conditions has changed)"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a is waiting at a gate",
+          "body": "2/3 look  (gate/a: there is no answer. Either pefleet has ended, or the list of conditions has changed)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "stays shut: one has not answered",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {
+      "a": {
+        "set": {
+          "conditions": {
+            "gate": "look",
+            "since": 9000,
+            "state": "person",
+            "name": "gate/b",
+            "why": "there is no answer. Either pefleet has ended, or the list of conditions has changed"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "GATE a: waiting for a person at 2/3 look (gate/b: there is no answer. Either pefleet has ended, or the list of conditions has changed)"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a is waiting at a gate",
+          "body": "2/3 look  (gate/b: there is no answer. Either pefleet has ended, or the list of conditions has changed)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "stays shut: a condition was added meanwhile",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b", "gate/c"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {
+      "a": {
+        "set": {
+          "conditions": {
+            "gate": "look",
+            "since": 9000,
+            "state": "person",
+            "name": "gate/c",
+            "why": "there is no answer. Either pefleet has ended, or the list of conditions has changed"
+          }
+        }
+      }
+    },
+    "do": [
+      {
+        "log": "GATE a: waiting for a person at 2/3 look (gate/c: there is no answer. Either pefleet has ended, or the list of conditions has changed)"
+      },
+      {
+        "notify": {
+          "title": "pefleet: a is waiting at a gate",
+          "body": "2/3 look  (gate/c: there is no answer. Either pefleet has ended, or the list of conditions has changed)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "stays shut: the list went away meanwhile",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate"}, {"name": "two", "prompt": "do two"}],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "the gate has no conditions any more"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (the gate has no conditions any more)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the gate has no conditions any more)"}}
+    ]
+  },
+  {
+    "name": "stays shut: a commit has arrived",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "fff",
+      "head": "fff",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "its work has changed while the conditions were asked"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (its work has changed while the conditions were asked)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (its work has changed while the conditions were asked)"}}
+    ]
+  },
+  {
+    "name": "stays shut: the worktree is at another commit",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "fff",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "its work has changed while the conditions were asked"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (its work has changed while the conditions were asked)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (its work has changed while the conditions were asked)"}}
+    ]
+  },
+  {
+    "name": "stays shut: the arrival is at another commit now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "fff"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "its work has changed while the conditions were asked"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (its work has changed while the conditions were asked)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (its work has changed while the conditions were asked)"}}
+    ]
+  },
+  {
+    "name": "stays shut: git names no commit",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "git does not say at which commit the work is"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (git does not say at which commit the work is)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (git does not say at which commit the work is)"}}
+    ]
+  },
+  {
+    "name": "stays shut: git names no head",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "git does not say at which commit the work is"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (git does not say at which commit the work is)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (git does not say at which commit the work is)"}}
+    ]
+  },
+  {
+    "name": "stays shut: there are uncommitted changes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 2
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "uncommitted changes: 2"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (uncommitted changes: 2)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (uncommitted changes: 2)"}}
+    ]
+  },
+  {
+    "name": "stays shut: git does not say whether there are any",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123"
+    },
+    "change": {
+      "a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "git does not say whether there are uncommitted changes"}}}
+    },
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (git does not say whether there are uncommitted changes)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (git does not say whether there are uncommitted changes)"}}
+    ]
+  },
+  {
+    "name": "stays shut: the setting is off",
+    "config": {"approve_if": false},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "the settings turn conditions off"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (the settings turn conditions off)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (the settings turn conditions off)"}}
+    ]
+  },
+  {
+    "name": "stays shut: the goal was told to ask a person, by hand",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500},
+          "ask_person": "yes"
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "a person wants to decide"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (a person wants to decide)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (a person wants to decide)"}}
+    ]
+  },
+  {
+    "name": "stays shut: there is feedback",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500},
+          "feedback": [{"step": "one", "text": "no"}]
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "change": {"a": {"set": {"conditions": {"gate": "look", "since": 9000, "state": "person", "why": "it has been rejected before"}}}},
+    "do": [
+      {"log": "GATE a: waiting for a person at 2/3 look (it has been rejected before)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (it has been rejected before)"}}
+    ]
+  },
+  {
+    "name": "a late answer: the conditions are due again after a rejection",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "refuse": {"kind": "stale", "text": "INFO a: changed by a person in the meantime, leaving it as it is"}
+  },
+  {
+    "name": "a late answer: a person decides by now",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "person", "why": "a person wants to decide"}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "refuse": {"kind": "stale", "text": "INFO a: changed by a person in the meantime, leaving it as it is"}
+  },
+  {
+    "name": "a late answer: another process asks",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 78, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "refuse": {"kind": "stale", "text": "INFO a: changed by a person in the meantime, leaving it as it is"}
+  },
+  {
+    "name": "a late answer: it is about an earlier stop",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 8000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "refuse": {"kind": "stale", "text": "INFO a: changed by a person in the meantime, leaving it as it is"}
+  },
+  {
+    "name": "a late answer: it is about another gate",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look-2",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "refuse": {"kind": "stale", "text": "INFO a: changed by a person in the meantime, leaving it as it is"}
+  },
+  {
+    "name": "a late answer: the goal is gone",
+    "now": 10000,
+    "queue": {"goals": [{"id": "b", "prompt": "x", "status": "pending"}]},
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "look",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": "12 lines in 2 files\nmore"}, {"name": "gate/b", "answer": "fine", "message": ""}],
+      "commit": "abcdef0123",
+      "head": "abcdef0123",
+      "uncommitted": 0
+    },
+    "refuse": {"kind": "stale"}
+  },
+  {
+    "name": "a person is faster than the conditions",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "fff"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "look", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}, "two": {"at": 10000, "commit": "fff"}}
+        },
+        "unset": ["gate_since", "conditions"]
+      }
+    },
+    "do": [{"log": "APPROVE a: approved 2/3 look"}, {"reply": "a: the next round starts step 3/3 two (use run or tick if no daemon is running)"}]
+  },
+  {
+    "name": "a rejection ends the question",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "again", "by": {"source": "human", "via": "cli"}},
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [{"step": "one", "from": "look", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since", "conditions"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 one"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "done ends the question",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {"a": {"set": {"status": "done", "marked_by_human_at": 10000}, "unset": ["conditions"]}},
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "reset ends the question",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {"type": "reset", "goal": "a"},
+    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000, "reset_at": 10000}, "unset": ["step", "reached", "conditions"]}},
+    "do": [{"log": "MARK a: set to pending by a person"}]
+  },
+  {
+    "name": "nobody approves in the name of conditions",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {"type": "approve", "goal": "a", "by": {"source": "gate/a", "via": "conditions"}, "commit": "abcdef0123"},
+    "refuse": {"kind": "no", "text": "conditions cannot approve or reject like a person"}
+  },
+  {
+    "name": "nobody rejects in the name of conditions",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {"type": "reject", "goal": "a", "text": "x", "by": {"source": "gate/a", "via": "conditions"}},
+    "refuse": {"kind": "no", "text": "conditions cannot approve or reject like a person"}
+  },
+  {
+    "name": "a watched gate: no watcher runs before the conditions have answered",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"], "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {}}
+  },
+  {
+    "name": "a watched gate that is up to a person is watched",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"], "watch": ["w/x"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "person", "why": "x"}
+        }
+      ]
+    },
+    "event": {"type": "look", "goal": "a", "facts": {"worker": "idle", "record": "none"}},
+    "change": {"a": {"set": {"watched_at": 10000}}},
+    "do": [{"run_watcher": {"goal": "a", "index": 0, "name": "w/x", "waited": false}}]
+  },
+  {
+    "name": "ask-person before the conditions are asked: the gate is up to a person at once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "due"}
+        }
+      ]
+    },
+    "event": {"type": "ask_person", "goal": "a"},
+    "change": {"a": {"set": {"ask_person": true, "conditions": {"gate": "look", "since": 9000, "state": "person", "why": "a person wants to decide"}}}},
+    "do": [
+      {"log": "MARK a: a person decides at each of its gates from now on"},
+      {"log": "GATE a: waiting for a person at 2/3 look (a person wants to decide)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (a person wants to decide)"}},
+      {"reply": "a: a person decides at each gate from now on"}
+    ]
+  },
+  {
+    "name": "ask-person while they are asked: the gate is up to a person at once",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "conditions": {"gate": "look", "since": 9000, "state": "asking", "commit": "abcdef0123", "head": "abcdef0123", "sender": 77, "at": 9500}
+        }
+      ]
+    },
+    "event": {"type": "ask_person", "goal": "a"},
+    "change": {"a": {"set": {"ask_person": true, "conditions": {"gate": "look", "since": 9000, "state": "person", "why": "a person wants to decide"}}}},
+    "do": [
+      {"log": "MARK a: a person decides at each of its gates from now on"},
+      {"log": "GATE a: waiting for a person at 2/3 look (a person wants to decide)"},
+      {"notify": {"title": "pefleet: a is waiting at a gate", "body": "2/3 look  (a person wants to decide)"}},
+      {"reply": "a: a person decides at each gate from now on"}
+    ]
+  },
+  {
+    "name": "ask-person a second time changes nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "ask_person": true,
+          "conditions": {"gate": "look", "since": 9000, "state": "person", "why": "x"}
+        }
+      ]
+    },
+    "event": {"type": "ask_person", "goal": "a"},
+    "do": [{"reply": "a: a person decides at each gate from now on"}]
+  },
+  {
+    "name": "ask-person says which gate has already opened",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 2,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "token": "t1",
+          "approvals": [{"gate": "look", "at": 1, "source": "gate/a", "via": "conditions"}]
+        }
+      ]
+    },
+    "event": {"type": "ask_person", "goal": "a"},
+    "change": {"a": {"set": {"ask_person": true}}},
+    "do": [
+      {"log": "MARK a: a person decides at each of its gates from now on"},
+      {"reply": "a: a person decides at each gate from now on"},
+      {"reply": "a: look has already opened without a person (gate/a)"},
+      {"reply": "a: use done to keep it from going any further, for example from landing. That does not stop what is already running"}
+    ]
+  },
+  {
+    "name": "ask-person for a goal that is done",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "step": 1,
+          "base_commit": "000",
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]}],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "approvals": [{"gate": "look", "at": 1, "source": "gate/a", "via": "conditions"}]
+        }
+      ]
+    },
+    "event": {"type": "ask_person", "goal": "a"},
+    "change": {"a": {"set": {"ask_person": true}}},
+    "do": [
+      {"log": "MARK a: a person decides at each of its gates from now on"},
+      {"reply": "a: a person decides at each gate from now on"},
+      {"reply": "a: look has already opened without a person (gate/a)"}
+    ]
+  },
+  {
+    "name": "ask-person: a person has passed the gate since, or ended the goal there",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "approvals": [{"gate": "look", "at": 1, "source": "gate/a", "via": "conditions"}]
+        }
+      ]
+    },
+    "event": {"type": "ask_person", "goal": "a"},
+    "change": {"a": {"set": {"ask_person": true}}},
+    "do": [{"log": "MARK a: a person decides at each of its gates from now on"}, {"reply": "a: a person decides at each gate from now on"}]
+  },
+  {
+    "name": "ask-person: the last approval of a gate counts",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 2,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}},
+          "token": "t1",
+          "approvals": [{"gate": "look", "at": 1, "source": "gate/a", "via": "conditions"}, {"gate": "look", "at": 2, "source": "human", "via": "cli"}]
+        }
+      ]
+    },
+    "event": {"type": "ask_person", "goal": "a"},
+    "change": {"a": {"set": {"ask_person": true}}},
+    "do": [{"log": "MARK a: a person decides at each of its gates from now on"}, {"reply": "a: a person decides at each gate from now on"}]
+  },
+  {
+    "name": "ask-person for a goal that does not exist",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 9000,
+          "base_commit": "000",
+          "steps": [
+            {"name": "one", "prompt": "do one"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/a", "gate/b"]},
+            {"name": "two", "prompt": "do two"}
+          ],
+          "reached": {"look": {"at": 9000, "commit": "abcdef0123"}}
+        }
+      ]
+    },
+    "event": {"type": "ask_person", "goal": "x"},
+    "refuse": {"kind": "no", "text": "no such goal: x"}
+  }
+]

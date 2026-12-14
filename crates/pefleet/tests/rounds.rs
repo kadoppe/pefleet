@@ -9,14 +9,17 @@ use std::process::{self, Child};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Stage, executable, read, repository, script, write};
+use common::{Session, Stage, executable, read, repository, script, write};
 use pefleet::chain::Halt;
 use pefleet::checks::Locks;
 use pefleet::commands;
+use pefleet::drivers::herdr::Herdr;
+use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Handover, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Terminal, Worker,
+    Handover, LaunchSpec, Limits, Look, Opening, Place, Presence, Probe, SendAnswer, StartError,
+    Terminal, Worker,
 };
-use pefleet::engine::Engine;
+use pefleet::engine::{Engine, Failure};
 use pefleet::settings::Settings;
 use pefleet_kernel::{Event, Facts};
 use serde_json::{Value, json};
@@ -31,6 +34,9 @@ struct Trap {
 }
 
 impl Terminal for Trap {
+    fn look(&self, probe: &Probe) -> Look {
+        self.inner.look(probe)
+    }
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
         if worker.name == "pf-a" {
             (self.spring)(&self.home);
@@ -46,7 +52,7 @@ impl Terminal for Trap {
     fn state(&self, worker: &Worker) -> Presence {
         self.inner.state(worker)
     }
-    fn read(&self, worker: &Worker) -> String {
+    fn read(&self, worker: &Worker) -> Option<String> {
         self.inner.read(worker)
     }
     fn process_group(&self, worker: &Worker) -> Option<u32> {
@@ -164,6 +170,180 @@ fn a_goal_is_parked_with_what_the_terminal_knows() {
             (&json!("park"), &json!(why))
         );
     }
+}
+
+// --- A terminal that does not answer -----------------------------------------------
+
+/// Herdr with a short limit. What it is asked about the workers in `silent` gets no answer.
+fn that_may_be_silent(settings: &Settings, _: &str) -> Option<Box<dyn Terminal>> {
+    let limits = Limits {
+        question: Duration::from_secs(3),
+        ..settings.limits()
+    };
+    Some(Box::new(Herdr {
+        program: Program::new(&settings.values()["PEFLEET_HERDR"]),
+        limits,
+        read_lines: 400,
+        handover_limit: Duration::from_secs(10),
+        stop: None,
+        inside: true,
+        ps: settings.ps(),
+        stty: Program::new(&settings.values()["PEFLEET_STTY"]),
+        ready_secs: 3,
+        second: Duration::from_millis(5),
+    }))
+}
+
+fn silence(stage: &Stage, worker: &str, calls: &str) {
+    write(&stage.stub.join("silent").join(worker), calls);
+}
+
+/// A command whose terminal may be silent
+fn try_command(stage: &Stage, words: &[&str]) -> Result<(), Failure> {
+    let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+    let mut settings = engine(stage).settings;
+    settings.terminals = that_may_be_silent;
+    commands::run(settings, &words)
+}
+
+#[test]
+fn a_worker_without_an_answer_is_not_gone() {
+    let stage = Stage::new();
+    for id in ["a", "b"] {
+        add(&stage, id, &two_steps());
+        stage.behave(&format!("pf-{id}"), "working");
+    }
+    let mut engine = engine(&stage);
+    engine.settings.terminals = that_may_be_silent;
+    engine.tick();
+    silence(&stage, "pf-a", "get");
+    stage.behave("pf-b", "done");
+    stage.agent("pf-b", "idle 9");
+    let token = goal(&stage, "b")["token"].as_str().unwrap().to_string();
+    let declared = format!("⏺ PEFLEET_DONE: b {token}\n");
+    write(&stage.stub.join("out/pf-b"), &declared);
+    let before = goal(&stage, "a");
+    engine.tick();
+    assert_eq!(goal(&stage, "a"), before, "{}", log(&stage));
+    assert_eq!(goal(&stage, "b")["step"], 1, "the others go on");
+    assert_eq!(stage.count("calls.log", "agent start"), 2);
+    assert_eq!(stage.count("calls.log", "agent prompt pf-a"), 1);
+}
+
+/// The worker looks idle, but what it has written cannot be read. That must not look like a missing declaration.
+#[test]
+fn a_screen_without_an_answer_is_not_an_empty_one() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let mut engine = engine(&stage);
+    engine.settings.terminals = that_may_be_silent;
+    engine.tick();
+    silence(&stage, "pf-a", "read");
+    for state in ["idle 9", "blocked 10"] {
+        stage.agent("pf-a", state);
+        let before = goal(&stage, "a");
+        engine.tick();
+        assert_eq!(goal(&stage, "a"), before, "{}", log(&stage));
+    }
+    assert_eq!(stage.count("calls.log", "agent prompt"), 1);
+}
+
+#[test]
+fn no_second_agent_starts_without_an_answer() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    stage.behave("pf-a", "human");
+    let mut engine = engine(&stage);
+    engine.settings.terminals = that_may_be_silent;
+    engine.tick();
+    engine.tick();
+    let parked = goal(&stage, "a");
+    assert_eq!(parked["status"], "park", "{}", log(&stage));
+    silence(&stage, "pf-a", "get");
+
+    let refused = try_command(&stage, &["continue", "a"]);
+    let why = "a: the terminal does not answer, so nobody knows whether its worker is still there. The goal stays parked. Try again when the terminal answers";
+    assert_eq!(refused, Err(Failure::Told(why.into())));
+    assert_eq!(goal(&stage, "a"), parked);
+
+    try_command(&stage, &["reset", "a"]).unwrap();
+    engine.tick();
+    let a = goal(&stage, "a");
+    assert_eq!(
+        (&a["status"], &a["park_reason"]),
+        (&json!("park"), &json!("the terminal does not answer"))
+    );
+    for call in ["workspace create", "agent start", "agent prompt"] {
+        assert_eq!(stage.count("calls.log", call), 1, "{call}");
+    }
+
+    std::fs::remove_file(stage.stub.join("silent/pf-a")).unwrap();
+    stage.behave("pf-a", "working");
+    try_command(&stage, &["continue", "a"]).unwrap();
+    assert_eq!(goal(&stage, "a")["status"], "running");
+    assert_eq!(stage.count("calls.log", "agent start"), 1);
+}
+
+#[test]
+fn the_list_does_not_call_a_worker_gone_without_an_answer() {
+    let stage = Stage::new();
+    let ci = stage.home().join("extensions/ci");
+    std::fs::create_dir_all(ci.parent().unwrap()).unwrap();
+    script(&ci, "#!/bin/bash\nexit 0");
+    let steps = json!([{"name": "one", "prompt": "ONE"}, {"name": "look", "type": "gate", "watch": ["ci"]}]);
+    add(&stage, "a", &steps);
+    let mut engine = engine(&stage);
+    engine.settings.terminals = that_may_be_silent;
+    engine.tick();
+    engine.tick();
+    silence(&stage, "pf-a", "get");
+    let mut list = stage.command(executable(), "herdr");
+    let table = list.arg("list").output().unwrap().stdout;
+    let table = String::from_utf8(table).unwrap();
+    assert!(
+        table.contains("not watched, because its terminal does not answer"),
+        "{table}"
+    );
+}
+
+// --- Tokens -----------------------------------------------------------------------
+
+#[test]
+fn tokens_of_a_done_goal_outlast_the_records_of_its_agent() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    let mut session = Session(Vec::new());
+    for (i, model) in ["model-a", "model-b"].into_iter().enumerate() {
+        engine.tick();
+        let goal = goal(&stage, "a");
+        let request = &goal["usage"]["requests"][i];
+        assert_eq!(request["token"], goal["token"], "{}", log(&stage));
+        let dir = request["dir"].as_str().unwrap();
+        let dir = dir.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+        let at = 100 * i as i64;
+        let asked = Session::new(at, goal["token"].as_str().unwrap());
+        session.0.extend(asked.0);
+        session = session.uses(at + 10, &format!("m{i}"), model, [1, 2, 3, 4 + i as u64]);
+        let file = stage.dir.join(format!("projects/{dir}/s.jsonl"));
+        write(&file, &session.text());
+    }
+    // This round sees that the goal is done.
+    engine.tick();
+    std::fs::rename(stage.dir.join("projects"), stage.dir.join("gone")).unwrap();
+    let a = goal(&stage, "a");
+    assert_eq!(a["status"], "done", "{}", log(&stage));
+    let requests = a["usage"]["requests"].as_array().unwrap();
+    let used: Vec<_> = requests.iter().map(|r| (&r["step"], &r["used"])).collect();
+    let numbers = |output| json!({"input": 1, "cache_write": 2, "cache_read": 3, "output": output});
+    let expected = [
+        (&json!("one"), &json!({"model-a": numbers(4)})),
+        (&json!("two"), &json!({"model-b": numbers(5)})),
+    ];
+    assert_eq!(used, expected);
+    let before = read(&stage.queue());
+    engine.tick();
+    assert_eq!(read(&stage.queue()), before, "once is enough");
 }
 
 // --- Crashes ----------------------------------------------------------------------

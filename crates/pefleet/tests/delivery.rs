@@ -9,13 +9,16 @@ use common::{Stage, pace, root, script, warn, write};
 use pefleet::drivers::delivery::{Delivery, deliver};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::{
-    Fact, LaunchSpec, Opening, Place, Presence, SendAnswer, StartError, Status, Terminal, Worker,
+    Fact, LaunchSpec, Look, Opening, Place, Presence, Probe, SendAnswer, StartError, Status,
+    Terminal, Worker,
 };
 
 /// The answers that are left, whether the agent starts to work after a `send`, and the calls so far
 struct Scripted {
     answers: Mutex<VecDeque<SendAnswer>>,
     works: bool,
+    /// Which looks at the worker get no answer, counted from 1
+    silent: &'static [usize],
     calls: Mutex<Vec<&'static str>>,
 }
 
@@ -31,8 +34,15 @@ impl Terminal for Scripted {
             false => Status::Idle,
         };
         calls.push("look");
+        let looks = calls.iter().filter(|call| **call == "look").count();
+        if self.silent.contains(&looks) {
+            return Presence::NoAnswer;
+        }
         let marker = "1".into();
         Presence::Alive { status, marker }
+    }
+    fn look(&self, _: &Probe) -> Look {
+        unreachable!()
     }
     fn open(&self, _: &Opening) -> Result<Place, String> {
         unreachable!()
@@ -40,8 +50,9 @@ impl Terminal for Scripted {
     fn start(&self, _: &Worker, _: &LaunchSpec) -> Result<(), StartError> {
         unreachable!()
     }
-    fn read(&self, _: &Worker) -> String {
-        unreachable!()
+    fn read(&self, _: &Worker) -> Option<String> {
+        self.calls.lock().unwrap().push("words");
+        Some("its last words\n".into())
     }
     fn process_group(&self, _: &Worker) -> Option<u32> {
         unreachable!()
@@ -57,9 +68,18 @@ impl Terminal for Scripted {
 /// Send a request. Gives back the result, the calls, with "ask" for each question whether to go on, and how
 /// many warnings there were.
 fn give(answers: &[SendAnswer], works: bool) -> (Delivery, String, usize) {
+    give_in_silence(answers, works, &[])
+}
+
+fn give_in_silence(
+    answers: &[SendAnswer],
+    works: bool,
+    silent: &'static [usize],
+) -> (Delivery, String, usize) {
     let terminal = Scripted {
         answers: Mutex::new(answers.iter().copied().collect()),
         works,
+        silent,
         calls: Mutex::default(),
     };
     let place = Place::default();
@@ -75,8 +95,12 @@ fn give(answers: &[SendAnswer], works: bool) -> (Delivery, String, usize) {
     let tell = &mut |fact| facts.push(fact);
     let delivery = deliver(&terminal, &worker, "Do it", &pace(), go_on, tell);
     for (n, fact) in facts.iter().enumerate() {
-        let line = format!("cannot confirm that the prompt arrived (attempt {})", n + 1);
-        assert_eq!(*fact, warn(&line));
+        // Silence before the prompt is not the same as a prompt without a sign.
+        let what = match silent.contains(&(n + 1)) {
+            true => "the terminal does not answer",
+            false => "cannot confirm that the prompt arrived",
+        };
+        assert_eq!(*fact, warn(&format!("{what} (attempt {})", n + 1)));
     }
     let calls = terminal.calls.lock().unwrap().join(" ");
     (delivery, calls, facts.len())
@@ -100,12 +124,12 @@ fn request_that_may_have_been_typed_is_watched_for_and_never_sent_again() {
     let calls = "ask look send look look".into();
     let (delivery, seen, warnings) = give(unknown, false);
     assert_eq!(
-        (delivery, seen, warnings),
-        (Delivery::NotRepeated, calls, 1)
+        (&delivery, seen, warnings),
+        (&Delivery::NotRepeated, calls, 1)
     );
     let why =
         "cannot confirm that the prompt arrived (not sent again, because it may have been typed)";
-    assert_eq!(delivery.failure(), Some(why));
+    assert_eq!(delivery.failure().as_deref(), Some(why));
 }
 
 #[test]
@@ -135,7 +159,7 @@ fn terminal_that_refuses_at_a_dialog_is_not_asked_again() {
         assert_eq!((calls.as_str(), warnings), ("ask look send", 0));
         assert_eq!(delivery, Delivery::Blocked);
         let why = "the agent is waiting for an approval or an answer (prompt not sent)";
-        assert_eq!(delivery.failure(), Some(why));
+        assert_eq!(delivery.failure().as_deref(), Some(why));
     }
 }
 
@@ -146,6 +170,73 @@ fn terminal_that_only_says_yes_gets_one_more_attempt_after_the_wait() {
     assert_eq!(give(accepted, true), (ARRIVED, calls, 0));
     let calls = "ask look send look look ask look send look look".into();
     assert_eq!(give(accepted, false), (Delivery::Unconfirmed, calls, 2));
+}
+
+#[test]
+fn answer_of_the_agent_itself_needs_no_watch() {
+    let alone = &[SendAnswer::Arrived { alone: true }];
+    assert_eq!(give(alone, false), (ARRIVED, "ask look send".into(), 0));
+}
+
+#[test]
+fn terminal_that_has_watched_by_itself_is_believed() {
+    // The agent may work or sit at a dialog for another reason.
+    for works in [false, true] {
+        let found = give(&[SendAnswer::NoSign], works);
+        assert_eq!(found, (Delivery::NotRepeated, "ask look send".into(), 1));
+    }
+}
+
+#[test]
+fn terminal_that_cannot_type_is_not_asked_again() {
+    for works in [false, true] {
+        let found = give(&[SendAnswer::CannotType], works);
+        assert_eq!(found, (Delivery::NotSent, "ask look send".into(), 0));
+    }
+}
+
+#[test]
+fn terminal_without_the_agent_in_front_is_not_asked_again() {
+    let gone = |typed| Delivery::NotInFront {
+        typed,
+        words: "its last words".into(),
+    };
+    let found = give(&[SendAnswer::NotInFront], true);
+    assert_eq!(found, (gone(false), "ask look send words".into(), 0));
+    let why = "the agent does not run in its terminal any more (prompt not sent): its last words";
+    assert_eq!(found.0.failure().as_deref(), Some(why));
+    // The first attempt may have typed it.
+    let found = give(&[SendAnswer::Accepted, SendAnswer::NotInFront], false);
+    let calls = "ask look send look look ask look send words".into();
+    assert_eq!(found, (gone(true), calls, 1));
+    let why = "the agent does not run in its terminal any more (the prompt may have been typed): its last words";
+    assert_eq!(found.0.failure().as_deref(), Some(why));
+}
+
+#[test]
+fn terminal_that_refuses_for_a_reason_is_not_asked_again() {
+    let found = give(&[SendAnswer::Refused("it is asleep")], true);
+    assert_eq!(found.0.failure().as_deref(), Some("it is asleep"));
+    assert_eq!((found.1.as_str(), found.2), ("ask look send", 0));
+}
+
+#[test]
+fn nothing_is_typed_as_long_as_the_terminal_does_not_answer() {
+    let typed = &[SendAnswer::Typed];
+    let found = give_in_silence(typed, true, &[1]);
+    let arrived = Delivery::Arrived { sends: 2 };
+    assert_eq!(found, (arrived, "ask look ask look send look".into(), 1));
+    let found = give_in_silence(typed, true, &[1, 2]);
+    assert_eq!(found, (Delivery::NoAnswer, "ask look ask look".into(), 2));
+}
+
+#[test]
+fn request_is_not_sent_again_if_the_terminal_stops_answering() {
+    for answer in [SendAnswer::Typed, SendAnswer::Accepted] {
+        let found = give_in_silence(&[answer], false, &[2]);
+        let calls = "ask look send look".into();
+        assert_eq!(found, (Delivery::NotRepeated, calls, 1));
+    }
 }
 
 /// A stand-in whose calls fail if they begin with one of these words. It notes them in the file `failed`.

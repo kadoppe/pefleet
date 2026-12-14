@@ -6,15 +6,18 @@
 //!
 //! The record is only for people who look at it. No rule depends on it, and one that is damaged is read as far
 //! as possible. It is never a reason to refuse anything.
+//!
+//! [`moves`] tells about the same changes one by one, for a history outside of the queue.
 
+use crate::event::Event;
 use crate::json::{Map, get, int, items};
 use crate::queue::{Goal, Queue, object_at};
 use crate::status::{Status, Time};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// What a goal does with its time
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
     /// From the moment a goal gets its slot until the request has arrived, with the setup
@@ -37,6 +40,11 @@ impl State {
             State::Gate => "gate",
             State::Errand => "errand",
         }
+    }
+
+    /// A step and a state as one text. See [`Move::was`].
+    pub fn at(self, step: &str) -> String {
+        format!("{step}/{}", self.key())
     }
 }
 
@@ -188,18 +196,24 @@ fn up_to(goal: Option<&Goal>, now: Time) -> Counted {
     Counted { record, start }
 }
 
+/// Has the goal come to another place, or once more to the same one? It can be parked again at once.
+fn has_moved(was: Option<&Goal>, goal: &Goal) -> bool {
+    let to = Place::of(goal);
+    let again = || to.is_some() && last_move(goal) > was.and_then(last_move);
+    was.and_then(Place::of) != to || again()
+}
+
 /// Record what a decision has changed. Goals keep their order, and new ones are at the end. `sent_back` says that
 /// the event was a rejection, which can lead to the same step again.
 pub(crate) fn record(before: &Queue, after: &mut Queue, sent_back: bool, now: Time) {
     let mut old = before.goals().iter();
     for goal in &mut after.goals {
         let was = old.find(|was| was.id() == goal.id());
-        let (from, to) = (was.and_then(Place::of), Place::of(goal));
-        // A goal can be parked again at once. Its new time must not look like the work of an older pefleet.
-        let moved = last_move(goal) > was.and_then(last_move);
-        if from == to && (to.is_none() || !moved) {
+        // Without a new time, a goal that is parked again would look like the work of an older pefleet.
+        if !has_moved(was, goal) {
             continue;
         }
+        let (from, to) = (was.and_then(Place::of), Place::of(goal));
         let mut record = up_to(was, now).record;
         if record.get("since").and_then(number).is_none() {
             record.insert("since".into(), now.into());
@@ -220,6 +234,174 @@ pub(crate) fn record(before: &Queue, after: &mut Queue, sent_back: bool, now: Ti
             }
         }
         goal.set("times", record);
+    }
+}
+
+/// What has happened to a goal: it has come to another step or state, or a check has asked for a fix. This is a line of
+/// `history.jsonl`. Such a file outlasts many versions, so a key or an event keeps its meaning.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Move {
+    pub at: Time,
+    /// What has happened:
+    ///
+    /// - `launch`: the goal got its slot. `start`: the worker has its request. `wait`: for a slot or a resource.
+    ///   `arrive`: at a gate.
+    /// - `park`, `done`: whoever did it. So an approval of the last gate is `done`.
+    /// - `approve`, `reject`, `continue`, `accept`: a person did this, or a verdict from outside, or the conditions of
+    ///   a gate. `state` says what it led to.
+    /// - `errand`: an errand begins. `return`: it is over, and the goal is where it was.
+    /// - `reset`: the goal has to start anew. `remove`: it is gone from the queue.
+    /// - `fix`: a check has asked for a fix. The goal stays where it is.
+    pub event: String,
+    pub goal: String,
+    /// The step and the state until now, as in `land/waiting`. None if the goal was not under way
+    pub was: Option<String>,
+    /// Since when it was there. None if it was not under way, or if nobody knows. If `was` and this are not what the
+    /// line before says, something in between is missing.
+    pub since: Option<Time>,
+    /// The step, its position and the number of steps. The goal may be gone when somebody reads this.
+    pub step: String,
+    pub index: usize,
+    pub of: usize,
+    pub gate: bool,
+    /// What the goal needs for this step or for its errand, or keeps at a gate with `hold`. Whether a goal that is
+    /// parked or waits has it is not said here.
+    pub resources: Vec<String>,
+    /// None if the goal is not under way any more
+    pub state: Option<State>,
+    /// If the goal has come to another step, the commit at which it did, as in its key `reached`. That forgets: a
+    /// second visit to the step replaces it.
+    pub commit: Option<String>,
+    /// How many goals have not started although their `after` is met. None if nobody knows
+    pub ready: Option<usize>,
+    /// The check that has asked for a fix
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub check: Option<String>,
+}
+
+impl Move {
+    fn new(event: &str, was: Option<&Goal>, goal: &Goal, to: Option<Place>, now: Time) -> Move {
+        let place = was.and_then(Place::of);
+        let on_errand = to.as_ref().is_some_and(|to| to.state == State::Errand);
+        // The errand of a done goal counts for its last gate.
+        let gate = to.as_ref().filter(|_| on_errand);
+        let gate = gate.and_then(|to| goal.step_pos(&to.step));
+        let index = gate.unwrap_or_else(|| goal.step_idx());
+        Move {
+            at: now,
+            event: event.into(),
+            goal: goal.id().into(),
+            since: place.as_ref().and_then(|_| up_to(was, now).start),
+            was: place.map(|was| was.state.at(&was.step)),
+            step: to
+                .as_ref()
+                .map_or_else(|| goal.step_name(), |to| to.step.clone()),
+            index,
+            of: goal.step_count(),
+            gate: goal.step(index).is_some_and(|step| step.is_gate()),
+            resources: match on_errand || goal.keeps_at_gate() {
+                true => goal.needs_after_work(),
+                false => goal.needs(),
+            },
+            state: to.map(|to| to.state),
+            commit: arrival(was, goal, now),
+            ready: None,
+            check: None,
+        }
+    }
+}
+
+/// Where a goal is, in the form of a line of the history. `since` is about this place. None if it is not under way
+pub fn present(goal: &Goal, now: Time) -> Option<Move> {
+    let place = Place::of(goal)?;
+    Some(Move::new("present", Some(goal), goal, Some(place), now))
+}
+
+/// The commit at which a goal has come to another step just now. A rejection leaves the record of an earlier arrival.
+fn arrival(was: Option<&Goal>, goal: &Goal, now: Time) -> Option<String> {
+    if was.is_some_and(|was| was.step_idx() == goal.step_idx()) {
+        return None;
+    }
+    let reached = get(goal.get("reached"), &goal.step_name());
+    let commit = get(reached, "commit").as_str();
+    let commit = commit.filter(|_| number(get(reached, "at")) == Some(now));
+    commit.map(String::from)
+}
+
+/// The check that has asked the worker of a goal for a fix with this event. The worker then has a new request for the
+/// same step.
+fn asked_for_fix(was: Option<&Goal>, goal: &Goal, event: &Event) -> Option<String> {
+    let Event::CheckAnswered { goal: id, .. } = event else {
+        return None;
+    };
+    let was = was.filter(|was| was.id() == id)?;
+    let same = was.step_idx() == goal.step_idx();
+    let check = was.running_check().map(|check| check.name);
+    check.filter(|_| same && was.get("token") != goal.get("token"))
+}
+
+/// What a decision has done to the goals, in the order of the queue
+pub fn moves(before: &Queue, after: &Queue, event: &Event, now: Time) -> Vec<Move> {
+    let mut moves = Vec::new();
+    let mut old = before.goals().iter();
+    let gone = |was: &Goal| Move::new("remove", Some(was), was, None, now);
+    for goal in after.goals() {
+        // Goals keep their order, so those that this passes are gone.
+        let was = loop {
+            match old.next() {
+                Some(was) if was.id() != goal.id() => moves.push(gone(was)),
+                found => break found,
+            }
+        };
+        // `reset` of a done goal, and `done` of one that has not started
+        let marked = was.is_some_and(|was| was.get("status") != goal.get("status"));
+        if marked || has_moved(was, goal) {
+            let to = Place::of(goal);
+            let name = name_of(was, goal, to.as_ref(), event);
+            moves.push(Move::new(name, was, goal, to, now));
+        } else if let Some(check) = asked_for_fix(was, goal, event) {
+            moves.push(Move {
+                check: Some(check),
+                ..Move::new("fix", was, goal, Place::of(goal), now)
+            });
+        }
+    }
+    moves.extend(old.map(gone));
+    let ready =
+        |goal: &&Goal| goal.status() == Status::Pending && after.unmet_after(goal).is_empty();
+    let ready = (!moves.is_empty()).then(|| after.goals().iter().filter(ready).count());
+    for line in &mut moves {
+        line.ready = ready;
+    }
+    moves
+}
+
+/// What has happened to a goal that has moved. See [`Move::event`].
+fn name_of(was: Option<&Goal>, goal: &Goal, to: Option<&Place>, event: &Event) -> &'static str {
+    let stays = was.is_some_and(|was| was.get("status") == goal.get("status"));
+    let state = match to {
+        Some(Place { state, .. }) => state,
+        None if stays => return "return",
+        None if matches!(goal.status(), Status::Done { .. }) => return "done",
+        None => return "reset",
+    };
+    let (id, by_person) = match event {
+        Event::Approve { goal, .. } => (goal.as_str(), "approve"),
+        Event::ConditionsAnswered { goal, .. } => (goal.as_str(), "approve"),
+        Event::Reject { goal, .. } => (goal.as_str(), "reject"),
+        Event::Continue { goal, .. } => (goal.as_str(), "continue"),
+        Event::Accept { goal, .. } => (goal.as_str(), "accept"),
+        _ => ("", ""),
+    };
+    match state {
+        State::Errand => "errand",
+        State::Parked => "park",
+        _ if id == goal.id() => by_person,
+        State::Gate if stays => "return",
+        State::Gate => "arrive",
+        State::Starting => "launch",
+        State::Working => "start",
+        State::Waiting => "wait",
     }
 }
 

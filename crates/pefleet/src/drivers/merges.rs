@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::git::{Listed, Ref, Repo};
-use super::{Landed, Proof, Work};
+use super::program::End;
+use super::{Landed, Probe, Proof, Work};
 
 const LOCAL: &str = "refs/heads/";
 const REMOTE: &str = "refs/remotes/";
@@ -243,7 +244,13 @@ pub fn delete_branch(repo: &Repo, proof: &Proof, note: &str) -> Result<bool, Str
         "core.packedRefsTimeout=5000",
     ];
     let update = [&settings[..], &update].concat();
-    if !repo.git.feed(&repo.args(&update), &change, Some(LIMIT)) {
+    let probe = Probe {
+        // Nothing is written there, because nobody reads the output.
+        scratch: repo.dir,
+        limit: LIMIT,
+        stop: None,
+    };
+    if repo.git.feed(&repo.args(&update), &change, &probe) != End::Exited(0) {
         return match is_as_proved()? {
             false => Ok(false),
             true => Err(format!("git does not delete the branch {}", proof.branch)),

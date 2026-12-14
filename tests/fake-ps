@@ -1,5 +1,7 @@
 #!/bin/bash
 # A stand-in for ps. Prints the table in $STUB/ps (pid ppid pgid stat) as it is, or fails without one.
 # pefleet has to get its processes from here. A test cannot stage those of the system.
+# Asked for the terminal of a process, it names one that only fake-stty knows.
 set -u
+[ "$1 $2" != "-o tty=" ] || { echo "ttyfake "; exit 0; }
 cat "${STUB:?STUB is not set}/ps" 2>/dev/null

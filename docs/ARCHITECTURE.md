@@ -1,0 +1,122 @@
+# How the program is layered
+
+This is for somebody who wants to change pefleet. It says which parts there are, what each may know,
+and where something new goes. [PATTERN.md](PATTERN.md) explains the design and the reasons behind it.
+
+## The rule
+
+**Keep the layers.** Dependencies point inwards only: a part may use what is further in, and must not
+know what is further out. What differs between tools, projects or people goes behind a trait, into an
+extension or into a setting. It does not become an `if` in the middle.
+
+```text
+commands  ──▶  orchestrator  ──▶  kernel
+                    │
+                    ▼
+                 traits  ◀──  drivers
+```
+
+| Layer | Where | Knows | Must not know |
+|---|---|---|---|
+| Kernel | `crates/pefleet-kernel` | The rules: what an event does to the queue, and what has to be done then | Files, clocks, processes, the environment, any tool |
+| Orchestrator | `crates/pefleet/src`, see below | How to carry out a decision of the kernel and come back with the answer | Which terminal or agent it deals with. The rules belong to the kernel |
+| Drivers | `crates/pefleet/src/drivers` | One tool each. `mod.rs` has the traits and the types that they share | The queue, and what a goal is in the middle of. They do not read the environment or the settings by themselves, but get both from the caller |
+| Commands | `main.rs`, `commands.rs`, and a module for each larger command | What a person types and reads | Nothing is further out, so no module of another layer may use these |
+
+Some files in `drivers/` are no drivers but helpers that the other layers may use as well: `program.rs`
+runs any program, `delivery.rs` starts a worker and gives it a request through any `Terminal`,
+`terminals.rs` has the table of all terminals, and `include.rs` finds the ignored files that patterns name.
+
+The compiler keeps the kernel apart, because it is a crate of its own that does not depend on
+`crates/pefleet`. The other layers are modules of one crate. There, a test notices a dependency that
+points outwards: [`crates/pefleet/tests/layers.rs`](../crates/pefleet/tests/layers.rs). Its table `LAYERS`
+says which module is in which layer, and divides them more finely than this page. A new module has to be
+added there. When the test fails, its message says what to do.
+
+## The kernel
+
+`decide` takes the queue, one event, the settings that the rules need, and the time. It returns the new
+queue and a list of effects, or a refusal. The same input always gives the same result.
+
+This is what keeps it free of input and output:
+
+- **Nothing is fetched.** The time is an argument, and a new token comes with the event.
+- **A missing fact is a refusal.** The kernel answers with a `Need`, such as the state of the worker. The
+  caller finds it out and asks again.
+- **Nothing is done.** An effect such as `Launch` or `Send` only says what to do. If that has a result,
+  it comes back as another event.
+- **There are no tools for it.** The only dependencies are `serde` and `serde_json`. The compiler would
+  still accept `std::fs`, but the test does not. A review has to look for `Path::exists` and the like.
+
+[`spec/`](../spec/README.md) has the rules as data, without any Rust.
+
+## The orchestrator
+
+| Module | Subject |
+|---|---|
+| `engine.rs` | The one place where a decision gets into the queue |
+| `chain.rs` | From one decision to the next: look up facts, write, carry out the effects, come back |
+| `rounds.rs` | A round over all goals, and what the daemon does |
+| `daemon.rs` | Which process is the daemon: starting, finding and stopping it |
+| `launch.rs`, `setup.rs` | The worker of a goal, and the command that prepares its worktree |
+| `facts.rs` | Looking up what the kernel asks for, without judging it |
+| `own.rs` | Asking again whether the files in the state are the person's own, before they are used |
+| `request.rs` | The text that a worker gets |
+| `extension.rs`, `checks.rs` | Running a check or a watcher, and the lock file that tells whether a check still runs |
+| `preview.rs` | What would follow from an answer of a check or a watcher, asked of the kernel about a goal in memory |
+| `tokens.rs` | What a goal has used: asking the agent, and storing it once the goal is done |
+| `verdicts.rs` | Verdicts on gates from other programs |
+| `conditions.rs` | Asking the programs that can open a gate, and noticing that whoever asked them is gone |
+| `store.rs`, `files.rs` | `queue.json` with its lock, and the files of goals |
+| `history.rs` | `history.jsonl`, with the moves of goals that the kernel finds in `times.rs`. Nothing is decided by it |
+| `settings.rs`, `place.rs` | The settings, and where the state is. `settings.rs` also creates the drivers, the terminals from the table in `drivers/terminals.rs`. It knows the agent by name |
+| `values.rs` | Reading a setting as a number, a path and so on. The drivers of terminals use it too, for their own settings |
+| `project.rs` | What a project brings in `.pefleet-project` and `.worktreeinclude`: the version that a person has allowed, what it may set, and what the repository has now. `allow.rs`, a command, shows it and takes the copy, with the help of `shown.rs` |
+| `queue_check.rs` | Whether the queue is valid, whether the files and terminals it names exist, and whether its extensions are executable |
+| `stop.rs` | Being told to end |
+| `scratch.rs` | A directory for short-lived files outside of the state |
+
+Three things hold for all of them:
+
+- **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Only `init`
+  writes the file directly, to create it.
+- **A decision and the change that follows from it happen in one write.** A person or another process may
+  act on the same goal at any moment.
+- **Nothing slow happens under the lock**, so a goal can change while something runs. Most answers carry
+  the `Stamp` of the goal from before, and do not count if the goal has moved on. The answer of a check
+  carries the name of its run instead. What a launch has made is recorded in any case.
+  [`spec/README.md`](../spec/README.md#events) has the details.
+
+## Where something new goes
+
+| New | Where |
+|---|---|
+| A rule | The kernel, with a case in `spec/`. If it needs a fact, add a `Need` and look it up in `facts.rs` |
+| A terminal | A file in `drivers/` that implements `Terminal` and has a `KIND`: the name, its own settings with their defaults, and how to build it. Besides that, the program needs only a `pub mod` in `drivers/mod.rs` and a line in `KINDS` in `drivers/terminals.rs`. It also needs a stand-in like `tests/fake-rex`, and has to pass `crates/pefleet/tests/terminals.rs`, the tests in `crates/pefleet/tests/outside/` (its name goes into `TERMINALS` in `scene.rs` there) and `tests/run.sh --all-on` with its name (which goes into `TERMINALS` there too). Its name goes into more lists in the tests, the CI and the README. In `crates/pefleet/tests/layers.rs`, these are `DRIVERS` and `NAMES`, and two numbers in `NAMED`. Search for `rex` in the whole repository to find them |
+| An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
+| A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The README says what one gets and answers, for [checks](../README.md#checks), for [watchers](../README.md#watching-goals-that-wait) and for [conditions](../README.md#conditions-of-your-own) |
+| A command | `commands::run`, `usage.txt` and the README. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
+| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `screen.rs` is the terminal of the person, with its keys |
+| Something that a program wants to show about the queue | A key in `state.rs`, with its meaning in the README. What follows from the queue alone is worked out in the kernel, like who waits for whom in `waits.rs` |
+| A setting | `DEFAULTS` and `Settings` in `settings.rs`, or the `KIND` of the terminal if only that one has it. Also the README, and `crates/pefleet/tests/texts/environment.txt`. If a rule needs it, it also goes into the kernel's `Config` |
+| A pipeline or a request | `pipelines/` or `prompts/` |
+
+Add to the module that owns the subject. If a file serves a second subject, give that one a module.
+
+**Do not build an extension point that nobody uses yet.** Two real cases show where it has to be. `Terminal`
+has Herdr, Rex and tmux behind it. `Harness` has only Claude Code, so no setting chooses how the records of an
+agent are read.
+
+## What does not follow the rule today
+
+Do not take these as examples.
+
+- The kernel's `decide/check.rs` names a lock file of the orchestrator in a message.
+- `usage.txt` says that an agent can be taken over in Herdr, although `Terminal::handover` decides that.
+- `adopt.rs` asks the terminal and git while it holds the lock. Only the terminal has a time limit there.
+- `Settings::harness` and `Settings::worktrees` return the drivers themselves and not the traits, and
+  `launch.rs` names the workspace without a worktree.
+- Only preparing, inspecting and removing a worktree is behind the trait `Workspace`. For other questions,
+  several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
+- `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
+  writes the empty queue. `adopt.rs` uses its helpers.

@@ -1,59 +1,247 @@
 //! Workers in Herdr, which finds an agent by its name.
 
-use std::ffi::OsString;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::process;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::ffi::OsStr;
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+use std::thread::sleep;
 use std::time::Duration;
 
-use super::program::{End, Program, Run};
+use serde_json::Value;
+
+use super::program::{End, Outputs, Program};
+use super::terminals::{Kind, Needs};
 use super::{
-    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Opening, Place, Presence, SendAnswer,
-    StartError, Status, Terminal, Worker, beginning, found, json,
+    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, NoAnswer, Opening, Place,
+    Presence, Probe, SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json,
+    last_lines, not_found, program::text, too_late, with_version,
 };
+
+pub const KIND: Kind = Kind {
+    name: "herdr",
+    settings: &[("PEFLEET_HERDR", "herdr"), ("PEFLEET_STTY", "stty")],
+    marks: &["HERDR_"],
+    build,
+};
+
+fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
+    let inside = needs.environment.get(OsStr::new("HERDR_ENV"));
+    Ok(Box::new(Herdr {
+        program: needs.program("PEFLEET_HERDR"),
+        read_lines: needs.values.count("PEFLEET_READ_LINES")?,
+        limits: needs.limits(),
+        handover_limit: Duration::from_secs(10),
+        stop: needs.stop,
+        inside: inside.is_some_and(|value| value == "1"),
+        ps: needs.program("PEFLEET_PS"),
+        stty: needs.program("PEFLEET_STTY"),
+        ready_secs: 60,
+        second: Duration::from_secs(1),
+    }))
+}
 
 pub struct Herdr {
     pub program: Program,
     /// How many lines of output to read.
     pub read_lines: u32,
-    /// A directory for short-lived files.
-    pub scratch: PathBuf,
+    pub limits: Limits,
     /// The time limit for finding and renaming an agent. Those run while the queue is locked, so a
     /// Herdr that does not answer must not hold them for long.
     pub handover_limit: Duration,
     /// Set when pefleet is told to end, to end these two as well. They do not get its signals.
     pub stop: Option<&'static AtomicBool>,
+    /// Was pefleet started in one of its panes?
+    pub inside: bool,
+    pub ps: Program,
+    pub stty: Program,
+    /// How many rounds to wait for an agent to read its terminal
+    pub ready_secs: u32,
+    /// How long such a round is. Only tests want another value than a second.
+    pub second: Duration,
 }
 
+/// Who would get what is typed into the pane of a worker
+#[derive(Clone, Copy)]
+enum Reader {
+    Agent,
+    /// The agent is in the foreground, but it does not read yet. The terminal keeps what is typed now, and the shell
+    /// gets it if the agent ends before that.
+    NobodyYet,
+    /// There is no agent, or the shell of the pane is in the foreground.
+    Shell,
+    Unknown,
+}
+
+const READS_NOTHING: &str = "the agent does not read its terminal (prompt not sent)";
+const WHO_READS: &str = "cannot tell whether the agent reads its terminal, see whether `ps` and `stty` work (prompt not sent)";
+const SILENT: &str = "Herdr does not answer";
+
 impl Herdr {
+    /// What Herdr knows about the agent. `None` if it says that there is none.
+    fn agent(&self, worker: &Worker) -> Result<Option<Value>, NoAnswer> {
+        let args = ["agent", "get", worker.name];
+        let said = self.program.outputs(&args, &self.limits.question());
+        let answer = json(&text(&said.out), "/result/agent");
+        match found(&answer, "/result/agent") {
+            Some(_) => Ok(Some(answer)),
+            None if is_unknown(&said) => Ok(None),
+            None => Err(NoAnswer),
+        }
+    }
+
+    /// Herdr calls an agent idle and ready if its process has been there for 3 seconds and the screen shows nothing
+    /// that Herdr knows. An agent that is slow to start looks like that too, and it can still end with an error. So
+    /// the terminal is asked whether it hands over single keys. Whoever draws an input line of their own wants that,
+    /// and it is off while a program starts. A shell at its prompt wants it too, so the foreground counts as well.
+    fn reader(&self, worker: &Worker) -> Result<Reader, NoAnswer> {
+        let Some(agent) = self.agent(worker)? else {
+            return Ok(Reader::Shell);
+        };
+        let Some(pane) = pane_of(&agent).or(worker.place.pane().map(String::from)) else {
+            return Err(NoAnswer);
+        };
+        let info = self.process_info(&pane);
+        let of = |field| found(&info, &format!("/result/process_info/{field}"));
+        let (Some(shell), Some(group)) = (of("shell_pid"), of("foreground_process_group_id"))
+        else {
+            return Err(NoAnswer);
+        };
+        if shell == group && !is_agent_itself(&agent, &info, &shell) {
+            return Ok(Reader::Shell);
+        }
+        let question = &self.limits.question();
+        let (end, tty) = self.ps.limited(&["-o", "tty=", "-p", &shell], question);
+        let tty = tty.trim();
+        if end != End::Exited(0) || tty.is_empty() || tty.starts_with('?') {
+            return Ok(Reader::Unknown);
+        }
+        let tty = format!("/dev/{tty}");
+        // The first is for macOS, the second for Linux, and for macOS if GNU's comes first in the PATH.
+        for option in ["-f", "-F"] {
+            let (end, modes) = self.stty.limited(&[option, &tty, "-a"], question);
+            if end != End::Exited(0) {
+                continue;
+            }
+            for mode in modes.split([' ', '\t', '\n', ';']) {
+                match mode {
+                    "-icanon" => return Ok(Reader::Agent),
+                    "icanon" => return Ok(Reader::NobodyYet),
+                    _ => {}
+                }
+            }
+        }
+        Ok(Reader::Unknown)
+    }
+
+    /// Wait as long as the agent is there and does not read yet.
+    fn wait_for_reader(&self, worker: &Worker) -> Result<Reader, NoAnswer> {
+        for _ in 0..self.ready_secs {
+            match self.reader(worker)? {
+                Reader::NobodyYet => sleep(self.second),
+                reader => return Ok(reader),
+            }
+        }
+        Ok(Reader::NobodyYet)
+    }
+
+    fn not_started(&self, why: &str, worker: &Worker) -> String {
+        match &*self.last_words(worker) {
+            "" => format!("cannot start the agent: {why}"),
+            words => format!("cannot start the agent: {why}: {words}"),
+        }
+    }
+
+    fn process_info(&self, pane: &str) -> Value {
+        let args = ["pane", "process-info", "--pane", pane];
+        let said = self.program.outputs(&args, &self.limits.question());
+        json(&text(&said.out), "/result/process_info")
+    }
+
+    /// The screen of a pane, whether there is an agent or not
+    fn screen(&self, pane: &str) -> String {
+        let lines = self.read_lines.to_string();
+        let args = ["pane", "read", pane, "--source"];
+        let args = [&args[..], &["recent-unwrapped", "--lines", &lines]].concat();
+        let said = self.program.outputs(&args, &self.limits.question());
+        match said.end {
+            End::Exited(0) => text(&said.out),
+            _ => String::new(),
+        }
+    }
+
     /// Both outputs, and whether the call succeeded within the limit.
-    fn limited(&self, args: &[&str]) -> (bool, String) {
-        static CALLS: AtomicU32 = AtomicU32::new(0);
-        let call = CALLS.fetch_add(1, Ordering::Relaxed);
-        let out = self
-            .scratch
-            .join(format!("herdr.{}.{call}.out", process::id()));
-        // What another process with the same number has left behind
-        let _ = fs::remove_file(&out);
-        let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-        let end = Run {
+    fn handover_call(&self, args: &[&str]) -> (bool, String) {
+        let probe = Probe {
+            scratch: &self.limits.scratch,
             limit: self.handover_limit,
             stop: self.stop,
-            ..Run::new(&self.program, &args, &out)
-        }
-        .run();
-        let answer = fs::read(&out).unwrap_or_default();
-        let _ = fs::remove_file(&out);
-        (
-            end == End::Exited(0),
-            String::from_utf8_lossy(&answer).trim_end().into(),
-        )
+        };
+        let (end, answer) = self.program.limited(args, &probe);
+        (end == End::Exited(0), answer.trim_end().into())
     }
 }
 
 fn error_code(answer: &str) -> Option<String> {
     found(&json(answer, "/error/code"), "/error/code").filter(|code| !code.is_empty())
+}
+
+/// The error in an answer. There may be warnings before it.
+fn error_in(said: &Outputs) -> Option<String> {
+    [&said.err, &said.out].into_iter().find_map(|answer| {
+        let answer = text(answer);
+        error_code(&answer).or_else(|| answer.lines().find_map(error_code))
+    })
+}
+
+/// Herdr has no agent with this name. Any other error says nothing about the agent.
+fn is_unknown(said: &Outputs) -> bool {
+    error_in(said).is_some_and(|code| code == "agent_not_found")
+}
+
+/// The pane in which an agent is now. A person may have moved it.
+fn pane_of(agent: &Value) -> Option<String> {
+    found(agent, "/result/agent/pane_id").filter(|pane| !pane.is_empty())
+}
+
+/// Is the first process of the pane the agent, and no shell? So it is after `exec claude`, for an agent that somebody
+/// else has started. No shell comes back when that one ends.
+fn is_agent_itself(agent: &Value, info: &Value, first: &str) -> bool {
+    let kind = found(agent, "/result/agent/agent").filter(|kind| !kind.is_empty());
+    let processes = info.pointer("/result/process_info/foreground_processes");
+    let (Some(kind), Some(processes)) = (kind, processes.and_then(Value::as_array)) else {
+        return false;
+    };
+    let mut processes = processes.iter();
+    let process = processes.find(|process| found(process, "/pid").as_deref() == Some(first));
+    process.is_some_and(|process| {
+        let names = ["/name", "/argv0", "/cmdline"].map(|field| found(process, field));
+        let mut words = names
+            .iter()
+            .flatten()
+            .flat_map(|name| name.split_whitespace());
+        words.any(|word| word.rsplit('/').next() == Some(&*kind))
+    })
+}
+
+/// What the last command has printed, on the screen of a shell that shows its prompt again. `None` if no prompt is
+/// recognized: the last line has to be one, and the line of the command has to begin in the same way.
+fn printed_last(screen: &str) -> Option<String> {
+    let lines: Vec<&str> = screen.trim().lines().map(str::trim).collect();
+    let (prompt, lines) = lines.split_last()?;
+    let is_command =
+        |line: &&str| !prompt.is_empty() && line.len() > prompt.len() && line.starts_with(prompt);
+    let command = lines.iter().rposition(is_command)?;
+    let (mut above, mut printed) = (&lines[..command], &lines[command + 1..]);
+    // A prompt can have more lines above that. After several attempts, the same error stands above those of the
+    // command too, so an empty line ends them, and one line always stays.
+    while let Some((line, rest)) = above.split_last()
+        && let Some((last, before)) = printed.split_last()
+        && !line.is_empty()
+        && !before.is_empty()
+        && last.starts_with(line)
+    {
+        (above, printed) = (rest, before);
+    }
+    Some(printed.join("\n").trim().into())
 }
 
 fn error_of(answer: &str) -> String {
@@ -64,20 +252,40 @@ fn error_of(answer: &str) -> String {
 }
 
 impl Terminal for Herdr {
+    /// This call goes the same way as those of a launch.
+    fn look(&self, probe: &Probe) -> Look {
+        let start = "start Herdr, and run pefleet inside one of its panes";
+        if self.program.find().is_none() {
+            let name = self.program.path.to_string_lossy();
+            let repair = format!("install Herdr (https://herdr.dev), then {start}");
+            return Look::obstacle(not_found(&name), repair);
+        }
+        let (end, out) = self.program.limited(&["workspace", "list"], probe);
+        if end == End::TimedOut {
+            let why = format!("Herdr did not answer within {}s", probe.limit.as_secs());
+            return Look::obstacle(why, start);
+        }
+        if end != End::Exited(0) || found(&json(&out, "/result"), "/result").is_none() {
+            return Look::obstacle(format!("Herdr does not answer: {}", error_of(&out)), start);
+        }
+        if !self.inside {
+            return Look::Unclear("Herdr answers, but pefleet was not started inside one of its panes, which has never been tried. Start it there".into());
+        }
+        Look::Fine(with_version("Herdr", &self.program, &["--version"], probe))
+    }
+
     fn open(&self, opening: &Opening) -> Result<Place, String> {
         let dir = opening.dir.to_string_lossy();
-        let (_, out) = self.program.merged(&[
-            "workspace",
-            "create",
-            "--cwd",
-            &dir,
-            "--label",
-            opening.label,
-            "--no-focus",
-        ]);
+        let args = ["workspace", "create", "--cwd", &dir, "--label"];
+        let args = [&args[..], &[opening.label, "--no-focus"]].concat();
+        let (end, out) = self.program.limited(&args, &self.limits.change());
         let answer = json(&out, "/result/root_pane/pane_id");
         let pane = found(&answer, "/result/root_pane/pane_id").filter(|pane| !pane.is_empty());
         if pane.is_none() {
+            if end == End::TimedOut {
+                let why = too_late("Herdr", self.limits.change);
+                return Err(format!("cannot create a workspace: {why}"));
+            }
             return Err(format!("cannot create a workspace: {}", beginning(&out)));
         }
         let workspace = found(&answer, "/result/workspace/workspace_id").unwrap_or_default();
@@ -92,18 +300,9 @@ impl Terminal for Herdr {
     /// top, even if the goal works in a subdirectory.
     fn file_under(&self, label: &str, repo: &Path, worktree: &Path) -> Result<(), String> {
         let (repo, worktree) = (repo.to_string_lossy(), worktree.to_string_lossy());
-        let listed = self.program.succeeds(&[
-            "worktree",
-            "open",
-            "--cwd",
-            &repo,
-            "--path",
-            &worktree,
-            "--label",
-            label,
-            "--no-focus",
-        ]);
-        if listed {
+        let args = ["worktree", "open", "--cwd", &repo, "--path", &worktree];
+        let args = [&args[..], &["--label", label, "--no-focus"]].concat();
+        if self.program.finish(&args, &self.limits.change()) == End::Exited(0) {
             return Ok(());
         }
         Err("Herdr could not list the workspace under its repository".into())
@@ -117,28 +316,50 @@ impl Terminal for Herdr {
             args.push("--");
             args.extend(launch.args.iter().map(String::as_str));
         }
-        let (started, out) = self.program.merged(&args);
-        if started {
-            return Ok(());
+        let (end, out) = self.program.limited(&args, &self.limits.change());
+        if end == End::Exited(0) {
+            return match self.wait_for_reader(worker) {
+                Ok(Reader::Agent) => Ok(()),
+                // It did run, so it would end again.
+                Ok(Reader::Shell) => {
+                    Err(StartError::Final(self.not_started("it has ended", worker)))
+                }
+                Ok(Reader::NobodyYet) => Err(StartError::Final(format!(
+                    "the agent did not accept input within {}s",
+                    self.ready_secs
+                ))),
+                Ok(Reader::Unknown) => Err(StartError::Final(WHO_READS.into())),
+                Err(NoAnswer) => Err(StartError::Final(format!(
+                    "cannot start the agent: {SILENT}"
+                ))),
+            };
+        }
+        if end == End::TimedOut {
+            // The agent may be running, and another attempt would type into it.
+            let why = too_late("Herdr", self.limits.change);
+            return Err(StartError::Final(format!("cannot start the agent: {why}")));
         }
         Err(match error_code(&out) {
             // The agent is up but sits at a dialog. Another attempt would type into that.
             Some(code) if code == "agent_not_ready" => StartError::Final(AT_A_DIALOG.into()),
             code => {
+                // If it ended at once, Herdr only says that the time is over.
+                let ended = ["timeout", "agent_start_failed", "agent_name_not_found"];
                 let why = code.unwrap_or_else(|| beginning(&out));
-                StartError::Retry(format!("cannot start the agent: {why}"))
+                match ended.contains(&&*why) {
+                    true => StartError::Retry(self.not_started(&why, worker)),
+                    false => StartError::Retry(format!("cannot start the agent: {why}")),
+                }
             }
         })
     }
 
     fn state(&self, worker: &Worker) -> Presence {
-        let answer = json(
-            &self.program.stdout(&["agent", "get", worker.name]),
-            "/result/agent",
-        );
-        if found(&answer, "/result/agent").is_none() {
-            return Presence::Gone;
-        }
+        let answer = match self.agent(worker) {
+            Ok(Some(answer)) => answer,
+            Ok(None) => return Presence::Gone,
+            Err(NoAnswer) => return Presence::NoAnswer,
+        };
         let status = found(&answer, "/result/agent/agent_status");
         Presence::Alive {
             status: Status::from_word(status.as_deref().unwrap_or("null")),
@@ -146,47 +367,88 @@ impl Terminal for Herdr {
         }
     }
 
+    /// Herdr looks once more at who is in the foreground, right before it types. So an agent that ends after the
+    /// question here does not get the request typed into its shell, unless it ends within the moment that follows.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
+        // No waiting here, as in `start`: a person may act on the goal meanwhile, and a new status of the agent would
+        // look like a sign of the request.
+        match self.reader(worker) {
+            Ok(Reader::Agent) => {}
+            Ok(Reader::Shell) => return SendAnswer::NotInFront,
+            Ok(Reader::NobodyYet) => return SendAnswer::Refused(READS_NOTHING),
+            Ok(Reader::Unknown) => return SendAnswer::Refused(WHO_READS),
+            Err(NoAnswer) => return SendAnswer::NoAnswer,
+        }
         let args = ["agent", "prompt", worker.name, text];
-        SendAnswer::from_success(self.program.succeeds(&args))
+        let said = self.program.outputs(&args, &self.limits.change());
+        match (said.end, error_in(&said).as_deref()) {
+            (End::Exited(0) | End::TimedOut, _) => SendAnswer::from_end(said.end),
+            // It has typed nothing in these cases.
+            (_, Some("agent_blocked")) => SendAnswer::AtDialog,
+            (_, Some("agent_not_ready" | "agent_not_found")) => SendAnswer::NotInFront,
+            _ => SendAnswer::from_end(said.end),
+        }
     }
 
-    fn read(&self, worker: &Worker) -> String {
+    fn read(&self, worker: &Worker) -> Option<String> {
         let lines = self.read_lines.to_string();
-        self.program.stdout(&[
-            "agent",
-            "read",
-            worker.name,
-            "--source",
-            "recent-unwrapped",
-            "--lines",
-            &lines,
-        ])
+        let args = ["agent", "read", worker.name, "--source"];
+        let args = [&args[..], &["recent-unwrapped", "--lines", &lines]].concat();
+        let said = self.program.outputs(&args, &self.limits.question());
+        if said.end == End::Exited(0) {
+            return Some(text(&said.out));
+        }
+        // Without the agent there is nothing to read.
+        is_unknown(&said).then(String::new)
+    }
+
+    /// The name of an agent goes away with it, so this reads the pane. `read` must not do that: in the shell, a
+    /// request that was typed there would look like one that has arrived.
+    fn last_words(&self, worker: &Worker) -> String {
+        let now = self.agent(worker).ok().flatten();
+        let pane = now.as_ref().and_then(pane_of);
+        let Some(pane) = pane.or(worker.place.pane().map(String::from)) else {
+            return String::new();
+        };
+        let pane = &*pane;
+        let mut screen = self.screen(pane);
+        if !screen.is_empty() && printed_last(&screen).is_none() {
+            // The shell may be about to show its prompt.
+            sleep(self.second);
+            screen = self.screen(pane);
+        }
+        last_lines(&printed_last(&screen).unwrap_or(screen))
+            .trim_end()
+            .into()
     }
 
     fn process_group(&self, worker: &Worker) -> Option<u32> {
         let pane = worker.place.pane()?;
-        let answer = self
-            .program
-            .stdout(&["pane", "process-info", "--pane", pane]);
         let group = "/result/process_info/foreground_process_group_id";
-        found(&json(&answer, group), group)?.parse().ok()
+        found(&self.process_info(pane), group)?.parse().ok()
     }
 
     fn close(&self, workspace: &str) -> bool {
-        self.program.succeeds(&["workspace", "close", workspace])
+        let args = ["workspace", "close", workspace];
+        self.program.finish(&args, &self.limits.change()) == End::Exited(0)
     }
 
     fn notify(&self, title: &str, body: &str) {
-        self.program.succeeds(&[
-            "notification",
-            "show",
-            title,
-            "--body",
-            body,
-            "--sound",
-            "request",
-        ]);
+        let args = ["notification", "show", title, "--body", body];
+        let args = [&args[..], &["--sound", "request"]].concat();
+        self.program.finish(&args, &self.limits.question());
+    }
+
+    fn name_tab(
+        &self,
+        variable: &dyn Fn(&str) -> Option<String>,
+        name: &str,
+    ) -> Option<Result<(), String>> {
+        let tab = variable("HERDR_TAB_ID").filter(|tab| !tab.is_empty())?;
+        Some(match self.handover_call(&["tab", "rename", &tab, name]) {
+            (true, _) => Ok(()),
+            (false, out) => Err(error_of(&out)),
+        })
     }
 
     fn handover(&self) -> Option<&dyn Handover> {
@@ -194,9 +456,18 @@ impl Terminal for Herdr {
     }
 }
 
+/// Without a name, take the present one away.
+fn rename_words<'a>(target: &'a str, name: Option<&'a str>) -> [&'a str; 4] {
+    ["agent", "rename", target, name.unwrap_or("--clear")]
+}
+
 impl Handover for Herdr {
+    fn title(&self) -> &'static str {
+        "Herdr"
+    }
+
     fn find(&self, target: &str) -> Result<FoundAgent, String> {
-        let (answered, out) = self.limited(&["agent", "get", target]);
+        let (answered, out) = self.handover_call(&["agent", "get", target]);
         let answer = json(&out, "/result/agent");
         if !answered || found(&answer, "/result/agent").is_none() {
             return Err(error_of(&out));
@@ -213,9 +484,36 @@ impl Handover for Herdr {
     }
 
     fn rename(&self, target: &str, name: Option<&str>) -> Result<(), String> {
-        match self.limited(&["agent", "rename", target, name.unwrap_or("--clear")]) {
+        match self.handover_call(&rename_words(target, name)) {
             (true, _) => Ok(()),
             (false, out) => Err(error_of(&out)),
         }
+    }
+
+    fn undo(&self, target: &str, name: Option<&str>) -> String {
+        format!("herdr {}", rename_words(target, name).join(" "))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ERROR: &str = "error: argument 'auto' is invalid.";
+
+    #[test]
+    fn last_command_is_found_by_the_prompt() {
+        let two_lines = format!(
+            "repo on main\n❯ claude --x auto\n{ERROR}\n\nrepo on main\n❯ claude --x auto\n{ERROR}\n\nrepo on main took 5s\n❯\n"
+        );
+        assert_eq!(printed_last(&two_lines).as_deref(), Some(ERROR));
+        let one_line = format!("welcome\nme@here $ claude --x auto\none\n{ERROR}\nme@here $ ");
+        assert_eq!(printed_last(&one_line), Some(format!("one\n{ERROR}")));
+    }
+
+    #[test]
+    fn without_a_prompt_nothing_is_known() {
+        assert_eq!(printed_last(&format!("$ claude --x auto\n{ERROR}")), None);
+        assert_eq!(printed_last(""), None);
     }
 }

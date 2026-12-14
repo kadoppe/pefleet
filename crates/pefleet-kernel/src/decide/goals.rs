@@ -9,6 +9,7 @@ use crate::queue::{Goal, Stamp};
 use crate::status::Status;
 use crate::text::agent_name;
 use crate::tidying::Next;
+use crate::usage::Answers;
 use serde_json::{Value, json};
 
 /// Work that was started without pefleet, and what the caller knows about it
@@ -106,7 +107,7 @@ impl Work<'_> {
                 g.object("adopted").insert("agent".into(), record);
             }
         });
-        let held = self.queue.held_except(&id, self.config.park_holds);
+        let held = self.queue.held_except(&id, self.config);
         let goal = self.goal(&id);
         let mut taken = goal.holds(self.config.park_holds);
         taken.retain(|r| held.contains(r));
@@ -143,13 +144,33 @@ impl Work<'_> {
         }
         self.not_checked(goal)?;
         let worktree = goal.text("worktree").map(str::to_string);
-        self.queue.goals.retain(|g| g.id() != id);
+        self.take_out(id);
         self.effects.push(Effect::RemoveState { goal: id.into() });
         self.reply(format!("Removed {id}"));
         if let Some(worktree) = worktree {
             self.reply(format!("The worktree and its branch are kept: {worktree}"));
         }
         Ok(())
+    }
+
+    /// Take a goal out of the queue.
+    fn take_out(&mut self, id: &str) {
+        // What has passed a gate unseen stays on record. If several goals have this ID, all of them are removed, so
+        // the records of all are kept.
+        let gone = self.queue.goals().iter().filter(|g| g.id() == id);
+        let opened = gone.flat_map(|goal| {
+            goal.openings().map(|approval| {
+                let mut kept = approval.clone();
+                kept["goal"] = id.into();
+                if !goal.get("repo").is_null() {
+                    kept["repo"] = goal.get("repo").clone();
+                }
+                kept
+            })
+        });
+        let opened = opened.collect();
+        self.queue.keep_opened(opened);
+        self.queue.goals.retain(|g| g.id() != id);
     }
 
     /// Without its workdir the goal is no longer watched, so no errand can start while the worktree goes away.
@@ -267,7 +288,18 @@ impl Work<'_> {
         if self.queue.tidy_next(self.goal(id)) != Next::Entry {
             return Err(Refusal::no(format!("{id}: its entry has to stay")));
         }
-        self.queue.goals.retain(|g| g.id() != id);
+        self.take_out(id);
+        Ok(())
+    }
+
+    /// Store what a done goal has used, before the agent throws its records away.
+    pub fn counted(&mut self, id: &str, answers: &Answers) -> Done {
+        let goal = self.queue.goal(id).filter(|goal| goal.wants_count());
+        let mut goal = goal.ok_or_else(|| stale(id))?.clone();
+        if !goal.store_usage(answers) {
+            return Err(stale(id));
+        }
+        self.update(id, |g| *g = goal.clone());
         Ok(())
     }
 }

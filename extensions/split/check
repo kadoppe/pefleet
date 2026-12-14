@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Check the split of a goal into branches. The worker describes it in segments.json in the state
-# directory of the goal, and the branches have to add up to the branch of the goal.
+# Check: the goal is split into branches as the worker says in segments.json in the state directory of the goal, and
+# the branches add up to the branch of the goal.
+# pefleet-needs: jq
 set -uo pipefail
 file="$PEFLEET_GOAL_STATE/segments.json"
 fix() { printf '%s\n' "$*"; exit 10; }

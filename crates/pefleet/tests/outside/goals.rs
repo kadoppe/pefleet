@@ -1,0 +1,167 @@
+//! A goal on its way through its steps: done, parked, at a gate, sent back by a check
+
+use serde_json::json;
+
+use crate::scene::{play, play_on_one_terminal};
+
+#[test]
+fn a_goal_is_done_once_it_is_declared_and_its_file_is_there() {
+    play(|s| {
+        s.run("add a A --artifact out/result.txt");
+        s.behave("a", "make:out/result.txt");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn a_worker_at_a_dialog_parks_its_goal_and_gets_nothing_more() {
+    play(|s| {
+        s.run("add a A");
+        s.behave("a", "blocked");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.prompts("a"), 1);
+    });
+}
+
+/// What the agent has left unread goes to the shell of its pane, which takes each line for a command.
+#[test]
+fn a_request_is_never_typed_for_an_agent_that_ends_before_it_reads() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "start-late");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(reason.contains("argument 'auto' is invalid"), "{reason}");
+        assert_eq!(s.prompts("a"), 0);
+    });
+}
+
+#[test]
+fn continue_goes_on_with_the_step_that_was_parked() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([{"name": "design", "prompt": "D"}, {"name": "impl", "prompt": "I"}]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.behave("a", "human");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        assert_eq!(s.step("a"), "2/2 impl");
+
+        s.behave("a", "done");
+        s.run("continue a 'use approach A'");
+        assert_eq!(s.status("a"), "running");
+        assert_eq!(s.step("a"), "2/2 impl");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn a_goal_waits_at_a_gate_for_a_person() {
+    play_on_one_terminal(|s| {
+        s.steps(&json!([
+            {"name": "design", "prompt": "write a design note"},
+            {"name": "review", "type": "gate", "note": "check the design"},
+            {"name": "impl", "prompt": "implement it"},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate");
+        assert_eq!(s.step("a"), "2/3 review");
+        assert_eq!(s.prompts("a"), 1, "the worker is asked for nothing");
+        assert_eq!(s.notices(), 1);
+        assert!(s.run("list").contains("check the design"));
+
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "more rounds change nothing");
+    });
+}
+
+#[test]
+fn a_failed_check_sends_the_reason_and_passes_after_the_fix() {
+    play_on_one_terminal(|s| {
+        let check = "test -e fixed.txt || { echo 'please create fixed.txt'; exit 10; }";
+        s.extension("team/file", check);
+        s.steps(&json!([{"name": "impl", "prompt": "I", "checks": ["team/file"]}]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        let token = s.goal("a")["token"].clone();
+
+        s.behave("a", "make:fixed.txt");
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+        assert!(s.last_request("a").contains("please create fixed.txt"));
+        assert_ne!(s.goal("a")["token"], token);
+
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+        assert!(!s.log().contains("ERROR"));
+    });
+}
+
+#[test]
+fn a_terminal_that_does_not_exist_stops_only_its_own_goal() {
+    play_on_one_terminal(|s| {
+        let why = "a: there is no terminal called nosuch (use one of: herdr rex tmux)";
+        assert_eq!(s.refused("add a A --backend nosuch").trim_end(), why);
+        assert!(
+            s.refused("adopt x")
+                .contains(" [--backend herdr|rex|tmux] ")
+        );
+        s.run("add a A");
+        s.run("add b B");
+        s.edit("a", "backend", json!("nosuch"));
+        assert_eq!(s.refused("check").trim_end(), format!("pefleet: {why}"));
+
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = &s.goal("a")["park_reason"];
+        assert_eq!(*reason, "there is no terminal called nosuch");
+        assert_eq!(s.status("b"), "running");
+        s.run("tick");
+        assert_eq!(s.status("b"), "done");
+        s.edit("b", "backend", json!("nosuch"));
+        let said = s.refused("check");
+        assert!(
+            said.contains("b: there is no terminal called nosuch"),
+            "{said}"
+        );
+    });
+}
+
+/// The worker is still in the terminal that the goal had before.
+#[test]
+fn a_goal_that_loses_its_terminal_does_not_lose_its_worker() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.edit("a", "backend", json!("nosuch"));
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+
+        s.edit("a", "started_at", json!(0));
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let said = s.refused("continue a");
+        assert!(
+            said.contains("there is no terminal called nosuch"),
+            "{said}"
+        );
+        assert_eq!(s.status("a"), "park");
+
+        s.edit("a", "backend", json!("herdr"));
+        s.run("continue a");
+        assert_eq!(s.status("a"), "running");
+        assert_eq!(s.opened(), 1, "it goes on with the same worker");
+    });
+}

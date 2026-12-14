@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{Temp, args, read, script};
+use pefleet::drivers::Probe;
 use pefleet::drivers::program::{End, Program, Run};
 
 /// The `kill` of bash, because not every system has a program of that name
@@ -171,13 +172,98 @@ fn short_calls() {
         (false, "one\ntwo\nthree".into())
     );
     assert_eq!(bash.stdout(&["-c", both]), "one\nthree");
-    let reads = ["-c", "read -r line; [ \"$line\" = text ]"];
-    let limit = Some(Duration::from_millis(300));
-    assert!(bash.feed(&reads, "text\n", None) && bash.feed(&reads, "text\n", limit));
-    let start = Instant::now();
-    assert!(!bash.feed(&["-c", "sleep 30"], "text\n", limit));
-    assert!(start.elapsed() < Duration::from_secs(10));
     let missing = Program::new("/nonexistent/program");
     assert_eq!(missing.stdout(&[""]), "");
     assert!(missing.merged(&[""]).1.contains("cannot run"));
+}
+
+// --- Short calls with a time limit ----------------------------------------------
+
+fn within(dir: &Path, limit: Duration) -> Probe<'_> {
+    Probe {
+        scratch: dir,
+        limit,
+        stop: None,
+    }
+}
+
+const PLENTY: Duration = Duration::from_secs(30);
+
+#[test]
+fn limited_calls() {
+    let t = Temp::new();
+    let (bash, probe) = (Program::new("bash"), within(&t, PLENTY));
+    let both = "echo one; echo two >&2; echo three; echo; exit 3";
+    let (end, out) = bash.limited(&["-c", both], &probe);
+    assert_eq!((end, &*out), (End::Exited(3), "one\ntwo\nthree"));
+    let said = bash.outputs(&["-c", both], &probe);
+    assert_eq!(said.end, End::Exited(3));
+    assert_eq!(
+        (&*said.out, &*said.err),
+        (&b"one\nthree\n\n"[..], &b"two\n"[..])
+    );
+    assert_eq!(bash.finish(&["-c", both], &probe), End::Exited(3));
+    let reads = ["-c", "read -r line; [ \"$line\" = text ]"];
+    assert_eq!(bash.feed(&reads, "text\n", &probe), End::Exited(0));
+    let left = fs::read_dir(&*t).unwrap().count();
+    assert_eq!(left, 0, "short-lived files");
+}
+
+#[test]
+fn limited_call_leaves_no_file_even_if_pefleet_is_killed() {
+    let t = Temp::new();
+    let list = format!("sleep 0.5; ls -A '{}'", t.display());
+    let said = Program::new("bash").outputs(&["-c", &list], &within(&t, PLENTY));
+    assert_eq!((said.end, &*said.out), (End::Exited(0), &b""[..]));
+}
+
+#[test]
+fn only_the_program_itself_can_answer() {
+    let t = Temp::new();
+    let probe = within(&t, PLENTY);
+    let bash = |command| Program::new("bash").finish(&["-c", command], &probe);
+    for command in ["exit 0", "exit 1", "exit 4"] {
+        assert!(bash(command).is_answer(), "{command}");
+    }
+    for command in ["no-such-program", "/", "kill -KILL $$"] {
+        assert!(!bash(command).is_answer(), "{command}");
+    }
+    let missing = Program::new(t.join("missing"));
+    assert!(!missing.finish(&[""], &probe).is_answer());
+    let gone = t.join("gone");
+    let nowhere = within(&gone, PLENTY);
+    assert!(
+        !Program::new("true")
+            .outputs(&[""], &nowhere)
+            .end
+            .is_answer()
+    );
+}
+
+#[test]
+fn program_that_hangs_and_reads_nothing_is_cut_off() {
+    let t = Temp::new();
+    let begin = Instant::now();
+    let probe = within(&t, Duration::from_millis(300));
+    // More than fits into a pipe
+    let text = "x".repeat(1 << 20);
+    let end = Program::new("bash").feed(&["-c", "sleep 60"], &text, &probe);
+    assert_eq!(end, End::TimedOut);
+    assert!(!end.is_answer());
+    assert!(begin.elapsed() < Duration::from_secs(20));
+    // One that ends well without all of it has not done its work.
+    let end = Program::new("bash").feed(&["-c", "exit 0"], &text, &within(&t, PLENTY));
+    assert_eq!(end, End::Exited(1));
+}
+
+/// A terminal starts its server like this, and a `PEFLEET_NOTIFY` a mail that takes long.
+#[test]
+fn limited_call_can_leave_something_in_the_background() {
+    let t = Temp::new();
+    let command = format!("sleep 60 & echo $! > '{}'", t.join("child").display());
+    let end = Program::new("bash").finish(&["-c", &command], &within(&t, PLENTY));
+    assert_eq!(end, End::Exited(0));
+    let child = read(&t.join("child"));
+    assert!(kill("-0", child.trim()));
+    assert!(kill("-KILL", child.trim()));
 }

@@ -1,7 +1,7 @@
 //! What a worker is sent: the request itself, and the rules that pefleet adds to it.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pefleet_kernel::json::{alt, get, items, order, text as raw, truthy};
 use pefleet_kernel::{Goal, What};
@@ -141,19 +141,53 @@ impl Requests<'_> {
         Ok(body.trim_end_matches('\n').into())
     }
 
-    /// The rules that apply to a step: those for all steps, and its own
+    /// The rules that apply to a step: those for all steps, and its own. First come those of the project.
     fn rules(&self, goal: &Goal, step: &Value) -> Result<String, String> {
         let mut rules = String::new();
-        for name in ["all".into(), raw(step)] {
-            let path = self.settings.home.join("rules").join(format!("{name}.md"));
-            if path.is_file() {
-                rules += &format!("\n{}", self.fill_in(goal, &path)?);
-            }
+        let [project, own] = files::rules(self.settings, &raw(step))?;
+        for path in &project {
+            rules += &format!("\n{}", self.fill_in(goal, path)?);
+        }
+        if !project.is_empty() && !own.is_empty() {
+            rules += "\nIf these contradict the rules above, these count.";
+        }
+        for path in &own {
+            rules += &format!("\n{}", self.fill_in(goal, path)?);
         }
         if !rules.is_empty() {
             rules = format!("\n--- Rules ---{rules}\n");
         }
         Ok(rules)
+    }
+
+    /// Would a request, now or later, need this placeholder? Without a goal, it is about one without steps of which
+    /// nothing is known.
+    pub fn wants(&self, goal: Option<&Goal>, name: &str) -> bool {
+        let home = self.settings.home.join("rules");
+        let mut files = vec![home.join("all.md")];
+        for step in goal.map_or(&[][..], |goal| items(goal.get("steps"))) {
+            files.push(home.join(format!("{}.md", raw(get(step, "name")))));
+            let prompts = files::references(step).into_iter();
+            let prompts = prompts.filter(|(kind, _)| *kind == "prompts");
+            files
+                .extend(prompts.filter_map(|(kind, name)| files::find(self.settings, kind, &name)));
+        }
+        let sign = format!("{{{{{name}}}}}");
+        let uses = |file: &PathBuf| fs::read_to_string(file).is_ok_and(|text| text.contains(&sign));
+        files.iter().any(uses)
+    }
+
+    /// The placeholders that the requests need and that this goal has no value for, if nothing gives it one before
+    pub fn gaps(&self, goal: &Goal) -> Vec<&'static str> {
+        let has = |name: &str| match name {
+            "branch" => goal.text("branch").is_some(),
+            "base" => goal.text("base_commit").is_some(),
+            _ => self.target(goal).is_some(),
+        };
+        let names = ["branch", "base", "target"].into_iter();
+        names
+            .filter(|name| self.wants(Some(goal), name) && !has(name))
+            .collect()
     }
 
     /// The branch that the work is meant for. It is settled when the worktree is created, because a person may

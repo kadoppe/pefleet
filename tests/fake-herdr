@@ -6,12 +6,19 @@
 #   out/<name>       the agent's terminal output (returned by agent read)
 #   cwd/<name>       the directory the agent started in
 #   behavior/<name>  what to do with the next prompt (written by the test, "done" by default)
-#   procinfo/<pane>  the foreground process group of the pane (written by the test; without it the call fails)
+#   procinfo/<pane>  the foreground process group of the pane (written by the test; without it, one that is in no table
+#                    of fake-ps). The shell of every pane has the number 50, so with that one the shell is in front.
+#                    With "none" the call fails, and with "exec" the agent is the first process and not a shell
+#   screen/<pane>    what the pane shows apart from the agent (returned by pane read)
+#   shell.log        what was typed while the agent did not read, so that the shell got it
 #   pane/<name>      the pane of the agent
 #   calls.log        every call
 #   on-rename        a script of the test that runs before each rename, with its arguments. If it fails, so does the rename
 #   after-rename     the same, but it runs after the rename. If it fails, the answer is an error although the agent has the name
-#   down             if this file exists, agent get fails
+#   down             if this file exists, agent get and workspace list fail
+#   hang             if this file exists, workspace list never answers
+#   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
+#   no-tab-rename    if this file exists, tab rename fails
 # It finds the token of a request by the words "`<id>` and `<token>`", with a token of hexadecimal digits.
 # An agent without a name is stored under its pane ID.
 #
@@ -27,13 +34,17 @@
 #   blocked       become blocked without a declaration
 #   done-blocked  declare completion, then become blocked
 #   nodeliver     never receive the prompt (the status does not move)
-# agent start behaves differently only for start-blocked and start-fail.
+# agent start behaves differently only for these:
+#   start-blocked stop at a dialog
+#   start-fail    the shell of the pane is not ready
+#   start-ends    end with an error before Herdr takes it for ready
+#   start-late    the start succeeds, but the agent does not read yet, and then it ends with an error. See fake-stty
 #
 # The suite starts this thousands of times, so the common calls start as few processes as possible.
 set -u
 STUB="${STUB:?STUB is not set}"
 # A test may have created some of them
-for d in agents out cwd behavior panes pane; do [ -d "$STUB/$d" ] || mkdir -p "$STUB/$d"; done
+for d in agents out cwd behavior panes pane screen; do [ -d "$STUB/$d" ] || mkdir -p "$STUB/$d"; done
 call="$*"; printf '%s\n' "${call%%$'\n'*}" >> "$STUB/calls.log"
 err() { echo "{\"error\":{\"code\":\"$1\",\"message\":\"stub\"}}" >&2; exit 1; }
 first_line() { # first_line <file>: put its first line into LINE. Fails if there is no such file
@@ -54,6 +65,14 @@ resolve() { # resolve <name or pane>: print what the agent is stored under
 }
 
 case "${1:-} ${2:-}" in
+  "agent get"|"agent read") if first_line "$STUB/silent/$3" && [ "$LINE" = "$2" ]; then exec sleep 60; fi ;;
+esac
+case "${1:-} ${2:-}" in
+  "--version ") echo "herdr 0.9.5" ;;
+  "workspace list")
+    [ ! -f "$STUB/hang" ] || exec sleep 60
+    [ ! -f "$STUB/down" ] || err server_unavailable
+    echo '{"result":{"workspaces":[]}}' ;;
   "workspace create")
     n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
     cwd=""; shift 2
@@ -65,13 +84,16 @@ case "${1:-} ${2:-}" in
     echo '{"result":{"already_open":true}}' ;;
   "workspace close")
     echo '{"result":{"type":"ok"}}' ;;
+  "tab rename")
+    [ ! -f "$STUB/no-tab-rename" ] || err tab_not_found
+    echo '{"result":{"type":"ok"}}' ;;
   "agent get")
     [ ! -f "$STUB/down" ] || err server_unavailable
     key=$(resolve "$3") || err agent_not_found
     read -r st seq < "$STUB/agents/$key"
     first_line "$STUB/pane/$key"; pane="$LINE"; first_line "$STUB/cwd/$key"; cwd="$LINE"
     jq -cn --arg n "$key" --arg st "$st" --argjson seq "$seq" --arg pane "$pane" --arg cwd "$cwd" \
-      '{result: {agent: {name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
+      '{result: {agent: {agent: "claude", name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
         pane_id: $pane, workspace_id: ($pane | split(":")[0]), cwd: $cwd, foreground_cwd: $cwd}}}' ;;
   "agent rename")
     if [ -f "$STUB/on-rename" ]; then bash "$STUB/on-rename" "$3" "$4" || err rename_failed; fi
@@ -94,6 +116,10 @@ case "${1:-} ${2:-}" in
     [[ "$name" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] || err invalid_agent_name
     case "$(behavior "$name")" in
       start-fail) err pane_not_available ;;
+      start-ends) printf '%s\n' "repo on main" "❯ claude" "error: argument 'auto' is invalid" "repo on main" "❯" > "$STUB/screen/$pane"
+        err timeout ;;
+      start-late) printf '%s\n' "repo on main" "❯ claude" "error: argument 'auto' is invalid" "repo on main" "❯" > "$STUB/screen/$pane"
+        echo 1 > "$STUB/unread"; echo "$name" > "$STUB/ends" ;;
       start-blocked) echo "blocked 1" > "$STUB/agents/$name"; : > "$STUB/out/$name"; err agent_not_ready ;;
     esac
     cat "$STUB/panes/$pane" > "$STUB/cwd/$name"; echo "$pane" > "$STUB/pane/$name"
@@ -104,6 +130,7 @@ case "${1:-} ${2:-}" in
     [ -f "$STUB/agents/$name" ] || err agent_not_found
     read -r st _ < "$STUB/agents/$name"
     [ "$st" = "blocked" ] && err agent_blocked
+    [ ! -f "$STUB/unread" ] || { printf '%s\n' "$text" >> "$STUB/shell.log"; rm "$STUB/agents/$name"; exit 0; }
     [ "$b" = "nodeliver" ] && exit 0
     # The token is in the prompt as `<id>` and `<token>`. A nudge has none, so use the previous one.
     token=$(sed -n "s/.*\`${id}\` and \`\([0-9a-f]*\)\`.*/\1/p" <<<"$text" | head -1)
@@ -128,8 +155,15 @@ case "${1:-} ${2:-}" in
       *) echo "stub: unknown behavior $b" >&2; exit 2 ;;
     esac ;;
   "pane process-info")
-    [ -f "$STUB/procinfo/$4" ] || err pane_not_found
-    echo "{\"result\":{\"process_info\":{\"pane_id\":\"$4\",\"foreground_process_group_id\":$(cat "$STUB/procinfo/$4")}}}" ;;
+    first_line "$STUB/procinfo/$4" || LINE=99
+    [ "$LINE" != none ] || err pane_not_found
+    if [ "$LINE" = exec ]; then
+      echo '{"result":{"process_info":{"shell_pid":50,"foreground_process_group_id":50,"foreground_processes":[{"pid":50,"name":"claude"}]}}}'
+      exit 0
+    fi
+    echo "{\"result\":{\"process_info\":{\"pane_id\":\"$4\",\"shell_pid\":50,\"foreground_process_group_id\":$LINE}}}" ;;
+  "pane read")
+    cat "$STUB/screen/$3" 2>/dev/null ;;
   "agent read")
     cat "$STUB/out/$3" 2>/dev/null ;;
   "notification show")

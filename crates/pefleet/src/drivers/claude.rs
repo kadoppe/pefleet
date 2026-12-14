@@ -7,17 +7,31 @@
 //!
 //! The last line may still be written, so a line that is not valid JSON is skipped everywhere.
 
+mod activity;
+mod conversation;
+mod usage;
+
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
 
-use super::{Background, Harness, LaunchSpec};
+use super::program::{End, Program};
+use super::{
+    Act, Background, Conversation, Found, Harness, LaunchSpec, Look, Mark, Probe, Request, Running,
+    last_words, not_found, version_in,
+};
 
 pub struct ClaudeCode {
+    /// How to call it for a person. Workers are started with `kind`.
+    pub program: Program,
+    /// The time limit for the list of sessions. A person waits for it.
+    pub list_limit: Duration,
+    /// A directory for short-lived files
+    pub scratch: PathBuf,
     /// The kind for Herdr, and the command for Rex.
     pub kind: String,
     /// Arguments for every agent, separated by blanks.
@@ -28,7 +42,68 @@ pub struct ClaudeCode {
     pub tail: usize,
 }
 
+/// The name of the command
+const COMMAND: &str = "claude";
+
+impl ClaudeCode {
+    /// The kind can stand for another agent, about which nothing is known here.
+    fn is_claude(&self) -> bool {
+        Path::new(&self.kind)
+            .file_name()
+            .is_some_and(|name| name == COMMAND)
+    }
+}
+
 impl Harness for ClaudeCode {
+    /// Another agent is never run, because nobody knows what it would do. And for Herdr, its kind need not be
+    /// the name of a program.
+    fn look(&self, probe: &Probe) -> Look {
+        let (kind, program) = (&self.kind, Program::new(&self.kind));
+        let found = program.find();
+        if !self.is_claude() {
+            let place = match found {
+                Some(path) => format!("it is at {}", path.display()),
+                None => not_found(kind),
+            };
+            return Look::Unclear(format!(
+                "the agent {kind}: pefleet knows only Claude Code ({place}). See whether your terminal can start it"
+            ));
+        }
+        let Some(path) = found else {
+            let repair = "install Claude Code (https://claude.com/claude-code), so that `claude --version` works in this terminal. If it works only in a new one, its directory is missing in the PATH of this one";
+            return Look::obstacle(format!("the agent: {}", not_found(kind)), repair);
+        };
+        // The terminal has a PATH of its own, and may start another one.
+        let place = format!("{}, as pefleet finds it", path.display());
+        match program.limited(&["--version"], probe) {
+            (End::Exited(0), answer) => {
+                let version = version_in(&answer).map(|version| format!(" {version}"));
+                Look::Fine(format!(
+                    "Claude Code{} ({place})",
+                    version.unwrap_or_default()
+                ))
+            }
+            (End::Exited(_), answer) => Look::Unclear(format!(
+                "`{kind} --version` fails: {} ({place})",
+                last_words(&answer)
+            )),
+            _ => Look::Unclear(format!("`{kind} --version` does not answer ({place})")),
+        }
+    }
+
+    /// No file of the agent is read. Its settings come from several places, so a part of them proves nothing.
+    fn to_look_at(&self, dir: &Path) -> String {
+        let (kind, dir) = (&self.kind, dir.display());
+        if !self.is_claude() {
+            return format!(
+                "login, trust and permissions of the agent: start {kind} once by hand in {dir}, and see whether it asks anything"
+            );
+        }
+        format!(
+            "login, trust and permissions of the agent: run `{kind}` once in {dir}. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there"
+        )
+    }
+
     fn launch(&self, own_args: Option<&str>) -> LaunchSpec {
         let words = self.args.split_whitespace();
         let own = own_args.unwrap_or_default().split_whitespace();
@@ -48,25 +123,17 @@ impl Harness for ClaudeCode {
         if let Some(known) = known.filter(|known| known.is_file()) {
             return Some(known.into());
         }
-        // The directory has the name of the working directory as the agent saw it, which may be the
-        // path with links resolved or the path as given.
-        let mut dirs: Vec<PathBuf> = dir.canonicalize().into_iter().collect();
-        if !dirs.iter().any(|resolved| resolved == dir) {
-            dirs.push(dir.into());
-        }
         let needle = format!("`{token}`");
         let mut newest: Option<(SystemTime, PathBuf)> = None;
-        for dir in dirs {
-            for file in sessions_in(&projects.join(project_name(&dir))) {
-                if !contains(&file, &needle) {
-                    continue;
-                }
-                let Ok(time) = fs::metadata(&file).and_then(|data| data.modified()) else {
-                    continue;
-                };
-                if newest.as_ref().is_none_or(|(best, _)| time > *best) {
-                    newest = Some((time, file));
-                }
+        for file in sessions_of(projects, dir) {
+            if !contains(&file, &needle) {
+                continue;
+            }
+            let Ok(time) = fs::metadata(&file).and_then(|data| data.modified()) else {
+                continue;
+            };
+            if newest.as_ref().is_none_or(|(best, _)| time > *best) {
+                newest = Some((time, file));
             }
         }
         newest.map(|(_, file)| file)
@@ -75,7 +142,7 @@ impl Harness for ClaudeCode {
     /// Subagents write to files of their own, so those count as well.
     fn last_record(&self, session: &Path) -> Option<i64> {
         let mut lines = last_lines(session, self.tail).unwrap_or_default();
-        for file in sessions_in(&session.with_extension("").join("subagents")) {
+        for file in subagents_of(session) {
             lines.extend(last_lines(&file, 20).unwrap_or_default());
         }
         // If the end holds only records without a timestamp, read the whole file.
@@ -97,6 +164,40 @@ impl Harness for ClaudeCode {
             .map(|call| call["name"].as_str().unwrap_or("?"))
             .collect();
         open.into_iter().map(String::from).collect()
+    }
+
+    fn activity(&self, session: &Path, from: Mark, texts: bool) -> (Vec<Act>, Mark) {
+        match self.projects {
+            Some(_) => activity::since(session, from, texts),
+            None => (Vec::new(), from),
+        }
+    }
+
+    /// A request is recorded at once, but the answer only when its first call or all of it is complete, with the
+    /// times at which its parts came. So the order of the lines counts and not the times. Versions before
+    /// 2.1.300 do not record requests. Nobody promises this format, so whatever could end the waiting does: an
+    /// answer, also one that only reports an error, a message such as the one about an interruption, and a note
+    /// of the system. Messages in the queue and attachments come while the model works. Some versions write a
+    /// prompt after the request that it belongs to. It is older than that, unlike an interruption.
+    fn awaits_model(&self, session: &Path) -> bool {
+        let lines = last_lines(session, self.tail).unwrap_or_default();
+        let records = lines.iter().rev().filter_map(|line| record(line));
+        let own = |record: &Value| record["isSidechain"] != true && record["agentId"].is_null();
+        // All times have the same form, so their order is that of the texts.
+        let time = |record: &Value| text_of(&record["timestamp"]);
+        let mut messages: Vec<Option<String>> = Vec::new();
+        for record in records.filter(own) {
+            match record["type"].as_str() {
+                Some("api-request") => {
+                    let asked = time(&record);
+                    return messages.iter().all(|at| at.is_some() && *at < asked);
+                }
+                Some("user") => messages.push(time(&record)),
+                Some("assistant" | "system") => return false,
+                _ => {}
+            }
+        }
+        false
     }
 
     /// The call that starts something in the background returns at once, with an id. A notification
@@ -139,6 +240,47 @@ impl Harness for ClaudeCode {
         }
         open
     }
+
+    fn usage(&self, requests: &[Request]) -> Vec<Found> {
+        match &self.projects {
+            Some(projects) => usage::usage(projects, requests),
+            None => vec![Found::Unknown; requests.len()],
+        }
+    }
+
+    fn running(&self) -> Result<Vec<Running>, String> {
+        conversation::running(&self.program, self.list_limit, &self.scratch)
+    }
+
+    /// One without a message may have left a title and nothing to go on with, so it does not count. And if a
+    /// running session does not say which one it is, it could be any of them.
+    fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String> {
+        if running.iter().any(|session| session.id.is_empty()) {
+            return None;
+        }
+        let files = sessions_of(self.projects.as_ref()?, dir).into_iter();
+        let files = files.filter(|file| title(file).as_deref() == Some(name));
+        let ids = files.filter_map(|file| {
+            let id = file.file_stem()?.to_str()?.to_string();
+            let runs = running.iter().any(|session| session.id == id);
+            (!runs).then_some((self.last_record(&file)?, id))
+        });
+        ids.max().map(|(_, id)| id)
+    }
+
+    fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>) {
+        (self.program.clone(), conversation::arguments(conversation))
+    }
+}
+
+/// The name that a person has given to a session. It is recorded again and again, and the last one counts.
+fn title(session: &Path) -> Option<String> {
+    let lines = all_lines(session).filter(|line| find(line, "\"custom-title\""));
+    let records = lines.filter_map(|line| record(&line));
+    let titles = records.filter(|record| record["type"] == "custom-title");
+    titles
+        .last()
+        .and_then(|title| text_of(&title["customTitle"]))
 }
 
 fn text_of(value: &Value) -> Option<String> {
@@ -150,6 +292,21 @@ fn project_name(dir: &Path) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect()
+}
+
+/// The files of the sessions that were started in a directory. They are in one with the name of the working
+/// directory as the agent saw it, which may be the path with links resolved or the path as given.
+fn sessions_of(projects: &Path, dir: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = dir.canonicalize().into_iter().collect();
+    if !dirs.iter().any(|resolved| resolved == dir) {
+        dirs.push(dir.into());
+    }
+    let files = dirs.iter().map(|dir| projects.join(project_name(dir)));
+    files.flat_map(|dir| sessions_in(&dir)).collect()
+}
+
+fn subagents_of(session: &Path) -> Vec<PathBuf> {
+    sessions_in(&session.with_extension("").join("subagents"))
 }
 
 /// The files of sessions in a directory, sorted by name.

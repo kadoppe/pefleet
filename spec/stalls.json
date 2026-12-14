@@ -562,6 +562,192 @@
     "do": []
   },
   {
+    "name": "the worker waits for its model",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 9699, "model": true}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"command_wait": "the model"}}},
+    "do": [{"log": "INFO a: the transcript has been silent for 5m01s, but the worker is waiting for the model"}]
+  },
+  {
+    "name": "while it waits for its model, no command is looked for",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "command_wait": "the model"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 9699, "tools": "Bash", "model": true}},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "the model takes as long as a command may",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "command_wait": "the model"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 8200, "model": true}},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "the model takes too long",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "command_wait": "the model"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 8199, "model": true}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}}},
+    "do": [
+      {"log": "NUDGE a: stalled: waiting for the model for 30m01s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Nothing has been recorded from you for a while. If you are only waiting for something slow to finish, keep waiting. If you are stuck, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "an idle worker does not wait for its model",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1",
+          "command_wait": "the model"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 9699, "model": true}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}, "unset": ["command_wait"]}},
+    "do": [
+      {"log": "NUDGE a: stalled: idle without a declaration, and the transcript has been silent for 5m01s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "the model does not count with command_wait off",
+    "config": {"command_wait": false},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 6500,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 9699, "model": true}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}}},
+    "do": [
+      {"log": "NUDGE a: stalled: looks busy, but the transcript has been silent for 5m01s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Nothing has been recorded from you for a while. If you are only waiting for something slow to finish, keep waiting. If you are stuck, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
     "name": "without a transcript, the time of being idle is remembered",
     "now": 10000,
     "queue": {

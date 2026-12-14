@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Check that every branch of a goal has a pull request and that it is up to date. The branches are
-# those in segments.json in the state directory, or the branch of the goal if there is no such file.
-# Writes the pull requests to prs.json in the same directory.
+# Check: every branch of a goal has a pull request, and that one is up to date. The branches are those in
+# segments.json in the state directory, or the branch of the goal if there is no such file.
+# pefleet-needs: jq gh
+# pefleet-changes: closes old draft pull requests if PEFLEET_GITHUB_CLOSE_STALE is 1
+#
+# Writes the pull requests to prs.json in the state directory.
 # While the goal waits at a gate, a person may close one of them. So during an errand (watch_checks), a
 # closed pull request is fine: the worker must not be told to open another one.
 #   PEFLEET_GITHUB_CLOSE_STALE=1   close draft pull requests of this goal that a new split left behind

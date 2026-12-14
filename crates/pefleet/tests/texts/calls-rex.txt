@@ -1,5 +1,6 @@
 $ pefleet init
 Created DIR/home/queue.json
+To see whether anything is missing for the first goal: PEFLEET_HOME=DIR/home pefleet doctor
 $ pefleet add a Do it
 Added a
 $ pefleet tick

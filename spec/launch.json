@@ -249,6 +249,47 @@
     ]
   },
   {
+    "name": "the launch was put off: the goal waits for its turn, with the place and the request it had",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "launching", "claimed_at": 9, "worktree": "/w/a", "token": "t1"}
+      ]
+    },
+    "event": {"type": "launch_put_off", "goal": "a"},
+    "change": {"a": {"set": {"status": "waiting", "reserved": false}}},
+    "do": [{"log": "INFO a: the launch was put off"}]
+  },
+  {
+    "name": "the launch was put off: no other goal gets the resources meanwhile",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "resources": ["db"]}]},
+    "event": {"type": "launch_put_off", "goal": "a"},
+    "change": {"a": {"set": {"status": "waiting", "reserved": true}}},
+    "do": [{"log": "INFO a: the launch was put off"}]
+  },
+  {
+    "name": "the launch was put off, and a parked goal holds the resource too, after the number was lowered: the goal keeps its place",
+    "config": {"places": {"db": 1}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "launching", "resources": ["db"]},
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "launch_put_off", "goal": "a"},
+    "change": {"a": {"set": {"status": "waiting", "reserved": true}}},
+    "do": [{"log": "INFO a: the launch was put off"}]
+  },
+  {
+    "name": "a person has reset the goal before the launch was put off",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "pending", "marked_by_human_at": 9}]},
+    "event": {"type": "launch_put_off", "goal": "a", "seen": ["launching", null, null, null, null, false]},
+    "refuse": {"kind": "stale"}
+  },
+  {
     "name": "the prompt of a goal without steps has arrived",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "launching", "token": "t1"}]},

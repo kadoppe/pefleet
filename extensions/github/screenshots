@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Check that a pull request of the goal shows a picture if the goal changes certain files. Needs the
-# prs.json of github/pr, so list that check first.
+# Check: a pull request of the goal shows a picture if the goal changes certain files. Needs the prs.json of
+# github/pr, so list that check first.
+# pefleet-needs: jq gh
 #   PEFLEET_SCREENSHOT_PATHS    extended regular expression for the paths that need one. Empty: never
 #   PEFLEET_SCREENSHOT_IGNORE   extended regular expression for paths among them that do not
 set -uo pipefail

@@ -1,0 +1,158 @@
+#!/bin/bash
+# A stand-in for tmux. It covers only what pefleet calls.
+#
+# As with fake-rex, the agent is played by fake-herdr, so a test describes the worker once. calls.log therefore holds
+# "agent start" and "agent prompt" lines for tmux too. The commands of tmux go to tmux-calls.log, one per line.
+# What the hooks of Claude Code would report goes through the real `pefleet worker-event`. What the list of its
+# sessions says comes from fake-claude.
+#
+#   tmux/<pane>/        one for each pane: session, server and mark. The pane is dead if the agent is gone
+#   tmux-closed/        what was closed, moved out of the way
+#   typed/<pane>        text in the input line, not submitted yet. A test can leave a draft there
+#   after-paste         a script of the test that runs after text was pasted
+#   after-enter         the same after a request was submitted, with the directory of the launch as its argument
+#   no-hooks            if this file exists, nothing is reported
+#   tmux-version        what -V prints
+#   mode/<pane>         the pane is in copy mode: what is pasted loses its marks, and keys do not reach the agent
+# tmux-servers.log has the server and the configuration file of each call.
+#
+# pefleet calls tmux a dozen times for each request, so this starts as few processes as possible. Functions that find
+# something out leave it in a variable, because $( ) would be a process as well.
+set -u
+STUB="${STUB:?STUB is not set}"
+HERE="$(dirname "$0")"
+for dir in tmux tmux-closed typed panes agents out mode; do [ -d "$STUB/$dir" ] || mkdir -p "$STUB/$dir"; done
+fail() { echo "$1" >&2; exit 1; }
+[ "$*" != "-V" ] || { cat "$STUB/tmux-version" 2>/dev/null || echo "tmux 3.8a"; exit 0; }
+
+server=default; conf=none
+while [ $# -gt 0 ]; do
+  case "$1" in -u) shift ;; -L) server="$2"; shift 2 ;; -f) conf="$2"; shift 2 ;; *) break ;; esac
+done
+echo "$server $conf" >> "$STUB/tmux-servers.log"
+environment=''   # what new sessions take from the caller
+
+first_line() { # first_line <file>: put its first line into LINE. Fails if there is no such file
+  LINE=""; [ -f "$1" ] || return 1
+  IFS= read -r LINE < "$1" || true   # read also fails at an empty file
+}
+name_of() { first_line "$STUB/tmux/$1/session"; NAME="${LINE%%_*}"; }   # name_of <pane>: the agent, in NAME
+exists() { first_line "$STUB/tmux/$1/server" && [ "$LINE" = "$server" ] || fail "can't find pane: $1"; }
+alive() { exists "$1"; name_of "$1"; [ -f "$STUB/agents/$NAME" ] || fail "target pane has exited"; }
+# Something that is not needed any more
+away() { [ ! -e "$1" ] || mv "$1" "$STUB/tmux-closed/$$.$RANDOM.$RANDOM"; }
+
+report() { # report <pane> <filter of jq> [text]: what a hook of the agent would say. The filter sees the text as $text
+  local about command file json
+  [ ! -f "$STUB/no-hooks" ] || return 0
+  first_line "$STUB/tmux/$1/launch"
+  about=$(jq -r --arg session "session-$1" --arg text "${3:-}" ".hooks.Stop[0].hooks[0]
+    | .command, .args[1], ($2 + {session_id: \$session} | tojson)" "$LINE/settings.json")
+  { read -r command; read -r file; read -r json; } <<< "$about"
+  "$command" worker-event "$file" <<< "$json"
+}
+
+new_session() {
+  local session="" dir="" n pane other
+  [ "$environment" = "*" ] || fail "the session would get the environment of the server"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -s) session="$2"; shift 2 ;;
+      -c) dir="${2//\#\#/#}"; shift 2 ;;
+      -x|-y|-F) shift 2 ;;
+      --) shift; break ;;
+      *) shift ;;
+    esac
+  done
+  for other in "$STUB"/tmux/*; do
+    [ -d "$other" ] && first_line "$other/session" && [ "$LINE" = "$session" ] || continue
+    first_line "$other/server"; [ "$LINE" != "$server" ] || fail "duplicate session: $session"
+  done
+  first_line "$STUB/n" || true; n=$(( ${LINE:-0} + 1 )); echo "$n" > "$STUB/n"
+  pane="%$n"; mkdir "$STUB/tmux/$pane"
+  echo "$session" > "$STUB/tmux/$pane/session"; echo "$server" > "$STUB/tmux/$pane/server"
+  echo "$dir" > "$STUB/panes/$pane"
+  shift; [ "$1" = --settings ] || fail "no hooks for the agent: $*"
+  # Only for the reports. A worker is found by what set-option writes.
+  echo "${2%/settings.json}" > "$STUB/tmux/$pane/launch"; : > "$STUB/tmux/$pane/mark"
+  name_of "$pane"; away "$STUB/agents/$NAME"
+  "$HERE/fake-herdr" agent start "$NAME" --pane "$pane" >/dev/null 2>&1
+  [ ! -f "$STUB/agents/$NAME" ] || report "$pane" '{hook_event_name: "SessionStart", source: "startup"}'
+  echo "$pane"
+}
+
+enter() { # enter <pane>: submit what is in the input line
+  local name text="" before lines st
+  name_of "$1"; name="$NAME"
+  [ ! -f "$STUB/typed/$1" ] || { text=$(<"$STUB/typed/$1"); away "$STUB/typed/$1"; }
+  before=$(wc -l < "$STUB/out/$name")
+  "$HERE/fake-herdr" agent prompt "$name" "$text" >/dev/null 2>&1 || return 0
+  first_line "$STUB/behavior/$name" || true; [ "$LINE" != nodeliver ] || return 0
+  # shellcheck disable=SC2016  # $text is a variable of jq
+  report "$1" '{hook_event_name: "UserPromptSubmit",
+    prompt: "<pasted_content id=\"1\">\n\($text)\n</pasted_content id=\"1\">"}' "$text"
+  read -r st _ < "$STUB/agents/$name"
+  if [ "$st" = idle ]; then
+    lines=$(tail -n "+$((before + 1))" "$STUB/out/$name" | sed -n 's/^⏺ //p')
+    # shellcheck disable=SC2016  # $text is a variable of jq
+    report "$1" '{hook_event_name: "Stop", last_assistant_message: $text, background_tasks: []}' "$lines"
+  fi
+  [ ! -f "$STUB/after-enter" ] || { first_line "$STUB/tmux/$1/launch"; bash "$STUB/after-enter" "$LINE"; }
+}
+
+target() { # target <arguments>: put what comes after -t into TARGET
+  TARGET=""
+  while [ $# -gt 1 ]; do [ "$1" != -t ] || { TARGET="$2"; return; }; shift; done
+}
+
+run() {
+  local command="$1" to pane pid dead found=""; shift
+  target "$@"; to="$TARGET"
+  case "$command" in
+    set-option)
+      case "$*" in
+        "-g update-environment *") environment="$3" ;;
+        "-p -t ="*": @pefleet "*|"-p -t ="*": remain-on-exit on"|"-w -t ="*": window-size manual")
+          first_line "$STUB/n"; pane="%$LINE"; first_line "$STUB/tmux/$pane/session"
+          [ "$to" = "=$LINE:" ] || fail "no such session: $to"
+          case "$4" in
+            @pefleet) printf '%s\n' "$5" > "$STUB/tmux/$pane/mark" ;;
+            remain-on-exit) printf '%s\n' "$5" > "$STUB/tmux/$pane/remains" ;;
+          esac ;;
+        *) fail "invalid option: $*" ;;
+      esac ;;
+    copy-mode) exists "$to"; [ "$1" = -q ] || fail "unexpected: $*"; away "$STUB/mode/$to" ;;
+    new-session) new_session "$@" ;;
+    list-panes)
+      for pane in "$STUB"/tmux/*; do
+        [ -d "$pane" ] && first_line "$pane/server" && [ "$LINE" = "$server" ] || continue
+        found=1; pane="${pane##*/}"; dead=1; name_of "$pane"
+        [ ! -f "$STUB/agents/$NAME" ] || dead=0
+        # Without remain-on-exit, the pane goes away with the agent
+        [ "$dead" = 0 ] || { first_line "$STUB/tmux/$pane/remains" && [ "$LINE" = on ]; } || continue
+        pid="900${pane#%}"; ! first_line "$STUB/procinfo/$pane" || pid="$LINE"
+        first_line "$STUB/tmux/$pane/mark"; echo "$pane|$pid|$dead|$LINE"
+      done
+      [ -n "$found" ] || fail "no server running" ;;
+    load-buffer) cat > "$STUB/buffer" ;;
+    delete-buffer) away "$STUB/buffer" ;;
+    paste-buffer)
+      alive "$to"
+      [ "$1" = -p ] && [ ! -f "$STUB/mode/$to" ] || fail "every line would be a request"
+      cat "$STUB/buffer" >> "$STUB/typed/$to"; away "$STUB/buffer"
+      [ ! -f "$STUB/after-paste" ] || bash "$STUB/after-paste" ;;
+    send-keys) alive "$to"; [ -f "$STUB/mode/$to" ] || enter "$to" ;;
+    capture-pane) exists "$to"; name_of "$to"; cat "$STUB/out/$NAME" 2>/dev/null ;;
+    kill-pane) exists "$to"; away "$STUB/tmux/$to" ;;
+    *) fail "unknown command: $command" ;;
+  esac
+}
+
+# One call can have several commands. The first one that fails ends it.
+words=()
+for word in "$@" ";"; do
+  if [ "$word" != ";" ]; then words+=("$word"); continue; fi
+  line="${words[*]}"; printf '%s\n' "${line%%$'\n'*}" >> "$STUB/tmux-calls.log"
+  run "${words[@]}" || exit 1
+  words=()
+done

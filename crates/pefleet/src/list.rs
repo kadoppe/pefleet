@@ -3,9 +3,11 @@
 use std::collections::BTreeMap;
 
 use pefleet_kernel::json::{get, text, truthy};
-use pefleet_kernel::text::fmt_secs;
+use pefleet_kernel::text::{fmt_secs, waiting_for};
+use pefleet_kernel::waits::in_words;
 use pefleet_kernel::{Goal, Queue, Status, Time};
 
+use crate::drivers::Presence;
 use crate::facts;
 use crate::settings::Settings;
 use crate::tidy;
@@ -15,8 +17,8 @@ const HEAD: [&str; 6] = ["ID", "STATUS", "STEP", "QUIET", "WAITING-ON", "NOTE"];
 /// How long a worker has been silent
 struct Quiet {
     text: String,
-    /// So long that a command has to explain it. Rounds set and clear the mark for waiting on a command, and
-    /// a mark that is older than the last record is not shown.
+    /// So long that a command or the model has to explain it. Rounds set and clear the mark for
+    /// that, and a mark that is older than the last record is not shown.
     long: bool,
 }
 
@@ -28,8 +30,9 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
         false => BTreeMap::new(),
     };
     let goals = queue.goals().iter();
+    let next_round = queue.next_round(&settings.kernel);
     let rows = goals.map(|goal| {
-        let mut row = row(settings, queue, goal, now);
+        let mut row = row(settings, queue, goal, &next_round, now);
         if let Some(over) = over.get(goal.id()) {
             let note = &mut row[5];
             *note = match note.as_str() {
@@ -46,16 +49,26 @@ pub fn table(settings: &Settings, queue: &Queue, now: Time) -> String {
     align(&rows)
 }
 
-fn row(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> [String; 6] {
+fn row(
+    settings: &Settings,
+    queue: &Queue,
+    goal: &Goal,
+    next_round: &[String],
+    now: Time,
+) -> [String; 6] {
     let quiet = quiet(settings, goal, now);
     let status = goal.get("status");
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
-        let on = queue.waiting_on(goal, settings.kernel.park_holds).join(",");
+        let on = in_words(&queue.waits_for(goal, next_round, &settings.kernel));
         if on.is_empty() { "(ready)".into() } else { on }
     } else {
         "-".into()
     };
-    let note = note(settings, queue, goal, quiet.long, now);
+    let opened = goal.opened().into_iter();
+    let opened = opened.map(|(gate, by)| format!("{gate} opened without a person ({by})"));
+    let notes = note(settings, queue, goal, quiet.long, now).into_iter();
+    let urgent = goal.is_urgent().then(|| "urgent".to_string()).into_iter();
+    let notes: Vec<String> = urgent.chain(notes).chain(opened).collect();
     [
         goal.id().into(),
         if status.is_null() {
@@ -66,7 +79,11 @@ fn row(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> [String; 6
         goal.step_label(),
         quiet.text,
         waiting,
-        note.unwrap_or_else(|| "-".into()),
+        if notes.is_empty() {
+            "-".into()
+        } else {
+            notes.join("; ")
+        },
     ]
 }
 
@@ -103,21 +120,11 @@ fn note(
     long_quiet: bool,
     now: Time,
 ) -> Option<String> {
-    let reason = goal.get("park_reason");
-    let status = goal.status();
-    if matches!(status, Status::Park { .. })
-        && !goal.get("done_ready_at").is_null()
-        && !reason.is_null()
-    {
-        return Some(format!(
-            "meets its completion conditions (check, then accept or done). Parked because: {}",
-            text(reason)
-        ));
+    if let Some(why) = why_parked(goal) {
+        return Some(why);
     }
-    if truthy(reason) {
-        return Some(text(reason));
-    }
-    match status {
+    match goal.status() {
+        Status::Gate { .. } if goal.asks_conditions() => Some("asking its conditions".into()),
         Status::Gate { since, .. } => {
             let step = goal.cur_step();
             let mut note = "waiting for review".to_string();
@@ -132,16 +139,15 @@ fn note(
                     false => " (without its resources: another goal had them)",
                 };
             }
-            if let Some(own) = step
-                .as_ref()
-                .map(|step| step.get("note"))
-                .filter(|n| truthy(n))
-            {
-                note += &format!(": {}", text(own));
+            if let Some(own) = own_note(goal) {
+                note += &format!(": {own}");
             }
             let warned = goal.warned();
             if !warned.is_empty() {
                 note += &format!(" ({warned})");
+            }
+            if let Some(reason) = why_not_opened(goal) {
+                note += &format!(" ({reason})");
             }
             for watch in watch_notes(settings, queue, goal) {
                 note += &format!("; {watch}");
@@ -152,8 +158,7 @@ fn note(
             Some("has feedback to address".into())
         }
         Status::Running { .. } if long_quiet && !goal.get("command_wait").is_null() => {
-            let command = text(goal.get("command_wait"));
-            Some(format!("waiting for a command ({command})"))
+            Some(waiting_for(&text(goal.get("command_wait"))))
         }
         Status::Done { .. } => {
             let mut notes = vec![goal.warned()];
@@ -163,6 +168,48 @@ fn note(
         }
         _ => None,
     }
+}
+
+/// What a person has to know to decide about a goal at a gate, a parked one, or one whose watcher asks for them. It is
+/// NOTE without what the status of the goal says, and without the request to its worker. Asks no terminal.
+pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<String> {
+    let at_gate = matches!(goal.status(), Status::Gate { .. });
+    let mut notes: Vec<String> = match why_parked(goal) {
+        Some(why) => return Some(why),
+        None => own_note(goal).filter(|_| at_gate).into_iter().collect(),
+    };
+    notes.extend(Some(goal.warned()).filter(|warned| !warned.is_empty()));
+    notes.extend(why_not_opened(goal));
+    if !goal.watchers().is_empty() {
+        notes.extend(found_by_watchers(settings, queue, goal));
+    }
+    (!notes.is_empty()).then(|| notes.join("; "))
+}
+
+fn why_parked(goal: &Goal) -> Option<String> {
+    let reason = goal.get("park_reason");
+    if matches!(goal.status(), Status::Park { .. })
+        && !goal.get("done_ready_at").is_null()
+        && !reason.is_null()
+    {
+        return Some(format!(
+            "meets its completion conditions (check, then accept or done). Parked because: {}",
+            text(reason)
+        ));
+    }
+    truthy(reason).then(|| text(reason))
+}
+
+/// What the pipeline says about the current step
+fn own_note(goal: &Goal) -> Option<String> {
+    let step = goal.cur_step()?;
+    Some(step.get("note")).filter(|note| truthy(note)).map(text)
+}
+
+/// Why the conditions of a gate have left it to a person, unless the warnings say so already
+fn why_not_opened(goal: &Goal) -> Option<String> {
+    let reason = goal.conditions()?.reason()?.to_string();
+    (reason != goal.warned()).then_some(reason)
 }
 
 /// What there is to say about a goal that watchers look after
@@ -179,6 +226,21 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
         let line: String = line.unwrap_or("null").chars().take(100).collect();
         notes.push(format!("working on an errand from {watcher}: {line}"));
     }
+    notes.extend(found_by_watchers(settings, queue, goal));
+    if !goal.has_errand() {
+        match facts::presence(settings, goal) {
+            Presence::Alive { .. } => {}
+            Presence::Gone => notes.push("not watched, because its worker is gone".into()),
+            Presence::NoAnswer => {
+                notes.push("not watched, because its terminal does not answer".into());
+            }
+        }
+    }
+    notes
+}
+
+fn found_by_watchers(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
+    let mut notes = Vec::new();
     if *goal.get("errand_wait") == true {
         let blockers = queue.errand_blockers(goal, &settings.kernel);
         if !blockers.is_empty() {
@@ -187,9 +249,6 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
     }
     let watching = goal.get("watching").as_object().into_iter().flatten();
     notes.extend(watching.map(|(name, about)| format!("{name}: {}", text(get(about, "note")))));
-    if !goal.has_errand() && !facts::is_there(settings, goal) {
-        notes.push("not watched, because its worker is gone".into());
-    }
     notes
 }
 

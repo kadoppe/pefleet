@@ -34,7 +34,7 @@ use crate::request::Requests;
 pub enum Halt {
     /// Somebody else was faster, usually a person. This is the line for the log.
     Overtaken(String),
-    /// pefleet has been told to end. Nothing was decided from the last answer.
+    /// pefleet has to end (see [`crate::settings::Settings::stopped`]). Nothing was decided from the last answer.
     Stopped,
     /// The rules do not allow it. Only commands and verdicts expect this.
     Refused(Refusal),
@@ -94,7 +94,8 @@ pub fn contain<T>(work: impl FnOnce() -> Chain<T>) -> Chain<T> {
     catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| Err(Halt::Crash(said(&*panic))))
 }
 
-fn said(panic: &(dyn Any + Send)) -> String {
+/// The text of a panic
+pub fn said(panic: &(dyn Any + Send)) -> String {
     let text = panic.downcast_ref::<String>().map(String::as_str);
     let text = text.or(panic.downcast_ref::<&str>().copied());
     text.unwrap_or("panic").into()
@@ -186,6 +187,7 @@ impl Engine {
 
     /// Have the kernel begin a check, with its lock file ready. `None` if it decided something else.
     fn begin_check(&self, id: &str, accept: Option<usize>) -> Chain<Option<Begun>> {
+        self.need_own_home()?;
         let run = random_digits()?;
         let held = Locks::new(&self.settings.home).hold(&run);
         let asked = self.ask(Some(id), &|known| Event::StartCheck {
@@ -295,13 +297,15 @@ impl Engine {
         }
     }
 
-    /// Run a check or a watcher here and now. One that was cut off has no answer.
-    fn wait_for(&self, job: &Job) -> Chain<(Answer, String)> {
+    /// Run a check, a watcher or a condition here and now. One that was cut off has no answer.
+    pub(crate) fn wait_for(&self, job: &Job) -> Chain<(Answer, String)> {
         static NEVER: AtomicBool = AtomicBool::new(false);
         let answer = job.run(self.settings.stop.unwrap_or(&NEVER));
         if self.settings.stopped() {
             return Err(Halt::Stopped);
         }
+        // It may have run for long, and what follows can use other files, such as the prompt of the next step.
+        self.need_own_home()?;
         Ok(answer)
     }
 
@@ -332,6 +336,9 @@ impl Engine {
                 // `begin_check` takes it out, because it has the lock file.
                 Effect::RunCheck { name, .. } => {
                     return Err(Halt::Crash(format!("the check {name} has no lock file")));
+                }
+                Effect::RunConditions { goal, names } => {
+                    self.run_conditions(queue, &goal, &names)?
                 }
                 Effect::RunWatcher {
                     goal,
@@ -392,7 +399,22 @@ impl Engine {
             settings: &self.settings,
             git: &git,
         };
-        let prompt = match requests.prompt(goal, what, text) {
+        let prompt = requests.prompt(goal, what, text);
+        // Only now, so that nothing can come between the answer and the reading of the files. The other requests use
+        // none.
+        match what {
+            What::Step => self.need_own_home_to_launch(id)?,
+            What::ResumedStep | What::Errand => {
+                if let Err(halt) = self.need_own_home() {
+                    // The words of the person, or the errand, would get lost without a trace.
+                    let why = "pefleet had to stop before it was sent";
+                    self.answer(queue, id, &|_| failed(why))?;
+                    return Err(halt);
+                }
+            }
+            What::CarryOn | What::Nudge | What::DeclareAgain | What::Fix => {}
+        }
+        let prompt = match prompt {
             Ok(prompt) => prompt,
             Err(why) => {
                 let why = format!("cannot build the request: {}", last_line(&why));
@@ -426,9 +448,15 @@ impl Engine {
                 sends,
             }),
             Delivery::Overtaken => Err(overtaken(id)),
-            Delivery::Blocked | Delivery::Unconfirmed | Delivery::NotRepeated => {
+            Delivery::Blocked
+            | Delivery::Unconfirmed
+            | Delivery::NotRepeated
+            | Delivery::NotSent
+            | Delivery::NoAnswer
+            | Delivery::NotInFront { .. }
+            | Delivery::Refused(_) => {
                 let why = delivery.failure().unwrap_or_default();
-                self.answer(queue, id, &|_| failed(why))
+                self.answer(queue, id, &|_| failed(&why))
             }
         }
     }
@@ -470,6 +498,7 @@ impl Engine {
     ) -> Chain<Queue> {
         let goal = goal_in(&queue, id)?;
         let seen = goal.stamp();
+        self.need_own_home()?;
         let job = extension::prepare(&self.settings, goal, name, None);
         let (answer, message) = self.wait_for(&job)?;
         let body_error = (answer == Answer::Fix).then(|| {

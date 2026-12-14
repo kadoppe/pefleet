@@ -1,5 +1,6 @@
 $ pefleet init
 Created DIR/home/queue.json
+To see whether anything is missing for the first goal: PEFLEET_HOME=DIR/home pefleet doctor
 $ pefleet add a Do it
 Added a
 $ pefleet tick
@@ -14,6 +15,10 @@ workspace create --cwd DIR/repo.worktrees/a --label pefleet:a --no-focus
 worktree open --cwd DIR/repo --path DIR/repo.worktrees/a --label pefleet:a --no-focus
 agent start pf-a --kind claude --pane w1:p1 -- --model opus
 agent get pf-a
+pane process-info --pane w1:p1
+agent get pf-a
+agent get pf-a
+pane process-info --pane w1:p1
 agent prompt pf-a Do it
 agent get pf-a
 agent get pf-a

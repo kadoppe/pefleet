@@ -4,6 +4,7 @@ use crate::effect::What;
 use crate::json::Map;
 use crate::queue::Stamp;
 use crate::status::{Time, Token};
+use crate::usage::Answers;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -34,6 +35,11 @@ pub enum Event {
         goal: String,
         seen: Stamp,
         reason: String,
+    },
+    /// The launch ended before the prompt was sent, for a reason that says nothing about the goal. It can begin again.
+    LaunchPutOff {
+        goal: String,
+        seen: Stamp,
     },
     /// The prompt has arrived, after `sends` attempts.
     Delivered {
@@ -131,6 +137,36 @@ pub enum Event {
         sender: u32,
     },
 
+    /// The conditions of the gate at which a goal has just arrived are due. Only a round says this, because they take
+    /// time.
+    AskConditions {
+        goal: String,
+        seen: Stamp,
+        /// The PID of the caller
+        sender: u32,
+        facts: Facts,
+    },
+    /// This has no stamp. It counts if the record of the goal is still the one of this stop and this sender.
+    ConditionsAnswered {
+        goal: String,
+        gate: String,
+        /// `gate_since` of the stop
+        since: Value,
+        sender: u32,
+        /// In the order in which they ran. After one that does not agree, no other has to run. Without any answer, the
+        /// gate is up to a person.
+        #[serde(default)]
+        answers: Vec<CheckResult>,
+        /// The commit of the branch and the one of the worktree after the last condition, or nothing
+        #[serde(default)]
+        commit: String,
+        #[serde(default)]
+        head: String,
+        /// How many uncommitted changes there are after that. `None` if git does not say
+        #[serde(default)]
+        uncommitted: Option<usize>,
+    },
+
     // --- People ---
     /// A command needs `seen`, unless there is no such goal. A verdict needs `stop`, and nothing compares its `seen`.
     Approve {
@@ -171,11 +207,21 @@ pub enum Event {
         #[serde(default)]
         checks: Vec<CheckResult>,
     },
+    /// A person wants to decide at every gate of this goal.
+    AskPerson {
+        goal: String,
+    },
     Finish {
         goal: String,
     },
     Reset {
         goal: String,
+    },
+    /// Put a goal first in line, or no longer. Only a command of a person leads to this. It is about no state of the
+    /// goal, so it has no stamp, and it makes no answer stale that is under way.
+    Urgent {
+        goal: String,
+        on: bool,
     },
 
     // --- The queue ---
@@ -238,6 +284,12 @@ pub enum Event {
     Retire {
         goal: String,
         seen: Stamp,
+    },
+    /// What the requests of a done goal have used. It has no stamp: if there is a new request meanwhile, the
+    /// answers lack it.
+    Counted {
+        goal: String,
+        answers: Answers,
     },
 }
 
@@ -318,7 +370,10 @@ pub struct Facts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Worker {
+    /// There is none, and the terminal says so.
     Gone,
+    /// The terminal did not say whether there is one. Nothing follows from that.
+    NoAnswer,
     Idle,
     Done,
     Working,
@@ -353,6 +408,9 @@ pub struct Transcript {
     /// Does an agent run in the background?
     #[serde(default)]
     pub agents: bool,
+    /// Has the worker asked its model for something, without an answer so far?
+    #[serde(default)]
+    pub model: bool,
 }
 
 /// What the worker has written in the agreed format, with the token of its current request. The last line counts.
@@ -371,7 +429,7 @@ pub enum Screen {
     },
 }
 
-/// The answer of a check or a watcher
+/// The answer of a check, a watcher or a condition
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
@@ -405,14 +463,44 @@ pub struct CheckResult {
 #[serde(deny_unknown_fields)]
 pub struct Origin {
     pub source: String,
-    /// `cli`, or `verdict:FILE`
+    /// `cli`, `verdict:FILE`, or `conditions`
     pub via: String,
 }
 
+/// Who it was that approved or rejected
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By<'a> {
+    Person,
+    /// A verdict from outside, with the name of its file
+    Verdict(&'a str),
+    /// The conditions of the gate
+    Conditions,
+}
+
 impl Origin {
-    /// The name of the file, if this is a verdict from outside
-    pub fn verdict(&self) -> Option<&str> {
-        self.via.strip_prefix("verdict:")
+    pub(crate) fn conditions(names: &[String]) -> Origin {
+        Origin {
+            source: names.join(", "),
+            via: CONDITIONS.into(),
+        }
+    }
+
+    pub fn kind(&self) -> By<'_> {
+        By::of(&self.via)
+    }
+}
+
+const CONDITIONS: &str = "conditions";
+
+impl By<'_> {
+    /// `via` of an [`Origin`], or of a record that was made from one. `source` does not count, because the file of a
+    /// verdict can name any.
+    pub fn of(via: &str) -> By<'_> {
+        match via.strip_prefix("verdict:") {
+            Some(file) => By::Verdict(file),
+            None if via == CONDITIONS => By::Conditions,
+            None => By::Person,
+        }
     }
 }
 

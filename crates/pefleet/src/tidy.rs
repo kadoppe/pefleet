@@ -13,7 +13,7 @@ use pefleet_kernel::tidying::{self, BranchUse, Next};
 use pefleet_kernel::{Event, Goal, Queue, Stamp, Status, Time};
 
 use crate::chain::{Chain, Halt, contain};
-use crate::drivers::{self, Landed, Proof, Work, Workspace};
+use crate::drivers::{self, Landed, Presence, Proof, Work, Workspace};
 use crate::engine::{Engine, Failure, Refused, now};
 use crate::facts;
 use crate::files;
@@ -47,7 +47,7 @@ pub enum Wait {
     Moment,
     /// It is over, but cannot be cleaned up.
     Kept,
-    /// Nobody can tell now, because the repository does not answer.
+    /// Nobody can tell now, because the repository or the terminal does not answer.
     NoAnswer,
     /// Nothing that pefleet can wait for. A person or another goal decides.
     Person,
@@ -75,15 +75,22 @@ fn by_hand(why: &str) -> Verdict {
     stays(format!("{why}: clean it yourself"), Wait::Person)
 }
 
-/// Is the worker in the middle of something, or does it ask something? One that is gone is not.
-fn busy(settings: &Settings, goal: &Goal) -> Option<String> {
+/// Is the worker in the middle of something, or does it ask something? One that is gone is not. But without an answer
+/// nobody knows that, so then it counts as busy.
+fn busy(settings: &Settings, goal: &Goal) -> Option<(String, Wait)> {
     use drivers::Status::{Blocked, Done, Idle, Other, Working};
-    match facts::doing(settings, goal)? {
-        Idle | Done => None,
-        Working => Some("its worker is working".into()),
-        Blocked => Some("its worker is at a dialog".into()),
-        Other(word) => Some(format!("its worker is in an unknown state ({word})")),
-    }
+    let status = match facts::presence(settings, goal) {
+        Presence::Gone => return None,
+        Presence::NoAnswer => return Some((facts::NO_ANSWER.into(), Wait::NoAnswer)),
+        Presence::Alive { status, .. } => status,
+    };
+    let why = match status {
+        Idle | Done => return None,
+        Working => "its worker is working".into(),
+        Blocked => "its worker is at a dialog".into(),
+        Other(word) => format!("its worker is in an unknown state ({word})"),
+    };
+    Some((why, Wait::Moment))
 }
 
 /// Ask about the work of all these goals, once for each repository.
@@ -165,23 +172,32 @@ pub fn judge(
     goals.into_iter().filter_map(verdict).collect()
 }
 
-/// Another goal that is not over, or whose worker is busy, in the worktree of this one. The kernel compares names, but
-/// a directory can have several.
-fn at_work_inside<'a>(settings: &Settings, queue: &'a Queue, goal: &Goal) -> Option<&'a str> {
+/// Why another goal still needs the worktree of this one: it is not over, or its worker may be busy there. The kernel
+/// compares names, but a directory can have several.
+fn needed_inside(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<(String, Wait)> {
     let real = |path: &str| {
         let path = Path::new(path);
         path.canonicalize().unwrap_or_else(|_| path.into())
     };
     let worktree = real(goal.text("worktree")?);
-    let mut others = queue.goals().iter().filter(|other| other.id() != goal.id());
-    let at_work = |other: &&Goal| {
+    let others = queue.goals().iter().filter(|other| other.id() != goal.id());
+    let mut inside = others.filter(|other| {
         let mut places = other.places();
         places.any(|place| real(place).starts_with(&worktree))
-            && (!matches!(other.status(), Status::Done { .. })
-                || other.has_errand()
-                || busy(settings, other).is_some())
-    };
-    others.find(at_work).map(Goal::id)
+    });
+    inside.find_map(|other| {
+        let over = matches!(other.status(), Status::Done { .. }) && !other.has_errand();
+        let wait = match over {
+            true => busy(settings, other)?.1,
+            false => Wait::Moment,
+        };
+        let id = other.id();
+        let why = match wait {
+            Wait::NoAnswer => format!("{id} has its worktree too, and {}", facts::NO_ANSWER),
+            _ => format!("{id} works in its worktree"),
+        };
+        Some((why, wait))
+    })
 }
 
 fn with_worktree(
@@ -209,12 +225,9 @@ fn with_worktree(
         return stays(format!("kept: {why}"), Wait::Kept);
     }
     let into = proof.into;
-    let inside = || {
-        let other = at_work_inside(settings, queue, goal)?;
-        Some(format!("{other} works in its worktree"))
-    };
+    let inside = || needed_inside(settings, queue, goal);
     match busy(settings, goal).or_else(inside) {
-        Some(why) => stays(format!("in {into}, {why}"), Wait::Moment),
+        Some((why, wait)) => stays(format!("in {into}, {why}"), wait),
         None => {
             let seen = goal.stamp();
             Verdict::Worktree { seen, into }
@@ -390,7 +403,7 @@ impl Engine {
         let goal = queue.goal(id);
         let in_use = |goal| {
             busy(&self.settings, goal).is_some()
-                || at_work_inside(&self.settings, queue, goal).is_some()
+                || needed_inside(&self.settings, queue, goal).is_some()
         };
         if goal.is_none_or(in_use) {
             return Ok(false);

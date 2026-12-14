@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Watcher: does an open pull request of the goal conflict with its base? Needs the prs.json of github/pr.
+# pefleet-needs: jq gh
 #   PEFLEET_GITHUB_RETRY_SECS   GitHub computes the answer only when it is asked. Seconds until the next try
 set -uo pipefail
 : "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_RETRY_SECS:=2}"
