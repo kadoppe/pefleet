@@ -70,9 +70,12 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 - What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. One that nothing here needs is never mentioned.
 - It looks at what the unfinished goals use. Without any, it looks at what the first one would get from the settings.
-- It cannot know whether the agent is logged in, trusts the directory and has enough permissions. It says where to look.
-- The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several.
+- It asks Claude Code whether you are logged in, with `claude auth status`, in each directory that goals start from. An API key, a token, an `apiKeyHelper` and another provider such as Bedrock count as a login. Whether the key is valid, nobody asks. Claude Code may renew its login on this occasion, and create its own configuration file if there is none.
+- It cannot tell about the login, and says so, if Claude Code is older than 2.1.325 or gives another answer. The same goes if Claude Code knows of no login, but a key may come from where `claude auth status` does not look: the `env` of a project's `.claude/settings.json`, or `--settings` in the arguments of the agent.
+- It cannot know whether the agent trusts the directory and has enough permissions. It says where to look.
+- The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several. It may also have another environment, so a login that is only a variable there or here can be missed or mistaken.
 - It calls `gh auth status` if a goal or a pipeline of your own needs the GitHub CLI. That asks GitHub, and it fails if the account in use has trouble on any host.
+- It says if the program for notifications is missing. Whether one that is there can show them, it cannot know: `notify-send` fails without a desktop. This stops no goal.
 - If a setting is invalid, it prints only that, like every other command. Repair it first.
 
 ## queue.json
@@ -109,7 +112,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
-| `released` | `true` at a gate with `hold` that the goal reached without its resources |
+| `released` | `true` at a gate with `hold` where the goal does not have its resources |
 | `urgent_at` | When a person marked the goal as [urgent](CONCEPTS.md#putting-a-goal-first). Absent if it is not |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
@@ -120,6 +123,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves), also the commit and what they said |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
+| `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](PIPELINES.md#back-to-the-gate) |
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 
@@ -129,7 +133,7 @@ Beside `goals`, the key `opened` keeps what `pefleet opened` shows of goals that
 
 In a git repository, there is one queue: `.pefleet` in the main checkout, or the place that `git config pefleet.home` names. pefleet works as if you had started it at the top of the main checkout, and only the paths that you type start where you are.
 
-So `pefleet list` shows the same from a subdirectory and from any worktree, and a goal means the same wherever you add it. `pefleet check` prints the directory in use. In this README, `$PEFLEET_HOME` stands for that directory, also if you have not set the variable.
+So `pefleet list` shows the same from a subdirectory and from any worktree, and a goal means the same wherever you add it. `pefleet check` prints the directory in use. In these documents, `$PEFLEET_HOME` stands for that directory, also if you have not set the variable.
 
 To keep the state elsewhere, say so once per repository. A relative path starts at the main checkout:
 

@@ -11,7 +11,8 @@ use pefleet_kernel::json::items;
 use pefleet_kernel::{Goal, Queue, Status};
 
 use crate::commands::Done;
-use crate::drivers::{Foresight, Harness, Look, Obstacle, Probe, WorkspaceSpec};
+use crate::drivers::git::Repo;
+use crate::drivers::{Foresight, Harness, Login, Look, Obstacle, Probe, WorkspaceSpec};
 use crate::engine::{Engine, Failure, say};
 use crate::place::logical;
 use crate::request::Requests;
@@ -178,27 +179,20 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         report.add(Scope::Every, obstacle);
     }
     look_at_terminals(engine, probe, &unfinished, &mut report);
-    report.look(Scope::Every, settings.harness().look(probe));
+    let agent = settings.harness().look(probe);
+    let answers = matches!(agent, Look::Fine(_));
+    report.look(Scope::Every, agent);
     let dirs = look_at_places(engine, probe, queue.as_ref(), &unfinished, &mut report);
     look_at_tools(engine, probe, goals, &mut report);
 
-    if let Some(program) = settings
-        .notifier()
-        .filter(|program| program.find().is_none())
+    // If goals use the terminal too, its own trouble has been said.
+    let said = |why: &str| report.obstacles.iter().any(|(_, known)| known.why == why);
+    if let Some(Obstacle { why, repair }) = cannot_notify(engine).filter(|found| !said(&found.why))
     {
-        let name = program.path.to_string_lossy();
-        let why = format!(
-            "PEFLEET_NOTIFY is {name}, but there is no such program. Nobody would be told when a goal waits for a person"
-        );
-        let repair = "set it to a program that exists, or leave it empty".into();
+        let why = format!("{why}. Nobody would be told when a goal waits for a person");
         report.add(Scope::Later, Obstacle { why, repair });
     }
-    for dir in dirs {
-        report.look(
-            Scope::Every,
-            Look::Unclear(settings.harness().to_look_at(&dir)),
-        );
-    }
+    look_at_logins(engine, probe, &unfinished, dirs, answers, &mut report);
     report
         .about
         .push(format!("State: {}", settings.home.display()));
@@ -210,6 +204,21 @@ pub fn examine(engine: &Engine, probe: &Probe) -> Report {
         ),
     });
     report
+}
+
+/// What keeps notifications from a person, as far as that is known without showing one
+fn cannot_notify(engine: &Engine) -> Option<Obstacle> {
+    let settings = &engine.settings;
+    let Some(program) = settings.notifier() else {
+        let Obstacle { why, repair } = settings.terminal(&settings.backend)?.cannot_notify()?;
+        let repair = format!("{repair}, or set PEFLEET_NOTIFY to a program that reaches you");
+        return Some(Obstacle { why, repair });
+    };
+    let name = program.path.to_string_lossy();
+    program.find().is_none().then(|| Obstacle {
+        why: format!("PEFLEET_NOTIFY is {name}, but there is no such program"),
+        repair: "set it to a program that exists, or leave it empty".into(),
+    })
 }
 
 fn look_at_queue(engine: &Engine, report: &mut Report) -> Option<Queue> {
@@ -400,6 +409,58 @@ fn look_at_places(
         dirs.insert(settings.cwd.clone());
     }
     dirs
+}
+
+/// Whether the agent finds a login in these directories, and what else a person has to look at there. A directory can
+/// bring a login of its own. An agent that does not answer is not asked again.
+fn look_at_logins(
+    engine: &Engine,
+    probe: &Probe,
+    goals: &[&Goal],
+    dirs: BTreeSet<PathBuf>,
+    mut answers: bool,
+    report: &mut Report,
+) {
+    let (harness, git) = (engine.settings.harness(), engine.settings.git());
+    let own: Vec<&str> = goals.iter().filter_map(|g| g.text("agent_args")).collect();
+    let own = own.join(" ");
+    let mut found = Vec::new();
+    for dir in dirs {
+        let login = match answers {
+            true => {
+                let repo = Repo {
+                    git: &git,
+                    dir: &dir,
+                };
+                let main = repo.main_checkout();
+                harness.login(&dir, main.as_deref(), &own, probe)
+            }
+            false => Login::Unknown,
+        };
+        answers &= login != Login::NoAnswer;
+        let text = harness.to_look_at(&dir, &login);
+        report.look(Scope::Every, Look::Unclear(text));
+        found.push((dir, login));
+    }
+    if found.iter().all(|(_, login)| *login == Login::Done) {
+        report.fine.push("login".into());
+    }
+    let mut missing = found.iter().filter_map(|(dir, login)| match login {
+        Login::Missing(obstacle) => Some((dir, obstacle)),
+        _ => None,
+    });
+    // One login is enough for all of them.
+    if found.iter().all(|(_, l)| matches!(l, Login::Missing(_))) {
+        if let Some((_, obstacle)) = missing.next() {
+            report.add(Scope::Every, obstacle.clone());
+        }
+        return;
+    }
+    for (dir, Obstacle { why, repair }) in missing {
+        let why = format!("{why}, for goals in {}", dir.display());
+        let repair = repair.clone();
+        report.add(Scope::Some(BTreeSet::new()), Obstacle { why, repair });
+    }
 }
 
 /// What is known about the use of a program

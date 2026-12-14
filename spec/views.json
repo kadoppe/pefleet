@@ -1383,6 +1383,71 @@
     "bottleneck": {"kind": "resource", "name": "db", "goals": ["b", "c", "d"], "since": 9100}
   },
   {
+    "name": "a parked goal that goes back to its gate gets on without a person, until it is there",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        },
+        {
+          "id": "b",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": null}
+          ]
+        },
+        {
+          "id": "c",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "token": "t1",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "gate_since": 9000
+        },
+        {"id": "d", "prompt": "x", "status": "pending", "resources": ["land"]}
+      ]
+    },
+    "outlook": {
+      "busy": 1,
+      "waiting_for_a_person": 2,
+      "summary": "gate=1 park=2 pending=1"
+    }
+  },
+  {
     "name": "a worker at a dialog needs a person, so that is the bottleneck. The others stay in line, because it can go on by itself",
     "config": {"max_parallel": 5},
     "now": 10000,

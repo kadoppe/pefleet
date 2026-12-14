@@ -162,6 +162,12 @@ const CONDITIONS_KEYS: &[(&str, Type)] = &[
     ("name", Type::Text),
     ("why", Type::Text),
 ];
+const LOOK_KEYS: &[(&str, Type)] = &[
+    ("check", Type::Text),
+    ("text", Type::Text),
+    ("commit", Type::Text),
+    ("at", Type::Number),
+];
 const APPROVALS: &[(&str, Type)] = &[("approvals", Type::List(&[("at", Type::Number)]))];
 const OPENED: &[(&str, Type)] = &[(
     "opened",
@@ -172,6 +178,7 @@ const STEP_KEYS: &[(&str, Type)] = &[
     ("type", Type::Text),
     ("resources", Type::Texts),
     ("timeout_min", Type::Minutes),
+    ("gate_again_min", Type::Minutes),
     ("done_when", Type::Keys(&[("artifacts", Type::Texts)])),
     ("checks", Type::Checks),
     ("watch", Type::Texts),
@@ -211,11 +218,12 @@ const GOAL_KEYS: &[(&str, Type)] = &[
     ("check_run", Type::Keys(CHECK_RUN_KEYS)),
     ("check_moves", Type::Number),
     ("conditions", Type::Keys(CONDITIONS_KEYS)),
+    ("look", Type::Keys(LOOK_KEYS)),
     ("adopted", Type::Object),
     ("urgent_at", Type::Number),
 ];
 
-/// A time limit
+/// A time limit, or another number of minutes
 pub(crate) fn minutes(value: &Value) -> Option<f64> {
     let digits = |s: &&str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
     match value {

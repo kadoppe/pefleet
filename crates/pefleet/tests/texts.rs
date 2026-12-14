@@ -116,7 +116,12 @@ fn gates() -> Value {
         ),
         gate_watched("sending", json!({"errand": errand("fix", Value::Null)})),
         gate_watched("queued", json!({"errand_wait": true})),
-        gate_watched("cleaned", json!({"status": "done", "workdir": null}))
+        gate_watched("cleaned", json!({"status": "done", "workdir": null})),
+        gate(
+            "again",
+            json!({"hold": true, "note": "try it"}),
+            json!({"released": true, "look": {"check": "c/land", "text": "it has changed", "commit": "abc", "at": 5}})
+        )
     ])
 }
 

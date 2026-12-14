@@ -1,6 +1,6 @@
 //! What `pefleet state` prints: how things are in a queue, as one JSON object. It is for programs that show a queue, so
-//! it has everything that they need, and asks no terminal, starts no program and takes no lock. The README says what
-//! the keys mean, and promises that this stays so.
+//! it has everything that they need, and asks no terminal, starts no program and takes no lock. docs/REPORTS.md says
+//! what the keys mean, and promises that this stays so.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

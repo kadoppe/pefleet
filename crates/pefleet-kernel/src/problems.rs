@@ -2,6 +2,7 @@
 //! values of a wrong type too.
 
 use crate::json::{alt, get, items, order, same, text, truthy};
+use crate::queue::minutes;
 use crate::rules::dependency;
 use serde_json::{Value, json};
 
@@ -182,6 +183,22 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
             }
             Value::Bool(true) => continue,
             _ => "past_limit must be true or false",
+        };
+        out.push(format!("{id}: step {}: {wrong}", name(step)));
+    }
+    for (i, step) in steps.iter().enumerate() {
+        let value = get(step, "gate_again_min");
+        let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
+        let wrong = match value {
+            Value::Null => continue,
+            _ if !work(step) || !after_gate => {
+                "gate_again_min is only for a work step right after a gate"
+            }
+            _ if items(get(step, "resources")).is_empty() => {
+                "gate_again_min needs resources of the step, which the goal gives up at the gate"
+            }
+            _ if minutes(value).is_some_and(|min| min > 0.0) => continue,
+            _ => "gate_again_min must be a number of minutes above 0",
         };
         out.push(format!("{id}: step {}: {wrong}", name(step)));
     }

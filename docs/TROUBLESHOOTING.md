@@ -1,5 +1,7 @@
 # When something is in the way
 
+How a goal gets parked and how you hear of it is in [Running a queue](OPERATING.md#when-a-goal-waits-for-a-person).
+
 ## Dealing with a parked goal
 
 Look at the worker in its terminal, then choose:
@@ -60,7 +62,7 @@ The timeout applies to each step, and starts again with each new request and wit
 - `wait` learns from the log. If pefleet is killed in the moment between a change of the queue and its line in the log, `wait` does not report that change. The goals that wait for a person are in its event `timeout` and in `list` all the same.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
-- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. Goals for different repositories in one queue wait for each other there too.
+- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. With [`gate_again_min`](PIPELINES.md#back-to-the-gate), a goal that a check has parked in `land` does so only for some minutes. Goals for different repositories in one queue wait for each other there too.
 - `land` stops if the trunk is checked out in a worktree other than the main checkout.
 - A worker that wants to can open a gate, for example with `pefleet approve`, or by moving the trunk, with which [`gate/docs` and `gate/small`](GATES.md#shipped-conditions) compare. Nothing here stops an agent that works against you.
 - If a gate opens by itself just before you type `approve`, and the next step is a gate too, you approve that one. The answer of `approve` names the gate.
