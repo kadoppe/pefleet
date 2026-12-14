@@ -44,6 +44,8 @@
 
 `approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
 
+A command refuses a word too many or an option that it does not know before it does anything, shows its usage or the right command, and ends with 1. So `pefleet stop search` does not stop the daemon, but says how to end a single goal. An empty word after an ID does not count. `orchestrate` passes all its words on to the agent.
+
 Options of `add`:
 
 | Option | Meaning |
@@ -89,7 +91,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 - The text has to be in UTF-8. If the file is missing, empty or not text, the command says so and changes nothing. Empty lines at the end do not count.
 - A text can have at most 100,000 bytes, also one in the command. [The whole request](TROUBLESHOOTING.md#a-request-that-is-too-long) has a limit too.
 - A text in the command has to be one argument, so put it in quotes. `pefleet continue search go on` is refused, and the answer has the right command.
-- A prompt that only begins with these words, such as `"--prompt-file is slow"`, is still a prompt. `-` alone is none: only `reject` takes it for standard input.
+- A prompt that only begins with these words, such as `"--prompt-file is slow"`, is still a prompt. A text that is nothing but an option, such as `--force` or `-h`, is refused. `-` alone is none: only `reject` takes it for standard input.
 - pefleet 0.8.0 and older do not have this option. There, `add` refuses it, but `continue` sends the word `--prompt-file` to the worker.
 
 ### `check` or `doctor`?

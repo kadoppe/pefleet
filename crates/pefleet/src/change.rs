@@ -10,7 +10,7 @@ use crate::engine::{Engine, Failure, Refused, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text, need_queue,
+    Done, Options, PROMPT_FILE, explained, failure, finish, is_option, need_one_text, need_queue,
     pipeline_file, read_pipeline, separated, text_from, told, until_option,
 };
 use crate::place::logical;
@@ -82,13 +82,17 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
     let (mut after, mut not_after) = (Vec::new(), Vec::new());
     let (mut prompt, mut place, mut steps, mut pipeline) = (None, None, None, None);
     let mut from_file = None;
-    let mut options = Options::of(options);
+    let mut options = Options::of(options, USAGE);
     while let Some(option) = options.pop() {
         match option {
             "--after" => after.extend(names(options.value_of(option)?)),
             "--not-after" => not_after.extend(names(options.value_of(option)?)),
             "--prompt" => {
-                prompt = Some(options.value_of(option)?);
+                let text = options.value_of(option)?;
+                if is_option(text) {
+                    return options.without_value(option);
+                }
+                prompt = Some(text);
                 let (before, rest) = words.split_at(words.len() - options.left() - 1);
                 let (text, rest) = until_option(rest);
                 let before = [&["change"], before].concat();
@@ -102,7 +106,7 @@ fn wish(settings: &Settings, words: &[&str]) -> Result<Wish, Failure> {
                 steps = Some(read_pipeline(settings, name)?);
                 pipeline = pipeline_file(settings, name).map(|file| (name.to_string(), file));
             }
-            _ => return told(format!("unknown option: {option}")),
+            _ => return options.unknown(option),
         }
     }
     let prompt = text_from(settings, prompt, from_file, "prompt")?;

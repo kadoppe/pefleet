@@ -45,6 +45,7 @@ $ pefleet reject nobody x
 (exit code 1)
 $ pefleet reject g x --nope
 ! pefleet: unknown option: --nope
+! usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]
 (exit code 1)
 $ pefleet reject g
 ! pefleet: usage: reject <id> <feedback, or - to read standard input>|--prompt-file FILE [--to STEP]

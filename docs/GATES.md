@@ -166,7 +166,7 @@ A verdict has these keys:
 
 | Key | Meaning |
 |---|---|
-| `goal`, `gate`, `since` | Which stop the verdict is for. Copy them from `gates`. Required |
+| `goal`, `gate`, `since` | Which stop the verdict is for. Copy them from `gates`. `PEFLEET_STEP_STARTED_AT` in a watcher is another time, and a verdict with it is ignored. Required |
 | `commit` | The commit that was reviewed, with its full name as in `gates`. If the branch of the goal is at another one when the verdict is applied, or git cannot say where it is, the verdict changes nothing. If git does not answer at all within 60 seconds, the verdict waits for the next round. Without it, or with `null`, the verdict counts for whatever is on the branch by then |
 | `verdict` | `approve` or `reject`. Required |
 | `feedback` | What to fix. Required for `reject` |

@@ -69,7 +69,7 @@ vendor/cache/
 - **It counts only as it is committed on the base branch, and once you have allowed it** with [`pefleet allow`](TEAM.md#sharing-with-a-team). That also shows which files it names at the moment. Until then nothing is copied because of it. `add`, `start`, `run` and `check` mention that, but no work stops.
 - **Only files that git ignores are copied.** A directory that matches is copied with its contents. Links are copied as links.
 - **In a directory that is ignored as a whole, only the patterns that name this directory match.** So `**/.env` does not reach into `node_modules`. `vendor/**/config.json` reaches into an ignored `vendor`, and `**/.claude/skills/*.md` into each ignored `.claude`. But `config/**/*.key` does not reach into an ignored `config/secrets`: write `config/secrets/*.key`.
-- **Never copied because of a pattern:** other repositories and worktrees inside of yours, except for bare ones, and the directory of the queue. And what the new worktree would not ignore, because the branch that it starts from has another `.gitignore`.
+- **Never copied because of a pattern:** other repositories and worktrees inside of yours, except for bare ones, and the directory of the queue.
 - If you also use [Orca](https://orca.dev/docs/model/orca-yaml), write only plain paths. It skips patterns.
 
 **For yourself,** list more files or directories in a setting, or for one goal:
@@ -84,9 +84,16 @@ pefleet add tags-api "Implement the API for tags" --copy vendor-cache
 
 - Write paths relative to the top of the repository. Patterns do not work here. A directory is copied with its contents.
 - They add to what `.worktreeinclude` names. Neither takes anything away from the other.
-- A path is copied only if it exists in the original checkout, git ignores it, and the worktree does not have it yet. A file that git does not ignore could end up in the worker's commits.
+- A path is copied only if it exists in the original checkout, git ignores it there, and the worktree does not have it yet.
 - Absolute paths, paths with `..` and anything in `.git` are never copied. `add --copy` refuses them.
-- A path that cannot be copied does not stop the goal. The log and the goal's `copy_skipped` say why.
+
+**For both,** git also has to ignore the copy in the new worktree, or a worker could commit your `.env`. What counts there is the `.gitignore` of the branch that the goal starts from, and that can be another one than in your checkout, for example if you have not committed a new line yet.
+
+- **A path that cannot be copied does not stop the goal.** The worker starts without it. The log and the goal's `copy_skipped` say why.
+- **To have a file copied whatever the branch says,** add it to `.git/info/exclude` in your main checkout. It has the syntax of `.gitignore`, counts for all worktrees and branches of the repository, and is never committed. Only a line with `!` in the `.gitignore` of a branch goes before it. Files are copied only into new worktrees, so for a goal that has started without the file, copy it by hand.
+- **A directory has to be ignored itself,** as with `cache/`. With `cache/*`, a line such as `!cache/keep` could take some of it back.
+- **Not copied either:** a `.gitignore` that has lines with `!`, unless its directory is ignored itself, because git could stop ignoring other copies. The same goes for what is behind a link in the new worktree.
+- pefleet looks at this once, when it copies. If the worker then changes `.gitignore`, or goes to a branch with another one, git can show the file. A line in `.git/info/exclude` helps there too.
 
 Files are copied only into a newly created worktree. The agent can read everything you copy. Keep that in mind for files with secrets.
 
