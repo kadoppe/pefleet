@@ -14,5 +14,6 @@ mod goals;
 mod issues;
 mod landing;
 mod orca;
+mod real_run;
 mod top;
 mod worktrees;

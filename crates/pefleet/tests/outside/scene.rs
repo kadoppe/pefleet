@@ -195,6 +195,18 @@ impl Scene {
         (running.0.wait().unwrap().code(), said)
     }
 
+    /// `tests/real-run.sh` for this terminal, as a person calls it who has settings and a queue of their own. Their home
+    /// is the directory of the test.
+    pub fn real_run(&self, options: &[&str]) -> Command {
+        let mut command = self.command(root().join("tests/real-run.sh"));
+        command.arg(self.terminal).args(options);
+        command
+            .env("PEFLEET_UNDER_TEST", under_test())
+            .env("HERDR_ENV", "1")
+            .env("HOME", &*self.stage.dir);
+        command
+    }
+
     fn pefleet(&self, line: &str) -> Command {
         let mut command = self.command(under_test());
         command.args(words(line));

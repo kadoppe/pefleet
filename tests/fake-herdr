@@ -18,6 +18,9 @@
 #   after-rename     the same, but it runs after the rename. If it fails, the answer is an error although the agent has the name
 #   down             if this file exists, agent get and workspace list fail
 #   unreachable      if this file exists, every call fails. The stand-ins for the other terminals know it too
+#   on-prompt        a script of the test that runs when a request has arrived, in the directory of the agent and with the token as
+#                    its argument. It plays what the agent does before it goes on as in behavior/<name>
+#   open/<workspace> a workspace that was made and not closed
 #   on-close         a script of the test that runs before a place is closed. If it fails, the place stays. The same
 #   hang             if this file exists, workspace list never answers
 #   silent/<name>    agent get or agent read never answers about this agent, whichever word is in the file
@@ -47,7 +50,7 @@
 set -u
 STUB="${STUB:?STUB is not set}"
 # A test may have created some of them
-for d in agents out cwd behavior panes pane screen; do [ -d "$STUB/$d" ] || mkdir -p "$STUB/$d"; done
+for d in agents out cwd behavior panes pane screen open; do [ -d "$STUB/$d" ] || mkdir -p "$STUB/$d"; done
 call="$*"; printf '%s\n' "${call%%$'\n'*}" >> "$STUB/calls.log"
 err() { echo "{\"error\":{\"code\":\"$1\",\"message\":\"stub\"}}" >&2; exit 1; }
 [ ! -f "$STUB/unreachable" ] || err server_unavailable
@@ -76,18 +79,21 @@ case "${1:-} ${2:-}" in
   "workspace list")
     [ ! -f "$STUB/hang" ] || exec sleep 60
     [ ! -f "$STUB/down" ] || err server_unavailable
-    echo '{"result":{"workspaces":[]}}' ;;
+    spaces=""
+    for f in "$STUB"/open/*; do [ ! -e "$f" ] || spaces="$spaces,{\"workspace_id\":\"${f##*/}\"}"; done
+    echo "{\"result\":{\"workspaces\":[${spaces#,}]}}" ;;
   "workspace create")
     n=$(( $(cat "$STUB/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$STUB/n"
     cwd=""; shift 2
     while [ $# -gt 0 ]; do case "$1" in --cwd) cwd="$2"; shift 2 ;; --label) shift 2 ;; *) shift ;; esac; done
-    echo "$cwd" > "$STUB/panes/w$n:p1"
+    echo "$cwd" > "$STUB/panes/w$n:p1"; : > "$STUB/open/w$n"
     echo "{\"result\":{\"workspace\":{\"workspace_id\":\"w$n\"},\"root_pane\":{\"pane_id\":\"w$n:p1\"}}}" ;;
   "worktree open")
     [ ! -f "$STUB/no-worktree-open" ] || err worktree_not_supported
     echo '{"result":{"already_open":true}}' ;;
   "workspace close")
     [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || err close_failed
+    rm -f "$STUB/open/$3" 2>/dev/null
     echo '{"result":{"type":"ok"}}' ;;
   "tab rename")
     [ ! -f "$STUB/no-tab-rename" ] || err tab_not_found
@@ -150,6 +156,7 @@ case "${1:-} ${2:-}" in
     [ -n "$token" ] || token=$(cat "$STUB/token.$name" 2>/dev/null)
     printf '❯ %s\n' "$text" >> "$STUB/out/$name"
     cwd=$(cat "$STUB/cwd/$name")
+    [ ! -f "$STUB/on-prompt" ] || (cd "$cwd" && bash "$STUB/on-prompt" "$token")
     case "$b" in
       make:*) mkdir -p "$(dirname "$cwd/${b#make:}")"; echo made > "$cwd/${b#make:}" ;;
       commit:*) f="${b#commit:}"; mkdir -p "$(dirname "$cwd/$f")"; echo "made by $name" > "$cwd/$f"
