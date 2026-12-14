@@ -2279,7 +2279,7 @@ test_done_during_a_check_stands() {
     during_check tick p "done" a
     eq "done" "$(status a)" "after $end"; eq null "$(field a .step)"
     sent=$((sent + 1)); eq "$sent" "$(calls '^agent prompt pf-a')" "nothing more is sent after $end"
-    quiet p rm a
+    quiet p rm a; rm "$STUB/agents/pf-a"   # in Orca, a new goal of this name does not start beside the old agent
   done
 }
 

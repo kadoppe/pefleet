@@ -121,7 +121,7 @@ create() {
 }
 
 send() {
-  local before lines st draft=""
+  local before lines st arrived draft=""
   is_there "$handle" || refuse terminal_not_writable
   if ! runs "$handle" || [ -f "$STUB/behind/$handle" ]; then
     printf '%s\n' "$typed" >> "$STUB/typed-into-a-shell"
@@ -130,9 +130,9 @@ send() {
   [ -n "$enter" ] || { echo "stub: no --enter" >&2; exit 2; }
   if [ -f "$STUB/draft/$handle" ]; then draft=$(<"$STUB/draft/$handle"); fi
   before=$(wc -l < "$STUB/out/$NAME")
-  "$HERE/fake-herdr" agent prompt "$NAME" "$draft$typed" >/dev/null 2>&1 || true
+  arrived=""; ! "$HERE/fake-herdr" agent prompt "$NAME" "$draft$typed" >/dev/null 2>&1 || arrived=1
   first_line "$STUB/behavior/$NAME" || true
-  if [ "$LINE" != nodeliver ]; then
+  if [ -n "$arrived" ] && [ "$LINE" != nodeliver ]; then
     # shellcheck disable=SC2016  # $text is a variable of jq
     report "$handle" '{hook_event_name: "UserPromptSubmit",
       prompt: "<pasted_content id=\"1\">\n\($text)\n</pasted_content id=\"1\">"}' "$draft$typed"
