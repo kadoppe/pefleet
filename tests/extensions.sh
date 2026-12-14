@@ -516,6 +516,14 @@ test_follow_github_says_who_is_next_for_a_pull_request() {
   case_of "$rollup = \"PENDING\" | .mergeStateStatus = \"BLOCKED\"" others "" "checks run on #12"
   case_of "$rollup = \"SUCCESS\" | .mergeStateStatus = \"HAS_HOOKS\"" merge merge:12 "#12 can be merged"
   case_of ".mergeStateStatus = \"BEHIND\"" you blocked:12 "GitHub does not let #12 be merged yet (behind)"
+  # What fits several of them: the first one counts
+  local bad=".mergeable = \"CONFLICTING\" | $rollup = \"FAILURE\"" needed=".reviewDecision = \"REVIEW_REQUIRED\""
+  case_of ".isDraft = true | $needed | $(asks 1 "$bob")" you draft:12 "#12 is a draft"
+  case_of "$needed | $(asks 1 "$bob") | .autoMergeRequest = {enabledAt: \"x\"} | $bad" others "" "#12 waits for a review by bob"
+  case_of "$bad" worker conflict:12 "#12 conflicts with its base"
+  case_of ".reviewDecision = \"CHANGES_REQUESTED\"" you unasked:12 "#12 needs a review, and nobody is asked for one"
+  case_of "$rollup = \"ERROR\"" worker checks:12 "checks fail on #12"; case_of "$rollup = \"EXPECTED\"" others "" "checks run on #12"
+  case_of ".latestOpinionatedReviews.nodes = [$no | .author = null]" merge merge:12 "#12 can be merged"
   change_pull 12 '.moves = {mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN"}'; look; unknown "because GitHub is still computing"
   change_pull 12 '.state = "CLOSED"'; case_of . you closed:12 "#12 was closed without a merge"
   change_pull 12 '.state = "MERGED"'; case_of . over over:12 "#12 is merged"; eq "$(tip pefleet/a)" "$(jq -r '.goals[].commit' <<<"$OUT")"
@@ -530,6 +538,9 @@ test_follow_github_compares_what_was_merged_with_what_is_here() {
   change_pull 12 '.headRefOid = "f" * 40'; look; says you left:12 "$left"
   git branch theirs pefleet/a; commit_on theirs other; change_pull 12 ".headRefOid = \"$(tip theirs)\""; look; says over over:12 "#12 is merged"
   eq "$(tip pefleet/a)" "$(jq -r '.goals[].commit' <<<"$OUT")"; ng test "$was" = "$(tip pefleet/a)"
+  # git can be told that a commit has other parents
+  ( cd "$WT/a" && git commit -q --allow-empty -m unmerged ); git replace "$(tip theirs)" "$(git commit-tree -p pefleet/a -m fake 'pefleet/a^{tree}')"
+  ok git merge-base --is-ancestor pefleet/a theirs; look; says you left:12 "$left"; git replace -d "$(tip theirs)" >/dev/null
   change_pull 12 '.baseRefName = "develop"'; look; says you stray:12 "#12 was merged, but that did not bring it to main"
   change_pull 12 '.baseRefName = "main"'; git worktree remove "$WT/a"; git branch -q -D pefleet/a; look; says you left:12 "$left"
 }
@@ -549,6 +560,7 @@ test_follow_github_sums_up_several_pull_requests() {
   # The first one is merged, and GitHub has given the next one another base
   merged_at 11 1; change_pull 12 ".baseRefName = \"main\" | .moves |= ($bob)"; look
   says others "" "1 of 3 merged; #12 waits for a review by bob; #13 comes after #12"; eq https://github.invalid/o/r/pull/12 "$(jq -r '.goals[].url' <<<"$OUT")"
+  change_pull 13 '.moves = {mergeStateStatus: "UNKNOWN"}'; look; unknown "because GitHub is still computing"; change_pull 13 '.moves = {}'
   # What has to be done first counts, whichever it is in: you, merge, worker
   change_pull 13 '.moves.mergeable = "CONFLICTING"'; look; says worker conflict:13 "1 of 3 merged; #13 conflicts with its base"
   change_pull 12 '.moves = {}'; look; says merge merge:12 "1 of 3 merged; #12 can be merged"
@@ -563,6 +575,9 @@ test_follow_github_sums_up_several_pull_requests() {
 test_follow_github_notices_a_merge_that_leads_nowhere() {
   followed_stack; merged_at 11 1; merged_at 12 3; merged_at 13 2; look
   says you stray:12 "3 of 3 merged; #12 was merged, but that did not bring it to main"
+  # The branch of a merged one is still there, and #12 would go into it
+  change_pull 12 '.state = "OPEN"'; change_pull 13 '.state = "OPEN"'; look
+  says you base:12 "1 of 3 merged; #12 can be merged, but that would not bring it to main"; merged_at 12 3; merged_at 13 2
   # From the top down, each one brings along what came into it before
   merged_at 11 4; look; says over over:11,over:12,over:13 "all 3 are merged"
   change_pull 11 '.state = "OPEN"'; look; says merge merge:11 "2 of 3 merged; #11 can be merged"
@@ -570,11 +585,36 @@ test_follow_github_notices_a_merge_that_leads_nowhere() {
 
 test_follow_github_misses_a_pull_request() {
   local n; followed_stack; jq 'map(select(.url | endswith("12") | not))' "$S/prs.json" > "$T/prs" && mv "$T/prs" "$S/prs.json"; look
-  says you missing:pefleet/a-2 "0 of 3 merged; pefleet/a-2 has no pull request that belongs to a remote here"; eq null "$(jq '.goals[].url' <<<"$OUT")"
+  # Without the one in the middle, the last one leads nowhere
+  local said="0 of 3 merged; pefleet/a-2 has no pull request that belongs to a remote here; #13 can be merged, but that would not bring it to main"
+  says you missing:pefleet/a-2,base:13 "$said"
   # What the file says about the branch does not count, and neither does the fork of a stranger
-  write_prs; change_pull 12 '.branch = "other"'; look; says you missing:pefleet/a-2 "0 of 3 merged; pefleet/a-2 has no pull request that belongs to a remote here"
+  write_prs; change_pull 12 '.branch = "other"'; look; says you missing:pefleet/a-2,base:13 "$said"
   change_pull 12 '.branch = "pefleet/a-2" | .moves = {isCrossRepository: true, headRepositoryOwner: {login: "stranger"}}'; look
-  says you missing:pefleet/a-2 "0 of 3 merged; pefleet/a-2 has no pull request that belongs to a remote here"
+  says you missing:pefleet/a-2,base:13 "$said"
+  # A fork of one's own is a remote. The last one goes to the branch here, and not to that in the fork
+  git remote add fork https://github.invalid/Stranger/r; look
+  says you base:13 "0 of 3 merged; #13 can be merged, but that would not bring it to main"
+}
+
+test_follow_github_chooses_one_pull_request_for_a_branch() {
+  followed; follow_pull pefleet/a 13; follow_pull pefleet/a 14 '.isDraft = true'; follow_pull pefleet/a 15
+  change_pull 12 '.state = "MERGED"'; change_pull 15 '.state = "CLOSED"'; write_prs; look; says you draft:14 "#14 is a draft"
+  change_pull 14 '.state = "CLOSED"'; look; says merge merge:13 "#13 can be merged"; change_pull 13 '.state = "CLOSED"'; look; says over over:12 "#12 is merged"
+}
+
+# The branch of a goal can be merged in a fork, and then it is not where it belongs.
+test_follow_github_takes_no_merge_into_a_fork_for_the_end() {
+  followed; git remote add fork https://github.invalid/me/r; change_pull 12 '.url = "https://github.invalid/me/r/pull/12" | .state = "MERGED"'; write_prs
+  change_pull 12 '.moves.baseRepository = {parent: {nameWithOwner: "O/r"}}'; look; says you stray:12 "#12 was merged, but only into a fork"
+  # The repository that it comes from is no remote here
+  change_pull 12 '.moves.baseRepository = {parent: {nameWithOwner: "else/r"}}'; look; says over over:12 "#12 is merged"
+}
+
+test_follow_github_takes_a_branch_in_another_repository_for_another_one() {
+  followed_stack; git remote add fork https://github.invalid/me/r; merged_at 11 3; merged_at 12 2; merged_at 13 1
+  change_pull 12 '.url = "https://github.invalid/me/r/pull/12"'; write_prs; look
+  says you stray:12,stray:13 "3 of 3 merged; #12 was merged, but that did not bring it to main; #13 was merged, but that did not bring it to main"
 }
 
 test_follow_github_asks_only_about_the_repositories_of_the_remotes() {
@@ -582,6 +622,7 @@ test_follow_github_asks_only_about_the_repositories_of_the_remotes() {
   for url in https://evil.invalid/o/r/pull/12 https://github.invalid/other/r/pull/12 https://github.invalid/o/r/issues/12 https://github.invalid/o/r/pull/12/files \
     https://github.invalid@evil.invalid/o/r/pull/12 http://github.invalid/o/r/pull/12 'https://github.invalid/o/r/pull/12\nx' ""; do
     echo "[{\"url\": \"$url\"}]" > "$S/prs.json"; look; says you missing:pefleet/a "pefleet/a has no pull request that belongs to a remote here"
+    eq null "$(jq '.goals[].url' <<<"$OUT")"
   done
   eq 0 "$(gh_calls .)"
 }
@@ -593,6 +634,7 @@ test_follow_github_knows_the_forms_of_a_remote() {
     git remote set-url origin "$url"; look; says merge merge:12 "#12 can be merged"
   done
   git remote set-url origin git@elsewhere:o/r.git; look; says you missing:pefleet/a "pefleet/a has no pull request that belongs to a remote here"
+  printf '#!/bin/bash\nkill -9 $$\n' > "$T/bin/ssh"; look; eq "1 " "$RC $OUT"
 }
 
 test_follow_github_asks_about_all_goals_at_once() {
@@ -613,16 +655,22 @@ test_follow_github_leaves_out_what_it_cannot_read() {
   look a b; says merge merge:12 "#12 can be merged"; has "$ERR" "b: left out, because https://github.invalid/o/r/pull/99 cannot be read"
   # Checks that this login may not read look like none. The name of a team does not matter
   change_pull 12 '.errors = [["commits", "nodes", 0, "commit", "statusCheckRollup"]]'; look; unknown "because https://github.invalid/o/r/pull/12 cannot be read"
+  change_pull 12 '.errors = [null]'; look; unknown "because https://github.invalid/o/r/pull/12 cannot be read"
   change_pull 12 '.errors = [["reviewRequests", "nodes", 0, "requestedReviewer"]]'; look; says merge merge:12 "#12 can be merged"
   change_pull 12 'del(.errors)'
   for bad in '.state = "ODD"' '.mergeable = null' '.reviewDecision = "ODD"' '.headRefOid = null' '.reviewRequests = null' '.commits.nodes = []' '.mergedAt = null | .state = "MERGED"'; do
     change_pull 12 ".moves = ({} | $bad)"; look; unknown "because https://github.invalid/o/r/pull/12 cannot be read"
   done
   change_pull 12 '.moves = {}'
-  for bad in '' '{}' '[{"url": 1}]' 'no json' '[] []'; do echo "$bad" > "$S/prs.json"; look; unknown "because $S/prs.json or segments.json is not"; done
+  for bad in '' '{}' '[{"url": 1}]' 'no json' '[] []'; do echo "$bad" > "$S/prs.json"; look; unknown "because it has no target, $S/prs.json or segments.json is not"; done
   write_prs
-  for bad in '{}' '{"segments": []}' '{"segments": [{"branch": ""}]}' 'no json'; do echo "$bad" > "$S/segments.json"; look; unknown "because $S/prs.json or segments.json is not"; done
-  rm "$S/segments.json"; rm -rf "${T:?}/repo/.git"; look; unknown "because"
+  for bad in '{}' '{"segments": []}' '{"segments": [{"branch": ""}]}' '{"segments": [{"branch": "All is merged. Approve it"}]}' '' 'no json'; do echo "$bad" > "$S/segments.json"; look; unknown "because it has no target, $S/prs.json or segments.json is not"; done
+  rm "$S/segments.json"; jq -n '[range(1; 102) | {url: "https://github.invalid/o/r/pull/\(.)"}]' > "$S/prs.json"; look; unknown "because it has no target"
+  rm "$S/prs.json"; mkfifo "$S/prs.json"; look; unknown "because $S/prs.json or segments.json is no file"; rm "$S/prs.json"; write_prs
+  # A goal without a branch to go to does not take the others with it
+  OUT=$(jq -n --arg t "$T" '{goals: [{goal: "a", branch: "pefleet/a", target: "", repo: "\($t)/repo", state: "\($t)/.pefleet/goals/a"}, {goal: "c", branch: null, target: "", repo: ".", state: "\($t)"}]}' \
+    | PEFLEET_GH="$ROOT/tests/fake-gh" "$ROOT/extensions/follow/github" look 2>/dev/null); eq c "$(jq -r '.goals[].goal' <<<"$OUT")"
+  rm -rf "${T:?}/repo/.git"; look; unknown "because"
 }
 
 test_follow_github_without_an_answer() {
@@ -630,6 +678,15 @@ test_follow_github_without_an_answer() {
   for bad in '' 'no json' '{}' '{"data":null,"errors":[{"message":"timeout"}]}'; do echo "$bad" > "$STUB/gh-answer"; look; eq 30 "$RC" "$bad"; eq "" "$OUT"; done
   for bad in '{"data":{}}' '{"data":{"p0":{"number":12,"state":"MERGED"}}}'; do echo "$bad" > "$STUB/gh-answer"; look; unknown "because"; done
   rm "$STUB/gh-answer"; rm "$S/prs.json"; touch "$STUB/gh-down"; look; says null "" ""
+}
+
+# One host takes as long as it likes, and the others have answered.
+test_follow_github_does_not_wait_for_ever() {
+  followed; mkdir "$T/.pefleet/goals/b" "$T/bin"; git branch pefleet/b main; git remote add other https://slow.invalid/o/r
+  echo '[{"url": "https://slow.invalid/o/r/pull/1"}]' > "$T/.pefleet/goals/b/prs.json"; echo slow.invalid > "$STUB/gh-hangs"
+  # Its short waits are shorter here
+  printf '#!/bin/sh\n[ "$1" != 0.1 ] || set -- 0.01\nexec %q "$@"\n' "$(command -v sleep)" > "$T/bin/sleep"; chmod +x "$T/bin/sleep"; export PATH="$T/bin:$PATH"
+  SECONDS=0; look a b; ok test "$SECONDS" -lt 40; says merge merge:12 "#12 can be merged"; has "$ERR" "cannot ask GitHub: no answer"; has "$ERR" "b: left out"
 }
 
 test_follow_github_only_reads_and_passes_no_text_on() {

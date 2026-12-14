@@ -29,8 +29,8 @@
 # where to look. The branches are those in segments.json, or that of the goal if there is no such file.
 set -uo pipefail
 : "${PEFLEET_GH:=gh}"
-# git would fetch a commit that is missing in a partial clone.
-export GIT_NO_LAZY_FETCH=1
+# git would fetch a commit that is missing in a partial clone. And refs/replace can give a commit other parents.
+export GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
 fail() { echo "$*" >&2; exit 1; }
 [ "${1:-}" = look ] || fail "usage: github look, with the question as JSON on standard input"
 # shellcheck disable=SC2086  # several processes
@@ -42,9 +42,8 @@ left_out() { echo "$1: left out, $2" >&2; }
 cat >"$dir/question"
 # Line by line is how the paths get into bash, so none of them may have a line break.
 jq -s -e 'length == 1 and (.[0].goals | type == "array" and all(.[]; type == "object"
-    and all(.goal, .state, .repo, .target; type == "string" and . != "" and (test("[[:cntrl:]]") | not))
-    and (.branch | . == null or type == "string")))' "$dir/question" >/dev/null 2>&1 \
-  || fail "the question has to be {\"goals\": [...]}, and each goal needs goal, state, repo and target"
+    and all(.goal, .state, .repo; type == "string" and . != "" and (test("[[:cntrl:]]") | not))))' "$dir/question" >/dev/null 2>&1 \
+  || fail "the question has to be {\"goals\": [...]}, and each goal needs goal, state and repo"
 
 # --- What is here -------------------------------------------------------------------------------------------------
 # Of each repository: where its remotes are, and the commits of its branches. All later questions are about these
@@ -59,7 +58,8 @@ while IFS= read -r repo; do
   : >"$dir/hosts"
   while IFS= read -r host; do
     [ -n "$host" ] || continue
-    name=$(ssh -G "$host" 2>/dev/null </dev/null | sed -n 's/^hostname //p')
+    name=$(ssh -G "$host" 2>/dev/null </dev/null); not_killed "$?"
+    name=$(sed -n 's/^hostname //p' <<<"$name")
     printf '%s %s\n' "$host" "${name:-$host}" >>"$dir/hosts"
   done <<<"$(sed -nE -e 's|^[^[:space:]]+[[:space:]]+ssh://([^/@]*@)?([A-Za-z0-9][A-Za-z0-9._-]*)[:/].*|\2|p' \
     -e 's|^[^[:space:]]+[[:space:]]+([^/@:]*@)?([A-Za-z0-9][A-Za-z0-9._-]*):[^/].*|\2|p' "$dir/remotes" | sort -u)"
@@ -85,21 +85,25 @@ while IFS= read -r goal && IFS= read -r state; do
     jq -n -c --argjson at "$at" '{$at, nothing: true}' >>"$dir/goals" || exit 1
     continue
   fi
-  [ -s "$segments" ] || segments=/dev/null
-  jq -n -c --argjson at "$at" --slurpfile question "$dir/question" --slurpfile repos "$dir/repos" --slurpfile prs "$prs" --slurpfile segments "$segments" '
-    def name: type == "string" and . != "" and (test("[[:cntrl:]]") | not);
+  # Neither may make jq wait, as a pipe would.
+  if [ ! -f "$prs" ] || { [ -e "$segments" ] && [ ! -f "$segments" ]; }; then left_out "$goal" "because $prs or segments.json is no file"; continue; fi
+  split=true; [ -e "$segments" ] || { split=false; segments=/dev/null; }
+  jq -n -c --argjson at "$at" --argjson split "$split" --slurpfile question "$dir/question" --slurpfile repos "$dir/repos" --slurpfile prs "$prs" --slurpfile segments "$segments" '
+    # What git allows in a branch, roughly. A sentence is none, and agents read this name in the text.
+    def name: type == "string" and test("^[^[:space:][:cntrl:]~^:?*\\[\\\\]{1,200}$") and (test("[[:space:]]") | not);
     $question[0].goals[$at] as $goal | ([$repos[] | select(.repo == $goal.repo)][0] // error("no repository")) as $repo
-    | (if $segments == [] then [$goal.branch] else [$segments[].segments[].branch] end) as $branches
-    | if ($segments | length) > 1 or $branches == [] or (all($branches[], $goal.branch; name) | not) then error("no branches")
+    | (if $split | not then [$goal.branch] else [$segments[].segments[].branch] end) as $branches
+    | if ($split and ($segments | length) != 1) or $branches == [] or (all($branches[], $goal.branch, $goal.target; name) | not) then error("no branches")
       elif ($prs | length) != 1 or ($prs[0] | type) != "array" or (all($prs[0][]; type == "object" and (.url | type) == "string") | not) then error("no list")
-      else {$at, goal: $goal.goal, branch: $goal.branch, target: $goal.target, repo: $goal.repo, split: ($segments != []), tips: $repo.tips, $branches,
-        owners: ($repo.remotes | map(split("/")[1]) | unique), urls: []} end
+      elif ($prs[0] | length) > 100 then error("too many")
+      else {$at, goal: $goal.goal, branch: $goal.branch, target: $goal.target, repo: $goal.repo, $split, tips: $repo.tips, $branches,
+        owners: ($repo.remotes | map(split("/")[1]) | unique), remotes: $repo.remotes, urls: []} end
     | reduce ($prs[0] | map(.url) | unique[]) as $url (.;
         ([$url | select(test("[[:space:]]") | not) | capture("^https://(?<host>[A-Za-z0-9.-]+(:[0-9]+)?)/(?<path>[A-Za-z0-9_-]+/[A-Za-z0-9._-]+)/pull/[1-9][0-9]{0,8}$")][0]) as $to
         | if $to != null and ("\($to.host)/\($to.path)" | ascii_downcase | IN($repo.remotes[])) then .urls += [$url] else . end)' \
     >>"$dir/goals" 2>/dev/null
   code=$?; not_killed "$code"
-  [ "$code" -eq 0 ] || left_out "$goal" "because $state/prs.json or segments.json is not as expected, or $(jq -r --argjson at "$at" '.goals[$at].repo' "$dir/question") is no repository"
+  [ "$code" -eq 0 ] || left_out "$goal" "because it has no target, $prs or segments.json is not as expected, or its repository cannot be read"
 done <<<"$goals"
 
 # --- What GitHub says -----------------------------------------------------------------------------------------------
@@ -109,7 +113,7 @@ jq -s -r '[.[].urls // [] | .[]] | unique | group_by(split("/")[2])[] | range(0;
 # No name of a team: GitHub refuses the whole query if the login may not read it.
 # shellcheck disable=SC2016
 fields='fragment moves on PullRequest { number state isDraft headRefName headRefOid baseRefName mergedAt reviewDecision mergeable mergeStateStatus
-  isCrossRepository headRepositoryOwner { login } isInMergeQueue autoMergeRequest { enabledAt }
+  isCrossRepository headRepositoryOwner { login } baseRepository { parent { nameWithOwner } } isInMergeQueue autoMergeRequest { enabledAt }
   reviewRequests(first: 20) { totalCount nodes { requestedReviewer { ... on User { login } ... on Bot { login } ... on Mannequin { login } } } }
   latestOpinionatedReviews(first: 20, writersOnly: true) { nodes { state submittedAt author { login } } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }'
@@ -125,8 +129,17 @@ while read -r host urls; do
     >"$dir/answer.$n" 2>"$dir/err.$n" </dev/null &
   pids="$pids $!"; running="$pids"; n=$((n + 1))
 done <"$dir/queries"
+# pefleet waits 20 seconds for all of this. One host that does not answer must not take the others with it, so end
+# what still runs after about 15.
+for ((i = 0; i < 140; i++)); do
+  running=""; for pid in $pids; do ! kill -0 "$pid" 2>/dev/null || running="$running $pid"; done
+  [ -n "$running" ] || break
+  sleep 0.1
+done
+# shellcheck disable=SC2086
+[ -z "$running" ] || kill $running 2>/dev/null
 # gh also fails if only a part of the answer is missing, so what it has printed decides.
-for pid in $pids; do wait "$pid"; done; running=""
+for pid in $pids; do wait "$pid" 2>/dev/null; done; running=""
 
 # One line for each pull request that can be read: {url, pr}. If GitHub could not give a part of one, such as its
 # checks, that looks like there being none, and so the whole pull request does not count. Only the name of a
@@ -135,7 +148,7 @@ for pid in $pids; do wait "$pid"; done; running=""
 for ((i = 0; i < n; i++)); do
   jq -s -e 'length == 1 and (.[0].data | type) == "object"' "$dir/answer.$i" >/dev/null 2>&1
   code=$?; not_killed "$code"
-  if [ "$code" -ne 0 ]; then echo "cannot ask GitHub: $(tail -1 "$dir/err.$i")" >&2; continue; fi
+  if [ "$code" -ne 0 ]; then echo "cannot ask GitHub: $(grep . "$dir/err.$i" | tail -1 | grep . || echo "no answer")" >&2; continue; fi
   answered=1
   jq -c --rawfile urls "$dir/urls.$i" '
     def sound: type == "object" and (.number | type) == "number" and (.headRefOid | type == "string" and test("^[0-9a-f]{40,64}$"))
@@ -176,10 +189,11 @@ done <"$dir/merged"
 # And does the last segment have the same files as the branch of the goal?
 jq -r 'select(.unread == [] and .split and .prs[-1].pr.state == "MERGED") | [.tips[.branch], .tips[.branches[-1]]] as $tips
   | select(all($tips[]; . != null)) | .at, .repo, $tips[]' "$dir/chosen" >"$dir/last" || exit 1
-: >"$dir/whole"
+: >"$dir/whole"; : >"$dir/unsure"
 while IFS= read -r at && IFS= read -r repo && IFS= read -r goal && IFS= read -r last; do
-  goal=$(git -C "$repo" rev-parse -q --verify "$goal^{tree}") || fail "cannot read the branches in $repo"
-  last=$(git -C "$repo" rev-parse -q --verify "$last^{tree}") || fail "cannot read the branches in $repo"
+  if ! goal=$(git -C "$repo" rev-parse -q --verify "$goal^{tree}") || ! last=$(git -C "$repo" rev-parse -q --verify "$last^{tree}"); then
+    echo "$at" >>"$dir/unsure"; continue
+  fi
   [ "$goal" != "$last" ] || echo "$at" >>"$dir/whole"
 done <"$dir/last"
 
@@ -190,7 +204,7 @@ def who($total): if $total == 1 then .[0] // "a team"
   elif length == 0 then "\($total) teams"
   elif $total == 2 then "\(.[0]) and \(.[1] // "a team")"
   else "\(.[0]) and \($total - 1) others" end;
-def open_move($below): "#\(.number)" as $n
+def open_move($below; $target): "#\(.number)" as $n
   | [.reviewRequests.nodes[]?.requestedReviewer.login // empty] as $asked | .reviewRequests.totalCount as $total
   | [.latestOpinionatedReviews.nodes[]? | select(.author.login != null)] as $said
   | [$said[] | select(.state == "CHANGES_REQUESTED" and (.author.login | IN($asked[]) | not))] as $wants
@@ -209,23 +223,30 @@ def open_move($below): "#\(.number)" as $n
     elif $checks | IN("PENDING", "EXPECTED") then {next: "others", text: "checks run on \($n)"}
     elif .mergeStateStatus | IN("CLEAN", "HAS_HOOKS", "UNSTABLE") then
       if $below != null then {next: "others", text: "\($n) comes after #\($below)"}
+      elif .baseRefName != $target then {next: "you", news: "base:\(.number)", text: "\($n) can be merged, but that would not bring it to \($target)"}
       else {next: "merge", news: "merge:\(.number)", text: "\($n) can be merged"} end
     elif .mergeStateStatus == "UNKNOWN" then {next: "unknown"}
     else {next: "you", news: "blocked:\(.number)", text: "GitHub does not let \($n) be merged yet (\(.mergeStateStatus | ascii_downcase | gsub("[^a-z_]"; "")))"} end;
+def place: .url | split("/")[2:5] | join("/") | ascii_downcase;
 def judged($same; $whole): . as $goal | .prs as $all | .prs | to_entries[] | .key as $i | .value.branch as $branch | .value.pr as $pr
-  | [$all[] | select(.branch != $branch and .branch == $pr.baseRefName and .pr != null) | .pr][0] as $base
+  | [$all[] | select($pr != null and .pr != null and .branch != $branch and .branch == $pr.baseRefName) | .pr
+      | select(.isCrossRepository != true and place == ($pr | place))][0] as $base
   | {url: $pr.url} + (if $pr == null then {next: "you", news: "missing:\($branch)",
       text: "\($branch) has no pull request that belongs to a remote here"}
     elif $pr.state == "CLOSED" then {next: "you", news: "closed:\($pr.number)", text: "#\($pr.number) was closed without a merge"}
-    elif $pr.state == "OPEN" then $pr | open_move(if $base.state == "OPEN" then $base.number else null end)
+    elif $pr.state == "OPEN" then $pr | open_move(if $base.state == "OPEN" then $base.number else null end; $goal.target)
+    # Somebody can have a fork of their own as a remote, beside the repository that the work is meant for.
+    elif ($pr.baseRepository.parent.nameWithOwner // "") as $parent | $parent != "" and ("\($pr.url | split("/")[2])/\($parent)" | ascii_downcase | IN($goal.remotes[]))
+      then {next: "you", news: "stray:\($pr.number)", text: "#\($pr.number) was merged, but only into a fork"}
     # What went into the branch of another one gets further only if that one was merged after it, or still can be.
     elif $pr.baseRefName != $goal.target and ($base == null or ($base.state == "MERGED" and $base.mergedAt < $pr.mergedAt))
       then {next: "you", news: "stray:\($pr.number)", text: "#\($pr.number) was merged, but that did not bring it to \($goal.target)"}
     elif ("\($goal.at) \($branch)" | IN($same[]) | not) or ($goal.split and $i == ($all | length) - 1 and ($goal.at | IN($whole[]) | not))
       then {next: "you", news: "left:\($pr.number)", text: "#\($pr.number) was merged, but not with what is here"}
     else {next: "over", news: "over:\($pr.number)", text: "#\($pr.number) is merged"} end);
-def answer($name; $same; $whole): if .nothing then {goal: $name, next: null, text: "", url: null, news: [], commit: null}
+def answer($name; $same; $whole; $unsure): if .nothing then {goal: $name, next: null, text: "", url: null, news: [], commit: null}
   elif .unread != [] then {left_out: "because \(.unread[0]) cannot be read"}
+  elif .at | IN($unsure[]) then {left_out: "because git cannot read its branches"}
   else . as $goal | [judged($same; $whole)] as $each
     | if any($each[]; .next == "unknown") then {left_out: "because GitHub is still computing whether a pull request can be merged"}
       else ([("you", "merge", "worker", "others", "over") as $next | select(any($each[]; .next == $next)) | $next][0] // error("no move")) as $next
@@ -235,9 +256,9 @@ def answer($name; $same; $whole): if .nothing then {goal: $name, next: null, tex
             else "\([$goal.prs[] | select(.pr.state == "MERGED")] | length) of \($n) merged; \($those | map(.text) | join("; "))" end),
           url: ([$those[].url | strings][0]), news: [$those[].news | strings],
           commit: (if $next == "over" then $goal.tips[$goal.branch] // error("no commit") else null end)} end end;'
-jq -n -c --slurpfile question "$dir/question" --rawfile same "$dir/same" --slurpfile whole "$dir/whole" --slurpfile goals "$dir/goals" --slurpfile chosen "$dir/chosen" \
+jq -n -c --slurpfile question "$dir/question" --rawfile same "$dir/same" --slurpfile whole "$dir/whole" --slurpfile unsure "$dir/unsure" --slurpfile goals "$dir/goals" --slurpfile chosen "$dir/chosen" \
   "$moves"' ($same | split("\n")) as $same
-  | ($goals[] | select(.nothing)), $chosen[] | $question[0].goals[.at].goal as $name | {at, $name, answer: answer($name; $same; $whole)}' >"$dir/answers" || exit 1
+  | ($goals[] | select(.nothing)), $chosen[] | $question[0].goals[.at].goal as $name | {at, $name, answer: answer($name; $same; $whole; $unsure)}' >"$dir/answers" || exit 1
 jq -r 'select(.answer.left_out) | "\(.name): left out, \(.answer.left_out)"' "$dir/answers" >&2 || exit 1
 jq -s -c '{goals: (sort_by(.at) | map(.answer | select(.left_out | not)))}' "$dir/answers" >"$dir/out" || exit 1
 cat "$dir/out"
