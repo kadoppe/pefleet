@@ -12,9 +12,9 @@ A worker gets only the text that you write. It does not know this conversation, 
 1. **Are you a worker?** If your request tells you to end with a line that begins with `PEFLEET_DONE`, pefleet has started you for one goal. Do that request, and leave the queue alone. This skill is not for you.
 2. Run `pefleet help`.
    - **There is no such command:** say what pefleet does and that it is missing, and point to "Install" in the README. Install it only after a yes. Do not imitate it with agents of your own.
-   - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the README. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
+   - **The list has no `wait`:** this pefleet is older than 0.5.0, too old for this skill. Say so, and offer the update as in "Updating" in the documentation. Ask first, because it concerns every repository on this machine that uses pefleet, and daemons that run go on with the old version until they are restarted.
 3. Run `pefleet check`. It prints the directory with the state, called STATE here. If there is no queue, ask whether to create one with `pefleet init`. `.pefleet/` then has to be in `.gitignore`.
-4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the README of the installed version. Find its sections with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If there is none for that version, take `main` in place of `v<version>`.
+4. **Do not guess commands and options.** `pefleet help` has them. The rest is in the documentation of the installed version. Find the sections of its README with `curl -sfL https://github.com/kadoppe/pefleet/raw/v<version>/README.md | grep -n '^#'`, with the number from `pefleet --version`, and print the one you need with `sed -n` in place of `grep`. If it is not among them, the table below "Documentation" there says which file in `docs/` has it. Fetch that file in the same way. If there is none for that version, take `main` in place of `v<version>`.
 5. Talk to the person in the language that they use.
 
 ## 1. Does it fit?
@@ -26,7 +26,7 @@ A worker gets only the text that you write. It does not know this conversation, 
 ## 2. Check the facts
 
 - Is it still needed? Look at the code, the recent commits, and the open branches and pull requests, also those of other people. If it is about a bug, is the bug still there?
-- Is everything that it builds on committed? A goal starts from a commit and does not see uncommitted changes. "Starting point" in the README says from which one.
+- Is everything that it builds on committed? A goal starts from a commit and does not see uncommitted changes. "Starting point" in the documentation says from which one.
 - Keep what you found. It goes into the brief as a fact, so that the worker does not have to find it again. Mark what you only assume.
 
 ## 3. Cut the work into goals
@@ -45,7 +45,7 @@ One goal is one result that a person can look at and accept or refuse by itself.
 
 ## 4. Choose a pipeline
 
-Look in `STATE/pipelines` first. What the person has put there was made for this project. For the others, see "Shipped pipelines and checks" in the README, and ask two questions:
+Look in `STATE/pipelines` first. What the person has put there was made for this project. For the others, see "Shipped pipelines and checks" in the documentation, and ask two questions:
 
 - **How does it begin?** With a design, if there are several good ways or a mistake is hard to take back. Otherwise with the implementation.
 - **Where does it end?** In a pull request or on the local branch. Take what this repository does.

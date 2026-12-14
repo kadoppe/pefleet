@@ -205,6 +205,18 @@ impl Look {
     }
 }
 
+/// Is somebody logged in to the agent?
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Login {
+    /// Also with an API key or at another provider
+    Done,
+    Missing(Obstacle),
+    /// Nobody can tell from here.
+    Unknown,
+    /// The agent took too long, so it is better not to ask it again.
+    NoAnswer,
+}
+
 /// A program that an extension needs.
 pub trait Tool {
     /// What is missing, to follow the words "it needs". Asked before each run of an extension, so it only looks for the
@@ -573,9 +585,13 @@ pub trait Harness: Send + Sync {
     /// Is the agent there? Starts no session.
     fn look(&self, probe: &Probe) -> Look;
 
-    /// What nobody but a person can find out before the first goal: whether the agent is logged in, trusts the
-    /// directory and may do the work. Says where to look.
-    fn to_look_at(&self, dir: &Path) -> String;
+    /// Would an agent in this directory find a login? `main` is the main checkout of its repository, and `own_args` are
+    /// the arguments of all goals that count. Starts no session.
+    fn login(&self, dir: &Path, main: Option<&Path>, own_args: &str, probe: &Probe) -> Login;
+
+    /// What nobody but a person can find out before the first goal: whether the agent trusts the directory and may do
+    /// the work, and also whether it is logged in if that is not known. Says where to look.
+    fn to_look_at(&self, dir: &Path, login: &Login) -> String;
 
     /// The arguments of the setting, and after them those of the goal, so that these win.
     fn launch(&self, own_args: Option<&str>) -> LaunchSpec;

@@ -10,8 +10,8 @@ use crate::engine::local_time;
 use crate::list::{align, escape};
 use crate::tokens::fmt_tokens;
 
-/// One goal for outside programs, with its tokens if they are given. The README says what the keys mean, and promises
-/// that this stays so.
+/// One goal for outside programs, with its tokens if they are given. docs/REPORTS.md says what the keys mean, and
+/// promises that this stays so.
 pub fn json(goal: &Goal, usage: Option<&GoalUsage>, now: Time) -> Value {
     let mut line = json!({"goal": goal.id(), "status": goal.get("status"), "as_of": now});
     let mut times = goal.times(now);

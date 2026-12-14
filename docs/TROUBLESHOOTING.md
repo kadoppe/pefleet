@@ -1,5 +1,7 @@
 # When something is in the way
 
+How a goal gets parked and how you hear of it is in [Running a queue](OPERATING.md#when-a-goal-waits-for-a-person).
+
 ## Dealing with a parked goal
 
 Look at the worker in its terminal, then choose:
