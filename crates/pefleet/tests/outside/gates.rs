@@ -201,14 +201,14 @@ fn a_change_of_documents_opens_a_gate_and_anything_else_waits() {
         s.wait_until("all have arrived", || {
             s.status("a") == "done" && waits("b") && waits("c")
         });
-        let log = s.log();
-        assert!(log.contains(" (gate/docs: 1 line in 1 document)"), "{log}");
-        let no = "GATE b: waiting for a person at 2/2 look (gate/docs: src/b.rs is no document)";
-        assert!(log.contains(no), "{log}");
-        assert!(
-            log.contains("(gate/docs: rules/c.md is protected)"),
-            "{log}"
-        );
+        // The daemon writes the queue first, and then the log.
+        for why in [
+            " (gate/docs: 1 line in 1 document)",
+            "GATE b: waiting for a person at 2/2 look (gate/docs: src/b.rs is no document)",
+            "(gate/docs: rules/c.md is protected)",
+        ] {
+            s.wait_until(&format!("the log says {why}"), || s.log().contains(why));
+        }
     });
 }
 
