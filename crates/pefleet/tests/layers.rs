@@ -55,7 +55,15 @@ const LAYERS: &[&[&str]] = &[
     &[
         "insights", "list", "opened", "options", "state", "times", "wait",
     ],
-    &["adopt", "allow", "author", "doctor", "orchestrate", "top"],
+    &[
+        "adopt",
+        "allow",
+        "author",
+        "change",
+        "doctor",
+        "orchestrate",
+        "top",
+    ],
     &["commands"],
 ];
 
@@ -101,28 +109,7 @@ const NAMED: &[(&str, usize)] = &[
 ];
 
 /// Who uses something against the rules: the module, what it uses, and why that is so
-const EXCEPTIONS: &[(&str, &str, &str)] = &[
-    (
-        "adopt",
-        "commands",
-        "both read the same options, which have no module of their own yet",
-    ),
-    (
-        "author",
-        "commands",
-        "it shares the options, the type of the answer and two helpers, which have no module of their own yet",
-    ),
-    (
-        "doctor",
-        "commands",
-        "it answers like every command, and the type for that is there",
-    ),
-    (
-        "orchestrate",
-        "commands",
-        "it shares the type of the answer and two helpers, which have no module of their own yet",
-    ),
-];
+const EXCEPTIONS: &[(&str, &str, &str)] = &[];
 
 const HERE: &str = "crates/pefleet/tests/layers.rs";
 const PROGRAM: &str = "crates/pefleet/src/";

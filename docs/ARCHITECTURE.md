@@ -21,7 +21,7 @@ commands  ──▶  orchestrator  ──▶  kernel
 | Kernel | `crates/pefleet-kernel` | The rules: what an event does to the queue, and what has to be done then | Files, clocks, processes, the environment, any tool |
 | Orchestrator | `crates/pefleet/src`, see below | How to carry out a decision of the kernel and come back with the answer | Which terminal or agent it deals with. The rules belong to the kernel |
 | Drivers | `crates/pefleet/src/drivers` | One tool each. `mod.rs` has the traits and the types that they share | The queue, and what a goal is in the middle of. They do not read the environment or the settings by themselves, but get both from the caller |
-| Commands | `main.rs`, `commands.rs`, and a module for each larger command | What a person types and reads | Nothing is further out, so no module of another layer may use these |
+| Commands | `main.rs`, `commands.rs`, a module for each larger command, and `options.rs` with what they share | What a person types and reads | Nothing is further out, so no module of another layer may use these |
 
 Some files in `drivers/` are no drivers but helpers that the other layers may use as well: `program.rs`
 runs any program, `delivery.rs` starts a worker and gives it a request through any `Terminal`,
@@ -126,4 +126,4 @@ Do not take these as examples.
 - Only preparing, inspecting and removing a worktree, the proof that a branch is merged, and deleting it
   are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
-  writes the empty queue. `adopt.rs` uses its helpers.
+  writes the empty queue.

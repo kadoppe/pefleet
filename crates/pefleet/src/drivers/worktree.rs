@@ -13,8 +13,8 @@ use super::git::{Listed, Repo};
 use super::include::{self, Include};
 use super::program::{End, Program, Run};
 use super::{
-    Fact, Foresight, Inspection, Landed, Level, Look, Made, Obstacle, Prepared, Probe, Proof, Tell,
-    Work, Workspace, WorkspaceSpec, last_words, merges, version_in,
+    Fact, Foresight, Inspection, Landed, Level, Look, Made, Obstacle, Predecessor, Prepared, Probe,
+    Proof, StartsFrom, Tell, Work, Workspace, WorkspaceSpec, last_words, merges, version_in,
 };
 
 pub struct Worktrees {
@@ -121,24 +121,10 @@ impl Worktrees {
     /// - Neither: the base of the setting.
     fn plan(&self, spec: &WorkspaceSpec, top: &Path, tell: Tell) -> Result<Vec<Start>, String> {
         let repo = self.repo(top);
-        let merging = spec.after.len() <= 1 || self.merge_after;
         let mut starts: Vec<Start> = Vec::new();
-        if own_base(spec).is_none() && merging {
-            for goal in &spec.after {
-                let reached = goal.reached.as_ref().and_then(|reached| {
-                    let commit = repo.commit(&reached.commit)?;
-                    let label = format!("{}@{}", goal.branch, reached.step);
-                    Some(Start { commit, label })
-                });
-                let start = reached.or_else(|| {
-                    let commit = repo.branch_tip(&goal.branch)?;
-                    let label = goal.branch.clone();
-                    Some(Start { commit, label })
-                });
-                let Some(start) = start else { continue };
-                if !starts.iter().any(|known| known.commit == start.commit) {
-                    starts.push(start);
-                }
+        for (_, start) in self.results(spec, &repo) {
+            if !starts.iter().any(|known| known.commit == start.commit) {
+                starts.push(start);
             }
         }
         if starts.is_empty() {
@@ -147,6 +133,48 @@ impl Worktrees {
             starts.extend(repo.commit(&label).map(|commit| Start { commit, label }));
         }
         Ok(starts)
+    }
+
+    /// The results that a goal builds on, each with its position in `after`. Those that are not there are left out.
+    fn results(&self, spec: &WorkspaceSpec, repo: &Repo) -> Vec<(usize, Start)> {
+        if own_base(spec).is_some() || self.merging_off(spec) {
+            return Vec::new();
+        }
+        let result = |goal: &Predecessor| {
+            let reached = goal.reached.as_ref().and_then(|reached| {
+                let commit = repo.commit(&reached.commit)?;
+                let label = format!("{}@{}", goal.branch, reached.step);
+                Some(Start { commit, label })
+            });
+            reached.or_else(|| {
+                let commit = repo.branch_tip(&goal.branch)?;
+                let label = goal.branch.clone();
+                Some(Start { commit, label })
+            })
+        };
+        let all = spec.after.iter().enumerate();
+        all.filter_map(|(at, goal)| Some((at, result(goal)?)))
+            .collect()
+    }
+
+    /// Would there be results to merge if that were not switched off?
+    fn merging_off(&self, spec: &WorkspaceSpec) -> bool {
+        spec.after.len() > 1 && !self.merge_after
+    }
+
+    /// What a goal without a branch starts from, as far as it is there now
+    fn starts_from(&self, spec: &WorkspaceSpec, top: &Path) -> StartsFrom {
+        let repo = self.repo(top);
+        let results = self.results(spec, &repo);
+        if !results.is_empty() {
+            return StartsFrom::Results(results.into_iter().map(|(at, _)| at).collect());
+        }
+        let base = match self.base_of(spec) {
+            "HEAD" => repo.current_branch().unwrap_or_else(|| "HEAD".into()),
+            base => base.into(),
+        };
+        let merging_off = own_base(spec).is_none() && self.merging_off(spec);
+        StartsFrom::Base { base, merging_off }
     }
 
     /// The branch that the work is meant for, unless the goal knows it already.
@@ -255,8 +283,7 @@ impl Worktrees {
     /// Is there something to make a new branch from? This follows `plan`.
     fn foresee_base(&self, spec: &WorkspaceSpec, top: &Path) -> Look {
         let repo = self.repo(top);
-        let merging = spec.after.len() <= 1 || self.merge_after;
-        if own_base(spec).is_none() && !spec.after.is_empty() && merging {
+        if own_base(spec).is_none() && !spec.after.is_empty() && !self.merging_off(spec) {
             return Look::Fine(START.into());
         }
         let base = self.base_of(spec);
@@ -629,6 +656,11 @@ impl Workspace for Worktrees {
             .into();
         };
         let (start, own) = self.foresee_start(spec, &top, &main);
+        let from = match &start {
+            Look::Obstacle(_) => None,
+            _ if own => Some(StartsFrom::Own),
+            _ => Some(self.starts_from(spec, &top)),
+        };
         let target = self
             .target_of(spec)
             .filter(|target| !target.is_empty())
@@ -655,6 +687,7 @@ impl Workspace for Worktrees {
             own,
             cannot_commit,
             merges: self.merges(spec),
+            from,
         }
     }
 

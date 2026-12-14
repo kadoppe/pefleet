@@ -435,6 +435,13 @@ impl Work<'_> {
         waits
     }
 
+    /// Begin again. Unlike a goal whose worker is gone, this one owes nothing to what was done before.
+    pub fn reset(&mut self, id: &str) -> Done {
+        self.mark(id, "pending")?;
+        self.update(id, |g| g.del(&["parked_at"]));
+        Ok(())
+    }
+
     /// A person sets the state directly. The last resort when the code has nothing to decide by.
     pub fn mark(&mut self, id: &str, status: &str) -> Done {
         if self.queue.goal(id).is_none() {

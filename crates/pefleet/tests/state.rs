@@ -172,7 +172,7 @@ fn scene(stage: &Stage) -> (Value, Past) {
             "pending",
             0,
             None,
-            json!({"after": ["stopped", "next@land"]})
+            json!({"after": ["stopped", "next@land"], "passed": 3})
         ),
     ]);
     let lines = [

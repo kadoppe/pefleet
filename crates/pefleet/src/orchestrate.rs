@@ -1,9 +1,9 @@
 //! The command `orchestrate`: the session in which a person talks to an agent about the queue. It has a name by
 //! which it can be found, and there is one for each queue.
 
-use crate::commands::{Done, need_queue, told};
 use crate::drivers::{Conversation, Harness};
 use crate::engine::{Engine, complain};
+use crate::options::{Done, need_queue, told};
 use crate::settings::Settings;
 
 /// `words` are arguments for the agent. This returns only if no agent was started, because pefleet becomes it.

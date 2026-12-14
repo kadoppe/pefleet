@@ -6,6 +6,10 @@ use crate::queue::minutes;
 use crate::rules::dependency;
 use serde_json::{Value, json};
 
+/// How the line about goals that wait for each other begins. It names all goals that cannot be resolved, so it changes
+/// with each repair.
+pub(crate) const CYCLE: &str = "dependencies form a cycle or cannot be resolved";
+
 /// Adds the problems of one goal. Gets the goal and its ID.
 type PerGoal<'a> = dyn Fn(&Value, &str, &mut Vec<String>) -> Result<(), String> + 'a;
 
@@ -317,7 +321,7 @@ fn cycle(goals: &[&Value]) -> Result<Option<String>, String> {
             let ids: Vec<&str> = rest.iter().map(|(id, _)| *id).collect();
             return Ok((!ids.is_empty()).then(|| {
                 let ids = ids.join(", ");
-                format!("dependencies form a cycle or cannot be resolved: {ids}")
+                format!("{CYCLE}: {ids}")
             }));
         }
         let free: Vec<&str> = free.into_iter().map(|(id, _)| id).collect();

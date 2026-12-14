@@ -14,8 +14,8 @@ use pefleet::drivers::include::{self, Include};
 use pefleet::drivers::program::Program;
 use pefleet::drivers::worktree::{PlainDirectory, Worktrees};
 use pefleet::drivers::{
-    Fact, Inspection, Landed, Level, Made, Predecessor, Prepared, Proof, Reached, Work, Workspace,
-    WorkspaceSpec,
+    Fact, Inspection, Landed, Level, Made, Predecessor, Prepared, Proof, Reached, StartsFrom, Work,
+    Workspace, WorkspaceSpec,
 };
 
 static STOP: AtomicBool = AtomicBool::new(true);
@@ -290,6 +290,53 @@ fn base_of_a_goal() {
     spec.base = Some("nowhere".into());
     let text = "cannot resolve the starting commit: nowhere";
     assert_eq!(f.prepare(&spec).0, Err(text.into()));
+}
+
+#[test]
+fn what_a_goal_will_start_from() {
+    let mut f = fixture();
+    let one = f.branch("pefleet/one", "one.txt", "one");
+    f.branch("pefleet/two", "two.txt", "two");
+    let base = |base: &str, merging_off| {
+        let base = base.into();
+        Some(StartsFrom::Base { base, merging_off })
+    };
+    let from = |f: &Fixture, spec: &WorkspaceSpec| f.worktrees.foresee(spec).from;
+
+    let mut spec = f.spec("a");
+    assert_eq!(from(&f, &spec), base("main", false));
+
+    // Those that are there, also two with the same commit. One can have only its commit left.
+    let reached = Predecessor {
+        branch: "pefleet/gone".into(),
+        reached: Some(Reached {
+            step: "design".into(),
+            commit: one,
+        }),
+    };
+    spec.after = vec![after("pefleet/one"), after("pefleet/none"), reached];
+    assert_eq!(from(&f, &spec), Some(StartsFrom::Results(vec![0, 2])));
+    spec.after = vec![after("pefleet/none")];
+    assert_eq!(from(&f, &spec), base("main", false));
+
+    spec.after = vec![after("pefleet/one"), after("pefleet/two")];
+    f.worktrees.merge_after = false;
+    assert_eq!(from(&f, &spec), base("main", true));
+    spec.after.pop();
+    assert_eq!(from(&f, &spec), Some(StartsFrom::Results(vec![0])));
+    spec.base = Some("pefleet/two".into());
+    assert_eq!(from(&f, &spec), base("pefleet/two", false));
+    spec.base = Some("nowhere".into());
+    assert_eq!(from(&f, &spec), None);
+
+    // The branch is there, then its worktree as well
+    let spec = f.spec("one");
+    assert_eq!(from(&f, &spec), Some(StartsFrom::Own));
+    f.prepare(&spec).0.unwrap();
+    assert_eq!(from(&f, &spec), Some(StartsFrom::Own));
+    write(&f.root.join("b/file"), "in the way");
+    assert_eq!(from(&f, &f.spec("b")), None);
+    assert_eq!(PlainDirectory.foresee(&f.spec("a")).from, None);
 }
 
 #[test]

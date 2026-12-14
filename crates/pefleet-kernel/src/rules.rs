@@ -80,6 +80,106 @@ impl Goal {
         (0..i).filter(work).collect()
     }
 
+    /// Has no launch got as far as a place to work in? Dependencies and the prompt count until then. A goal can be parked
+    /// like this, for example if the results of two others cannot be merged.
+    pub fn not_started(&self) -> bool {
+        match self.status() {
+            Status::Pending => true,
+            Status::Park { .. } => self.step_idx() == 0 && !self.has_traces(),
+            _ => false,
+        }
+    }
+
+    /// Has a launch got as far as a place to work in, or a worker?
+    fn has_traces(&self) -> bool {
+        // An agent of an earlier goal with the same ID is used where it is. Only the token shows that.
+        let traces = ["workdir", "worktree", "token", "adopted"];
+        traces.iter().any(|key| !self.get(key).is_null())
+    }
+
+    /// How many of its steps the goal has begun. These stay as they are if it gets another pipeline. A step that only
+    /// waits for its turn has not begun. If that is not certain, it counts as begun, because what a worker has done for
+    /// it must not get lost.
+    pub fn begun(&self) -> usize {
+        if self.not_started() {
+            // After `continue` without its worker, a parked goal is pending again, with what was done. `reset` ends that.
+            let lost_its_worker = self.has_traces() && !self.get("parked_at").is_null();
+            return usize::from(lost_its_worker);
+        }
+        let current = self.step_idx();
+        match self.status() {
+            Status::Waiting { .. } if !self.may_have_begun() => current,
+            _ => current + 1,
+        }
+    }
+
+    /// Can a worker have had the current step of a waiting goal before? It was given the step, or a person has sent it
+    /// back there. Or the goal was parked, or taken over, at this step: then nobody knows what was done.
+    fn may_have_begun(&self) -> bool {
+        let prompted = same(self.get("prompted_step"), &self.step_idx().into());
+        if prompted || !self.pending_feedback().is_empty() {
+            return true;
+        }
+        // Within the same second, the arrival may have been first.
+        let arrival = get(get(self.get("reached"), &self.step_name()), "at");
+        let stops = [self.get("parked_at"), get(self.get("adopted"), "at")];
+        let mut stops = stops.into_iter().filter(|at| !at.is_null());
+        stops.any(|at| arrival.is_null() || int(arrival) <= int(at))
+    }
+
+    /// The steps of the goal with another pipeline: those that it has begun, and then what comes in the pipeline after
+    /// the last of them that the pipeline has too. `None` if it has none of them. The second value says how many steps of
+    /// the pipeline the goal is past.
+    pub(crate) fn take_over(&self, pipeline: &[Value]) -> Option<(Vec<Value>, usize)> {
+        let mut begun = items(self.get("steps")).to_vec();
+        begun.truncate(self.begun());
+        if begun.is_empty() {
+            return Some((pipeline.to_vec(), 0));
+        }
+        let place = |step: &Value| {
+            let name = get(step, "name");
+            pipeline
+                .iter()
+                .position(|other| same(get(other, "name"), name))
+        };
+        let past = begun.iter().rev().find_map(place)? + 1;
+        begun.extend(pipeline[past..].iter().cloned());
+        Some((begun, past))
+    }
+
+    /// The current step is another one now, and the goal only waited for the old one. Nobody has worked since it came
+    /// there, so it arrives at the new one with the same commit. `kept` and `held` are from before the change: what the
+    /// goal held, and what others do. `taken` is what it cannot have.
+    pub(crate) fn arrive_instead(
+        &mut self,
+        old: &str,
+        kept: &[String],
+        held: &[String],
+        taken: &[String],
+        now: Time,
+    ) {
+        let commit = get(get(self.get("reached"), old), "commit");
+        let commit = commit.as_str().unwrap_or_default().to_string();
+        self.drop_warnings(&old.into());
+        self.del_in("reached", old);
+        if self.is_gate() {
+            self.del(&["reserved"]);
+            self.enter_gate(now, held);
+        } else {
+            self.wait_turn(kept, taken);
+        }
+        self.mark_reached(&commit, now);
+    }
+
+    /// How often a person has put another goal ahead of this one since it came into the queue. The count ends when the
+    /// goal starts. It is only for people who look at it: no rule depends on it, and a damaged one counts as none.
+    pub fn passed(&self) -> i64 {
+        match self.not_started() {
+            true => self.int("passed").max(0),
+            false => 0,
+        }
+    }
+
     /// The gate whose watchers look after the goal now. A done goal has the last gate it passed.
     /// `clean` takes the workdir away.
     pub fn watch_gate(&self) -> Option<Step<'_>> {
@@ -508,6 +608,35 @@ impl Queue {
     pub fn unmet_after(&self, goal: &Goal) -> Vec<String> {
         let after = strings(goal.get("after"));
         after.filter(|dep| !self.dep_met(dep)).collect()
+    }
+
+    /// The way along `after` from one goal to another, with both ends. Goes on only from goals that `through` agrees to.
+    pub(crate) fn chain(
+        &self,
+        from: &str,
+        to: &str,
+        through: &dyn Fn(&Goal) -> bool,
+    ) -> Option<Vec<String>> {
+        let mut ways = vec![vec![from.to_string()]];
+        let mut seen: Vec<String> = Vec::new();
+        while let Some(way) = ways.pop() {
+            let last = way.last().cloned().unwrap_or_default();
+            if last == to {
+                return Some(way);
+            }
+            // The queue can have a cycle already.
+            if seen.contains(&last) {
+                continue;
+            }
+            let goal = self.goal(&last).filter(|g| through(g));
+            let after = goal.map_or(&Value::Null, |g| g.get("after"));
+            ways.extend(items(after).iter().rev().map(|dep| {
+                let next = dependency(dep.as_str().unwrap_or_default()).0.to_string();
+                way.iter().cloned().chain([next]).collect()
+            }));
+            seen.push(last);
+        }
+        None
     }
 
     /// What the other goals hold. A name occurs once for each place that is taken.

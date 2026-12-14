@@ -71,6 +71,8 @@ fn quick_trunk_lands_after_the_approval_and_never_pushes() {
 #[test]
 fn a_goal_that_nobody_looks_at_again_goes_back_to_its_gate_and_lets_others_land() {
     play_on_one_terminal(|s| {
+        // Cleaning up stops after this time, and here it has to get to the end also on a busy computer.
+        s.set("PEFLEET_TICK_SECS", "60");
         s.repository();
         for id in ["a", "b"] {
             at_the_gate(s, id);

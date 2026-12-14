@@ -13,11 +13,11 @@ use pefleet_kernel::json::{get, items, text};
 use pefleet_kernel::{Answer, Goal, Queue, Status};
 use serde_json::{Value, json};
 
-use crate::commands::{Done, Options, need_queue, told};
 use crate::drivers::git::Repo;
 use crate::drivers::program::End;
 use crate::engine::{Engine, Failure, now, say};
 use crate::extension::{self, Outcome, Places};
+use crate::options::{Done, Options, need_queue, told};
 use crate::place::logical;
 use crate::preview::{AfterCheck, AfterWatcher, Answered, Before};
 use crate::scratch::Scratch;

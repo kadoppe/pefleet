@@ -68,7 +68,10 @@ fn row(
     let opened = opened.map(|(gate, by)| format!("{gate} opened without a person ({by})"));
     let notes = note(settings, queue, goal, quiet.long, now).into_iter();
     let urgent = goal.is_urgent().then(|| "urgent".to_string()).into_iter();
-    let notes: Vec<String> = urgent.chain(notes).chain(opened).collect();
+    // Once is what happens to everybody.
+    let passed = Some(goal.passed()).filter(|times| *times > 1);
+    let passed = passed.map(|times| format!("passed {times} times"));
+    let notes: Vec<String> = urgent.chain(passed).chain(notes).chain(opened).collect();
     [
         goal.id().into(),
         if status.is_null() {

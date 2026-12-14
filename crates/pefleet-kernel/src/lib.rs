@@ -26,7 +26,9 @@ pub mod waits;
 pub use config::Config;
 pub use decide::decide;
 pub use effect::{Decision, Effect, Kind, Need, Refusal, What};
-pub use event::{Answer, By, Event, Fact, Facts, Origin, Over, Record, Screen, Transcript, Worker};
+pub use event::{
+    Answer, By, Event, Fact, Facts, Origin, Over, Record, Screen, Spot, Transcript, Worker,
+};
 pub use queue::{Check, Duty, Goal, Queue, Stamp, Step};
 pub use rules::Opening;
 pub use status::{CheckRun, Conditions, Phase, Status, Time};

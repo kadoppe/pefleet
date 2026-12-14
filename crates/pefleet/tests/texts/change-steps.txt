@@ -1,0 +1,31 @@
+$ pefleet change busy --pipeline small
+small is DIR/home/pipelines/small.json
+busy: impl, review, land (gone: suite; new: land)
+! TIME CHANGE busy: steps impl, review, land (gone: suite; new: land)
+$ pefleet change busy --pipeline lost
+! busy: no such file in prompts: docs.md (looked in DIR/home/prompts and in those that come with pefleet)
+(exit code 1)
+$ pefleet change waits --pipeline old
+old is DIR/home/pipelines/old.json
+waits: impl, review, land (gone: suite; new: land)
+It waits for a person at 2/3 review
+! TIME CHANGE waits: steps impl, review, land (gone: suite; new: land)
+! TIME GATE waits: waiting for a person at 2/3 review
+$ pefleet change new --pipeline small --first
+small is DIR/home/pipelines/small.json
+new: impl, review, land (gone: suite; new: land; changed: impl)
+new is first already
+The next round starts it (use run or tick if no daemon is running)
+! TIME CHANGE new: steps impl, review, land (gone: suite; new: land; changed: impl)
+$ pefleet change new --pipeline small
+small is DIR/home/pipelines/small.json
+new has nothing left that small would change
+$ pefleet change new --pipeline lost
+! new: no such file in prompts: docs.md (looked in DIR/home/prompts and in those that come with pefleet)
+(exit code 1)
+$ pefleet change new --pipeline nothing
+! pefleet: no such pipeline: nothing (there are: full-pr, full-trunk, lost, old, quick-pr, quick-trunk, small)
+(exit code 1)
+$ pefleet change new --pipeline small --pipeline lost
+! pefleet: option given twice: --pipeline
+(exit code 1)

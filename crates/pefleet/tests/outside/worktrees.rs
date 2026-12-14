@@ -300,3 +300,25 @@ fn a_result_without_commits_that_no_person_has_approved_stays() {
         assert!(s.run("list").contains("it has no commits"));
     });
 }
+
+#[test]
+fn nothing_can_wait_for_a_goal_that_has_left() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        s.set("PEFLEET_TIDY", "0");
+        s.run("add c C");
+        s.run("change c --after b");
+        s.run("tidy");
+        assert!(s.has_left("a"));
+        assert_eq!(s.status("b"), "done", "c waits for it");
+
+        let said = s.refused("change c --after a");
+        assert!(
+            said.contains("a is finished and has left the queue"),
+            "{said}"
+        );
+        s.run("change c --not-after b");
+        s.run("tidy");
+        assert!(s.has_left("b"));
+    });
+}

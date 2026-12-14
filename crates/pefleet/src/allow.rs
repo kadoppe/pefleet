@@ -40,7 +40,10 @@ const NOTHING: &str = "none";
 
 /// Before a command: stop it if it would start or judge work without what the project asks for, and otherwise say what
 /// there is to know.
-pub fn before(settings: &Settings, command: &str) -> Done {
+pub fn before(settings: &Settings, words: &[String]) -> Done {
+    let Some(command) = words.first().map(String::as_str) else {
+        return Ok(());
+    };
     // These have to work in every state, because they repair it or name what is wrong.
     if !settings.project.on || ["init", "stop", "allow", "doctor"].contains(&command) {
         return Ok(());
@@ -48,7 +51,9 @@ pub fn before(settings: &Settings, command: &str) -> Done {
     if let Some(why) = broken(settings) {
         return told(why);
     }
-    let works = ["add", "adopt", "start", "run", "tick", "continue", "accept"].contains(&command);
+    let works = ["add", "adopt", "start", "run", "tick", "continue", "accept"].contains(&command)
+        // This copies steps like `add`. The other changes have to work, because they repair the queue.
+        || command == "change" && words.iter().any(|word| word == "--pipeline");
     // A daemon goes on with what it has, and so do the commands beside it.
     let with_daemon = files::go_with_daemon(Some(command));
     let daemon = daemon::running(&settings.home).filter(|_| with_daemon);
