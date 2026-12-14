@@ -11,8 +11,9 @@ use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
-use common::Started;
+use common::{Started, within};
 
 mod allow;
 mod author;
@@ -64,7 +65,12 @@ fn signals_reach_what_the_tests_start_however_they_were_started() {
         "rounds::an_interrupt_does_not_make_a_worker_look_gone",
     ]);
     again.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let output = Started(again.spawn().unwrap()).output();
+    let mut again = Started(again.spawn().unwrap());
+    // Longer than a test in there waits, so that this one can show what it says.
+    within(Duration::from_secs(60), || {
+        again.try_wait().unwrap().is_some()
+    });
+    let output = again.output();
     let said = String::from_utf8_lossy(&output.stdout);
     assert!(said.contains("2 passed; 0 failed"), "{said}");
 }
