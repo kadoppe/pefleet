@@ -87,7 +87,7 @@ Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/pro
 | Check | Sends the worker back when | Settings |
 |---|---|---|
 | `review/ran` | it has not started another agent in this step | `PEFLEET_REVIEW_AGENT`: the type of agent that has to run. By default any agent counts, whatever its task was |
-| `split/check` | `segments.json` is malformed, a branch lacks commits of the one before it, or the last branch does not have the same files as the branch of the goal | |
+| `split/check` | `segments.json` is malformed, a branch lacks commits of the one before it, or something on the branch of the goal is [missing from the last branch](#fixes-after-a-split) | |
 | `suite/ran` | there is no record that all tests passed on the files it has now. The worker writes the commit to `{{state}}/tested`. The check cannot see whether the tests really ran | |
 | `trunk/merged` | its branch does not contain the latest commits of the trunk | |
 | `trunk/land` | as for the two checks above. Otherwise it [puts the work on the trunk](#landing-on-the-trunk) | |
@@ -97,6 +97,16 @@ Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/pro
 `github/pr` and `github/screenshots` ask again later when GitHub cannot be reached. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `full-pr`, a missing screenshot is only a warning.
 
 The pull request of a goal that builds on another one with `--after` goes to the same branch. Until the other goal is merged, it contains that goal's changes too.
+
+### Fixes after a split
+
+After a split, a fix may go only into the segment that it belongs to and the ones after it, and not to the branch of the goal. `split/check` asks for this much:
+
+- Each segment contains the latest commits of the one before it. So a fix in a segment in the middle has to be merged into all later ones.
+- The last segment once had exactly the same files as the branch of the goal has now. What came on top of that is fine. If the goal gets new commits later, they have to come to the segments too.
+- No file that the goal has changed is back in the last segment to what it was before the goal, as after a merge that went wrong. A renamed file is fine.
+
+It cannot tell whether a later commit on a segment is a good one. If that commit drops or changes a part of a file, the check takes it for a fix. If a review asks you to drop a whole file, drop it from the branch of the goal too. If the check is not satisfied although the last segment is complete, merge that one into the branch of the goal. It passes as soon as both have the same files.
 
 ### Landing on the trunk
 

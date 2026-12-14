@@ -69,11 +69,71 @@ two_segments() {
   git branch pefleet/a-1 pefleet/a~1; git branch pefleet/a-2 pefleet/a
   segments "$(segment one pefleet/a-1 "${1:-main}")" "$(segment two pefleet/a-2 pefleet/a-1)"
 }
+# The same files in three segments, made the way the request for the step split says. They share no commit with the goal
+three_segments() {
+  git worktree add -q -b pefleet/a-1 "$T/split" main; ( cd "$T/split" || exit 1
+    git checkout -q pefleet/a -- one.txt; git commit -qm 1
+    git checkout -q -b pefleet/a-2; git checkout -q pefleet/a -- ui; git commit -qm 2
+    git checkout -q -b pefleet/a-3; git checkout -q pefleet/a -- sub; git commit -qm 3 )
+  git worktree remove "$T/split"
+  segments "$(segment one pefleet/a-1 main)" "$(segment two pefleet/a-2 pefleet/a-1)" "$(segment three pefleet/a-3 pefleet/a-2)"
+}
+# The goal a with such a split. It has changed sub/keep.txt too
+goal_in_three_segments() { goal_with_work; change pefleet/a 'echo 3 > sub/keep.txt'; three_segments; run_ext split/check; answers 0; }
+# Commit on a branch what a command changes. $1: the branch, $2: the command
+change() {
+  local dir; dir=$(mktemp -d "$T/change.XXXXXX")
+  git worktree add -q -f "$dir" "$1" && ( cd "$dir" && eval "$2" && git add -A && { git diff --cached --quiet || git commit -qm "$2"; } ) || fail "cannot change $1: $2"
+  git worktree remove --force "$dir"
+}
 commit_on() { git worktree add -q "$T/wt-$2" "$1" && ( cd "$T/wt-$2" && echo "$2" > "$2" && git add . && git commit -qm "$2" ) && git worktree remove "$T/wt-$2"; }
 
 test_split_check_wants_stacked_segments() {
   goal_with_work; two_segments; commit_on pefleet/a-1 extra
   run_ext split/check; answers 10 "does not contain the latest commits of pefleet/a-1"
+}
+
+test_split_check_after_a_fix_in_the_last_segment() {
+  goal_in_three_segments
+  change pefleet/a-3 'echo fixed > one.txt; echo more > new.txt'; run_ext split/check; answers 0
+  # What comes to the goal later has to come to the segments too
+  change pefleet/a 'echo late > late.txt'; run_ext split/check; answers 10 "late.txt"; has "$OUT" "keep them"
+  change pefleet/a-3 'echo late > late.txt'; change pefleet/a 'git merge -q -X theirs pefleet/a-3'; run_ext split/check; answers 0
+}
+
+test_split_check_after_a_fix_in_a_segment_in_the_middle() {
+  goal_in_three_segments; change pefleet/a-2 'echo fixed > ui/two.txt'
+  run_ext split/check; answers 10 "pefleet/a-3 does not contain the latest commits of pefleet/a-2"
+  change pefleet/a-3 'git merge -q pefleet/a-2'; run_ext split/check; answers 0
+}
+
+test_split_check_notices_files_that_got_lost_after_the_split() {
+  goal_in_three_segments
+  change pefleet/a-3 'git rm -q ui/two.txt'; run_ext split/check; answers 10 "ui/two.txt"; has "$OUT" "has lost"
+  change pefleet/a-3 'mkdir -p ui; echo 2 > ui/second.txt'; run_ext split/check; answers 0   # only renamed
+  change pefleet/a-3 'echo x > sub/keep.txt'; run_ext split/check; answers 10 "sub/keep.txt"; ng grep -q "ui/two.txt" <<<"$OUT"
+  # It was on purpose, and so the goal does the same
+  change pefleet/a 'git rm -q -r ui sub; git checkout -q pefleet/a-3 -- .'; run_ext split/check; answers 0
+}
+
+test_split_check_notices_what_the_goal_has_taken_back() {
+  goal_in_three_segments
+  change pefleet/a 'echo no > no.txt'; change pefleet/a-3 'echo no > no.txt'; run_ext split/check; answers 0
+  change pefleet/a 'git rm -q no.txt'; run_ext split/check; answers 10 "taken something back"
+  change pefleet/a-3 'git rm -q no.txt; echo fix > fix.txt'; run_ext split/check; answers 10 "taken something back"
+  change pefleet/a 'git merge -q -X theirs pefleet/a-3'; run_ext split/check; answers 0
+}
+
+test_split_check_after_a_fix_and_a_merge_of_the_trunk() {
+  goal_in_three_segments; change pefleet/a-3 'echo fixed > one.txt'
+  git merge -q --squash pefleet/a-1 && git commit -qm "one, squashed"; change main 'echo other > other.txt'
+  change pefleet/a-2 'git merge -q main'; change pefleet/a-3 'git merge -q pefleet/a-2'; run_ext split/check; answers 0
+}
+
+test_split_check_without_the_commit_that_the_goal_began_with() {
+  goal_in_three_segments; change pefleet/a-3 'echo fixed > one.txt'
+  BASE=""; run_ext split/check; answers 0
+  BASE=$(printf '%040d' 1); run_ext split/check; answers 1 "cannot compare"
 }
 
 test_split_check_after_the_first_merge() {
