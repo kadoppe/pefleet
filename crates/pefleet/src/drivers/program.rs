@@ -528,7 +528,7 @@ pub struct Run<'a> {
     /// A text for its standard input. A program that ends well before all of it is written counts as failed, unless
     /// `may_leave_input` is set.
     pub input: Option<&'a [u8]>,
-    /// The program itself knows how much of the text it needs, because its answer is judged anyway.
+    /// Set this if the answer is judged by itself, so that it does not matter how much of the text was read.
     pub may_leave_input: bool,
     /// Give it a session of its own, as [`apart`] does.
     pub apart: bool,

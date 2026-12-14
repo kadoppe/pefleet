@@ -199,6 +199,18 @@ fn a_tracker_without_a_proper_answer_adds_nothing() {
 }
 
 #[test]
+fn a_tracker_may_answer_without_reading_the_question() {
+    play_on_one_terminal(|s| {
+        tracker(s);
+        s.extension("tracker/x", "cat \"$PEFLEET_HOME/find\"\n");
+        // More than fits into a pipe, and less than Linux allows for one argument
+        let long = "x".repeat(100_000);
+        let said = s.run(&format!("add a A --from https://x.invalid/{long}"));
+        assert_eq!(said.trim(), "Added a, from https://x.invalid/1");
+    });
+}
+
+#[test]
 fn without_a_tracker_there_are_no_issues() {
     play_on_one_terminal(|s| {
         for line in [&format!("add a A {ADD}"), "issues"] {
