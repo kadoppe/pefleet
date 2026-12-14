@@ -229,6 +229,89 @@ fn a_goal_that_gets_a_commit_while_its_worktree_goes_does_not_leave() {
     });
 }
 
+/// The worker is idle, and closing its place would also end the agent next to it.
+#[test]
+fn a_place_with_another_agent_next_to_the_worker_is_not_closed() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        let pane = s.goal("a")["pane"].as_str().unwrap().to_string();
+        let next_to_it = pane.replace(":p1", ":p2");
+        assert_ne!(pane, next_to_it);
+        s.agent_comes("mine", &next_to_it);
+        s.run("tick");
+        is_whole(s, "a");
+        assert_eq!(s.closed(), 0);
+        assert!(s.run("list").contains("another agent is in its place"));
+    });
+}
+
+#[test]
+fn a_goal_on_the_branch_of_a_person_does_not_leave_either_after_a_late_commit() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.set("PEFLEET_TICK_SECS", "60");
+        s.git("branch mine");
+        s.run("add a A --branch mine");
+        s.behave("a", "commit:a.txt");
+        s.run("tick");
+        s.run("tick");
+        s.git("merge -q --no-edit mine");
+        let commit = "git -C '{}' commit -q --allow-empty -m late";
+        s.on_close(&commit.replace("{}", s.worktree("a").to_str().unwrap()));
+        s.run("tick");
+        s.run("tick");
+        assert!(!s.worktree("a").exists());
+        assert_eq!(s.status("a"), "done");
+        assert!(s.run("list").contains("not in main any more"));
+    });
+}
+
+#[test]
+fn a_goal_with_a_late_commit_does_not_leave_when_its_target_goes() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.set("PEFLEET_TICK_SECS", "60");
+        s.git("branch feature");
+        s.run("add a A --base feature");
+        s.behave("a", "commit:a.txt");
+        s.run("tick");
+        s.run("tick");
+        s.git("branch -f feature pefleet/a");
+        let commit = "git -C '{}' commit -q --allow-empty -m late";
+        s.on_close(&commit.replace("{}", s.worktree("a").to_str().unwrap()));
+        s.run("tick");
+        assert!(!s.worktree("a").exists());
+        assert!(s.run("list").contains("not in feature any more"));
+        s.git("branch -D feature");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
+
+        s.run("clean a");
+        s.run("tick");
+        assert!(s.has_left("a") && s.has_branch("pefleet/a"));
+    });
+}
+
+#[test]
+fn if_the_removal_cannot_be_locked_the_worktree_stays() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        let locks = s.home().join("check-runs");
+        let _ = std::fs::remove_dir_all(&locks);
+        std::fs::write(&locks, "").unwrap();
+        s.run("tick");
+        is_whole(s, "a");
+        assert!(!s.goal("a")["workdir"].is_null());
+        assert!(s.log().contains("KEEP a: cannot lock its removal"));
+
+        std::fs::remove_file(&locks).unwrap();
+        s.run("tick");
+        has_gone(s, "a");
+    });
+}
+
 #[test]
 fn a_commit_during_the_removal_of_another_worktree_is_seen() {
     play_on_one_terminal(|s| {

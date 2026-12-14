@@ -1283,16 +1283,15 @@ fn without_an_answer_of_git_nothing_is_merged() {
     );
     for silent in ["worktree list", "refs/heads", "--merged"] {
         let mute =
-            format!("#!/bin/sh\ncase \"$*\" in *\"{silent}\"*) exit 1 ;; esac\nexec git \"$@\"");
+            // It may say something before it stops.
+            format!("#!/bin/sh\ncase \"$*\" in *\"{silent}\"*) echo 'worktree /x'; exit 1 ;; esac\nexec git \"$@\"");
         f.worktrees.git.path = script(&f.t.join("mute-git"), &mute).path;
         assert!(
             f.worktrees.landed(&f.repo, &[work("a")]).is_err(),
             "{silent}"
         );
         if silent != "--merged" {
-            // The next pass asks again.
-            let deleted = f.worktrees.delete_branch(&f.repo, &proof, "x");
-            assert_eq!(deleted, Ok(false));
+            assert!(f.worktrees.delete_branch(&f.repo, &proof, "x").is_err());
         }
     }
     f.worktrees.git = git();

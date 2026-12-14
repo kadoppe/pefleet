@@ -114,11 +114,13 @@ impl Repo<'_> {
         self.worktrees().into_iter().next().map(|first| first.path)
     }
 
-    /// All worktrees, beginning with the main checkout.
+    /// All worktrees, beginning with the main checkout. Empty if git does not get to the end: half a list would hide
+    /// who uses a branch.
     pub fn worktrees(&self) -> Vec<Listed> {
-        let list = self
-            .git
-            .stdout(&self.args(&["worktree", "list", "--porcelain"]));
+        let list = self.args(&["worktree", "list", "--porcelain"]);
+        let (true, list) = self.git.output(&list) else {
+            return Vec::new();
+        };
         let mut worktrees: Vec<Listed> = Vec::new();
         for line in list.lines() {
             if let Some(path) = line.strip_prefix("worktree ") {

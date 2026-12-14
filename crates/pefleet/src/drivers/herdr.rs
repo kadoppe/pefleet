@@ -78,12 +78,7 @@ const SILENT: &str = "Herdr does not answer";
 impl Herdr {
     /// What Herdr knows about the agent. `None` if it says that there is none.
     fn agent(&self, worker: &Worker) -> Result<Option<Value>, NoAnswer> {
-        self.agent_at(worker.name)
-    }
-
-    /// The same for the name or the pane of an agent
-    fn agent_at(&self, target: &str) -> Result<Option<Value>, NoAnswer> {
-        let args = ["agent", "get", target];
+        let args = ["agent", "get", worker.name];
         let said = self.program.outputs(&args, &self.limits.question());
         let answer = json(&text(&said.out), "/result/agent");
         match found(&answer, "/result/agent") {
@@ -433,19 +428,31 @@ impl Terminal for Herdr {
         found(&self.process_info(pane), group)?.parse().ok()
     }
 
-    /// The name of an agent goes away when it ends or when a person renames it, so the name alone does not say whether
-    /// the pane is free. And an agent can be moved to another workspace.
+    /// The name of an agent goes away when it ends or when a person renames it, a person can have another agent next to
+    /// it, and an agent can be moved to another workspace. So this looks at all agents.
     fn stranger(&self, worker: &Worker) -> Result<Option<String>, NoAnswer> {
-        if let Some(agent) = self.agent(worker)? {
-            let now = found(&agent, "/result/agent/workspace_id");
-            let moved = now.filter(|now| worker.place.workspace().is_some_and(|then| then != now));
-            return Ok(moved.map(|now| format!("its worker is in another workspace now ({now})")));
-        }
-        let Some(pane) = worker.place.pane() else {
+        let Some(place) = worker.place.workspace() else {
             return Ok(None);
         };
-        let other = self.agent_at(pane)?;
-        Ok(other.map(|_| format!("another agent is in its place {pane}")))
+        let said = self
+            .program
+            .outputs(&["agent", "list"], &self.limits.question());
+        let answer = json(&text(&said.out), "/result/agents");
+        let agents = answer.pointer("/result/agents").and_then(Value::as_array);
+        for agent in agents.ok_or(NoAnswer)? {
+            let is_worker = agent["name"] == worker.name;
+            let now = agent["workspace_id"].as_str().ok_or(NoAnswer)?;
+            if is_worker && now != place {
+                return Ok(Some(format!(
+                    "its worker is in another workspace now ({now})"
+                )));
+            }
+            if !is_worker && now == place {
+                let pane = agent["pane_id"].as_str().unwrap_or(now);
+                return Ok(Some(format!("another agent is in its place ({pane})")));
+            }
+        }
+        Ok(None)
     }
 
     fn close(&self, workspace: &str) -> bool {

@@ -99,6 +99,14 @@ case "${1:-} ${2:-}" in
     jq -cn --arg n "$key" --arg st "$st" --argjson seq "$seq" --arg pane "$pane" --arg cwd "$cwd" \
       '{result: {agent: {agent: "claude", name: (if $n | test(":") then null else $n end), agent_status: $st, state_change_seq: $seq,
         pane_id: $pane, workspace_id: ($pane | split(":")[0]), cwd: $cwd, foreground_cwd: $cwd}}}' ;;
+  "agent list")
+    [ ! -f "$STUB/down" ] || err server_unavailable
+    for f in "$STUB"/agents/*; do
+      [ -f "$f" ] || continue
+      key="${f##*/}"; first_line "$STUB/pane/$key" || continue
+      jq -cn --arg n "$key" --arg pane "$LINE" \
+        '{name: (if $n | test(":") then null else $n end), pane_id: $pane, workspace_id: ($pane | split(":")[0])}'
+    done | jq -cs '{result: {type: "agent_list", agents: .}}' ;;
   "agent rename")
     if [ -f "$STUB/on-rename" ]; then bash "$STUB/on-rename" "$3" "$4" || err rename_failed; fi
     key=$(resolve "$3") || err agent_not_found

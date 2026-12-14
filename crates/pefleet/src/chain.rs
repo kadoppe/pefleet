@@ -589,7 +589,8 @@ impl Engine {
         tidying: bool,
     ) -> Chain<Queue> {
         // One that is still at it has the goal, and a directory that is half gone looks changed.
-        let Some(_held) = self.hold_removal(id)? else {
+        let held = self.hold_removal(id);
+        if let Ok(None) = held {
             let text = format!("{id}: another pefleet is removing its worktree");
             return match tidying {
                 true => Ok(queue),
@@ -609,7 +610,10 @@ impl Engine {
             why,
         };
         let worktrees = self.settings.worktrees();
-        let removed = worktrees.removable(repo, worktree).and_then(|()| {
+        let held = held.map_err(|error| format!("cannot lock its removal: {error}"));
+        let removable = held.as_ref().map_err(String::clone);
+        let removable = removable.and_then(|_| worktrees.removable(repo, worktree));
+        let removed = removable.and_then(|()| {
             // The worker first: if the terminal does not answer, it would go on in a directory that is gone.
             workspace.map_or(Ok(()), |place| self.close(goal, place))
         });
@@ -647,17 +651,16 @@ impl Engine {
     }
 
     /// `None` if somebody else has it. If this process dies, it is free again.
-    fn hold_removal(&self, id: &str) -> Chain<Option<Held>> {
+    fn hold_removal(&self, id: &str) -> io::Result<Option<Held>> {
         let (locks, name) = (Locks::new(&self.settings.home), format!("clean.{id}"));
-        let failed = |error| Halt::Crash(format!("cannot lock its removal: {error}"));
-        if locks.is_held(&name).map_err(failed)? {
+        if locks.is_held(&name)? {
             return Ok(None);
         }
         locks.forget(&name);
         match locks.hold(&name) {
             Ok(held) => Ok(Some(held)),
             Err(error) if is_taken(&error) => Ok(None),
-            Err(error) => Err(failed(error)),
+            Err(error) => Err(error),
         }
     }
 

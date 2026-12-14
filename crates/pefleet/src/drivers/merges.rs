@@ -227,8 +227,7 @@ pub fn delete_branch(repo: &Repo, proof: &Proof, note: &str) -> Result<bool, Str
             })
             && known.in_use(&proof.branch).is_none())
     };
-    // Without an answer nothing is wrong with the branch. The next pass asks again.
-    if !is_as_proved().unwrap_or(false) {
+    if !is_as_proved()? {
         return Ok(false);
     }
     // One transaction, so that nothing is deleted if one of the two has moved since. Without hooks, because the
@@ -253,7 +252,7 @@ pub fn delete_branch(repo: &Repo, proof: &Proof, note: &str) -> Result<bool, Str
         stop: None,
     };
     if repo.git.feed(&repo.args(&update), &change, &probe) != End::Exited(0) {
-        return match is_as_proved().unwrap_or(false) {
+        return match is_as_proved()? {
             false => Ok(false),
             true => Err(format!("git does not delete the branch {}", proof.branch)),
         };

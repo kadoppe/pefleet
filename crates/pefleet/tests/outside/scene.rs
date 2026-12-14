@@ -367,6 +367,13 @@ impl Scene {
         write(&stub.join("pane").join(name), pane);
     }
 
+    /// Another agent, in this pane of Herdr
+    pub fn agent_comes(&self, name: &str, pane: &str) {
+        let stub = &self.stage.stub;
+        write(&stub.join("agents").join(name), "working 1");
+        write(&stub.join("pane").join(name), pane);
+    }
+
     /// What the stand-in for Herdr was asked so far
     pub fn terminal_calls(&self) -> Vec<String> {
         self.stage.calls("calls.log")

@@ -300,6 +300,18 @@ fn without_worktree(
     if let Some(why) = goal.kept().filter(|_| too_early) {
         return stays(format!("kept: {why}"), Wait::Kept);
     }
+    // It was merged when its worktree went. If that cannot be shown any more, no person has said that it is over: there
+    // is a new commit, or the target was moved back or deleted.
+    if goal.tidied() {
+        match &landed {
+            Ok(Landed::NotYet { into }) => {
+                let pushed = goal.may_have_pushed();
+                return stays(format!("not in {into} any more"), Wait::Merge { pushed });
+            }
+            Ok(Landed::Unknown(why)) => return by_hand(why),
+            Ok(Landed::In(_) | Landed::NoBranch) | Err(_) => {}
+        }
+    }
     let branch = match landed {
         // Only what pefleet has made is for pefleet to delete.
         Ok(Landed::NoBranch) => Branch::Gone,
@@ -321,12 +333,6 @@ fn without_worktree(
                 None => Branch::Delete(proof),
             },
         },
-        // It was merged when its worktree went, and now it is not: there is a new commit, or the target was moved back.
-        // No person has said that it is over.
-        Ok(Landed::NotYet { into }) if goal.tidied() => {
-            let pushed = goal.may_have_pushed();
-            return stays(format!("not in {into} any more"), Wait::Merge { pushed });
-        }
         Ok(Landed::NotYet { into }) => {
             let branch = goal.text("branch").unwrap_or_default();
             Branch::Keep(format!(
