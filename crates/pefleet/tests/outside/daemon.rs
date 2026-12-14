@@ -42,7 +42,7 @@ fn the_exit_code_of_run_tells_a_stop_from_a_signal() {
         assert_eq!(s.status("a"), "park");
         let begin = |s: &Scene| {
             let before = s.log().matches("RUN waiting").count();
-            let daemon = s.daemon();
+            let daemon = s.daemon_with_usual_signals();
             s.wait_until("run waits", || {
                 s.log().matches("RUN waiting").count() > before
             });

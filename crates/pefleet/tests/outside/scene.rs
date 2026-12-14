@@ -17,7 +17,10 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
-use crate::common::{Stage, executable, read, repository, root, run_git, script, within, write};
+use crate::common::{
+    Stage, executable, read, repository, root, run_git, script, spawn_with_usual_signals, within,
+    write,
+};
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
 const TERMINALS: [&str; 4] = ["herdr", "rex", "tmux", "orca"];
@@ -198,13 +201,30 @@ impl Scene {
     /// Start `run`. It ends with the test at the latest.
     #[track_caller]
     pub fn daemon(&self) -> Daemon {
+        let (command, said) = self.run_in_background();
+        Daemon(start(command, &said))
+    }
+
+    /// The same for a test that sends it signals, see [`spawn_with_usual_signals`]
+    #[track_caller]
+    pub fn daemon_with_usual_signals(&self) -> Daemon {
+        let (mut command, said) = self.run_in_background();
+        let copy = || said.try_clone().unwrap();
+        Daemon(spawn_with_usual_signals(
+            command.stdout(copy()).stderr(copy()),
+        ))
+    }
+
+    /// `run`, and the file for what it says
+    #[track_caller]
+    fn run_in_background(&self) -> (Command, File) {
         let mut command = self.pefleet("run");
         if !self.settings.iter().any(|(name, _)| name == TICK_SECS) {
             command.env(TICK_SECS, "0.2");
         }
         let mut file = OpenOptions::new();
         let file = file.create(true).append(true).open(self.said_by_run());
-        Daemon(start(command, &file.unwrap()))
+        (command, file.unwrap())
     }
 
     /// Start `top` in a terminal of 150 x 44. It ends with the test at the latest.

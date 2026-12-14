@@ -131,9 +131,9 @@ It waits for a person at 2/3 await-review
 | of a signal from somebody else: SIGTERM, SIGINT as with Ctrl-C, or SIGHUP | `130` |
 | it could not start or go on, for example because `.pefleet` is gone | `1` |
 
-- **To start it again after a failure only,** use `Restart=on-failure` in systemd, or `KeepAlive` with `SuccessfulExit` set to `false` in launchd. Then it stays down after `pefleet stop`. With `Restart=always`, or `KeepAlive` set to `true`, it is started again whatever the code is, so stop it through the service manager.
+- **To start it again after a failure only,** use `Restart=on-failure` in systemd, or `KeepAlive` with `SuccessfulExit` set to `false` in launchd. Then it stays down after `pefleet stop`. With `Restart=always`, or `KeepAlive` set to `true`, it is started again whatever the code is, so stop it through the service manager: `systemctl stop`, or `launchctl bootout`. `launchctl stop` is not enough, because launchd can start it again.
 - **`systemctl stop` sends SIGTERM itself.** systemd does not start the daemon again after that, but takes 130 for a failure. `SuccessExitStatus=130` in the unit prevents that.
-- **A second `pefleet stop`** that cuts off a busy daemon kills it with SIGTERM, so there is no exit code. For systemd that is a clean end, unless you have changed `SuccessExitStatus` or use `Type=oneshot`.
+- **A second `pefleet stop`** that cuts off a busy daemon kills it with SIGTERM, so there is no exit code. For systemd that is a clean end, except with `Type=oneshot`. launchd can take it for a failure and start the daemon again. Then use `pefleet stop` once more, or `launchctl bootout`.
 
 - **What it does** is in `$PEFLEET_HOME/pefleet.log`, also if it crashes: look for `CRASH` and `ERROR`. `tail -f` shows it as `run` would.
 - **Whether it runs:** `list` says so if no daemon runs although there is something to do. [`wait`](#letting-an-agent-look-after-the-queue) reports it too. If none runs, and the log has neither `RUN finished`, `RUN stopped` nor `the daemon has stopped` after the last `RUN started`, it was killed. After a restart of the computer, start it again.

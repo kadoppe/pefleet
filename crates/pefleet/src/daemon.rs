@@ -225,7 +225,7 @@ impl Drop for Post {
 
 pub enum Started {
     Runs(u32),
-    /// It had nothing to do.
+    /// It had nothing to do, or somebody has stopped it already.
     HasEnded,
 }
 
