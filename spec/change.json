@@ -4160,5 +4160,82 @@
       {"reply": "a: impl, review (gone: land)"},
       {"reply": "Nothing comes after review now, so a is done after that"}
     ]
+  },
+  {
+    "name": "a goal that is back at its gate stays there, with what a person has to look at, and gets the steps after it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "gate_again_min": 10}
+          ],
+          "step": 1,
+          "gate_since": 9500,
+          "reached": {"review": {"at": 9500, "commit": "c3"}, "land": {"at": 5000, "commit": "c2"}},
+          "look": {"check": "trunk/land", "text": "Look again", "commit": "c3", "at": 9000}
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "review", "type": "gate"},
+        {"name": "docs", "prompt": "do docs"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+      ],
+      "pipeline": "small"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "steps": [
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "docs", "prompt": "do docs"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ]
+        }
+      }
+    },
+    "do": [
+      {"log": "CHANGE a: steps impl, review, docs, land (new: docs; changed: land)"},
+      {"reply": "a: impl, review, docs, land (new: docs; changed: land)"}
+    ]
+  },
+  {
+    "name": "the gate before a step that sends the goal back to it would go",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "steps": [
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "change",
+      "goal": "a",
+      "steps": [
+        {"name": "impl", "prompt": "do impl"},
+        {"name": "land", "prompt": "do land", "resources": ["land"], "gate_again_min": 10}
+      ],
+      "pipeline": "small"
+    },
+    "refuse": {"kind": "no", "text": "a: step land: gate_again_min is only for a work step right after a gate"}
   }
 ]
