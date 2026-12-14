@@ -444,7 +444,7 @@ in_a() { ( cd "$WT/a" && eval "$1" ); }
 tested() { tip pefleet/a > "$S/tested"; }
 trunk() { OUT=$(cd "$WT/a" && PEFLEET_GOAL_ID=a PEFLEET_GOAL_STATE="$S" PEFLEET_GOAL_WORKTREE="$WT/a" PEFLEET_GOAL_BRANCH=pefleet/a \
     PEFLEET_GOAL_BASE="$BASE" PEFLEET_GOAL_TARGET="$TARGET" PEFLEET_GOAL_STATUS="$GOAL_STATUS" PEFLEET_STEP_COMMIT="$APPROVED" \
-    PEFLEET_STEP_APPROVED_BY="${APPROVED_BY-person}" "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
+    PEFLEET_GOAL_REJECTED_BASES="${REJECTED:-}" PEFLEET_STEP_APPROVED_BY="${APPROVED_BY-person}" "$ROOT/extensions/${1:-trunk/land}" 2>&1); RC=$?; }
 landed() { eq "$(tip pefleet/a)" "$(tip main)" "main is not at the work ($OUT)"; }
 # The check has to stop without changing the branch, the index or a file. $1: the exit code, $2: what it says
 stays() {
@@ -630,6 +630,35 @@ test_land_of_a_goal_that_builds_on_another() {
   stays 20 "not from this goal and not on main: "
   # A remote that is ahead has it already
   git remote add origin "$T/none"; git update-ref refs/remotes/origin/main first; git switch -q --detach; trunk; answers 0; landed
+}
+
+hasnt() { case "$1" in *"$2"*) fail "'$2' is in '$1'" ;; esac; }
+# A goal first, with its commit in FIRST, and the goal a that has started from it and added one
+builds_on_first() {
+  work_to_land; FIRST="$APPROVED"; git branch -q first "$FIRST"
+  in_a 'echo a > a.txt; git add a.txt; git commit -qm own'; BASE="$FIRST"; APPROVED=$(tip pefleet/a); tested
+}
+test_land_says_whose_rejected_work_would_land() {
+  builds_on_first; REJECTED="first $FIRST"
+  stays 20 'this goal started from first, which was rejected later. Use: pefleet reject a "Fit your work to the new first" --to impl.'
+  has "$OUT" "accept lands these commits: $(git log -1 --format='%h %s' "$FIRST")."; hasnt "$OUT" "Look again"; hasnt "$OUT" "not from this goal"
+  # Whoever has read that can still have it
+  GOAL_STATUS=park; trunk; answers 0; landed
+}
+test_land_asks_again_if_the_rejection_came_after_the_question() {
+  builds_on_first; stays 20 "Look again, then accept"
+  GOAL_STATUS=park; REJECTED="first $FIRST"; stays 20 "started from first, which was rejected later"
+}
+test_land_tells_rejected_commits_from_those_of_others() {
+  builds_on_first
+  in_a 'git switch -qc stranger main; echo s > s.txt; git add s.txt; git commit -qm "the work of a stranger"; git switch -q pefleet/a; git merge -q --no-edit stranger'
+  # The last one has nothing to do with this work
+  tested; REJECTED="first $FIRST"$'\n'"other $(tip main)"; stays 20 "started from first, which"
+  hasnt "${OUT%%It would also bring*}" "stranger"; has "${OUT#*It would also bring}" "the work of a stranger"; hasnt "${OUT#*It would also bring}" "$(git log -1 --format=%h "$FIRST")"
+}
+test_land_does_not_ask_once_the_rejected_work_has_landed_in_a_new_form() {
+  builds_on_first; git merge -q --ff-only first; echo repaired > new.txt; git commit -qam repaired
+  in_a 'git merge -q --no-edit main'; tested; REJECTED="first $FIRST"; trunk; answers 0; landed
 }
 
 # --- Running the tests --------------------------------------------------------

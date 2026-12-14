@@ -132,6 +132,7 @@ Good to know:
 - If pefleet is killed while `trunk/land` runs, the trunk may have moved already. The next round runs the check again. It sees that the trunk contains the work, and the goal goes on. If it was `accept` that ran it, the goal stays parked. Use `accept` again, or `approve` if it is [back at its gate](#back-to-the-gate) by then.
 - `land` holds the resources `suite` and `land`. A goal parked there keeps them, so no other goal runs its `suite` or lands until you have dealt with it, or until it goes [back to its gate](#back-to-the-gate). If `suite` has [several places](CONCEPTS.md#several-places), it blocks only one of them, and other goals can still run their `suite`. See [How long resources are held](CONCEPTS.md#how-long-resources-are-held).
 - A goal with `--after` starts when the other one has landed, from that result. If you use `done` on the other goal instead, the new one starts from work that is not on the trunk, and you are asked before it lands.
+- If a goal started at a step of another one, as with `--after ID@await-review`, and you rejected that one later, do not use `accept`: it lands what you have rejected. The reason names the command to use instead. See [When the other goal is rejected](CONCEPTS.md#when-the-other-goal-is-rejected).
 - A goal that started from a tag, a commit or a detached HEAD has no branch to land on, and is parked when `land` begins. Stop the daemon, set `target` of the goal in `queue.json`, start the daemon, and use `continue`.
 
 #### Back to the gate

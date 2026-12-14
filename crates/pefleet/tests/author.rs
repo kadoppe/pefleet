@@ -776,7 +776,7 @@ fn the_first_lines_of_the_page_work_as_they_stand_there() {
 Created .pefleet/extensions/no-todo. It finds added lines with TODO. Change it to what you need.
 Try it:  pefleet extension run no-todo
 Use it:  \"checks\": [\"no-todo\"] in a step
-git does not ignore .pefleet/ yet. Put it into .gitignore, so that it does not get into a commit by accident.
+git does not ignore DIR/repo/.pefleet, so a person or a worker can commit what is in it by accident, such as the queue, notes and logs, and these can contain private things. Repair: add this line to DIR/repo/.gitignore: .pefleet/
 Running .pefleet/extensions/no-todo in DIR/repo, as a check of a goal made up for this run
 "
     ), "{}", tried.out);
@@ -913,6 +913,10 @@ fn a_new_watcher_answers_and_is_broken_by_an_error() {
 fn a_new_one_takes_no_place_of_another() {
     let stage = scene();
     let repo = stage.dir.join("repo");
+    write(&repo.join(".gitignore"), "queue.json\n*.log\n");
+    let open = create(&stage, &["open"]);
+    assert!(open.out.contains("git does not ignore "), "{}", open.out);
+    fs::remove_file(repo.join(".pefleet/extensions/open")).unwrap();
     write(&repo.join(".gitignore"), ".pefleet/\n");
     let made = create(&stage, &["mine"]);
     assert_eq!(made.out.lines().count(), 3, "{}", made.out);

@@ -9,6 +9,7 @@ mod change;
 pub mod checks;
 pub mod commands;
 mod conditions;
+mod conf;
 pub mod daemon;
 pub mod doctor;
 pub mod drivers;
