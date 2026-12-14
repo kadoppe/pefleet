@@ -301,6 +301,36 @@ fn what_is_missing_is_said() {
 }
 
 #[test]
+fn a_queue_without_open_goals_says_so_inside_of_its_panels() {
+    let mut done = object();
+    let goals = done["goals"].as_array_mut().unwrap();
+    goals.retain(|goal| goal["status"] == "done");
+    assert!(!goals.is_empty());
+    let narrow = |object: &Value| {
+        let size = (110, 38);
+        picture(
+            object,
+            &Look {
+                size,
+                ..look(object)
+            },
+        )
+    };
+    let grid = narrow(&done);
+    find(&grid, "all goals are done");
+    let (x, y) = find(&grid, "no goals. Add one:");
+    assert_eq!(find(&grid, "pefleet add ID \"what to do\""), (x, y + 1));
+
+    // However long the command is, the edge stays.
+    done["queue"]["call"] = json!("/somewhere/far/away/in/a/long/directory/bin/pefleet");
+    let grid = narrow(&done);
+    let (_, y) = find(&grid, "no goals. Add one:");
+    for line in [y, y + 1] {
+        assert_eq!(grid.cell(109, line).unwrap().ch, '│', "{}", grid.text());
+    }
+}
+
+#[test]
 fn a_worker_at_a_dialog_is_to_be_answered_in_its_terminal() {
     let mut object = object();
     let need = json!({"why": "dialog", "since": 1797172100, "gate": null, "commit": null,
