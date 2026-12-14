@@ -412,6 +412,17 @@ impl Repo<'_> {
         }
     }
 
+    /// Does git track this file? `None` if it cannot tell, as above.
+    pub fn is_tracked(&self, path: &Path) -> Option<bool> {
+        let mut args = self.args(&["--literal-pathspecs", "ls-files", "--error-unmatch", "--"]);
+        args.push(path.into());
+        match self.git.answer(&args).0 {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        }
+    }
+
     /// The files that git tracks, as paths from the top of the working tree, which this directory has to be. Staged
     /// ones count, and a link or a submodule is one entry. Fails if git cannot tell, because no files would mean
     /// something else.

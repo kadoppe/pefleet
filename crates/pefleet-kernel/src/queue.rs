@@ -219,6 +219,11 @@ const LOOK_KEYS: &[(&str, Type)] = &[
     ("commit", Type::Text),
     ("at", Type::Number),
 ];
+const REJECTED_BASES_KEYS: &[(&str, Type)] = &[
+    ("goal", Type::Text),
+    ("commit", Type::Text),
+    ("at", Type::Number),
+];
 const APPROVALS: &[(&str, Type)] = &[("approvals", Type::List(&[("at", Type::Number)]))];
 const OPENED: &[(&str, Type)] = &[(
     "opened",
@@ -285,6 +290,7 @@ const GOAL_KEYS: &[(&str, Type)] = &[
         Type::Keys(&[("why", Type::Text), ("at", Type::Number)]),
     ),
     ("urgent_at", Type::Number),
+    ("rejected_bases", Type::List(REJECTED_BASES_KEYS)),
     (
         "from",
         Type::Keys(&[("item", Type::Text), ("url", Type::Text)]),
