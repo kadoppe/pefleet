@@ -7,11 +7,11 @@ use std::fs;
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Child, Command, Stdio};
+use std::process::{self, Command, Stdio};
 use std::thread::{self, sleep};
 use std::time::{Duration, Instant};
 
-use common::{Outcome, Stage, executable, outcome, put, read, script, write};
+use common::{Outcome, Stage, Started, executable, outcome, put, read, script, write};
 use pefleet::daemon::{self, Stopped};
 use serde_json::{Value, json};
 
@@ -107,16 +107,6 @@ struct Moved(PathBuf);
 impl Drop for Moved {
     fn drop(&mut self) {
         end_daemon_of(&self.0);
-    }
-}
-
-/// A child that does not outlive a test that fails
-struct Started(Child);
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
     }
 }
 

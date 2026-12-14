@@ -10,7 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
-    Outcome, Stage, executable, outcome, put, read, repository, root, run, run_git, script, write,
+    Outcome, Stage, Started, executable, outcome, put, read, repository, root, run, run_git,
+    script, write,
 };
 use pefleet::doctor;
 use pefleet::drivers::Probe;
@@ -683,7 +684,7 @@ fn a_signal() {
         .current_dir(stage.dir.join("repo"))
         .env("TMPDIR", &temp)
         .arg("doctor");
-    let child = command.stdout(Stdio::piped()).spawn().unwrap();
+    let child = Started(command.stdout(Stdio::piped()).spawn().unwrap());
     let asked = || {
         stage
             .calls("calls.log")
@@ -698,7 +699,7 @@ fn a_signal() {
     assert_eq!(files_in(&temp).len(), 1, "its own directory");
     // SAFETY: it only sends a signal, to a child that has not been waited for.
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
-    let found = child.wait_with_output().unwrap();
+    let found = child.output();
     assert_eq!(found.status.code(), Some(128 + libc::SIGTERM));
     assert_eq!(String::from_utf8_lossy(&found.stdout), "");
     assert_eq!(files_in(&temp), [""; 0]);

@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 
 use serde_json::json;
 
-use crate::common::{commit, read, root, run_git, write};
+use crate::common::{Started, commit, read, root, run_git, write};
 use crate::scene::{Scene, play, play_on_one_terminal, play_only_on};
 
 const GOAL: &str = "two-step-trial";
@@ -210,7 +210,7 @@ fn a_run_that_is_cut_off_at_its_very_beginning_leaves_no_daemon() {
         s.run("add mine 'Not for the script'");
         prepared(s);
         s.behave(GOAL, "working");
-        let mut running = s.real_run(&[]).stdout(Stdio::piped()).spawn().unwrap();
+        let mut running = Started(s.real_run(&[]).stdout(Stdio::piped()).spawn().unwrap());
         // The output of the daemon goes there, so it has just begun.
         let begun = place(s).join("repo/.pefleet/run.txt");
         s.wait_until("the daemon begins", || begun.exists());
@@ -277,11 +277,11 @@ fn a_run_that_takes_too_long_or_is_cut_off_closes_its_worker() {
 
         let before = s.opened();
         let mut command = s.real_run(&[]);
-        let running = command.stdout(Stdio::piped()).spawn().unwrap();
+        let running = Started(command.stdout(Stdio::piped()).spawn().unwrap());
         s.wait_until("the next worker has started", || s.opened() > before);
         // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
         unsafe { libc::kill(running.id().cast_signed(), libc::SIGTERM) };
-        let output = running.wait_with_output().unwrap();
+        let output = running.output();
         let said = String::from_utf8(output.stdout).unwrap();
         assert_eq!(output.status.code(), Some(2), "{said}");
         assert!(said.contains("NO ANSWER"), "{said}");

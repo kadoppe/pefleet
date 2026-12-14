@@ -11,7 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::pty::Pty;
-use common::{Outcome, Stage, executable, outcome, read, repository, run_git, write};
+use common::{Outcome, Stage, Started, executable, outcome, read, repository, run_git, write};
 use serde_json::{Value, json};
 
 struct Scene(Stage);
@@ -149,7 +149,7 @@ fn one_view_shows_all_queues_and_tab_chooses_one() {
     let mut pty = Pty::new();
     let mut command = scene.command("web", &["top", "--all", "--still"]);
     pty.give_to(&mut command);
-    let mut top = command.spawn().unwrap();
+    let mut top = Started(command.spawn().unwrap());
     let screen = pty.wait_until_it_shows("web/search");
     for text in ["web 0/2", "infra NO DAEMON", "infra/dns", "[tab] queue"] {
         assert!(screen.contains(text), "no {text:?} in\n{screen}");
@@ -175,7 +175,7 @@ fn a_queue_goes_away_when_nothing_is_left_to_do_and_comes_back() {
     let mut pty = Pty::new();
     let mut command = scene.command("web", &["top", "--all"]);
     pty.give_to(&mut command);
-    let mut top = command.spawn().unwrap();
+    let mut top = Started(command.spawn().unwrap());
     pty.wait_until_it_shows("infra/dns");
     scene.goals("infra", &[]);
     // With a single queue left, nobody has to say which one it is.
@@ -203,7 +203,7 @@ fn a_queue_without_an_answer_keeps_no_other_one_away() {
     let mut pty = Pty::new();
     let mut command = scene.command("web", &["top", "--all"]);
     pty.give_to(&mut command);
-    let mut top = command.spawn().unwrap();
+    let mut top = Started(command.spawn().unwrap());
     let screen = pty.wait_until_it_shows("web/search");
     assert!(screen.contains("✖ infra"), "{screen}");
     assert!(screen.contains("no answer yet"), "{screen}");
@@ -220,7 +220,7 @@ fn a_queue_that_stops_answering_does_not_stop_the_view() {
     let mut pty = Pty::new();
     let mut command = scene.command("web", &["top", "--all"]);
     pty.give_to(&mut command);
-    let mut top = command.spawn().unwrap();
+    let mut top = Started(command.spawn().unwrap());
     pty.wait_until_it_shows("infra/dns");
     let pipe = scene.dir("pipe");
     assert!(

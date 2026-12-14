@@ -4,8 +4,6 @@
 # Usage: tests/cargo.sh [OPTION OF CARGO]...    such as --locked or -p pefleet-kernel
 #   To choose tests, or for options behind --, call cargo itself.
 # Requires jq. Fails if a program fails or does not build, and runs the others to their end.
-# A script that starts this with & needs "set -m", as for cargo test: otherwise bash lets everything in it ignore
-# SIGINT, and some tests send that.
 set -uo pipefail
 
 # One program, as cargo would run it: from the top of its package. One line says how it went

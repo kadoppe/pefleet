@@ -3,14 +3,15 @@
 use crate::common;
 
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use common::pty::{BEGIN, END, Kind, Pty};
-use common::{Session, Stage, put, root, run, script, write};
+use common::{Session, Stage, Started, put, root, run, script, within, write};
 use serde_json::json;
 
 /// The object that `src/top/tests.rs` uses
@@ -53,6 +54,28 @@ fn it_gives_the_terminal_back_however_it_ends() {
         pty.wait_for(END);
         assert_eq!(pty.settings(), before, "{name}");
     }
+}
+
+/// A person has closed the window. This terminal is not the one of a session, so no signal says so, as for a `top` that
+/// ignores SIGHUP.
+#[test]
+fn it_ends_without_a_signal_when_its_terminal_is_gone() {
+    let stage = Stage::new();
+    // Nothing else has the terminal open, so it is gone with this.
+    let mut pty = Pty::stuck();
+    let mut top = pty.start(&stage, &["--from", &object(&stage)]);
+    // SAFETY: fcntl only takes numbers here, and the file is open.
+    unsafe { libc::fcntl(pty.keys.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    let (mut bytes, mut seen) = ([0; 4096], Vec::new());
+    let shows = within(Duration::from_secs(20), || {
+        while let Ok(read @ 1..) = pty.keys.read(&mut bytes) {
+            seen.extend(&bytes[..read]);
+        }
+        String::from_utf8_lossy(&seen).contains("QUEUE")
+    });
+    assert!(shows, "{:?}", String::from_utf8_lossy(&seen));
+    drop(pty);
+    assert!(top.wait().unwrap().success());
 }
 
 #[test]
@@ -250,7 +273,7 @@ echo $$ > "$STUB/git.pid"
 const BETWEEN: &str = "main...b\x07";
 
 /// `top` with the details of a goal, whose diff is on its way
-fn with_a_diff(stage: &Stage, pty: &mut Pty, more: &[(&str, &str)]) -> Child {
+fn with_a_diff(stage: &Stage, pty: &mut Pty, more: &[(&str, &str)]) -> Started {
     let file = file_with_diffs(stage);
     let top = pty.start_with(stage, &["--from", &file], more);
     open_a_diff(pty);
@@ -277,7 +300,7 @@ fn open_a_diff(pty: &mut Pty) {
 }
 
 /// The view is there again with what was open, and gives back the terminal as it was before all of this.
-fn comes_back(mut top: Child, pty: &mut Pty, before: &impl std::fmt::Debug) {
+fn comes_back(mut top: Started, pty: &mut Pty, before: &impl std::fmt::Debug) {
     let before = format!("{before:?}");
     pty.wait_for_times(BEGIN, 2);
     pty.wait_until_it_shows("esc back");
@@ -425,7 +448,7 @@ fn a_shell_can_stop_the_pager_and_go_on_with_it_or_end_it() {
                 .ok_or_else(std::io::Error::last_os_error)
         });
     }
-    let mut shell = shell.spawn().unwrap();
+    let mut shell = Started(shell.spawn().unwrap());
     pty.wait_for(PROMPT);
     let top = format!(
         "{} top --from {}\n",

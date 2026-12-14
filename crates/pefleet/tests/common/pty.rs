@@ -4,13 +4,13 @@ use std::fs;
 use std::io::{Read, Write};
 use std::mem;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::ptr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use super::{Stage, executable};
+use super::{Stage, Started, executable};
 
 /// What `top` writes first, and last
 pub const BEGIN: &str = "\x1b[?1049h\x1b[?25l";
@@ -197,16 +197,16 @@ impl Pty {
         command.stdin(inside()).stdout(inside());
     }
 
-    pub fn start(&self, stage: &Stage, words: &[&str]) -> Child {
+    pub fn start(&self, stage: &Stage, words: &[&str]) -> Started {
         self.start_with(stage, words, &[])
     }
 
     /// With these variables too
-    pub fn start_with(&self, stage: &Stage, words: &[&str], more: &[(&str, &str)]) -> Child {
+    pub fn start_with(&self, stage: &Stage, words: &[&str], more: &[(&str, &str)]) -> Started {
         let mut command: Command = stage.command(executable(), "herdr");
         command.arg("top").args(words);
         self.give_to(&mut command);
         command.envs(more.iter().copied());
-        command.stderr(Stdio::piped()).spawn().unwrap()
+        Started(command.stderr(Stdio::piped()).spawn().unwrap())
     }
 }

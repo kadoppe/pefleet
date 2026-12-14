@@ -8,7 +8,11 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::env;
 use std::fs;
+use std::process::{Command, Stdio};
+
+use common::Started;
 
 mod allow;
 mod author;
@@ -48,6 +52,22 @@ mod workspace;
 
 /// The files next to this directory that have a reason to be a program of their own. Each says it at its top.
 const ALONE: [&str; 2] = ["fork", "panics"];
+
+/// With `nohup` or in the background of a script, a program ignores signals, and what it starts inherits that.
+#[test]
+fn signals_reach_what_the_tests_start_however_they_were_started() {
+    let mut again = Command::new("sh");
+    again.args(["-c", r#"trap '' HUP INT QUIT; exec "$@""#, "sh"]);
+    again.arg(env::current_exe().unwrap()).args([
+        "--exact",
+        "top::it_gives_the_terminal_back_however_it_ends",
+        "rounds::an_interrupt_does_not_make_a_worker_look_gone",
+    ]);
+    again.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let output = Started(again.spawn().unwrap()).output();
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("2 passed; 0 failed"), "{said}");
+}
 
 /// Cargo makes a program of each file next to this directory, and nobody misses a file here that is in no program.
 #[test]

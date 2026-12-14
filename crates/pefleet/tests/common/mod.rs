@@ -9,13 +9,14 @@ pub mod pty;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
-use std::io::{ErrorKind, Write};
-use std::ops::Deref;
+use std::io::{ErrorKind, Read, Write};
+use std::ops::{Deref, DerefMut};
 use std::os::unix::fs::{OpenOptionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
-use std::sync::Arc;
+use std::process::{self, Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Once};
+use std::thread::sleep;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pefleet::daemon;
@@ -93,6 +94,109 @@ pub fn script(path: &Path, text: &str) -> Program {
     Program::new(path)
 }
 
+/// Let the programs that tests start notice every signal, however the tests were started. With `nohup` or in the
+/// background of a script, this process ignores some, and a program inherits that. But it does not inherit a handler,
+/// so one that does nothing takes the place, and this process still goes on.
+///
+/// A `pre_exec` in each command could do the same, but then the standard library uses `fork`. See `before_fork` in
+/// `src/drivers/program.rs`.
+fn pass_on_no_ignored_signal() {
+    extern "C" fn nothing(_: libc::c_int) {}
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGQUIT, libc::SIGTERM] {
+            // SAFETY: sigaction is a plain C structure, for which all zeros is a valid value. The pointers are valid
+            // for the time of the calls, and the handler does nothing, which is allowed at any moment.
+            unsafe {
+                let mut action: libc::sigaction = std::mem::zeroed();
+                libc::sigaction(signal, std::ptr::null(), &mut action);
+                if action.sa_sigaction == libc::SIG_IGN {
+                    action.sa_sigaction = nothing as *const () as libc::sighandler_t;
+                    action.sa_flags = libc::SA_RESTART;
+                    libc::sigaction(signal, &action, std::ptr::null_mut());
+                }
+            }
+        }
+    });
+}
+
+/// How long a test waits for a program to end before it fails
+const LIMIT: Duration = Duration::from_secs(30);
+
+pub fn within(limit: Duration, mut holds: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while !holds() {
+        if start.elapsed() > limit {
+            return false;
+        }
+        sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+/// A program that should end. To wait for it has a limit, and it does not outlive a test that fails.
+pub struct Started(pub Child);
+
+impl Started {
+    /// In place of the one of `Child`, which can wait for ever
+    #[track_caller]
+    pub fn wait(&mut self) -> std::io::Result<ExitStatus> {
+        let ended = within(LIMIT, || !self.is_running());
+        assert!(ended, "PID {} does not end", self.0.id());
+        self.0.wait()
+    }
+
+    /// Wait, and give back what it has said. That must be little, because nobody reads it before the end.
+    #[track_caller]
+    pub fn output(mut self) -> Output {
+        let status = self.wait().unwrap();
+        let mut output = Output {
+            status,
+            stdout: Vec::new(),
+            stderr: Vec::new(),
+        };
+        if let Some(mut out) = self.0.stdout.take() {
+            out.read_to_end(&mut output.stdout).unwrap();
+        }
+        if let Some(mut err) = self.0.stderr.take() {
+            err.read_to_end(&mut output.stderr).unwrap();
+        }
+        output
+    }
+
+    fn is_running(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl Deref for Started {
+    type Target = Child;
+    fn deref(&self) -> &Child {
+        &self.0
+    }
+}
+
+impl DerefMut for Started {
+    fn deref_mut(&mut self) -> &mut Child {
+        &mut self.0
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        if !self.is_running() {
+            return;
+        }
+        // Only pefleet can end what it has started, such as a check, so it gets the chance.
+        // SAFETY: kill touches no memory. The child has not been waited for, so the number is still its own.
+        unsafe { libc::kill(self.0.id().cast_signed(), libc::SIGTERM) };
+        if !within(Duration::from_secs(5), || !self.is_running()) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}
+
 pub fn args(words: &[&str]) -> Vec<OsString> {
     words.iter().map(OsString::from).collect()
 }
@@ -105,6 +209,7 @@ pub struct Stage {
 
 impl Stage {
     pub fn new() -> Self {
+        pass_on_no_ignored_signal();
         let dir = Temp::new();
         let stub = dir.join("stub");
         fs::create_dir(&stub).unwrap();

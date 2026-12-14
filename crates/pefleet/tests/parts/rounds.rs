@@ -5,12 +5,12 @@ use crate::common;
 use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{self, Child};
+use std::process;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Session, Silence, Stage, executable, read, repository, script, write};
+use common::{Session, Silence, Stage, Started, executable, read, repository, script, write};
 use pefleet::chain::Halt;
 use pefleet::checks::Locks;
 use pefleet::commands;
@@ -1115,11 +1115,11 @@ fn the_terminal_is_asked_only_for_what_is_needed() {
 // --- Other processes --------------------------------------------------------------
 
 /// A round in a process of its own, in a repository with worktrees
-fn round(stage: &Stage) -> Child {
+fn round(stage: &Stage) -> Started {
     let mut command = stage.command(executable(), "herdr");
     command.current_dir(stage.dir.join("repo"));
     command.env("PEFLEET_VERIFY_SECS", "1").arg("tick");
-    command.spawn().unwrap()
+    Started(command.spawn().unwrap())
 }
 
 fn add_in_repository(stage: &Stage, more: &[&str]) {
@@ -1141,7 +1141,7 @@ fn wait_for(path: &Path) {
     }
 }
 
-fn terminate(child: &mut Child) -> Option<i32> {
+fn terminate(child: &mut Started) -> Option<i32> {
     // SAFETY: sends a signal to a child that has not been waited for.
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
     child.wait().unwrap().code()
@@ -1201,7 +1201,7 @@ case "$*" in *'{when}'*) [ -e '{pid}' ] || {{ echo $$ > '{pid}'; sleep 1; }} ;; 
     script(&path, &text);
     command.current_dir(stage.dir.join("repo")).arg("tick");
     command.env("PEFLEET_VERIFY_SECS", "1").process_group(0);
-    let mut child = command.spawn().unwrap();
+    let mut child = Started(command.spawn().unwrap());
     wait_for(&pid);
     sleep(Duration::from_millis(100));
     // SAFETY: sends a signal to the group of a child that has not been waited for.

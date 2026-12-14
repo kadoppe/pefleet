@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{Temp, read, root, script, write};
+use common::{Started, Temp, read, root, script, write};
 use serde_json::json;
 
 /// The script with a cargo that has built these programs. `build` and `examples` are how its two calls end.
@@ -122,7 +122,7 @@ fn stopping_it_ends_the_programs_and_shows_what_they_said() {
         dir.display()
     );
     let mut command = command(&dir, &[("hangs", &hangs)], "", "exit 0");
-    let child = command.stdout(Stdio::piped()).spawn().unwrap();
+    let child = Started(command.stdout(Stdio::piped()).spawn().unwrap());
     let started = Instant::now();
     while !dir.join("started").exists() {
         assert!(
@@ -134,7 +134,7 @@ fn stopping_it_ends_the_programs_and_shows_what_they_said() {
     let script = child.id().cast_signed();
     // SAFETY: kill only takes numbers. The script has not been waited for, so the number is still its own.
     assert_eq!(unsafe { libc::kill(script, libc::SIGTERM) }, 0);
-    let output = child.wait_with_output().unwrap();
+    let output = child.output();
     let printed = String::from_utf8(output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(143), "{printed}");
     assert!(printed.contains("it hangs here"), "{printed}");

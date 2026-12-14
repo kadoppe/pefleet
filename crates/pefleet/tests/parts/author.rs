@@ -12,8 +12,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use common::{
-    Outcome, Stage, commit, commit_text, executable, outcome, plain, put, read, repository, root,
-    run_git, script, write,
+    Outcome, Stage, Started, commit, commit_text, executable, outcome, plain, put, read,
+    repository, root, run_git, script, write,
 };
 use serde_json::{Value, json};
 
@@ -689,7 +689,7 @@ fn what_an_extension_says_that_it_changes() {
 fn a_signal_ends_the_program_too() {
     let stage = scene();
     extension(&stage, "mine", "echo $$ > \"$STUB/pid\"; sleep 60");
-    let mut child = command(&stage, &["mine"]).spawn().unwrap();
+    let mut child = Started(command(&stage, &["mine"]).spawn().unwrap());
     let pid = || read(&stage.stub.join("pid")).trim().parse::<i32>().ok();
     for _ in 0..200 {
         if pid().is_some() {

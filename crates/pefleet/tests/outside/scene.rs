@@ -11,13 +11,13 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::thread::{self, sleep};
-use std::time::{Duration, Instant};
+use std::thread;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use crate::common::pty::Pty;
-use crate::common::{Stage, executable, read, repository, root, run_git, script, write};
+use crate::common::{Stage, executable, read, repository, root, run_git, script, within, write};
 
 /// Every terminal has a stand-in in `tests/`. The first one is for tests that need only one.
 const TERMINALS: [&str; 4] = ["herdr", "rex", "tmux", "orca"];
@@ -806,17 +806,6 @@ impl Drop for Daemon {
         let _ = self.0.wait();
         assert!(thread::panicking(), "it did not end when it was told to");
     }
-}
-
-fn within(limit: Duration, mut holds: impl FnMut() -> bool) -> bool {
-    let start = Instant::now();
-    while !holds() {
-        if start.elapsed() > limit {
-            return false;
-        }
-        sleep(Duration::from_millis(20));
-    }
-    true
 }
 
 /// The executable that cargo has built for these tests, or the one that a person names, as for `tests/run.sh`
