@@ -61,7 +61,8 @@ while IFS= read -r url; do
 done <<<"$(jq -r '.[] | select(.state != "MERGED") | .url' "$prs")"
 
 if [ -n "$PEFLEET_GITHUB_CI_IGNORE" ]; then
-  ignored=$(jq -r '[.[].checks[].name] | unique[]' <<<"$live" | grep -E -e "$PEFLEET_GITHUB_CI_IGNORE")
+  names=$(jq -r '[.[].checks[].name] | unique[]' <<<"$live") || exit 1
+  ignored=$(grep -E -e "$PEFLEET_GITHUB_CI_IGNORE" <<<"$names")
   live=$(jq -c --arg i "$ignored" '($i | split("\n")) as $i | map(.checks |= map(select(.name | IN($i[]) | not)))' <<<"$live") || exit 1
 fi
 has() { jq -r --arg v "$1" 'map(select(any(.checks[]; .verdict == $v)))[0].url // empty' <<<"$live"; }

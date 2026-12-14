@@ -94,7 +94,7 @@ Copy a pipeline to `$PEFLEET_HOME/pipelines/` or a request to `$PEFLEET_HOME/pro
 | `github/pr` | a branch has no pull request, or the pull request is at another commit or goes to another branch | `PEFLEET_GITHUB_CLOSE_STALE=1`: close drafts of this goal that a new split left behind |
 | `github/screenshots` | the goal changes certain files, and no pull request has an uploaded picture | `PEFLEET_SCREENSHOT_PATHS`, `PEFLEET_SCREENSHOT_IGNORE`: regular expressions. Without the first, the check always passes |
 
-`github/pr` and `github/screenshots` ask again later when GitHub cannot be reached. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `full-pr`, a missing screenshot is only a warning.
+`github/pr` and `github/screenshots` ask again later when GitHub cannot be reached or gives no answer. The GitHub CLI cannot upload pictures into a description by itself, so the worker needs another tool for that. In `full-pr`, a missing screenshot is only a warning.
 
 The pull request of a goal that builds on another one with `--after` goes to the same branch. Until the other goal is merged, it contains that goal's changes too.
 

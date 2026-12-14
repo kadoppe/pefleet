@@ -1,6 +1,7 @@
 #!/bin/bash
 # Stand-in for the GitHub CLI. The pull requests are in $STUB/gh.json, and calls go to $STUB/gh-calls.log.
 # If $STUB/gh-logged-out exists, auth status fails. If $STUB/gh-down exists, every call fails. If $STUB/gh-answer exists, api graphql prints it as it is.
+# Calls that begin with the text in $STUB/gh-silent succeed and print nothing.
 #
 # Optional fields of a pull request, for api graphql:
 #   mergeable   default MERGEABLE. With an array, each call takes the first element, and the last one stays
@@ -11,6 +12,7 @@
 # plain arrays there, and the last two come in pages of two, as the list of issues does.
 tr '\n' ' ' <<<"$*" >> "$STUB/gh-calls.log"; echo >> "$STUB/gh-calls.log"
 [ ! -e "$STUB/gh-down" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+[ ! -e "$STUB/gh-silent" ] || case "$*" in "$(cat "$STUB/gh-silent")"*) exit 0 ;; esac
 prs="$STUB/gh.json"; [ -e "$prs" ] || echo '[]' > "$prs"
 change() { jq --arg u "$1" "map(if .url == \$u then $2 else . end)" "$prs" > "$prs.tmp" && mv "$prs.tmp" "$prs"; }
 
@@ -76,7 +78,8 @@ case "$1 ${2:-}" in
   "auth status")
     case "${*:3}" in ""|--active) ;; *) echo "unknown flag: $3" >&2; exit 1 ;; esac
     [ ! -e "$STUB/gh-logged-out" ] || { echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1; } ;;
-  "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select(.branch == $b) | del(.body, .branch, .mergeable, .baseTip, .checks))' "$prs" ;;
+  # An empty name is no filter for the real one either.
+  "pr list") [ "$3" = --head ] || exit 2; jq --arg b "$4" 'map(select($b == "" or .branch == $b) | del(.body, .branch, .mergeable, .baseTip, .checks))' "$prs" ;;
   "pr view")
     if [ "${6:-}" = --jq ]; then jq -r --arg u "$3" ".[] | select(.url == \$u) | $7" "$prs"
     else jq --arg u "$3" '.[] | select(.url == $u)' "$prs"; fi ;;

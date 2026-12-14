@@ -10,6 +10,9 @@ set -uo pipefail
 [ -n "$PEFLEET_GOAL_BASE" ] || { echo "the goal has no base commit" >&2; exit 1; }
 prs="$PEFLEET_GOAL_STATE/prs.json"
 [ -s "$prs" ] || { echo "there is no $prs (run github/pr first)" >&2; exit 1; }
+# A blank file is a good one for jq -e before 1.7, but not with -s.
+jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and (.url | type) == "string"))' "$prs" >/dev/null \
+  || { echo "$prs is not what github/pr writes" >&2; exit 1; }
 
 # Without this setting, git puts names with other than ASCII letters in quotes.
 files=$(git -c core.quotePath=false diff --name-only "$PEFLEET_GOAL_BASE...refs/heads/$PEFLEET_GOAL_BRANCH" --) || exit 1
@@ -18,8 +21,12 @@ files=$(grep -E -e "$PEFLEET_SCREENSHOT_PATHS" <<<"$files"); [ $? -le 1 ] || exi
 [ -z "$PEFLEET_SCREENSHOT_IGNORE" ] || files=$(grep -v -E -e "$PEFLEET_SCREENSHOT_IGNORE" <<<"$files"); [ $? -le 1 ] || exit 1
 [ -n "$files" ] || exit 0
 
-for url in $(jq -r '.[].url' "$prs"); do
-  body=$("$PEFLEET_GH" pr view "$url" --json body --jq .body 2>&1) || { echo "cannot ask GitHub: $(tail -1 <<<"$body")"; exit 30; }
+urls=$(jq -r '.[].url' "$prs") || exit 1
+later() { echo "cannot ask GitHub: $(tail -1 <<<"$1")"; exit 30; }
+for url in $urls; do
+  # A description can be empty. The text before it tells that apart from no answer.
+  body=$("$PEFLEET_GH" pr view "$url" --json body --jq '"body: " + .body' 2>&1) || later "$body"
+  [ -n "$body" ] || later "unexpected answer about $url"
   # This is where GitHub puts pictures that are uploaded into a description.
   ! grep -q 'github\.com/user-attachments/assets/' <<<"$body" || exit 0
 done
