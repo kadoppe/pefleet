@@ -1,0 +1,181 @@
+# Running a queue
+
+## Talking to an agent about the queue
+
+You can let an agent add goals, report how they are going, and ask you for decisions. Start a session of Claude Code for that in the terminal you are in, from anywhere in the repository:
+
+```bash
+pefleet orchestrate
+```
+
+- **It has a name that you can find:** `pefleet: ` and the directory of the project, such as `pefleet: my-project`. It is in the list of sessions, and in Herdr and Rex the tab gets it too. `PEFLEET_ORCHESTRATE_NAME` sets another one. The tab keeps the name after the session has ended.
+- **There is one for each queue.** If a session with this name is running, pefleet says where and starts nothing. If one has ended, it goes on. For an empty conversation, type `/clear` in the session. It keeps the name.
+- **Anything else you type goes to Claude Code,** for example `pefleet orchestrate --model opus "How is it going?"`. The settings for the workers, such as `PEFLEET_AGENT_ARGS`, do not count here. For another name, use the setting and not `--name`, because pefleet looks for the one of the setting. An `--append-system-prompt` of your own takes the place of what pefleet tells the agent.
+- **It starts in the main checkout,** or in the current directory if you have set `PEFLEET_HOME` or are outside of a repository. It knows where the queue is and that `pefleet help` lists the commands. What it may do without asking is up to your settings for Claude Code.
+
+If a conversation cannot be resumed, begin another one: `pefleet orchestrate --session-id "$(uuidgen)"`. pefleet does not resume anything when you choose a conversation yourself, with this option or with `--resume` or `--continue`.
+
+A session that is running already can get the name by hand. Type `/rename pefleet: my-project` in it, and one of these for the tab. The `!` runs them inside the session:
+
+```text
+! herdr tab rename "$HERDR_TAB_ID" "pefleet: my-project"
+! rex window rename "pefleet: my-project"
+```
+
+From then on, `pefleet orchestrate` finds it while it is running, and also afterwards if it was started in the main checkout. Tell the agent about `pefleet help` yourself.
+
+### What an agent may change
+
+pefleet cannot tell an agent from a person, so this is an agreement and not a lock.
+
+**An agent may [change the goals](#changing-a-goal-in-the-queue) that it has added itself. For all others, it asks you first.**
+
+- A dependency is there for a reason that is not in the queue. Adding one costs time, and can change what the branch starts from. Taking one away can let a goal start without the work that it needs, so an agent should say what it was for before it uses `--not-after`.
+- `--first` and `--ahead-of` take the turn of somebody else's goal. An agent uses them, also with `add`, only if you have said what comes first.
+- `--pipeline` can drop a check that somebody relies on, such as a run of the tests. An agent uses it only after you have changed the pipeline or said so.
+- It reads the answer of the command, and tells you which goals have been passed or wait longer.
+- Workers do not change the queue, unless their goal says so.
+
+If you want to be asked each time, have the settings of your agent ask for `pefleet change`. `pefleet.log` has every change.
+
+### Skills for Claude Code
+
+This repository has a plugin for Claude Code with two skills. They tell the agent you talk to how to work with pefleet:
+
+| Skill | You say, for example | What the agent does |
+|---|---|---|
+| `/pefleet:add-goals` | "Let pefleet add full-text search, and fix the two open bugs in the import" | Looks whether the work fits earlier decisions and is still needed, cuts it into goals, shows them to you, and adds them |
+| `/pefleet:operate` | "Take over the queue. What do you need from me?" | Finds out how the goals are doing, waits for events, looks at results at gates, deals with parked goals, and reports |
+
+```bash
+claude plugin install pefleet --marketplace https://github.com/kadoppe/pefleet.git
+```
+
+Restart Claude Code after that. A version older than 2.1.292 needs two commands: `claude plugin marketplace add https://github.com/kadoppe/pefleet.git` and `claude plugin install pefleet@pefleet`. The skills need pefleet 0.5.0 or later.
+
+- The agent uses them when they fit what you say. You can also type their names. They work in every session, also in one that you did not start with `orchestrate`.
+- **Approving stays your decision,** unless you tell the agent what it may approve. But it deals with parked goals by itself where no decision of yours is needed: it answers a worker from the text of the goal, lets it go on, sends it back to repair a mistake, or accepts a step that was finished late. It also sends back a design that only plans too much checking. It tells you about all of this. These are instructions to an agent and no lock: what it can do is up to your settings for Claude Code.
+- Claude Code does not update the plugin by itself. To get the latest version, run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and restart it.
+
+## Changing a goal in the queue
+
+```text
+$ pefleet change tidy --after checks-record,step-times
+tidy waits for clean-fixes, checks-record, step-times
+Waiting for: after:checks-record, after:clean-fixes, after:step-times
+Its branch will start from their work, in this order
+
+$ pefleet change slow-test --first
+slow-test is now ahead of line, guide (passed 2 times now), search
+These go first all the same, because they are further on: line
+Waiting for: slot
+```
+
+The daemon can go on meanwhile. All options of one call are done together, or none of them.
+
+| Option | What it does | Until when |
+|---|---|---|
+| `--after a,b@STEP` | The goal waits for these too. For a goal that is in `after` already, the new entry takes the place of the old one: `--after a@review` waits only until `a` is at `review` | It starts |
+| `--not-after a,b` | It no longer waits for these | Always. Once the goal has started, this only tidies `queue.json` |
+| `--prompt TEXT` | Another prompt. The answer has the old one, because the log does not | It starts |
+| `--pipeline NAME` | The steps that it has not begun, from this [pipeline](PIPELINES.md#shipped-pipelines-and-checks) | It is done, or has begun a step with `past_limit` |
+| `--first` | Ahead of all others that are not done | It is done |
+| `--ahead-of ID` | Directly ahead of this one, unless it is ahead already | It is done |
+
+`add` has `--first` and `--ahead-of` too.
+
+- **A place counts within a group** of [the order above](CONCEPTS.md#who-goes-first). So `--first` puts a new goal ahead of other new ones, and goals under way still go first. It needs a free slot like any other. [`urgent`](CONCEPTS.md#putting-a-goal-first) is for a goal that cannot wait for that.
+- **The order of `after` matters,** because the branch starts from the first one and the others are merged into it. New ones go to the end. The last line says what the branch will start from. Without a dependency, the goal starts without that work.
+- **A goal has started** as soon as a round launches it. From then on, its branch is there and its worker has the prompt, so use `reject` or `continue` with a text. One exception: if a goal was parked before it had a directory, for example because the results of two others cannot be merged, it can still be changed. That counts after `continue`.
+- **After `rm` of a goal that others wait for,** rounds do not run and nothing can be added. `--not-after` with the ID that is gone repairs it, for one goal after the other.
+- **pefleet counts how often a goal was passed** by others that you have put ahead of it. `list` shows `passed 2 times` under NOTE from the second time on, until the goal starts. It changes nothing about the order. Goals that go first because of the order above do not count.
+
+### Other steps
+
+A goal has its own copy of the steps, so an edit of a pipeline changes nothing for goals in the queue. `change --pipeline` gives them the new steps, one goal at a time:
+
+```text
+$ pefleet change search --pipeline quick-trunk
+quick-trunk is /home/me/app/.pefleet/pipelines/quick-trunk.json
+search: impl, await-review, land (gone: suite)
+It waits for a person at 2/3 await-review
+```
+
+- **What the goal has begun stays as it is.** After that comes what the pipeline has after the last of these steps. A goal that has not started gets the whole pipeline, and so does one after `reset`. After `continue` without its worker, a goal is `pending` too, but keeps its first step.
+- **A step that the goal only waits for has not begun.** If it is gone, the goal arrives at what comes in its place, as here. But it stays if a worker can have done something for it: it was given the step, you have sent the goal back there, or the goal was parked or taken over there.
+- **The checks of a step go with it.** Without `suite`, nobody runs all tests.
+- **Later steps must not need what a step that is gone would have written.** The request of `land` can name a file of `suite`, for example. pefleet cannot see that, so look at the requests of the pipeline.
+- If another goal waits for a step that would go, the change is refused. The answer says what to change first.
+- The first line says which file was read. The pipelines that come with pefleet are those of the daemon while it runs, so after an update, restart it first.
+- A changed request in `prompts/` needs no command. It is read when the step begins.
+
+## The daemon
+
+`pefleet start` starts the daemon in the background and returns when it runs. If it does not, `start` says why. The daemon goes on when you close the terminal or end the agent session in which you started it. `pefleet stop` ends it. If the daemon is busy for longer than 10 seconds, `stop` says so and leaves it to finish. One that never finishes, for example because the terminal does not answer, ends at once with a second `stop`. A goal can then end up parked. There is one daemon for each queue.
+
+`pefleet run` does the same in the foreground, for when you want to watch, or for a service manager such as launchd or systemd. It ends with Ctrl-C and with its terminal.
+
+- **What it does** is in `$PEFLEET_HOME/pefleet.log`, also if it crashes: look for `CRASH` and `ERROR`. `tail -f` shows it as `run` would.
+- **Whether it runs:** `list` says so if no daemon runs although there is something to do. [`wait`](#letting-an-agent-look-after-the-queue) reports it too. If none runs, and the log has neither `RUN finished`, `RUN stopped` nor `the daemon has stopped` after the last `RUN started`, it was killed. After a restart of the computer, start it again.
+- **When it ends by itself:** when nothing is left to do without a person, and no goal waits for one. If you add a goal after that, start it again.
+- **Its environment** is that of the shell in which you typed `start`. This includes `PATH`, with which it finds your terminal's command, git and `gh`, and all `PEFLEET_*` variables. After a restart from another shell they can be different. Put what it needs into [`pefleet.conf`](REFERENCE.md#settings), which can also set `PATH` with `export`.
+- **A named session of Herdr:** in its panes, Herdr says which session pefleet has to use. If you start the daemon elsewhere, set `HERDR_SESSION` to the name. The default session needs nothing.
+- **Started by an agent:** if the shell of the agent has a sandbox, the daemon stays in it and may not reach the terminal of the workers. Let the agent run `pefleet start` outside of it.
+- **Directory:** with `PEFLEET_HOME`, the daemon works in the directory in which you start it. Do not use a worktree that will be removed. If you remove or move `.pefleet` itself, the daemon ends before its next round.
+- **On macOS**, access to folders such as Documents and Desktop belongs to the app in which you started the daemon. We do not know what happens to it when you quit that app. If git or a check then fails with `Operation not permitted`, start the daemon again.
+- **On Linux**, systemd can be set to end all your processes when you log out (`KillUserProcesses=yes`). This includes the daemon. `loginctl enable-linger` and `systemd-run --user pefleet run` should help, but we have not tried it.
+
+## When a goal waits for a person
+
+You get a notification when a goal waits for you at a gate, when it is parked, when a parked goal turns out to meet its completion conditions after all, and when a watcher or a failed errand needs you.
+
+While any goal is at a gate or parked, or is done and still watched, the daemon keeps running, so your decision takes effect in the next round. Stop it with `pefleet stop`. The workers and the queue stay as they are, and `pefleet start` picks them up again. The exception is a goal that was just being launched: it can end up parked at the next start, because nobody knows how far the launch got. `continue` launches it again. With `PEFLEET_WAIT_HUMAN=0`, the daemon exits when there is nothing left to do without a person. It never exits during an errand.
+
+### Letting an agent look after the queue
+
+`wait` ends as soon as something needs attention, and prints it. An agent runs it in the background, acts on what it says, and starts it again:
+
+```text
+$ pefleet wait
+2026-12-13 14:02:10 gate search: waiting for a person at 2/3 design-review
+2026-12-13 14:02:11 park tags: timed out (60 min, agent status: working)
+This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.
+```
+
+- **Between two calls**, nothing gets lost. What happened meanwhile comes with the next call, which then ends at once. pefleet remembers in `$PEFLEET_HOME/wait.json` how far it has read the log. It does so after printing, so if `wait` is stopped, the next one tells the same again.
+- **The first call** does not repeat what is in the log already. It prints the goals that are at a gate or parked now, and then says on the standard error that this was the first call. If there are none, it waits. An agent that takes over does not know what the one before it was told, so it should look at `pefleet list` first. To begin like the first call again, delete `wait.json`.
+- **Two at the same time** both print what happens while they run. But there is only one memory: what one of them has printed does not come again in a later call, whoever makes it.
+- **Without a limit**, it waits for as long as nothing happens. With `--timeout-min N`, it ends after N minutes with the event `timeout`, which says whether a daemon is running and which goals wait for a person, and since when. An agent can use that to look at them again, and to see that all is well. With `0`, it prints what is new and does not wait.
+- **A daemon that is gone** is reported once, after three rounds without one, but at most a minute. A shorter restart is not reported. After the report, `wait` goes on without a daemon until something happens.
+- It only reads the queue and the log. It has no effect on goals or on the daemon. If the log gets shorter or is replaced, all that is in the new one counts as new. What came into the old one after the last call is not looked up.
+- An error that lasts is in the log again after each round, and so ends every call.
+
+For other programs, `wait --json` prints one JSON object per line and event:
+
+```json
+{"at":1797170530,"event":"gate","goal":"search","text":"waiting for a person at 2/3 design-review"}
+```
+
+| Key | Meaning |
+|---|---|
+| `event` | What happened. See below |
+| `goal` | The ID of the goal, or `null` if it is not about one |
+| `at` | When it happened, in seconds since 1970. The log has local time, so `wait` needs the same time zone as the daemon |
+| `text` | Details for people. The wording can change. Can be empty |
+
+| Event | Meaning |
+|---|---|
+| `gate` | The goal waits at a gate for a person |
+| `opened` | A gate has [opened by itself](GATES.md#gates-that-open-by-themselves) |
+| `park` | The goal is parked |
+| `ready` | A parked goal now meets its completion conditions |
+| `done` | The goal is done, or a person has marked it as done |
+| `watch` | A [watcher](EXTENSIONS.md#watching-goals-that-wait) needs a person |
+| `errand_failed` | An errand has failed |
+| `warning`, `error` | Something went wrong. With `error`, pefleet could not do what it was about to do, and tries again in the next round if the goal is still there. Or the daemon had to stop, as the text says |
+| `verdict_ignored` | A [verdict from another tool](GATES.md#gate-verdicts-from-other-tools) was refused |
+| `run_finished` | The daemon has ended, because nothing is left to do without a person |
+| `no_daemon` | No daemon is running |
+| `timeout` | Nothing happened within the limit. It always comes alone |
+
+These keys and events keep their meaning. Later versions can add some, so ignore what you do not know. The text of the log can change, so do not read that. The exit code is `0` for all events, also for `timeout`, and `1` if `wait` could not do its work.

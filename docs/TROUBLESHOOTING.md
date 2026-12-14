@@ -1,0 +1,86 @@
+# When something is in the way
+
+## Dealing with a parked goal
+
+Look at the worker in its terminal, then choose:
+
+| Command | What it does |
+|---|---|
+| `continue <id> [text]` | Resumes the same step, with extra instructions if you give any |
+| `accept <id>` | Checks the completion conditions again. If they hold, moves on to the next step, or finishes the goal after the last one. Otherwise changes nothing |
+| `reject <id> <feedback>` | Sends the goal back to an earlier work step |
+| `done <id>` | Marks the whole goal as done without checking anything. Remaining steps are skipped |
+| `reset <id>` | Sets the goal back to pending at its first step. The worktree and its commits stay |
+
+The last three can free resources that a busy worker is still using. They warn you then, see [How long resources are held](CONCEPTS.md#how-long-resources-are-held).
+
+If the worker sits at a dialog, close the dialog before you use `continue`. If the last request never reached the worker, or pefleet could not confirm that it did, `continue` sends all of it again, with any feedback. Look at the worker first: if the request did arrive, the worker would do the work twice. If the worker is gone, the next round starts a new one.
+
+If the terminal does not answer, pefleet cannot know whether the worker is still there. `continue` then refuses and the goal stays parked, because a second agent could start beside the first one. A running goal stays as it is until the terminal answers or the goal times out. A goal that needs the worker for its next step is parked, and so is one that is about to start. Start the terminal again if it has ended.
+
+A parked worker may still finish. pefleet sends it nothing, but keeps watching. When the conditions are met, `list` says so:
+
+```text
+ID           STATUS  STEP  QUIET  WAITING-ON  NOTE
+tags-schema  park    -     -      -           meets its completion conditions (check, then accept or done). Parked because: timed out (60 min, agent status: working)
+```
+
+The goal stays parked, and the goals after it stay pending, until you decide.
+
+## Stall detection
+
+pefleet measures how long a running worker has been silent. It uses the newest timestamp in the **transcript**, the session file that Claude Code writes, including those of subagents. `list` shows this time under QUIET.
+
+| Worker | Counts as a **stall** after |
+|---|---|
+| Idle, without a declaration | `PEFLEET_IDLE_GRACE_SECS` of silence |
+| Looks busy | `PEFLEET_STALL_SECS` of silence |
+| Waits for a command, idle or busy | `PEFLEET_STALL_COMMAND_SECS` of silence |
+| Looks busy, and waits for an answer of the model | `PEFLEET_STALL_COMMAND_SECS` of silence |
+
+A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message and is parked at once.
+
+- A worker counts as waiting for a command when the transcript has a tool call without a result, or a background command that has not ended, and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)`, or `(in the background)`, once the silence exceeds the limit that would otherwise apply.
+- pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
+- Another agent that the worker has started in the background counts in the same way, without a process to look for. Until it ends, a declaration does not count either.
+- A server that a worker starts in the background and leaves running also counts as a running command. If such a worker then stalls, it is noticed only after `PEFLEET_STALL_COMMAND_SECS`.
+- A worker can still look busy after its last reply. Its declaration counts once the transcript has been silent for `PEFLEET_IDLE_GRACE_SECS`, with no open tool call and no command in the background.
+- Claude Code writes an answer of the model to the transcript late, so a long one leaves it silent. A busy worker counts as waiting for the model when the last thing in its transcript is a request without an answer. `list` then shows `waiting for the model`. If the connection hangs and Claude Code does not notice, you learn of it only after `PEFLEET_STALL_COMMAND_SECS` and a nudge, or at the timeout.
+- Claude Code before 2.1.300 does not record its requests. With such a version, raise `PEFLEET_STALL_SECS` if your goals often need long answers.
+- Without a transcript, QUIET shows `?`. pefleet then only notices workers that stay idle. The timeout covers a worker that looks busy but is stuck.
+
+The timeout applies to each step, and starts again with each new request and with `continue`.
+
+## Known limits
+
+- A goal is parked as soon as its worker asks for an approval. Claude Code in auto mode can refuse such a request by itself after a while, and the worker goes on. If it finishes, `accept` moves the goal on.
+- The first agent in a repository stops at the folder trust confirmation of Claude Code, and the goal is parked. In our runs, confirming it once covered all later worktrees of that repository.
+- There is no adapter for a real review tool.
+- Nobody is reminded about a goal that has waited for a person for a long time, except by `wait --timeout-min`, and there is no limit to that wait.
+- `wait` learns from the log. If pefleet is killed in the moment between a change of the queue and its line in the log, `wait` does not report that change. The goals that wait for a person are in its event `timeout` and in `list` all the same.
+- A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
+- Merge conflicts between earlier goals are left to a person.
+- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. Goals for different repositories in one queue wait for each other there too.
+- `land` stops if the trunk is checked out in a worktree other than the main checkout.
+- A worker that wants to can open a gate, for example with `pefleet approve`, or by moving the trunk, with which [`gate/docs` and `gate/small`](GATES.md#shipped-conditions) compare. Nothing here stops an agent that works against you.
+- If a gate opens by itself just before you type `approve`, and the next step is a gate too, you approve that one. The answer of `approve` names the gate.
+- That a goal has no branch to land on comes up only after the approval.
+- If `trunk/land` is cut off while git updates your checkout, for example by `PEFLEET_EXTENSION_TIMEOUT_SECS` in a very large repository, some files can be new while the branch is not. They look like changes of yours. `git status` shows them. Restore them, remove `.git/index.lock` if it was left behind, and use `accept`.
+- All rounds stop while a setup command, a check, a condition or a watcher runs. Once the watchers of a round have taken longer than `PEFLEET_TICK_SECS`, the goals that are left wait for the next round.
+- Nobody is told when the watchers for GitHub cannot ask it for a long time, or when a check never finishes. See [Shipped watchers](EXTENSIONS.md#shipped-watchers).
+- There is no limit to the number of errands of a goal. While a conflict waits for your decision, each new commit on the base leads to another errand, and a worker that keeps pushing fixes that do not work gets one for each push. An approval does not end this, but `clean` does.
+- A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
+- pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
+- What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens.
+- In tmux, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
+- In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone.
+- `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
+- If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
+- Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
+- A command that never ends looks the same as a slow one.
+- `orchestrate` knows a session by its name alone. Two projects in directories of the same name need a setting.
+- If you call `orchestrate` twice within a few seconds, the second call may not see the first session yet. Then there are two sessions, or two processes in the one that was resumed, which can lose messages. Close one of them.
+- `orchestrate` resumes only a session that was started in the directory where it would start one now. With `PEFLEET_HOME`, or outside of a repository, that is the current directory.
+- With `PEFLEET_TRANSCRIPT=0`, `orchestrate` does not find a session that has ended, and starts a new one.
+
+The end of [docs/PATTERN.md](PATTERN.md) has more on these.
