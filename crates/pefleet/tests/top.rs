@@ -475,11 +475,13 @@ fn a_shell_can_stop_the_pager_and_go_on_with_it_or_end_it() {
     pty.keys.write_all(b"\x1a").unwrap();
     pty.wait_for("Stopped");
     pty.keys.write_all(b"fg\n").unwrap();
-    // The shell says which job goes on.
-    pty.wait_for_times("top --from", 3);
-    thread::sleep(Duration::from_millis(300));
-    pty.keys.write_all(b"\x1a").unwrap();
-    pty.wait_for_times("Stopped", 2);
+    // It can only be stopped again if it has gone on.
+    let end = Instant::now() + Duration::from_secs(20);
+    while pty.text().matches("Stopped").count() < 2 {
+        assert!(Instant::now() < end, "it does not go on: {:?}", pty.text());
+        pty.keys.write_all(b"\x1a").unwrap();
+        thread::sleep(Duration::from_millis(100));
+    }
     pty.keys.write_all(b"kill %1\n").unwrap();
     // The shell says how a job has ended before its next prompt.
     let end = Instant::now() + Duration::from_secs(20);
