@@ -147,7 +147,7 @@ fn note(
             if let Some(look) = &look {
                 note += &format!(": {look}");
             }
-            if let Some(own) = goal.gate_note() {
+            if let Some(own) = goal.gate_note(&settings.kernel) {
                 let mark = if look.is_some() { ";" } else { ":" };
                 note += &format!("{mark} {own}");
             }
@@ -192,7 +192,7 @@ pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<S
     let at_gate = matches!(goal.status(), Status::Gate { .. });
     let mut notes: Vec<String> = match why_parked(goal) {
         Some(why) => return Some(why),
-        None => [goal.look_again(), goal.gate_note()]
+        None => [goal.look_again(), goal.gate_note(&settings.kernel)]
             .into_iter()
             .flatten()
             .filter(|_| at_gate)

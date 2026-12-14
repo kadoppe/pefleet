@@ -433,8 +433,8 @@ fn gates(engine: &Engine) -> Done {
             "goal": goal.id(),
             "gate": name,
             "since": goal.get("gate_since"),
-            "note": match goal.stop_note() {
-                Some(_) => json!(goal.gate_note()),
+            "note": match goal.gate_note(&engine.settings.kernel) {
+                Some(note) => json!(note),
                 None => or_null(of_step("note")),
             },
             "hold": *of_step("hold") == true,

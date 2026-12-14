@@ -1,6 +1,7 @@
 //! `queue.json` and its goals. The JSON itself is kept, so that nothing gets lost that this version does not
 //! know, or that only an earlier state needed. The types here are views of it.
 
+use crate::config::Config;
 use crate::json::{self, Map, get, int, items, truthy};
 use crate::status::{
     CheckRun, Conditions, Delivery, Errand, ParkedBy, Phase, Request, Status, Time,
@@ -517,7 +518,7 @@ impl Goal {
     }
     /// What somebody has noted for the person at this gate when they took the work over. It is about that one stop. A
     /// version that knows nothing of it can have left it behind.
-    pub fn stop_note(&self) -> Option<String> {
+    fn stop_note(&self) -> Option<String> {
         let adopted = self.get("adopted");
         let note = get(adopted, "note");
         let current = matches!(self.status(), Status::Gate { .. })
@@ -526,13 +527,30 @@ impl Goal {
         let text = get(note, "text").as_str().filter(|_| current)?;
         Some(text.into())
     }
-    /// What the person at the current gate has to know: the above, and what the pipeline says
-    pub fn gate_note(&self) -> Option<String> {
+    /// What the person at the current gate has to know: the above, which somebody has typed for this goal and is left as
+    /// it is, and what the pipeline says
+    pub fn gate_note(&self, config: &Config) -> Option<String> {
         let step = self.cur_step();
         let of_step = step.as_ref().map(|step| step.get("note"));
         let of_step = of_step.filter(|note| json::truthy(note)).map(json::text);
+        let of_step = of_step.map(|note| self.fill_in(&note, config));
         let notes: Vec<String> = self.stop_note().into_iter().chain(of_step).collect();
         (!notes.is_empty()).then(|| notes.join("; "))
+    }
+    /// Replace the placeholders in a text of the pipeline that a person reads. They are those of the prompt files. One
+    /// for which the queue has no value stays, because a person sees what that means, and a gap would mislead.
+    fn fill_in(&self, text: &str, config: &Config) -> String {
+        let state = config.goal_state.replace("{{id}}", self.id());
+        let own = |key| self.text(key).unwrap_or_default();
+        let values = [
+            ("{{id}}", self.id()),
+            ("{{branch}}", own("branch")),
+            ("{{base}}", own("base_commit")),
+            ("{{target}}", own("target")),
+            ("{{state}}", &state),
+        ];
+        let known = values.into_iter().filter(|(_, value)| !value.is_empty());
+        known.fold(text.into(), |text, (name, value)| text.replace(name, value))
     }
     /// Are the conditions of the gate due, or being asked? Until that is over, no person has been told of the stop.
     pub fn asks_conditions(&self) -> bool {

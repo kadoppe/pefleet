@@ -433,6 +433,12 @@ pub fn goal_state_path(settings: &Settings, id: &str) -> Result<PathBuf, String>
     state_path(settings, id).ok_or_else(|| format!("malformed ID: {id}"))
 }
 
+/// The same for the kernel, which puts in the ID
+pub fn goal_state_pattern(home: &Path) -> String {
+    let dir = home.join("goals").join("{{id}}");
+    dir.to_string_lossy().into_owned()
+}
+
 /// The same, and it exists.
 pub fn goal_state(settings: &Settings, id: &str) -> Result<PathBuf, String> {
     let dir = goal_state_path(settings, id)?;

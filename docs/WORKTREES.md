@@ -165,7 +165,7 @@ pefleet adopt tags "Add tags to bookmarks" --pipeline quick-pr --at impl --branc
 
 `--at` names a gate or a work step:
 
-- At a gate, the goal waits there for you. With `--note TEXT`, you also get a notification with that text, and the text stands before the note of the gate in `list`, `gates` and `state`. It is about this one stop: after `approve` or `reject`, it is gone, also if the goal comes back to the gate.
+- At a gate, the goal waits there for you. With `--note TEXT`, you also get a notification with that text, and the text stands before the note of the gate in `list`, `gates` and `state`. pefleet shows it as you typed it, without replacing placeholders. It is about this one stop: after `approve` or `reject`, it is gone, also if the goal comes back to the gate.
 - At a work step, it is `waiting`, and the next round gives that step to the worker.
 - At a work step with `--park REASON`, it is parked there. `list` shows the reason. `continue` gives the whole step to the worker. `accept` works only after that, because the worker has not declared anything to pefleet yet.
 

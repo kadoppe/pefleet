@@ -297,7 +297,7 @@ fn wrong_views(case: &View) -> Vec<String> {
         answers.push((format!("for_person of {id}"), expected.clone(), answer));
     }
     for (id, note) in &case.gate_note {
-        let answer = json!(goal(id).gate_note());
+        let answer = json!(goal(id).gate_note(&case.config));
         answers.push((format!("gate_note of {id}"), note.clone(), answer));
     }
     let waits = queue.waits(&case.config);

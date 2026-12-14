@@ -512,7 +512,7 @@ impl Work<'_> {
         let goal = self.goal(id);
         let label = goal.step_label();
         let mut body = label.clone();
-        if let Some(note) = goal.gate_note() {
+        if let Some(note) = goal.gate_note(self.config) {
             body += &format!("  {note}");
         }
         let warned = goal.warned();

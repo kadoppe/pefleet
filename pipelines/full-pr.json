@@ -6,6 +6,6 @@
   { "name": "pr", "prompt_file": "pr.md", "any_branch": true, "push": true, "checks": ["github/pr"] },
   { "name": "verify", "prompt_file": "verify.md", "any_branch": true, "push": true, "timeout_min": 180,
     "checks": ["split/check", "github/pr", { "run": "github/screenshots", "on_fail": "warn" }] },
-  { "name": "await-review", "type": "gate", "note": "review the design and the pull requests",
+  { "name": "await-review", "type": "gate", "note": "review the design in {{state}}/design.md and the pull requests",
     "watch": ["github/conflicts", "github/ci"], "watch_checks": ["split/check", "github/pr"] }
 ]
