@@ -97,7 +97,7 @@ test_split_check_after_a_fix_in_the_last_segment() {
   goal_in_three_segments
   change pefleet/a-3 'echo fixed > one.txt; echo more > new.txt'; run_ext split/check; answers 0
   # What comes to the goal later has to come to the segments too
-  change pefleet/a 'echo late > late.txt'; run_ext split/check; answers 10 "late.txt"; has "$OUT" "keep them"
+  change pefleet/a 'echo late > late.txt'; run_ext split/check; answers 10 "late.txt"; has "$OUT" "Keep the fixes"
   change pefleet/a-3 'echo late > late.txt'; change pefleet/a 'git merge -q -X theirs pefleet/a-3'; run_ext split/check; answers 0
 }
 
@@ -113,7 +113,25 @@ test_split_check_notices_files_that_got_lost_after_the_split() {
   change pefleet/a-3 'mkdir -p ui; echo 2 > ui/second.txt'; run_ext split/check; answers 0   # only renamed
   change pefleet/a-3 'echo x > sub/keep.txt'; run_ext split/check; answers 10 "sub/keep.txt"; ng grep -q "ui/two.txt" <<<"$OUT"
   # It was on purpose, and so the goal does the same
-  change pefleet/a 'git rm -q -r ui sub; git checkout -q pefleet/a-3 -- .'; run_ext split/check; answers 0
+  change pefleet/a 'git merge -q -X theirs pefleet/a-3; git rm -q ui/two.txt; echo x > sub/keep.txt'; run_ext split/check; answers 0
+}
+
+test_split_check_after_a_merge_of_the_goal_that_dropped_its_work() {
+  goal_in_three_segments; change pefleet/a-3 'echo fixed > one.txt'; change pefleet/a 'echo late > one.txt'
+  run_ext split/check; answers 10 "one.txt"
+  change pefleet/a-3 'git merge -q -X ours pefleet/a'; run_ext split/check; answers 10 "never had the same files"
+}
+
+test_split_check_takes_a_fix_that_undoes_a_change_for_a_fix() {
+  goal_with_work; change pefleet/a 'echo 3 > sub/keep.txt'; change pefleet/a 'echo 1b > one.txt'; three_segments; run_ext split/check; answers 0
+  change pefleet/a-3 'echo 1 > one.txt'; run_ext split/check; answers 0
+}
+
+# A tool that fails must not look like one that has found nothing
+test_split_check_without_the_tools_it_needs() {
+  goal_in_three_segments; change pefleet/a-3 'git rm -q ui/two.txt'; run_ext split/check; answers 10 "has lost"
+  mkdir bin; printf '#!/bin/sh\nexit 2\n' | tee bin/awk > bin/grep; chmod +x bin/awk bin/grep
+  OUT=$(PATH="$PWD/bin:$PATH"; run_ext split/check; echo "$RC $OUT"); has "$OUT" "1 cannot compare"
 }
 
 test_split_check_notices_what_the_goal_has_taken_back() {
@@ -128,6 +146,8 @@ test_split_check_after_a_fix_and_a_merge_of_the_trunk() {
   goal_in_three_segments; change pefleet/a-3 'echo fixed > one.txt'
   git merge -q --squash pefleet/a-1 && git commit -qm "one, squashed"; change main 'echo other > other.txt'
   change pefleet/a-2 'git merge -q main'; change pefleet/a-3 'git merge -q pefleet/a-2'; run_ext split/check; answers 0
+  # A person merges the last pull request into the one below it. The worker takes its segment out
+  change pefleet/a-2 'git merge -q --no-ff pefleet/a-3'; segments "$(segment two pefleet/a-2 main)"; run_ext split/check; answers 0
 }
 
 test_split_check_without_the_commit_that_the_goal_began_with() {

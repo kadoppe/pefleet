@@ -103,10 +103,12 @@ The pull request of a goal that builds on another one with `--after` goes to the
 After a split, a fix may go only into the segment that it belongs to and the ones after it, and not to the branch of the goal. `split/check` asks for this much:
 
 - Each segment contains the latest commits of the one before it. So a fix in a segment in the middle has to be merged into all later ones.
-- The last segment once had exactly the same files as the branch of the goal has now. What came on top of that is fine. If the goal gets new commits later, they have to come to the segments too.
+- The last segment once had exactly the same files as the branch of the goal has now. What came on top of that is fine. It is not enough that the branch of the goal was merged into it. If the goal gets new commits later, they have to come to the segments too.
 - No file that the goal has changed is back in the last segment to what it was before the goal, as after a merge that went wrong. A renamed file is fine.
 
-It cannot tell whether a later commit on a segment is a good one. If that commit drops or changes a part of a file, the check takes it for a fix. If a review asks you to drop a whole file, drop it from the branch of the goal too. If the check is not satisfied although the last segment is complete, merge that one into the branch of the goal. It passes as soon as both have the same files.
+If it fails although the last segment is complete, merge that one into the branch of the goal, and remove there too what was taken out on purpose. The check passes as soon as both have the same files. This happens if a review asks you to drop a whole file, or if the goal gets new work while only the segments have a fix.
+
+**What it cannot notice.** A later commit on a segment counts as a fix, also if it drops or spoils a part of a file. So does a merge that resolves a conflict wrongly, for example by taking the version of the trunk for a file that the goal has changed too. A lost file can pass for a renamed one if a similar file is new. And the check does not know about fixes: it wants the commits of one segment in the next, but not that a merge has kept what they changed.
 
 ### Landing on the trunk
 
