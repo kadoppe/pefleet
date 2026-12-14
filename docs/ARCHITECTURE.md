@@ -76,12 +76,17 @@ This is what keeps it free of input and output:
 | `stop.rs` | Being told to end |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
-Three things hold for all of them:
+Four things hold for all of them:
 
 - **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Only `init`
-  writes the file directly, to create it.
+  writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
+  whether that works again.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.
+- **An answer waits until it can be written.** If the queue cannot be read or written, `Engine::ask` tries again
+  as long as it takes, without the lock, and finds the facts out anew. `Event::is_answer` says for which events.
+  The others fail, and the next round or the person asks again. So an event of that kind does not go to
+  `Engine::settle` directly.
 - **Nothing slow happens under the lock**, so a goal can change while something runs. Most answers carry
   the `Stamp` of the goal from before, and do not count if the goal has moved on. The answer of a check
   carries the name of its run instead. What a launch has made is recorded in any case.

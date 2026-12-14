@@ -20,7 +20,7 @@ You also need:
 
 Versions tried on macOS: herdr 0.9.5, Rex 1.0.1, tmux 3.8a, Claude Code 2.1.346.
 
-[`pefleet doctor`](REFERENCE.md#check-or-doctor) says whether the terminal, the agent and git are there, and jq and the GitHub CLI if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux shows when a goal starts.
+[`pefleet doctor`](REFERENCE.md#check-or-doctor) says whether the terminal, the agent and git are there, whether you are logged in to Claude Code, and whether jq and the GitHub CLI are there if a goal needs them. It prints versions, but compares only that of tmux. Whether your Claude Code is new enough for tmux shows when a goal starts.
 
 ## Install
 
@@ -84,9 +84,9 @@ The very first `claude` on a machine asks for a theme and the login, before anyt
 
 If git asks who you are, tell it with `git config --global user.name "Your Name"` and the same with `user.email`, and commit again. The worker needs this too.
 
-`doctor` changes nothing. Repair what it lists under "Stops every goal" and "Stops only some goals", and run it again until the last line is `Nothing found that would stop a goal.` It cannot see whether Claude Code is logged in and trusts the new folder. That is why you run `claude` once in the directory.
+`doctor` changes nothing. Repair what it lists under "Stops every goal" and "Stops only some goals", and run it again until the last line is `Nothing found that would stop a goal.` It cannot see whether Claude Code trusts the new folder. That is why you run `claude` once in the directory.
 
-If Claude Code asks something after all, such as whether you trust the folder, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
+If Claude Code asks something after all, such as whether you trust the folder, or shows its first-run screen, the goal is parked. Answer the dialog in the worker's terminal, which is the Herdr workspace or the Rex session `pefleet:hello`, and resume the goal:
 
 ```bash
 pefleet continue hello

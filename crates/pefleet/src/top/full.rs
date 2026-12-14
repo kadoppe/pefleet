@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::object::{Kind, Steps, at_work, done, goals, list, number, text, under_way};
+use super::object::{Kind, Steps, at_dialog, at_work, done, goals, list, number, text, under_way};
 use super::{panels, past, pulse};
 use crate::screen::{Color, Grid, Style, columns, mix};
 
@@ -319,7 +319,8 @@ fn head(grid: &mut Grid, object: &Value, look: &Look) {
     }
     let you = under_way(object);
     let you = you.iter().filter(|goal| !goal["needs_person"].is_null());
-    let you = you.count();
+    let on_errand = goals(object, &["done"]);
+    let you = you.count() + on_errand.iter().filter(|goal| at_dialog(goal)).count();
     let today = look.time(look.now);
     let part = |at: usize| today.get(at..at + 2).and_then(|n| n.parse::<i64>().ok());
     let passed = [(0, 3600), (3, 60), (6, 1)].map(|(at, secs)| part(at).unwrap_or(0) * secs);

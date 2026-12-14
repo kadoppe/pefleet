@@ -361,5 +361,81 @@
     },
     "problems": [],
     "unreadable": "cannot read queue.json: a: urgent_at: not a number"
+  },
+  {
+    "name": "which step may send its goal back to the gate",
+    "queue": {
+      "goals": [
+        {
+          "id": "fine",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate"},
+            {"name": "land", "prompt": "x", "resources": ["land"], "gate_again_min": 0.5}
+          ]
+        },
+        {
+          "id": "quoted",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate"},
+            {"name": "land", "prompt": "x", "resources": ["land"], "gate_again_min": "10"},
+            {"name": "more", "prompt": "x", "gate_again_min": null}
+          ]
+        },
+        {
+          "id": "gate",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate"},
+            {"name": "look-2", "type": "gate", "resources": ["land"], "gate_again_min": 10}
+          ]
+        },
+        {
+          "id": "first",
+          "steps": [{"name": "land", "prompt": "x", "resources": ["land"], "gate_again_min": 10}]
+        },
+        {
+          "id": "after-work",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "land", "prompt": "x", "resources": ["land"], "gate_again_min": 10}
+          ]
+        },
+        {
+          "id": "none",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate"},
+            {"name": "land", "prompt": "x", "gate_again_min": 10}
+          ],
+          "resources": ["land"]
+        },
+        {
+          "id": "zero",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate"},
+            {"name": "land", "prompt": "x", "resources": ["land"], "gate_again_min": 0}
+          ]
+        },
+        {
+          "id": "value",
+          "steps": [
+            {"name": "one", "prompt": "x"},
+            {"name": "look", "type": "gate"},
+            {"name": "land", "prompt": "x", "resources": ["land"], "gate_again_min": "soon"}
+          ]
+        }
+      ]
+    },
+    "problems": [
+      "gate: step look-2: gate_again_min is only for a work step right after a gate",
+      "first: step land: gate_again_min is only for a work step right after a gate",
+      "after-work: step land: gate_again_min is only for a work step right after a gate",
+      "none: step land: gate_again_min needs resources of the step, which the goal gives up at the gate",
+      "zero: step land: gate_again_min must be a number of minutes above 0",
+      "value: step land: gate_again_min must be a number of minutes above 0"
+    ]
   }
 ]
