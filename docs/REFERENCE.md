@@ -27,13 +27,13 @@
 | `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](GATES.md#gates-that-open-by-themselves). There is no way back |
 | `opened [--since 12h\|2d\|"YYYY-MM-DD HH:MM"] [--json]` | Show [which gates opened](GATES.md#what-has-opened) without a person, the newest last |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. The feedback can [come from a file](#a-text-from-a-file), and `-` reads it from standard input |
-| `continue <id> [text]` | Resume a parked goal. The text can [come from a file](#a-text-from-a-file) |
+| `continue <id> [text]` | Resume a parked goal. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
 | `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
-| `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted. Also deletes that of a goal that has left the queue |
+| `rm <id>` | Remove a goal that is not running and has no errand, whose check has ended, and that no other goal [names in `after`](OPERATING.md#changing-a-goal-in-the-queue). Its directory under `goals/` is deleted. Also deletes that of a goal that has left the queue |
 | `clean [id...]` | Remove the worktrees of finished goals, merged or not |
 | `tidy` | [Clean up](WORKTREES.md#cleaning-up) after all goals that are merged or cleaned, as each round does, and print why the others stay. The exit code is `1` if one could not be cleaned up |
 | `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](OPERATING.md#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
@@ -41,6 +41,8 @@
 | `extension run NAME\|./FILE [options]` | [Try a check or a watcher](EXTENSIONS.md#trying-one) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit (not with `--goal`), and `--for-real` lets it change what it says it changes |
 | `help` | Show the usage |
 | `--version` | Print the version |
+
+`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
 
 Options of `add`:
 
@@ -94,7 +96,7 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 
 | | `check` | `doctor` |
 |---|---|---|
-| The question | Is the queue valid, do the files and terminals it names exist, and are its checks executable? It also gives a hint for a line in `pefleet.conf` that [lacks quotes](#settings) | Can a goal run here and now? |
+| The question | Is the queue valid, do the files and terminals it names exist, and are its checks executable? It also gives a hint for a line in `pefleet.conf` that [lacks quotes](#settings), and for keys in the steps of a goal that pefleet does not know | Can a goal run here and now? |
 | It looks at | `queue.json`, pipelines, prompts, checks, watchers and `pefleet.conf` | All of that, and the terminal, the agent, git, the starting point and target branch of each goal, the programs that its checks need, and the daemon |
 | Use it | After an edit, also in a script or on a machine without a terminal for workers | Before the first `start`, where you will start it |
 
@@ -130,7 +132,7 @@ To change what a goal waits for, its prompt, its steps or its place, use [`chang
 | `copy` | Array of untracked paths to copy, relative to the top of the repository |
 | `setup` | Setup command. Replaces `PEFLEET_WORKTREE_SETUP`. An empty string turns setup off |
 | `backend` | `herdr`, `rex`, `tmux` or `orca`. Defaults to `PEFLEET_BACKEND` and is fixed at launch |
-| `steps` | Array of steps. Without it, the goal is a single step |
+| `steps` | Array of [steps](PIPELINES.md#steps-and-gates). Without it, the goal is a single step |
 | `status` | See [Goal status](CONCEPTS.md#goal-status) |
 
 pefleet adds keys of its own while it works. These are the ones worth knowing when you look into a goal:
@@ -157,6 +159,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix |
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves), also the commit and what they said |
+| `instructions` | What you have said with `continue`, with the step that it is for. Without `delivered_at`, no worker has it yet as far as pefleet knows, and the next request for this step has it |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
 | `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](PIPELINES.md#back-to-the-gate) |
@@ -164,8 +167,9 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
 | `reset_at`, `cleaned_at`, `tidied`, `kept` | When the goal was last reset, when the worktree was removed, whether a round did that because the work was merged, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
 
-Beside `goals`, there are three more keys of pefleet:
+Beside `goals`, there are four more keys of pefleet:
 
+- `version` is the form of the file, and has been `1` so far. pefleet refuses a queue with any other version, whatever the command, because it could misread it. If it says that the version is of a newer pefleet, update pefleet and leave the file alone. A daemon that still runs with the older version has to be [stopped and started again](INSTALL.md#updating). A queue without this key counts as version 1.
 - `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 - `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
 - `taken` has the [issues that goals were made from](ISSUES.md#an-issue-is-taken-once): for each `item` its `url`, the IDs of its `goals`, and since when it is there (`at`). Nothing ever takes one out.

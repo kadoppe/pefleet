@@ -1,0 +1,8 @@
+#!/bin/bash
+# Starts a stand-in for a test that cannot set STUB, because it starts no process of its own. The test has two links in
+# one directory: one to this file, with the name of the stand-in, and "tests" to the directory of this file. The state
+# is in "stub" beside them.
+# A script written for each test would do the same. But macOS looks at each new file before it runs for the first time,
+# one after the other, and on a busy Mac that takes longer than most tests.
+here="${0%/*}"
+STUB="$here/stub" exec "$here/tests/${0##*/}" "$@"

@@ -346,7 +346,7 @@ Both look at the pull requests in `prs.json`, which the check `github/pr` writes
 
 - An earlier step needs the check `github/pr` and `push`, and also `any_branch` if the work is split into several branches.
 - Put `github/pr` into `watch_checks`. It makes sure that the fix was pushed, and updates `prs.json`. During an errand it accepts a pull request that you have closed, so that the worker does not open another one. It leaves out pull requests from forks, unless the fork is a git remote of the repository.
-- If there is a `segments.json`, put `split/check` before it. It makes sure that the fix is in all branches. Without a `segments.json` it fails.
+- If there is a `segments.json`, put `split/check` before it. It makes sure that the commits of each branch are in the later ones too, and that [nothing got lost](PIPELINES.md#fixes-after-a-split). Without a `segments.json` it fails.
 
 For a conflict, the worker merges the base into the lowest open branch and that branch into the ones above it. It never rebases. If the stack is too long for one request, you are notified instead. If a conflict needs a decision about behavior, it pushes nothing and you are notified. For a failed check, it finds the cause. It does not fix what fails on the base branch as well, but says so. The request contains the names and links of the failed checks and nothing else from them, because strangers can write into logs and descriptions.
 

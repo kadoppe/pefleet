@@ -665,6 +665,40 @@
     "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
   },
   {
+    "name": "a goal that others come after is not removed, whether they have begun or not",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "steps": [{"name": "one", "prompt": "1"}, {"name": "two", "prompt": "2"}]},
+        {"id": "b", "prompt": "do b", "status": "pending", "after": ["a@two"]},
+        {"id": "c", "prompt": "do c", "status": "done", "after": ["b", "a"]},
+        {"id": "d", "prompt": "do d", "status": "pending", "after": ["b"]}
+      ]
+    },
+    "event": {"type": "remove", "goal": "a"},
+    "refuse": {
+      "kind": "no",
+      "text": "b comes after a. Change that first: pefleet change b --not-after a\nc comes after a. Change that first: pefleet change c --not-after a"
+    }
+  },
+  {
+    "name": "next to a damaged goal, nothing can be changed, so a goal that others come after can be removed",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": 3},
+        {"id": "b", "prompt": "do b", "status": "pending", "after": ["a"]}
+      ]
+    },
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "do": [
+      {"remove_state": {"goal": "a"}},
+      {"reply": "Removed a"},
+      {"reply": "b comes after a. Change that next: pefleet change b --not-after a"}
+    ]
+  },
+  {
     "name": "its worktree is kept",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "worktree": "/w"}]},

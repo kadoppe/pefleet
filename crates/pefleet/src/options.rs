@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use pefleet_kernel::event::Spot;
+use pefleet_kernel::problems::unknown_keys;
 use pefleet_kernel::{Kind, Queue, Refusal};
 use serde_json::Value;
 
@@ -224,6 +225,21 @@ pub fn need_one_text(
     ))
 }
 
+/// The command that gives these words as one text, for an answer. They are left out if they are too long to repeat, or
+/// if they look like an option.
+pub fn with_text(settings: &Settings, before: &[&str], text: &[&str]) -> String {
+    let joined = text.join(" ");
+    let shown = |word: &&str| quoted(Path::new(word));
+    let mut words: Vec<String> = before.iter().map(shown).collect();
+    words.push(
+        match joined.len() > LONGEST_SHOWN || joined.starts_with('-') {
+            true => "\"...\"".into(),
+            false => quoted(Path::new(&joined)),
+        },
+    );
+    settings.command(&words.join(" "))
+}
+
 /// The text in the command line, or the one from a file. `what` says what it is for. Call this when all options are
 /// read: the standard input can take long to end, and nobody should wait for it to hear of another mistake.
 pub fn text_from(
@@ -287,15 +303,33 @@ pub fn read_text(settings: &Settings, file: &str, what: &str) -> Result<String, 
 
 pub const CANNOT_PARSE: &str = "cannot parse the arguments";
 
-/// The steps in a file. `shown` is what the user calls it.
-pub fn read_steps(file: &Path, what: &str, shown: &str) -> Result<Value, Failure> {
+/// The steps in a file. `shown` is what the user calls it. A key that pefleet does not know is refused here, because
+/// otherwise a check with a misspelled key would never run, and nobody would hear of it.
+pub fn read_steps(
+    settings: &Settings,
+    file: &Path,
+    what: &str,
+    shown: &str,
+) -> Result<Value, Failure> {
     let Some(mut documents) = files::documents(file) else {
         return told(format!("cannot read the {what}: {shown}"));
     };
-    match (documents.pop(), documents.is_empty()) {
-        (Some(steps), true) => Ok(steps),
-        _ => told(CANNOT_PARSE),
+    let (Some(steps), true) = (documents.pop(), documents.is_empty()) else {
+        return told(CANNOT_PARSE);
+    };
+    let unknown = unknown_keys(&steps);
+    if unknown.is_empty() {
+        return Ok(steps);
     }
+    let mut lines: String = unknown
+        .iter()
+        .map(|line| format!("{shown}: {line}\n"))
+        .collect();
+    lines += &format!(
+        "Such a key is misspelled, or needs a newer pefleet. If it is your own, such as a comment, take it out. Change it {}",
+        files::correct_pipeline(settings, file)
+    );
+    Err(Failure::Lines(lines))
 }
 
 /// The file of the pipeline that goes by this name here
@@ -308,7 +342,7 @@ pub fn read_pipeline(settings: &Settings, name: &str) -> Result<Value, Failure> 
         return told(format!("malformed pipeline name: {name}"));
     }
     match pipeline_file(settings, name) {
-        Some(file) => read_steps(&file, "pipeline", &file.to_string_lossy()),
+        Some(file) => read_steps(settings, &file, "pipeline", &file.to_string_lossy()),
         None => {
             let there = files::pipelines(settings).join(", ");
             told(format!("no such pipeline: {name} (there are: {there})"))

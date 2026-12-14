@@ -439,15 +439,76 @@ impl Goal {
 
     /// Feedback for the current step that the worker has not been given yet
     pub fn pending_feedback(&self) -> Vec<&Value> {
+        self.undelivered("feedback")
+    }
+
+    /// What a person has said with `continue` about the current step, as far as the worker has not been given it yet. This
+    /// is no feedback: nobody has rejected anything, so the gates of the goal can still open by themselves.
+    pub(crate) fn pending_instructions(&self) -> Vec<String> {
+        let pending = self.undelivered("instructions").into_iter();
+        let said = pending.filter_map(|it| get(it, "text").as_str());
+        said.filter(|said| !said.is_empty())
+            .map(String::from)
+            .collect()
+    }
+
+    /// The entries for the current step in one of the lists of what people have said
+    fn undelivered(&self, key: &str) -> Vec<&Value> {
         let step = self.cur_step();
         let name = step.as_ref().map_or(&Value::Null, |s| s.get("name"));
-        let feedback = items(self.get("feedback")).iter();
-        feedback
-            .filter(|f| same(get(f, "step"), name) && get(f, "delivered_at").is_null())
+        let said = items(self.get(key)).iter();
+        said.filter(|it| same(get(it, "step"), name) && get(it, "delivered_at").is_null())
             .collect()
     }
 
     // --- Changes ---
+
+    /// Keep what a person says about the current step until a worker has been given it. Whoever repeats a text that did
+    /// not arrive does not want to say it twice.
+    pub(crate) fn instruct(&mut self, said: &str, now: Time) {
+        if !said.is_empty() && !self.pending_instructions().iter().any(|it| it == said) {
+            let entry = json!({"step": self.step_name(), "text": said, "at": now});
+            self.push("instructions", entry);
+        }
+    }
+
+    /// The worker has been given what was in one of these lists for the current step, so the next request does not
+    /// repeat it.
+    pub(crate) fn mark_delivered(&mut self, key: &str, now: Time) {
+        let step = self.step_name();
+        for it in self.entries(key) {
+            let waits = it.get("delivered_at").is_none_or(Value::is_null);
+            if waits && it.get("step").is_some_and(|s| *s == step) {
+                it.insert("delivered_at".into(), now.into());
+            }
+        }
+    }
+
+    /// A person is content with this step, or with the whole goal. Nobody needs to hear any more what was to be done.
+    pub(crate) fn drop_instructions(&mut self, step: Option<&str>) {
+        if let Some(Value::Array(said)) = self.0.get_mut("instructions") {
+            said.retain(|it| {
+                let other = step.is_some_and(|step| get(it, "step") != step);
+                other || !get(it, "delivered_at").is_null()
+            });
+        }
+    }
+
+    /// What a person has said about the step that a rejection leads to, and no worker has yet, becomes feedback. It is
+    /// older than the rejection, so the worker has to read it before that.
+    fn instructions_to_feedback(&mut self, step: &str) {
+        let said: Vec<Value> = items(self.get("instructions"))
+            .iter()
+            .filter(|it| get(it, "step") == step && get(it, "delivered_at").is_null())
+            .filter(|it| get(it, "text").is_string())
+            .cloned()
+            .collect();
+        for mut it in said {
+            it["from"] = step.into();
+            self.push("feedback", it);
+        }
+        self.drop_instructions(Some(step));
+    }
 
     /// Nobody wants the answer of the check any more. Its program may still be alive, so the record of a running
     /// one stays until that has ended.
@@ -965,6 +1026,7 @@ impl Queue {
             let kept = g.holds(config.park_holds);
             let target = g.step(to).map_or("null".into(), |s| s.name());
             let from = g.step_name();
+            g.instructions_to_feedback(&target);
             g.push(
                 "feedback",
                 json!({"step": target, "from": from, "text": feedback, "at": now,
