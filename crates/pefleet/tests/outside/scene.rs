@@ -272,6 +272,8 @@ impl Scene {
         self.stage.behave(&format!("pf-{id}"), behavior);
     }
 
+    /// Has the worker of a goal got its first request, and done with it what it does by itself? Then a test can go on
+    /// with [`Scene::finish`]. Later requests make no difference here.
     pub fn has_request(&self, id: &str) -> bool {
         !read(&self.stage.stub.join(format!("token.pf-{id}"))).is_empty()
     }
