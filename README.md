@@ -2,9 +2,9 @@
 
 pefleet runs several coding agents in parallel from a queue of goals. You write down the work, or let an agent do that for you, and pefleet gives each goal its own git worktree and branch, starts an agent for it in a terminal you can watch, checks the result, and moves on to the next goal.
 
-<img src="docs/story.svg" width="838" alt="A person asks in a chat for search, a fix of dark mode and new docs, and wants to see the design of search first. Three goals go on side by side. The design of search is ready, and the person is asked and says yes. The tests of dark mode fail, and its agent repairs that without asking. When all three are ready, the person is asked whether they may go into main, and says yes. The person asked once and decided twice.">
+<img src="docs/story.svg" width="838" alt="A person asks in a chat for search, a fix of dark mode and an update of the docs, and wants to see the design of search first. Three goals go on side by side. The design of search is ready, and the person is asked and says yes. The tests of dark mode fail, and its agent repairs that without asking. When all three are ready, the person is asked whether they may go into main, and says yes. The person asked once and decided twice.">
 
-*This is a drawing, not a recording. The project and the chat are made up.*
+*This is a drawing, not a recording. The project and the chat are made up, and how many goals run at once is [a setting](docs/REFERENCE.md#settings).*
 
 - **You talk to one session.** Ask for work and answer there, with the [plugin for Claude Code](docs/OPERATING.md#skills-for-claude-code). Only dialogs, such as a login or a permission, are answered in the worker's terminal.
 - **Give each goal the steps it needs.** Begin a large change with a design, and a small repair [with the code](docs/PIPELINES.md#shipped-pipelines-and-checks). [Compose your own pipelines](docs/PIPELINES.md#steps-and-gates) in JSON, with [checks](docs/EXTENSIONS.md#checks) in any language, say for an investigation that ends with a report. Prompts, terminals, limits and notifications can be changed too.

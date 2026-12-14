@@ -56,15 +56,15 @@
 
       #goals { animation-name: goals } @keyframes goals { 0%, 11% { opacity: 0 } 13%, 100% { opacity: 1 } }
 
-      /* How far a step is */
+      /* How far a step is. Never two goals at their tests, because the shipped pipelines take turns there. */
       .work, .bad { animation-timing-function: linear !important }
       #design { animation-name: design } @keyframes design { 0%, 12.5% { transform: scaleX(0) } 24%, 100% { transform: scaleX(1) } }
-      #code { animation-name: code } @keyframes code { 0%, 38% { transform: scaleX(0) } 52%, 100% { transform: scaleX(1) } }
-      #tests { animation-name: tests } @keyframes tests { 0%, 52% { transform: scaleX(0) } 61%, 100% { transform: scaleX(1) } }
+      #code { animation-name: code } @keyframes code { 0%, 38% { transform: scaleX(0) } 55.5%, 100% { transform: scaleX(1) } }
+      #tests { animation-name: tests } @keyframes tests { 0%, 55.5% { transform: scaleX(0) } 61%, 100% { transform: scaleX(1) } }
       #code2 { animation-name: code2 } @keyframes code2 { 0%, 12.5% { transform: scaleX(0) } 35%, 100% { transform: scaleX(1) } }
       #tests2 { animation-name: tests2 } @keyframes tests2 { 0%, 35% { transform: scaleX(0) } 44%, 100% { transform: scaleX(1) } }
-      #repair { animation-name: repair } @keyframes repair { 0%, 46% { transform: scaleX(0) } 53.5%, 100% { transform: scaleX(1) } }
-      #again { animation-name: again } @keyframes again { 0%, 53.5% { transform: scaleX(0) } 60%, 100% { transform: scaleX(1) } }
+      #repair { animation-name: repair } @keyframes repair { 0%, 45.5% { transform: scaleX(0) } 51%, 100% { transform: scaleX(1) } }
+      #again { animation-name: again } @keyframes again { 0%, 51% { transform: scaleX(0) } 55.5%, 100% { transform: scaleX(1) } }
       #write { animation-name: write } @keyframes write { 0%, 12.5% { transform: scaleX(0) } 57%, 100% { transform: scaleX(1) } }
 
       /* Nobody sees beforehand that the tests will fail. */
@@ -73,7 +73,7 @@
 
       /* The two moments that need the person */
       #ask { animation-name: ask } @keyframes ask { 0%, 24% { opacity: 0 } 25.5%, 37.5% { opacity: 1 } 39%, 100% { opacity: .5 } }
-      #asks { animation-name: asks } @keyframes asks { 0%, 24% { fill: #e8efec } 25.5%, 37.5% { fill: #1a0d02 } 39%, 100% { fill: #e8efec } }
+      #asks { animation-name: asks } @keyframes asks { 0%, 24.7% { fill: #e8efec } 24.8%, 38.2% { fill: #1a0d02 } 38.3%, 100% { fill: #e8efec } }
       .gate { animation-name: gate !important } @keyframes gate { 0%, 62% { opacity: 0 } 63.5%, 71.5% { opacity: 1 } 73%, 100% { opacity: .5 } }
       #in1 { animation-name: in1 } @keyframes in1 { 0%, 73% { opacity: 0 } 74%, 100% { opacity: 1 } }
       #in2 { animation-name: in2 } @keyframes in2 { 0%, 74.5% { opacity: 0 } 75.5%, 100% { opacity: 1 } }

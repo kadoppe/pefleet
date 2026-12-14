@@ -271,7 +271,14 @@ fn the_settings_of_the_shipped_extensions_are_on_a_page() {
 fn the_drawing_in_the_readme_stands_alone() {
     let drawing = read(&root().join("docs/story.svg"));
     let rest = drawing.replace("xmlns=\"http://www.w3.org/2000/svg\"", "");
-    for outside in ["<script", "<foreignObject", "://", "@import", "@font-face"] {
+    for outside in [
+        "<script",
+        "<foreignObject",
+        "//",
+        "data:",
+        "@import",
+        "@font-face",
+    ] {
         assert!(!rest.contains(outside), "{outside} in docs/story.svg");
     }
     let (still, moving) = drawing
@@ -279,6 +286,7 @@ fn the_drawing_in_the_readme_stands_alone() {
         .expect("nothing is said about people who want less motion");
     assert!(!still.contains("animation:") && !still.contains("animation-name:"));
     assert_eq!(moving.matches("animation: ").count(), 1);
+    assert!(!moving.contains("animation-duration") && !moving.contains("animation-delay"));
     let names = between(moving, "animation-name: ", ' ');
     assert!(!names.is_empty());
     for name in names {
