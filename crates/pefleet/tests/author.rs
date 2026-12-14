@@ -1,4 +1,5 @@
-//! The command `extension run`, with extensions that a test writes and some of those that come with pefleet.
+//! The command `extension`, with extensions that it creates or a test writes, and some of those that come with pefleet.
+//! What `docs/EXTENSIONS.md` shows is tested here too.
 
 mod common;
 
@@ -11,8 +12,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use common::{
-    Outcome, Stage, commit, executable, outcome, put, read, repository, root, run_git, script,
-    write,
+    Outcome, Stage, commit, commit_text, executable, outcome, plain, put, read, repository, root,
+    run_git, script, write,
 };
 use serde_json::{Value, json};
 
@@ -378,8 +379,8 @@ fn what_cannot_be_run() {
             "no queue at DIR/home/queue.json",
         ),
         (&["suite/ran", "--what"], "unknown option: --what\n"),
-        (&["suite/ran", "more"], "usage: extension run NAME|./FILE"),
-        (&[], "usage: extension run NAME|./FILE"),
+        (&["suite/ran", "more"], "usage: extension new NAME"),
+        (&[], "usage: extension new NAME"),
     ] {
         let tried = run(&stage, words);
         assert_eq!((tried.code, &*tried.out), (Some(1), ""), "{words:?}");
@@ -703,4 +704,212 @@ fn a_signal_ends_the_program_too() {
     // SAFETY: as above, and 0 sends nothing.
     assert_ne!(unsafe { libc::kill(program, 0) }, 0);
     assert_eq!(left(&stage), 0);
+}
+
+// --- A new one -----------------------------------------------------------------------
+
+/// `extension new` in `repo`, which then has a directory for the state as for a person
+fn create(stage: &Stage, words: &[&str]) -> Outcome {
+    outcome(
+        stage,
+        as_a_person(stage, "pefleet", &[&["extension", "new"], words].concat()),
+        "",
+    )
+}
+
+/// Any program in `repo`, with nothing set for pefleet. `pefleet` is the one under test, and `bash` the one of the system,
+/// which is 3.2 on macOS.
+fn as_a_person(stage: &Stage, program: &str, words: &[&str]) -> Command {
+    let bin = stage.dir.join("bin");
+    if !bin.is_dir() {
+        fs::create_dir(&bin).unwrap();
+        symlink(executable(), bin.join("pefleet")).unwrap();
+        symlink("/bin/bash", bin.join("bash")).unwrap();
+    }
+    let path = std::env::var_os("PATH").unwrap();
+    let path = std::env::join_paths(
+        [bin.clone()]
+            .into_iter()
+            .chain(std::env::split_paths(&path)),
+    );
+    let program = match program {
+        "pefleet" | "bash" => bin.join(program),
+        _ => program.into(),
+    };
+    let repo = stage.dir.join("repo");
+    let mut command = stage.command(program, "herdr");
+    command
+        .env("PATH", path.unwrap())
+        .env("TMPDIR", stage.dir.join("tmp"))
+        .env_remove("PEFLEET_HOME")
+        .current_dir(&repo)
+        .env("PWD", &repo)
+        .args(words);
+    command
+}
+
+/// The blocks of code of one language on the page for authors
+fn blocks(language: &str) -> Vec<String> {
+    let page = read(&root().join("docs/EXTENSIONS.md"));
+    let begin = format!("```{language}\n");
+    let found = page.split(&begin).skip(1);
+    found
+        .map(|rest| rest.split_once("```").unwrap().0.to_string())
+        .collect()
+}
+
+#[test]
+fn the_first_lines_of_the_page_work_as_they_stand_there() {
+    let stage = scene();
+    commit_text(&stage.dir.join("repo"), "README.md", "Read me.\n");
+    let first = &blocks("bash")[0];
+    assert!(
+        first.starts_with("pefleet extension new no-todo "),
+        "{first}"
+    );
+    let tried = outcome(&stage, as_a_person(&stage, "bash", &["-c", first]), "");
+    assert_eq!((tried.code, &*tried.err), (Some(10), ""), "{}", tried.out);
+    assert!(tried.out.starts_with(
+        "\
+Created .pefleet/extensions/no-todo. It finds added lines with TODO. Change it to what you need.
+Try it:  pefleet extension run no-todo
+Use it:  \"checks\": [\"no-todo\"] in a step
+git does not ignore .pefleet/ yet. Put it into .gitignore, so that it does not get into a commit by accident.
+Running .pefleet/extensions/no-todo in DIR/repo, as a check of a goal made up for this run
+"
+    ), "{}", tried.out);
+    // The page shows what comes after that.
+    let shown = timeless(&stage, &blocks("text")[0]);
+    let out = timeless(&stage, &tried.out);
+    assert!(shown.starts_with("It ended with 10 "), "{shown}");
+    assert!(out.ends_with(&shown), "{out}");
+}
+
+#[test]
+fn the_page_shows_the_templates_as_they_are() {
+    for (language, file) in [("bash", "check.sh"), ("python", "watcher.py")] {
+        let template = read(&root().join("crates/pefleet/src/templates").join(file));
+        assert!(blocks(language).contains(&template), "{file}");
+    }
+}
+
+/// What a template says to its variables, without pefleet: the exit code and the standard output
+fn says(stage: &Stage, name: &str, variables: &[(&str, &str)]) -> (Option<i32>, String) {
+    let path = stage.dir.join("repo/.pefleet/extensions").join(name);
+    let mut command = as_a_person(stage, path.to_str().unwrap(), &[]);
+    command.envs(variables.iter().copied());
+    let said = outcome(stage, command, "");
+    (said.code, said.out)
+}
+
+#[test]
+fn a_new_check_answers_and_is_broken_by_an_error() {
+    let stage = scene();
+    let repo = stage.dir.join("repo");
+    for (name, options) in [("bash", vec![]), ("sub/python", vec!["--python"])] {
+        let made = create(&stage, &[&[name][..], &options].concat());
+        assert_eq!((made.code, &*made.err), (Some(0), ""), "{}", made.out);
+        let base = |base| says(&stage, name, &[("PEFLEET_GOAL_BASE", base)]);
+
+        let file = format!("TODO-{}", name.replace('/', "-"));
+        // A name is no line, and neither is what was there before.
+        commit_text(&repo, &file, "TODO: old\n");
+        assert_eq!(base("HEAD~1").0, Some(10), "{name}");
+        commit_text(&repo, &file, "TODO: old\nmore\n");
+        assert_eq!(base("HEAD~1"), (Some(0), String::new()), "{name}");
+        // Neither the encoding of a file nor the settings of a person hide a line.
+        for (key, value) in [("color.ui", "always"), ("diff.external", "true")] {
+            run_git(&repo, &["config", key, value]);
+        }
+        fs::write(repo.join(&file), b"TODO: old\nmore\ncaf\xe9 TODO\n").unwrap();
+        let (code, said) = base_lossy(&stage, name);
+        assert_eq!(code, Some(10), "{name}: {said}");
+        assert!(
+            said.starts_with("You added these lines.") && said.ends_with(" TODO\n"),
+            "{name}: {said}"
+        );
+        run_git(&repo, &["checkout", "-q", "."]);
+
+        let no_answer = |(code, said): (Option<i32>, String)| {
+            assert!(!matches!(code, Some(0 | 10 | 20 | 30)), "{name}: {code:?}");
+            assert_eq!(said, "", "{name}");
+        };
+        no_answer(base(""));
+        no_answer(base("nothing"));
+        no_answer(says(&stage, name, &[]));
+    }
+}
+
+/// The same as `says` for HEAD, but the output can have bytes that are no text.
+fn base_lossy(stage: &Stage, name: &str) -> (Option<i32>, String) {
+    let path = stage.dir.join("repo/.pefleet/extensions").join(name);
+    let mut command = as_a_person(stage, path.to_str().unwrap(), &[]);
+    let said = command.env("PEFLEET_GOAL_BASE", "HEAD").output().unwrap();
+    let out = String::from_utf8_lossy(&said.stdout).into_owned();
+    (said.status.code(), out)
+}
+
+#[test]
+fn a_new_watcher_answers_and_is_broken_by_an_error() {
+    let stage = scene();
+    let repo = stage.dir.join("repo");
+    for (name, options) in [
+        ("bash", vec!["--watch"]),
+        ("python", vec!["--watch", "--python"]),
+    ] {
+        let made = create(&stage, &[&[name][..], &options].concat());
+        assert_eq!((made.code, &*made.err), (Some(0), ""), "{}", made.out);
+        let try_it = format!("Try it:  pefleet extension run {name} --watch\n");
+        let use_it = format!("Use it:  \"watch\": [\"{name}\"] in a gate\n");
+        assert!(made.out.contains(&(try_it + &use_it)), "{}", made.out);
+        let target = |target| says(&stage, name, &[("PEFLEET_GOAL_TARGET", target)]);
+
+        run_git(&repo, &["branch", "-f", "trunk", "HEAD~1"]);
+        assert_eq!(target("trunk"), (Some(0), String::new()), "{name}");
+        run_git(&repo, &["switch", "-q", "trunk"]);
+        let commit = commit(&repo, "later.txt");
+        run_git(&repo, &["switch", "-q", "fix"]);
+        let text = format!(
+            "behind:{commit}\nYour branch lacks the last commits of trunk (1). Merge trunk into it, and run the tests.\n"
+        );
+        assert_eq!(target("trunk"), (Some(10), plain(&stage, &text)), "{name}");
+
+        for (code, said) in [target(""), target("nothing"), says(&stage, name, &[])] {
+            assert!(!matches!(code, Some(0 | 10 | 20 | 30)), "{name}: {code:?}");
+            assert_eq!(said, "", "{name}");
+        }
+        run_git(&repo, &["branch", "-D", "trunk"]);
+    }
+}
+
+#[test]
+fn a_new_one_takes_no_place_of_another() {
+    let stage = scene();
+    let repo = stage.dir.join("repo");
+    write(&repo.join(".gitignore"), ".pefleet/\n");
+    let made = create(&stage, &["mine"]);
+    assert_eq!(made.out.lines().count(), 3, "{}", made.out);
+    let path = repo.join(".pefleet/extensions/mine");
+    write(&path, "my work");
+    let home = "DIR/repo/.pefleet/extensions";
+    for (words, why) in [
+        (&["mine", "--python"][..], format!("already exists: {home}/mine\n")),
+        (&["suite/ran"], "there is extensions/suite/ran of pefleet already, and yours would take its place in every goal. Use another name\n".into()),
+        (&["gate/mine"], "names that begin with gate/ are for conditions, ".into()),
+        (&["../mine"], "not a good name: ../mine. ".into()),
+        (&["a//b"], "not a good name: a//b. ".into()),
+        (&["/tmp/mine"], "not a good name: /tmp/mine. ".into()),
+        (&["a b"], "not a good name: a b. ".into()),
+        (&["--what"], "unknown option: --what\n".into()),
+        (&["a", "b"], "usage: extension new NAME [--watch] [--python]\n".into()),
+        (&[], "usage: extension new NAME [--watch] [--python]\n".into()),
+    ] {
+        let tried = create(&stage, words);
+        assert_eq!((tried.code, &*tried.out), (Some(1), ""), "{words:?}");
+        let expected = format!("pefleet: {why}");
+        assert!(tried.err.starts_with(&expected), "{words:?}: {}", tried.err);
+    }
+    assert_eq!(read(&path), "my work");
+    let all = content(&repo.join(".pefleet"));
+    assert_eq!(all.len(), 2, "{:?}", all.keys());
 }

@@ -67,6 +67,9 @@ Usage: pefleet <command> [arguments]
                            it if you agree. With the full version that was shown, it does not ask
   orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
                            The words are arguments for the agent
+  extension new NAME [--watch] [--python]
+                           create a check in extensions/ that works at once, for you to change. With --watch a
+                           watcher, and with --python in Python instead of bash
   extension run NAME|./FILE [...]
                            try a check or a watcher, and say what pefleet would do with its answer. Needs no goal,
                            and changes nothing of pefleet. The program itself runs for real, without a sandbox.
