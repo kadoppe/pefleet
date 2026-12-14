@@ -205,6 +205,7 @@ fn about(
         },
         "needs_person": needs_person(settings, queue, goal),
         "waits_for": null,
+        "passed": goal.passed(),
         "holds": goal.holds(config.park_holds),
         "holds_up": null,
         "quiet": last.map(|last| goal.silence(last, now)),
