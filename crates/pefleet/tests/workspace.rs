@@ -687,6 +687,45 @@ fn copied_rules_take_nothing_back() {
     assert_eq!(copied, wishes[1..]);
     let why = "has rules with `!` (git could stop ignoring other copied files)";
     assert_eq!(skipped, because(why, &wishes[..1]));
+    // Git does not read it in a directory that is ignored itself.
+    assert_eq!(f.supplied("b", "main", &wishes).0, wishes);
+}
+
+/// The branch can have another repository where the checkout has a directory.
+#[test]
+fn a_path_that_git_cannot_judge_stops_no_other() {
+    let f = fixture();
+    run_git(&f.repo, &["branch", "old"]);
+    commit_text(&f.repo, ".gitignore", "*.local\n");
+    run_git(&f.repo, &["checkout", "-q", "old"]);
+    commit_text(&f.repo, ".gitignore", "*.local\n");
+    let module = format!("160000,{},lib", f.head());
+    run_git(&f.repo, &["update-index", "--add", "--cacheinfo", &module]);
+    run_git(&f.repo, &["commit", "-q", "-m", "module"]);
+    run_git(&f.repo, &["checkout", "-q", "main"]);
+    write(&f.repo.join("lib/x.local"), "");
+    write(&f.repo.join("z.local"), "");
+    let (copied, skipped) = f.supplied("a", "old", &["lib/x.local", "z.local"]);
+    assert_eq!(copied, ["z.local"]);
+    let why = "git cannot tell whether the new worktree ignores it";
+    assert_eq!(skipped, because(why, &["lib/x.local"]));
+}
+
+/// The same name can be written with a letter and its accent as one character or as two. Git on macOS makes one of it.
+#[cfg(target_os = "macos")]
+#[test]
+fn accents_are_compared_as_git_status_does() {
+    let f = fixture();
+    let (one, two) = ("caf\u{e9}.env", "cafe\u{301}.env");
+    run_git(&f.repo, &["branch", "old"]);
+    commit_text(&f.repo, ".gitignore", one);
+    run_git(&f.repo, &["checkout", "-q", "old"]);
+    commit_text(&f.repo, ".gitignore", two);
+    run_git(&f.repo, &["checkout", "-q", "main"]);
+    write(&f.repo.join(two), "");
+    assert_eq!(f.supplied("a", "main", &[two]).0, [two]);
+    let skipped = f.supplied("b", "old", &[two]).1;
+    assert_eq!(skipped, because(NOT_IGNORED_THERE, &[two]));
 }
 
 /// The branch can have a link where the checkout has a directory. It can lead out of the worktree.

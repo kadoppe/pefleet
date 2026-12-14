@@ -92,7 +92,7 @@ pefleet add tags-api "Implement the API for tags" --copy vendor-cache
 - **A path that cannot be copied does not stop the goal.** The worker starts without it. The log and the goal's `copy_skipped` say why.
 - **To have a file copied whatever the branch says,** add it to `.git/info/exclude` in your main checkout. It has the syntax of `.gitignore`, counts for all worktrees and branches of the repository, and is never committed. Only a line with `!` in the `.gitignore` of a branch goes before it. Files are copied only into new worktrees, so for a goal that has started without the file, copy it by hand.
 - **A directory has to be ignored itself,** as with `cache/`. With `cache/*`, a line such as `!cache/keep` could take some of it back.
-- **Not copied either:** a `.gitignore` of its own that has lines with `!`, because git could stop ignoring other copies, and what is behind a link in the new worktree.
+- **Not copied either:** a `.gitignore` that has lines with `!`, unless its directory is ignored itself, because git could stop ignoring other copies. The same goes for what is behind a link in the new worktree.
 - pefleet looks at this once, when it copies. If the worker then changes `.gitignore`, or goes to a branch with another one, git can show the file. A line in `.git/info/exclude` helps there too.
 
 Files are copied only into a newly created worktree. The agent can read everything you copy. Keep that in mind for files with secrets.

@@ -454,12 +454,12 @@ impl Worktrees {
         let checks: Vec<_> = checks.collect();
         let possible = wishes.iter().zip(&checks);
         let possible = possible.filter_map(|(wish, check)| check.is_ok().then_some(wish));
-        let ignored = self.ignored_there(&possible.collect::<Vec<_>>(), top, place);
+        let possible: Vec<&Wish> = possible.collect();
+        let mut judged = self.judge(&possible, top, place).into_iter();
         let mut fine = Vec::new();
         for (wish, check) in wishes.iter().zip(checks) {
-            match check {
-                Ok(()) if ignored.contains(&wish.path) => fine.push(wish),
-                Ok(()) => skip(wish, NOT_IGNORED_THERE, tell),
+            match check.and_then(|()| judged.next().unwrap_or(Err(NOT_IGNORED_THERE))) {
+                Ok(()) => fine.push(wish),
                 Err(why) => skip(wish, why, tell),
             }
         }
@@ -541,28 +541,29 @@ impl Worktrees {
         if above.any(|dir| dir != Path::new("") && place.join(dir).is_symlink()) {
             return Err("behind a link in the worktree");
         }
-        // Its rules count as soon as it is copied, and git is asked about the other paths before that.
-        let is_rules = path
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case(".gitignore"));
-        if is_rules && takes_back(&top.join(path)) {
-            return Err("has rules with `!` (git could stop ignoring other copied files)");
-        }
         Ok(())
     }
 
-    /// Those that git ignores in the new worktree, whose branch can have other rules than the original checkout.
+    /// Does git ignore them in the new worktree too? Its branch can have other rules than the original checkout.
     ///
     /// A directory has to be there for the question. Going by the name alone, git also says yes for `cache/*`, and
     /// then a rule such as `!cache/.env` can take back what is in it. If the directory itself is ignored, no rule can.
-    fn ignored_there(&self, wishes: &[&Wish], top: &Path, place: &Path) -> BTreeSet<PathBuf> {
+    fn judge(&self, wishes: &[&Wish], top: &Path, place: &Path) -> Vec<Result<(), &'static str>> {
+        // Rules count as soon as they are copied, and git is asked about the other paths before that. Those that take
+        // something back do nothing only in a directory that is ignored itself.
+        let risky = |wish: &&Wish| wish.is_rules() && takes_back(&top.join(wish.bare()));
+        let subjects = wishes.iter().map(|wish| match risky(wish) {
+            true => (*wish, wish.bare().parent().unwrap_or(wish.bare()), true),
+            false => (*wish, wish.bare(), false),
+        });
+        let subjects: Vec<(&Wish, &Path, bool)> = subjects.collect();
         let mut made = Vec::new();
-        for wish in wishes {
-            let from = top.join(wish.bare()).symlink_metadata();
+        for (_, path, _) in &subjects {
+            let from = top.join(path).symlink_metadata();
             if !from.is_ok_and(|about| about.is_dir()) {
                 continue;
             }
-            let dirs: Vec<&Path> = wish.bare().ancestors().collect();
+            let dirs: Vec<&Path> = path.ancestors().collect();
             for dir in dirs.into_iter().rev().map(|dir| place.join(dir)) {
                 if fs::create_dir(&dir).is_ok() {
                     made.push(dir);
@@ -570,24 +571,36 @@ impl Worktrees {
             }
         }
         let repo = self.repo(place);
-        let (by_pattern, own): (Vec<&Wish>, Vec<&Wish>) =
-            wishes.iter().partition(|wish| wish.by_pattern);
-        let by_pattern: Vec<&Path> = by_pattern.iter().map(|wish| wish.bare()).collect();
+        // There can be thousands of them.
+        let by_pattern = subjects.iter().filter(|(wish, ..)| wish.by_pattern);
+        let by_pattern: Vec<&Path> = by_pattern.map(|(_, path, _)| *path).collect();
         let mut ignored = BTreeSet::new();
         if !by_pattern.is_empty() {
             ignored.extend(repo.ignores(&by_pattern));
         }
-        // Git gives up at a path that it cannot judge, and says nothing about those after it.
-        for wish in own {
-            ignored.extend(repo.ignores(&[wish.bare()]));
-        }
+        let answers = subjects.iter().map(|(wish, path, risky)| {
+            // One at a time, because git gives up at a path that it cannot judge. And in an argument, git composes
+            // the letters of a name on macOS, as `git status` does. The names for patterns are from git itself.
+            let answer = match wish.by_pattern {
+                true => Some(ignored.contains(*path)),
+                false => repo.is_ignored(&Path::new(".").join(path)),
+            };
+            match answer {
+                Some(true) => Ok(()),
+                _ if *risky => Err(TAKES_BACK),
+                Some(false) => Err(NOT_IGNORED_THERE),
+                None => Err("git cannot tell whether the new worktree ignores it"),
+            }
+        });
+        let answers = answers.collect();
         for dir in made.iter().rev() {
             let _ = fs::remove_dir(dir);
         }
-        ignored
+        answers
     }
 }
 
+const TAKES_BACK: &str = "has rules with `!` (git could stop ignoring other copied files)";
 const NOT_IGNORED: &str = "not ignored by git (it could get committed)";
 const NOT_IGNORED_THERE: &str = "not ignored by git on the branch of the new worktree (it could get committed; \
                                  a line in .git/info/exclude counts for every branch)";
@@ -641,6 +654,12 @@ impl Wish {
     fn bare(&self) -> &Path {
         let path = self.path.as_os_str().as_bytes();
         Path::new(OsStr::from_bytes(path.strip_suffix(b"/").unwrap_or(path)))
+    }
+
+    /// Is it a file with rules for git?
+    fn is_rules(&self) -> bool {
+        let name = self.path.file_name();
+        name.is_some_and(|name| name.eq_ignore_ascii_case(".gitignore"))
     }
 
     fn shown(&self) -> String {
