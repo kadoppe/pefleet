@@ -28,15 +28,15 @@ Use it when you have more work than you want to hand out one prompt at a time, a
 
 ## Install
 
-You need macOS, git, [Claude Code](https://claude.com/claude-code), and one of the terminals [Herdr](https://herdr.dev), [Rex](https://www.superlogical.com/rex) and [tmux](https://github.com/tmux/tmux). The pipelines that come with pefleet also need jq, and those that end in a pull request the [GitHub CLI](https://cli.github.com/). On Linux the tests pass, but pefleet has not been used there for real. [Requirements](docs/INSTALL.md#requirements) has the versions.
+You need macOS or Linux, git, [Claude Code](https://claude.com/claude-code), and one of the terminals [Herdr](https://herdr.dev), [Rex](https://www.superlogical.com/rex) and [tmux](https://github.com/tmux/tmux). The pipelines that come with pefleet also need jq, and those that end in a pull request the [GitHub CLI](https://cli.github.com/). On Linux, nobody has used pefleet with a real agent yet. [Requirements](docs/INSTALL.md#requirements) has the versions, and what was tried on Linux.
 
-With Homebrew, on Apple silicon and Linux:
+On Ubuntu and Debian, [install the package](docs/INSTALL.md#install). On Apple silicon, and on other Linux systems, use Homebrew:
 
 ```bash
 brew install kadoppe/tap/pefleet
 ```
 
-You can also [install a package on Ubuntu and Debian, download an archive or build pefleet from source](docs/INSTALL.md#install). On an Intel Mac, only building from source is left. After an update, [restart the daemon](docs/INSTALL.md#updating).
+You can also [download an archive or build pefleet from source](docs/INSTALL.md#install). On an Intel Mac, only building from source is left. After an update, [restart the daemon](docs/INSTALL.md#updating).
 
 ## Quick start
 
