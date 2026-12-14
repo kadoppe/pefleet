@@ -11,7 +11,7 @@
 #   --all-on TERMINAL    every test there is, on one of these terminals, for a release. Only a test that needs another
 #                        terminal still uses that. TEST_BACKEND=TERMINAL in the environment means the same
 #   --slowest N          list the N slowest ones at the end
-#   PEFLEET_UNDER_TEST   path of the executable to test (default: target/release/pefleet of this repository)
+#   PEFLEET_UNDER_TEST   path of the executable to test (default: target/debug/pefleet of this repository)
 #   TEST_JOBS            how many tests run at the same time (default: the number of cores)
 #   TEST_SLOW_SECS       name the tests that took longer at the end, which is no failure (default: 15)
 # Requires bash, jq and git
@@ -38,8 +38,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 # pefleet passes every variable that starts with PEFLEET_ on to checks, so this one must not stay in the environment
-PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/target/release/pefleet}"   # an empty path is an error, not the default
-[ -n "${PEFLEET_UNDER_TEST+x}" ] || [ -e "$PEFLEET" ] || { echo "there is no $PEFLEET (build it with: cargo build --release)" >&2; exit 2; }
+PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/target/debug/pefleet}"   # an empty path is an error, not the default
+[ -n "${PEFLEET_UNDER_TEST+x}" ] || [ -e "$PEFLEET" ] || { echo "there is no $PEFLEET (build it with: cargo build)" >&2; exit 2; }
 [ -f "$PEFLEET" ] && [ -x "$PEFLEET" ] || { echo "PEFLEET_UNDER_TEST is not an executable file: $PEFLEET" >&2; exit 2; }
 PEFLEET="$(cd "$(dirname "$PEFLEET")" && pwd)/$(basename "$PEFLEET")"
 unset PEFLEET_UNDER_TEST
@@ -3429,7 +3429,7 @@ test_suite_runs_against_another_executable() {
 
 test_suite_says_how_to_build_what_it_tests() {
   mkdir "$T/tests"; cp "$ROOT/tests/run.sh" "$ROOT/tests/lib.sh" "$T/tests/"
-  OUT=$("$BASH" "$T/tests/run.sh" 2>&1); RC=$?; answers 2 "there is no $T/target/release/pefleet (build it with: cargo build --release)"
+  OUT=$("$BASH" "$T/tests/run.sh" 2>&1); RC=$?; answers 2 "there is no $T/target/debug/pefleet (build it with: cargo build)"
 }
 
 test_suite_takes_several_parts() {

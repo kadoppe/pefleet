@@ -35,7 +35,7 @@ cargo test -p pefleet --test outside
 tests/extensions.sh
 
 # The others: those about a terminal on each stand-in, and the general ones once
-cargo build --release
+cargo build
 tests/run.sh
 
 # Only one of the groups: general, herdr, rex, tmux or orca
@@ -54,7 +54,7 @@ tests/run.sh --slowest 10
 TEST_JOBS=1 tests/run.sh
 ```
 
-`tests/run.sh` tests `target/release/pefleet` as it is, so build it again after a change. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
+`tests/run.sh` tests `target/debug/pefleet` as it is, so build it again after a change. `cargo test -p pefleet` builds it too. The tests take as long with a release build, and that one costs far more time to make, so only CI and the release test it. To test another executable, put its path into `PEFLEET_UNDER_TEST`, as in `PEFLEET_UNDER_TEST=path/to/pefleet tests/run.sh`. It has to find the files that come with pefleet, and a wrapper has to start pefleet with `exec`. The tests in `crates/pefleet/tests/outside/` read this variable too, but want an absolute path. Without it, they use what `cargo test` has just built.
 
 `tests/extensions.sh` also takes parts of names, `--slowest` and `TEST_JOBS`. Run it if you change a script in `extensions/`, `tests/fake-gh`, `tests/lib.sh` or the file itself. No other change can make it fail. A few tests in `tests/run.sh` use these files too, so it does not replace them.
 
