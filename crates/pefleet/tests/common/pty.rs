@@ -44,7 +44,13 @@ impl Pty {
         // SAFETY: the pointers are valid for the time of the call, and it takes null for what it need not set.
         let (outside, inside) = unsafe {
             let name = ptr::null_mut();
-            let opened = libc::openpty(&mut outside, &mut inside, name, ptr::null_mut(), &mut size);
+            let opened = libc::openpty(
+                &mut outside,
+                &mut inside,
+                name,
+                ptr::null_mut(),
+                &raw mut size,
+            );
             assert_eq!(opened, 0);
             // Other tests start programs meanwhile, which must not keep this terminal open.
             libc::fcntl(outside, libc::F_SETFD, libc::FD_CLOEXEC);
