@@ -42,6 +42,7 @@ fn fixture() -> Fixture {
             include: None,
             merge_after: true,
             base: "HEAD".into(),
+            scratch: t.to_path_buf(),
             fetch_log: t.join("fetch.log"),
             fetch_limit: Duration::from_secs(60),
             stop: None,
@@ -832,13 +833,13 @@ fn questions_about_a_repository() {
     assert_eq!(f.ask(&f.t).main_checkout(), None);
 
     // git does not list the branch during a rebase
-    assert_eq!(main.rebasing(), [""; 0]);
+    assert_eq!(main.rebasing(), Some(vec![]));
     commit_text(&f.repo, "README.txt", "from main");
     let rebase = ["-C", wt.to_str().unwrap(), "rebase", "main"];
     assert!(!f.git.succeeds(&rebase), "it has a conflict");
     assert_eq!(main.worktrees()[1], listed(&wt, None));
-    assert_eq!(main.rebasing(), ["pefleet/a"]);
-    assert_eq!(linked.rebasing(), ["pefleet/a"]);
+    assert_eq!(main.rebasing(), Some(vec!["pefleet/a".into()]));
+    assert_eq!(linked.rebasing(), Some(vec!["pefleet/a".into()]));
 }
 
 #[test]
@@ -1161,6 +1162,7 @@ fn a_branch_stays_if_anything_has_moved_since_the_proof() {
     let racing = |reference: &str, commit: &str| {
         let mut racing = Worktrees {
             git: git(),
+            scratch: f.t.to_path_buf(),
             ..fixture().worktrees
         };
         let race = format!(
@@ -1241,7 +1243,9 @@ fn without_an_answer_of_git_nothing_is_merged() {
             "{silent}"
         );
         if silent != "--merged" {
-            assert!(f.worktrees.delete_branch(&f.repo, &proof, "x").is_err());
+            // The next pass asks again.
+            let deleted = f.worktrees.delete_branch(&f.repo, &proof, "x");
+            assert_eq!(deleted, Ok(false));
         }
     }
     f.worktrees.git = git();

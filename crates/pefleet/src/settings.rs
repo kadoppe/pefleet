@@ -844,6 +844,7 @@ impl Settings {
             include: self.include(),
             merge_after: self.merge_after,
             base: self.base.clone(),
+            scratch: self.home.clone(),
             fetch_log: self.home.join("fetch.log"),
             fetch_limit: Duration::from_secs(60),
             stop: self.stop,

@@ -826,10 +826,31 @@
           "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
           "status": "done", "done_at": 50, "started_at": 40,
           "approvals": [{"gate": "design", "at": 50}]
+        },
+        {
+          "id": "i",
+          "prompt": "do i",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "final", "at": 50, "source": "x", "via": "conditions"}]
+        },
+        {
+          "id": "j",
+          "prompt": "do j",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "final", "at": 50, "source": "x", "via": "verdict:v.json"}]
+        },
+        {
+          "id": "k",
+          "prompt": "do k",
+          "steps": [{"name": "design", "type": "gate"}, {"name": "two", "prompt": "p"}, {"name": "final", "type": "gate"}],
+          "status": "done", "done_at": 50, "started_at": 40,
+          "approvals": [{"gate": "final", "at": 50, "source": "x", "via": "cli"}]
         }
       ]
     },
-    "approved_at_the_end": {"a": true, "b": false, "c": false, "d": false, "e": false, "f": false, "g": false, "h": false}
+    "approved_at_the_end": {"a": true, "b": false, "c": false, "d": false, "e": false, "f": false, "g": false, "h": false, "i": false, "j": false, "k": true}
   },
   {
     "name": "a goal may have pushed if a step that it got to was allowed to",

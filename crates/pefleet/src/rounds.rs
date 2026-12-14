@@ -363,6 +363,10 @@ impl Engine {
                         if let Some(left) = left_over(&self.settings, &staying) {
                             self.log(&left);
                         }
+                        if !staying.stuck.is_empty() {
+                            let goals = with_reasons(&staying);
+                            self.log(&format!("TIDY not cleaned up yet: {goals}"));
+                        }
                         self.log(&format!(
                             "RUN finished: nothing left to do without a person ({summary})"
                         ));
@@ -387,12 +391,9 @@ impl Engine {
                             ));
                         }
                         if staying.stuck != stuck && !staying.stuck.is_empty() {
-                            let goals = staying.stuck.iter();
-                            let goals = goals.map(|(id, why)| format!("{id} ({why})"));
-                            let goals: Vec<String> = goals.collect();
                             self.log(&format!(
                                 "RUN waiting: cannot be cleaned up yet: {}. To take a goal out of the queue as it is: {}",
-                                goals.join(", "),
+                                with_reasons(&staying),
                                 self.settings.command("rm ID")
                             ));
                         }
@@ -519,6 +520,12 @@ enum Next {
     /// Only a person can get things going again. They can do that at any time, so stay.
     Wait,
     Finish,
+}
+
+fn with_reasons(staying: &Staying) -> String {
+    let goals = staying.stuck.iter();
+    let goals: Vec<String> = goals.map(|(id, why)| format!("{id} ({why})")).collect();
+    goals.join(", ")
 }
 
 /// The last word about goals whose merge nobody will notice after the end of `run`

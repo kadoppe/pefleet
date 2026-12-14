@@ -186,7 +186,12 @@ impl Work<'_> {
             return Err(Refusal::no(format!("{id}: kept, because it is not done")));
         };
         let Some(worktree) = goal.text("worktree") else {
-            return Err(Refusal::no(format!("{id}: has no worktree")));
+            if !goal.tidied() {
+                return Err(Refusal::no(format!("{id}: has no worktree")));
+            }
+            // It is merged no more, and a person says that it is over all the same.
+            self.update(id, |g| g.del(&["tidied"]));
+            return Ok(());
         };
         if goal.has_errand() {
             return Err(Refusal::no(format!(
@@ -211,7 +216,10 @@ impl Work<'_> {
             if !workdir.is_null() {
                 g.set("cleaning", workdir);
             }
-            g.del(&["workdir"]);
+            g.del(&["workdir", "tidied"]);
+            if tidying.is_some() {
+                g.set("tidied", true);
+            }
         });
         Ok(())
     }
@@ -226,7 +234,7 @@ impl Work<'_> {
                 if !workdir.is_null() && g.get("workdir").is_null() {
                     g.set("workdir", workdir);
                 }
-                g.del(&["cleaning"]);
+                g.del(&["cleaning", "tidied"]);
             });
             if let (Ok(()), Some(why)) = (unmoved, why) {
                 self.note_kept(id, why);

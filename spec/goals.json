@@ -859,6 +859,34 @@
     "refuse": {"kind": "no", "text": "a: has no worktree"}
   },
   {
+    "name": "a person says that a goal is over whose worktree is gone already",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "cleaned_at": 9000, "tidied": true}]},
+    "event": {"type": "clean", "goal": "a"},
+    "change": {"a": {"unset": ["tidied"]}},
+    "do": []
+  },
+  {
+    "name": "a person cleans a goal that a round could not clean up",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "worktree": "/w/a", "cleaning": "/w/a", "tidied": true, "repo": "/r", "workspace": "ws"}
+      ]
+    },
+    "event": {"type": "clean", "goal": "a"},
+    "change": {"a": {"unset": ["tidied"]}},
+    "do": [{"remove_worktree": {"goal": "a", "worktree": "/w/a", "repo": "/r", "workspace": "ws"}}]
+  },
+  {
+    "name": "if the worktree of a merged goal stays, nothing says that it went",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "done", "worktree": "/w/a", "cleaning": "/w/a", "tidied": true}]},
+    "event": {"type": "cleaned", "goal": "a", "removed": false},
+    "change": {"a": {"set": {"workdir": "/w/a"}, "unset": ["cleaning", "tidied"]}},
+    "do": []
+  },
+  {
     "name": "the worktree of a merged goal goes without a person",
     "now": 10000,
     "queue": {
@@ -876,7 +904,7 @@
       ]
     },
     "event": {"type": "clean", "goal": "a", "seen": ["done", null, null, null, "/w/a", false]},
-    "change": {"a": {"set": {"cleaning": "/w/a"}, "unset": ["workdir"]}},
+    "change": {"a": {"set": {"cleaning": "/w/a", "tidied": true}, "unset": ["workdir"]}},
     "do": [{"remove_worktree": {"goal": "a", "worktree": "/w/a", "repo": "/r", "workspace": "ws", "tidying": true}}]
   },
   {

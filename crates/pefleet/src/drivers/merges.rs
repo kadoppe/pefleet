@@ -16,8 +16,8 @@ use super::{Landed, Probe, Proof, Work};
 const LOCAL: &str = "refs/heads/";
 const REMOTE: &str = "refs/remotes/";
 
-/// For the deletion of a branch. The caller holds a lock that others wait for, up to 30 seconds.
-const LIMIT: Duration = Duration::from_secs(10);
+/// For each call while a branch is deleted. The caller holds a lock that others wait for, up to 30 seconds.
+pub const LIMIT: Duration = Duration::from_secs(10);
 
 /// What git says about a repository now
 struct Known {
@@ -37,10 +37,11 @@ impl Known {
         if worktrees.is_empty() {
             return Err(format!("git does not list the worktrees of {dir}"));
         }
+        let rebasing = repo.rebasing();
         Ok(Known {
             branches,
             worktrees,
-            rebasing: repo.rebasing(),
+            rebasing: rebasing.ok_or_else(|| format!("git does not answer about {dir}"))?,
         })
     }
 
@@ -226,7 +227,8 @@ pub fn delete_branch(repo: &Repo, proof: &Proof, note: &str) -> Result<bool, Str
             })
             && known.in_use(&proof.branch).is_none())
     };
-    if !is_as_proved()? {
+    // Without an answer nothing is wrong with the branch. The next pass asks again.
+    if !is_as_proved().unwrap_or(false) {
         return Ok(false);
     }
     // One transaction, so that nothing is deleted if one of the two has moved since. Without hooks, because the
@@ -251,7 +253,7 @@ pub fn delete_branch(repo: &Repo, proof: &Proof, note: &str) -> Result<bool, Str
         stop: None,
     };
     if repo.git.feed(&repo.args(&update), &change, &probe) != End::Exited(0) {
-        return match is_as_proved()? {
+        return match is_as_proved().unwrap_or(false) {
             false => Ok(false),
             true => Err(format!("git does not delete the branch {}", proof.branch)),
         };

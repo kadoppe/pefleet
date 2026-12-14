@@ -292,21 +292,19 @@ impl Repo<'_> {
 
     /// The branches in the middle of a rebase, in any worktree. git does not list them as checked out,
     /// but does not let anybody else check them out either.
-    pub fn rebasing(&self) -> Vec<String> {
-        let Some(common) = self.ask(&["rev-parse", "--git-common-dir"]) else {
-            return Vec::new();
-        };
+    pub fn rebasing(&self) -> Option<Vec<String>> {
+        let common = self.ask(&["rev-parse", "--git-common-dir"])?;
         let common = self.dir.join(common);
         let entries = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten();
         let mut places = vec![common.clone()];
         places.extend(entries(&common.join("worktrees")).map(|entry| entry.path()));
-        places
+        let found = places
             .iter()
             .flat_map(|place| entries(place))
             .filter(|entry| entry.file_name().to_string_lossy().starts_with("rebase-"))
             .filter_map(|entry| fs::read_to_string(entry.path().join("head-name")).ok())
-            .filter_map(|name| name.trim_end().strip_prefix("refs/heads/").map(Into::into))
-            .collect()
+            .filter_map(|name| name.trim_end().strip_prefix("refs/heads/").map(Into::into));
+        Some(found.collect())
     }
 
     /// Files that are there although git was told not to look at them (`skip-worktree`, `assume-unchanged`). It does

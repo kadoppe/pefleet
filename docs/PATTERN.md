@@ -593,7 +593,7 @@ a goal is over when it is done and its last commit is in the branch that it was 
 only proof. A squash or a rebase makes other commits, and that their patch looks the same is not
 enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. An
 empty branch is in every target, and so is one that has only caught up with it. Its result may be only on
-the screen, so it counts only if an approval was the end of the goal. Whatever cannot be proved stays, and `list` says why.
+the screen, so it counts only if the approval of a person was the end of the goal. Conditions do not see a screen. Whatever cannot be proved stays, and `list` says why.
 
 There are two steps. First the worktree goes, and then the branch together with the entry in the queue.
 The entry is last, because nothing else says what is left. Each pass looks at everything anew, so it
@@ -601,6 +601,8 @@ also goes on where another one was cut off. The second step happens under the lo
 otherwise somebody could add a goal in between that builds on this one. The branch is deleted in one
 transaction that also checks that the target has not moved. No hooks run in it, because one that hangs
 would hold the lock. The entry waits as long as another goal names it in `after`.
+Between the two steps, the work can stop being merged: somebody commits once more, or moves the target
+back. So the goal remembers in `tidied` that no person has said that it is over, and then it stays.
 
 If a worktree cannot be removed, a person hears of it once, and not in every round. For this, the goal
 remembers the reason in `kept`.
@@ -611,7 +613,10 @@ things git does not refuse, so pefleet looks for them itself: a `HEAD` that is d
 that no branch or tag contains, untracked files that a setting hides, and files whose changes git was
 told not to show. All this is asked before anything is changed, because the worker's place in the terminal
 goes first: a worker whose terminal does not answer would otherwise go on in a directory that is gone. So
-without an answer, or if the place cannot be closed, the worktree stays. If the place is closed and git
+without an answer, or if the place cannot be closed, the worktree stays. The same holds if somebody else
+is at work in that place: Herdr finds a worker by its name, and a person can have renamed it or started
+another agent there. Whoever removes a worktree holds a lock for that goal, because to anybody else a
+directory that is half gone looks like one with changes. If the place is closed and git
 then refuses after all, because something has changed in that moment, the next pass goes on. A worktree
 that does not exist any more, and that git does not list either, counts as removed: pefleet may have
 died before it wrote that down, and the rest still has to be done.

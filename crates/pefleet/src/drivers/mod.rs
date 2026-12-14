@@ -39,6 +39,11 @@ impl Place {
     fn pane(&self) -> Option<&str> {
         self.pane.as_deref().filter(|pane| !pane.is_empty())
     }
+
+    fn workspace(&self) -> Option<&str> {
+        let workspace = self.workspace.as_deref();
+        workspace.filter(|workspace| !workspace.is_empty())
+    }
 }
 
 /// Herdr finds a worker by its name, Rex by its place, and tmux by both.
@@ -131,7 +136,7 @@ pub struct Probe<'a> {
 
 /// The terminal did not answer, or not in a way that says anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct NoAnswer;
+pub struct NoAnswer;
 
 /// How long a terminal may take for a call. Rounds look at one goal after the other, so one call that hangs would
 /// hold up all of them.
@@ -457,6 +462,12 @@ pub trait Terminal: Send + Sync {
 
     /// The process group of the agent itself.
     fn process_group(&self, worker: &Worker) -> Option<u32>;
+
+    /// Why closing the place of a worker would not be right, although the worker itself is gone or does nothing: somebody
+    /// else is at work there, or the worker is in another place by now.
+    fn stranger(&self, _worker: &Worker) -> Result<Option<String>, NoAnswer> {
+        Ok(None)
+    }
 
     /// Close a place by its workspace.
     fn close(&self, workspace: &str) -> bool;

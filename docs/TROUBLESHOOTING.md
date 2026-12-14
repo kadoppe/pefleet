@@ -81,6 +81,8 @@ The timeout applies to each step, and starts again with each new request and wit
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
 - Goals that were squashed, rebased or split into several pull requests are not recognised as merged. They stay until `clean`. So does a goal with `--base pefleet/other` if both were merged to `main`, because its target is the branch of the other one.
 - If the terminal of a merged goal does not answer, nothing of the goal is removed, because its worker may still be at work in the worktree. The next rounds try again, and `run` goes on until then. `clean` refuses too. If that terminal never comes back, `pefleet rm ID` takes the goal out of the queue, and the worktree and the branch stay.
+- If you reset a goal while its worktree is being deleted, and it starts again before that has ended, its worker can lose the directory. Wait until `clean` is done.
+- Cleaning up closes the place of an idle worker also if a command that it has started in the background still runs there.
 - Cleaning up also removes a worktree with a merge or a cherry-pick that was begun and has changed no file.
 - If the repository of a goal is gone or git fails there, `run` goes on, and the log says so. Use `rm` if it does not come back.
 - git does not remove a worktree with initialised submodules, so `clean` and the rounds cannot either. You get a notification for each such goal, and the daemon goes on until it is gone. Use `rm` and remove the worktree yourself, or set `PEFLEET_TIDY=0`.

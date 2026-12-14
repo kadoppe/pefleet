@@ -1,6 +1,9 @@
 //! Goals with a worktree of their own
 
-use crate::scene::{Scene, play};
+use std::thread::sleep;
+use std::time::Duration;
+
+use crate::scene::{Scene, play, play_on_one_terminal};
 
 #[test]
 fn clean_removes_the_worktree_of_a_done_goal_and_keeps_its_branch() {
@@ -167,5 +170,133 @@ fn the_daemon_stays_until_the_terminal_answers() {
         s.terminal_answers(true);
         assert_eq!(daemon.ends(), Some(0));
         has_gone(s, "a");
+    });
+}
+
+/// The name of an agent goes away when a person renames it, or ends it and starts another one in its place.
+#[test]
+fn a_place_that_somebody_uses_is_not_closed() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        let pane = s.goal("a")["pane"].as_str().unwrap().to_string();
+        s.agent_is_now("a", "mine", &pane);
+        s.agent_is_now("b", "pf-b", "w77:p1");
+        s.run("tick");
+        is_whole(s, "a");
+        is_whole(s, "b");
+        let said = s.run("list");
+        assert!(said.contains("in main, another agent is in its place"));
+        assert!(said.contains("in main, its worker is in another workspace"));
+        s.refused("clean a");
+        s.refused("clean b");
+        is_whole(s, "a");
+        is_whole(s, "b");
+        assert_eq!(s.closed(), 0);
+    });
+}
+
+#[test]
+fn a_goal_that_a_person_resets_while_its_place_closes_keeps_its_worktree() {
+    play(|s| {
+        merged(s, &["a"]);
+        s.behave("a", "working");
+        s.on_close("\"$PEFLEET\" reset a");
+        s.run("tick");
+        assert_eq!(s.closed(), 1);
+        assert!(s.worktree("a").join("a.txt").exists());
+        assert_eq!(s.status("a"), "pending");
+        assert!(!s.log().contains("KEEP"));
+    });
+}
+
+/// The commit is on the branch, so nothing is lost. But no person has said that this goal is over.
+#[test]
+fn a_goal_that_gets_a_commit_while_its_worktree_goes_does_not_leave() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        let commit = "git -C '{}' commit -q --allow-empty -m late";
+        s.on_close(&commit.replace("{}", s.worktree("a").to_str().unwrap()));
+        s.run("tick");
+        s.run("tick");
+        assert!(!s.worktree("a").exists());
+        assert_eq!(s.status("a"), "done");
+        assert!(s.has_branch("pefleet/a"));
+        assert!(s.run("list").contains("not in main any more"));
+
+        s.run("clean a");
+        s.run("tick");
+        assert!(s.has_left("a") && s.has_branch("pefleet/a"));
+    });
+}
+
+#[test]
+fn a_commit_during_the_removal_of_another_worktree_is_seen() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a", "b"]);
+        let commit = "git -C '{}' commit -q --allow-empty -m late";
+        s.on_close(&commit.replace("{}", s.worktree("b").to_str().unwrap()));
+        s.run("tick");
+        has_gone(s, "a");
+        is_whole(s, "b");
+        assert_eq!(s.closed(), 1);
+    });
+}
+
+#[test]
+fn two_do_not_remove_the_same_worktree() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        // A round comes while `clean` is at it.
+        let round = "mkdir \"$STUB/once\" || exit 1; \"$PEFLEET\" tick; \"$PEFLEET\" clean a && exit 1; exit 0";
+        s.on_close(round);
+        s.run("clean a");
+        assert!(!s.worktree("a").exists());
+        assert_eq!((s.closed(), s.notices()), (1, 0));
+        assert!(!s.log().contains("KEEP"));
+        s.run("tick");
+        has_gone(s, "a");
+    });
+}
+
+#[test]
+fn no_answer_about_another_worker_in_the_worktree_keeps_it() {
+    play_on_one_terminal(|s| {
+        merged(s, &["a"]);
+        s.set("PEFLEET_WORKTREE", "0");
+        s.set("PEFLEET_TIDY", "0");
+        let place = s.worktree("a");
+        s.run(&format!("add d D --cwd '{}'", place.display()));
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("d"), "done");
+        s.set("PEFLEET_TIDY", "1");
+        s.edit("d", "backend", "gone".into());
+        s.run("tick");
+        is_whole(s, "a");
+        let said = s.run("list");
+        assert!(said.contains("d has its worktree too, and there is no terminal called gone"));
+    });
+}
+
+/// An answer that is only on the screen is lost with the place.
+#[test]
+fn a_result_without_commits_that_no_person_has_approved_stays() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_REQUIRE_COMMIT", "0");
+        s.extension("gate/all", "exit 0");
+        s.steps(&serde_json::json!([
+            {"name": "impl", "prompt": "I"},
+            {"name": "look", "type": "gate", "approve_if": ["gate/all"]},
+        ]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        sleep(Duration::from_millis(1100)); // the opening has to be later than the start, in seconds
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.log());
+        assert!(s.worktree("a").exists());
+        assert_eq!(s.closed(), 0);
+        assert!(s.run("list").contains("it has no commits"));
     });
 }

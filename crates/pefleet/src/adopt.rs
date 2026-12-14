@@ -295,7 +295,12 @@ fn find(settings: &Settings, wish: &Wish, at: usize) -> Result<Found, Failure> {
         });
     }
     // During a rebase, git does not list the branch, but does not let anybody else check it out either.
-    if in_main.rebasing().iter().any(|busy| busy == branch) {
+    if in_main
+        .rebasing()
+        .iter()
+        .flatten()
+        .any(|busy| busy == branch)
+    {
         return told(format!(
             "the branch {branch} is in the middle of a rebase. Finish that first"
         ));

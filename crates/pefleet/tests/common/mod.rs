@@ -371,6 +371,7 @@ pub fn git() -> Program {
     Program {
         path: "git".into(),
         env: git_env(),
+        patience: None,
     }
 }
 

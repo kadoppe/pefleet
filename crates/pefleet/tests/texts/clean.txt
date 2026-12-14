@@ -61,5 +61,7 @@ What was cleaned leaves the queue in the next round (or now: PEFLEET_HOME=DIR/ho
 }
 
 === calls of herdr
+agent get pf-b
 workspace close w9
+agent get pf-c
 workspace close w9

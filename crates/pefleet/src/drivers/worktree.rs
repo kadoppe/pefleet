@@ -29,6 +29,8 @@ pub struct Worktrees {
     pub merge_after: bool,
     /// Where goals start from if nothing else says so.
     pub base: String,
+    /// A directory for short-lived files
+    pub scratch: PathBuf,
     pub fetch_log: PathBuf,
     /// The time limit for getting the latest state of a remote branch.
     pub fetch_limit: Duration,
@@ -233,7 +235,7 @@ impl Worktrees {
                 let branch = &spec.branch;
                 let holds = |known: &&Listed| known.branch.as_ref() == Some(branch);
                 let holder = worktrees.iter().find(holds);
-                if holder.is_none() && !repo.rebasing().contains(branch) {
+                if holder.is_none() && !repo.rebasing().is_some_and(|all| all.contains(branch)) {
                     return (Look::Fine(START.into()), true);
                 }
                 let place = holder.map_or(top, |known| &known.path).display();
@@ -820,11 +822,27 @@ impl Workspace for Worktrees {
     }
 
     fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Landed>, String> {
-        merges::landed(&self.repo(repo), works)
+        // Every round asks, so a disk that does not answer must not hold up the other goals for good.
+        let git = self.git.within(Duration::from_secs(30), &self.scratch);
+        merges::landed(
+            &Repo {
+                git: &git,
+                dir: repo,
+            },
+            works,
+        )
     }
 
     fn delete_branch(&self, repo: &Path, proof: &Proof, note: &str) -> Result<bool, String> {
-        merges::delete_branch(&self.repo(repo), proof, note)
+        let git = self.git.within(merges::LIMIT, &self.scratch);
+        merges::delete_branch(
+            &Repo {
+                git: &git,
+                dir: repo,
+            },
+            proof,
+            note,
+        )
     }
 }
 

@@ -14,7 +14,7 @@ use pefleet_kernel::tidying::{self, BranchUse, Next};
 use pefleet_kernel::{Event, Goal, Queue, Stamp, Status, Time};
 
 use crate::chain::{Chain, Halt, contain};
-use crate::drivers::{self, Landed, Presence, Proof, Work, Workspace};
+use crate::drivers::{self, Landed, NoAnswer, Presence, Proof, Work, Workspace};
 use crate::engine::{Engine, Failure, Refused, now};
 use crate::facts;
 use crate::files;
@@ -48,6 +48,8 @@ pub enum Wait {
     Moment,
     /// It is over, but cannot be cleaned up.
     Kept,
+    /// The worker is not free, and that may last until a person has a look.
+    Look,
     /// Nobody can tell now, because the repository or the terminal does not answer.
     NoAnswer,
     /// Nothing that pefleet can wait for. A person or another goal decides.
@@ -118,13 +120,27 @@ fn busy(asking: &Asking, goal: &Goal) -> Option<(String, Wait)> {
         }
         Presence::Alive { status, .. } => status,
     };
-    let why = match status {
-        Idle | Done => return None,
-        Working => "its worker is working".into(),
-        Blocked => "its worker is at a dialog".into(),
-        Other(word) => format!("its worker is in an unknown state ({word})"),
-    };
-    Some((why, Wait::Moment))
+    let person = |why: String| Some((why, Wait::Look));
+    match status {
+        Idle | Done => None,
+        Working => Some(("its worker is working".into(), Wait::Moment)),
+        Blocked => person("its worker is at a dialog".into()),
+        Other(word) => person(format!("its worker is in an unknown state ({word})")),
+    }
+}
+
+/// Is the place of a goal of use to somebody, although its worker is free? This is for a goal whose place is about to be
+/// closed.
+fn used(asking: &Asking, goal: &Goal) -> Option<(String, Wait)> {
+    // Without one, nothing is closed.
+    goal.text("workspace")?;
+    match facts::stranger(asking.settings, goal) {
+        Ok(why) => Some((why?, Wait::Look)),
+        Err(NoAnswer) => {
+            let why = facts::why_silent(asking.settings, goal);
+            Some((why, Wait::NoAnswer))
+        }
+    }
 }
 
 /// Ask about the work of all these goals, once for each repository.
@@ -264,7 +280,8 @@ fn with_worktree(
     }
     let into = proof.into;
     let inside = || needed_inside(asking, goal);
-    match busy(asking, goal).or_else(inside) {
+    let used = busy(asking, goal).or_else(|| used(asking, goal));
+    match used.or_else(inside) {
         Some((why, wait)) => stays(format!("in {into}, {why}"), wait),
         None => {
             let seen = goal.stamp();
@@ -304,6 +321,12 @@ fn without_worktree(
                 None => Branch::Delete(proof),
             },
         },
+        // It was merged when its worktree went, and now it is not: there is a new commit, or the target was moved back.
+        // No person has said that it is over.
+        Ok(Landed::NotYet { into }) if goal.tidied() => {
+            let pushed = goal.may_have_pushed();
+            return stays(format!("not in {into} any more"), Wait::Merge { pushed });
+        }
         Ok(Landed::NotYet { into }) => {
             let branch = goal.text("branch").unwrap_or_default();
             Branch::Keep(format!(
@@ -368,7 +391,7 @@ pub fn staying(settings: &Settings, queue: &Queue) -> Staying {
         match wait {
             Wait::Merge { pushed: false } => staying.unmerged.push(id),
             Wait::Merge { pushed: true } => staying.pushed.push(id),
-            Wait::Kept | Wait::NoAnswer => staying.stuck.push((id, why)),
+            Wait::Kept | Wait::NoAnswer | Wait::Look => staying.stuck.push((id, why)),
             Wait::Moment => staying.others += 1,
             Wait::Person => {}
         }
@@ -437,11 +460,16 @@ impl Engine {
 
     /// Remove the worktree of a goal whose work has landed. True if it is gone.
     fn tidy_worktree(&self, queue: &Queue, id: &str, seen: Stamp) -> Chain<bool> {
-        // Removing the worktrees of other goals may have taken long since the judgement.
-        let goal = queue.goal(id);
+        // Removing the worktrees of other goals may have taken long since the judgement. Meanwhile somebody can have
+        // committed something, and the worker can have begun with something.
+        let Some(goal) = queue.goal(id) else {
+            return Ok(false);
+        };
+        let landed = ask(&self.settings, &[goal]).remove(id);
+        let landed = landed.unwrap_or_else(|| Err("no answer".into()));
         let asking = Asking::new(&self.settings, queue);
-        let in_use = |goal| busy(&asking, goal).is_some() || needed_inside(&asking, goal).is_some();
-        if goal.is_none_or(in_use) {
+        let verdict = with_worktree(&asking, goal, landed, false);
+        if !matches!(verdict, Verdict::Worktree { .. }) {
             return Ok(false);
         }
         self.need_own_home()?;

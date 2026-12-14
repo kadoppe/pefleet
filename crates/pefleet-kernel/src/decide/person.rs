@@ -474,6 +474,7 @@ impl Work<'_> {
                     "warnings",
                     "cleaned_at",
                     "cleaning",
+                    "tidied",
                 ]);
             } else {
                 g.forget_later_arrivals();

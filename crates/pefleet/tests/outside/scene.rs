@@ -344,10 +344,27 @@ impl Scene {
         }
     }
 
-    /// A script that runs before the terminal closes a place, with `$STUB` for the files of the stand-ins. If it
-    /// fails, the place stays.
+    /// A script that runs before the terminal closes a place, with `$STUB` for the files of the stand-ins, `$PEFLEET`
+    /// for pefleet and the directory of the queue as its environment. If it fails, the place stays.
     pub fn on_close(&self, script: &str) {
-        write(&self.stage.stub.join("on-close"), script);
+        let (pefleet, home) = (under_test(), self.home());
+        let known = format!(
+            "PEFLEET='{}'; export PEFLEET_HOME='{}'\n",
+            pefleet.display(),
+            home.display()
+        );
+        write(&self.stage.stub.join("on-close"), &(known + script));
+    }
+
+    /// In Herdr, a person gives the agent of a goal another name, or moves it to another place.
+    pub fn agent_is_now(&self, id: &str, name: &str, pane: &str) {
+        let stub = &self.stage.stub;
+        for part in ["agents", "cwd", "out"] {
+            let part = stub.join(part);
+            fs::rename(part.join(format!("pf-{id}")), part.join(name)).unwrap();
+        }
+        fs::remove_file(stub.join("pane").join(format!("pf-{id}"))).unwrap();
+        write(&stub.join("pane").join(name), pane);
     }
 
     /// What the stand-in for Herdr was asked so far

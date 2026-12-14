@@ -1024,7 +1024,7 @@ fn clean(engine: &Engine, words: &[&str]) -> Done {
         let goal = queue.goal(&id);
         if goal
             .filter(done)
-            .is_some_and(|goal| goal.text("worktree").is_none())
+            .is_some_and(|goal| goal.text("worktree").is_none() && !goal.tidied())
         {
             say(&format!("{id}: has no worktree"));
             continue;

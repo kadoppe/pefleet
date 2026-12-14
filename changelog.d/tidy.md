@@ -12,11 +12,11 @@
 ### Changed
 
 - `clean` takes a goal out of the queue with the next round, unless `PEFLEET_TIDY=0` is set. Its branch stays if it is not merged.
-- `clean` closes the place of the worker before it removes the worktree. If the terminal does not answer or does not close the place, it fails and the worktree stays.
+- `clean` closes the place of the worker before it removes the worktree. If the terminal does not answer or does not close the place, or if another agent is in that place in Herdr, it fails and the worktree stays. Workers that were taken over keep running as before, so it does not ask the terminal about them.
 - `rm` also deletes the notes of a goal that has left the queue.
 
 ### Fixed
 
 - `clean` no longer deletes untracked files if `status.showUntrackedFiles` is `no`, nor changes in files that are marked `skip-worktree` or `assume-unchanged`, nor another worktree inside an ignored directory. It keeps such a worktree and says why.
-- `reset` while a worktree is being removed no longer takes the new worktree away from the goal.
+- `reset` while a worktree is being removed no longer makes the goal forget the worktree that it gets after that.
 

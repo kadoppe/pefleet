@@ -53,7 +53,7 @@ impl Work<'_> {
                 g.set("branch", branch.as_str());
                 g.set("repo", repo.as_str());
                 // Older versions leave this after `reset`.
-                g.del(&["cleaned_at", "kept"]);
+                g.del(&["cleaned_at", "kept", "tidied"]);
                 // A new worktree has none of the results of an earlier setup.
                 if *fresh {
                     g.del(&["setup_run"]);

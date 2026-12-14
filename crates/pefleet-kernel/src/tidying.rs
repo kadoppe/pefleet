@@ -2,7 +2,8 @@
 //! worker does, is for the caller to find out.
 
 use crate::config::Config;
-use crate::json::{get, items, unique};
+use crate::event::By;
+use crate::json::{get, items, truthy, unique};
 use crate::queue::{Goal, Queue, Step};
 use crate::rules::{dependency, strings};
 use crate::status::{Status, Time};
@@ -137,6 +138,10 @@ impl Goal {
         let Some(at) = get(last, "at").as_i64() else {
             return false;
         };
+        // Conditions or another program may not have seen that the result is only on the screen.
+        if By::of(get(last, "via").as_str().unwrap_or_default()) != By::Person {
+            return false;
+        }
         // Times are in seconds, and work after an earlier gate can be done in the same one.
         let end = self.step(self.step_count().saturating_sub(1));
         let at_the_end = |end: Step| end.is_gate() && get(last, "gate") == end.name().as_str();
@@ -150,6 +155,12 @@ impl Goal {
     /// repository does not show.
     pub fn may_have_pushed(&self) -> bool {
         self.steps_so_far().any(|step| step.flag("push"))
+    }
+
+    /// Has cleaning up removed the worktree by itself, because the work was merged? Then no person has said that the
+    /// goal is over.
+    pub fn tidied(&self) -> bool {
+        truthy(self.get("tidied"))
     }
 
     /// Why cleaning up did not work the last time

@@ -8,7 +8,7 @@
 use std::any::Any;
 use std::cell::OnceCell;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process;
@@ -23,7 +23,7 @@ use pefleet_kernel::{
 
 use crate::checks::{Held, Locks};
 use crate::drivers::delivery::{Delivery, Pace, deliver};
-use crate::drivers::{self, Level, Presence, Workspace};
+use crate::drivers::{self, Level, NoAnswer, Presence, Workspace};
 use crate::engine::{Engine, Failure, Refused, Settled, now, say};
 use crate::extension::{self, Job};
 use crate::facts::{self, Handle};
@@ -588,6 +588,17 @@ impl Engine {
         workspace: &serde_json::Value,
         tidying: bool,
     ) -> Chain<Queue> {
+        // One that is still at it has the goal, and a directory that is half gone looks changed.
+        let Some(_held) = self.hold_removal(id)? else {
+            let text = format!("{id}: another pefleet is removing its worktree");
+            return match tidying {
+                true => Ok(queue),
+                false => Err(Halt::Refused(Refusal {
+                    kind: Kind::No,
+                    text,
+                })),
+            };
+        };
         let goal = goal_in(&queue, id)?;
         let seen = goal.stamp();
         let workspace = workspace.as_str().filter(|place| !place.is_empty());
@@ -635,8 +646,28 @@ impl Engine {
         }
     }
 
+    /// `None` if somebody else has it. If this process dies, it is free again.
+    fn hold_removal(&self, id: &str) -> Chain<Option<Held>> {
+        let (locks, name) = (Locks::new(&self.settings.home), format!("clean.{id}"));
+        let failed = |error| Halt::Crash(format!("cannot lock its removal: {error}"));
+        if locks.is_held(&name).map_err(failed)? {
+            return Ok(None);
+        }
+        locks.forget(&name);
+        match locks.hold(&name) {
+            Ok(held) => Ok(Some(held)),
+            Err(error) if is_taken(&error) => Ok(None),
+            Err(error) => Err(failed(error)),
+        }
+    }
+
     /// Close the place of a worker. Fails if the worker may still be there.
     fn close(&self, goal: &Goal, place: &str) -> Result<(), String> {
+        match facts::stranger(&self.settings, goal) {
+            Ok(None) => {}
+            Ok(Some(why)) => return Err(why),
+            Err(NoAnswer) => return Err(facts::why_silent(&self.settings, goal)),
+        }
         let terminal = self.settings.terminal(facts::backend(&self.settings, goal));
         if terminal.is_some_and(|terminal| terminal.close(place)) {
             return Ok(());
@@ -669,6 +700,13 @@ impl Engine {
         }
         true
     }
+}
+
+fn is_taken(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::AlreadyExists | ErrorKind::WouldBlock
+    )
 }
 
 pub fn goal_in<'a>(queue: &'a Queue, id: &str) -> Chain<&'a Goal> {

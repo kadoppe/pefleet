@@ -78,7 +78,12 @@ const SILENT: &str = "Herdr does not answer";
 impl Herdr {
     /// What Herdr knows about the agent. `None` if it says that there is none.
     fn agent(&self, worker: &Worker) -> Result<Option<Value>, NoAnswer> {
-        let args = ["agent", "get", worker.name];
+        self.agent_at(worker.name)
+    }
+
+    /// The same for the name or the pane of an agent
+    fn agent_at(&self, target: &str) -> Result<Option<Value>, NoAnswer> {
+        let args = ["agent", "get", target];
         let said = self.program.outputs(&args, &self.limits.question());
         let answer = json(&text(&said.out), "/result/agent");
         match found(&answer, "/result/agent") {
@@ -192,9 +197,9 @@ fn error_in(said: &Outputs) -> Option<String> {
     })
 }
 
-/// Herdr has no agent with this name. Any other error says nothing about the agent.
+/// Herdr has no agent with this name, or no such pane. Any other error says nothing about the agent.
 fn is_unknown(said: &Outputs) -> bool {
-    error_in(said).is_some_and(|code| code == "agent_not_found")
+    error_in(said).is_some_and(|code| ["agent_not_found", "pane_not_found"].contains(&&*code))
 }
 
 /// The pane in which an agent is now. A person may have moved it.
@@ -426,6 +431,21 @@ impl Terminal for Herdr {
         let pane = worker.place.pane()?;
         let group = "/result/process_info/foreground_process_group_id";
         found(&self.process_info(pane), group)?.parse().ok()
+    }
+
+    /// The name of an agent goes away when it ends or when a person renames it, so the name alone does not say whether
+    /// the pane is free. And an agent can be moved to another workspace.
+    fn stranger(&self, worker: &Worker) -> Result<Option<String>, NoAnswer> {
+        if let Some(agent) = self.agent(worker)? {
+            let now = found(&agent, "/result/agent/workspace_id");
+            let moved = now.filter(|now| worker.place.workspace().is_some_and(|then| then != now));
+            return Ok(moved.map(|now| format!("its worker is in another workspace now ({now})")));
+        }
+        let Some(pane) = worker.place.pane() else {
+            return Ok(None);
+        };
+        let other = self.agent_at(pane)?;
+        Ok(other.map(|_| format!("another agent is in its place {pane}")))
     }
 
     fn close(&self, workspace: &str) -> bool {

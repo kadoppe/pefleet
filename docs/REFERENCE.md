@@ -128,7 +128,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](PIPELINES.md#back-to-the-gate) |
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
-| `reset_at`, `cleaned_at`, `kept` | When the goal was last reset, when the worktree was removed, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
+| `reset_at`, `cleaned_at`, `tidied`, `kept` | When the goal was last reset, when the worktree was removed, whether a round did that because the work was merged, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
 
 Beside `goals`, the key `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
 
