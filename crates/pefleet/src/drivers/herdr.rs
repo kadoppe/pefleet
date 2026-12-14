@@ -11,9 +11,9 @@ use serde_json::Value;
 use super::program::{End, Outputs, Program};
 use super::terminals::{Kind, Needs};
 use super::{
-    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, NoAnswer, Opening, Place,
-    Presence, Probe, SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json,
-    last_lines, not_found, program::text, too_late, with_version,
+    AT_A_DIALOG, FoundAgent, Handover, LaunchSpec, Limits, Look, NoAnswer, Obstacle, Opening,
+    Place, Presence, Probe, SendAnswer, StartError, Status, Terminal, Worker, beginning, found,
+    json, last_lines, not_found, program::text, told, too_late, with_version,
 };
 
 pub const KIND: Kind = Kind {
@@ -428,15 +428,67 @@ impl Terminal for Herdr {
         found(&self.process_info(pane), group)?.parse().ok()
     }
 
+    /// The name of an agent goes away when it ends or when a person renames it, a person can have another agent next to
+    /// it, and an agent can be moved to another workspace. So this looks at all agents.
+    fn stranger(&self, worker: &Worker) -> Result<Option<String>, NoAnswer> {
+        let Some(place) = worker.place.workspace() else {
+            return Ok(None);
+        };
+        let said = self
+            .program
+            .outputs(&["agent", "list"], &self.limits.question());
+        let answer = json(&text(&said.out), "/result/agents");
+        let agents = answer.pointer("/result/agents").and_then(Value::as_array);
+        for agent in agents.ok_or(NoAnswer)? {
+            let is_worker = agent["name"] == worker.name;
+            let now = agent["workspace_id"].as_str().ok_or(NoAnswer)?;
+            if is_worker && now != place {
+                return Ok(Some(format!(
+                    "its worker is in another workspace now ({now})"
+                )));
+            }
+            if !is_worker && now == place {
+                let pane = agent["pane_id"].as_str().unwrap_or(now);
+                return Ok(Some(format!("another agent is in its place ({pane})")));
+            }
+        }
+        Ok(None)
+    }
+
     fn close(&self, workspace: &str) -> bool {
         let args = ["workspace", "close", workspace];
         self.program.finish(&args, &self.limits.change()) == End::Exited(0)
     }
 
-    fn notify(&self, title: &str, body: &str) {
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
         let args = ["notification", "show", title, "--body", body];
         let args = [&args[..], &["--sound", "request"]].concat();
-        self.program.finish(&args, &self.limits.question());
+        let probe = self.limits.question();
+        let (end, out) = match self.program.limited(&args, &probe) {
+            // It has not run, because its answer has no place. The notification matters more.
+            (End::NoDirectory, _) => (self.program.finish(&args, &probe), String::new()),
+            answer => answer,
+        };
+        told(&self.program, end, &probe)?;
+        // It is a success for Herdr too if pop-ups are switched off, or if nobody looks at it.
+        let answer = json(&out, "/result/reason");
+        let shown = answer
+            .pointer("/result/shown")
+            .and_then(|shown| shown.as_bool());
+        let reason = found(&answer, "/result/reason").unwrap_or_default();
+        // These two pass: another notification was there just before, and the next one can be shown.
+        let passes = ["rate_limited", "busy"].contains(&&*reason);
+        if shown == Some(false) && !passes {
+            return Err(format!("Herdr has not shown it ({reason})"));
+        }
+        Ok(())
+    }
+
+    fn cannot_notify(&self) -> Option<Obstacle> {
+        self.program.find().is_none().then(|| Obstacle {
+            why: not_found(&self.program.path.to_string_lossy()),
+            repair: "install Herdr (https://herdr.dev)".into(),
+        })
     }
 
     fn name_tab(

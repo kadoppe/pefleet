@@ -14,7 +14,7 @@ Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) before you change the program.
 
 ## Building and testing
 
-You need Rust 1.88 or later, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
+You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The tests need no terminal and no agent, because stand-ins in `tests/` take their place. Each test works in a temporary directory that is removed at the end.
 
 ```bash
 # The parts of the program
@@ -91,7 +91,7 @@ GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`
   - A text that people, workers or other programs get: its expected form is in `crates/pefleet/tests/texts/`. Change that file by hand.
   - A script in `extensions/`: `tests/extensions.sh`. What pefleet does with its answer is not tested there.
   - What a person sees from outside: `crates/pefleet/tests/outside/`, see [below](#writing-a-test-from-outside). `tests/run.sh` has the older ones.
-- **The README**, if something in it is no longer true or is missing. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
+- **The documentation**, if something in it is no longer true or is missing. Each subject has one page in `docs/`, and the table in the [README](README.md#documentation) says which. Commands, options, settings and keys of `queue.json` are in [docs/REFERENCE.md](docs/REFERENCE.md), and a new one also needs a word on the page about its subject. Change the README only if the installation, the quick start or what pefleet is in a sentence has changed, or for a new page. Do not rename a heading without need, because links and the skills use it. If a design decision changed, also [docs/PATTERN.md](docs/PATTERN.md), and if a layer did, docs/ARCHITECTURE.md.
 - **A file in `changelog.d/`**, if users notice the change. See [The changelog](#the-changelog).
 
 Match the effort of proving something to what can go wrong. One run that shows the behavior is enough.
@@ -232,6 +232,7 @@ claude-plugin/               the skills for Claude Code
 .claude-plugin/              makes this repository a place to install them from
 docs/PATTERN.md              the design and its reasons
 docs/ARCHITECTURE.md         the layers of the program, and where something new goes
+docs/                        the other pages are for users. The table in README.md says what is where
 CONTRIBUTING.md              how to report a problem, how to build and test, and what a change needs
 SECURITY.md                  how to report a vulnerability, and what counts as one
 CLAUDE.md                    what an agent has to know before it changes pefleet. AGENTS.md is a link to it
@@ -251,6 +252,7 @@ tests/fake-orca              stand-in for the orca CLI and the shells in its ter
 tests/fake-claude            stand-in for Claude Code, as a person starts it and as pefleet asks it about workers in tmux and Orca
 tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
+tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system
 tests/fake-stty              stand-in for stty
 tests/fake-notify            stand-in for the notification program
 ```

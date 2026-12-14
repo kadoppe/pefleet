@@ -1,23 +1,210 @@
-# Checks and watchers
+# Write an extension
+
+A check is a program that looks at the work of an agent before pefleet accepts it. In any repository with a `README.md` that is committed:
+
+```bash
+pefleet extension new no-todo
+echo "TODO: later" >> README.md
+pefleet extension run no-todo
+```
+
+The first command makes the file `.pefleet/extensions/no-todo`, which works at once. The second gives it something to find, in a file that git knows. The third runs it on your changes, and says what pefleet would do.
+
+You need no queue, no goal and no agent for this. **The exit code is the answer:** 0 is fine, 10 is for the worker, 20 for a person, 30 for later. Anything else means that the check itself is broken. What it prints is the message.
+
+To use it, name it in a [step](PIPELINES.md#steps-and-gates), as in `{ "name": "impl", "prompt": "...", "checks": ["no-todo"] }`. Such steps are in the file that a goal gets with `pefleet add ... --steps-file steps.json`, or in a pipeline of yours. There is also a second kind, the [watcher](#a-watcher), which looks after a goal while it waits for you, and a third, the [condition](GATES.md#conditions-of-your-own), which can open a gate without you. The rules for checks and watchers in full are further down, under [Checks](#checks) and [Watching goals that wait](#watching-goals-that-wait).
+
+## Your first check
+
+If git does not ignore `.pefleet/` in your repository yet, `new` says so. Put it into `.gitignore`.
+
+The three commands above end like this, and `echo $?` then says `10`:
+
+```text
+It ended with 10 after 0.1s: the worker has something to fix.
+You added these lines. Do what they say, or take them out:
++TODO: later
+
+What pefleet would do: send the worker this, and the ground rules
+  | You declared completion, but a check found something to fix. Fix it, then declare completion again.
+  |
+  | You added these lines. Do what they say, or take them out:
+  | +TODO: later
+If the next answer is 10 again: park the goal.
+Nothing in pefleet has changed. In a goal, everything would be committed before the check runs.
+```
+
+Take the line out of `README.md` again, and the answer is `0`.
+
+**If you are on a branch with work that is committed,** say what to compare it with: `pefleet extension run no-todo --base main`. Otherwise it can happen that pefleet looks only at what is not committed. The line "This is the branch itself" in the output tells you so, and [Trying one](#trying-one) says why.
+
+This is the file that `new` has made:
+
+```bash
+#!/usr/bin/env bash
+# Check: the goal adds no TODO.
+set -euo pipefail   # an error ends this with a code that pefleet calls broken, never with "fine"
+export LC_ALL=C     # awk reads bytes, so no encoding stops it
+
+# What has changed since the goal began. Unlike `git diff`, this does not depend on anybody's settings for git.
+# With -M, a file with a new name is no new file, and with -a, git shows what it would only call binary.
+todos=$(git diff-index -p -M -a "$PEFLEET_GOAL_BASE" -- | awk '/^\+.*TODO/ && !/^\+\+\+ /')
+if [ -n "$todos" ]; then
+  echo "You added these lines. Do what they say, or take them out:"
+  echo "$todos"
+  exit 10           # the worker gets what this has printed
+fi
+```
+
+- **`set -euo pipefail`** is the safe way to begin a check in bash. Without it, the script goes on after an error, and its end says `0`.
+- **`PEFLEET_GOAL_BASE`** is the commit the branch started from, so the difference to it is what the goal has changed. If the worker has merged `main`, what came with that is in there too, see [below](#only-what-the-goal-has-changed-itself). Two more [variables](#variables) that many checks need are `PEFLEET_GOAL_BRANCH`, the branch of the goal, and `PEFLEET_GOAL_STATE`, a directory where you can keep something.
+- **`exit 10`** comes after the text, because the text is what the worker gets. Begin with what it has to do: after 4,000 characters, the rest is cut off.
+- A check runs at the top of the worktree of the goal. It can be in any language. `pefleet extension new NAME --python` makes the same one in Python.
+
+In place of the line with `todos=`, put what you want to find, and change the comment, the name and the text with it. Keep the form: first the result into a variable, so that an error ends the script, and then the question about it. Change one thing at a time, and use `extension run` after each.
+
+If you only want to know which files have changed, use `git diff-index --numstat`. With `--name-only`, git can also name files that have only been written again, without a difference.
+
+### Only what the goal has changed itself
+
+A worker often merges `main` into its branch, and a check that looks for something new then finds what others have written. This can also hide that the goal itself lacks it. With these lines, the check compares with the `main` that was merged:
+
+```bash
+base=$PEFLEET_GOAL_BASE
+merged=$(git merge-base HEAD "refs/heads/$PEFLEET_GOAL_TARGET")
+older=$(git rev-list --count "$merged..$base")
+if [ "$older" = 0 ]; then base=$merged; fi    # otherwise the goal began with work that is not on main yet
+```
+
+`PEFLEET_GOAL_TARGET` is the branch that the goal is meant for, such as `main`. If a goal has none, this check counts as broken. It is the local branch, so keep that up to date if workers merge `origin/main`. And once the goal has landed on that branch, nothing is left to find, so use this only in steps before that.
+
+### When a person has to decide
+
+With `20`, the text is for you and not for the worker. The goal is parked, and `pefleet accept` runs the check again. So the check has to notice that you have agreed, or it says `20` once more. A file is enough for that:
+
+```bash
+deleted=$(git diff-index --name-only --diff-filter=D "$PEFLEET_GOAL_BASE" -- :/CHANGELOG.md)
+agreed=$PEFLEET_GOAL_STATE/may-delete-changelog
+if [ -n "$deleted" ] && [ ! -e "$agreed" ]; then
+  echo "The goal deletes CHANGELOG.md. If that is right: touch '$agreed', and then use accept."
+  exit 20
+fi
+```
+
+The worker could create that file too. This keeps it from a mistake, but not from getting around the check.
+
+## Three mistakes
+
+**An error that looks like "fine".** This is the worst one, because nobody notices it. This check says `0` if git fails, if `PEFLEET_GOAL_BASE` is missing, and if `grep` finds nothing:
+
+```bash
+found=$(git diff "$PEFLEET_GOAL_BASE" | grep TODO) || exit 0    # wrong
+```
+
+Let an error end the script with its own code. `if` and `||` hide errors, also with `set -e`. `grep` ends with 1 if it finds nothing and with more if it fails, which is easy to mix up. `awk` ends with 0 whether it finds something or not, and with more only if it fails. And look at where the text comes from: a color or a diff program in somebody's settings changes what `git diff` prints, and then nothing is found. `git diff-index -p` does not use these settings.
+
+**`exit 1` for something that the worker has to fix.** `1` always means that the check is broken. The goal is parked, and the worker hears nothing. If your check notices itself that it cannot go on, this is the right end: write the reason to the standard error (`>&2`), and use `exit 1`. But what the worker has to fix needs `10`. If `1` meant that, the output of a script that has crashed would go to an agent as an instruction.
+
+**Text of strangers in the output.** What a check or a watcher prints is an instruction to an agent. Do not print what anybody can write, such as comments on a public pull request or the log of a build.
+
+## A watcher
+
+While a goal waits at a gate for your review, the world goes on. A watcher looks at such a goal from time to time, and if it ends with `10`, the worker gets a request, an errand. This makes one in Python that notices when `main` has moved on:
+
+```bash
+pefleet extension new behind --watch --python
+pefleet extension run behind --watch
+```
+
+```python
+#!/usr/bin/env python3
+# Watcher: the branch has everything that is on the branch it is meant for, such as main. This does not fetch.
+# pefleet-needs: python3
+import os, subprocess, sys
+def git(*words):  # with check=True, an error of git ends this with 1. pefleet calls that broken, never "fine"
+    return subprocess.run(["git", *words], check=True, stdout=subprocess.PIPE).stdout.decode().strip()
+
+if os.environ["PEFLEET_GOAL_STATUS"] == "done": sys.exit(0)  # its work may be merged already
+target = os.environ["PEFLEET_GOAL_TARGET"]
+commit = git("rev-parse", "--verify", "refs/heads/" + target)
+behind = git("rev-list", "--count", "HEAD.." + commit)
+if behind != "0":
+    print("behind:" + commit)  # the key names the problem. A goal never gets an errand for the same key twice
+    print(f"Your branch lacks the last commits of {target} ({behind}). Merge {target} into it, and run the tests.")
+    sys.exit(10)  # the worker gets everything after the first line
+```
+
+It looks at your local `main` and fetches nothing, so if you work with `origin/main`, look at that one after a `git fetch`. If you are on `main` yourself, there is nothing to find. On another one in the main checkout, name it, because [it is compared with itself otherwise](#trying-one): `pefleet extension run behind --watch --base main`.
+
+**The first line of the output is the key, and the rest is the request.** A watcher runs again and again, every 5 minutes by default, and finds the same problem each time. The key tells pefleet that it is the same one: a goal never gets an errand for a key twice. So put into it what makes the problem a new one. Here, this is the commit of `main`, and each new commit there leads to another errand. If that is too often for you, ask for `int(behind) > 20`. Watchers also run for a goal that is done, until `pefleet clean`. This one ends with `0` then, because a merge of its work would look like news on `main`.
+
+To use it, name it in a gate: `"watch": ["behind"]`.
+
+## Try it on a real goal, and without pefleet
+
+`pefleet extension run no-todo --goal search` runs it in the worktree of the goal `search`, as pefleet would now. [Trying one](#trying-one) says what differs from a real run.
+
+An extension is only a program that reads variables, so you can also call it yourself, for example in a test of your own. Make a small repository for that:
+
+```bash
+check=$PWD/.pefleet/extensions/no-todo
+cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m begin
+echo "TODO: later" > a.txt && git add a.txt
+PEFLEET_GOAL_BASE=HEAD "$check"; echo $?
+git rm -q -f a.txt
+PEFLEET_GOAL_BASE=HEAD "$check"; echo $?
+PEFLEET_GOAL_BASE=nothing "$check"; echo $?
+```
+
+This says `10`, then `0`, and at the end a number that is no answer, because an error must not look like "fine". Set every variable that your check reads. pefleet always sets all of them.
+
+## Share it
+
+A set of extensions is a git repository with the programs at its top. To use one of somebody else, clone it into a directory of its own:
+
+```bash
+git clone https://example.com/alice/pefleet-checks .pefleet/extensions/alice
+```
+
+**Read it before you use it.** The programs run with your permissions. After that, their names begin with that of the directory: `"checks": ["alice/no-todo"]`. Choose a name that does not come with pefleet. A file `github/ci` of yours takes the place of [the shipped one](#shipped-watchers) in every goal.
+
+What you have cloned never changes by itself. To update it, look first:
+
+```bash
+git -C .pefleet/extensions/alice fetch
+git -C .pefleet/extensions/alice diff HEAD FETCH_HEAD
+```
+
+This shows what is new, and the programs are still the old ones. If you agree, use it:
+
+```bash
+git -C .pefleet/extensions/alice merge --ff-only FETCH_HEAD
+```
+
+A `git pull` would do this in one step, and a daemon that runs would use programs that nobody has looked at. If the merge is refused, you have changed something in the clone, or the author has rewritten their commits.
+
+For a whole team, copy the files into `.pefleet-project/extensions/`, also those that you have written yourself, and commit them. Copy only the files: the `.git` of a clone would make a submodule out of it, and `allow` refuses that. Delete them from your own `.pefleet`, because [yours win](TEAM.md#what-wins). Then everybody sees each change with [`pefleet allow`](TEAM.md#sharing-with-a-team) before it counts.
+
+## Examples to read
+
+These come with pefleet, in [`extensions/`](../extensions). Read them in this order:
+
+1. [`suite/ran`](../extensions/suite/ran) compares a file in `PEFLEET_GOAL_STATE` with the commit that the goal has now.
+2. [`trunk/merged`](../extensions/trunk/merged) uses all answers but `30`, and asks git a question that has three answers: yes, no and an error.
+3. [`github/screenshots`](../extensions/github/screenshots) asks another service, which can fail, and has settings.
+
+`trunk/land` changes something. It shows how much care that takes, and is no example for a beginning.
 
 ## Checks
 
-A check is a program of yours that looks at the result of a step after the worker has declared completion. If it finds something wrong, its output goes back to the worker.
+A check looks at the result of a step after the worker has declared completion.
 
 ```json
 { "name": "impl", "prompt": "Implement the design.",
   "checks": ["tests", { "run": "docs/links", "on_fail": "warn" }] }
 ```
 
-Each name is an executable file in `$PEFLEET_HOME/extensions/`, or one that comes with pefleet. `add`, `adopt` and `check` refuse one that does not exist or is not executable. It runs at the top of the goal's worktree without standard input, and answers with its exit code:
-
-| Exit code | Meaning | What pefleet does |
-|---|---|---|
-| `0` | Fine | Goes on |
-| `10` | The worker has something to fix | Sends the output to the worker, once. If the check fails again, parks the goal, or goes on with a warning if `on_fail` is `warn` |
-| `20` | A person has to decide | Parks the goal with the output as the reason |
-| `30` | Cannot tell yet | Asks this check again in the next round, but not the ones before it. Parks the goal after 10 rounds |
-| Other | The check itself is broken | Parks the goal. The worker gets nothing. If it ran, the reason has the exit code, the file, and the last lines of the standard error, or of the standard output if there is no other |
+Each name is an executable file in `$PEFLEET_HOME/extensions/`, one of the [project](TEAM.md#sharing-with-a-team), or one that comes with pefleet. `add`, `adopt` and `check` refuse one that does not exist or is not executable.
 
 ```bash
 #!/usr/bin/env bash
@@ -26,39 +213,33 @@ out=$(make test 2>&1) && exit 0
 echo "The tests fail:"; tail -30 <<<"$out"; exit 10
 ```
 
-A check that runs longer than `PEFLEET_EXTENSION_TIMEOUT_SECS` is stopped and counts as `30`. All rounds wait while a check runs, so keep checks short. `accept` runs them too, and `done` does not. The full output of the last run is in `$PEFLEET_HOME/extension-logs/`. If a check passes and prints something, the first line goes to the log, and so does that of any check whose answer nobody needs any more.
+This one gives every failure to the worker, also if `make` is missing. That is fine where the worker can see and repair the same thing.
 
-A check can run more than once for the same result, for example after the daemon was stopped. If it changes something, the second run must do no harm.
+### Exit codes
 
-**The answer stands for the work that the check saw.** pefleet compares the branch of the goal and the commit in its worktree with those from the time when the first check began. If they differ, because the worker went on or a check made a commit, no answer counts, and the checks begin again in the next round. The third time, the goal is parked. So a check must not commit. If git does not name these commits any more, that counts as `30`. Without worktrees there is nothing to compare. If a check leaves files that git does not ignore, its answer counts and the log has a warning, unless the worker has been active meanwhile. With `PEFLEET_REQUIRE_COMMIT=0`, such files do not matter.
+| Exit code | Meaning | After a check | After a [watcher](#watching-goals-that-wait) |
+|---|---|---|---|
+| `0` | Fine | pefleet goes on | Nothing happens |
+| `10` | The worker has something to fix | It gets the output, once. If the check fails again, pefleet parks the goal, or goes on with a warning if `on_fail` is `warn` | It gets an **errand**. The first line of the output is the key, the rest is the request |
+| `20` | A person has to decide | The goal is parked with the output as the reason | You are notified once |
+| `30` | Cannot tell yet | pefleet asks this check again in the next round, but not the ones before it. It parks the goal after 10 rounds | pefleet looks again at the next interval, however often |
+| Other, or `10` without a text | The program itself is broken | The goal is parked, and the worker gets nothing. If it ended with another code, the reason has that code, the file, and the last lines of the standard error, or of the standard output if there is no other | You are notified once. The same goes for `10` without a key or a request |
 
-While a check runs:
+You are notified again about `20` or a broken watcher only after the watcher has answered `0` or sent an errand, or at another gate.
 
-- `done` and `reset` take effect at once, and the answer does not count any more. The check itself goes on until it ends or reaches its time limit. Until then, the goal keeps its resources and does not start again.
-- The same goes for `reject` during the checks of an errand.
-- The worker may still notice a problem and ask for a human decision. pefleet sees that when the check has ended, and parks the goal whatever the answer is. An errand ends.
-- `rm`, `clean`, `continue` and `accept` refuse the goal. Try again when the check has ended.
-- `stop` ends the check, and the next daemon starts it again. If pefleet is killed, the check goes on by itself. The rounds of the next daemon leave the goal alone until the check has ended, and then run the check again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that another process has started. This can also be a program that the check has left in the background. The reason names the process group and a file in `$PEFLEET_HOME/check-runs/`, and `lsof` shows who uses that file. End that program, or delete the file if it does no harm. Then pefleet takes the check as ended. A check that `accept` has started is not run again by itself. The goal stays parked, so use `accept` once more.
+### What you can rely on
 
-If your check needs programs that not everybody has, name them in a line of their own among the first lines: `# pefleet-needs: jq gh`. If one is not in the `PATH` of pefleet, the check is not started and counts as broken. Otherwise it could go on without the program and say that all is fine. `pefleet doctor` says so before a goal starts, and for `gh` also if it is not logged in. Where `PEFLEET_GH` is set, `gh` means the program named there. Write only names, with blanks between them, or whole paths.
+- The exit codes keep their meaning. Variables and settings can be added, but are not renamed. A variable without a value is empty and not missing.
+- An extension runs at the top of the goal's worktree, without standard input and with your permissions. Without worktrees, it runs where the worker started, which can be a subdirectory. A path for git that begins with `:/`, such as `:/src/`, is right in both cases.
+- The first 4,000 characters of the standard output are the message. Control characters are taken out.
+- It can be run again for the same work, for example after the daemon was stopped. If it changes something, the second run must do no harm.
+- **Not promised:** the texts of pefleet, the form of `queue.json`, the transcript, which belongs to the agent, and files in `.pefleet` other than `PEFLEET_GOAL_STATE`.
 
-If your check uses something that older versions of pefleet do not have, add the version: `# pefleet-needs: jq pefleet>=0.7`. What counts is the version that runs the check. A daemon keeps its version until you restart it. The line works for [watchers](#watching-goals-that-wait) as well. Without it, the check is simply run.
+A check that runs longer than `PEFLEET_EXTENSION_TIMEOUT_SECS` is stopped and counts as `30`. `accept` runs checks too, and `done` does not. The full output of the last run is in `$PEFLEET_HOME/extension-logs/`. If a check passes and prints something, the first line goes to the log, and so does that of any check whose answer nobody needs any more.
 
-**To try a check or a watcher**, you need no goal, no queue and no agent:
+### Variables
 
-```bash
-pefleet extension run tests                  # one in extensions/, on your branch and its uncommitted changes
-pefleet extension run ./my-check             # any file
-pefleet extension run tests --goal search    # as a goal would see it now
-```
-
-A branch is compared with the place where it has left `PEFLEET_BASE`. By default, this is the branch of the main checkout. If you work on your branch there, name the other one: `--base main`.
-
-This says how the program ended, what it wrote, and what pefleet would do then. It ends with the answer: `0`, `10`, `20` or `30`, or `1` if the program is broken. Nothing in the queue, the logs and the state directories changes, because the program gets a state directory of its own, with `--goal` a copy. **But the program runs for real, with your permissions and without a sandbox**, so read one that somebody else wrote before you try it.
-
-If your check does more than look, say so in a line among the first ones: `# pefleet-changes: sends a mail`. `extension run` then refuses it without `--for-real`. A check without such a line is simply run. Of those that come with pefleet, `trunk/land` and `github/pr` have one. If you have made your own copy of them, add the line.
-
-Checks get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
+Checks and watchers get these variables, and every `PEFLEET_*` setting, including your own from `pefleet.conf`:
 
 | Variable | Meaning |
 |---|---|
@@ -74,29 +255,61 @@ Checks get these variables, and every `PEFLEET_*` setting, including your own fr
 | `PEFLEET_STEP_APPROVED_BY` | Who opened the last gate that the goal has passed: `person`, `verdict` for a [verdict from another tool](GATES.md#gate-verdicts-from-other-tools), or `conditions`. Empty before the first one |
 | `PEFLEET_ERRAND_KEY` | The key of the errand while `watch_checks` run, otherwise empty |
 
-**The output of a check is an instruction to an agent.** Do not print text that strangers can write, such as comments on a public pull request.
+### Lines about the extension itself
+
+An extension can say two things about itself in comments that begin with `#`. They have to be among its first lines, within 4,096 bytes. Both are optional, and work for checks and watchers.
+
+**`# pefleet-needs: jq gh`** names programs that not everybody has. If one is not in the `PATH` of pefleet, the extension is not started and counts as broken. Otherwise it could go on without the program and say that all is fine. `pefleet doctor` says so before a goal starts, and for `gh` also if it is not logged in. Where `PEFLEET_GH` is set, `gh` means the program named there. Write only names, with blanks between them, or whole paths.
+
+If it uses something that older versions of pefleet do not have, add the version: `# pefleet-needs: jq pefleet>=0.7`. What counts is the version that runs it. A daemon keeps its version until you restart it.
+
+**`# pefleet-changes: sends a mail`** says that it does more than look. `extension run` then refuses it without `--for-real`. Without such a line, it is simply run. Of those that come with pefleet, `trunk/land` and `github/pr` have one. If you have made your own copy of them, or call them from a program of yours, add the line.
+
+### Trying one
+
+```bash
+pefleet extension run tests
+pefleet extension run ./my-check
+pefleet extension run tests --goal search
+pefleet extension run behind --watch
+```
+
+The first one runs an extension by its name, on your branch and what is not committed there, and the second one any file. The third runs it as the goal `search` would see it now, and the last one as a watcher.
+
+The command says how the program ended, what it wrote, and what pefleet would do then. It ends with the answer: `0`, `10`, `20` or `30`, or `1` if the program is broken. So a script can use it too. Nothing in the queue, the logs and the state directories changes. **But the program runs for real, with your permissions and without a sandbox**, so read one that somebody else wrote before you try it.
+
+- **What it is compared with:** the place where your branch has left `PEFLEET_BASE`. By default, this is the branch of the main checkout. So if you have switched the main checkout to a branch of yours, that one is compared with itself, and only what is not committed is left. Name the other one then: `--base main`. `PEFLEET_GOAL_TARGET` is the branch that it is compared with.
+- **New files:** git does not show a file in a difference before you have used `git add`. The output names such files. In a goal, everything is committed.
+- **`PEFLEET_GOAL_STATE`** is a directory only for this run, with `--goal` a copy of the real one. So use this variable, and no path that you have built from `PEFLEET_HOME`. If the program has written there, the directory stays, and the output names it.
+- **With `--goal`,** the worktree and the transcript are the real ones. `PEFLEET_GOAL_STATUS` is always `running` for a check and `gate` for a watcher.
+
+### While a check runs
+
+All rounds wait while a check runs, so keep checks short.
+
+**The answer stands for the work that the check saw.** pefleet compares the branch of the goal and the commit in its worktree with those from the time when the first check began. If they differ, because the worker went on or a check made a commit, no answer counts, and the checks begin again in the next round. The third time, the goal is parked. So a check must not commit. If git does not name these commits any more, that counts as `30`. Without worktrees there is nothing to compare. If a check leaves files that git does not ignore, its answer counts and the log has a warning, unless the worker has been active meanwhile. With `PEFLEET_REQUIRE_COMMIT=0`, such files do not matter.
+
+Meanwhile:
+
+- `done` and `reset` take effect at once, and the answer does not count any more. The check itself goes on until it ends or reaches its time limit. Until then, the goal keeps its resources and does not start again.
+- The same goes for `reject` during the checks of an errand.
+- The worker may still notice a problem and ask for a human decision. pefleet sees that when the check has ended, and parks the goal whatever the answer is. An errand ends.
+- `rm`, `clean`, `continue` and `accept` refuse the goal. Try again when the check has ended.
+- `stop` ends the check, and the next daemon starts it again. If pefleet is killed, the check goes on by itself. The rounds of the next daemon leave the goal alone until the check has ended, and then run the check again. After the third time, the goal is parked. It is also parked if the check is still there a minute after its time limit, because pefleet does not end a program that another process has started. This can also be a program that the check has left in the background. The reason names the process group and a file in `$PEFLEET_HOME/check-runs/`, and `lsof` shows who uses that file. End that program, or delete the file if it does no harm. Then pefleet takes the check as ended. A check that `accept` has started is not run again by itself. The goal stays parked, so use `accept` once more.
 
 ## Watching goals that wait
 
-A goal can wait at a gate for days. Meanwhile its pull requests can get conflicts, or their CI can fail. A gate can name **watchers**, programs that notice such things, and the worker then fixes them while the goal goes on waiting.
+A goal can wait at a gate for days. Meanwhile its pull requests can get conflicts, or their CI can fail. A gate can name [watchers](#a-watcher), programs that notice such things, and the worker then fixes them while the goal goes on waiting.
 
 ```json
 { "name": "await-review", "type": "gate", "watch": ["github/conflicts", "github/ci"], "watch_checks": ["github/pr"] }
 ```
 
-A watcher is found, run and limited in time like a [check](#checks), and gets the same variables. `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until `clean`, with the last gate the goal passed. Two watchers [come with pefleet](#shipped-watchers), and you can write your own.
+A watcher is found, run and limited in time like a [check](#checks), and gets the same [variables](#variables). `PEFLEET_STEP` is the gate. pefleet runs the watchers of a goal every `PEFLEET_WATCH_SECS` while it is stopped at the gate. It also does so when the goal is done, until it is [cleaned up](WORKTREES.md#cleaning-up), with the last gate the goal passed. Two watchers [come with pefleet](#shipped-watchers), and you can write your own.
 
-| Exit code | Meaning | What pefleet does |
-|---|---|---|
-| `0` | Fine | Nothing |
-| `10` | The worker has something to fix | Sends it an **errand**. The first line of the output is the key, the rest is the request |
-| `20` | A person has to look | Notifies you once |
-| `30` | Cannot tell yet | Looks again at the next interval, however often |
-| Other, or `10` without a key or a request | The watcher is broken | Notifies you once |
+The [table above](#exit-codes) says what its exit codes mean.
 
-You are notified again about `20` or a broken watcher only after the watcher has answered `0` or sent an errand, or at another gate.
-
-The **key** names the problem, for example `conflict:` and the commits involved. A goal never gets an errand for the same key twice, not even after a failure, a rejection or a `reset`. If the key comes up again, you are notified, once. The keys of all watchers of a goal share one list, so start them with what they are about.
+The **key** names the problem, for example `conflict:` and the commits involved. A goal never gets an errand for the same key twice, not even after a failure, a rejection or a `reset`. If the key comes up again, you are notified, once. NOTE in `list` then has the first line of the request, and `request` under [`watching`](REFERENCE.md#queuejson) in `queue.json` the whole text. The keys of all watchers of a goal share one list, so start them with what they are about.
 
 ```bash
 #!/usr/bin/env bash
@@ -108,8 +321,6 @@ echo "conflict:$(git rev-parse HEAD origin/main | cut -c1-12 | tr '\n' ' ')"
 echo "Your branch conflicts with origin/main. Merge origin/main into it and resolve the conflicts."
 exit 10
 ```
-
-**The output of a watcher is an instruction to an agent**, like that of a check.
 
 While the worker is on an errand:
 
@@ -140,6 +351,6 @@ For a conflict, the worker merges the base into the lowest open branch and that 
 
 `PEFLEET_GITHUB_CI_IGNORE` is an extended regular expression for the names of checks that do not matter, for example `^(coverage|review)`. It is empty by default, so all matter. If it is not valid, you are notified that the watcher is broken. **Ignore checks that can stay unfinished**, such as a status that waits for an approval. Until they end, `github/ci` reports no failure at all. If several checks have the same name, workflow and event, only the one that started last counts, as in `gh pr checks`.
 
-Both watchers and the checks above use the [GitHub CLI](https://cli.github.com/). It has to be logged in (`gh auth login`) for the user and in the environment that the daemon runs in, and to be allowed to read pull requests, checks and commit statuses. The login that `gh auth login` creates in the browser is enough. Others report that fine-grained personal access tokens cannot read checks. We have not tried them. For GitHub Enterprise, log in to its host.
+Both watchers and the checks `github/pr` and `github/screenshots` use the [GitHub CLI](https://cli.github.com/). It has to be logged in (`gh auth login`) for the user and in the environment that the daemon runs in, and to be allowed to read pull requests, checks and commit statuses. The login that `gh auth login` creates in the browser is enough. Others report that fine-grained personal access tokens cannot read checks. We have not tried them. For GitHub Enterprise, log in to its host.
 
 If GitHub cannot be asked, or the answer is not as expected, the watchers look again at the next interval and tell nobody, even if `gh` is logged out. The last answer is in `$PEFLEET_HOME/extension-logs/<goal>.github.conflicts.out` and `<goal>.github.ci.out`.

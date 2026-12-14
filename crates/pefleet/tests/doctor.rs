@@ -18,19 +18,16 @@ use pefleet::engine::Engine;
 use pefleet::files;
 use serde_json::{Value, json};
 
-const CLAUDE: &str =
-    "#!/bin/bash\necho \"claude $*\" >> \"$STUB/agent-calls.log\"\necho '2.1.346 (Claude Code)'";
 const TRUST: &str = "pefleet cannot tell whether this is fine, so look yourself:
-- login, trust and permissions of the agent: run `claude` once in DIR/repo. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there
+- trust and permissions of the agent: run `claude` once in DIR/repo. If it asks whether you trust the folder, answer it. Under /permissions, see whether it may edit files and run `git add` and `git commit` without asking. A goal is parked when its agent asks and nobody answers in time. Worktrees have only committed files, so commit .claude/settings.json if your permissions are there
 ";
 
-/// A repository in `repo`, an empty queue, and an agent in `bin`, which comes first in the PATH
+/// A repository in `repo`, an empty queue, and an empty directory `bin`, which comes first in the PATH
 fn scene() -> Stage {
     let stage = Stage::new();
     repository(&stage.dir.join("repo"));
     put(&stage, &json!([]));
     fs::create_dir(stage.dir.join("bin")).unwrap();
-    script(&stage.dir.join("bin/claude"), CLAUDE);
     stage
 }
 
@@ -38,7 +35,8 @@ fn ask(stage: &Stage, backend: &str, more: &[(&str, &str)]) -> Outcome {
     let mut command = stage.command(executable(), backend);
     let repo = stage.dir.join("repo");
     let path = std::env::var("PATH").unwrap();
-    let path = format!("{}:{path}", stage.dir.join("bin").display());
+    let (bin, agents) = (stage.dir.join("bin"), stage.agents());
+    let path = format!("{}:{}:{path}", bin.display(), agents.display());
     command
         .env("PATH", path)
         .current_dir(&repo)
@@ -106,11 +104,11 @@ fn all_is_fine() {
         .unwrap();
     assert_eq!(before, TRUST);
     let (path, rest) = fine.split_once(", as pefleet finds it); git ").unwrap();
-    assert_eq!(path, "DIR/bin/claude");
+    assert_eq!(path, "DIR/stub/bin/claude");
     let (_, rest) = rest.split_once("; ").unwrap();
     assert_eq!(
         rest,
-        "starting point; target branch (main)\nState: DIR/home\nNo daemon is running. To start it: PEFLEET_HOME=DIR/home pefleet start\n\nNothing found that would stop a goal.\n"
+        "starting point; target branch (main); login\nState: DIR/home\nNo daemon is running. To start it: PEFLEET_HOME=DIR/home pefleet start\n\nNothing found that would stop a goal.\n"
     );
 }
 
@@ -126,7 +124,10 @@ fn it_changes_nothing_and_asks_only_what_it_has_to() {
     says(&stage, 0, &[]);
     assert_eq!(places(), before);
     assert_eq!(stage.calls("calls.log"), ["workspace list", "--version"]);
-    assert_eq!(stage.calls("agent-calls.log"), ["claude --version"]);
+    assert_eq!(
+        stage.calls("claude-calls.log"),
+        ["--version ", "--version ", "auth status "]
+    );
 
     // Before `init` there is not even a directory for the state.
     fs::remove_dir_all(stage.home()).unwrap();
@@ -192,7 +193,9 @@ fn a_terminal_that_is_missing_or_silent() {
 fn a_terminal_that_hangs_is_given_up() {
     let stage = scene();
     write(&stage.stub.join("hang"), "");
-    let engine = Engine::new(stage.settings_for_rounds(&[]));
+    // This runs in the process of the test, where `claude` would be the real one.
+    let none = [("PEFLEET_AGENT_KIND", "/no/such/claude")];
+    let engine = Engine::new(stage.settings_for_rounds(&none));
     let scratch = stage.dir.join("scratch");
     fs::create_dir(&scratch).unwrap();
     let started = Instant::now();
@@ -236,6 +239,154 @@ fn the_agent() {
     assert!(
         broken.contains("- `claude --version` fails: broken ("),
         "{broken}"
+    );
+}
+
+const LOGIN: &str = "- login, trust and permissions of the agent: run `claude` once in DIR/repo.";
+
+fn login(stage: &Stage, answer: &str) {
+    write(&stage.stub.join("claude-login"), answer);
+}
+
+#[test]
+fn nobody_is_logged_in() {
+    let stage = scene();
+    login(&stage, "no");
+    let text = says(&stage, 1, &[]);
+    assert_eq!(
+        every(&text),
+        "- nobody is logged in to Claude Code\n  Repair: run `claude` once in DIR/repo, log in there until it waits for your input, and leave it again. If you use an API key or another provider, set it up so that `claude auth status` knows it"
+    );
+    assert!(text.ends_with("\n1 thing would stop a goal.\n"), "{text}");
+    assert!(!text.contains("; login\n"), "{text}");
+}
+
+#[test]
+fn whether_somebody_is_logged_in_can_be_unclear() {
+    for answer in ["unknown", "nonsense"] {
+        let stage = scene();
+        login(&stage, answer);
+        let text = says(&stage, 0, &[]);
+        assert!(text.contains(LOGIN), "{answer}: {text}");
+        assert!(!text.contains("; login\n"), "{answer}: {text}");
+    }
+    // An older one could take the question for a request, or lose the login over it.
+    let stage = scene();
+    login(&stage, "no");
+    write(&stage.stub.join("claude-version"), "2.1.324 (Claude Code)");
+    assert!(says(&stage, 0, &[]).contains(LOGIN));
+    assert_eq!(stage.count("claude-calls.log", "auth"), 0);
+    write(&stage.stub.join("claude-version"), "2.1.325 (Claude Code)");
+    says(&stage, 1, &[]);
+}
+
+/// It is asked once, and not in the second place too.
+#[test]
+fn a_question_about_the_login_without_an_answer() {
+    let stage = scene();
+    login(&stage, "hang");
+    let other = stage.dir.join("other");
+    repository(&other);
+    put(
+        &stage,
+        &json!([goal("a", json!({})), goal("b", json!({"cwd": other}))]),
+    );
+    let (stub, real) = (&stage.stub, stage.agents().join("claude"));
+    let wrapper = format!(
+        "#!/bin/bash\nSTUB='{}' exec '{}' \"$@\"",
+        stub.display(),
+        real.display()
+    );
+    let claude = script(&stage.dir.join("bin/claude"), &wrapper).path;
+    let kind = [("PEFLEET_AGENT_KIND", claude.to_str().unwrap())];
+    let settings = stage.settings_for_rounds(&kind);
+    let engine = Engine::new(settings);
+    let probe = Probe {
+        scratch: &stage.dir,
+        limit: Duration::from_secs(1),
+        stop: None,
+    };
+    let text = doctor::examine(&engine, &probe).text();
+    assert!(!text.contains("nobody is logged in"), "{text}");
+    assert_eq!(text.matches("- login, trust and").count(), 2, "{text}");
+    assert_eq!(stage.count("claude-calls.log", "auth"), 1);
+}
+
+/// Some tools choose the version of a program by the directory.
+#[test]
+fn the_version_that_counts_is_the_one_in_the_place_of_the_goal() {
+    let stage = scene();
+    let other = stage.dir.join("other");
+    repository(&other);
+    write(&other.join("old"), "");
+    script(
+        &stage.dir.join("bin/claude"),
+        "#!/bin/bash\n[ \"$1\" = --version ] || { echo \"$*\" >> \"$STUB/asked\"; exit 1; }\n[ -e old ] && echo 2.1.40 || echo 2.1.346",
+    );
+    put(&stage, &json!([goal("b", json!({"cwd": other}))]));
+    assert!(says(&stage, 0, &[]).contains("- login, trust and"));
+    assert!(!stage.stub.join("asked").exists());
+}
+
+/// `claude auth status` does not know of these, so its "no" proves nothing.
+#[test]
+fn a_key_that_only_the_agents_get() {
+    let stage = scene();
+    login(&stage, "no");
+    let args = [("PEFLEET_AGENT_ARGS", "--settings mine.json")];
+    assert!(says(&stage, 0, &args).contains(LOGIN));
+    put(
+        &stage,
+        &json!([goal("a", json!({"agent_args": "--settings=mine.json"}))]),
+    );
+    assert!(says(&stage, 0, &[]).contains(LOGIN));
+    put(&stage, &json!([]));
+    says(&stage, 1, &[]);
+
+    let settings = stage.dir.join("repo/.claude/settings.local.json");
+    fs::create_dir(settings.parent().unwrap()).unwrap();
+    for key in ["ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_API_KEY"] {
+        write(&settings, &format!(r#"{{"env": {{"{key}": "x"}}}}"#));
+        assert!(says(&stage, 0, &[]).contains(LOGIN), "{key}");
+    }
+    // In a linked worktree, those of the main checkout count too.
+    let linked = stage.dir.join("linked");
+    let path = linked.to_str().unwrap();
+    let repo = stage.dir.join("repo");
+    run_git(&repo, &["worktree", "add", "-q", "-b", "linked", path]);
+    put(&stage, &json!([goal("a", json!({"cwd": linked}))]));
+    assert!(says(&stage, 0, &[]).contains("- login, trust and"));
+    put(&stage, &json!([]));
+
+    write(&settings, r#"{"env": {"OTHER": "x"}}"#);
+    says(&stage, 1, &[]);
+}
+
+/// Each directory is asked about by itself, because its settings can have a login.
+#[test]
+fn a_login_in_only_one_of_the_places() {
+    let stage = scene();
+    login(&stage, "no");
+    let other = stage.dir.join("other");
+    repository(&other);
+    put(
+        &stage,
+        &json!([goal("a", json!({})), goal("b", json!({"cwd": other}))]),
+    );
+    let text = says(&stage, 1, &[]);
+    assert!(text.ends_with("\n1 thing would stop a goal.\n"), "{text}");
+    assert!(every(&text).starts_with("- nobody is logged in to Claude Code\n"));
+
+    fs::create_dir(other.join(".claude")).unwrap();
+    write(
+        &other.join(".claude/settings.json"),
+        r#"{"apiKeyHelper": "my-key"}"#,
+    );
+    let text = says(&stage, 1, &[]);
+    assert_eq!(every(&text), "");
+    assert!(
+        some(&text).starts_with("- nobody is logged in to Claude Code, for goals in DIR/repo\n"),
+        "{text}"
     );
 }
 
@@ -304,7 +455,7 @@ fn a_place_without_anything_to_start_from() {
         "{text}"
     );
     let plain = says(&stage, 0, &[("PEFLEET_WORKTREE", "0")]);
-    assert!(plain.contains("; working directory\n"), "{plain}");
+    assert!(plain.contains("; working directory; login\n"), "{plain}");
     assert!(!plain.contains("git 2"), "{plain}");
 
     run_git(&repo, &["init", "-q", "-b", "main"]);
@@ -669,7 +820,7 @@ fn tools_are_named_only_if_something_here_needs_them() {
     );
     fs::remove_file(logged_out).unwrap();
     let text = says(&stage, 0, &gh);
-    assert!(text.contains("; gh 2.80.0; jq\n"), "{text}");
+    assert!(text.contains("; gh 2.80.0; jq; login\n"), "{text}");
 
     // An extension of one's own, with a program that nobody has
     let mine = stage.home().join("extensions/mine");
@@ -684,7 +835,10 @@ fn tools_are_named_only_if_something_here_needs_them() {
         "{chmod}- a: no-such-tool is not in the PATH (needed by mine)\n  Repair: install no-such-tool\n- a: pefleet 999.1 or later is needed, and this is {ours} (needed by mine)\n  Repair: update pefleet, and restart the daemon"
     );
     assert_eq!(some(&text), expected);
-    assert!(text.contains(&format!("; pefleet {ours}\n")), "{text}");
+    assert!(
+        text.contains(&format!("; pefleet {ours}; login\n")),
+        "{text}"
+    );
     script(&mine, needs);
     assert!(!says(&stage, 1, &gh).contains("executable"));
 }
@@ -739,6 +893,50 @@ fn a_notifier_and_the_daemon() {
     );
     let running = format!("The daemon is running (PID {})\n", std::process::id());
     assert!(text.contains(&running), "{text}");
+}
+
+/// With a PATH that has neither `osascript` nor `notify-send`, as on a server. Nothing else is there either, but that
+/// is for the other sections.
+#[test]
+fn notifications_without_a_program_for_them() {
+    let stage = scene();
+    let bin = stage.dir.join("bin");
+    let told = |backend: &str, own: &str| {
+        let mut command = stage.command(executable(), backend);
+        command.env("PATH", &bin).env("PEFLEET_NOTIFY", own);
+        command.current_dir(stage.dir.join("repo")).arg("doctor");
+        let text = outcome(&stage, command, "").out;
+        assert!(text.contains("\nState: "), "{text}");
+        let lines = later(&text).lines();
+        let about: Vec<_> = lines
+            .skip_while(|line| !line.contains("Nobody would be told"))
+            .take(2)
+            .map(String::from)
+            .collect();
+        about.join("\n")
+    };
+    let missing = "- notify-send is not in the PATH. Nobody would be told when a goal waits for a person\n  Repair: install notify-send if this machine has a desktop, or set PEFLEET_NOTIFY to a program that reaches you";
+    assert_eq!(told("tmux", ""), missing);
+    assert_eq!(told("rex", ""), missing);
+    assert_eq!(told("herdr", ""), "", "it shows them itself");
+    let own = script(&bin.join("own"), "#!/bin/bash");
+    assert_eq!(told("tmux", own.path.to_str().unwrap()), "");
+    script(&bin.join("notify-send"), "#!/bin/bash");
+    assert_eq!(told("tmux", ""), "");
+}
+
+/// Notifications go to the terminal of the setting, also if no goal runs there.
+#[test]
+fn a_missing_terminal_that_is_only_there_for_notifications() {
+    let stage = scene();
+    let more = [("PEFLEET_NOTIFY", ""), ("PEFLEET_HERDR", "no-such-herdr")];
+    let nobody = "no-such-herdr is not in the PATH. Nobody would be told";
+    let text = says(&stage, 1, &more);
+    assert!(every(&text).contains("no-such-herdr"), "{text}");
+    assert!(!text.contains(nobody), "it is said already: {text}");
+    put(&stage, &json!([goal("a", json!({"backend": "rex"}))]));
+    let text = says(&stage, 0, &more);
+    assert!(later(&text).contains(nobody), "{text}");
 }
 
 #[test]

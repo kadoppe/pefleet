@@ -966,6 +966,37 @@
         "text": "the worker of a is on an errand from w/x, which may still change the result. Approve when it has ended (see list), or reject to cancel it"
       }
     },
+    {"event": {"type": "cleaned", "removed": true}, "states": ["pending"], "refuse": {"kind": "stale"}},
+    {
+      "event": {"type": "keep", "why": "files are there"},
+      "states": ["pending", "waiting", "launching", "running", "gate", "gate+errand", "park"],
+      "refuse": {"kind": "no", "text": "a: nothing is cleaned up"}
+    },
+    {
+      "event": {"type": "keep", "why": "files are there"},
+      "states": ["done", "done+errand"],
+      "change": {"a": {"set": {"kept": {"why": "files are there", "at": 10000}}}},
+      "do": [
+        {"log": "KEEP a: files are there"},
+        {"notify": {"title": "pefleet: a cannot be cleaned up", "body": "files are there"}}
+      ]
+    },
+    {
+      "event": {"type": "retire"},
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "done, check cancelled"
+      ],
+      "refuse": {"kind": "no", "text": "a: its entry has to stay"}
+    },
     {
       "event": {"type": "urgent", "on": true},
       "states": ["pending", "waiting"],
@@ -1108,6 +1139,140 @@
         {"log": "MARK a: a person decides at each of its gates from now on"},
         {"reply": "a: a person decides at each gate from now on"}
       ]
+    },
+    {
+      "event": {"type": "change", "place": "first"},
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate, conditions due",
+        "gate+errand",
+        "park",
+        "running, check queued",
+        "running, check later",
+        "running, check running",
+        "gate+errand, check queued",
+        "gate+errand, check running",
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept"
+      ],
+      "do": [{"reply": "a is first already"}]
+    },
+    {
+      "event": {"type": "change", "place": "first"},
+      "states": ["done", "done+errand", "done, check cancelled"],
+      "refuse": {"kind": "no", "text": "a is done"}
+    },
+    {
+      "event": {"type": "change", "prompt": "do it"},
+      "states": ["pending"],
+      "change": {"a": {"set": {"prompt": "do it"}}},
+      "do": [{"log": "CHANGE a: another prompt"}, {"reply": "a has another prompt. The old one was:\ndo a"}]
+    },
+    {
+      "event": {"type": "change", "prompt": "do it"},
+      "states": ["launching"],
+      "refuse": {"kind": "no", "text": "a has started (launching), so its prompt cannot change"}
+    },
+    {
+      "event": {"type": "change", "after": ["b"]},
+      "states": ["launching"],
+      "refuse": {"kind": "no", "text": "a has started (launching), so it waits for no other goal any more"}
+    },
+    {
+      "event": {"type": "change", "prompt": "do it"},
+      "states": ["running", "running, check queued", "running, check later", "running, check running"],
+      "refuse": {"kind": "no", "text": "a has started (running), so its prompt cannot change"}
+    },
+    {
+      "event": {"type": "change", "after": ["b"]},
+      "states": ["running", "running, check queued", "running, check later", "running, check running"],
+      "refuse": {"kind": "no", "text": "a has started (running), so it waits for no other goal any more"}
+    },
+    {
+      "event": {"type": "change", "prompt": "do it"},
+      "states": ["waiting", "waiting, check cancelled"],
+      "refuse": {"kind": "no", "text": "a has started (waiting), so its prompt cannot change"}
+    },
+    {
+      "event": {"type": "change", "after": ["b"]},
+      "states": ["waiting", "waiting, check cancelled"],
+      "refuse": {"kind": "no", "text": "a has started (waiting), so it waits for no other goal any more"}
+    },
+    {
+      "event": {"type": "change", "prompt": "do it"},
+      "states": [
+        "gate",
+        "gate, conditions due",
+        "gate+errand",
+        "gate+errand, check queued",
+        "gate+errand, check running",
+        "gate, check cancelled"
+      ],
+      "refuse": {"kind": "no", "text": "a has started (gate), so its prompt cannot change. Use reject with a text"}
+    },
+    {
+      "event": {"type": "change", "after": ["b"]},
+      "states": [
+        "gate",
+        "gate, conditions due",
+        "gate+errand",
+        "gate+errand, check queued",
+        "gate+errand, check running",
+        "gate, check cancelled"
+      ],
+      "refuse": {"kind": "no", "text": "a has started (gate), so it waits for no other goal any more"}
+    },
+    {
+      "event": {"type": "change", "prompt": "do it"},
+      "states": ["park", "park, check cancelled", "park, check of accept"],
+      "refuse": {"kind": "no", "text": "a has started (park), so its prompt cannot change. Use continue with a text"}
+    },
+    {
+      "event": {"type": "change", "after": ["b"]},
+      "states": ["park", "park, check cancelled", "park, check of accept"],
+      "refuse": {"kind": "no", "text": "a has started (park), so it waits for no other goal any more"}
+    },
+    {
+      "event": {"type": "change", "after": ["b"], "not_after": ["c"]},
+      "states": ["done", "done+errand", "done, check cancelled"],
+      "refuse": {"kind": "no", "text": "a is done"}
+    },
+    {
+      "event": {"type": "change", "prompt": "do it"},
+      "states": ["done", "done+errand", "done, check cancelled"],
+      "refuse": {"kind": "no", "text": "a is done"}
+    },
+    {
+      "event": {"type": "change", "not_after": ["b"]},
+      "states": [
+        "pending",
+        "waiting",
+        "launching",
+        "running",
+        "gate",
+        "gate, conditions due",
+        "gate+errand",
+        "park",
+        "done",
+        "done+errand",
+        "running, check queued",
+        "running, check later",
+        "running, check running",
+        "gate+errand, check queued",
+        "gate+errand, check running",
+        "waiting, check cancelled",
+        "gate, check cancelled",
+        "park, check cancelled",
+        "park, check of accept",
+        "done, check cancelled"
+      ],
+      "do": [{"reply": "a does not wait for b"}]
     }
   ]
 }

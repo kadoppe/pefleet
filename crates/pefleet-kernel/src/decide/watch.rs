@@ -35,6 +35,7 @@ impl Work<'_> {
             goal: self.goal(id),
             facts,
             config: self.config,
+            sleeps: self.queue.sleeps(),
             now: self.now,
         };
         match look.worker()? {
@@ -180,15 +181,25 @@ impl Work<'_> {
 
     /// The watcher reports something for which the worker has already had an errand.
     fn tell_repeat(&mut self, id: &str, name: &str, key: &str, message: &str) {
-        let text = format!("an errand did not fix this: {}", brief(message));
+        let told = |what: &str| format!("an errand did not fix this: {what}");
+        // `list` has room for a short reason only. The whole request of the first repeat is kept beside it.
+        let first = message.lines().find(|line| !line.trim().is_empty());
+        let first: String = first.unwrap_or_default().trim().chars().take(100).collect();
+        let note = told(&first);
         let goal = self.goal(id);
         // The reason why an errand failed says more, so it stays.
-        let noted = !get(get(goal.get("watching"), name), "note").is_null();
+        let found = get(goal.get("watching"), name);
+        let noted = !get(found, "note").is_null();
+        let kept = !get(found, "request").is_null();
         let is_new = |e: &Value| get(e, "key") == key && *get(e, "told") != true;
         let news = items(goal.get("errands")).iter().any(is_new);
         self.update(id, |g| {
+            let found = object_at(g.object("watching"), name);
             if !noted {
-                object_at(g.object("watching"), name).insert("note".into(), text.clone().into());
+                found.insert("note".into(), note.clone().into());
+            }
+            if !kept {
+                found.insert("request".into(), message.into());
             }
             for errand in g.entries("errands") {
                 if errand.get("key").is_some_and(|k| k == key) {
@@ -200,7 +211,7 @@ impl Work<'_> {
             self.log(format!("WATCH {id}: {name} asks again for {key}"));
             self.notify(
                 format!("pefleet: {id} needs a person"),
-                format!("{name}: {text}"),
+                format!("{name}: {}", told(&brief(message))),
             );
         }
     }

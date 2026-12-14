@@ -60,6 +60,7 @@
       "by": {"source": "review-tool", "via": "verdict:x.json"},
       "stop": {"gate": "look", "since": 1000.0}
     },
+    "own": false,
     "change": {
       "a": {
         "set": {

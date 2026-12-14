@@ -1,0 +1,578 @@
+[
+  {
+    "name": "the sleep is written down as if it had just ended",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 1000,
+          "prompted_step": 0
+        }
+      ]
+    },
+    "event": {"type": "slept", "secs": 600},
+    "top": {"slept": [{"from": 9400, "to": 10000}]},
+    "do": [{"log": "INFO the machine was asleep for 10m00s, which counts for no limit of a worker or a check"}]
+  },
+  {
+    "name": "earlier sleep stays as long as a request is older than its end",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 1000,
+          "prompted_step": 0
+        }
+      ],
+      "slept": [{"from": 500, "to": 1000}, {"from": 900, "to": 1001}, {"from": 5000, "to": 6000}]
+    },
+    "event": {"type": "slept", "secs": 600},
+    "top": {"slept": [{"from": 900, "to": 1001}, {"from": 5000, "to": 6000}, {"from": 9400, "to": 10000}]},
+    "do": [{"log": "INFO the machine was asleep for 10m00s, which counts for no limit of a worker or a check"}]
+  },
+  {
+    "name": "the oldest request decides, also that of an errand or a check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t2",
+          "started_at": 4000,
+          "prompted_step": 0
+        },
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "token": "t1",
+          "started_at": 500,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "p"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "step": 1,
+          "gate_since": 100,
+          "errand": {"key": "k", "watcher": "w/x", "text": "fix", "at": 3000, "sent_at": null, "sender": 7}
+        }
+      ],
+      "slept": [{"from": 1500, "to": 2500}, {"from": 2500, "to": 3500}, {"from": 3500, "to": 4500}]
+    },
+    "event": {"type": "slept", "secs": 600},
+    "top": {"slept": [{"from": 2500, "to": 3500}, {"from": 3500, "to": 4500}, {"from": 9400, "to": 10000}]},
+    "do": [{"log": "INFO the machine was asleep for 10m00s, which counts for no limit of a worker or a check"}]
+  },
+  {
+    "name": "a check that still runs for a done goal counts too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "token": "t1",
+          "started_at": 1000,
+          "prompted_step": 0,
+          "done_at": 3100,
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 2900,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 3000,
+            "holds": [],
+            "cancelled": true
+          }
+        }
+      ],
+      "slept": [{"from": 1500, "to": 2500}, {"from": 2500, "to": 3500}]
+    },
+    "event": {"type": "slept", "secs": 600},
+    "top": {"slept": [{"from": 2500, "to": 3500}, {"from": 9400, "to": 10000}]},
+    "do": [{"log": "INFO the machine was asleep for 10m00s, which counts for no limit of a worker or a check"}]
+  },
+  {
+    "name": "without a request, a sleep that is longer ago goes, and the log says nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "token": "t1",
+          "started_at": 1000,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "p"}, {"name": "look", "type": "gate"}],
+          "step": 1,
+          "gate_since": 100
+        }
+      ],
+      "slept": [{"from": 5000, "to": 6000}]
+    },
+    "event": {"type": "slept", "secs": 600},
+    "top": {"slept": [{"from": 9400, "to": 10000}]},
+    "do": []
+  },
+  {
+    "name": "no sleep at all changes nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 1000,
+          "prompted_step": 0
+        }
+      ]
+    },
+    "event": {"type": "slept", "secs": 0},
+    "do": []
+  },
+  {
+    "name": "a busy worker was silent while the machine slept twice: no stall",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 4900,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ],
+      "slept": [{"from": 5100, "to": 7100}, {"from": 7200, "to": 9900}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 5000}},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "what is left of its silence counts as before",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 4900,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ],
+      "slept": [{"from": 5100, "to": 7100}, {"from": 7200, "to": 9900}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 4999}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}}},
+    "do": [
+      {"log": "NUDGE a: stalled: looks busy, but the transcript has been silent for 5m01s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Nothing has been recorded from you for a while. If you are only waiting for something slow to finish, keep waiting. If you are stuck, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "only the part of a sleep after the last record is taken away",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 4900,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ],
+      "slept": [{"from": 5000, "to": 9000}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t", "last": 8000}},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000}}},
+    "do": [
+      {"log": "NUDGE a: stalled: idle without a declaration, and the transcript has been silent for 16m40s"},
+      {
+        "send": {
+          "goal": "a",
+          "what": "nudge",
+          "text": "Your work seems to have stopped. Carry on, and declare completion in the agreed format when you are done. If you cannot continue, ask for a human decision in the agreed format."
+        }
+      }
+    ]
+  },
+  {
+    "name": "idle without a transcript: the sleep does not count",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 8000,
+          "prompted_step": 0,
+          "idle_since": 8980
+        }
+      ],
+      "slept": [{"from": 9000, "to": 9900}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": "none"},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "a command that the worker waits for has stood still too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 4900,
+          "prompted_step": 0,
+          "command_wait": "waiting",
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ],
+      "slept": [{"from": 5100, "to": 9000}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {
+        "worker": "working",
+        "screen": "nothing",
+        "record": {"path": "/t", "last": 5000, "tools": "Bash"},
+        "commands": true
+      },
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"command_wait": "Bash"}}},
+    "do": [
+      {
+        "log": "INFO a: the transcript has been silent for 18m20s, but the worker is waiting for a command (Bash)"
+      }
+    ]
+  },
+  {
+    "name": "the time limit of a goal goes on without the sleep",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 3400,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ],
+      "slept": [{"from": 6000, "to": 9000}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 9990}},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "a goal times out after so long awake",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 3399,
+          "prompted_step": 0,
+          "transcript": "/t",
+          "transcript_token": "t1"
+        }
+      ],
+      "slept": [{"from": 6000, "to": 9000}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t", "last": 9990}},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "timed out (60 min, agent status: working)", "parked_at": 10000}
+      }
+    },
+    "do": [
+      {"log": "PARK a: timed out (60 min, agent status: working)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "timed out (60 min, agent status: working)"}}
+    ]
+  },
+  {
+    "name": "a dialog that was there before the sleep has its time after it",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 8000,
+          "prompted_step": 0,
+          "dialog_since": 8920
+        }
+      ],
+      "slept": [{"from": 9000, "to": 9900}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "screen": "nothing", "record": "none"},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "sleep during a check is not taken from the time of the worker twice",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9900,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 9950,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 9960,
+            "holds": []
+          }
+        }
+      ],
+      "slept": [{"from": 9960, "to": 9990}]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "new",
+      "head": "new",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9920, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "the process that sends an errand was asleep too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [
+            {"name": "one", "prompt": "do one", "resources": ["db"]},
+            {"name": "look", "type": "gate", "watch": ["w/x", "w/y"], "watch_checks": ["c/a"]},
+            {"name": "two", "prompt": "do two", "resources": ["port"]}
+          ],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 1000, "sent_at": null, "sender": 77},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ],
+      "slept": [{"from": 1100, "to": 9900}]
+    },
+    "event": {"type": "recovered", "goal": "a", "sender_alive": true},
+    "do": []
+  },
+  {
+    "name": "the time for a person to look goes on while the machine sleeps",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ],
+      "slept": [{"from": 9450, "to": 9990}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}}
+        },
+        "unset": ["prompted_step", "park_reason", "parked_at", "parked_by"]
+      }
+    },
+    "do": [
+      {"log": "INFO a: nobody has looked for 10 min, so it goes back to its gate and gives up land, suite"},
+      {"log": "GATE a: waiting for a person at 2/3 review (look again (trunk/land): look at x)"},
+      {
+        "notify": {
+          "title": "pefleet: a is waiting at a gate",
+          "body": "2/3 review  (look again (trunk/land): look at x)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "a sleep before the check is not given back to the time of the worker",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 1000,
+          "prompted_step": 0,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a", {"run": "c/b", "on_fail": "warn"}]}],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "c/a",
+            "since": 8400,
+            "commit": "abc",
+            "head": "abc",
+            "token": "t1",
+            "run": "r1",
+            "started_at": 8400,
+            "holds": []
+          }
+        }
+      ],
+      "slept": [{"from": 1100, "to": 8300}]
+    },
+    "event": {
+      "type": "check_answered",
+      "goal": "a",
+      "run": "r1",
+      "answer": "fine",
+      "message": "",
+      "token": "t2",
+      "commit": "new",
+      "head": "new",
+      "facts": {"worker": "idle", "screen": "done"}
+    },
+    "change": {"a": {"set": {"started_at": 9800, "check_moves": 1}, "unset": ["check_run"]}},
+    "do": [{"log": "CHECK a: its work has changed while it was checked, so the checks begin again"}]
+  },
+  {
+    "name": "a sleep just before stays too, because a worker without a request can have been silent since then",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 1000,
+          "prompted_step": 0,
+          "parked_at": 2000
+        }
+      ],
+      "slept": [{"from": 3000, "to": 6999}, {"from": 7000, "to": 7600}]
+    },
+    "event": {"type": "slept", "secs": 600},
+    "top": {"slept": [{"from": 7000, "to": 7600}, {"from": 9400, "to": 10000}]},
+    "do": []
+  }
+]

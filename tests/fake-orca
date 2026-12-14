@@ -11,7 +11,8 @@
 #   orca/<handle>/        one for each terminal: name of the agent, launch, pty (as in JSON), pid, and the line that was
 #                         typed
 #   orca-closed/          what was closed, moved out of the way
-#   orca-down             if this file exists, Orca is not running
+#   unreachable           if this file exists, Orca is not running
+#   on-close              a script of the test that runs before a terminal is closed. If it fails, the terminal stays
 #   orca-unknown          how many more calls say that Orca does not know the worktree
 #   orca-list             a filter of jq that changes the answer of `terminal list`
 #   shell/<handle>        the shell of this terminal stays although the agent has ended
@@ -54,11 +55,11 @@ for word in "$@"; do
   esac
 done
 if [ "$what" = "status --json" ]; then
-  [ ! -f "$STUB/orca-down" ] || done_with '{"app": {"running": false}, "runtime": {"state": "not_running", "reachable": false}}'
+  [ ! -f "$STUB/unreachable" ] || done_with '{"app": {"running": false}, "runtime": {"state": "not_running", "reachable": false}}'
   done_with '{"app": {"running": true}, "runtime": {"state": "ready", "reachable": true, "appVersion": "1.4.0"}}'
 fi
 [ -n "$json" ] || { echo "stub: no --json" >&2; exit 2; }
-[ ! -f "$STUB/orca-down" ] || refuse runtime_unavailable '{"requestSent": false}'
+[ ! -f "$STUB/unreachable" ] || refuse runtime_unavailable '{"requestSent": false}'
 
 known() { # known <path>: does Orca know this worktree? It compares with the path that git has, letter by letter
   local dir="$1"
@@ -171,6 +172,7 @@ case "$what" in
   "terminal send") send ;;
   "terminal close")
     is_there "$handle" || refuse terminal_handle_stale
+    [ ! -f "$STUB/on-close" ] || bash "$STUB/on-close" || refuse terminal_close_failed
     # The agent ends with its terminal. fake-ps and fake-claude find it here
     mv "$STUB/orca/$handle" "$STUB/orca-closed/$$.$RANDOM"
     done_with "{\"close\": {\"handle\": \"$handle\", \"ptyKilled\": true}}" ;;

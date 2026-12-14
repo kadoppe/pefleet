@@ -2,12 +2,13 @@
 
 use super::{Done, Work, stale};
 use crate::effect::{Effect, Refusal};
-use crate::event::{AdoptedAgent, Asked};
+use crate::event::{AdoptedAgent, Asked, Spot};
 use crate::json::{Map, text};
 use crate::problems::branch_clashes;
-use crate::queue::Goal;
+use crate::queue::{Goal, Stamp};
 use crate::status::Status;
 use crate::text::agent_name;
+use crate::tidying::Next;
 use crate::usage::Answers;
 use serde_json::{Value, json};
 
@@ -17,6 +18,7 @@ pub(super) struct Adoption<'a> {
     pub at: usize,
     pub commit: &'a str,
     pub park: Option<&'a str>,
+    pub note: Option<&'a str>,
     pub asked: &'a [Asked],
     pub agent: Option<&'a AdoptedAgent>,
     pub uses_place: Option<&'a str>,
@@ -31,7 +33,7 @@ impl Work<'_> {
         Ok(id.to_string())
     }
 
-    pub fn add(&mut self, goal: &Map) -> Done {
+    pub fn add(&mut self, goal: &Map, place: Option<&Spot>) -> Done {
         let id = self.put_in(goal)?;
         let mut problems = self.check_problems()?;
         problems.extend(branch_clashes(
@@ -43,6 +45,10 @@ impl Work<'_> {
         }
         self.queue.check_types().map_err(Refusal::no)?;
         self.reply(format!("Added {id}"));
+        if let Some(spot) = place {
+            self.put_ahead(&id, spot, true)?;
+            self.reply_what_now(&id, true);
+        }
         Ok(())
     }
 
@@ -79,8 +85,19 @@ impl Work<'_> {
                 "the goal {other} uses the branch {branch}"
             )));
         }
-        if self.goal(&id).step(new.at).is_none() {
+        let Some(step) = self.goal(&id).step(new.at) else {
             return Err(Refusal::no(format!("there is no step {}", new.at)));
+        };
+        let name = step.name();
+        if step.is_gate() && new.park.is_some() {
+            return Err(Refusal::no(format!(
+                "{name} is a gate, where the goal waits for a person anyway. Use --note to say what they have to decide"
+            )));
+        }
+        if !step.is_gate() && new.note.is_some() {
+            return Err(Refusal::no(format!(
+                "{name} is a work step, and a note is for a gate. Use --park to stop there with a reason"
+            )));
         }
 
         let asked: Vec<Value> = new.asked.iter().map(|a| json!(a)).collect();
@@ -95,6 +112,7 @@ impl Work<'_> {
                 new.at,
                 new.commit,
                 new.park.unwrap_or_default(),
+                new.note,
                 &asked,
                 now,
             );
@@ -125,6 +143,11 @@ impl Work<'_> {
             )
         });
         self.log(format!("ADOPT {id}: at {place}, branch {branch}{agent}"));
+        // Whoever writes a note wants somebody to read it.
+        if new.note.is_some() {
+            let (_, body) = self.gate_in_words(&id);
+            self.notify_gate(&id, body);
+        }
         Ok(())
     }
 
@@ -143,6 +166,17 @@ impl Work<'_> {
         }
         self.not_checked(goal)?;
         let worktree = goal.text("worktree").map(str::to_string);
+        self.take_out(id);
+        self.effects.push(Effect::RemoveState { goal: id.into() });
+        self.reply(format!("Removed {id}"));
+        if let Some(worktree) = worktree {
+            self.reply(format!("The worktree and its branch are kept: {worktree}"));
+        }
+        Ok(())
+    }
+
+    /// Take a goal out of the queue.
+    fn take_out(&mut self, id: &str) {
         // What has passed a gate unseen stays on record. If several goals have this ID, all of them are removed, so
         // the records of all are kept.
         let gone = self.queue.goals().iter().filter(|g| g.id() == id);
@@ -159,22 +193,27 @@ impl Work<'_> {
         let opened = opened.collect();
         self.queue.keep_opened(opened);
         self.queue.goals.retain(|g| g.id() != id);
-        self.effects.push(Effect::RemoveState { goal: id.into() });
-        self.reply(format!("Removed {id}"));
-        if let Some(worktree) = worktree {
-            self.reply(format!("The worktree and its branch are kept: {worktree}"));
-        }
-        Ok(())
     }
 
     /// Without its workdir the goal is no longer watched, so no errand can start while the worktree goes away.
-    pub fn clean(&mut self, id: &str) -> Done {
+    pub fn clean(&mut self, id: &str, tidying: Option<&Stamp>) -> Done {
+        if let Some(seen) = tidying {
+            self.unmoved(id, seen)?;
+            if self.queue.tidy_next(self.goal(id)) != Next::Worktree {
+                return Err(Refusal::no(format!("{id}: its worktree has to stay")));
+            }
+        }
         let done = |g: &&Goal| matches!(g.status(), Status::Done { .. });
         let Some(goal) = self.queue.goal(id).filter(done) else {
             return Err(Refusal::no(format!("{id}: kept, because it is not done")));
         };
         let Some(worktree) = goal.text("worktree") else {
-            return Err(Refusal::no(format!("{id}: has no worktree")));
+            if !goal.tidied() {
+                return Err(Refusal::no(format!("{id}: has no worktree")));
+            }
+            // It is merged no more, and a person says that it is over all the same.
+            self.update(id, |g| g.del(&["tidied"]));
+            return Ok(());
         };
         if goal.has_errand() {
             return Err(Refusal::no(format!(
@@ -192,29 +231,44 @@ impl Work<'_> {
             worktree: worktree.into(),
             repo: goal.get("repo").clone(),
             workspace: goal.get("workspace").clone(),
+            tidying: tidying.is_some(),
         });
         self.update(id, |g| {
             let workdir = g.get("workdir").clone();
             if !workdir.is_null() {
                 g.set("cleaning", workdir);
             }
-            g.del(&["workdir"]);
+            g.del(&["workdir", "tidied"]);
+            if tidying.is_some() {
+                g.set("tidied", true);
+            }
         });
         Ok(())
     }
 
-    pub fn cleaned(&mut self, id: &str, removed: bool) -> Done {
+    /// A goal that has moved on may have another worktree by now. It only gets back what `clean` took from it.
+    pub fn cleaned(&mut self, id: &str, seen: &Stamp, removed: bool, why: Option<&str>) -> Done {
         let goal = self.queue.goal(id).ok_or_else(|| stale(id))?;
+        let unmoved = self.unmoved(id, seen);
         if !removed {
             self.update(id, |g| {
                 let workdir = g.get("cleaning").clone();
                 if !workdir.is_null() && g.get("workdir").is_null() {
                     g.set("workdir", workdir);
                 }
-                g.del(&["cleaning"]);
+                g.del(&["cleaning", "tidied"]);
             });
+            if let (Ok(()), Some(why)) = (unmoved, why) {
+                self.note_kept(id, why);
+            }
             return Ok(());
         }
+        unmoved.map_err(|stale| Refusal {
+            text: format!(
+                "INFO {id}: its worktree was removed, but a person has changed the goal in the meantime"
+            ),
+            ..stale
+        })?;
         // A second clean at the same time was faster.
         if goal.text("worktree").is_none() {
             return Err(stale(id));
@@ -223,12 +277,48 @@ impl Work<'_> {
         let now = self.now;
         self.update(id, |g| {
             g.set("cleaned_at", now);
-            g.del(&["worktree", "workdir", "workspace", "pane", "cleaning"]);
+            g.del(&[
+                "worktree",
+                "workdir",
+                "workspace",
+                "pane",
+                "cleaning",
+                "kept",
+            ]);
             g.del_in("adopted", "worktree");
         });
         self.log(format!(
-            "CLEAN {id}: removed the worktree {worktree} (branch {branch} is kept)"
+            "CLEAN {id}: removed the worktree {worktree} (branch {branch})"
         ));
+        Ok(())
+    }
+
+    pub fn keep(&mut self, id: &str, seen: &Stamp, why: &str) -> Done {
+        self.unmoved(id, seen)?;
+        if self.queue.tidy_next(self.goal(id)) == Next::Nothing {
+            return Err(Refusal::no(format!("{id}: nothing is cleaned up")));
+        }
+        self.note_kept(id, why);
+        Ok(())
+    }
+
+    /// Tell a person once for each reason.
+    fn note_kept(&mut self, id: &str, why: &str) {
+        let known = self.goal(id).kept() == Some(why);
+        let now = self.now;
+        self.update(id, |g| g.set("kept", json!({"why": why, "at": now})));
+        if !known {
+            self.log(format!("KEEP {id}: {why}"));
+            self.notify(format!("pefleet: {id} cannot be cleaned up"), why.into());
+        }
+    }
+
+    pub fn retire(&mut self, id: &str, seen: &Stamp) -> Done {
+        self.unmoved(id, seen)?;
+        if self.queue.tidy_next(self.goal(id)) != Next::Entry {
+            return Err(Refusal::no(format!("{id}: its entry has to stay")));
+        }
+        self.take_out(id);
         Ok(())
     }
 

@@ -1,0 +1,24 @@
+ dark-mode   parked 17s   land, step 4 of 4                                22:48
+ WHY      check trunk/land: Look again, then use accept to land it, or reject.
+          After the approval, the worker changed more than the conflicts:
+          src/colors.rs and two more files are different from what was approved.
+ HOLDS UP stock-on-demand  cart  tags  news  search  images  export  login  +10
+              visits   working   waiting    parked      gate
+  ● impl           1    16m58s         -         -         -
+  ! land           1     2m51s     8m44s       17s         -
+ TYPE     pefleet accept dark-mode
+          pefleet continue dark-mode
+ LOOK     pf-dark-mode in herdr
+ DIFF     git -C /path/to/dark-mode diff main...pefleet/dark-mode
+
+
+
+
+
+
+
+
+
+
+
+ esc back   ? help   q quit

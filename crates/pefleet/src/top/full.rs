@@ -4,8 +4,11 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use super::object::{Kind, Steps, at_work, done, goals, list, number, text, under_way};
-use super::{panels, past, pulse};
+use super::choice::{Choice, Picture, once};
+use super::object::{Kind, Steps, at_dialog, at_work, done, goals, list, number, text, under_way};
+use super::rows::chosen_or;
+use super::signs::Signs;
+use super::{heads, panels, past, pulse};
 use crate::screen::{Color, Grid, Style, columns, mix};
 
 pub const BG: Color = [0x03, 0x08, 0x05];
@@ -52,8 +55,16 @@ pub struct Look<'a> {
     pub tint: bool,
     /// How often the worker of a goal has written something since the start
     pub turns: &'a BTreeMap<String, usize>,
+    /// Can the person choose one of several queues?
+    pub many: bool,
     /// `YYYY-MM-DD hh:mm:ss` where the person is
     pub local: fn(i64) -> String,
+    /// What the person has chosen
+    pub chosen: Option<&'a Choice>,
+    /// Without colors, letters say what they would say.
+    pub colors: bool,
+    /// What the terminal cannot show. Who draws something that another character would not do for has to look at it.
+    pub signs: Signs,
 }
 
 impl Look<'_> {
@@ -67,6 +78,25 @@ impl Look<'_> {
 
     pub fn local(&self, time: i64) -> String {
         (self.local)(time)
+    }
+
+    /// The style of the name of a goal, which can be the chosen one
+    pub fn of_goal(&self, goal: &str, style: impl Into<Style>) -> Style {
+        match self.chosen {
+            Some(Choice::Goal(chosen)) if chosen == goal => block(INK),
+            _ => style.into(),
+        }
+    }
+
+    /// Put the number of goals that do not fit, which can be chosen too.
+    pub fn more(
+        &self,
+        grid: &mut Grid,
+        (x, y): (usize, usize),
+        (text, color): (&str, Color),
+        choice: &Choice,
+    ) {
+        grid.put(x, y, text, chosen_or(self, choice, color));
     }
 
     /// `hh:mm:ss`
@@ -169,13 +199,10 @@ pub fn panel(
     }
 }
 
-pub fn draw(object: &Value, look: &Look) -> Grid {
+/// This needs at least the size [`SMALLEST`].
+pub fn draw(object: &Value, look: &Look) -> Picture {
     let (width, height) = look.size;
     let mut grid = Grid::new(width, height, BG);
-    if width < SMALLEST.0 || height < SMALLEST.1 {
-        too_small(&mut grid);
-        return grid;
-    }
     let steps = Steps::of(object);
     let Layout {
         pulse,
@@ -200,7 +227,7 @@ pub fn draw(object: &Value, look: &Look) -> Grid {
         width: left,
         height: upper,
     };
-    panels::workers(&mut grid, object, look, &steps, workers, worker);
+    let at_work = panels::workers(&mut grid, object, look, &steps, workers, worker);
     let right = Area {
         x: left + 1,
         width: width - left - 1,
@@ -211,13 +238,14 @@ pub fn draw(object: &Value, look: &Look) -> Grid {
         height: needs,
         ..right
     };
-    panels::needs_you(&mut grid, object, look, needs);
+    let mut choices = panels::needs_you(&mut grid, object, look, needs);
+    choices.extend(at_work);
     let queue = Area {
         y: y + needs.height,
         height: upper - needs.height,
         ..right
     };
-    panels::queue(&mut grid, object, look, queue);
+    choices.extend(panels::queue(&mut grid, object, look, queue));
     let y = y + upper;
     let lower = height - 1 - y;
     let trace = Area {
@@ -233,17 +261,10 @@ pub fn draw(object: &Value, look: &Look) -> Grid {
     };
     panels::wire(&mut grid, object, look, wire);
     keys(&mut grid, look, height - 1);
-    grid
-}
-
-fn too_small(grid: &mut Grid) {
-    let (width, height) = (grid.width, grid.height);
-    let (least, lines) = SMALLEST;
-    let y = height / 2;
-    grid.put(1, y.saturating_sub(1), " pefleet ", block(GREEN));
-    let text = format!("needs {least} x {lines}. This is {width} x {height}");
-    grid.put(1, y, &text, INK);
-    grid.put(1, y + 1, "[q] quit", DIM);
+    Picture {
+        grid,
+        choices: once(choices),
+    }
 }
 
 struct Layout {
@@ -291,21 +312,31 @@ fn layout(object: &Value, height: usize) -> Layout {
     }
 }
 
-fn head(grid: &mut Grid, object: &Value, look: &Look) {
+/// The name of the queue and its daemon. Returns the column after them.
+fn head_of_one(grid: &mut Grid, object: &Value, look: &Look, x: usize) -> usize {
     let queue = &object["queue"];
     let daemon = &object["daemon"];
-    let mut x = grid.put(1, 0, "▓▒░", GREEN);
-    x = grid.put(x, 0, " pefleet ", block(GREEN));
-    x = grid.put(x, 0, "░▒▓ ", GREEN);
-    x = grid.put(x, 0, &crate::screen::cut(text(queue, "name"), 20), MID) + 2;
-    x = match daemon.is_null() {
+    let x = grid.put(x, 0, &crate::screen::cut(text(queue, "name"), 20), MID) + 2;
+    let end = match daemon.is_null() {
         true => grid.put(x, 0, "○ NO DAEMON", Style::bold(RED)),
         false => {
             let up = number(daemon, "since").map(|since| ago(look.now - since));
             let up = format!("● up {}", up.unwrap_or_default());
             grid.put(x, 0, &up, Style::bold(GREEN))
         }
-    } + 2;
+    };
+    end + 2
+}
+
+fn head(grid: &mut Grid, object: &Value, look: &Look) {
+    let mut x = grid.put(1, 0, "▓▒░", GREEN);
+    x = grid.put(x, 0, " pefleet ", block(GREEN));
+    x = grid.put(x, 0, "░▒▓ ", GREEN);
+    let several = object["queues"].as_array();
+    x = match several {
+        Some(queues) => heads::draw(grid, queues, look, x),
+        None => head_of_one(grid, object, look, x),
+    };
 
     let count = |states: &[&str]| goals(object, states).len();
     let taken = number(&object["slots"], "taken").unwrap_or(0).max(0) as usize;
@@ -319,7 +350,8 @@ fn head(grid: &mut Grid, object: &Value, look: &Look) {
     }
     let you = under_way(object);
     let you = you.iter().filter(|goal| !goal["needs_person"].is_null());
-    let you = you.count();
+    let on_errand = goals(object, &["done"]);
+    let you = you.count() + on_errand.iter().filter(|goal| at_dialog(goal)).count();
     let today = look.time(look.now);
     let part = |at: usize| today.get(at..at + 2).and_then(|n| n.parse::<i64>().ok());
     let passed = [(0, 3600), (3, 60), (6, 1)].map(|(at, secs)| part(at).unwrap_or(0) * secs);
@@ -342,6 +374,8 @@ fn head(grid: &mut Grid, object: &Value, look: &Look) {
         end -= columns(&old) + 2;
         grid.put(end, 0, &old, AMBER);
     }
+    // Several queues have said it already, each for itself.
+    let facts = facts.into_iter().skip(usize::from(several.is_some()));
     for (name, value, color) in facts {
         if x + columns(name) + columns(&value) + 4 > end {
             break;
@@ -363,11 +397,18 @@ fn keys(grid: &mut Grid, look: &Look, y: usize) {
     let mut x = 1;
     let movement = if look.still { "move" } else { "hold still" };
     for (key, what) in [
+        ("↑↓", "select"),
+        ("enter", "open"),
         ("t", "longer"),
         ("T", "shorter"),
         ("m", movement),
+        ("tab", "queue"),
+        ("?", "help"),
         ("q", "quit"),
     ] {
+        if key == "tab" && !look.many {
+            continue;
+        }
         x = grid.put(x, y, &format!("[{key}]"), Style::bold(GREEN));
         x = grid.put(x, y, &format!(" {what}  "), DIM);
     }

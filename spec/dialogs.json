@@ -1,0 +1,515 @@
+[
+  {
+    "name": "a dialog is told at once, and the goal goes on",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "idle_since": 9990}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "change": {"a": {"set": {"dialog_since": 10000}, "unset": ["idle_since"]}},
+    "do": [
+      {"log": "DIALOG a: the agent is waiting for an approval or an answer (parked if this lasts longer than 3m00s)"},
+      {
+        "notify": {
+          "title": "pefleet: a is at a dialog",
+          "body": "the agent is waiting for an approval or an answer (parked if this lasts longer than 3m00s)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "it is told only once",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9900}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "the limit itself is not over",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9820}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "a dialog that stays parks the goal, and is never answered",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9819}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": "none"}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "the agent is waiting for an approval or an answer", "parked_at": 10000},
+        "unset": ["dialog_since"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: the agent is waiting for an approval or an answer"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the agent is waiting for an approval or an answer"}}
+    ]
+  },
+  {
+    "name": "the same with a transcript that is silent",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9819}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "screen": "nothing", "record": {"path": "/t.jsonl", "last": 9810}},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "the agent is waiting for an approval or an answer", "parked_at": 10000},
+        "unset": ["dialog_since"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: the agent is waiting for an approval or an answer"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the agent is waiting for an approval or an answer"}}
+    ]
+  },
+  {
+    "name": "the command that the dialog is about has no result yet, and that is no reason to wait longer",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9819}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "screen": "nothing", "record": {"path": "/t.jsonl", "last": 9810, "tools": "Bash"}},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "the agent is waiting for an approval or an answer", "parked_at": 10000},
+        "unset": ["dialog_since"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: the agent is waiting for an approval or an answer"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the agent is waiting for an approval or an answer"}}
+    ]
+  },
+  {
+    "name": "a record since then: this may be another dialog, right after the one that was seen",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9700}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "screen": "nothing", "record": {"path": "/t.jsonl", "last": 9820}},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "another dialog that stays",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9700}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "screen": "nothing", "record": {"path": "/t.jsonl", "last": 9819}},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "the agent is waiting for an approval or an answer", "parked_at": 10000},
+        "unset": ["dialog_since"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: the agent is waiting for an approval or an answer"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the agent is waiting for an approval or an answer"}}
+    ]
+  },
+  {
+    "name": "only a dialog that lasts needs the record",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9819}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "refuse": {"kind": "need", "fact": "record"}
+  },
+  {
+    "name": "the dialog is gone, and the worker is working",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9000,
+          "prompted_step": 0,
+          "dialog_since": 9875,
+          "transcript": "/t.jsonl",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "working", "screen": "nothing", "record": {"path": "/t.jsonl", "last": 9999}},
+      "token": "t2"
+    },
+    "change": {"a": {"unset": ["dialog_since"]}},
+    "do": [{"log": "INFO a: the dialog is gone after 2m05s"}]
+  },
+  {
+    "name": "the dialog is gone, and the worker is idle",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9000,
+          "prompted_step": 0,
+          "dialog_since": 9875,
+          "transcript": "/t.jsonl",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "screen": "nothing", "record": {"path": "/t.jsonl", "last": 9999}},
+      "token": "t2"
+    },
+    "change": {"a": {"unset": ["dialog_since"]}},
+    "do": [{"log": "INFO a: the dialog is gone after 2m05s"}]
+  },
+  {
+    "name": "the dialog is gone, and the worker is done",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9000,
+          "prompted_step": 0,
+          "dialog_since": 9875,
+          "transcript": "/t.jsonl",
+          "transcript_token": "t1"
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "done", "screen": "nothing", "record": {"path": "/t.jsonl", "last": 9999}},
+      "token": "t2"
+    },
+    "change": {"a": {"unset": ["dialog_since"]}},
+    "do": [{"log": "INFO a: the dialog is gone after 2m05s"}]
+  },
+  {
+    "name": "a terminal that does not answer says nothing about the dialog",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9700}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "no_answer"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "nor does a status that nobody knows",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9700}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "unknown", "screen": "nothing", "record": "none"}, "token": "t2"},
+    "do": []
+  },
+  {
+    "name": "the deadline goes on at a dialog",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9000,
+          "prompted_step": 0,
+          "dialog_since": 9990,
+          "timeout_min": 10
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "change": {
+      "a": {"set": {"status": "park", "park_reason": "timed out (10 min, agent status: blocked)", "parked_at": 10000}, "unset": ["dialog_since"]}
+    },
+    "do": [
+      {"log": "PARK a: timed out (10 min, agent status: blocked)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "timed out (10 min, agent status: blocked)"}}
+    ]
+  },
+  {
+    "name": "after the deadline, a dialog is not told as well",
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "timeout_min": 10}]},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "change": {"a": {"set": {"status": "park", "park_reason": "timed out (10 min, agent status: blocked)", "parked_at": 10000}}},
+    "do": [
+      {"log": "PARK a: timed out (10 min, agent status: blocked)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "timed out (10 min, agent status: blocked)"}}
+    ]
+  },
+  {
+    "name": "without a wait, the goal is parked at once",
+    "config": {"dialog_secs": 0},
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0}]},
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "change": {"a": {"set": {"status": "park", "park_reason": "the agent is waiting for an approval or an answer", "parked_at": 10000}}},
+    "do": [
+      {"log": "PARK a: the agent is waiting for an approval or an answer"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the agent is waiting for an approval or an answer"}}
+    ]
+  },
+  {
+    "name": "a declaration counts at a dialog, which then does not matter",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9700}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"status": "done", "done_at": 10000}, "unset": ["dialog_since"]}},
+    "do": [{"log": "DONE a"}]
+  },
+  {
+    "name": "the same with checks",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t1",
+          "started_at": 9000,
+          "prompted_step": 0,
+          "dialog_since": 9700,
+          "steps": [{"name": "one", "prompt": "do one", "checks": ["c/a"]}]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "record": "none", "screen": "done", "unmet": [], "commit": "abc", "head": "abc"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"check_run": {"phase": "queued", "index": 0, "name": "c/a", "since": 10000, "commit": "abc", "head": "abc", "token": "t1"}},
+        "unset": ["dialog_since"]
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "a declaration that comes too early: nothing is sent to a dialog",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9900}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "blocked", "record": "none", "screen": "done", "unmet": ["missing artifact: x"], "commit": "abc", "head": "abc"},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "the worker hears of it when the dialog is gone",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9900}]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": ["missing artifact: x"], "commit": "abc", "head": "abc"},
+      "token": "t2"
+    },
+    "change": {"a": {"set": {"nudges": 1, "nudged_at": 10000, "token": "t2"}, "unset": ["dialog_since"]}},
+    "do": [
+      {"log": "INFO a: the dialog is gone after 1m40s"},
+      {"log": "NUDGE a: declared completion without meeting the conditions: missing artifact: x "},
+      {
+        "send": {
+          "goal": "a",
+          "what": "declare_again",
+          "text": "You declared completion, but these conditions are not met. Fix them, then declare completion again:\nmissing artifact: x"
+        }
+      }
+    ]
+  },
+  {
+    "name": "a worker at a dialog can still have asked for a person",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9900}]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": {"human": "how?"}}, "token": "t2"},
+    "change": {"a": {"set": {"status": "park", "park_reason": "needs a human decision: how?", "parked_at": 10000}, "unset": ["dialog_since"]}},
+    "do": [{"log": "PARK a: needs a human decision: how?"}, {"notify": {"title": "pefleet: a is parked", "body": "needs a human decision: how?"}}]
+  },
+  {
+    "name": "an errand waits as well",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w"
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing"}, "token": "t2"},
+    "change": {"a": {"set": {"dialog_since": 10000}}},
+    "do": [
+      {"log": "DIALOG a: the agent is waiting for an approval or an answer (the errand fails if this lasts longer than 3m00s)"},
+      {
+        "notify": {
+          "title": "pefleet: a is at a dialog",
+          "body": "the agent is waiting for an approval or an answer (the errand fails if this lasts longer than 3m00s)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "an errand at a dialog that stays fails, and the goal is not parked",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "gate_since": 1000,
+          "steps": [{"name": "one", "prompt": "do one"}, {"name": "look", "type": "gate", "watch": ["w/x"]}],
+          "errand": {"key": "k1", "watcher": "w/x", "text": "fix", "at": 9000, "sent_at": 9001},
+          "errands": [{"key": "k1", "watcher": "w/x", "gate": "look", "at": 9000}],
+          "token": "t1",
+          "started_at": 9001,
+          "nudges": 0,
+          "workdir": "/w",
+          "dialog_since": 9819
+        }
+      ]
+    },
+    "event": {"type": "observed", "goal": "a", "facts": {"worker": "blocked", "screen": "nothing", "record": "none"}, "token": "t2"},
+    "change": {
+      "a": {
+        "set": {
+          "watched_at": 10000,
+          "watching": {"w/x": {"note": "its errand failed: the agent is waiting for an approval or an answer"}},
+          "errands": [
+            {
+              "key": "k1",
+              "watcher": "w/x",
+              "gate": "look",
+              "at": 9000,
+              "result": "failed",
+              "ended_at": 10000,
+              "why": "the agent is waiting for an approval or an answer"
+            }
+          ]
+        },
+        "unset": ["errand", "nudges", "dialog_since"]
+      }
+    },
+    "do": [
+      {"log": "ERRAND a: failed: the agent is waiting for an approval or an answer"},
+      {"notify": {"title": "pefleet: an errand of a failed", "body": "the agent is waiting for an approval or an answer"}}
+    ]
+  },
+  {
+    "name": "a person who finishes the goal ends the wait",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9900}]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "own": true,
+    "change": {"a": {"set": {"status": "done", "marked_by_human_at": 10000}, "unset": ["dialog_since"]}},
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "so does one who begins again",
+    "now": 10000,
+    "queue": {
+      "goals": [{"id": "a", "prompt": "do a", "status": "running", "token": "t1", "started_at": 9000, "prompted_step": 0, "dialog_since": 9900}]
+    },
+    "event": {"type": "reset", "goal": "a"},
+    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["dialog_since", "prompted_step"]}},
+    "do": [{"log": "MARK a: set to pending by a person"}]
+  },
+  {
+    "name": "a new request does not inherit the wait",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "token": "t1",
+          "started_at": 9000,
+          "prompted_step": 0,
+          "dialog_since": 9000,
+          "park_reason": "why",
+          "parked_at": 9500
+        }
+      ]
+    },
+    "event": {"type": "continue", "goal": "a", "alive": true, "token": "t2"},
+    "change": {"a": {"set": {"status": "launching", "token": "t2", "nudges": 0}, "unset": ["park_reason", "dialog_since"]}},
+    "do": [{"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}]
+  }
+]

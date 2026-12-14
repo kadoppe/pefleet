@@ -11,14 +11,15 @@
 | `check` | Validate `queue.json`, and print the directory with the state and what of yours [takes the place](TEAM.md#what-wins) of something of the project |
 | `doctor` | Say what is missing here for a goal to run, and how to repair it. See [`check` or `doctor`?](#check-or-doctor) |
 | `next` | Print the goals that could start or resume now, in this order and without starting them. It does not matter whether a slot is free |
-| `start` | Start [the daemon](OPERATING.md#the-daemon) in the background. It runs rounds until every goal is done |
+| `start` | Start [the daemon](OPERATING.md#the-daemon) in the background. It runs rounds until every goal is done and merged. See [When a goal waits for a person](OPERATING.md#when-a-goal-waits-for-a-person) |
 | `run` | The same in the foreground |
 | `tick` | Run a single round |
 | `stop` | Stop the daemon, and wait up to 10 seconds for its end. Workers and the queue stay |
 | `gates` | Print the goals waiting at a gate as JSON |
-| `top --from FILE [--still]` | Show the state of a queue on the whole screen. See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
-| `state [--span 3h] [--work]` | Print everything about the queue as one JSON object. See [The whole queue for other programs](REPORTS.md#the-whole-queue-for-other-programs) |
+| `top [--all \| --from FILE] [--no-text] [--still] [--ascii]` | Show the queue on the whole screen, and keep up with it. `--all` shows [all your queues](REPORTS.md#several-queues). `--no-text` leaves out what the workers run, and `--ascii` uses only characters that every terminal has. See [The queue on the whole screen](REPORTS.md#the-queue-on-the-whole-screen) |
+| `state [--span 3h] [--work] [--all]` | Print everything about the queue as one JSON object, or with `--all` one for each of [your queues](REPORTS.md#several-queues). See [The whole queue for other programs](REPORTS.md#the-whole-queue-for-other-programs) |
 | `times [id] [--tokens] [--json]` | Show how long goals have spent working and waiting, for each step with an ID. See [Where the time goes](REPORTS.md#where-the-time-goes). With `--tokens`, show what they have used. See [Tokens](REPORTS.md#tokens) |
+| `insights [--since TIME] [--until TIME] [--json]` | Show what goals under way waited for in a period, who had it, and what may be worth a change. See [Finding the bottleneck](REPORTS.md#finding-the-bottleneck) |
 | `wait [--json] [--timeout-min N]` | End as soon as something needs attention, and print what is new since the last call. See [Letting an agent look after the queue](OPERATING.md#letting-an-agent-look-after-the-queue) |
 | `allow [VERSION]` | Show what the project brings for pefleet, or what is new in it, and use it if you agree. With the full version that was shown, it does not ask. See [Sharing with a team](TEAM.md#sharing-with-a-team) |
 | `approve <id>` | Approve a gate. Refused during an errand |
@@ -28,12 +29,15 @@
 | `continue <id> [text]` | Resume a parked goal |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
+| `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
-| `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted |
-| `clean [id...]` | Remove the worktrees of finished goals |
+| `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted. Also deletes that of a goal that has left the queue |
+| `clean [id...]` | Remove the worktrees of finished goals, merged or not |
+| `tidy` | [Clean up](WORKTREES.md#cleaning-up) after all goals that are merged or cleaned, as each round does, and print why the others stay. The exit code is `1` if one could not be cleaned up |
 | `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](OPERATING.md#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
-| `extension run NAME\|./FILE [options]` | [Try a check or a watcher](EXTENSIONS.md#checks) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit (not with `--goal`), and `--for-real` lets it change what it says it changes |
+| `extension new NAME [--watch] [--python]` | Create a [check](EXTENSIONS.md#your-first-check) in `$PEFLEET_HOME/extensions/` that works at once, for you to change. With `--watch` a [watcher](EXTENSIONS.md#a-watcher), and with `--python` in Python instead of bash. It never overwrites a file |
+| `extension run NAME\|./FILE [options]` | [Try a check or a watcher](EXTENSIONS.md#trying-one) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit (not with `--goal`), and `--for-real` lets it change what it says it changes |
 | `help` | Show the usage |
 | `--version` | Print the version |
 
@@ -44,7 +48,7 @@ Options of `add`:
 | `--after a,b@STEP` | Dependencies, separated by commas. Repeatable |
 | `--resources r,s` | Resources, separated by commas. Repeatable |
 | `--steps-file JSON` | File with the steps |
-| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](TEAM.md#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal |
+| `--pipeline NAME` | Take the steps from `pipelines/NAME.json` in `$PEFLEET_HOME`, from the [project](TEAM.md#sharing-with-a-team), or from those that come with pefleet. Same format as `--steps-file`. The steps are copied, so later edits do not affect the goal until you use [`change --pipeline`](OPERATING.md#other-steps) |
 | `--artifact PATH` | A file that must exist at the end. Repeatable |
 | `--timeout-min N` | Timeout in minutes |
 | `--cwd DIR` | Working directory. Defaults to the top of the main checkout. A relative path starts where you are. In another worktree, it stands for the same directory in the main checkout, unless `PEFLEET_WORKTREE=0` |
@@ -55,6 +59,7 @@ Options of `add`:
 | `--setup CMD` | Setup command. An empty string turns setup off |
 | `--backend herdr\|rex\|tmux\|orca` | Terminal for this goal |
 | `--ask-person` | No gate of this goal [opens by itself](GATES.md#gates-that-open-by-themselves) |
+| `--first`, `--ahead-of ID` | Put it ahead of all others, or of this one. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 
 The values of a repeatable option add up: `--after a --after b` is the same as `--after a,b`. Any other option that is given twice is refused, also by `adopt` and `reject`.
 
@@ -70,14 +75,17 @@ The values of a repeatable option add up: `--after a --after b` is the same as `
 
 - What stops every goal comes first, then what stops only some, with their IDs. A program that only a pipeline in `$PEFLEET_HOME/pipelines/` needs is mentioned if it is missing. One that nothing here needs is never mentioned.
 - It looks at what the unfinished goals use. Without any, it looks at what the first one would get from the settings.
-- It cannot know whether the agent is logged in, trusts the directory and has enough permissions. It says where to look.
-- The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several.
+- It asks Claude Code whether you are logged in, with `claude auth status`, in each directory that goals start from. An API key, a token, an `apiKeyHelper` and another provider such as Bedrock count as a login. Whether the key is valid, nobody asks. Claude Code may renew its login on this occasion, and create its own configuration file if there is none.
+- It cannot tell about the login, and says so, if Claude Code is older than 2.1.325 or gives another answer. The same goes if Claude Code knows of no login, but a key may come from where `claude auth status` does not look: the `env` of a project's `.claude/settings.json`, or `--settings` in the arguments of the agent.
+- It cannot know whether the agent trusts the directory and has enough permissions. It says where to look.
+- The terminal starts the agent, and may find another installation than `doctor` does. Compare the path in the output if you have several. It may also have another environment, so a login that is only a variable there or here can be missed or mistaken.
 - It calls `gh auth status` if a goal or a pipeline of your own needs the GitHub CLI. That asks GitHub, and it fails if the account in use has trouble on any host.
+- It says if the program for notifications is missing. Whether one that is there can show them, it cannot know: `notify-send` fails without a desktop. This stops no goal.
 - If a setting is invalid, it prints only that, like every other command. Repair it first.
 
 ## queue.json
 
-You can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](../examples/queue.sample.json) shows a complete queue.
+To change what a goal waits for, its prompt, its steps or its place, use [`change`](OPERATING.md#changing-a-goal-in-the-queue). For anything else, you can edit `.pefleet/queue.json` directly. Stop the daemon first, so that your editor does not overwrite its changes, and run `pefleet check` afterwards. [examples/queue.sample.json](../examples/queue.sample.json) shows a complete queue.
 
 | Key | Meaning |
 |---|---|
@@ -104,32 +112,38 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `worktree`, `repo`, `workdir` | The worktree, the main checkout, and the directory the worker started in |
 | `base_commit`, `base_ref` | The starting point and where it came from |
 | `target` | The branch the work is meant for, settled when the worktree is created. Empty if there is none |
-| `adopted` | When the goal was taken over, and the worktree and the agent that came with it |
+| `adopted` | When the goal was taken over, the worktree and the agent that came with it, and the `--note` for the person at its gate |
 | `copied`, `copy_skipped` | Untracked paths that were copied, and those that were not, with the reason. Each has at most 100 paths that a pattern has named |
 | `setup_run` | The last setup: command, where it was set, result, exit code, duration, log |
 | `workspace`, `pane`, `agent` | Handles of the worker in its terminal |
 | `step`, `reached` | Position of the current step (from 0), and the commit at which later steps were reached. `done` removes steps that the goal did not get back to after a rejection |
-| `released` | `true` at a gate with `hold` that the goal reached without its resources |
+| `released` | `true` at a gate with `hold` where the goal does not have its resources |
 | `urgent_at` | When a person marked the goal as [urgent](CONCEPTS.md#putting-a-goal-first). Absent if it is not |
+| `passed` | How often you have put another goal [ahead of this one](OPERATING.md#changing-a-goal-in-the-queue). Absent once it has started |
 | `attempts`, `warnings` | How often each step was started, and checks that failed with `on_fail: warn` |
 | `check_run`, `check_moves` | The check that waits or runs, or that has not ended yet although nobody needs its answer (`cancelled`). How often the work changed while it was checked |
 | `times` | How long the goal has spent where. See [Where the time goes](REPORTS.md#where-the-time-goes) |
 | `usage` | The requests that the worker was given, with their steps, and what was used for them once the goal is done. See [Tokens](REPORTS.md#tokens) |
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
-| `watching`, `watched_at` | What the watchers found at this stop, and when they last ran |
+| `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix |
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves), also the commit and what they said |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
+| `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](PIPELINES.md#back-to-the-gate) |
 | `park_reason`, `done_ready_at` | Why the goal was parked, and when it was found to meet its conditions after that |
 | `transcript`, `nudged_at` | The transcript in use, and the time of the nudge |
+| `reset_at`, `cleaned_at`, `tidied`, `kept` | When the goal was last reset, when the worktree was removed, whether a round did that because the work was merged, and why the goal could not be [cleaned up](WORKTREES.md#cleaning-up) |
 
-Beside `goals`, the key `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
+Beside `goals`, there are two more keys of pefleet:
+
+- `opened` keeps what `pefleet opened` shows of goals that were removed. Nothing ever shortens it.
+- `slept` says when the machine was [asleep](TROUBLESHOOTING.md#when-the-machine-sleeps). The daemon notes a sleep when it notices it, so `to` can be later than the moment at which the machine woke up. Old entries go away once no limit needs them.
 
 ## Where the state is
 
 In a git repository, there is one queue: `.pefleet` in the main checkout, or the place that `git config pefleet.home` names. pefleet works as if you had started it at the top of the main checkout, and only the paths that you type start where you are.
 
-So `pefleet list` shows the same from a subdirectory and from any worktree, and a goal means the same wherever you add it. `pefleet check` prints the directory in use. In this README, `$PEFLEET_HOME` stands for that directory, also if you have not set the variable.
+So `pefleet list` shows the same from a subdirectory and from any worktree, and a goal means the same wherever you add it. `pefleet check` prints the directory in use. In these documents, `$PEFLEET_HOME` stands for that directory, also if you have not set the variable.
 
 To keep the state elsewhere, say so once per repository. A relative path starts at the main checkout:
 
@@ -169,7 +183,8 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | `PEFLEET_TICK_SECS` | `20` | Seconds between rounds |
 | `PEFLEET_WATCH_SECS` | `300` | Seconds between two looks of the watchers at a goal. `0` means every round |
 | `PEFLEET_TIMEOUT_MIN` | `60` | Default timeout in minutes |
-| `PEFLEET_WAIT_HUMAN` | `1` | Keep the daemon running while goals wait for a person |
+| `PEFLEET_WAIT_HUMAN` | `1` | Keep the daemon running while goals wait for a person, also for one who merges them |
+| `PEFLEET_TIDY` | `1` | [Clean up](WORKTREES.md#cleaning-up) after goals whose work is merged. This deletes worktrees with the files that git ignores, and merged branches |
 | `PEFLEET_PLACES` | empty | How many goals can hold a resource at the same time, as in `suite=2 build=3`. Those that are not named have one place. Not for things that exist once, such as a port or a database. See [Several places](CONCEPTS.md#several-places) |
 | `PEFLEET_PARK_HOLDS` | `1` | Parked goals keep their resources |
 | `PEFLEET_EXTENSION_TIMEOUT_SECS` | `60` | Time limit of one check, watcher or condition in seconds. `0` means no limit |
@@ -203,6 +218,7 @@ A plain `NAME=value` in `pefleet.conf` overrides the environment. Write `: "${NA
 | **Stall detection** | | |
 | `PEFLEET_IDLE_GRACE_SECS` | `120` | Seconds of silence before an idle worker counts as stalled |
 | `PEFLEET_STALL_SECS` | `300` | Seconds of silence before a busy worker counts as stalled. `0` turns this off |
+| `PEFLEET_DIALOG_SECS` | `180` | How long a worker may be [at a dialog](OPERATING.md#a-worker-at-a-dialog) before its goal is parked. `0` parks at once |
 | `PEFLEET_COMMAND_WAIT` | `1` | Tell a worker that waits for a command or the model apart from a stalled one |
 | `PEFLEET_STALL_COMMAND_SECS` | `1800` | Seconds of silence before waiting for a command or the model counts as a stall. `0` means no limit |
 | `PEFLEET_TRANSCRIPT` | `1` | Measure silence from the transcript, and read the [tokens](REPORTS.md#tokens) from it |

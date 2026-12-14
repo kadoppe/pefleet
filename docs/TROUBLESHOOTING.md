@@ -1,5 +1,7 @@
 # When something is in the way
 
+How a goal gets parked and how you hear of it is in [Running a queue](OPERATING.md#when-a-goal-waits-for-a-person).
+
 ## Dealing with a parked goal
 
 Look at the worker in its terminal, then choose:
@@ -38,7 +40,7 @@ pefleet measures how long a running worker has been silent. It uses the newest t
 | Waits for a command, idle or busy | `PEFLEET_STALL_COMMAND_SECS` of silence |
 | Looks busy, and waits for an answer of the model | `PEFLEET_STALL_COMMAND_SECS` of silence |
 
-A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message and is parked at once.
+A stalled worker gets one **nudge**, a message asking it to carry on. Each request allows a single nudge, and the message about a declaration made too early counts as one. If the worker needs a second nudge, the goal is parked. A worker that waits for an approval or an answer gets no message. See [A worker at a dialog](OPERATING.md#a-worker-at-a-dialog).
 
 - A worker counts as waiting for a command when the transcript has a tool call without a result, or a background command that has not ended, and a process started by the agent is alive. `list` then shows `waiting for a command (Bash)`, or `(in the background)`, once the silence exceeds the limit that would otherwise apply.
 - pefleet cannot tell a slow command from one that never ends. `PEFLEET_STALL_COMMAND_SECS` is the limit for both.
@@ -51,6 +53,15 @@ A stalled worker gets one **nudge**, a message asking it to carry on. Each reque
 
 The timeout applies to each step, and starts again with each new request and with `continue`.
 
+### When the machine sleeps
+
+Workers stand still while the machine is asleep. So that time does not count for the silence of a worker, the timeout of a goal, the wait at a dialog, or the time limit of a check or another program. QUIET in `list` leaves it out too, and the log says how long it was.
+
+- What a person takes is real time: how long a goal has waited at a gate, and `gate_again_min`. The watchers also go by the clock, so they can be due right after the machine has woken up.
+- `pefleet times` and `pefleet insights` count all time, with and without sleep.
+- Only a running daemon notices the sleep. If it was started after that, or if you use `tick` instead, the time counts as before.
+- The daemon writes the sleep down in its next round, or when the check ends that it waits for. Until then, `list` still counts the time, and so does a `tick` beside the daemon.
+
 ## Known limits
 
 - A goal is parked as soon as its worker asks for an approval. Claude Code in auto mode can refuse such a request by itself after a while, and the worker goes on. If it finishes, `accept` moves the goal on.
@@ -60,7 +71,7 @@ The timeout applies to each step, and starts again with each new request and wit
 - `wait` learns from the log. If pefleet is killed in the moment between a change of the queue and its line in the log, `wait` does not report that change. The goals that wait for a person are in its event `timeout` and in `list` all the same.
 - A goal that started at a reached step does not get later changes or rejections of the goal it builds on.
 - Merge conflicts between earlier goals are left to a person.
-- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. Goals for different repositories in one queue wait for each other there too.
+- A goal parked in `suite` or `land` keeps other goals from running all tests and from landing, unless `PEFLEET_PARK_HOLDS=0` or `suite` has another place. With [`gate_again_min`](PIPELINES.md#back-to-the-gate), a goal that a check has parked in `land` does so only for some minutes. Goals for different repositories in one queue wait for each other there too.
 - `land` stops if the trunk is checked out in a worktree other than the main checkout.
 - A worker that wants to can open a gate, for example with `pefleet approve`, or by moving the trunk, with which [`gate/docs` and `gate/small`](GATES.md#shipped-conditions) compare. Nothing here stops an agent that works against you.
 - If a gate opens by itself just before you type `approve`, and the next step is a gate too, you approve that one. The answer of `approve` names the gate.
@@ -72,11 +83,19 @@ The timeout applies to each step, and starts again with each new request and wit
 - A file that you leave uncommitted in a worktree counts against the worker's errand, as it does in a step.
 - pefleet cannot see that you are typing in the terminal of a worker at a watched gate. An errand can arrive in the middle.
 - What you leave in the input line of a worker is sent together with the next request. In tmux, the log has a warning when that happens. In Orca, the request is not sent.
-- In tmux and Orca, a worker whose state nobody knows is parked as if it were waiting for an approval or an answer, even if there is no dialog.
-- In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone.
+- In tmux and Orca, a worker whose state nobody knows is treated as if it were waiting for an approval or an answer, even if there is no dialog. You are notified, and the goal is parked if that lasts.
+- In tmux, a worker also counts as gone if the socket of the server was deleted, or if the server has been hanging for a long time. Look for the old worker before you use `continue` if you did not expect it to be gone. If its goal is merged, the next round removes its worktree.
 - `adopt` cannot see whether the agent has something in its input line, or has started another agent in the background.
 - If an agent that was taken over was started in another directory, its transcript is not found. Stalls are then noticed as described for workers without a transcript, and `review/ran` cannot pass.
 - Without worktrees, `clean` has nothing to remove, so a done goal is watched until `rm` or until its worker is gone.
+- Goals that were squashed, rebased or split into several pull requests are not recognised as merged. They stay until `clean`. So does a goal with `--base pefleet/other` if both were merged to `main`, because its target is the branch of the other one.
+- If the terminal of a merged goal does not answer, nothing of the goal is removed, because its worker may still be at work in the worktree. The next rounds try again, and `run` goes on until then. `clean` refuses too. If that terminal never comes back, `pefleet rm ID` takes the goal out of the queue, and the worktree and the branch stay.
+- If you reset a goal while its worktree is being deleted, and it starts again before that has ended, its worker can lose the directory. Wait until `clean` is done.
+- Cleaning up closes the place of an idle worker also if a command that it has started in the background still runs there.
+- Cleaning up also removes a worktree with a merge or a cherry-pick that was begun and has changed no file.
+- If the repository of a goal is gone or git fails there, `run` goes on, and the log says so. Use `rm` if it does not come back.
+- git does not remove a worktree with initialised submodules, so `clean` and the rounds cannot either. You get a notification for each such goal, and the daemon goes on until it is gone. Use `rm` and remove the worktree yourself, or set `PEFLEET_TIDY=0`.
+- All rounds stop while git deletes a large worktree.
 - A command that never ends looks the same as a slow one.
 - `orchestrate` knows a session by its name alone. Two projects in directories of the same name need a setting.
 - If you call `orchestrate` twice within a few seconds, the second call may not see the first session yet. Then there are two sessions, or two processes in the one that was resumed, which can lose messages. Close one of them.

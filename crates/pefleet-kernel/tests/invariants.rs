@@ -34,6 +34,8 @@ struct Witness {
     /// The same seconds by the lines of the history, up to the last one
     told: HashMap<(String, String), i64>,
     last: i64,
+    /// The goals whose worker can have got the current step, since they came to it
+    asked: HashSet<String>,
 }
 
 /// The state whose time a goal spends
@@ -52,11 +54,15 @@ fn counts_as(goal: &Goal) -> Option<&'static str> {
 #[test]
 fn invariants_hold_in_random_sequences() {
     let mut witness = Witness::default();
-    for seed in 0..300 {
+    for seed in 0..360 {
         let mut player = Player::new(seed);
         witness.begin(&player);
         for i in 0..80 {
-            let turn = player.turn();
+            let asked = player
+                .rng
+                .chance(3)
+                .then(|| player.turn_about_asked_steps());
+            let turn = asked.flatten().unwrap_or_else(|| player.turn());
             witness.look(&player, turn, &format!("seed {seed}, event {i}"));
         }
         player.end_well();
@@ -90,11 +96,21 @@ fn invariants_hold_in_random_sequences() {
         "finish",
         "reset",
         "urgent",
+        "another after",
+        "another prompt",
+        "another place",
+        "other steps for a goal that has not started",
+        "other steps for a goal that stays where it is",
+        "a place for a new goal",
+        "a goal is passed twice",
+        "other steps while conditions are asked",
         "add",
         "adopt",
         "remove",
         "clean",
         "cleaned",
+        "keep",
+        "retire",
         "counted",
         "DONE",
         "line launch",
@@ -125,7 +141,7 @@ fn invariants_hold_in_random_sequences() {
 #[test]
 fn invariants_hold_while_goals_land() {
     let mut witness = Witness::default();
-    for seed in 0..72 {
+    for seed in 0..110 {
         let mut player = Player::landing(seed);
         witness.begin(&player);
         for i in 0..100 {
@@ -133,6 +149,8 @@ fn invariants_hold_while_goals_land() {
                 0 => Some(player.turn()),
                 1..3 => player.turn_of_a_person(),
                 3 if player.rng.chance(40) => player.turn_about_urgency(),
+                3 if player.rng.chance(40) => player.turn_about_a_change(),
+                4 => player.turn_about_waiting_steps(),
                 _ => player.turn_alone(),
             };
             if let Some(turn) = turn {
@@ -148,13 +166,22 @@ fn invariants_hold_while_goals_land() {
         "URGENT WITHOUT A SLOT",
         "LETS ANOTHER PASS",
         "STUCK",
+        "another gate",
+        "another work step",
+        "other resources for the same step",
+        "a goal without its worker keeps its first step",
+        "other steps for an urgent goal",
         "SIDE BY SIDE",
         "TOO MANY",
+        "BACK AT THE GATE",
         "line fix",
     ] {
         let count = witness.seen.get(event).copied().unwrap_or(0);
         assert!(count >= 10, "{event} happened only {count} times");
     }
+    // Workers seldom get lost here.
+    let count = witness.seen.get("the current step is kept").copied();
+    assert!(count >= Some(3), "kept only {count:?} times");
 }
 
 /// Rule 10: if nothing goes wrong any more and people approve, accept and continue, every goal gets done. Whenever
@@ -282,6 +309,7 @@ impl Witness {
         self.tokens.clear();
         self.passed.clear();
         self.spent.clear();
+        self.asked.clear();
         self.lines.clear();
         self.told.clear();
         self.last = player.now;
@@ -312,6 +340,7 @@ impl Witness {
                 | Event::Reject { .. }
                 | Event::Accept { .. }
                 | Event::ConditionsAnswered { .. }
+                | Event::Change { .. }
         );
         for goal in after.goals() {
             let Some(old) = before.goal(goal.id()).filter(|_| bound) else {
@@ -407,7 +436,9 @@ impl Witness {
             let fits = now.is_some_and(|now| {
                 (0..6).all(|i| seen[i] == now[i] || (i == 4 && seen[0] != "done"))
             });
-            if !fits {
+            // What `clean` took from the goal comes back in any case, if the worktree is still there.
+            let back = matches!(event, Event::Cleaned { removed: false, .. });
+            if !fits && !back {
                 let kind = turn.result.as_ref().err().map(|r| r.kind);
                 let not_parked = matches!(event, Event::Accept { .. }) && seen[0] != "park";
                 assert!(
@@ -424,10 +455,14 @@ impl Witness {
         };
         self.check_gates(event, config, &turn.before, decision);
         self.check_answers(event, &turn.before, &decision.queue);
+        check_tidying(event, &turn.before, &decision.queue, config);
         *self.seen.entry(kind).or_default() += 1;
         let queue = &decision.queue;
 
-        self.note_lines(times::moves(&turn.before, queue, event, player.now));
+        let lines = times::moves(&turn.before, queue, event, player.now);
+        let has_place = matches!(event, Event::Change { steps: None, .. } | Event::Add { .. });
+        assert!(!has_place || lines.is_empty(), "another place is no move");
+        self.note_lines(lines);
         self.note_evidence(event, &id, &turn.before);
         for goal in queue.goals() {
             let before = turn.before.goal(goal.id());
@@ -453,6 +488,13 @@ impl Witness {
             if !token.is_null() && before.is_none_or(|b| b.get("token") != token) {
                 assert!(self.tokens.insert(token.clone()), "a token is used twice");
             }
+
+            // The wait at a dialog belongs to one request, and the next one must not inherit it.
+            let worked_on = goal.is_busy() && goal.check_run().is_none();
+            assert!(
+                worked_on || goal.get("dialog_since").is_null(),
+                "a stale dialog"
+            );
 
             // While the program of a check may be alive, nothing begins in its worktree.
             let checked = goal.running_check();
@@ -537,17 +579,277 @@ impl Witness {
             let at_gate = matches!(goal.status(), Status::Gate { .. });
             assert!(at_gate || goal.get("released").is_null(), "a stale key");
 
+            // 13. A goal that nobody has looked at goes back to its gate with empty hands, and only a person gets it
+            //     on from there. Wherever else it goes, nobody has to look any more.
+            let look = !goal.get("look").is_null();
+            let parked = matches!(goal.status(), Status::Park { .. });
+            assert!(!look || parked || at_gate, "a stale look");
+            if look && at_gate {
+                assert!(goal.holds_by_status(config.park_holds).is_empty() || goal.has_errand());
+                assert!(
+                    !goal.asks_conditions(),
+                    "a program looks in the place of a person"
+                );
+                if before.is_some_and(|before| before.get("status") == "park") {
+                    assert!(goal.get("prompted_step").is_null());
+                    *self.seen.entry("BACK AT THE GATE".into()).or_default() += 1;
+                }
+            }
+
             // Nothing that the kernel does not know gets lost.
             if let Some(before) = before {
                 assert_eq!(before.get("later"), goal.get("later"));
-                assert_eq!(before.get("steps"), goal.get("steps"));
+                let other_steps = matches!(event, Event::Change { goal: id, steps: Some(_), .. } if id == goal.id());
+                assert!(other_steps || before.get("steps") == goal.get("steps"));
             }
         }
+        self.check_change(event, &turn.before, decision);
+        self.note_asked(event, &turn.before, decision);
         self.check_resources(&turn.before, queue, config);
         self.check_line(event, &turn.before, queue, config);
         check_openings(&turn.before, queue);
         assert_eq!(queue.to_json()["later"], json!([1, null]));
         assert_eq!(Queue::from_json(queue.to_json()).unwrap(), *queue);
+    }
+
+    /// 12. A person changes one goal and nothing else, a goal starts only if what it waits for is there, and only a
+    ///     person gives a goal another place.
+    fn check_change(&mut self, event: &Event, before: &Queue, decision: &Decision) {
+        let after = &decision.queue;
+        let moved = match event {
+            Event::Change { goal, .. } => goal.clone(),
+            Event::Add { goal, .. } => goal["id"].as_str().unwrap().into(),
+            _ => String::new(),
+        };
+        let ids = |queue: &Queue, other: &Queue| -> Vec<String> {
+            let goals = queue.goals().iter().map(|g| g.id().to_string());
+            goals
+                .filter(|id| *id != moved && other.goal(id).is_some())
+                .collect()
+        };
+        assert_eq!(ids(before, after), ids(after, before), "another order");
+        let index = |queue: &Queue, id: &str| queue.goals().iter().position(|g| g.id() == id);
+
+        // Nobody waits for themselves.
+        let circle = |queue: &Queue| queue.goals().iter().any(|g| waits_for_itself(queue, g));
+        assert!(circle(before) || !circle(after), "a circle");
+
+        for goal in after.goals() {
+            let Some(was) = before.goal(goal.id()) else {
+                continue;
+            };
+            if *was.get("status") == "pending" && *goal.get("status") == "launching" {
+                let deps = strings(was.get("after"));
+                assert!(deps.iter().all(|dep| is_there(before, dep)), "too early");
+            }
+            // How often a goal has been passed
+            let count = |g: &Goal| g.get("passed").as_i64().unwrap_or(0);
+            let place = |queue, id: &str| index(queue, id);
+            let new = before.goal(&moved).is_none();
+            let passed = !moved.is_empty()
+                && goal.id() != moved
+                && place(after, &moved) < place(after, goal.id())
+                && (new || place(before, &moved) > place(before, goal.id()));
+            let wanted = matches!(
+                event,
+                Event::Change { place: Some(_), .. } | Event::Add { place: Some(_), .. }
+            );
+            let started = *goal.get("status") != "pending" && !goal.not_started();
+            if passed && wanted && !started {
+                assert_eq!(count(goal), count(was) + 1, "{}", goal.id());
+                if count(goal) == 2 {
+                    self.saw("a goal is passed twice");
+                }
+            } else if started {
+                assert!(goal.get("passed").is_null(), "a count after the start");
+            } else {
+                assert_eq!(count(goal), count(was), "{}", goal.id());
+            }
+        }
+
+        if let Event::Add { place: Some(_), .. } = event {
+            self.saw("a place for a new goal");
+        }
+        let Event::Change {
+            goal: id,
+            after: more,
+            prompt,
+            place,
+            steps,
+            ..
+        } = event
+        else {
+            return;
+        };
+        assert_eq!(before.goals().len(), after.goals().len());
+        for (what, given) in [
+            ("another prompt", prompt.is_some()),
+            (
+                "another place",
+                place.is_some() && index(before, id) != index(after, id),
+            ),
+        ] {
+            if given {
+                self.saw(what);
+            }
+        }
+        for goal in after.goals() {
+            let was = before.goal(goal.id()).unwrap();
+            let mine = goal.id() == id;
+            let moves = mine && steps.is_some() && *was.get("status") == "waiting";
+            assert!(
+                moves || was.stamp() == goal.stamp(),
+                "an answer would not count any more"
+            );
+            let with_steps = ["steps", "reached"];
+            let moving = [
+                "status",
+                "reserved",
+                "gate_since",
+                "released",
+                "conditions",
+                "warnings",
+                "times",
+            ];
+            let same = |key: &str| {
+                key == "passed"
+                    || mine && ["after", "prompt"].contains(&key)
+                    || mine && steps.is_some() && with_steps.contains(&key)
+                    || moves && moving.contains(&key)
+                    // A parked goal spends its time at another first step then.
+                    || mine && steps.is_some() && was.not_started() && key == "times"
+            };
+            let rest = |g: &Goal| {
+                let keys = g.json().iter().filter(|(key, _)| !same(key));
+                keys.map(|(key, value)| (key.clone(), value.clone()))
+                    .collect::<HashMap<_, _>>()
+            };
+            assert_eq!(rest(was), rest(goal), "{} has changed", goal.id());
+        }
+        let (was, goal) = (before.goal(id).unwrap(), after.goal(id).unwrap());
+        let (old, new) = (strings(was.get("after")), strings(goal.get("after")));
+        if old != new {
+            self.saw("another after");
+        }
+        let started = !was.not_started();
+        assert!(!started || was.get("prompt") == goal.get("prompt"));
+        for dep in new.iter().filter(|dep| !old.contains(dep)) {
+            assert!(!started && more.contains(dep), "{dep} comes from nowhere");
+            let (other, step) = dep.split_once('@').unwrap_or((dep, ""));
+            let other = after.goal(other).expect("an unknown goal");
+            assert!(step.is_empty() || other.step_pos(step).is_some_and(|i| i > 0));
+        }
+        let arrives = was.status() != goal.status();
+        for effect in &decision.effects {
+            let fits = match effect {
+                Effect::Log(_) | Effect::Reply(_) => true,
+                Effect::Notify { .. } => arrives,
+                _ => false,
+            };
+            assert!(fits, "{effect:?}");
+        }
+        if steps.is_some() && was.get("steps") != goal.get("steps") {
+            self.check_steps(was, goal);
+        }
+        // Nobody waits for a step that is gone.
+        for other in after.goals() {
+            for dep in strings(other.get("after")) {
+                let there = |queue: &Queue| {
+                    let (id, step) = dep.split_once('@').unwrap_or((&dep, ""));
+                    queue
+                        .goal(id)
+                        .is_some_and(|g| step.is_empty() || g.step_pos(step).is_some())
+                };
+                assert!(!there(before) || there(after), "{dep} is gone");
+            }
+        }
+    }
+
+    /// 13. A goal with other steps keeps what it has begun, and stays where it is. Only if it waits for a step that no
+    ///     worker has been given does it come to another one, with the same position.
+    fn check_steps(&mut self, was: &Goal, goal: &Goal) {
+        let list = |g: &Goal| g.get("steps").as_array().cloned().unwrap_or_default();
+        let (old, new) = (list(was), list(goal));
+        assert!(*was.get("status") != "done");
+        assert!(was.get("step") == goal.get("step") && was.step_idx() < goal.step_count());
+        if was.not_started() {
+            if self.asked.contains(was.id()) {
+                assert!(
+                    !old.is_empty() && old[0] == new[0],
+                    "the work for the first step is lost"
+                );
+                self.saw("a goal without its worker keeps its first step");
+            }
+            return self.saw("other steps for a goal that has not started");
+        }
+        let at = was.step_idx();
+        assert_eq!(old[..at], new[..at], "a step that was done has changed");
+        if urgent(was) {
+            self.saw("other steps for an urgent goal");
+        }
+        if was.asks_conditions() {
+            self.saw("other steps while conditions are asked");
+        }
+        let status = |g: &Goal| g.get("status").as_str().unwrap().to_string();
+        if old[at] == new[at] {
+            assert_eq!(status(was), status(goal));
+            if status(was) == "waiting" && self.asked.contains(was.id()) {
+                self.saw("the current step is kept");
+            }
+            return self.saw("other steps for a goal that stays where it is");
+        }
+        assert!(
+            !self.asked.contains(was.id()),
+            "the work for a step is lost"
+        );
+        assert_eq!(status(was), "waiting");
+        let is_gate = new[at]["type"] == "gate";
+        assert_eq!(status(goal), if is_gate { "gate" } else { "waiting" });
+        let commit = |g: &Goal, step: &Value| {
+            let name = step["name"].as_str().unwrap();
+            g.get("reached")[name]["commit"].clone()
+        };
+        assert_eq!(commit(was, &old[at]), commit(goal, &new[at]));
+        self.saw(match is_gate {
+            true => "another gate",
+            false if old[at]["name"] == new[at]["name"] => "other resources for the same step",
+            false => "another work step",
+        });
+    }
+
+    /// Remember whose worker can have done something for the current step. A person sends a goal back to a step that was
+    /// done before, and nobody knows what was done before a goal was taken over.
+    fn note_asked(&mut self, event: &Event, before: &Queue, decision: &Decision) {
+        for goal in decision.queue.goals() {
+            let was = before.goal(goal.id());
+            let came = was.is_none_or(|was| {
+                was.step_idx() != goal.step_idx()
+                    || matches!(event, Event::Reset { goal: id } if id == goal.id())
+            });
+            if came {
+                self.asked.remove(goal.id());
+            }
+        }
+        if let Event::Reject { goal, .. } = event {
+            // Nothing was done by a goal that never got a worker. A launch can fail again and again.
+            let was = before.goal(goal).unwrap();
+            let traces = ["token", "adopted"];
+            if traces.iter().any(|key| !was.get(key).is_null()) {
+                self.asked.insert(goal.clone());
+            }
+        }
+        if let Event::Adopt { goal, .. } = event {
+            self.asked.insert(goal["id"].as_str().unwrap().into());
+        }
+        for effect in &decision.effects {
+            if let Effect::Send { goal, .. } = effect {
+                self.asked.insert(goal.clone());
+            }
+        }
+    }
+
+    fn saw(&mut self, what: &str) {
+        *self.seen.entry(what.into()).or_default() += 1;
     }
 
     /// Rule 4 for a check: the run takes the place of the stamp. An answer that nobody wants only ends the record, and
@@ -588,7 +890,9 @@ impl Witness {
         let times = goal.times(now);
         // What a goal did before it was taken over is not known.
         assert!(times.complete == goal.get("adopted").is_null());
-        assert!(times.steps.len() <= goal.step_count());
+        // Steps that a goal has lost keep their time.
+        let only_there = |row: &&times::StepTimes| goal.step_pos(&row.step).is_some();
+        assert!(times.steps.iter().filter(only_there).count() <= goal.step_count());
         let sum = |key: fn(&times::StepTimes) -> i64| times.steps.iter().map(key).sum::<i64>();
         for (state, sum) in [
             ("starting", sum(|s| s.starting)),
@@ -690,7 +994,7 @@ impl Witness {
                     assert!(record["commit"] == **commit && record["head"] == **head);
                     assert!(record["since"] == *since && was["gate_since"] == *since);
                     assert!(config.approve_if, "the setting is off");
-                    for key in ["ask_person", "feedback", "warnings"] {
+                    for key in ["ask_person", "feedback", "warnings", "look"] {
                         let none = was[key].is_null() || was[key] == json!([]);
                         assert!(none, "opened in spite of {key}");
                     }
@@ -838,6 +1142,39 @@ impl Witness {
     }
 }
 
+fn strings(list: &Value) -> Vec<String> {
+    let list = list.as_array().into_iter().flatten();
+    list.map(|text| text.as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Is a dependency met? Written once more, and not taken from the kernel
+fn is_there(queue: &Queue, dep: &str) -> bool {
+    let (id, step) = dep.split_once('@').unwrap_or((dep, ""));
+    let goal = queue.goal(id).expect("an unknown goal");
+    let steps = goal.get("steps").as_array().into_iter().flatten();
+    let at = steps.clone().position(|s| s["name"] == step);
+    let has_come = at.is_some_and(|at| at as u64 <= goal.get("step").as_u64().unwrap_or(0));
+    *goal.get("status") == "done" || *goal.get("status") != "pending" && has_come
+}
+
+fn waits_for_itself(queue: &Queue, goal: &Goal) -> bool {
+    let next = |id: &str| {
+        let after = queue
+            .goal(id)
+            .map_or(Vec::new(), |g| strings(g.get("after")));
+        let ids = after.iter().map(|dep| dep.split('@').next().unwrap());
+        ids.map(String::from).collect::<Vec<_>>()
+    };
+    let (mut left, mut seen) = (next(goal.id()), HashSet::new());
+    while let Some(id) = left.pop() {
+        if seen.insert(id.clone()) {
+            left.extend(next(&id));
+        }
+    }
+    seen.contains(goal.id())
+}
+
 fn state(goal: &Value) -> String {
     let state = goal["conditions"]["state"].as_str();
     state.unwrap_or_default().into()
@@ -881,4 +1218,38 @@ fn check_usage(before: Option<&Goal>, goal: &Goal) {
     assert_eq!(tokens(&asked), tokens(&expected));
     let lost = |(old, new): (&usage::Asked, &usage::Asked)| old.counted && !new.counted;
     assert!(!expected.iter().zip(&asked).any(lost));
+}
+
+/// 13. Cleaning up without a person takes nothing from a goal that is not over, and leaves the others as they are.
+fn check_tidying(event: &Event, before: &Queue, after: &Queue, config: &Config) {
+    use tidying::Next;
+    if let Event::Cleaned {
+        goal,
+        seen,
+        removed: true,
+        ..
+    } = event
+    {
+        let goal = before.goal(goal).unwrap();
+        assert!(matches!(goal.status(), Status::Done { .. }));
+        assert!(goal.stamp() == *seen, "another worktree is written off");
+    }
+    if let Event::Clean {
+        goal,
+        seen: Some(_),
+    } = event
+    {
+        assert_eq!(before.tidy_next(before.goal(goal).unwrap()), Next::Worktree);
+    }
+    let Event::Retire { goal: id, .. } = event else {
+        return;
+    };
+    let goal = before.goal(id).unwrap();
+    assert!(matches!(goal.status(), Status::Done { .. }));
+    assert!(goal.get("worktree").is_null() && !goal.get("cleaned_at").is_null());
+    assert_eq!(before.outlook(config).busy, after.outlook(config).busy);
+    let left: Vec<&Goal> = before.goals().iter().filter(|g| g.id() != id).collect();
+    assert_eq!(left, after.goals().iter().collect::<Vec<_>>());
+    let found = |queue: &Queue| problems::problems(&queue.to_json()).unwrap();
+    assert_eq!(found(before), found(after), "the queue has a new problem");
 }

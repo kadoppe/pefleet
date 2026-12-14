@@ -21,6 +21,8 @@ use pefleet::drivers::{
     Terminal, Worker, notify,
 };
 
+use serde_json::json;
+
 static STOP: AtomicBool = AtomicBool::new(true);
 const NAME: &str = "pf-a";
 const PROMPT: &str = "Do it. Declare with `a` and `0a1b`";
@@ -426,15 +428,89 @@ fn notification_that_hangs_is_cut_off() {
     };
     let begin = Instant::now();
     let herdr = troubled(Kind::Herdr, &stage, "*", HANGS);
-    notify(Some(&hangs), &*herdr, &limits, "title", "body");
-    notify(None, &*herdr, &limits, "title", "body");
+    let late = |shown: Result<(), String>| {
+        let why = shown.unwrap_err();
+        assert!(why.ends_with("s and was stopped"), "{why}");
+    };
+    late(notify(Some(&hangs), &*herdr, &limits, "title", "body"));
+    late(notify(None, &*herdr, &limits, "title", "body"));
     let rex = Rex {
         osascript: hangs,
         limits,
         ..stage.rex()
     };
-    rex.notify("title", "body");
+    late(rex.notify("title", "body"));
     assert!(begin.elapsed() < Duration::from_secs(30));
+}
+
+/// What a machine without a desktop does: nothing there shows a notification, or `notify-send` fails at once.
+#[test]
+fn a_terminal_says_why_a_notification_was_not_shown() {
+    let stage = Stage::new();
+    let missing = stage.dir.join("no-notify-send").display().to_string();
+    let fails = script(&stage.dir.join("fails"), "#!/usr/bin/env bash\nexit 3");
+    let failed = format!(
+        "{} failed with exit code 3",
+        stage.dir.join("fails").display()
+    );
+    let (mut rex, mut tmux) = (stage.rex(), stage.tmux());
+    for terminal in [&rex as &dyn Terminal, &tmux] {
+        let why = format!("there is no program {missing}");
+        assert_eq!(terminal.notify("title", "body"), Err(why.clone()));
+        assert_eq!(terminal.cannot_notify().unwrap().why, why);
+    }
+    rex.notify_send = fails.clone();
+    tmux.osascript = fails.clone();
+    for terminal in [&rex as &dyn Terminal, &tmux] {
+        assert_eq!(terminal.notify("title", "body"), Err(failed.clone()));
+        assert_eq!(terminal.cannot_notify(), None, "nobody has tried");
+    }
+
+    let herdr = stage.herdr();
+    assert_eq!(herdr.notify("title", "body"), Ok(()));
+    let herdr = troubled(Kind::Herdr, &stage, "notification*", "exit 3");
+    let why = herdr.notify("title", "body").unwrap_err();
+    assert!(why.ends_with(" failed with exit code 3"), "{why}");
+    // This answer is a success, as the schema of Herdr 0.9.5 has it.
+    let answers = |reason: &str| {
+        let answer = json!({"type": "notification_show", "shown": false, "reason": reason});
+        let quiet = format!("echo '{}'; exit", json!({"result": answer}));
+        let herdr = troubled(Kind::Herdr, &stage, "notification*", &quiet);
+        herdr.notify("title", "body")
+    };
+    for reason in ["disabled", "no_foreground_client"] {
+        let why = format!("Herdr has not shown it ({reason})");
+        assert_eq!(answers(reason), Err(why));
+    }
+    for reason in ["rate_limited", "busy"] {
+        assert_eq!(answers(reason), Ok(()), "{reason} passes");
+    }
+}
+
+/// The directory for short-lived files is that of the queue, and somebody may have moved it.
+#[test]
+fn herdr_shows_a_notification_without_a_place_for_its_answer() {
+    let stage = Stage::new();
+    let mut herdr = stage.herdr();
+    herdr.limits.scratch = stage.dir.join("gone");
+    assert_eq!(herdr.notify("title", "body"), Ok(()));
+    assert_eq!(stage.calls("notify.log"), ["title"]);
+}
+
+#[test]
+fn a_program_for_notifications_that_is_not_executable_is_not_called_missing() {
+    let stage = Stage::new();
+    let path = stage.dir.join("notify");
+    write(&path, "#!/bin/bash");
+    let why = format!("{} is not executable", path.display());
+    let shown = notify(
+        Some(&Program::new(&path)),
+        &stage.herdr(),
+        &stage.limits(),
+        "title",
+        "body",
+    );
+    assert_eq!(shown, Err(why));
 }
 
 // --- Herdr ------------------------------------------------------------------
@@ -805,10 +881,10 @@ fn rex_shows_notifications_with_the_desktop() {
         log.display()
     );
     rex.notify_send = script(&stage.dir.join("notify-send"), &record);
-    rex.notify("title", "body");
+    assert_eq!(rex.notify("title", "body"), Ok(()));
     assert_eq!(read(&log), "title|body|", "there is no osascript");
     rex.osascript = script(&stage.dir.join("osascript"), &record);
-    rex.notify("title", "body");
+    assert_eq!(rex.notify("title", "body"), Ok(()));
     assert!(read(&log).ends_with("|end run|title|body|"));
 }
 
@@ -837,7 +913,7 @@ const SENT_ONCE: Delivery = Delivery::Arrived { sends: 1 };
 
 #[test]
 fn tmux_says_what_is_missing_if_the_agent_does_not_report() {
-    let nothing = "nothing has reported it. Maybe it asks whether to trust the directory";
+    let nothing = "nothing has reported it. Maybe it shows its first-run screen, wants a login, or asks whether to trust the directory";
     let hooks = "no hook has reported. Maybe hooks are switched off (disableAllHooks, --bare, managed settings)";
     for (files, why) in [
         (&["no-hooks", "unlisted"][..], nothing),
@@ -1475,7 +1551,7 @@ fn orca_says_whether_it_runs_and_knows_the_repository() {
     assert_eq!(look(&orca), Look::Fine("Orca 1.4.0".into()));
     write(&stage.stub.join("orca-unknown"), "1");
     assert_eq!(why(&orca), format!("Orca does not know {dir}"));
-    write(&stage.stub.join("orca-down"), "");
+    write(&stage.stub.join("unreachable"), "");
     assert_eq!(why(&orca), "Orca is not running");
     let calls = stage.calls("orca-calls.log");
     let asks = |call: &String| call.starts_with("status ") || call.starts_with("worktree show ");
@@ -1487,7 +1563,7 @@ fn orca_says_whether_it_runs_and_knows_the_repository() {
     assert_eq!(why(&orca), "Orca does not answer");
     orca.program = Program::new("/no/orca");
     assert_eq!(why(&orca), "there is no program /no/orca");
-    fs::remove_file(stage.stub.join("orca-down")).unwrap();
+    fs::remove_file(stage.stub.join("unreachable")).unwrap();
     let t = troubled(Kind::Orca, &stage, "'worktree show'*", "exit 1");
     let look = t.look(&Probe {
         scratch: &stage.dir,
@@ -1581,7 +1657,7 @@ fn orca_types_nothing_if_the_shell_would_get_it() {
 fn orca_that_is_not_running_does_not_say_that_the_worker_is_gone() {
     let stage = Stage::new();
     let (orca, place) = in_orca(&stage);
-    let down = stage.stub.join("orca-down");
+    let down = stage.stub.join("unreachable");
     write(&down, "");
     assert_eq!(orca.state(&at(&place)), Presence::NoAnswer);
     assert_eq!(orca.read(&at(&place)), None);

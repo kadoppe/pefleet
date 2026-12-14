@@ -2,7 +2,7 @@
 //! order, with facts that are good or bad, and lets people act in between.
 
 use super::{NOW, Rng, gated_queue, landing_queue, pending_queue};
-use pefleet_kernel::event::{Asked, CheckResult, Stop};
+use pefleet_kernel::event::{Asked, CheckResult, Spot, Stop};
 use pefleet_kernel::*;
 use serde_json::{Value, json};
 use std::num::NonZeroUsize;
@@ -54,6 +54,7 @@ impl Player {
             max_parallel: 1 + rng.below(3),
             park_holds: rng.chance(60),
             watch_secs: 50,
+            dialog_secs: [0, 60, 180][rng.below(3)],
             max_errands: 1 + rng.below(2),
             approve_if: rng.chance(90),
             ..Config::default()
@@ -328,13 +329,24 @@ impl Player {
                 });
                 if accepting {
                     let (answer, message) = (self.check_answer(), "look here".into());
-                    let why = Over::Answered { answer, message };
+                    let why = Over::Answered {
+                        answer,
+                        message,
+                        commit: self.commit(),
+                    };
                     return Some(Event::CheckOver { goal, run, why });
                 }
+                // Such a step is seldom reached before the end, so people also have to look when nothing goes wrong.
+                let step = self.queue.goal(&goal).and_then(Goal::cur_step);
+                let returns = step.is_some_and(|s| !s.get("gate_again_min").is_null());
+                let answer = match returns && self.rng.chance(25) {
+                    true => Answer::Person,
+                    false => self.check_answer(),
+                };
                 Event::CheckAnswered {
                     goal,
                     run,
-                    answer: self.check_answer(),
+                    answer,
                     message: "look here".into(),
                     token,
                     commit: self.commit(),
@@ -369,9 +381,11 @@ impl Player {
                 token,
                 sender: 1,
             },
-            Effect::RemoveWorktree { goal, .. } => Event::Cleaned {
+            Effect::RemoveWorktree { goal, tidying, .. } => Event::Cleaned {
                 goal,
+                seen,
                 removed: self.rng.chance(70),
+                why: tidying.then(|| "a file".into()),
             },
             Effect::RunConditions { .. }
             | Effect::Notify { .. }
@@ -461,7 +475,7 @@ impl Player {
                     sender_alive,
                     arrived,
                 });
-            } else if goal.is_busy() {
+            } else if goal.is_busy() || goal.goes_back_at().is_some() {
                 can.push(Event::Observed {
                     goal: id,
                     seen,
@@ -590,6 +604,21 @@ impl Player {
                     arrived: None,
                 }
             }
+            Status::Done { .. } if !goal.get("cleaned_at").is_null() && self.rng.chance(80) => {
+                Event::Retire { goal: id, seen }
+            }
+            Status::Done { .. } if self.rng.chance(60) => match self.rng.below(5) {
+                0 => Event::Keep {
+                    goal: id,
+                    seen,
+                    why: "a file".into(),
+                },
+                1..3 => Event::Retire { goal: id, seen },
+                _ => Event::Clean {
+                    goal: id,
+                    seen: Some(seen),
+                },
+            },
             Status::Gate { .. } if self.rng.chance(80) && goal.asks_conditions() => {
                 match goal.conditions()? {
                     Conditions::Asking { .. } if self.rng.chance(90) => return None,
@@ -651,6 +680,10 @@ impl Player {
         if self.rng.chance(10) {
             let on = self.rng.chance(75);
             return Some(Event::Urgent { goal: id, on });
+        }
+        let often = if self.calm { 5 } else { 20 };
+        if self.rng.chance(often) {
+            return self.change();
         }
         let by = Origin {
             source: "human".into(),
@@ -730,7 +763,10 @@ impl Player {
                 },
                 1 => Event::Reset { goal: id },
                 2 => self.adopt(),
-                _ => Event::Clean { goal: id },
+                _ => Event::Clean {
+                    goal: id,
+                    seen: None,
+                },
             },
             _ if self.calm && self.rng.chance(90) => return None,
             _ => match self.rng.below(8) {
@@ -754,7 +790,133 @@ impl Player {
                 json!([{"name": "land", "prompt": "p", "resources": ["port"], "past_limit": true}]);
         }
         let goal = goal.as_object().unwrap().clone();
-        Event::Add { goal }
+        let place = self.rng.chance(50).then(|| self.spot()).flatten();
+        Event::Add { goal, place }
+    }
+
+    /// A place in the queue, possibly a senseless one
+    fn spot(&mut self) -> Option<Spot> {
+        match self.rng.chance(40) {
+            true => Some(Spot::First),
+            false => Some(Spot::AheadOf(self.any_goal()?.id().into())),
+        }
+    }
+
+    /// A person changes a goal in any way, also one that makes no sense.
+    pub fn change(&mut self) -> Option<Event> {
+        let goal = self.any_goal()?.id().to_string();
+        let (mut after, mut not_after, mut prompt, mut place) = Default::default();
+        let mut steps = None;
+        let kinds = match self.rng.chance(80) {
+            true => vec![self.rng.below(6)],
+            false => vec![0, 1, 2, 3, 4],
+        };
+        for kind in kinds {
+            match kind {
+                0 => {
+                    after = (0..1 + self.rng.below(2))
+                        .filter_map(|_| self.dependency())
+                        .collect()
+                }
+                1 => {
+                    let all = self.queue.goal(&goal)?.get("after").clone();
+                    let all = all.as_array().cloned().unwrap_or_default();
+                    let known = all.iter().filter(|_| self.rng.chance(60));
+                    let known = known.map(|dep| dep.as_str().unwrap().split('@').next().unwrap());
+                    not_after = known.map(String::from).collect();
+                }
+                2 => prompt = Some(format!("prompt {}", self.rng.below(3))),
+                3 => place = self.spot(),
+                _ => steps = Some(self.pipeline(&goal)),
+            }
+        }
+        Some(Event::Change {
+            goal,
+            after,
+            not_after,
+            prompt,
+            place,
+            steps,
+            pipeline: "other".into(),
+        })
+    }
+
+    /// The steps of a goal with a few differences, as if somebody had changed its pipeline
+    fn pipeline(&mut self, goal: &str) -> Value {
+        let goal = self.queue.goal(goal).unwrap();
+        let steps = goal.get("steps").clone();
+        // Few goals wait, and the step that one waits for is the interesting one.
+        let waits_for = waits(goal).then(|| goal.step_idx());
+        let mut steps = match steps.as_array() {
+            Some(steps) if !steps.is_empty() => steps.clone(),
+            _ => vec![json!({"name": "only", "prompt": "p"})],
+        };
+        for _ in 0..1 + self.rng.below(2) {
+            let here = waits_for.filter(|i| *i < steps.len() && self.rng.chance(80));
+            let i = here.unwrap_or_else(|| self.rng.below(steps.len()));
+            let name = ["docs", "tidy", "look"][self.rng.below(3)];
+            let resource = ["db", "port", "api"][self.rng.below(3)];
+            let hold = self.rng.chance(50);
+            let new = match name {
+                "look" => json!({"name": name, "type": "gate", "hold": hold}),
+                _ => json!({"name": name, "prompt": "p", "resources": [resource]}),
+            };
+            match self.rng.below(5) {
+                0 if steps.len() > 1 => {
+                    steps.remove(i);
+                }
+                0 | 1 => steps.insert(i, new),
+                2 => steps.push(new),
+                3 => steps[i]["resources"] = json!([resource]),
+                _ => {
+                    let other = self.rng.below(steps.len());
+                    steps.swap(i, other);
+                }
+            }
+        }
+        json!(steps)
+    }
+
+    fn dependency(&mut self) -> Option<String> {
+        if self.rng.chance(5) {
+            return Some("nobody".into());
+        }
+        let goal = self.any_goal()?;
+        if self.rng.chance(50) {
+            return Some(goal.id().into());
+        }
+        let step = goal.step(self.rng.below(goal.step_count()))?.name();
+        Some(format!("{}@{step}", goal.id()))
+    }
+
+    /// A person changes the pipeline of a goal that waits for its next step, or for a new worker.
+    pub fn turn_about_waiting_steps(&mut self) -> Option<Turn> {
+        self.other_steps(waits)
+    }
+
+    /// A person changes the pipeline of a goal while the conditions of its gate are asked.
+    pub fn turn_about_asked_steps(&mut self) -> Option<Turn> {
+        self.other_steps(Goal::asks_conditions)
+    }
+
+    fn other_steps(&mut self, of: fn(&Goal) -> bool) -> Option<Turn> {
+        let mut goals = self.queue.goals().iter();
+        let goal = goals.find(|g| of(g))?.id().to_string();
+        let steps = Some(self.pipeline(&goal));
+        Some(self.play(Event::Change {
+            goal,
+            after: Vec::new(),
+            not_after: Vec::new(),
+            prompt: None,
+            place: None,
+            steps,
+            pipeline: "other".into(),
+        }))
+    }
+
+    pub fn turn_about_a_change(&mut self) -> Option<Turn> {
+        let event = self.change()?;
+        Some(self.play(event))
     }
 
     pub fn adopt(&mut self) -> Event {
@@ -765,11 +927,15 @@ impl Player {
                       {"name": "review", "type": "gate", "hold": self.rng.chance(50), "watch": ["w/one"], "approve_if": ["gate/one"]},
                       {"name": "land", "prompt": "p", "resources": ["port"], "past_limit": true}],
         });
+        let at = self.rng.below(3);
+        let why = self.rng.chance(40).then(|| "look at it first".to_string());
+        let (note, park) = if at == 1 { (why, None) } else { (None, why) };
         Event::Adopt {
             goal: goal.as_object().unwrap().clone(),
-            at: self.rng.below(3),
+            at,
             commit: "c0ffee".into(),
-            park: self.rng.chance(40).then(|| "look at it first".into()),
+            park,
+            note,
             asked: ["k2", "k1", "k2"][..self.rng.below(4)]
                 .iter()
                 .map(|key| Asked {
@@ -922,4 +1088,10 @@ fn goal_of(effect: &Effect) -> Option<&str> {
         | Effect::Reply(_)
         | Effect::RemoveState { .. } => None,
     }
+}
+
+/// Does a goal wait for its turn at a step, or for a worker in the place of the one that it has lost?
+fn waits(goal: &Goal) -> bool {
+    let lost = *goal.get("status") == "pending" && !goal.get("token").is_null();
+    lost || *goal.get("status") == "waiting"
 }

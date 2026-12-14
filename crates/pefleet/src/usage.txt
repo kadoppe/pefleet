@@ -12,6 +12,7 @@ Usage: pefleet <command> [arguments]
                              --copy PATH         --setup CMD    --backend {{terminals}}
                              --branch NAME       --agent-args ARGS
                              --ask-person        no gate opens without a person, whatever its conditions say
+                             --first             put it ahead of all others, or with --ahead-of ID, of one
                            --after, --resources, --artifact and --copy add up when they are repeated.
                            Any other option can be given only once
   adopt <id> <prompt> --branch NAME --at STEP [...]
@@ -20,6 +21,7 @@ Usage: pefleet <command> [arguments]
                              --worktree PATH     a worktree that exists
                              --agent NAME|PANE   a running agent of Herdr that works in it
                              --park REASON       park it there instead of going on
+                             --note TEXT         at a gate: what the person has to decide
                              --base-commit SHA   where the branch started
                              --asked WATCHER=KEY an errand that was tried before (repeatable)
                              and from add: --resources --timeout-min --cwd --base --copy --setup
@@ -31,7 +33,7 @@ Usage: pefleet <command> [arguments]
   next                     print the goals that could start or resume now, whether or not a slot is free
   tick                     run a single round
   start                    start the daemon in the background. It runs rounds until every goal is done. Goals at a
-                           gate, parked or watched keep it waiting
+                           gate, parked, watched or waiting to be merged keep it waiting
   run                      the same in the foreground
   stop                     stop the daemon (workers and the queue are left as they are)
   continue <id> [text]     resume a parked goal at the step where it stopped
@@ -42,16 +44,23 @@ Usage: pefleet <command> [arguments]
                            show which gates opened without a person, the newest last, also those of goals that
                            were removed
   gates                    print the goals waiting at a gate as JSON (for review tools)
-  state [--span 3h] [--work]
+  state [--span 3h] [--work] [--all]
                            print everything about the queue as one JSON object, for programs that show it. --span
                            is how far back its history goes. --work adds what the workers use their tools for,
-                           which can contain secrets
+                           which can contain secrets. --all prints a line for each queue of yours that a daemon
+                           has run for, if one runs or goals are open
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
-  top --from FILE [--still]
-                           show the state of a queue from FILE on the whole screen, and read FILE again each second.
-                           --still leaves out what moves only for decoration
+  insights [--since 24h|7d|"YYYY-MM-DD HH:MM"] [--until TIME] [--json]
+                           show what goals under way waited for in a period, who had it, and what may be worth a
+                           change. Without --since, it is about the last 24 hours
+  top [--all | --from FILE] [--no-text] [--still] [--ascii]
+                           show the queue on the whole screen, and keep up with it. Changes nothing. --no-text
+                           leaves out what the workers use their tools for, which can contain secrets. --still
+                           leaves out what moves only for decoration. --ascii uses only characters that every
+                           terminal has. --from shows what `state` has written to FILE.
+                           --all shows all queues as `state --all` does, and tab chooses one
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
                            The first call ends at once if goals wait already, later ones only for news
@@ -60,13 +69,25 @@ Usage: pefleet <command> [arguments]
   accept <id>              accept a parked goal that has met its conditions since, and move on
   urgent <id> [--off]      put a goal first, also if no slot is free, or no longer. Only a person decides that:
                            an agent uses it only when its person asks for it
+  change <id> [...]        change a goal that is in the queue. Options:
+                             --after a,b@STEP    wait for these too, before it starts
+                             --not-after a,b     no longer wait for these
+                             --prompt TEXT       another prompt, before it starts
+                             --pipeline NAME     steps from pipelines/NAME.json for what it has not begun
+                             --first             put it ahead of all others, or with --ahead-of ID, of one
+                           --after and --not-after add up when they are repeated
   done <id> / reset <id>   set a goal to done / to pending at its first step. Cancels an errand
-  rm <id>                  remove a goal (its worktree and branch are kept)
-  clean [id...]            remove the worktrees of finished goals (branches are kept)
+  rm <id>                  remove a goal (its worktree and branch are kept), or the notes of one that has left the queue
+  clean [id...]            remove the worktrees of finished goals. Ends those that pefleet does not see as merged
+  tidy                     clean up after all goals that are merged or cleaned, as each round does, and say
+                           why the others stay
   allow [VERSION]          show what the project brings for pefleet in .pefleet-project, or what is new in it, and use
                            it if you agree. With the full version that was shown, it does not ask
   orchestrate [words...]   start the session in which you talk to an agent about this queue, or resume it.
                            The words are arguments for the agent
+  extension new NAME [--watch] [--python]
+                           create a check in extensions/ that works at once, for you to change. With --watch a
+                           watcher, and with --python in Python instead of bash
   extension run NAME|./FILE [...]
                            try a check or a watcher, and say what pefleet would do with its answer. Needs no goal,
                            and changes nothing of pefleet. The program itself runs for real, without a sandbox.

@@ -4,7 +4,7 @@
    ▁▅▇ ███ ▅██  a minute                                  ██████▆                                                                     ██████
    ███ ███ ███         0 ·······················▁▁▁▁▁▁····███████·····················································▂▆▆▆▆▆▄········▆██████·····▁▁▁▂
                          20m ago                          ▴                             ╵10m                                                      now
-┏─┤ LINE ├─────────────────────────────────────────────────────────────────────── each mark is a goal   ● at work  ○ waiting  ◆ needs you  ✖ parked ─┓
+┏─┤ LINE ├──────────────────────────────────────────────────────── each mark is a goal   ● at work  ○ waiting  ◆ needs you  ? at a dialog  ✖ parked ─┓
 │  design 0                impl 3                  suite 2                 review 1                land 2                  done 1                    │
 │                          ● ● ✖                   ○ ○                     ◆                       ● ○                           █            █      │
 │  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌  per 30 minutes            │
@@ -41,4 +41,4 @@
 │                                                                                     │ │ 14:29:51 import           starts impl                      │
 │                  ━━ design  ━━ impl  ━━ suite  ▒▒ review  ━━ land  ·· waiting  now  │ │ 14:29:56 search          bash     Run all ✅ tests         │
 ┗─────────────────────────────────────────────────────────────────────────────────────┛ ┗────────────────────────────────────────────────────────────┛
- [t] longer  [T] shorter  [m] move  [q] quit
+ [↑↓] select  [enter] open  [t] longer  [T] shorter  [m] move  [?] help  [q] quit

@@ -11,6 +11,7 @@ pub mod git;
 pub mod github;
 pub mod herdr;
 pub mod include;
+mod merges;
 pub mod orca;
 pub mod processes;
 pub mod program;
@@ -38,6 +39,11 @@ pub struct Place {
 impl Place {
     fn pane(&self) -> Option<&str> {
         self.pane.as_deref().filter(|pane| !pane.is_empty())
+    }
+
+    fn workspace(&self) -> Option<&str> {
+        let workspace = self.workspace.as_deref();
+        workspace.filter(|workspace| !workspace.is_empty())
     }
 }
 
@@ -131,7 +137,7 @@ pub struct Probe<'a> {
 
 /// The terminal did not answer, or not in a way that says anything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct NoAnswer;
+pub struct NoAnswer;
 
 /// How long a terminal may take for a call. Rounds look at one goal after the other, so one call that hangs would
 /// hold up all of them.
@@ -204,6 +210,18 @@ impl Look {
         let (why, repair) = (why.into(), repair.into());
         Look::Obstacle(Obstacle { why, repair })
     }
+}
+
+/// Is somebody logged in to the agent?
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Login {
+    /// Also with an API key or at another provider
+    Done,
+    Missing(Obstacle),
+    /// Nobody can tell from here.
+    Unknown,
+    /// The agent took too long, so it is better not to ask it again.
+    NoAnswer,
 }
 
 /// A program that an extension needs.
@@ -446,10 +464,21 @@ pub trait Terminal: Send + Sync {
     /// The process group of the agent itself.
     fn process_group(&self, worker: &Worker) -> Option<u32>;
 
+    /// Why closing the place of a worker would not be right, although the worker itself is gone or does nothing: somebody
+    /// else is at work there, or the worker is in another place by now.
+    fn stranger(&self, _worker: &Worker) -> Result<Option<String>, NoAnswer> {
+        Ok(None)
+    }
+
     /// Close a place by its workspace.
     fn close(&self, workspace: &str) -> bool;
 
-    fn notify(&self, title: &str, body: &str);
+    /// Show a notification. An error says in a few words why it may not have been seen. The same trouble has to give
+    /// the same words each time.
+    fn notify(&self, title: &str, body: &str) -> Result<(), String>;
+
+    /// What keeps it from showing notifications, if that is known without trying, such as a missing program
+    fn cannot_notify(&self) -> Option<Obstacle>;
 
     /// The command with which a person gets to see a worker, if the terminal does not show it by itself.
     fn how_to_look(&self, _place: &Place) -> Option<String> {
@@ -494,20 +523,44 @@ pub struct FoundAgent {
 }
 
 /// Show a notification with the user's own command, or else with the terminal of the setting, which
-/// need not be the one a goal runs in. Nobody learns whether it worked. The command may take as long as a question
-/// to a terminal.
+/// need not be the one a goal runs in. The command may take as long as a question to a terminal. The error is that of
+/// [`Terminal::notify`].
 pub fn notify(
     custom: Option<&Program>,
     terminal: &dyn Terminal,
     limits: &Limits,
     title: &str,
     body: &str,
-) {
+) -> Result<(), String> {
     match custom {
-        Some(program) => {
-            program.finish(&[title, body], &limits.question());
-        }
+        Some(program) => tell(program, &[title, body], &limits.question()),
         None => terminal.notify(title, body),
+    }
+}
+
+/// Run a program that shows a notification. What it prints is not read: it may leave something running that goes on
+/// printing.
+fn tell(program: &Program, args: &[&str], probe: &Probe) -> Result<(), String> {
+    told(program, program.finish(args, probe), probe)
+}
+
+/// What the end of such a program says
+fn told(program: &Program, end: End, probe: &Probe) -> Result<(), String> {
+    let name = program.path.to_string_lossy();
+    match end {
+        End::Exited(0) => Ok(()),
+        End::TimedOut => Err(format!(
+            "{name} took longer than {}s and was stopped",
+            probe.limit.as_secs()
+        )),
+        // The exit code of a script can also mean that something in it is missing.
+        _ if program.find().is_none() => {
+            Err(match name.contains('/') && Path::new(&*name).exists() {
+                true => format!("{name} is not executable"),
+                false => not_found(&name),
+            })
+        }
+        end => Err(format!("{name} failed with exit code {}", end.code())),
     }
 }
 
@@ -545,9 +598,13 @@ pub trait Harness: Send + Sync {
     /// Is the agent there? Starts no session.
     fn look(&self, probe: &Probe) -> Look;
 
-    /// What nobody but a person can find out before the first goal: whether the agent is logged in, trusts the
-    /// directory and may do the work. Says where to look.
-    fn to_look_at(&self, dir: &Path) -> String;
+    /// Would an agent in this directory find a login? `main` is the main checkout of its repository, and `own_args` are
+    /// the arguments of all goals that count. Starts no session.
+    fn login(&self, dir: &Path, main: Option<&Path>, own_args: &str, probe: &Probe) -> Login;
+
+    /// What nobody but a person can find out before the first goal: whether the agent trusts the directory and may do
+    /// the work, and also whether it is logged in if that is not known. Says where to look.
+    fn to_look_at(&self, dir: &Path, login: &Login) -> String;
 
     /// The arguments of the setting, and after them those of the goal, so that these win.
     fn launch(&self, own_args: Option<&str>) -> LaunchSpec;
@@ -586,6 +643,18 @@ pub trait Harness: Send + Sync {
     /// The latest session with this name that was started in this directory and is none of the running ones.
     fn ended(&self, dir: &Path, name: &str, running: &[Running]) -> Option<String>;
 
+    /// The variable by which an agent of this kind tells its commands in which session they run. The programs that a
+    /// command of pefleet starts in turn do not get it: they may act for somebody else, and long after it.
+    fn session_variable(&self) -> Option<&'static str> {
+        None
+    }
+
+    /// The session that has run a command with these variables, if an agent of this kind says so. It goes into the log,
+    /// so it is on one line and without blanks.
+    fn asker(&self, _variable: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+        None
+    }
+
     /// How to start a session for a person, in this terminal. It gets nothing that is meant for workers.
     fn conversation(&self, conversation: &Conversation) -> (Program, Vec<String>);
 }
@@ -613,6 +682,14 @@ pub struct Call {
 /// How far the records of a session have been read. The default is the beginning.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mark(BTreeMap<PathBuf, u64>);
+
+impl Mark {
+    /// Is every file at least as far as it was then? If not, it is another file by now, and was read from its beginning.
+    pub fn is_after(&self, before: &Mark) -> bool {
+        let mut files = before.0.iter();
+        files.all(|(file, end)| self.0.get(file) >= Some(end))
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
@@ -683,8 +760,66 @@ pub trait Workspace: Send + Sync {
     /// `None` if there is nothing to say about branches and commits.
     fn inspect(&self, dir: &Path) -> Option<Inspection>;
 
+    /// Would something be lost with the directory, or is there another reason not to remove it? This changes nothing,
+    /// so that whoever has to end something else first can ask before that.
+    fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+
     /// Remove the directory, but not what is committed. Fails if something would be lost.
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+
+    /// Is the work of goals in the branch that it was meant for? One answer for each, in the same order, because
+    /// asking for all at once is much faster. Fails if nobody can tell.
+    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Landed>, String>;
+
+    /// Delete a branch whose work has landed. False if something has moved since the proof. Then, and if this fails,
+    /// the branch stays. `note` is for the record of the tool.
+    fn delete_branch(&self, repo: &Path, proof: &Proof, note: &str) -> Result<bool, String>;
+}
+
+/// The work of a goal, to find out what has become of it
+#[derive(Clone, Debug, Default)]
+pub struct Work {
+    pub branch: String,
+    /// The branch it is meant for
+    pub target: Option<String>,
+    /// What the branch was made from, as people call it. `None` if it was there before the goal
+    pub base: Option<String>,
+    /// The commit that the work started from
+    pub started: Option<String>,
+    /// Commits count as work only after this time.
+    pub since: i64,
+    /// The worktree, if there still is one
+    pub worktree: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Landed {
+    In(Proof),
+    /// Not merged, or in a way that cannot be proved
+    NotYet {
+        into: String,
+    },
+    /// The branch does not exist any more.
+    NoBranch,
+    /// Nobody can tell, for this reason.
+    Unknown(String),
+}
+
+/// What shows that the work on a branch is merged
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Proof {
+    pub branch: String,
+    pub commit: String,
+    /// The full name of a ref that contains the commit, and where that was then
+    pub target: String,
+    pub target_commit: String,
+    /// The target as people call it: `main`, `origin/main`
+    pub into: String,
+    /// Does anything show that somebody has committed to the branch for this goal? That it has moved does not: it
+    /// may only have caught up with the target.
+    pub has_commits: bool,
+    /// Why the branch cannot be deleted now, if somebody uses it
+    pub in_use: Option<String>,
 }
 
 /// What can be said about the place of a worker before it is made.
@@ -700,6 +835,21 @@ pub struct Foresight {
     pub cannot_commit: Option<Obstacle>,
     /// Is there a commit to make before the worker starts? Then nothing works without being able to.
     pub merges: bool,
+    /// What the branch starts from, as far as it is there now. `None` without branches, or if something is in the way.
+    pub from: Option<StartsFrom>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartsFrom {
+    /// The branch of the goal is there already.
+    Own,
+    /// The results of others: their positions in [`WorkspaceSpec::after`]. Those that are not there are left out.
+    Results(Vec<usize>),
+    Base {
+        base: String,
+        /// Is there more than one result, and merging them is switched off?
+        merging_off: bool,
+    },
 }
 
 impl From<Look> for Foresight {
@@ -710,6 +860,7 @@ impl From<Look> for Foresight {
             target: None,
             cannot_commit: None,
             merges: false,
+            from: None,
         }
     }
 }

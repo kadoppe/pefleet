@@ -1,6 +1,6 @@
 # The rules of pefleet as data
 
-Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller.
+Each case here says what one event does to a queue or, in `views.json` and `problems.json`, what a queue means to the caller. `insights.json` says what a history means.
 The cases belong to no programming language, so that another implementation can run them too. In this repository, `crates/pefleet-kernel/tests/spec.rs` does.
 
 Three rules that are easy to miss:
@@ -8,12 +8,12 @@ Three rules that are easy to miss:
 - The result of a launch is dropped if a person has used `done` or `reset` in the meantime.
 - A refused `accept` changes nothing, not even the warnings of the checks that had already run.
 - If a key of any goal has a value of the wrong type, or two goals have the same ID, most events are refused. `finish`, `reset` and `remove` always work,
-  and what a launch or `clean` reports needs only its own goal to be readable.
+  and what a launch or a removed worktree (`cleaned`) reports needs only its own goal to be readable.
   So does `check_over`, and not even that if nobody needs the check any more.
 
 ## A case
 
-Every file except `states.json`, `views.json` and `problems.json` is an array of cases:
+Every file except `states.json`, `views.json`, `problems.json` and `insights.json` is an array of cases:
 
 ```json
 {
@@ -34,9 +34,11 @@ Every file except `states.json`, `views.json` and `problems.json` is an array of
 | `queue` | `queue.json` before the event |
 | `change` | For each goal that changes: `set` has the whole new value of a key, `unset` the keys that are gone |
 | `added`, `removed` | Whole goals that were added at the end, and the IDs of those that were removed |
+| `order` | The IDs of all goals afterwards, if they are in another order. Without it the order has to stay |
 | `top` | The whole new value of each key beside `goals` that changes. `remove` keeps the approvals by conditions there, in `opened`, with the ID and the `repo` of the goal |
 | `do` | What has to be done after the queue was written, in this order |
 | `moves` | What `history.jsonl` gets, in this order. Cases that do not name it say nothing about it. See [below](#timesjson) |
+| `own` | Whether the event is a command, so that whoever gave it has read what went into the log. Cases that do not name it say nothing about it |
 | `refuse` | In place of the keys above, from `change` on: the event is refused, and the queue stays as it is |
 
 Everything that is not named stays the same. So a case without `change` expects an unchanged queue.
@@ -50,7 +52,7 @@ Numbers are equal if their values are (`1` and `1.0`). The order of the keys in 
 
 An event is an object with `type`. `src/event.rs` in the crate describes the fields of each one.
 
-Some events answer something that took time, such as a launch or a check, or are commands that look something up first (`approve`, `accept`, `remove`). They carry `seen`, which describes the goal at the time when that began:
+Some events answer something that took time, such as a launch or a check, or are commands that look something up first (`approve`, `accept`, `remove`). `cleaned`, `keep` and `retire`, which belong to cleaning up, do too, and `clean` if no person asked for it. They carry `seen`, which describes the goal at the time when that began:
 
 ```json
 ["running", "t1", null, null, null, false]
@@ -67,6 +69,11 @@ the record goes away, and the log says so. Nothing else happens.
 
 `urgent` carries no `seen` either, because it is about no state of the goal. `urgent.json` has the cases about it, and about the order and the limit with such a goal.
 
+`change` carries no `seen`, because a person does not answer anything with it. Whoever gets the lock first wins. `change.json` has the cases about it.
+
+`slept` is about no goal. It says for how many seconds the machine was asleep, and the key `slept` of the queue keeps that. Every limit for a worker or a check leaves that time out,
+and those for a person do not. `sleep.json` has the cases about it.
+
 `conditions_answered` carries no `seen` either. It carries `gate`, `since` (the `gate_since` of the stop) and `sender`. If the record in `conditions` is not the one of that stop and
 that sender, or is not `asking` any more, the answer is `stale`.
 
@@ -82,6 +89,8 @@ This file is about the programs that can open a gate in the place of a person: `
 | `person` | The gate is up to a person, and `why` says why. `name` is the condition that did not agree, if it was one |
 
 There is no way back from `person`.
+
+A gate with `look` is always up to a person. `park.json` has the cases about that key: what a check with the answer `person` has asked about, and how a goal that nobody looks at goes back to its gate.
 
 ## `times.json`
 
@@ -127,18 +136,25 @@ and at least one of these:
 |---|---|
 | `duty` | For each goal named: what its current request demands of the worker. `push` and `any_branch` say what the worker may do. `name` is the step, or the gate during an errand. `timeout_min` is `null` if the default setting applies |
 | `may_stray` | For each goal named: may its worktree be on another branch than that of the goal by now? |
+| `tidy_next` | For each goal named: what cleaning up has to do next. `worktree` and `entry` are what may go, `nothing` is for goals that it leaves alone, `adopted` for work that was taken over. An object says why not now: `later` with the reason, or `needed` with the goals that name this one in `after` |
+| `branch_use` | For each goal named: which other goal uses its branch, `unfinished` or `done` |
+| `approved_at_the_end` | For each goal named: was the approval of a person its end, with nothing after it? |
+| `may_have_pushed` | For each goal named: was a step that it got to allowed to push? |
+| `kept_for_now` | For each goal named: was cleaning up tried too short a time ago to try it again? |
 | `watch_order` | The goals whose watchers are due, in the order in which to look at them |
 | `claimable` | The goals that can start or resume as far as resources go, in the order of the line. This does not count slots |
 | `waits_for` | For each goal named that has not started or waits for its turn: what it waits for, as `list` shows it. Empty if the next round starts it |
 | `waits` | For each goal named: the same as objects, as `pefleet state` prints them. `waits_for` has a text only once, for example if a goal waits behind the same one for two resources |
+| `for_person` | For each goal named: what it waits for that only a person can do, and since when: `dialog`, `gate`, `park` or `ready`, with a time or `null`. The whole is `null` if there is nothing |
+| `gate_note` | For each goal named: what there is to say to the person at its gate. First what somebody has noted who took the work over, if it is about this stop, then the `note` of the step |
 | `holds_up` | For each goal named: the others that cannot go on before it does, also because of goals in between. In the order of the queue |
 | `order` | The goals that wait for their turn, the next one first, without those that need something that only a person can free. Others have to come first for some of them, or a slot is missing |
 | `bottleneck` | What most goals in line wait for in the end, as `pefleet state` prints it, or `null` |
 | `next_check` | The goal whose check begins next, or `null` |
-| `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. The main README explains the keys |
+| `times` | For each goal named: where its time went up to `now`, as `pefleet times --json` prints it. [docs/REPORTS.md](../docs/REPORTS.md#where-the-time-goes) explains the keys |
 | `usage` | For each goal named: with these `answers` about its requests, is its record `complete`, and what have its `steps` used? `null` stands for unknown |
 | `openings` | The gates that have opened without a person, the newest last: the goal, the gate, the time, and the status that the goal has now, or `null` if it has been removed |
-| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done and a gate whose conditions have not answered yet, `waiting_for_a_person` the other goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
+| `outlook` | What the daemon goes by at the end of a round: `busy` counts what gets on without a person, including a check that still runs for a goal that is done, a gate whose conditions have not answered yet, and a parked goal that goes back to its gate if nobody looks, `waiting_for_a_person` the other goals at a gate and the parked ones, and `summary` is for the log. Done goals that are still watched are not counted, although the daemon goes on for them too. The caller has to look for those itself |
 
 ## `problems.json`
 
@@ -149,6 +165,22 @@ This file is about what is wrong with a queue. Each case has `name`, `queue` and
 | `problems` | The lines that `check` prints, in this order. As long as there are any, no round runs and no goal is added. `null` if the queue is too far from what is expected to look for them |
 | `branch_clashes` | The lines about goals that would work on the same branch. Only `add` and `check` report these |
 | `unreadable` | Why most commands refuse the queue, whether or not `check` finds problems: a key has a value of the wrong type, or something in the array is no goal at all. This is the text of the kernel. The executable puts "cannot read queue.json: " before it if it does not begin with that. A case without it expects that they accept the queue, if its `problems` are empty |
+
+## `insights.json`
+
+This file is about what follows from `history.jsonl`. Each case has a `name`, the `lines` of the history, and `looks`: what is found when somebody looks at a period.
+
+A line is an object as in the file, or short: `[100, "a", "launch", "one", "starting"]` has `at`, `goal`, `event`, `step` and `state`. A sixth entry is an object with other keys, such as `commit` or `ready`.
+`index`, `of`, `gate` and `resources` come from the `steps` of the case, and `was` and `since` from the line before about this goal, unless the sixth entry has them. What is nowhere is `null`.
+
+| Key of a look | Meaning |
+|---|---|
+| `from`, `to` | The period |
+| `config` | As above |
+| `goals` | The goals in the queue as it is now. One without `steps` has those of the case. Can be missing |
+| `as_of` | When the queue was read. What the history says after that is right, and not the queue. If it is missing, that is all of the history |
+| `expect` | What `pefleet insights --json` prints. Keys that are not named here are not compared, but an array has to have all of its entries |
+| `causes` | The causes that are worth a line of their own, and the seconds of all others |
 
 ## Do the cases notice a broken rule?
 

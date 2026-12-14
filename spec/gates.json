@@ -382,6 +382,7 @@
       ]
     },
     "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "own": true,
     "change": {
       "a": {
         "set": {
@@ -612,6 +613,7 @@
       ]
     },
     "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "abc"},
+    "own": true,
     "change": {
       "a": {
         "set": {
@@ -1104,5 +1106,96 @@
     "queue": {"goals": []},
     "event": {"type": "reject", "goal": "zzz", "text": "x", "by": {"source": "human", "via": "cli"}},
     "refuse": {"kind": "no", "text": "zzz is neither at a gate nor parked (status: none)"}
+  },
+  {
+    "name": "approved after it came back from a later step: what the worker added is approved too",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "token": "t1",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate", "hold": true},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "gate_since": 9000,
+          "released": true
+        }
+      ]
+    },
+    "event": {
+      "type": "approve",
+      "goal": "a",
+      "by": {"source": "human", "via": "cli"},
+      "commit": "tip"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [{"gate": "review", "at": 10000, "source": "human", "via": "cli"}],
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 10000, "commit": "tip"}}
+        },
+        "unset": ["gate_since", "released", "look"]
+      }
+    },
+    "do": [
+      {"log": "APPROVE a: approved 2/3 review"},
+      {"reply": "a: the next round starts step 3/3 land (use run or tick if no daemon is running)"}
+    ]
+  },
+  {
+    "name": "rejected after it came back from a later step",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "token": "t1",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "gate_since": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "reject",
+      "goal": "a",
+      "text": "again",
+      "by": {"source": "human", "via": "cli"}
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 0,
+          "nudges": 0,
+          "feedback": [{"step": "impl", "from": "review", "text": "again", "at": 10000, "source": "human", "via": "cli"}]
+        },
+        "unset": ["gate_since", "look"]
+      }
+    },
+    "do": [
+      {"log": "REJECT a: sent back to step 1/3 impl"},
+      {"reply": "a: the next round resumes it with your feedback (use run or tick if no daemon is running)"}
+    ]
   }
 ]

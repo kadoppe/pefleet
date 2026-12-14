@@ -1,0 +1,24 @@
+ pefleet   slots 6/6   suite dark-mode   land dark-mode                    22:48
+
+ NEEDS YOU 1
+  dark-mode        ●●●!   land            17s  holds up 18
+     parked: check trunk/land: Look again, then use accept to land it, or rejec~
+
+ RUNNING 6
+  tax-rules        ◐○◇○   impl            26m
+  catalog          ◐○◇○   impl            22m
+  faq              ◐○○◇○  design          11m   quiet 4m
+  mail-queue       ◐○◇○   impl             6m   quiet 3m
+  old-prices       ◐○◇○   impl             2m
+  map              ◐◇     design          11s
+
+ WAITING 10   for suite, which dark-mode holds (parked)
+  stock-on-demand  cart  tags  news  search  images  export  login  vouchers
+  gift-cards
+
+ NEXT 12   each after another goal
+  price-list  wish-list  delivery-times  orders  help-page  password-change
+  offers  order-emails  invoices  analysis  stores  shop-calendar
+
+ 22:48 dark-mode parked   22:47 cart approved   22:45 cart at a gate
+ ↑↓ select   enter open   ? help   q quit

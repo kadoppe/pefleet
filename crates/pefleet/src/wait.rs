@@ -4,6 +4,9 @@
 //! else, and a goal that has left its gate again is not at it any more in the queue. Only the kind,
 //! the goal and a few fixed words after them count. The rest is passed on as it is. docs/PATTERN.md has more on this.
 //!
+//! What a command of the caller has decided is left out, because the caller has read it already. The log says whose
+//! command it was, if that is known.
+//!
 //! It changes neither the queue nor the log, and takes no lock. Its own file says how far it has read.
 
 use std::fs::{self, File};
@@ -12,12 +15,12 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use pefleet_kernel::text::{fmt_secs, one_line};
-use pefleet_kernel::{Goal, Queue, Status, Time};
+use pefleet_kernel::text::{AT_DIALOG, fmt_secs, one_line};
+use pefleet_kernel::{ForPerson, Goal, Queue, Status, Time};
 use serde_json::{Value, json};
 
 use crate::daemon;
-use crate::engine::{Engine, Failure, complain, local_time, now, seconds};
+use crate::engine::{ASKED_BY, Engine, Failure, complain, local_time, now, seconds};
 
 const POSITION: &str = "wait.json";
 /// Without this, the first call looks as if `wait` always printed all of that and ended.
@@ -53,10 +56,12 @@ pub fn wait(engine: &Engine, limit: Option<Duration>, json: bool) -> Result<(), 
         // If this process is stopped before anything happens, the next one goes on from here.
         position.save(&file)?;
     }
+    // A program can have inherited the session of an agent and tell somebody else, so it gets everything.
+    let me = if json { None } else { engine.asker() };
     let patience = engine.settings.tick.saturating_mul(ROUNDS_GONE);
     let patience = patience.min(GONE_AT_MOST).as_secs() as Time;
     loop {
-        let mut events = position.news(log)?;
+        let mut events = position.news(log, me.as_deref())?;
         let daemon = daemon::running(home).is_some();
         if daemon {
             position.gone_since = None;
@@ -161,18 +166,22 @@ impl Position {
         Ok(String::from_utf8_lossy(&bytes[from..end]).into_owned())
     }
 
-    fn news(&mut self, log: &Path) -> Result<Vec<Event>, String> {
+    /// What is new, without what the commands of `me` have decided
+    fn news(&mut self, log: &Path, me: Option<&str>) -> Result<Vec<Event>, String> {
         let mut events = Vec::new();
-        for (at, entry) in entries(&self.lines(log)?) {
-            if entry.starts_with("RUN started") {
+        for Entry { at, text, asker } in entries(&self.lines(log)?) {
+            if me.is_some() && asker.as_deref() == me {
+                continue;
+            }
+            if text.starts_with("RUN started") {
                 self.gone_since = None;
                 self.told_gone = false;
             }
             // The daemon ends right after this, which is no more news.
-            if entry.starts_with("RUN finished") {
+            if text.starts_with("RUN finished") {
                 self.told_gone = true;
             }
-            events.extend(Event::of(at, &entry));
+            events.extend(Event::of(at, &text));
         }
         Ok(events)
     }
@@ -201,10 +210,17 @@ fn line_ends(bytes: &[u8]) -> impl DoubleEndedIterator<Item = usize> {
         .map(|(at, _)| at + 1)
 }
 
-/// The entries of the log with their times. A text with line breaks takes several lines, of which only the first
-/// one begins with the time.
-fn entries(lines: &str) -> Vec<(Time, String)> {
-    let mut entries: Vec<(Time, String)> = Vec::new();
+struct Entry {
+    at: Time,
+    text: String,
+    /// Who gave the command that led to it, if it was one and that is known
+    asker: Option<String>,
+}
+
+/// The entries of the log. A text with line breaks takes several lines, of which only the first one begins with the
+/// time.
+fn entries(lines: &str) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
     for line in lines
         .lines()
         .map(str::trim_end)
@@ -212,9 +228,20 @@ fn entries(lines: &str) -> Vec<(Time, String)> {
     {
         let timed = line.split_at_checked(19);
         let timed = timed.and_then(|(time, rest)| Some((seconds(time)?, rest.strip_prefix(' ')?)));
+        let asker = timed.and_then(|(_, text)| text.strip_prefix(ASKED_BY));
         match (timed, entries.last_mut()) {
-            (Some((at, text)), _) => entries.push((at, text.into())),
-            (None, Some((_, entry))) => *entry += &format!(" {line}"),
+            // The entry before it may have been read by an earlier call, which has told it then.
+            (Some(_), before) if asker.is_some() => {
+                if let Some(before) = before {
+                    before.asker = asker.map(String::from);
+                }
+            }
+            (Some((at, text)), _) => entries.push(Entry {
+                at,
+                text: text.into(),
+                asker: None,
+            }),
+            (None, Some(entry)) => entry.text += &format!(" {line}"),
             (None, None) => {}
         }
     }
@@ -264,6 +291,8 @@ impl Event {
             "GATE" => "gate",
             "OPEN" => "opened",
             "PARK" => "park",
+            "KEEP" => "kept",
+            "DIALOG" => "dialog",
             "READY" => "ready",
             "DONE" => "done",
             // A person has taken it over in this state.
@@ -280,7 +309,7 @@ impl Event {
         Some(Event::new(event, goal, at, text))
     }
 
-    /// What outside programs get. The README says what the keys mean, and promises that this stays so.
+    /// What outside programs get. docs/OPERATING.md says what the keys mean, and promises that this stays so.
     fn json(&self) -> Value {
         json!({"event": self.event, "goal": self.goal, "at": self.at, "text": self.text})
     }
@@ -318,20 +347,28 @@ fn print(events: &[Event], json: bool) -> Result<(), String> {
 /// The goals that wait for a person now, as if they had just begun to
 fn waiting(queue: &Queue, now: Time) -> Vec<Event> {
     let event = |goal: &Goal| {
-        let (event, since, text) = match goal.status() {
-            // Not yet, or not at all
-            Status::Gate { .. } if goal.asks_conditions() => return None,
-            Status::Gate { .. } => {
+        let (what, since) = goal.for_person()?;
+        let (event, text) = match what {
+            // No event tells the end of an errand, so this has to say what comes after it.
+            ForPerson::Dialog if matches!(goal.status(), Status::Gate { .. }) => {
+                let gate = goal.step_label();
+                let text = format!(
+                    "{AT_DIALOG}. After its errand, the goal still waits for a person at {gate}"
+                );
+                ("dialog", text)
+            }
+            ForPerson::Dialog => ("dialog", AT_DIALOG.into()),
+            // Also during an errand, for the same reason
+            ForPerson::Gate => {
                 let text = format!("waiting for a person at {}", goal.step_label());
-                ("gate", "gate_since", text)
+                ("gate", text)
             }
-            Status::Park { .. } => {
+            ForPerson::Park | ForPerson::Ready => {
                 let reason = one_line(goal.text("park_reason").unwrap_or_default());
-                ("park", "parked_at", reason.trim_end().into())
+                ("park", reason.trim_end().into())
             }
-            _ => return None,
         };
-        let at = Some(goal.int(since)).filter(|at| *at > 0).unwrap_or(now);
+        let at = since.filter(|at| *at > 0).unwrap_or(now);
         Some(Event::new(event, Some(goal.id()), at, text))
     };
     queue.goals().iter().filter_map(event).collect()
@@ -363,7 +400,7 @@ mod tests {
         let events = entries(log);
         let events = events
             .into_iter()
-            .filter_map(|(at, entry)| Event::of(at, &entry));
+            .filter_map(|entry| Event::of(entry.at, &entry.text));
         events.map(|e| (e.event, e.goal, e.text)).collect()
     }
 
@@ -409,6 +446,7 @@ mod tests {
                 Some("a"),
                 "2/3 look without a person at 3f2a9c1 (gate/small)",
             ),
+            ("DIALOG a: it asks", "dialog", Some("a"), "it asks"),
             ("WARN a: careful", "warning", Some("a"), "careful"),
             (
                 "ERROR a: watching the goal crashed: x",
@@ -422,6 +460,12 @@ mod tests {
                 None,
                 "starting goals crashed: x",
             ),
+            (
+                "ERROR the queue cannot be used: cannot get the lock x (y)",
+                "error",
+                None,
+                "the queue cannot be used: cannot get the lock x (y)",
+            ),
         ] {
             let line = format!("2026-12-13 20:27:29 {entry}\n");
             let expected = (event, goal.map(String::from), text.to_string());
@@ -429,12 +473,14 @@ mod tests {
         }
         for entry in [
             "NUDGE a: PARK b: x",
+            "INFO a: the dialog is gone after 2m05s",
             "CHECK a: tests: GATE b: x",
             "ERRAND a: from ci (k): failed: x",
             "ERRAND a: done",
             "ADOPT a: at 3/3 two (waiting), branch x",
             "MARK a: set to pending by a person",
             "URGENT a: marked by a person",
+            "COMMAND from claude:x",
             "VERDICT a: approved gate review (by x, y)",
             "RUN started (up to 2 goals, every 20s)",
             "",
@@ -456,5 +502,24 @@ mod tests {
         let at = seconds("2026-12-13 20:27:29").unwrap();
         assert_eq!(local_time(at), "2026-12-13 20:27:29");
         assert_eq!(seconds("2026-12-13 20:27:2x"), None);
+    }
+
+    #[test]
+    fn an_entry_can_say_who_gave_the_command() {
+        let log = "2026-12-13 20:27:29 COMMAND from an:earlier-call
+2026-12-13 20:27:29 PARK a: one
+DONE b
+2026-12-13 20:27:29 COMMAND from claude:x
+2026-12-13 20:27:30 DONE c
+";
+        let found: Vec<_> = entries(log)
+            .into_iter()
+            .map(|entry| (entry.text, entry.asker))
+            .collect();
+        let expected = [
+            ("PARK a: one DONE b".into(), Some("claude:x".into())),
+            ("DONE c".into(), None),
+        ];
+        assert_eq!(found, expected);
     }
 }

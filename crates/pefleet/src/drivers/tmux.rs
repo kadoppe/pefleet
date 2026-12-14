@@ -18,9 +18,9 @@ pub use super::reports::foreign_variables;
 use super::reports::{self, Launch, Reports};
 use super::terminals::{Kind, Needs};
 use super::{
-    LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer, StartError,
-    Status, Terminal, Worker, beginning, desktop, last_lines, last_words, not_found, too_late,
-    too_late_to_tell,
+    LaunchSpec, Limits, Look, NoAnswer, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
+    StartError, Status, Terminal, Worker, beginning, desktop, last_lines, last_words, not_found,
+    too_late, too_late_to_tell,
 };
 
 /// The first version that takes `*` in `update-environment`. An older one would not say so, and the worker would
@@ -542,9 +542,13 @@ impl Terminal for Tmux {
         closed
     }
 
-    fn notify(&self, title: &str, body: &str) {
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
         let probe = &self.limits.question();
-        desktop::show(&self.osascript, &self.notify_send, probe, title, body);
+        desktop::show(&self.osascript, &self.notify_send, probe, title, body)
+    }
+
+    fn cannot_notify(&self) -> Option<Obstacle> {
+        desktop::obstacle(&self.osascript, &self.notify_send)
     }
 
     /// With the configuration file, because this command starts the server if there is none. The session is in quotes

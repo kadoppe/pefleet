@@ -6,8 +6,9 @@
 //! has moved on, the answer does not count, and the chain ends.
 
 use std::any::Any;
+use std::cell::OnceCell;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 use std::process;
@@ -22,7 +23,7 @@ use pefleet_kernel::{
 
 use crate::checks::{Held, Locks};
 use crate::drivers::delivery::{Delivery, Pace, deliver};
-use crate::drivers::{self, Level, Workspace};
+use crate::drivers::{self, Level, NoAnswer, Presence, Workspace};
 use crate::engine::{Engine, Failure, Refused, Settled, now, say};
 use crate::extension::{self, Job};
 use crate::facts::{self, Handle};
@@ -38,6 +39,9 @@ pub enum Halt {
     Stopped,
     /// The rules do not allow it. Only commands and verdicts expect this.
     Refused(Refusal),
+    /// The queue could not be read or written, so nothing was decided. For an answer, this process has also given up
+    /// waiting (see [`Engine::ask`]).
+    NoQueue(String),
     /// Everything else
     Crash(String),
 }
@@ -57,6 +61,7 @@ impl From<Refused> for Halt {
                 Halt::Overtaken(refusal.text)
             }
             Refused::Kernel(refusal) => Halt::Refused(refusal),
+            Refused::NoQueue(why) => Halt::NoQueue(why),
             Refused::Failure(Failure::Told(why) | Failure::Lines(why)) => Halt::Crash(why),
             Refused::Failure(other) => Halt::Crash(format!("{other:?}")),
         }
@@ -80,6 +85,22 @@ pub struct Known {
     pub arrived: Option<bool>,
     /// A token that no goal has, in case the event leads to a request
     pub token: String,
+    work: OnceCell<Work>,
+}
+
+/// Where the work of a goal is
+#[derive(Clone)]
+pub struct Work {
+    pub commit: String,
+    pub head: String,
+    pub uncommitted: Option<usize>,
+}
+
+impl Known {
+    /// Look at the work, but only once as long as nothing had to wait.
+    pub fn work(&self, look: impl FnOnce() -> Work) -> Work {
+        self.work.get_or_init(look).clone()
+    }
 }
 
 fn overtaken(id: &str) -> Halt {
@@ -131,6 +152,9 @@ impl Engine {
     ///
     /// What is decided on the queue as read only tells which facts are missing. What counts is the decision
     /// under the lock.
+    ///
+    /// If the queue cannot be read or written, such as on a full disk, an answer waits here until it can be, without
+    /// the lock. Then everything is found out anew, because the goal and its work can have changed meanwhile.
     pub fn ask(
         &self,
         goal: Option<&str>,
@@ -139,7 +163,17 @@ impl Engine {
         let mut known = Known::default();
         let mut asked: Vec<Need> = Vec::new();
         loop {
-            let queue = self.store.read()?;
+            let queue = match self.store.read() {
+                Ok(queue) => queue,
+                Err(why) if event(&known).is_answer() => {
+                    if !self.outlast(&why) {
+                        return Err(Halt::NoQueue(why));
+                    }
+                    (known, asked) = Default::default();
+                    continue;
+                }
+                Err(why) => return Err(why.into()),
+            };
             // The second case is a token that another process has drawn too, and written first.
             if known.token.is_empty() || in_use(&queue, &known.token) {
                 known.token = new_token(&queue)?;
@@ -152,6 +186,10 @@ impl Engine {
                 Ok(_) => match self.settle(&event, &mut |_| Ok(())) {
                     Ok(settled) => return Ok(Some(settled)),
                     Err(Refused::Kernel(_)) if in_use(&self.store.read()?, &known.token) => {
+                        continue;
+                    }
+                    Err(Refused::NoQueue(why)) if event.is_answer() && self.outlast(&why) => {
+                        (known, asked) = Default::default();
                         continue;
                     }
                     Err(refused) => refused,
@@ -253,19 +291,24 @@ impl Engine {
         };
         let (answer, message) = self.wait_for_check(id, &begun)?;
         let goal = goal_in(&begun.queue, id)?;
-        let commit = facts::branch_tip(&self.settings, goal);
-        let head = facts::head(&self.settings, goal);
-        let uncommitted = facts::uncommitted(&self.settings, goal);
-        let settled = self.ask(Some(id), &|known| Event::CheckAnswered {
-            goal: id.into(),
-            run: begun.run.clone(),
-            answer,
-            message: message.clone(),
-            token: known.token.clone(),
-            commit: commit.clone(),
-            head: head.clone(),
-            uncommitted,
-            facts: known.facts.clone(),
+        let look = || Work {
+            commit: facts::branch_tip(&self.settings, goal),
+            head: facts::head(&self.settings, goal),
+            uncommitted: Some(facts::uncommitted(&self.settings, goal)),
+        };
+        let settled = self.ask(Some(id), &|known| {
+            let work = known.work(look);
+            Event::CheckAnswered {
+                goal: id.into(),
+                run: begun.run.clone(),
+                answer,
+                message: message.clone(),
+                token: known.token.clone(),
+                commit: work.commit,
+                head: work.head,
+                uncommitted: work.uncommitted.unwrap_or(0),
+                facts: known.facts.clone(),
+            }
         })?;
         // The answer is written. What follows can take long, such as a launch.
         drop(begun);
@@ -289,6 +332,7 @@ impl Engine {
         let answered = Over::Answered {
             answer,
             message: result.message.clone(),
+            commit: result.commit.clone(),
         };
         match self.check_over(id, &begun.run, answered) {
             // Somebody has removed the record. Whether the goal is still the same comes out at the end.
@@ -312,11 +356,14 @@ impl Engine {
     /// Do what follows from a decision, in its order. An effect that has an answer leads to the next decision,
     /// which is followed before the next effect. Returns the queue as the last decision left it.
     pub fn follow(&self, settled: Settled) -> Chain<Queue> {
-        let mut queue = settled.queue;
+        let (mut queue, own) = (settled.queue, settled.own);
         for effect in settled.effects {
             queue = match effect {
                 Effect::Log(text) => {
-                    self.log(&text);
+                    match own {
+                        true => self.log_own(&text),
+                        false => self.log(&text),
+                    }
                     queue
                 }
                 Effect::Reply(text) => {
@@ -351,7 +398,12 @@ impl Engine {
                     worktree,
                     repo,
                     workspace,
-                } => self.remove_worktree(queue, &goal, &worktree, &text(&repo), &workspace)?,
+                    tidying,
+                } => {
+                    let repo = text(&repo);
+                    let place = (Path::new(&repo), Path::new(&worktree));
+                    self.remove_worktree(queue, &goal, place, &workspace, tidying)?
+                }
             };
         }
         Ok(queue)
@@ -474,7 +526,13 @@ impl Engine {
     /// and the result of this write alone would not tell.
     pub fn learn(&self, id: &str, seen: &mut Stamp, fact: pefleet_kernel::Fact) -> Chain<Queue> {
         let goal = id.into();
-        let settled = self.settle(&Event::Learned { goal, fact }, &mut |_| Ok(()))?;
+        let event = Event::Learned { goal, fact };
+        let settled = loop {
+            match self.settle(&event, &mut |_| Ok(())) {
+                Err(Refused::NoQueue(why)) if self.outlast(&why) => {}
+                settled => break settled?,
+            }
+        };
         let before = settled.before.stamp(id);
         if !before.is_some_and(|before| seen.matches(&before)) {
             return Err(overtaken(id));
@@ -523,34 +581,71 @@ impl Engine {
         })
     }
 
-    /// A worktree is not removed if something would be lost. Then everything stays as it is.
+    /// A worktree is not removed if something would be lost, or if its worker may still be there. Then everything stays
+    /// as it is. That is a failure only if somebody has asked for it.
     fn remove_worktree(
         &self,
         queue: Queue,
         id: &str,
-        worktree: &str,
-        repo: &str,
+        (repo, worktree): (&Path, &Path),
         workspace: &serde_json::Value,
+        tidying: bool,
     ) -> Chain<Queue> {
+        // One that is still at it has the goal, and a directory that is half gone looks changed.
+        let held = self.hold_removal(id);
+        if let Ok(None) = held {
+            let text = format!("{id}: another pefleet is removing its worktree");
+            return match tidying {
+                true => Ok(queue),
+                false => Err(Halt::Refused(Refusal {
+                    kind: Kind::No,
+                    text,
+                })),
+            };
+        };
         let goal = goal_in(&queue, id)?;
-        let removed = self
-            .settings
-            .worktrees()
-            .remove(Path::new(repo), Path::new(worktree));
+        let seen = goal.stamp();
         let workspace = workspace.as_str().filter(|place| !place.is_empty());
-        if let (Ok(()), Some(workspace)) = (&removed, workspace) {
-            // The worker's place has lost its working directory, so close it too.
-            let backend = facts::backend(&self.settings, goal);
-            if let Some(terminal) = self.settings.terminal(backend) {
-                terminal.close(workspace);
-            }
-        }
-        let done = self.answer(queue, id, &|_| Event::Cleaned {
+        let not_removed = |why| Event::Cleaned {
             goal: id.into(),
-            removed: removed.is_ok(),
+            seen: seen.clone(),
+            removed: false,
+            why,
+        };
+        let worktrees = self.settings.worktrees();
+        let held = held.map_err(|error| format!("cannot lock its removal: {error}"));
+        let removable = held.as_ref().map_err(String::clone);
+        let removable = removable.and_then(|_| worktrees.removable(repo, worktree));
+        let removed = removable.and_then(|()| {
+            // The worker first: if the terminal does not answer, it would go on in a directory that is gone.
+            workspace.map_or(Ok(()), |place| self.close(goal, place))
+        });
+        let removed = match removed {
+            Ok(()) => {
+                // Closing may have taken a while. If a person has the goal back, the worktree is theirs.
+                let now = self.store.read().map_err(Halt::NoQueue)?;
+                if !now.stamp(id).is_some_and(|now| seen.matches(&now)) {
+                    self.answer(queue, id, &|_| not_removed(None))?;
+                    return Err(overtaken(id));
+                }
+                worktrees.remove(repo, worktree)
+            }
+            kept => kept,
+        };
+        // A terminal comes back by itself, so nobody is told to do something. The next round tries again.
+        let is_news = |why: &&String| tidying && **why != facts::why_silent(&self.settings, goal);
+        let done = self.answer(queue.clone(), id, &|_| match &removed {
+            Ok(()) => Event::Cleaned {
+                goal: id.into(),
+                seen: seen.clone(),
+                removed: true,
+                why: None,
+            },
+            Err(why) => not_removed(Some(why).filter(is_news).cloned()),
         })?;
         match removed {
             Ok(()) => Ok(done),
+            Err(_) if tidying => Ok(done),
             Err(why) => Err(Halt::Refused(Refusal {
                 kind: Kind::No,
                 text: format!("{id}: worktree kept ({why})"),
@@ -558,8 +653,44 @@ impl Engine {
         }
     }
 
+    /// `None` if somebody else has it. If this process dies, it is free again.
+    fn hold_removal(&self, id: &str) -> io::Result<Option<Held>> {
+        let (locks, name) = (Locks::new(&self.settings.home), format!("clean.{id}"));
+        if locks.is_held(&name)? {
+            return Ok(None);
+        }
+        locks.forget(&name);
+        match locks.hold(&name) {
+            Ok(held) => Ok(Some(held)),
+            Err(error) if is_taken(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Close the place of a worker. Fails if the worker may still be there.
+    fn close(&self, goal: &Goal, place: &str) -> Result<(), String> {
+        match facts::stranger(&self.settings, goal) {
+            Ok(None) => {}
+            Ok(Some(why)) => return Err(why),
+            Err(NoAnswer) => return Err(facts::why_silent(&self.settings, goal)),
+        }
+        let terminal = self.settings.terminal(facts::backend(&self.settings, goal));
+        if terminal.is_some_and(|terminal| terminal.close(place)) {
+            return Ok(());
+        }
+        match facts::presence(&self.settings, goal) {
+            Presence::Gone => {
+                let text = format!("its place {place} was not closed. Maybe it was gone already");
+                self.note(goal.id(), Level::Info, &text);
+                Ok(())
+            }
+            Presence::NoAnswer => Err(facts::why_silent(&self.settings, goal)),
+            Presence::Alive { .. } => Err(format!("the terminal does not close its place {place}")),
+        }
+    }
+
     /// The end of a piece of work in a round. A crash is logged, and the round goes on. Tells whether there
-    /// was one.
+    /// was one. If the queue cannot be used, the log says so only once, and not in each round for each goal.
     pub fn end<T>(&self, what: &str, result: Chain<T>) -> bool {
         match result {
             Ok(_) | Err(Halt::Stopped) => return false,
@@ -567,13 +698,21 @@ impl Engine {
                 self.log(&line);
                 return false;
             }
-            Err(Halt::Refused(Refusal { text, .. }) | Halt::Crash(text)) => {
+            Err(Halt::NoQueue(why)) if !self.settings.stopped() && self.tell_outage(&why) => {}
+            Err(Halt::Refused(Refusal { text, .. }) | Halt::NoQueue(text) | Halt::Crash(text)) => {
                 let why = one_line(&text);
                 self.log(&format!("ERROR {what} crashed: {}", why.trim_end()));
             }
         }
         true
     }
+}
+
+fn is_taken(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        ErrorKind::AlreadyExists | ErrorKind::WouldBlock
+    )
 }
 
 pub fn goal_in<'a>(queue: &'a Queue, id: &str) -> Chain<&'a Goal> {

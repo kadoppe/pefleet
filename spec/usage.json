@@ -1050,5 +1050,34 @@
     "event": {"type": "remove", "goal": "a"},
     "removed": ["a"],
     "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+  },
+  {
+    "name": "another place in the queue is no new request, neither for the goal that moves nor for those that it passes",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "b",
+          "prompt": "do b",
+          "status": "running",
+          "token": "t1",
+          "usage": {"requests": [{"token": "t1", "step": "main", "dir": "/w", "arrived": true}]}
+        },
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "token": "t2",
+          "usage": {"requests": [{"token": "t2", "step": "main", "dir": "/w", "arrived": true}]}
+        }
+      ]
+    },
+    "event": {"type": "change", "goal": "a", "place": "first"},
+    "order": ["a", "b"],
+    "do": [
+      {"log": "CHANGE a: moved ahead of b"},
+      {"reply": "a is now ahead of b"},
+      {"reply": "It is running, at its last step, so its place makes no difference any more"}
+    ]
   }
 ]

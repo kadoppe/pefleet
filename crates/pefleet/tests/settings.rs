@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
@@ -34,8 +34,8 @@ fn settings_without_a_file() {
     assert!(!settings.values().contains_key("PEFLEET_SNAPSHOT"));
 }
 
-/// The defaults that `texts/environment.txt` does not show, because a stage sets them. From the table in README.md,
-/// and the names of the programs.
+/// The defaults that `texts/environment.txt` does not show, because a stage sets them. From the table in
+/// docs/REFERENCE.md, and the names of the programs.
 #[test]
 fn defaults_that_a_stage_replaces() {
     let loaded = Start::new(&[]).load();
@@ -54,6 +54,17 @@ fn defaults_that_a_stage_replaces() {
         ("PEFLEET_TRANSCRIPT_ROOT", "/somebody/.claude/projects"),
     ] {
         assert_eq!(value(&loaded, name), default, "{name}");
+    }
+}
+
+/// Cleaning up deletes things, so only the exact word for "on" counts.
+#[test]
+fn cleaning_up_is_on_unless_something_else_is_set() {
+    assert!(Start::new(&[]).load().settings.tidy);
+    for value in ["0", "", "no", "true"] {
+        let start = Start::new(&[]).conf(&format!("PEFLEET_TIDY={value}\n"));
+        // Nothing at all means the default, as for every setting.
+        assert_eq!(start.load().settings.tidy, value.is_empty(), "{value}");
     }
 }
 
@@ -216,6 +227,15 @@ fn a_directory_keeps_the_name_that_the_shell_has_for_it() {
     let other = PathBuf::from("/");
     start.given.environment.insert("PWD".into(), other.into());
     assert_eq!(start.load().settings.cwd, start.dir.join("real"));
+}
+
+#[test]
+fn what_a_command_starts_does_not_pass_for_the_agent_that_gave_it() {
+    let session = ("CLAUDE_CODE_SESSION_ID", "x");
+    let loaded = Start::new(&[session]).load();
+    assert_eq!(loaded.environment, [(session.0.into(), None)]);
+    let given = loaded.settings.given.unwrap();
+    assert_eq!(given.environment[OsStr::new(session.0)], session.1);
 }
 
 #[test]

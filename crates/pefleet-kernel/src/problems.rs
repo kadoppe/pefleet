@@ -2,8 +2,13 @@
 //! values of a wrong type too.
 
 use crate::json::{alt, get, items, order, same, text, truthy};
+use crate::queue::minutes;
 use crate::rules::dependency;
 use serde_json::{Value, json};
+
+/// How the line about goals that wait for each other begins. It names all goals that cannot be resolved, so it changes
+/// with each repair.
+pub(crate) const CYCLE: &str = "dependencies form a cycle or cannot be resolved";
 
 /// Adds the problems of one goal. Gets the goal and its ID.
 type PerGoal<'a> = dyn Fn(&Value, &str, &mut Vec<String>) -> Result<(), String> + 'a;
@@ -185,6 +190,22 @@ fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), St
         };
         out.push(format!("{id}: step {}: {wrong}", name(step)));
     }
+    for (i, step) in steps.iter().enumerate() {
+        let value = get(step, "gate_again_min");
+        let after_gate = i > 0 && get(&steps[i - 1], "type") == "gate";
+        let wrong = match value {
+            Value::Null => continue,
+            _ if !work(step) || !after_gate => {
+                "gate_again_min is only for a work step right after a gate"
+            }
+            _ if items(get(step, "resources")).is_empty() => {
+                "gate_again_min needs resources of the step, which the goal gives up at the gate"
+            }
+            _ if minutes(value).is_some_and(|min| min > 0.0) => continue,
+            _ => "gate_again_min must be a number of minutes above 0",
+        };
+        out.push(format!("{id}: step {}: {wrong}", name(step)));
+    }
     for step in steps.iter().filter(|s| !get(s, "checks").is_null()) {
         let name = name(step);
         if !work(step) {
@@ -300,7 +321,7 @@ fn cycle(goals: &[&Value]) -> Result<Option<String>, String> {
             let ids: Vec<&str> = rest.iter().map(|(id, _)| *id).collect();
             return Ok((!ids.is_empty()).then(|| {
                 let ids = ids.join(", ");
-                format!("dependencies form a cycle or cannot be resolved: {ids}")
+                format!("{CYCLE}: {ids}")
             }));
         }
         let free: Vec<&str> = free.into_iter().map(|(id, _)| id).collect();

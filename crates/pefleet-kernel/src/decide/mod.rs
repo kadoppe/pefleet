@@ -1,5 +1,6 @@
 //! What each event does to the queue, and what has to be done after that.
 
+mod change;
 mod check;
 mod conditions;
 mod goals;
@@ -13,6 +14,7 @@ use crate::effect::{Decision, Effect, Kind, Refusal, What};
 use crate::event::{By, Event};
 use crate::queue::{Goal, Queue, Stamp};
 use crate::status::Time;
+use crate::text::fmt_secs;
 use crate::waits::in_words;
 use crate::{problems, text, times, usage};
 
@@ -36,6 +38,7 @@ pub fn decide(
     work.check_queue(event)?;
     match event {
         Event::Start {} => work.start(),
+        Event::Slept { secs } => work.slept(*secs),
         Event::Learned { goal, fact } => work.learned(goal, fact)?,
         Event::Launched { goal, seen, token } => work.launched(goal, seen, token)?,
         Event::LaunchFailed { goal, seen, reason } => work.launch_failed(goal, seen, reason)?,
@@ -181,14 +184,32 @@ pub fn decide(
         } => work.accept(goal, seen.as_ref(), facts, checks)?,
         Event::AskPerson { goal } => work.ask_person(goal)?,
         Event::Finish { goal } => work.mark(goal, "done")?,
-        Event::Reset { goal } => work.mark(goal, "pending")?,
+        Event::Reset { goal } => work.reset(goal)?,
         Event::Urgent { goal, on } => work.urgent(goal, *on)?,
-        Event::Add { goal } => work.add(goal)?,
+        Event::Add { goal, place } => work.add(goal, place.as_ref())?,
+        Event::Change {
+            goal,
+            after,
+            not_after,
+            prompt,
+            place,
+            steps,
+            pipeline,
+        } => work.change(&change::Wish {
+            id: goal,
+            after,
+            not_after,
+            prompt: prompt.as_deref(),
+            place: place.as_ref(),
+            steps: steps.as_ref(),
+            pipeline,
+        })?,
         Event::Adopt {
             goal,
             at,
             commit,
             park,
+            note,
             asked,
             agent,
             uses_place,
@@ -198,6 +219,7 @@ pub fn decide(
             at: *at,
             commit,
             park: park.as_deref(),
+            note: note.as_deref(),
             asked,
             agent: agent.as_ref(),
             uses_place: uses_place.as_deref(),
@@ -207,16 +229,25 @@ pub fn decide(
             work.unmoved_for_person(goal, seen.as_ref())?;
             work.remove(goal)?
         }
-        Event::Clean { goal } => work.clean(goal)?,
-        Event::Cleaned { goal, removed } => work.cleaned(goal, *removed)?,
+        Event::Clean { goal, seen } => work.clean(goal, seen.as_ref())?,
+        Event::Cleaned {
+            goal,
+            seen,
+            removed,
+            why,
+        } => work.cleaned(goal, seen, *removed, why.as_deref())?,
+        Event::Keep { goal, seen, why } => work.keep(goal, seen, why)?,
+        Event::Retire { goal, seen } => work.retire(goal, seen)?,
         Event::Counted { goal, answers } => work.counted(goal, answers)?,
     }
+    work.queue.end_counts();
     let sent_back = matches!(event, Event::Reject { .. });
     times::record(queue, &mut work.queue, sent_back, now);
     usage::record(queue, &mut work.queue);
     Ok(Decision {
         queue: work.queue,
         effects: work.effects,
+        own: event.is_command(),
     })
 }
 
@@ -307,6 +338,27 @@ impl Work<'_> {
         }
     }
 
+    /// How long the machine was awake since then. Every limit for a program at work counts this. What a person takes is
+    /// real time.
+    fn awake_since(&self, then: Time) -> i64 {
+        self.queue.sleeps().awake(then, self.now)
+    }
+
+    fn slept(&mut self, secs: i64) {
+        if secs <= 0 {
+            return;
+        }
+        let config = self.config;
+        let silence = config.idle_grace_secs.max(config.stall_command_secs);
+        self.queue.add_sleep(secs, self.now, silence);
+        if self.queue.oldest_request().is_some() {
+            let secs = fmt_secs(secs);
+            self.log(format!(
+                "INFO the machine was asleep for {secs}, which counts for no limit of a worker or a check"
+            ));
+        }
+    }
+
     fn log(&mut self, text: String) {
         self.effects.push(Effect::Log(text));
     }
@@ -331,7 +383,7 @@ impl Work<'_> {
         }
         self.update(id, |g| {
             g.set("token", token);
-            g.del(&["check_moves"]);
+            g.del(&["check_moves", "dialog_since"]);
         });
         Ok(())
     }
@@ -355,7 +407,13 @@ impl Work<'_> {
             g.set("status", "park");
             g.set("park_reason", reason);
             g.set("parked_at", now);
-            g.del(&["idle_since", "done_ready_at", "parked_by"]);
+            g.del(&[
+                "idle_since",
+                "dialog_since",
+                "done_ready_at",
+                "parked_by",
+                "look",
+            ]);
             if by_check {
                 g.set("parked_by", "check");
             }
@@ -393,6 +451,7 @@ impl Work<'_> {
                 "nudged_at",
                 "command_wait",
                 "check_state",
+                "look",
             ]);
         });
         self.send(id, what, extra);
@@ -439,20 +498,31 @@ impl Work<'_> {
 
     /// Tell a person that a goal waits for them.
     fn announce_gate(&mut self, id: &str) {
+        let (place, body) = self.gate_in_words(id);
+        self.log(format!("GATE {id}: waiting for a person at {place}"));
+        self.notify_gate(id, body);
+    }
+
+    fn notify_gate(&mut self, id: &str, body: String) {
+        self.notify(format!("pefleet: {id} is waiting at a gate"), body);
+    }
+
+    /// The gate of a goal for the log, and for a notification
+    fn gate_in_words(&self, id: &str) -> (String, String) {
         let goal = self.goal(id);
         let label = goal.step_label();
         let mut body = label.clone();
-        if let Some(step) = goal.cur_step()
-            && crate::json::truthy(step.get("note"))
-        {
-            body += &format!("  {}", crate::json::text(step.get("note")));
+        if let Some(note) = goal.gate_note() {
+            body += &format!("  {note}");
         }
         let warned = goal.warned();
         if !warned.is_empty() {
             body += &format!("  ({warned})");
         }
         let mut place = label;
-        if *goal.get("released") == true {
+        let again = goal.look_again();
+        // If it has come back to look again, the log says what it has given up.
+        if *goal.get("released") == true && again.is_none() {
             // The person may count on them, for example to try the result out.
             let held = self.queue.held_except(id, self.config);
             let mut taken = goal.needs_after_work();
@@ -461,12 +531,13 @@ impl Work<'_> {
             place += &format!(" (another goal has {taken})");
             body += &format!("  (another goal has {taken})");
         }
-        if let Some(reason) = goal.conditions().and_then(|c| c.reason()) {
+        // The conditions of the gate say the same then.
+        let reason = again.or_else(|| goal.conditions().and_then(|c| c.reason()));
+        if let Some(reason) = reason {
             place += &format!(" ({reason})");
             body += &format!("  ({reason})");
         }
-        self.log(format!("GATE {id}: waiting for a person at {place}"));
-        self.notify(format!("pefleet: {id} is waiting at a gate"), body);
+        (place, body)
     }
 
     /// What a command says when the next round goes on with a goal

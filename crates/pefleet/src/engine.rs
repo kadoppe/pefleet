@@ -1,22 +1,32 @@
 //! The one place where a decision of the kernel gets into the queue. What follows from it is in [`crate::chain`].
 
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{self, ErrorKind, IsTerminal, Write};
 use std::mem::ManuallyDrop;
 use std::os::fd::FromRawFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::thread::sleep;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use pefleet_kernel::text::fmt_secs;
 use pefleet_kernel::times::moves;
 use pefleet_kernel::{Decision, Effect, Event, Queue, Refusal, Time, decide};
 use serde_json::{Value, json};
 
-use crate::drivers::{self, program::Program};
+use crate::asleep::Sleeper;
+use crate::drivers::{self, Harness, program::Program};
 use crate::history;
 use crate::settings::Settings;
 use crate::store::{Locked, Store};
+
+/// With hardly any space left, writing can work and fail in turns. A person hears of another outage only if it is still
+/// there so long after the last notification. The log has each of them.
+const TELL_AGAIN: Duration = Duration::from_secs(5 * 60);
 
 /// Why a command ends without success
 #[derive(Debug, PartialEq, Eq)]
@@ -40,6 +50,8 @@ impl From<String> for Failure {
 pub enum Refused {
     /// Nothing was decided.
     Kernel(Refusal),
+    /// The queue could not be locked, read or replaced, so it is as it was.
+    NoQueue(String),
     Failure(Failure),
 }
 
@@ -62,6 +74,8 @@ pub struct Settled {
     pub queue: Queue,
     /// What to do now, in this order
     pub effects: Vec<Effect>,
+    /// It answers a command, as [`Decision::own`] says.
+    pub own: bool,
 }
 
 pub struct Engine {
@@ -69,6 +83,24 @@ pub struct Engine {
     pub store: Store,
     /// Has the log said that the history cannot be written?
     history_fails: AtomicBool,
+    /// Why notifications may not have reached anybody, as far as the log has said it
+    unheard: Mutex<BTreeSet<String>>,
+    outage: Mutex<Option<Outage>>,
+    /// When a person was last told of one
+    told_outage: Mutex<Option<Instant>>,
+    /// What shows that the home is still the same: the home, or its `daemon.lock` in the daemon, which another process
+    /// would leave alone. With its number in the file system, if it was there
+    anchor: (PathBuf, Option<(u64, u64)>),
+    /// Only in the daemon: two processes would write down the same sleep twice
+    sleeper: Option<Sleeper>,
+}
+
+/// The queue cannot be read or written, and the log says so.
+struct Outage {
+    since: Time,
+    why: String,
+    /// Has a person been told?
+    told: bool,
 }
 
 impl Engine {
@@ -76,11 +108,75 @@ impl Engine {
         let store = Store {
             path: settings.queue.clone(),
         };
+        let home = settings.home.clone();
+        let number = number_of(&home).ok();
         Engine {
             settings,
             store,
             history_fails: AtomicBool::new(false),
+            unheard: Mutex::default(),
+            outage: Mutex::new(None),
+            told_outage: Mutex::new(None),
+            anchor: (home, number),
+            sleeper: None,
         }
+    }
+
+    /// For the daemon: notice from now on when the machine sleeps.
+    pub fn notice_sleep(&mut self) {
+        self.sleeper = Some(Sleeper::new());
+    }
+
+    /// Write down now that the machine has slept, if it has. Every decision does that too, so this is for what the
+    /// queue tells without one. Should it fail, the next one tries again.
+    pub fn write_sleep(&self) {
+        let news = self.sleeper.as_ref().and_then(Sleeper::news);
+        if news.is_some()
+            && let Ok(lock) = self.store.lock()
+        {
+            let _ = self.write_sleep_in(&lock);
+        }
+    }
+
+    fn write_sleep_in(&self, lock: &Locked) -> Result<(), String> {
+        let Some(sleeper) = &self.sleeper else {
+            return Ok(());
+        };
+        let Some(news) = sleeper.news() else {
+            return Ok(());
+        };
+        let event = Event::Slept { secs: news.secs };
+        // The kernel refuses a damaged queue. Nothing else is decided then either, apart from what a person wants.
+        let Ok(decision) = decide(&lock.read()?, &event, &self.settings.kernel, now()) else {
+            return Ok(());
+        };
+        lock.replace(&decision.queue)?;
+        sleeper.is_written(&news);
+        for effect in decision.effects {
+            if let Effect::Log(text) = effect {
+                self.log(&text);
+            }
+        }
+        Ok(())
+    }
+
+    /// For the daemon: it has lost its home also if only the content is gone.
+    pub fn hold_on_to(&mut self, file: PathBuf) {
+        self.anchor = (file.clone(), number_of(&file).ok());
+    }
+
+    /// Has the home been removed, moved or replaced since this process began? Then nothing more is to be done in it.
+    fn is_lost(&self) -> bool {
+        let (path, then) = &self.anchor;
+        match number_of(path) {
+            Ok(now) => then.is_some_and(|then| then != now),
+            Err(error) => error.kind() == ErrorKind::NotFound,
+        }
+    }
+
+    /// Should a round begin nothing more? Either this process has to end, or its home is another one.
+    pub fn is_over(&self) -> bool {
+        self.settings.stopped() || (self.anchor.1.is_some() && self.is_lost())
     }
 
     /// Decide on the queue as it is under the lock, and write the result. `before_write` gets the new queue
@@ -91,7 +187,13 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
-        self.settle_in(&self.store.lock()?, event, before_write)
+        let lock = self.store.lock().map_err(Refused::NoQueue)?;
+        let settled = self.settle_in(&lock, event, before_write);
+        drop(lock);
+        if settled.as_ref().is_ok_and(|s| s.queue != s.before) {
+            self.end_outage();
+        }
+        settled
     }
 
     /// The same for a caller that has the lock and keeps it.
@@ -101,12 +203,18 @@ impl Engine {
         event: &Event,
         before_write: &mut dyn FnMut(&Queue) -> Result<(), Failure>,
     ) -> Result<Settled, Refused> {
-        let (before, now) = (lock.read()?, now());
-        let Decision { queue, effects } =
-            decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
+        // The time comes first. So no sleep is in it that the queue does not know of.
+        let now = now();
+        self.write_sleep_in(lock).map_err(Refused::NoQueue)?;
+        let before = lock.read().map_err(Refused::NoQueue)?;
+        let Decision {
+            queue,
+            effects,
+            own,
+        } = decide(&before, event, &self.settings.kernel, now).map_err(Refused::Kernel)?;
         before_write(&queue)?;
         if queue != before {
-            lock.replace(&queue)?;
+            lock.replace(&queue).map_err(Refused::NoQueue)?;
             // Under the same lock, so that the lines are in the order of the decisions
             let moves = moves(&before, &queue, event, now);
             let lines: Vec<Value> = moves.iter().map(|line| json!(line)).collect();
@@ -116,7 +224,103 @@ impl Engine {
             before,
             queue,
             effects,
+            own,
         })
+    }
+
+    /// Tell the person that the queue cannot be read or written, once until it can be again. False if the home has been
+    /// removed, moved or replaced: then the round ends, and so does the daemon.
+    pub fn tell_outage(&self, why: &str) -> bool {
+        if self.is_lost() {
+            return false;
+        }
+        let (is_new, is_due, text) = {
+            let mut outage = self.outage();
+            let is_new = outage.is_none();
+            let outage = outage.get_or_insert_with(|| Outage {
+                since: now(),
+                why: why.into(),
+                told: false,
+            });
+            let mut last = self
+                .told_outage
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let is_due = !outage.told && last.is_none_or(|last| last.elapsed() >= TELL_AGAIN);
+            if is_due {
+                outage.told = true;
+                *last = Some(Instant::now());
+            }
+            let text = format!("{}. The goals wait until that works again", outage.why);
+            (is_new, is_due, text)
+        };
+        if is_new {
+            self.log(&format!("ERROR the queue cannot be used: {text}"));
+        }
+        if is_due {
+            self.show("pefleet cannot use its queue", &text, self.has_own_home());
+        }
+        true
+    }
+
+    /// The same for an answer, and give it some time before another try: nobody would come back with the answer. False
+    /// if this process should not wait any longer. What was found out before may be wrong by then.
+    pub fn outlast(&self, why: &str) -> bool {
+        const AT_LEAST: Duration = Duration::from_millis(100);
+        !self.settings.stopped()
+            && self.tell_outage(why)
+            && self.pause(self.settings.tick.max(AT_LEAST))
+            // Somebody may have put another home there meanwhile.
+            && self.tell_outage(why)
+    }
+
+    /// Find out whether an outage is over, also if there is nothing to write. Otherwise the next one would look like a
+    /// part of it, and nobody would hear of that.
+    pub fn look_at_outage(&self) {
+        if self.outage().is_none() || self.is_lost() {
+            return;
+        }
+        let works = || {
+            let lock = self.store.lock()?;
+            lock.replace(&lock.read()?)
+        };
+        match works() {
+            Ok(()) => self.end_outage(),
+            // A person may not have heard of it yet.
+            Err(why) => {
+                self.tell_outage(&why);
+            }
+        }
+    }
+
+    /// The log may not have got the first entry, if the disk was full. So this one says everything.
+    fn end_outage(&self) {
+        let outage = self.outage().take();
+        if let Some(Outage { since, why, .. }) = outage {
+            let lasted = fmt_secs(now().saturating_sub(since).max(0));
+            self.log(&format!(
+                "WARN the queue can be used again after {lasted}, and the goals go on. Until then: {why}"
+            ));
+        }
+    }
+
+    fn outage(&self) -> MutexGuard<'_, Option<Outage>> {
+        self.outage.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Wait so long. False if this process is told to end.
+    pub fn pause(&self, time: Duration) -> bool {
+        let start = Instant::now();
+        loop {
+            if self.settings.stopped() {
+                return false;
+            }
+            let left = time.saturating_sub(start.elapsed());
+            if left.is_zero() {
+                return true;
+            }
+            sleep(left.min(Duration::from_millis(100)));
+        }
     }
 
     /// Add to the history. Nothing depends on it, so a failure changes nothing, and the log says so once.
@@ -130,7 +334,31 @@ impl Engine {
 
     /// Write a line to the log and to the standard error.
     pub fn log(&self, text: &str) {
-        write_entry(&self.settings.home, &self.settings.log, text);
+        write_entry(&self.settings.home, &self.settings.log, text, None);
+    }
+
+    /// The same for what a command has decided. The log also says who gave it, if that is known.
+    pub fn log_own(&self, text: &str) {
+        let asker = self.asker();
+        write_entry(
+            &self.settings.home,
+            &self.settings.log,
+            text,
+            asker.as_deref(),
+        );
+    }
+
+    /// The session of the agent that has run this command. `None` for anybody else.
+    ///
+    /// Variables are inherited, also by the shell of a person in a terminal that an agent has opened. That person has
+    /// a terminal in front of them, and an agent reads from a file or a pipe.
+    pub fn asker(&self) -> Option<String> {
+        if std::io::stderr().is_terminal() {
+            return None;
+        }
+        let given = &self.settings.given.as_ref()?.environment;
+        let variable = |name: &str| given.get(OsStr::new(name))?.to_str().map(String::from);
+        self.settings.harness().asker(&variable)
     }
 
     pub fn notify(&self, title: &str, body: &str) {
@@ -143,15 +371,39 @@ impl Engine {
     }
 
     /// The same without a question to git. Unless `trusted`, a program in the directory of the queue does not run,
-    /// and the terminal shows the notification.
+    /// and the terminal shows the notification. Nothing depends on whether that works, but the log says once for each
+    /// reason why it did not.
     pub fn show(&self, title: &str, body: &str, trusted: bool) {
         let own = self.settings.notifier();
         let own = own.filter(|own| trusted || !self.is_in_home(own.path.as_ref()));
         if let Some(terminal) = self.settings.terminal(&self.settings.backend) {
             let limits = self.settings.limits();
-            drivers::notify(own.as_ref(), &*terminal, &limits, title, body);
+            if let Err(why) = drivers::notify(own.as_ref(), &*terminal, &limits, title, body) {
+                let way_out = match (own, self.settings.notifier()) {
+                    (Some(_), _) => "Repair the program in PEFLEET_NOTIFY, or name another one",
+                    (None, Some(_)) => {
+                        "The program in PEFLEET_NOTIFY was not used, because it is in the directory of the queue"
+                    }
+                    (None, None) => "PEFLEET_NOTIFY can name a program that reaches you",
+                };
+                self.warn_unheard(why, way_out);
+            }
         }
     }
+
+    fn warn_unheard(&self, why: String, way_out: &str) {
+        let mut said = self.unheard.lock().unwrap_or_else(PoisonError::into_inner);
+        if said.insert(why.clone()) {
+            self.log(&format!(
+                "WARN a notification may not have reached you, and later ones may not either: {why}. {way_out}"
+            ));
+        }
+    }
+}
+
+/// How the file system knows a file or directory
+fn number_of(path: &Path) -> io::Result<(u64, u64)> {
+    fs::metadata(path).map(|about| (about.dev(), about.ino()))
 }
 
 /// A text as it stands in the log
@@ -159,9 +411,13 @@ pub fn entry(text: &str) -> String {
     format!("{} {text}", local_time(now()))
 }
 
+/// Begins the entry that says who gave the command that led to the entry before it. It is one of its own, so that this
+/// one looks the same for everybody who reads the log.
+pub const ASKED_BY: &str = "COMMAND from ";
+
 /// Write an entry to the log and to the standard error. For a daemon in the background, both are the same file, which
-/// then gets it once.
-pub fn write_entry(home: &Path, log: &Path, text: &str) {
+/// then gets it once. Only the log gets the `asker`.
+pub fn write_entry(home: &Path, log: &Path, text: &str, asker: Option<&str>) {
     let line = entry(text);
     if let Some(dir) = log.parent() {
         create_log_dir(home, dir);
@@ -170,8 +426,11 @@ pub fn write_entry(home: &Path, log: &Path, text: &str) {
     if !file.as_ref().is_ok_and(is_standard_error) {
         complain(&line);
     }
+    let mark = asker.map_or(String::new(), |asker| {
+        entry(&format!("{ASKED_BY}{asker}")) + "\n"
+    });
     // One write, so that the lines of two processes do not mix
-    let written = file.and_then(|mut file| file.write_all(format!("{line}\n").as_bytes()));
+    let written = file.and_then(|mut file| file.write_all(format!("{line}\n{mark}").as_bytes()));
     if let Err(error) = written {
         complain(&format!("cannot write {}: {error}", log.display()));
     }

@@ -604,6 +604,7 @@
       "goal": "a",
       "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": ""}
     },
+    "own": true,
     "change": {
       "a": {
         "set": {"status": "gate", "gate_since": 10000, "step": 1, "accepted_by_human_at": 10000},
@@ -1300,5 +1301,928 @@
       ]
     },
     "refuse": {"kind": "no", "text": "the work of a has changed while it was checked, so nothing was done. Use accept again"}
+  },
+  {
+    "name": "nobody has looked in time: the goal goes back to its gate and gives everything up",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}}
+        },
+        "unset": ["prompted_step", "park_reason", "parked_at", "parked_by"]
+      }
+    },
+    "do": [
+      {"log": "INFO a: nobody has looked for 10 min, so it goes back to its gate and gives up land, suite"},
+      {"log": "GATE a: waiting for a person at 2/3 review (look again (trunk/land): look at x)"},
+      {
+        "notify": {
+          "title": "pefleet: a is waiting at a gate",
+          "body": "2/3 review  (look again (trunk/land): look at x)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "somebody still has a second to look",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9401},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "it does not say since when somebody has to look",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new"},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "the step does not say that the goal goes back",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": null}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "there is no gate before the step any more",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "agent", "prompt": "x"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "a goal that was parked for another reason stays",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "accept is running a check, so somebody has looked",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "trunk/land",
+            "run": "r1",
+            "token": "t1",
+            "since": 9000,
+            "started_at": 9000,
+            "holds": ["suite", "land"]
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "do": []
+  },
+  {
+    "name": "back at a gate with hold: it has nothing to keep",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate", "hold": true, "note": "try it"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "released": true
+        },
+        "unset": ["prompted_step", "park_reason", "parked_at", "parked_by"]
+      }
+    },
+    "do": [
+      {"log": "INFO a: nobody has looked for 10 min, so it goes back to its gate and gives up land, suite"},
+      {"log": "GATE a: waiting for a person at 2/3 review (look again (trunk/land): look at x)"},
+      {
+        "notify": {
+          "title": "pefleet: a is waiting at a gate",
+          "body": "2/3 review  try it  (look again (trunk/land): look at x)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "back at a gate with conditions: a person has to look, so nobody asks them",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate", "approve_if": ["gate/docs"]},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "gate",
+          "step": 1,
+          "gate_since": 10000,
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "conditions": {"gate": "review", "since": 10000, "state": "person", "why": "look again (trunk/land): look at x"}
+        },
+        "unset": ["prompted_step", "park_reason", "parked_at", "parked_by"]
+      }
+    },
+    "do": [
+      {"log": "INFO a: nobody has looked for 10 min, so it goes back to its gate and gives up land, suite"},
+      {"log": "GATE a: waiting for a person at 2/3 review (look again (trunk/land): look at x)"},
+      {
+        "notify": {
+          "title": "pefleet: a is waiting at a gate",
+          "body": "2/3 review  (look again (trunk/land): look at x)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "back at the gate without a commit, and with nothing to give up",
+    "config": {"park_holds": false},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "gate", "step": 1, "gate_since": 10000},
+        "unset": ["prompted_step", "park_reason", "parked_at", "parked_by"]
+      }
+    },
+    "do": [
+      {"log": "INFO a: nobody has looked for 10 min, so it goes back to its gate"},
+      {"log": "GATE a: waiting for a person at 2/3 review (look again (trunk/land): look at x)"},
+      {
+        "notify": {
+          "title": "pefleet: a is waiting at a gate",
+          "body": "2/3 review  (look again (trunk/land): look at x)"
+        }
+      }
+    ]
+  },
+  {
+    "name": "accept starts a check: the time until the goal goes back begins anew",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {
+              "name": "land",
+              "prompt": "land it",
+              "resources": ["suite", "land"],
+              "gate_again_min": 10,
+              "checks": ["trunk/land"]
+            }
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "start_check",
+      "goal": "a",
+      "run": "r1",
+      "accept": 0
+    },
+    "change": {
+      "a": {
+        "set": {
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 10000},
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "trunk/land",
+            "run": "r1",
+            "token": "t1",
+            "since": 10000,
+            "started_at": 10000,
+            "holds": ["land", "suite"]
+          }
+        }
+      }
+    },
+    "do": [
+      {"run_check": {"goal": "a", "run": "r1", "name": "trunk/land"}}
+    ]
+  },
+  {
+    "name": "a check of accept has ended: the time until the goal goes back begins anew",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "trunk/land",
+            "run": "r1",
+            "token": "t1",
+            "since": 9000,
+            "started_at": 9000,
+            "holds": ["suite", "land"]
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "fine", "message": ""}}
+    },
+    "change": {
+      "a": {
+        "set": {"look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 10000}},
+        "unset": ["check_run"]
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "accepted after a look",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": "new"}
+    },
+    "change": {
+      "a": {
+        "set": {"status": "done", "done_at": 10000, "accepted_by_human_at": 10000},
+        "unset": ["park_reason", "parked_at", "look"]
+      }
+    },
+    "do": [
+      {"log": "ACCEPT a: a person accepted the completion reached while parked"},
+      {"log": "DONE a"}
+    ]
+  },
+  {
+    "name": "continued after a look",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "continue",
+      "goal": "a",
+      "text": "",
+      "alive": true,
+      "token": "t2"
+    },
+    "change": {
+      "a": {"set": {"status": "launching", "token": "t2", "nudges": 0}, "unset": ["park_reason", "look"]}
+    },
+    "do": [
+      {"send": {"goal": "a", "what": "carry_on", "text": "Carry on from where you stopped."}}
+    ]
+  },
+  {
+    "name": "continued after a look, with the whole request",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "continue",
+      "goal": "a",
+      "text": "",
+      "alive": true,
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "launching", "token": "t2", "nudges": 0, "agent": "pf-a", "attempts": {"land": 1}},
+        "unset": ["park_reason", "look"]
+      }
+    },
+    "do": [
+      {"send": {"goal": "a", "what": "resumed_step", "text": ""}}
+    ]
+  },
+  {
+    "name": "continued after a look, with a new worker",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {
+      "type": "continue",
+      "goal": "a",
+      "text": "",
+      "alive": false,
+      "token": "t2"
+    },
+    "change": {
+      "a": {"set": {"status": "waiting"}, "unset": ["park_reason", "look"]}
+    },
+    "do": [
+      {"reply": "a: the worker is gone. The next round starts a new one at step 3/3 land"}
+    ]
+  },
+  {
+    "name": "marked as done after a look",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ]
+        }
+      ]
+    },
+    "event": {"type": "finish", "goal": "a"},
+    "change": {
+      "a": {"set": {"status": "done", "marked_by_human_at": 10000}, "unset": ["park_reason", "look"]}
+    },
+    "do": [{"log": "MARK a: set to done by a person"}]
+  },
+  {
+    "name": "parked again for another reason",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "started_at": 9990
+        }
+      ]
+    },
+    "event": {
+      "type": "observed",
+      "goal": "a",
+      "facts": {"worker": "gone"},
+      "token": "t2"
+    },
+    "change": {
+      "a": {
+        "set": {"status": "park", "park_reason": "the worker is gone (pf-a)", "parked_at": 10000},
+        "unset": ["look"]
+      }
+    },
+    "do": [
+      {"log": "PARK a: the worker is gone (pf-a)"},
+      {"notify": {"title": "pefleet: a is parked", "body": "the worker is gone (pf-a)"}}
+    ]
+  },
+  {
+    "name": "accept comes after the goal went back",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "token": "t1",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "gate_since": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "accept",
+      "goal": "a",
+      "facts": {},
+      "seen": ["gate", "t1", 1, null, null, false]
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a is not parked any more. It is back at 2/3 review, so use approve or reject"
+    }
+  },
+  {
+    "name": "the goal went back while accept was about to start a check",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "step": 1,
+          "token": "t1",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 10000, "commit": "new"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "gate_since": 9000
+        }
+      ]
+    },
+    "event": {
+      "type": "start_check",
+      "goal": "a",
+      "run": "r1",
+      "accept": 0
+    },
+    "refuse": {
+      "kind": "no",
+      "text": "a is not parked any more. It is back at 2/3 review, so use approve or reject"
+    }
+  },
+  {
+    "name": "a check of accept needs a person again: what it says now is what there is to look at",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "trunk/land",
+            "run": "r1",
+            "token": "t1",
+            "since": 9000,
+            "started_at": 9000,
+            "holds": ["suite", "land"]
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": {"answered": {"answer": "person", "message": "look at y too\nand z", "commit": "newer"}}
+    },
+    "change": {
+      "a": {
+        "set": {"look": {"check": "trunk/land", "text": "look at y too and z", "commit": "newer", "at": 10000}},
+        "unset": ["check_run"]
+      }
+    },
+    "do": []
+  },
+  {
+    "name": "accept was interrupted: the time until the goal goes back begins anew",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "park",
+          "step": 2,
+          "token": "t1",
+          "prompted_step": 2,
+          "park_reason": "why",
+          "parked_at": 9300,
+          "parked_by": "check",
+          "look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 9400},
+          "reached": {"review": {"at": 5, "commit": "old"}, "land": {"at": 6, "commit": "old"}},
+          "steps": [
+            {"name": "impl", "prompt": "do it", "resources": ["db"]},
+            {"name": "review", "type": "gate"},
+            {"name": "land", "prompt": "land it", "resources": ["suite", "land"], "gate_again_min": 10}
+          ],
+          "check_run": {
+            "phase": "running",
+            "index": 0,
+            "name": "trunk/land",
+            "run": "r1",
+            "token": "t1",
+            "since": 9000,
+            "started_at": 9000,
+            "holds": ["suite", "land"]
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "check_over",
+      "goal": "a",
+      "run": "r1",
+      "why": "stopped"
+    },
+    "change": {
+      "a": {
+        "set": {"look": {"check": "trunk/land", "text": "look at x", "commit": "new", "at": 10000}},
+        "unset": ["check_run"]
+      }
+    },
+    "do": [
+      {
+        "log": "INFO a: the answer of the check trunk/land is lost, because pefleet ended or could not write it. The check may have done its work"
+      }
+    ]
   }
 ]

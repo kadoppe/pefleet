@@ -4,6 +4,8 @@
 //! program needs comes with its `Program`.
 #![allow(dead_code)] // each test file uses only a part
 
+pub mod pty;
+
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
@@ -317,6 +319,8 @@ impl Stage {
                 command.env_remove(name);
             }
         }
+        // An agent may run these tests. A command that knows its session says so in the log.
+        command.env_remove("CLAUDE_CODE_SESSION_ID");
         for (name, value) in git_env() {
             match value {
                 Some(value) => command.env(name, value),
@@ -329,6 +333,8 @@ impl Stage {
         command
             .env("PATH", path)
             .env("STUB", &self.stub)
+            // Where daemons leave notes about their queues
+            .env("XDG_STATE_HOME", self.dir.join("state-home"))
             .env("LC_ALL", "en_US.UTF-8")
             .envs(self.variables(backend))
             .current_dir(&*self.dir)
@@ -401,6 +407,7 @@ pub fn git() -> Program {
     Program {
         path: "git".into(),
         env: git_env(),
+        patience: None,
     }
 }
 

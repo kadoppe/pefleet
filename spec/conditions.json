@@ -1041,6 +1041,7 @@
       "head": "abcdef0123",
       "uncommitted": 0
     },
+    "own": false,
     "change": {
       "a": {
         "set": {
@@ -1154,6 +1155,7 @@
       "head": "abcdef0123",
       "uncommitted": 0
     },
+    "own": false,
     "change": {
       "a": {
         "set": {
@@ -2287,7 +2289,7 @@
       ]
     },
     "event": {"type": "reset", "goal": "a"},
-    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000}, "unset": ["step", "reached", "conditions"]}},
+    "change": {"a": {"set": {"status": "pending", "marked_by_human_at": 10000, "reset_at": 10000}, "unset": ["step", "reached", "conditions"]}},
     "do": [{"log": "MARK a: set to pending by a person"}]
   },
   {
@@ -2609,5 +2611,71 @@
     },
     "event": {"type": "ask_person", "goal": "x"},
     "refuse": {"kind": "no", "text": "no such goal: x"}
+  },
+  {
+    "name": "other steps came while the conditions were asked: the goal goes on with the new one",
+    "config": {"approve_if": true},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "gate",
+          "steps": [
+            {"name": "impl", "prompt": "do impl"},
+            {"name": "review", "type": "gate", "approve_if": ["gate/a"]},
+            {"name": "docs", "prompt": "do docs"},
+            {"name": "land", "prompt": "do land", "resources": ["land"], "past_limit": true}
+          ],
+          "step": 1,
+          "gate_since": 9000,
+          "reached": {"review": {"at": 9000, "commit": "c2"}},
+          "conditions": {
+            "gate": "review",
+            "since": 9000,
+            "state": "asking",
+            "commit": "c2",
+            "head": "c2",
+            "sender": 77,
+            "at": 9500
+          }
+        }
+      ]
+    },
+    "event": {
+      "type": "conditions_answered",
+      "goal": "a",
+      "gate": "review",
+      "since": 9000,
+      "sender": 77,
+      "answers": [{"name": "gate/a", "answer": "fine", "message": ""}],
+      "commit": "c2",
+      "head": "c2",
+      "uncommitted": 0
+    },
+    "change": {
+      "a": {
+        "set": {
+          "status": "waiting",
+          "reserved": false,
+          "step": 2,
+          "approvals": [
+            {
+              "gate": "review",
+              "at": 10000,
+              "source": "gate/a",
+              "via": "conditions",
+              "commit": "c2",
+              "base": null,
+              "said": "gate/a"
+            }
+          ],
+          "reached": {"review": {"at": 9000, "commit": "c2"}, "docs": {"at": 10000, "commit": "c2"}}
+        },
+        "unset": ["gate_since", "conditions"]
+      }
+    },
+    "do": [{"log": "OPEN a: 2/4 review without a person at c2 (gate/a)"}]
   }
 ]

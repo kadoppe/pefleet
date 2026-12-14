@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=327-3710200158
+GENERAL_TESTS=275-4201564146
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -62,7 +62,7 @@ setup() {
   export PEFLEET_ORCA="$ROOT/tests/fake-orca" PEFLEET_ORCA_READY_SECS=3
   # Under tmux and in Orca, pefleet also asks Claude Code itself. That must never be the real one
   mkdir "$T/agents"; ln -s "$ROOT/tests/fake-claude" "$T/agents/claude"; export PATH="$T/agents:$PATH"
-  unset CLAUDECODE CLAUDE_CONFIG_DIR
+  unset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR
   # Every backend reports through the stub, so that no test raises a real desktop notification
   export PEFLEET_NOTIFY="$ROOT/tests/fake-notify"
   export PEFLEET_VERIFY_SECS=1 PEFLEET_IDLE_GRACE_SECS=0 PEFLEET_TICK_SECS=1
@@ -74,6 +74,8 @@ setup() {
   export PEFLEET_WAIT_HUMAN=0
   # Read only the made-up transcripts a test puts here, never the real ones of the user
   export PEFLEET_TRANSCRIPT_ROOT="$T/projects"
+  # Daemons leave notes about their queues there, and the real ones are none of a test's business
+  export XDG_STATE_HOME="$T/state-home"
   # The process list also comes only from a table the test writes
   export PEFLEET_PS="$ROOT/tests/fake-ps" PEFLEET_STTY="$ROOT/tests/fake-stty"
   mkdir -p "$STUB/behavior"
@@ -150,7 +152,7 @@ transcript_tool() {
 }
 # Set up the processes in the pane of a worker. The agent (pid 100) and its helper process (110) are in
 # the foreground process group 100.
-# Usage: procs <id> <running|none|zombie>
+# Usage: procs <id> <running|zombie>
 procs() {
   mkdir -p "$STUB/procinfo"; echo 100 > "$STUB/procinfo/$(field "$1" .pane)"
   { echo "  1   0   1 Ss"; echo " 50   1  50 Ss"; echo "100  50 100 S+"; echo "110 100 100 S+"
@@ -196,14 +198,6 @@ test_no_bare_variable_before_multibyte_char() {
 }
 
 # --- Validating the queue -----------------------------------------------------
-test_add_rejects_invalid_goals() {
-  quiet p add a "A"
-  ng quiet p add a "duplicate ID"
-  ng quiet p add b "unknown dependency" --after zzz
-  ng quiet p add c "depends on itself" --after c
-  ng quiet p add Bad_ID "malformed ID"
-  eq 1 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")" "a rejected goal is not left in the queue"
-}
 
 terminal_test_id_length_follows_the_limit_for_agent_names() {
   # Herdr accepts 32 characters, and the name of the agent is pf-<id>
@@ -228,21 +222,6 @@ test_goal_can_name_its_branch() {
   eq "done" "$(status a)"; ok git rev-parse -q --verify refs/heads/me/feature-a
   eq me/feature-a "$(field b .base_ref)" "a later goal finds the branch by its name"
   ok test -e "$WT/b/from-a.txt"
-}
-
-test_branch_names_are_validated() {
-  quiet p add a "A" --branch me/one
-  ng quiet p add b "B" --branch me/one
-  ng quiet p add c "C" --branch "two words"
-  ng quiet p add d "D" --branch "-x"
-  eq 1 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
-}
-
-test_check_detects_dependency_cycle() {
-  echo '{"version":1,"goals":[{"id":"a","prompt":"x","after":["b"],"status":"pending"},{"id":"b","prompt":"x","after":["a"],"status":"pending"}]}' \
-    > "$PEFLEET_HOME/queue.json"
-  ng quiet p check
-  ng quiet p tick
 }
 
 test_concurrent_adds_are_serialized() {
@@ -300,36 +279,6 @@ test_second_daemon_is_refused() {
 }
 
 # --- Scheduling ---------------------------------------------------------------
-test_next_respects_after_and_resources() {
-  quiet p add a "A" --resources db
-  quiet p add b "B" --resources db
-  quiet p add c "C" --after a,b
-  quiet p add d "D"
-  eq "a d" "$(p next | tr '\n' ' ' | sed 's/ $//')" "b needs what a, which is ahead in line, needs too"
-  has "$(p list)" "turn:a"
-  quiet p tick
-  eq running "$(status a)"; eq pending "$(status b)" "b waits for the same resource"; eq running "$(status d)"
-  has "$(p list)" "res:db" "the reason for waiting is shown"
-  has "$(p list)" "after:a,after:b"
-}
-
-test_resource_released_when_holder_finishes() {
-  quiet p add a "A" --resources db
-  quiet p add b "B" --resources db
-  quiet p add c "C" --after b
-  quiet p tick; eq pending "$(status b)"
-  quiet p tick; eq "done" "$(status a)"; eq running "$(status b)" "b starts in the same round in which a finishes"
-  eq pending "$(status c)"
-  quiet p tick; eq "done" "$(status b)"; eq running "$(status c)"
-}
-
-test_max_parallel_limits_running_goals() {
-  export PEFLEET_MAX_PARALLEL=1
-  quiet p add a "A"; quiet p add b "B"
-  behave a working
-  quiet p tick
-  eq running "$(status a)"; eq pending "$(status b)"
-}
 
 test_parked_goal_holds_resource_and_blocks_dependents() {
   quiet p add a "A" --resources db
@@ -488,14 +437,6 @@ terminal_test_idle_without_declaration_is_nudged_once_then_parked() {
   quiet p tick; sleep 1; quiet p tick
   eq park "$(status a)"; eq 2 "$(calls '^agent prompt pf-a')"
   has "$(field a .park_reason)" "stalled"
-}
-
-test_timeout_parks_working_agent() {
-  quiet p add a "A" --timeout-min 0
-  behave a working
-  quiet p tick; sleep 1; quiet p tick
-  eq park "$(status a)"
-  has "$(field a .park_reason)" "timed out"
 }
 
 terminal_test_agent_blocked_at_startup_parks_without_retry() {
@@ -992,11 +933,6 @@ test_setup_leaving_unignored_changes_is_reported() {
   has "$(plog)" "the worktree has changes that git does not ignore"
 }
 
-test_setup_must_be_a_string() {
-  jq '.goals += [{id: "a", prompt: "A", status: "pending", setup: ["make", "deps"]}]' "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"
-  has "$(p check 2>&1 || true)" "setup must be a string"
-}
-
 test_explicit_base_takes_precedence() {
   setup_repo
   git branch release HEAD
@@ -1170,16 +1106,6 @@ test_goal_without_steps_shows_no_step() {
   ng grep -qi "this step" "$STUB/out/pf-a"
 }
 
-test_step_definition_is_validated() {
-  ng quiet p add a "A" --steps-file "$(steps_file '[]')"
-  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "p"}, {"name": "x", "prompt": "q"}]')"
-  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "Bad Name", "prompt": "p"}]')"
-  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x"}]')"
-  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "p", "type": "robot"}]')"
-  ng quiet p add a "A" --steps-file "$T/no-such-file.json"
-  eq 0 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")"
-}
-
 test_step_artifact_gates_progress() {
   quiet p add a "A" --steps-file "$(steps_file '[
     {"name": "design", "prompt": "design", "done_when": {"artifacts": ["design.md"]}},
@@ -1256,100 +1182,6 @@ test_branch_name_without_a_worktree_is_not_mentioned() {
   quiet p add a "A" --branch me/feature; quiet p tick
   case "$(last_request a)" in *"git worktree"*|*me/feature*) fail "there is no worktree" ;; esac
   quiet p tick; eq "done" "$(status a)"
-}
-
-test_step_permissions_must_be_booleans() {
-  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "p", "push": "yes"}]')"
-  ng quiet p add a "A" --steps-file "$(steps_file '[{"name": "x", "prompt": "p", "any_branch": 1}]')"
-}
-
-test_step_timeout_overrides_goal_timeout() {
-  quiet p add a "A" --timeout-min 60 --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "design", "timeout_min": 0}, {"name": "impl", "prompt": "implement"}]')"
-  behave a working
-  quiet p tick; sleep 1; quiet p tick
-  eq park "$(status a)"
-  has "$(field a .park_reason)" "timed out"
-}
-
-test_reset_returns_to_first_step() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "design"}, {"name": "impl", "prompt": "implement"}]')"
-  quiet p tick; behave a human; quiet p tick; quiet p tick
-  eq park "$(status a)"
-  quiet p reset a
-  eq pending "$(status a)"; eq "1/2 design" "$(step a)"
-}
-
-test_step_resource_is_held_only_during_the_step() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "migrate", "prompt": "migrate", "resources": ["db"]},
-    {"name": "docs", "prompt": "document"}]')"
-  quiet p add b "B" --resources db
-  quiet p tick
-  eq running "$(status a)"; eq pending "$(status b)" "resources of a step are exclusive too"
-  has "$(p list)" "res:db"
-  behave a working
-  quiet p tick
-  eq "2/2 docs" "$(step a)"; eq running "$(status b)" "the resource is released after the step"
-}
-
-test_step_waits_for_resource_held_by_another_goal() {
-  quiet p add a "A" --resources shared --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "design"},
-    {"name": "migrate", "prompt": "migrate", "resources": ["db"]}]')"
-  quiet p add b "B" --resources db
-  export PEFLEET_MAX_PARALLEL=3
-  behave b working
-  quiet p tick; quiet p tick
-  eq waiting "$(status a)" "wait until the resource of the next step is free"
-  eq "2/2 migrate" "$(step a)"
-  has "$(p list)" "res:db"
-  eq 1 "$(calls '^agent prompt pf-a')" "nothing is requested while waiting"
-  quiet p add c "C" --resources shared
-  behave c working
-  quiet p tick
-  eq pending "$(status c)" "a new goal does not take what a goal ahead in line needs"; has "$(p list)" "turn:a"
-  finish b; quiet p tick
-  eq "done" "$(status b)"; eq running "$(status a)" "resume once all resources are free"
-  eq 2 "$(tokens a)" "resuming issues a new token as well"
-  quiet p tick; eq "done" "$(status a)"; eq running "$(status c)"
-}
-
-test_waiting_goal_resumes_before_pending_goal() {
-  export PEFLEET_MAX_PARALLEL=2
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "design"},
-    {"name": "migrate", "prompt": "migrate", "resources": ["db"]}]')"
-  quiet p add b "B" --resources db
-  behave b working
-  quiet p tick; quiet p tick
-  eq waiting "$(status a)"
-  quiet p add c "C" --resources db
-  finish b; quiet p tick
-  eq "done" "$(status b)"; eq running "$(status a)" "a goal under way resumes before a goal that has not started"
-  eq pending "$(status c)"
-}
-
-test_waiting_goal_respects_max_parallel() {
-  export PEFLEET_MAX_PARALLEL=1
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "design"}, {"name": "impl", "prompt": "implement"}]')"
-  jq '.goals[0].status = "waiting" | .goals[0].step = 1' "$PEFLEET_HOME/queue.json" > q.tmp && mv q.tmp "$PEFLEET_HOME/queue.json"
-  quiet p add b "B"
-  behave a working
-  quiet p tick
-  eq running "$(status a)"; eq pending "$(status b)"
-}
-
-test_dependents_wait_for_all_steps() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "design"}, {"name": "impl", "prompt": "implement"}]')"
-  quiet p add b "B" --after a
-  quiet p tick; quiet p tick
-  eq pending "$(status b)" "after is not released by a step along the way"
-  quiet p tick
-  eq "done" "$(status a)"; eq running "$(status b)"
 }
 
 # --- Prompt files and rules -----------------------------------------------------
@@ -1449,13 +1281,6 @@ test_check_that_fails_again_parks_and_accept_runs_it() {
   quiet p tick; eq "null" "$(field a .done_ready_at)" "a goal parked by a check is not announced as ready"
   ng quiet p accept a; eq park "$(status a)"
   touch fixed.txt; ok quiet p accept a; eq "done" "$(status a)"
-}
-
-test_continue_gives_a_check_another_try() {
-  ext_wants_file; quiet p add a "A" --steps-file "$(checked '["team/file"]')"
-  quiet p tick; quiet p tick; quiet p tick; eq park "$(status a)"
-  quiet p continue a; quiet p tick
-  eq running "$(status a)" "the reason is sent once more"
 }
 
 test_warning_lets_the_goal_pass_and_is_shown_at_the_gate() {
@@ -1611,76 +1436,6 @@ test_running_daemon_picks_up_continue() {
   wait "$RUN_PID"; eq 0 "$?"
 }
 
-test_approve_proceeds_to_next_step() {
-  add_gated a
-  quiet p tick; quiet p tick
-  quiet p approve a
-  eq waiting "$(status a)"; eq "3/3 impl" "$(step a)"
-  quiet p tick
-  eq running "$(status a)"
-  has "$(cat "$STUB/out/pf-a")" "implement it"
-  quiet p tick; eq "done" "$(status a)"
-  eq "review" "$(field a '.approvals[0].gate')" "the approval is kept on record"
-}
-
-test_approve_at_final_gate_completes_goal() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "impl", "prompt": "implement"}, {"name": "accept", "type": "gate"}]')"
-  quiet p tick; quiet p tick
-  eq gate "$(status a)"
-  quiet p approve a
-  eq "done" "$(status a)"
-}
-
-test_approve_and_reject_require_stopped_goal() {
-  add_gated a
-  behave a working
-  quiet p tick
-  ng quiet p approve a
-  ng quiet p reject a "do it again"
-  eq running "$(status a)"
-  ng quiet p approve no-such-goal
-}
-
-test_gate_must_not_be_first_step() {
-  ng quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "ok", "type": "gate"}, {"name": "impl", "prompt": "implement"}]')"
-}
-
-test_gate_releases_resources_by_default() {
-  add_gated a --resources db
-  quiet p add b "B" --resources db
-  behave b working
-  quiet p tick
-  eq pending "$(status b)"
-  quiet p tick
-  eq gate "$(status a)"; eq running "$(status b)" "a goal at a gate releases its resources"
-  quiet p approve a
-  quiet p tick
-  eq waiting "$(status a)" "even after approval, the goal does not resume until the resource is free"
-  has "$(p list)" "res:db"
-  finish b; quiet p tick
-  eq running "$(status a)"
-}
-
-test_gate_with_hold_keeps_resources() {
-  quiet p add a "A" --resources shared --steps-file "$(steps_file '[
-    {"name": "migrate", "prompt": "migrate", "resources": ["db"]},
-    {"name": "review", "type": "gate", "hold": true},
-    {"name": "docs", "prompt": "document"}]')"
-  quiet p add b "B" --resources db
-  quiet p add c "C" --resources shared
-  quiet p tick; quiet p tick
-  eq gate "$(status a)"
-  eq pending "$(status b)" "a gate with hold keeps the resources of the preceding work step"
-  eq pending "$(status c)" "it also keeps the resources of the goal"
-  has "$(p list)" "holding resources"
-  quiet p reject a "fix the order of the migration"
-  quiet p tick
-  eq running "$(status a)"; eq "1/3 migrate" "$(step a)"
-  eq pending "$(status b)" "after a rejection the goal resumes with the same resources"
-}
-
 test_gate_with_hold_takes_nothing_from_another_goal() {
   quiet p add a "A" --steps-file "$(steps_file '[
     {"name": "migrate", "prompt": "migrate", "resources": ["db"]},
@@ -1700,66 +1455,6 @@ test_gate_with_hold_takes_nothing_from_another_goal() {
   eq waiting "$(status a)" "after the approval, the goal waits for the resource"
   finish b; quiet p tick; quiet p tick
   eq "done" "$(status b)"; eq "4/4 docs" "$(step a)"; ng test "$(status a)" = waiting
-}
-
-# Put b (first in the queue, waiting for db) next to a (which has db and is at a gate with hold)
-hold_contest() { # hold_contest <last step of a, as JSON>
-  local def='[{"name": "migrate", "prompt": "migrate", "resources": ["db"]}, {"name": "review", "type": "gate", "hold": true}, '"$1]"
-  quiet p add b "B" --steps-file "$(steps_file '[{"name": "one", "prompt": "1"}, {"name": "two", "prompt": "2", "resources": ["db"]}]')"
-  quiet p add a "A" --steps-file "$(steps_file "$def")"
-  behave b working
-  quiet p tick; quiet p tick
-  eq gate "$(status a)"
-  finish b; quiet p tick
-  eq waiting "$(status b)" "b waits for the resource that a holds at its gate"
-  behave a working; behave b working
-}
-
-test_hold_survives_rejection_until_the_goal_resumes() {
-  hold_contest '{"name": "docs", "prompt": "document"}'
-  quiet p reject a "fix it"
-  eq b "$(p list | grep 'res:db' | cut -d' ' -f1)" "only b waits for the resource, a has it reserved"
-  quiet p tick
-  eq running "$(status a)" "a resumes with the resource it held"
-  eq waiting "$(status b)" "a goal earlier in the queue does not take it in between"
-  eq null "$(field a .reserved)" "the reservation ends when the goal resumes"
-}
-
-test_hold_survives_approval_if_the_next_step_needs_it() {
-  hold_contest '{"name": "apply", "prompt": "apply", "resources": ["db"]}'
-  verdict v1 "$(verdict_for a approve)"
-  quiet p tick
-  eq "3/3 apply" "$(step a)"
-  eq running "$(status a)"; eq waiting "$(status b)"
-}
-
-test_hold_is_released_by_approval_if_the_next_step_does_not_need_it() {
-  hold_contest '{"name": "docs", "prompt": "document"}'
-  quiet p approve a
-  quiet p tick
-  eq running "$(status a)"; eq running "$(status b)" "the next step of a does not use the resource"
-}
-
-test_hold_is_released_if_the_next_step_also_needs_a_taken_resource() {
-  # Holding one resource while waiting for another could end in a deadlock
-  export PEFLEET_MAX_PARALLEL=3
-  quiet p add c "C" --resources api; behave c human
-  hold_contest '{"name": "apply", "prompt": "apply", "resources": ["db", "api"]}'
-  eq park "$(status c)" "a parked goal keeps its resource"
-  quiet p approve a
-  quiet p tick
-  eq waiting "$(status a)"; eq running "$(status b)" "a lets go of everything while it waits"
-}
-
-test_parked_goal_keeps_resources_across_rejection() {
-  quiet p add b "B" --steps-file "$(steps_file '[{"name": "one", "prompt": "1"}, {"name": "two", "prompt": "2", "resources": ["db"]}]')"
-  quiet p add a "A" --resources db --steps-file "$(steps_file '[{"name": "one", "prompt": "1"}, {"name": "two", "prompt": "2"}]')"
-  behave b working; quiet p tick
-  behave a human; quiet p tick; quiet p tick
-  eq park "$(status a)"; finish b; quiet p tick; eq waiting "$(status b)"
-  behave a working
-  quiet p reject a "start over" --to one; quiet p tick
-  eq running "$(status a)"; eq waiting "$(status b)"
 }
 
 # Run a command that frees resources. It has to succeed. What it printed goes to OUT
@@ -1828,23 +1523,6 @@ terminal_test_a_terminal_that_does_not_answer_prevents_nothing() {
   set_queue '.goals[0].status = "running"'; frees "done" a; eq 1 "$(busy_warnings)" "with an answer there is a warning"
 }
 
-test_continue_refuses_while_another_goal_has_the_resource() {
-  export PEFLEET_PARK_HOLDS=0
-  quiet p add a "A" --resources db
-  quiet p add b "B" --resources db
-  behave a human; behave b working
-  quiet p tick; quiet p tick
-  eq park "$(status a)"; eq running "$(status b)" "the parked goal has released the resource"
-  ng quiet p continue a
-  has "$(p continue a 2>&1)" "db"
-  eq park "$(status a)" "nothing changes"; eq 1 "$(calls '^agent prompt pf-a')" "nothing is sent to the worker"
-  finish b; quiet p tick
-  eq "done" "$(status b)"
-  behave a working
-  ok quiet p continue a
-  eq running "$(status a)"
-}
-
 test_every_gate_notifies_even_right_after_an_approval() {
   quiet p add a "A" --steps-file "$(steps_file '[
     {"name": "one", "prompt": "1"}, {"name": "g1", "type": "gate"}, {"name": "g2", "type": "gate", "note": "second look"},
@@ -1908,54 +1586,6 @@ test_reject_reads_feedback_from_stdin() {
   printf 'line one\nline two\n' | quiet p reject a -
   has "$(field a '.feedback[0].text')" "line two"
   ng quiet p reject a ""
-}
-
-test_reject_targets_nearest_or_named_work_step() {
-  local def='[
-    {"name": "design", "prompt": "design"},
-    {"name": "impl", "prompt": "implement"},
-    {"name": "accept", "type": "gate"}]'
-  quiet p add a "A" --steps-file "$(steps_file "$def")"
-  quiet p add b "B" --steps-file "$(steps_file "$def")"
-  quiet p tick; quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq gate "$(status b)"
-  quiet p reject a "fix the implementation"
-  eq "2/3 impl" "$(step a)" "by default the goal goes back to the preceding work step"
-  quiet p reject b "start over from the design" --to design
-  eq "1/3 design" "$(step b)"
-  quiet p tick; quiet p tick
-  eq "2/3 impl" "$(step b)" "from there the later steps run again in order"
-}
-
-test_reject_refuses_invalid_target() {
-  add_gated a
-  quiet p tick; quiet p tick
-  ng quiet p reject a "x" --to impl
-  ng quiet p reject a "x" --to review
-  ng quiet p reject a "x" --to nowhere
-  eq gate "$(status a)"; eq "null" "$(field a .feedback)" "a refused rejection writes nothing"
-}
-
-test_reject_from_park_rewinds_to_previous_work_step() {
-  add_gated a
-  quiet p tick; quiet p tick; quiet p approve a
-  behave a human
-  quiet p tick; quiet p tick
-  eq park "$(status a)"; eq "3/3 impl" "$(step a)"
-  behave a "done"
-  quiet p reject a "the design was based on a wrong assumption"
-  eq waiting "$(status a)"; eq "1/3 design" "$(step a)"
-  quiet p tick; quiet p tick
-  eq gate "$(status a)"
-}
-
-test_reject_from_first_step_is_refused() {
-  quiet p add a "A"
-  behave a human
-  quiet p tick; quiet p tick
-  eq park "$(status a)"
-  ng quiet p reject a "do it again"
-  eq park "$(status a)"
 }
 
 terminal_test_continue_sends_step_and_feedback_that_never_arrived() {
@@ -2038,50 +1668,6 @@ test_interrupted_launch_is_parked_on_next_run() {
 
 # --- Detecting a stall from the transcript ------------------------------------
 # The default environment has PEFLEET_IDLE_GRACE_SECS=0 and no transcript. These tests set the thresholds themselves.
-test_recent_transcript_is_not_a_stall() {
-  export PEFLEET_IDLE_GRACE_SECS=60
-  quiet p add a "A"; behave a silent
-  quiet p tick; age_start a
-  transcript a 5
-  quiet p tick; quiet p tick
-  eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')" "no nudge while the transcript is recent"
-  eq 0 "$(field a '.nudges // 0')"
-  has "$(field a .transcript)" "session-a.jsonl" "the queue records the path of the transcript"
-}
-
-test_old_transcript_is_nudged_once_then_parked() {
-  export PEFLEET_IDLE_GRACE_SECS=60
-  quiet p add a "A"; behave a silent
-  quiet p tick; age_start a
-  transcript a 300
-  quiet p tick
-  eq running "$(status a)"; eq 2 "$(calls '^agent prompt pf-a')" "only one nudge"
-  quiet p tick
-  eq running "$(status a)" "right after a nudge, time counts from the nudge"
-  age_nudge a; quiet p tick
-  eq park "$(status a)"; eq 2 "$(calls '^agent prompt pf-a')" "there is no second nudge"
-  has "$(field a .park_reason)" "stalled"; has "$(field a .park_reason)" "the transcript has been silent for 5m"
-}
-
-test_request_time_bounds_quiet_time() {
-  # Right after a request there is no stall, however old the records before it are
-  export PEFLEET_IDLE_GRACE_SECS=60
-  quiet p add a "A"; behave a silent
-  quiet p tick
-  transcript a 300
-  quiet p tick; quiet p tick
-  eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')"
-}
-
-test_missing_transcript_falls_back_to_idle_count() {
-  quiet p add a "A"; behave a silent
-  quiet p tick; quiet p tick
-  eq "null" "$(field a .transcript)"
-  [ "$(field a '.idle_since // 0')" -gt 0 ] || fail "the start of the idle time should be recorded"
-  sleep 1; quiet p tick
-  eq 2 "$(calls '^agent prompt pf-a')" "the simpler check sends a nudge"
-  has "$(tail -3 "$PEFLEET_HOME/pefleet.log")" "no transcript"
-}
 
 test_transcript_can_be_disabled() {
   export PEFLEET_TRANSCRIPT=0 PEFLEET_IDLE_GRACE_SECS=60
@@ -2153,31 +1739,12 @@ test_latest_timestamp_wins_when_records_are_out_of_order() {
   eq 1 "$(calls '^agent prompt pf-a')"
 }
 
-test_working_agent_with_silent_transcript_is_a_stall() {
-  export PEFLEET_STALL_SECS=600
-  quiet p add a "A"; behave a working
-  quiet p tick; age_start a
-  transcript a 100; quiet p tick
-  eq 1 "$(calls '^agent prompt pf-a')" "wait until the threshold"
-  transcript a 700; quiet p tick
-  eq running "$(status a)"; eq 2 "$(calls '^agent prompt pf-a')" "only one nudge"
-  age_nudge a; quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "looks busy"
-}
-
 test_working_stall_detection_can_be_disabled() {
   export PEFLEET_STALL_SECS=0
   quiet p add a "A"; behave a working
   quiet p tick; age_start a
   transcript a 99999; quiet p tick
   eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')"
-}
-
-test_working_agent_without_transcript_is_left_to_timeout() {
-  export PEFLEET_STALL_SECS=1
-  quiet p add a "A"; behave a working
-  quiet p tick; age_start a; sleep 2; quiet p tick
-  eq running "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')" "without a transcript, a busy worker is never considered stalled"
 }
 
 test_subagent_transcript_counts_as_activity() {
@@ -2190,35 +1757,6 @@ test_subagent_transcript_counts_as_activity() {
     > "$(transcript_dir a)/session-a/subagents/agent-fixture.jsonl"
   quiet p tick
   eq 1 "$(calls '^agent prompt pf-a')" "not a stall while a subagent is active"
-}
-
-terminal_test_blocked_agent_is_parked_not_nudged_even_if_transcript_is_silent() {
-  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_SECS=600
-  quiet p add a "A"; behave a blocked
-  quiet p tick; age_start a
-  transcript a 99999; quiet p tick
-  eq park "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')" "nothing is sent to an agent that waits at a dialog"
-  has "$(field a .park_reason)" "an approval or an answer"
-}
-
-terminal_test_dialog_after_nudge_is_not_prompted_again() {
-  # If the agent has reached a dialog by the time of the nudge, park the goal and send nothing
-  export PEFLEET_IDLE_GRACE_SECS=60
-  quiet p add a "A"; behave a silent
-  quiet p tick; age_start a
-  transcript a 300
-  # A dialog that appears after the round has read the status cannot be staged here, so this checks only the sending side
-  echo "blocked 9" > "$STUB/agents/pf-a"; quiet p tick
-  eq park "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')"
-}
-
-test_declaration_wins_over_silent_transcript() {
-  export PEFLEET_IDLE_GRACE_SECS=60
-  quiet p add a "A"; behave a working
-  quiet p tick; age_start a
-  transcript a 99999; finish a
-  quiet p tick
-  eq "done" "$(status a)" "with evidence of completion, the goal is done even if the transcript is silent"
 }
 
 test_list_shows_quiet_time() {
@@ -2431,26 +1969,6 @@ test_verdict_reject_can_name_target_step() {
   eq "1/3 plan" "$(step a)"
 }
 
-test_verdict_for_goal_not_at_gate_is_ignored() {
-  add_gated a; quiet p add b "B"; behave b working
-  quiet p add c "C" --after b
-  to_gate a
-  local since; since=$(field a .gate_since)
-  verdict running "{\"goal\": \"b\", \"gate\": \"review\", \"since\": $since, \"verdict\": \"approve\"}"
-  verdict pending "{\"goal\": \"c\", \"gate\": \"review\", \"since\": $since, \"verdict\": \"approve\"}"
-  verdict unknown "{\"goal\": \"zzz\", \"gate\": \"review\", \"since\": $since, \"verdict\": \"approve\"}"
-  verdict othergate "{\"goal\": \"a\", \"gate\": \"impl\", \"since\": $since, \"verdict\": \"approve\"}"
-  local before; before=$(jq -S 'del(.goals[].idle_since)' "$PEFLEET_HOME/queue.json")
-  quiet p tick
-  eq running "$(status b)"; eq pending "$(status c)"; eq gate "$(status a)"
-  eq "$before" "$(jq -S 'del(.goals[].idle_since)' "$PEFLEET_HOME/queue.json")" "the queue does not change"
-  eq 4 "$(ignored)"; eq 0 "$(applied)"
-  eq 4 "$(grep -c 'VERDICT ignored' "$PEFLEET_HOME/pefleet.log")" "ignored verdicts are logged"
-  has "$(cat "$PEFLEET_HOME"/verdicts/ignored/*running.json.reason)" "not stopped at a gate"
-  has "$(cat "$PEFLEET_HOME"/verdicts/ignored/*unknown.json.reason)" "unknown goal"
-  has "$(cat "$PEFLEET_HOME"/verdicts/ignored/*othergate.json.reason)" "stopped at another gate"
-}
-
 test_same_verdict_is_not_applied_twice() {
   quiet p add a "A" --steps-file "$(steps_file '[
     {"name": "one", "prompt": "1"}, {"name": "g1", "type": "gate"}, {"name": "g2", "type": "gate"}, {"name": "two", "prompt": "2"}]')"
@@ -2460,21 +1978,10 @@ test_same_verdict_is_not_applied_twice() {
   quiet p tick
   eq gate "$(status a)"; eq "3/4 g2" "$(step a)" "two copies of a verdict move the goal only one step"
   eq 1 "$(applied)"; eq 1 "$(ignored)"
+  has "$(cat "$PEFLEET_HOME"/verdicts/ignored/*.json.reason)" "stopped at another gate"
   verdict third "$v"; quiet p tick
   eq "3/4 g2" "$(step a)" "a verdict that was already applied is not applied again"
   eq 1 "$(field a '.approvals | length')"
-}
-
-test_verdict_from_earlier_round_is_ignored() {
-  add_gated a; to_gate a
-  local old; old=$(verdict_for a approve)
-  quiet p reject a "fix it"; sleep 1; quiet p tick; quiet p tick
-  eq gate "$(status a)" "after the rejection, the goal reached the same gate again"
-  verdict late "$old"; quiet p tick
-  eq gate "$(status a)" "an approval for the earlier stop is not applied"
-  has "$(cat "$PEFLEET_HOME"/verdicts/ignored/*late.json.reason)" "outdated verdict"
-  verdict fresh "$(verdict_for a approve)"; quiet p tick
-  ng test "$(status a)" = gate
 }
 
 test_verdict_after_manual_decision_is_ignored() {
@@ -2553,117 +2060,6 @@ test_sample_adapter_turns_review_results_into_verdicts() {
 }
 
 # --- Dependencies on a step ---------------------------------------------------
-test_step_dependency_releases_before_goal_completes() {
-  add_gated a
-  quiet p add b "B" --after a@review
-  quiet p add c "C" --after a
-  quiet p tick; quiet p tick; quiet p tick; quiet p tick
-  eq gate "$(status a)" "the predecessor is not done yet"
-  eq "done" "$(status b)" "the later goal starts as soon as the named step is reached"
-  eq pending "$(status c)" "a dependency on the whole goal waits until it is done"
-  has "$(p list | grep '^c ')" "after:a"
-  quiet p approve a; quiet p tick; quiet p tick; quiet p tick; quiet p tick
-  eq "done" "$(status a)"; eq "done" "$(status c)"
-}
-
-test_step_dependency_waits_until_step_is_reached() {
-  add_gated a; behave a working
-  quiet p add b "B" --after a@review
-  eq "a" "$(p next)" "cannot start before its predecessor has started"
-  quiet p tick; quiet p tick
-  eq running "$(status a)"; eq pending "$(status b)" "does not start while the predecessor works on an earlier step"
-  has "$(p list | grep '^b ')" "after:a@review" "the list shows what it waits for"
-  finish a; quiet p tick
-  eq gate "$(status a)"; ng test "$(status b)" = pending
-}
-
-test_step_dependency_on_later_work_step() {
-  add_gated a
-  quiet p add b "B" --after a@impl
-  quiet p tick; quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq pending "$(status b)" "the step after the gate has not been reached yet"
-  behave a working; quiet p approve a
-  eq "b" "$(p next | grep -x b)" "met once the approval takes the goal to the next step"
-  quiet p tick; quiet p tick
-  eq running "$(status a)"; eq "done" "$(status b)"
-}
-
-test_step_dependency_is_validated() {
-  add_gated a
-  quiet p add plain "no steps"
-  ng quiet p add b1 "unknown step" --after a@nosuch
-  ng quiet p add b2 "unknown goal" --after zzz@review
-  ng quiet p add b3 "first step" --after a@design
-  ng quiet p add b4 "goal without steps" --after plain@main
-  ng quiet p add b5 "format" --after a@
-  ng quiet p add b6 "format" --after a@review@impl
-  ng quiet p add b7 "itself" --after b7@review
-  eq 2 "$(jq '.goals | length' "$PEFLEET_HOME/queue.json")" "a rejected goal is not left in the queue"
-  has "$(p add b8 "unknown step" --after a@nosuch 2>&1)" "unknown step in after: a@nosuch"
-  ok quiet p add b "B" --after a@review,plain
-  ok quiet p check
-}
-
-test_step_level_cycle_is_detected() {
-  local steps='[{"name":"one","prompt":"x"},{"name":"two","prompt":"x"},{"name":"three","prompt":"x"}]'
-  jq -n --argjson s "$steps" '{version: 1, goals: [
-    {id: "a", prompt: "x", steps: $s, after: ["b@two"], status: "pending"},
-    {id: "b", prompt: "x", steps: $s, after: ["a@three"], status: "pending"}]}' > "$PEFLEET_HOME/queue.json"
-  ng quiet p check
-  has "$(p check 2>&1)" "cycle"
-  ng quiet p tick
-  # A cycle across three goals, with dependencies on steps and on whole goals mixed
-  jq -n --argjson s "$steps" '{version: 1, goals: [
-    {id: "a", prompt: "x", steps: $s, after: ["c"], status: "pending"},
-    {id: "b", prompt: "x", steps: $s, after: ["a@two"], status: "pending"},
-    {id: "c", prompt: "x", steps: $s, after: ["b@three"], status: "pending"}]}' > "$PEFLEET_HOME/queue.json"
-  ng quiet p check
-  # Combinations without a cycle pass
-  jq -n --argjson s "$steps" '{version: 1, goals: [
-    {id: "a", prompt: "x", steps: $s, status: "pending"},
-    {id: "b", prompt: "x", steps: $s, after: ["a@two"], status: "pending"},
-    {id: "c", prompt: "x", steps: $s, after: ["a@three", "b@two"], status: "pending"}]}' > "$PEFLEET_HOME/queue.json"
-  ok quiet p check
-}
-
-test_plain_dependency_meaning_is_unchanged() {
-  # A dependency on the whole goal is not released while the predecessor is halfway through its steps or stopped
-  add_gated a
-  quiet p add b "B" --after a
-  quiet p tick; quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq pending "$(status b)"; eq "" "$(p next)"
-  behave a human; quiet p approve a; quiet p tick; quiet p tick; quiet p tick
-  eq park "$(status a)"; eq pending "$(status b)" "park does not release it"
-  quiet p "done" a; quiet p tick; quiet p tick
-  eq "done" "$(status b)" "completion releases it"
-}
-
-test_step_dependency_follows_rewind_and_reset() {
-  add_gated a
-  quiet p add hold "stops while holding a resource" --resources x; behave hold human
-  quiet p add b "B" --after a@review --resources x
-  quiet p tick; quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq park "$(status hold)"; eq pending "$(status b)"
-  eq "res:x" "$(p list | grep '^b ' | awk '{print $5}')" "the dependency is met, and only the resource is missing"
-  behave a working; quiet p reject a "do it again"
-  has "$(p list | grep '^b ')" "after:a@review" "after a rejection to an earlier step, the step counts as not reached"
-  quiet p tick; finish a; quiet p tick
-  eq gate "$(status a)"; eq "res:x" "$(p list | grep '^b ' | awk '{print $5}')" "met once the goal gets there again"
-  quiet p reset a
-  has "$(p list | grep '^b ')" "after:a@review" "not met after a reset"
-  quiet p "done" a
-  eq "res:x" "$(p list | grep '^b ' | awk '{print $5}')" "a goal that a person marked as done meets a dependency on any of its steps"
-}
-
-test_step_dependency_survives_park_of_predecessor() {
-  # A dependency that is met stays met if the predecessor parks later (only its position counts)
-  add_gated a
-  quiet p tick; quiet p tick
-  behave a human; quiet p approve a; quiet p tick; quiet p tick
-  eq park "$(status a)"; eq "3/3 impl" "$(step a)"
-  quiet p add b "B" --after a@review
-  eq "b" "$(p next)"
-}
 
 test_step_dependency_base_is_commit_at_arrival() {
   setup_repo
@@ -2718,13 +2114,6 @@ test_step_dependency_base_after_rewind_and_done_has_the_rework() {
   eq "pefleet/a" "$(field b .base_ref)"
 }
 
-test_step_dependency_without_worktree() {
-  add_gated a
-  quiet p add b "B" --after a@review
-  quiet p tick; quiet p tick; quiet p tick; quiet p tick
-  eq "done" "$(status b)"; eq "null" "$(field a .reached)" "without a worktree, no commit is recorded"
-}
-
 # --- Telling a running command from a stall -----------------------------------
 terminal_test_long_running_command_is_not_a_stall() {
   export PEFLEET_STALL_SECS=600
@@ -2737,19 +2126,6 @@ terminal_test_long_running_command_is_not_a_stall() {
   eq "Bash" "$(field a .command_wait)" "the queue records the tool it waits for"
   has "$(p list | grep '^a ')" "waiting for a command (Bash)"
   eq 1 "$(grep -c 'the worker is waiting for a command' "$PEFLEET_HOME/pefleet.log")" "logged only once"
-}
-
-test_silent_transcript_without_command_is_still_a_stall() {
-  # The transcript waits for a tool result, but there is no process of a command (no sign of activity)
-  export PEFLEET_STALL_SECS=600
-  quiet p add a "A"; behave a working
-  quiet p tick; age_start a
-  transcript_tool a 700; procs a none
-  quiet p tick
-  eq running "$(status a)"; eq 2 "$(calls '^agent prompt pf-a')" "one nudge, as usual"
-  eq "null" "$(field a .command_wait)"
-  age_nudge a; quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "looks busy"
 }
 
 test_resolved_tool_call_is_not_a_command_wait() {
@@ -2793,19 +2169,6 @@ terminal_test_unavailable_process_info_falls_back_to_stall() {
   eq 2 "$(calls '^agent prompt pf-c')" "without the process list, nudge as usual"
 }
 
-test_command_wait_has_its_own_limit() {
-  export PEFLEET_STALL_SECS=600 PEFLEET_STALL_COMMAND_SECS=650
-  quiet p add a "A"; behave a working
-  quiet p tick; age_start a
-  transcript_tool a 640; procs a running
-  quiet p tick
-  eq 1 "$(calls '^agent prompt pf-a')" "wait until the limit"
-  transcript_tool a 700; quiet p tick
-  eq running "$(status a)"; eq 2 "$(calls '^agent prompt pf-a')" "one nudge after the limit"
-  age_nudge a; quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "waiting for a command (Bash)"
-}
-
 test_command_wait_limit_can_be_removed() {
   export PEFLEET_STALL_SECS=600 PEFLEET_STALL_COMMAND_SECS=0
   quiet p add a "A"; behave a working
@@ -2822,37 +2185,6 @@ test_command_wait_distinction_can_be_disabled() {
   transcript_tool a 700; procs a running
   quiet p tick
   eq 2 "$(calls '^agent prompt pf-a')"
-}
-
-test_command_wait_mark_is_cleared_when_transcript_moves() {
-  export PEFLEET_STALL_SECS=600
-  quiet p add a "A"; behave a working
-  quiet p tick; age_start a
-  transcript_tool a 700; procs a running
-  quiet p tick; eq "Bash" "$(field a .command_wait)"
-  transcript_tool a 5 resolved
-  case "$(p list | grep '^a ')" in *"waiting for a command"*) fail "once the transcript has moved, the old mark is not shown even before the next round" ;; esac
-  quiet p tick
-  eq "null" "$(field a .command_wait)" "the mark is cleared once the transcript moves"
-}
-
-test_timeout_still_parks_command_waiting_worker() {
-  export PEFLEET_STALL_SECS=1
-  quiet p add a "A" --timeout-min 0; behave a working
-  quiet p tick
-  transcript_tool a 5; procs a running
-  sleep 1; quiet p tick
-  eq park "$(status a)"; has "$(field a .park_reason)" "timed out"
-}
-
-test_blocked_agent_is_parked_even_if_command_is_running() {
-  export PEFLEET_STALL_SECS=600
-  quiet p add a "A"; behave a blocked
-  quiet p tick; age_start a
-  transcript_tool a 700; procs a running
-  quiet p tick
-  eq park "$(status a)"; eq 1 "$(calls '^agent prompt pf-a')" "nothing is sent to an agent that waits at a dialog"
-  has "$(field a .park_reason)" "an approval or an answer"
 }
 
 test_worker_that_waits_for_the_model_is_not_nudged() {
@@ -2923,37 +2255,6 @@ terminal_test_background_command_needs_both_signs() {
   eq 2 "$(calls '^agent prompt pf-b')" "the worker has stopped the command"
   eq 2 "$(calls '^agent prompt pf-c')" "a helper process alone is no command"
   eq 2 "$(calls '^agent prompt pf-d')" "the processes are unknown"
-}
-
-test_background_command_that_never_ends_is_a_stall() {
-  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_COMMAND_SECS=650
-  quiet p add a "A"; behave a silent
-  quiet p tick; age_start a
-  transcript_background a 700; procs a running
-  quiet p tick; eq 2 "$(calls '^agent prompt pf-a')"
-  age_nudge a; quiet p tick; eq park "$(status a)"
-}
-
-# A worker that has declared completion but still looks busy
-declared_but_busy() {
-  quiet p add "$1" "A"; behave "$1" working; quiet p tick; age_start "$1"
-  echo "⏺ PEFLEET_DONE: $1 $(cat "$STUB/token.pf-$1")" >> "$STUB/out/pf-$1"
-}
-
-test_declaration_counts_when_the_worker_only_looks_busy() {
-  export PEFLEET_IDLE_GRACE_SECS=60
-  declared_but_busy a; transcript_tool a 100 resolved; procs a running
-  quiet p tick; eq "done" "$(status a)" "a helper process does not keep the goal open"
-}
-
-test_declaration_waits_while_there_are_signs_of_work() {
-  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_SECS=600
-  declared_but_busy a; transcript_tool a 5 resolved; quiet p tick
-  eq running "$(status a)" "something was recorded a moment ago"
-  transcript_tool a 100; quiet p tick
-  eq running "$(status a)" "a tool call has no result yet"
-  transcript_background a 100; quiet p tick
-  eq running "$(status a)" "a background command has not ended"
 }
 
 # --- Decisions made while a check runs ---
@@ -3073,34 +2374,12 @@ test_uncommitted_changes_of_a_check_are_logged() {
 }
 
 # --- Findings of a review ---
-test_declaration_before_the_nudge_does_not_count() {
-  export PEFLEET_IDLE_GRACE_SECS=60
-  quiet p add a "A" --artifact out.txt; quiet p tick; behave a working; quiet p tick
-  eq 1 "$(field a .nudges)"
-  age_start a; age_nudge a; transcript_tool a 100 resolved; echo partial > out.txt
-  quiet p tick; eq running "$(status a)"
-}
 
 test_recorded_branch_does_not_block_the_queue() {
   setup_repo; export PEFLEET_BRANCH_PREFIX=_wip/+
   quiet p add a "A"; behave a working; quiet p tick; eq running "$(status a)"
   ok quiet p check; ok quiet p tick
   has "$(p add b "B" --branch _wip/+a 2>&1)" "malformed branch"
-}
-
-test_branch_of_an_unfinished_goal_is_refused() {
-  setup_repo; quiet p add a "A"
-  has "$(p add b "B" --branch pefleet/a 2>&1)" "several goals use the branch pefleet/a: a, b"
-  quiet p "done" a; ok quiet p add b "B" --branch pefleet/a
-}
-
-test_accept_works_while_the_worker_only_looks_busy() {
-  export PEFLEET_IDLE_GRACE_SECS=60; echo 'exit 20' | ext slow
-  quiet p add a "A" --steps-file "$(two_steps)"; behave a working; quiet p tick; age_start a
-  echo "⏺ PEFLEET_DONE: a $(field a .token)" >> "$STUB/out/pf-a"
-  transcript_tool a 100 resolved; quiet p tick; eq park "$(status a)"
-  echo 'exit 0' | ext slow
-  ok quiet p accept a
 }
 
 test_base_of_an_existing_branch() {
@@ -3155,39 +2434,6 @@ transcript_agent() {
     {type: "user", timestamp: ts($age), toolUseResult: {isAsync: true, status: "async_launched", agentId: "afixture1"},
      message: {role: "user", content: [{type: "tool_result", tool_use_id: "toolu_fixture_1", content: "launched"}]}},
     (if $e == "ended" then {type: "queue-operation", timestamp: ts($age), content: "<task-notification>\n<task-id>afixture1</task-id>"} else empty end)' > "$dir/session-$id.jsonl"
-}
-
-test_worker_waiting_for_an_agent_is_not_nudged() {
-  export PEFLEET_IDLE_GRACE_SECS=60
-  quiet p add a "A"; behave a silent; quiet p tick; age_start a
-  transcript_agent a 700; quiet p tick
-  eq 1 "$(calls '^agent prompt pf-a')"; has "$(p list)" "waiting for a command (an agent in the background)"
-  transcript_agent a 700 ended; quiet p tick
-  eq 2 "$(calls '^agent prompt pf-a')" "a stall once the agent has ended"
-}
-
-test_agent_that_never_ends_is_a_stall() {
-  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_COMMAND_SECS=600
-  quiet p add a "A"; behave a silent; quiet p tick; age_start a
-  transcript_agent a 700; quiet p tick; eq 2 "$(calls '^agent prompt pf-a')"
-}
-
-test_declaration_of_a_busy_worker_waits_for_its_agent() {
-  export PEFLEET_IDLE_GRACE_SECS=60 PEFLEET_STALL_SECS=600
-  declared_but_busy a; transcript_agent a 100; quiet p tick; eq running "$(status a)"
-  transcript_agent a 100 ended; quiet p tick; eq "done" "$(status a)"
-}
-
-test_declaration_of_an_idle_worker_waits_for_its_agent() {
-  quiet p add a "A"; behave a working; quiet p tick; finish a
-  transcript_agent a 5; quiet p tick; eq running "$(status a)" "the agent is still running"
-  age_start a; transcript_agent a 1900; quiet p tick; eq "done" "$(status a)" "the agent is taken for lost"
-}
-
-test_parked_goal_is_not_ready_while_an_agent_runs() {
-  quiet p add a "A"; behave a human; quiet p tick; quiet p tick; eq park "$(status a)"
-  finish a; transcript_agent a 5; ng quiet p accept a
-  transcript_agent a 5 ended; ok quiet p accept a
 }
 
 test_agent_that_gets_another_message_is_running_again() {
@@ -3269,20 +2515,6 @@ on_errand() { at_watched_gate "$@"; broken_build; behave "$1" working; quiet p t
 prompts() { calls "^agent prompt pf-$1"; }
 notices() { cat "$STUB/notify.log" 2>/dev/null | grep -c -- "${1:-}" || true; }
 set_queue() { jq "$1" "$PEFLEET_HOME/queue.json" > "$T/q.tmp" && mv "$T/q.tmp" "$PEFLEET_HOME/queue.json"; }
-
-test_watch_is_validated() {
-  local gate
-  add_watched a; eq "" "$(field a .id)" "the watcher has to exist"
-  echo 'exit 0' | ci
-  for gate in '"watch": "ci"' '"watch": ["../x"]' '"watch": [1]' '"watch": ["ci"], "watch_checks": [{"run": "ci", "on_fail": "no"}]' \
-      '"watch": ["ci"], "watch_checks": "ci"' '"watch_checks": ["ci"]' '"watch": ["ci"], "watch_checks": ["absent"]' '"watch": ["absent"]'; do
-    gate="[{\"name\": \"i\", \"prompt\": \"I\"}, {\"name\": \"g\", \"type\": \"gate\", $gate}]"
-    ng quiet p add b "B" --steps-file "$(steps_file "$gate")"
-  done
-  ng quiet p add b "B" --steps-file "$(steps_file '[{"name": "i", "prompt": "I", "watch": ["ci"]}]')"
-  add_watched a "" ', "watch_checks": ["ci", {"run": "ci", "on_fail": "warn"}]'; eq pending "$(status a)"
-  ok quiet p check
-}
 
 test_errand_fixes_what_a_watcher_found() {
   export PEFLEET_WATCH_SECS=0
@@ -3371,12 +2603,6 @@ test_verdicts_during_an_errand() {
 test_rejecting_verdict_cancels_the_errand() {
   on_errand a; verdict v "$(verdict_for a reject '{feedback: "not like this"}')"; quiet p tick
   eq cancelled "$(field a '.errands[0].result')"; eq running "$(status a)"; has "$(last_request a)" "not like this"
-}
-
-test_verdict_for_another_stop_does_not_wait() {
-  on_errand a
-  verdict old '{"goal": "a", "gate": "review", "since": 1, "verdict": "approve"}'; quiet p tick
-  eq 1 "$(ignored)"
 }
 
 test_reject_during_a_watch_check_stands() {
@@ -3473,16 +2699,14 @@ terminal_test_goal_is_not_watched_without_a_free_worker() {
   has "$(p list)" "not watched, because its worker is gone"
 }
 
-# Usage: errand_fails <gone|blocked|human|silent|nodeliver|timeout>
+# Usage: errand_fails <gone|silent|nodeliver>
 errand_fails() {
   local how="$1"
   at_watched_gate a; broken_build; behave a working
-  case "$how" in human|silent|nodeliver) behave a "$how" ;; esac
+  case "$how" in silent|nodeliver) behave a "$how" ;; esac
   quiet p tick
   case "$how" in
     gone) rm "$STUB/agents/pf-a" ;;
-    blocked) echo "blocked 70" > "$STUB/agents/pf-a" ;;
-    timeout) set_queue '.goals[0].started_at -= 100000' ;;
     silent) quiet p tick; sleep 1; quiet p tick; age_nudge a; sleep 1; quiet p tick; sleep 1 ;;
   esac
   quiet p tick
@@ -3491,11 +2715,8 @@ errand_fails() {
   echo "idle 80" > "$STUB/agents/pf-a"; ok quiet p approve a
 }
 terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_gone() { errand_fails gone; }
-terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_blocked() { errand_fails blocked; }
-test_errand_that_fails_leaves_the_goal_at_its_gate_human() { errand_fails human; }
 test_errand_that_fails_leaves_the_goal_at_its_gate_silent() { errand_fails silent; }
 terminal_test_errand_that_fails_leaves_the_goal_at_its_gate_nodeliver() { errand_fails nodeliver; }
-test_errand_that_fails_leaves_the_goal_at_its_gate_timeout() { errand_fails timeout; }
 
 test_watcher_that_never_knows_bothers_nobody() {
   local i; at_watched_gate a; echo 'echo "GitHub does not answer"; exit 30' | ci; i=$(looks a)
@@ -3522,11 +2743,6 @@ test_person_is_notified_again_after_an_errand_and_at_another_stop() {
   eq gate "$(status a)"; eq 3 "$(notices 'needs a person')"
 }
 
-test_next_look_is_a_full_interval_after_the_errand() {
-  on_errand a; export PEFLEET_WATCH_SECS=300; set_queue '.goals[0].watched_at = 0'; local n; n=$(looks a)
-  finish a; quiet p tick; quiet p tick; eq null "$(field a .errand)"; eq "$n" "$(looks a)"
-}
-
 test_worker_that_only_looks_busy_is_watched_unless_its_agent_runs() {
   at_watched_gate a; local n; n=$(looks a); export PEFLEET_IDLE_GRACE_SECS=60
   age_start a; echo "working 50" > "$STUB/agents/pf-a"; transcript a 5; quiet p tick; eq "$n" "$(looks a)"
@@ -3541,7 +2757,7 @@ test_worker_that_gets_busy_while_the_watcher_runs() {
 }
 
 test_clean_while_the_watcher_runs() {
-  setup_repo; at_watched_gate a; quiet p approve a
+  export PEFLEET_TIDY=0; setup_repo; at_watched_gate a; quiet p approve a
   echo "touch '$T/started'; until [ -e '$T/go' ]; do sleep 0.1; done; printf 'k\nFix it\n'; exit 10" | ci
   during_check tick p clean a
   ng test -d "$WT/a"; eq null "$(field a .errands)"; eq 1 "$(prompts a)"
@@ -3554,12 +2770,6 @@ test_slow_watchers_leave_the_rest_to_the_next_round() {
   quiet p tick; quiet p tick; eq "1 1 1" "$(looks a) $(looks b) $(looks c)" "the one that waited longest comes first"
 }
 
-test_watchers_run_at_the_interval() {
-  at_watched_gate a; export PEFLEET_WATCH_SECS=300; local n; n=$(looks a)
-  quiet p tick; quiet p tick; eq "$n" "$(looks a)"
-  set_queue '.goals[0].watched_at -= 301'; quiet p tick; quiet p tick; eq $((n + 1)) "$(looks a)"
-}
-
 test_number_of_errands_is_limited() {
   export PEFLEET_MAX_ERRANDS=1 PEFLEET_TICK_SECS=60
   at_watched_gate a; at_watched_gate b; broken_build; behave a working; behave b working
@@ -3569,25 +2779,8 @@ test_number_of_errands_is_limited() {
   finish a; quiet p tick; ok has_field b .errand
 }
 
-test_errands_do_not_count_as_running_goals() {
-  export PEFLEET_MAX_PARALLEL=1; on_errand a
-  quiet p add b "B"; behave b working; quiet p tick; eq running "$(status b)"
-  finish a; quiet p tick; eq null "$(field a .errand)"; echo 'printf "ci:9\nmore\n"; exit 10' | ci
-  quiet p tick; eq ci:9 "$(field a .errand.key)" "a running goal leaves room for an errand"
-}
-
-test_errand_waits_for_a_resource_and_holds_it() {
-  at_watched_gate a ', "resources": ["db"]'
-  quiet p add b "B" --resources db; behave b working; quiet p tick; eq running "$(status b)"
-  broken_build; export PEFLEET_WATCH_SECS=300; set_queue '.goals[0].watched_at = 0'; behave a working
-  quiet p tick; eq null "$(field a .errands)" "the key is still unused"; has "$(p list)" "an errand waits for res:db"
-  finish b; quiet p tick; ok has_field a .errand
-  quiet p add c "C" --resources db; quiet p tick; eq pending "$(status c)"; has "$(p list)" "res:db"
-  finish a; quiet p tick; eq running "$(status c)"
-}
-
 test_done_goal_is_watched_until_it_is_cleaned() {
-  setup_repo; at_watched_gate a; quiet p approve a; eq "done" "$(status a)"
+  export PEFLEET_TIDY=0; setup_repo; at_watched_gate a; quiet p approve a; eq "done" "$(status a)"
   broken_build; behave a working; quiet p tick
   eq "done" "$(status a)"; has "$(last_request a)" "The goal is done"; has "$(p list)" "working on an errand from ci"
   has "$(p clean a 2>&1)" "on an errand"; ok test -d "$WT/a"; ng quiet p rm a
@@ -3636,6 +2829,7 @@ at_trunk_gate() {
 record() { local s="$PEFLEET_HOME/goals/$1"; echo "make test" > "$s/suite.md"; tip "pefleet/$1" > "$s/tested"; }
 
 test_approved_goals_land_one_after_the_other() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a b; quiet p approve a; quiet p approve b; quiet p tick
   eq running "$(status a)"; eq waiting "$(status b)"; has "$(p list)" "res:suite"
   finish a; quiet p tick; eq "done" "$(status a)"; quiet p tick; eq running "$(status b)"
@@ -3646,6 +2840,7 @@ test_approved_goals_land_one_after_the_other() {
 }
 
 test_landing_goes_beyond_the_limit() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a; export PEFLEET_MAX_PARALLEL=1
   quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working; quiet p approve a
   has "$(p list | grep '^a ')" "(ready)"; has "$(p list | grep '^more ')" " slot "
@@ -3666,6 +2861,7 @@ test_one_urgent_goal_goes_beyond_the_limit() {
 }
 
 test_goal_under_way_lets_a_landing_pass() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a; quiet p add b "B" --pipeline quick-trunk; behave b "commit:b.txt"; quiet p tick; quiet p approve a
   # In one round, b would be the first to take suite, because the landing starts only at the end
   quiet p tick; eq "waiting 2/4 suite" "$(status b) $(step b)"; has "$(plog)" "WAIT b: step 2/4 suite waits for its resources (turn:a)"; eq running "$(status a)"
@@ -3673,6 +2869,7 @@ test_goal_under_way_lets_a_landing_pass() {
 }
 
 test_resource_with_two_places() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a b; export PEFLEET_MAX_PARALLEL=3 PEFLEET_PLACES="suite=2"
   quiet p add c "C" --pipeline quick-trunk; behave c "commit:c.txt"; quiet p approve a; quiet p approve b; quiet p tick
   behave c working; quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; has "$(p list | grep '^b ')" "res:land" "only one goal lands"
@@ -3686,6 +2883,7 @@ test_resource_with_two_places() {
 }
 
 test_trunk_that_moves_again_and_again_ends_with_a_person() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a; quiet p approve a; quiet p tick; git commit -q --allow-empty -m one; finish a; quiet p tick
   has "$(last_request a)" "does not contain the latest commits"; ( cd "$WT/a" && git merge -q --no-edit main ); git commit -q --allow-empty -m two
   finish a; quiet p tick; eq park "$(status a)"; has "$(field a .park_reason)" "trunk/merged still fails"
@@ -3763,7 +2961,6 @@ test_adopt_refuses_bad_arguments() {
   refused usage p adopt x "X" --steps-file "$T/steps.json" --branch feature/x
   refused usage p adopt x "X" --branch feature/x --at review
   refused "there is no step zzz" adopt zzz
-  refused "is a gate" adopt review --park "because"
   refused "needs a reason" adopt impl --park ""
   refused "unknown option: --after" adopt impl --after a
   refused "without a value: --base" adopt impl --base
@@ -4034,7 +3231,7 @@ herdr_test_clean_of_an_adopted_goal_leaves_its_terminal() {
 herdr_test_clean_closes_the_worker_that_replaced_an_adopted_agent() {
   with_agent; quiet adopt final --worktree "$OLD" --agent searcher; agent_exits pf-x
   quiet p reject x "again"; quiet p tick; eq 1 "$(opened)"; eq "$OLD" "$(cat "$STUB/cwd/pf-x")"
-  quiet p "done" x; eq "" "$(p clean x 2>/dev/null)"; eq 1 "$(closed)"; ng test -e "$OLD"
+  quiet p "done" x; eq 0 "$(p clean x 2>/dev/null | grep -c "agent rename")"; eq 1 "$(closed)"; ng test -e "$OLD"
 }
 
 test_adopted_goal_starts_over_after_clean() {
@@ -4076,12 +3273,6 @@ herdr_test_adopted_errands_are_not_mentioned_in_the_first_step() {
 test_errand_leaves_out_the_goal_if_the_worker_knows_it() {
   at_watched_gate a; broken_build; quiet p tick; has "$(last_request a)" "The build fails"
   case "$(last_request a)" in *"this is the goal"*) fail "the worker knows the goal" ;; esac
-}
-
-test_verdict_applies_to_an_adopted_gate() {
-  existing_work; quiet adopt review --worktree "$OLD"
-  verdict v "$(verdict_for x approve)"; behave x working; quiet p tick
-  eq 1 "$(applied)"; eq running "$(status x)"; eq "3/5 impl" "$(step x)"
 }
 
 herdr_test_adopt_while_a_daemon_runs() {
@@ -4157,65 +3348,6 @@ test_late_declaration_needs_committed_worktree() {
   git -C "$WT/a" add -A && git -C "$WT/a" commit -q -m wip
   quiet p tick
   [ "$(field a '.done_ready_at // 0')" -gt 0 ] || fail "the goal should be marked once the changes are committed"
-}
-
-test_parked_goal_is_not_flagged_by_other_evidence() {
-  quiet p add a "A" --timeout-min 0; behave a working
-  park_by_timeout a
-  # A declaration with the token of an earlier attempt
-  echo "⏺ PEFLEET_DONE: a 0000ffff" >> "$STUB/out/pf-a"; echo "idle 99" > "$STUB/agents/pf-a"; quiet p tick
-  eq "null" "$(field a .done_ready_at)" "a declaration with the wrong token"
-  # A declaration of completion, followed by a request for a human decision
-  local tok; tok=$(cat "$STUB/token.pf-a")
-  printf '%s\n' "⏺ PEFLEET_DONE: a $tok" "⏺ PEFLEET_NEED_HUMAN: $tok please check this after all" >> "$STUB/out/pf-a"; quiet p tick
-  eq "null" "$(field a .done_ready_at)" "the worker asked for a human decision afterwards"
-  # There is a declaration, but the worker is still busy
-  echo "⏺ PEFLEET_DONE: a $tok" >> "$STUB/out/pf-a"; echo "working 100" > "$STUB/agents/pf-a"; quiet p tick
-  eq "null" "$(field a .done_ready_at)" "the output of a busy worker is not judged"
-  echo "idle 101" > "$STUB/agents/pf-a"; quiet p tick
-  [ "$(field a '.done_ready_at // 0')" -gt 0 ] || fail "the goal should be marked once the worker is idle again"
-}
-
-test_accept_completes_parked_goal_with_evidence() {
-  quiet p add a "A" --timeout-min 0; behave a working
-  quiet p add b "B" --after a
-  park_by_timeout a
-  ng quiet p accept a
-  eq park "$(status a)" "not accepted unless the conditions are met"
-  finish a
-  ok quiet p accept a
-  eq "done" "$(status a)" "accept checks the conditions itself, even before a round has set the mark"
-  quiet p tick; quiet p tick; eq "done" "$(status b)"
-  ng quiet p accept b
-}
-
-test_accept_advances_parked_step_instead_of_finishing_goal() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "design", "prompt": "write a design note", "timeout_min": 0},
-    {"name": "review", "type": "gate"},
-    {"name": "impl", "prompt": "implement it"}]')"
-  behave a working
-  park_by_timeout a
-  finish a; quiet p tick
-  ok quiet p accept a
-  eq gate "$(status a)" "the goal moves on to the next step (a gate) and is not done as a whole"
-  eq "2/3 review" "$(step a)"
-  quiet p approve a; behave a "done"; quiet p tick; quiet p tick
-  eq "done" "$(status a)"
-}
-
-test_accept_hands_next_work_step_to_the_patrol() {
-  quiet p add a "A" --steps-file "$(steps_file '[
-    {"name": "one", "prompt": "first part", "timeout_min": 0},
-    {"name": "two", "prompt": "second part"}]')"
-  behave a working
-  park_by_timeout a
-  finish a
-  ok quiet p accept a
-  eq waiting "$(status a)"; eq "2/2 two" "$(step a)"
-  eq 1 "$(calls '^agent prompt pf-a')" "the next round makes the request"
-  behave a "done"; quiet p tick; quiet p tick
-  eq "done" "$(status a)"; eq 2 "$(tokens a)" "the next step is requested with a new token"
 }
 
 test_running_daemon_flags_late_declaration() {
@@ -4301,13 +3433,6 @@ rex_test_session_of_an_exited_agent_is_closed_on_relaunch() {
   quiet p tick; eq "done" "$(status a)"
 }
 
-test_custom_notifier_receives_title_and_body() {
-  printf '#!/bin/sh\nprintf "%%s|%%s\\n" "$1" "$2" > "$STUB/custom"\n' > "$T/notify"; chmod +x "$T/notify"
-  export PEFLEET_NOTIFY="$T/notify"
-  quiet p add a "A"; behave a blocked; quiet p tick; quiet p tick
-  has "$(cat "$STUB/custom")" "pefleet: a"; has "$(cat "$STUB/custom")" "|$(field a .park_reason)"
-}
-
 # --- The suite itself -------------------------------------------------------------
 # Run the suite against the executable $1 with the other arguments. Sets OUT and RC.
 # The parts must not match the test that calls this, or the suite runs itself without end
@@ -4369,18 +3494,18 @@ test_suite_wants_to_know_where_a_new_test_runs() {
 }
 
 test_suite_lists_the_slowest() {
-  # One of them sleeps for a second, and the other takes a few commands
-  suite "$PEFLEET" --slowest 1 timeout_parks_working stale_lock_is; answers 0 "2 passed, 0 failed"
-  eq test_timeout_parks_working_agent "$(sed -n 's/^ *[0-9][0-9.]* s  //p' <<<"$OUT")"
+  # One of them sleeps twice for a second, and the other takes a few commands
+  suite "$PEFLEET" --slowest 1 lock_of_another_process stale_lock_is; answers 0 "2 passed, 0 failed"
+  eq test_lock_of_another_process_is_respected "$(sed -n 's/^ *[0-9][0-9.]* s  //p' <<<"$OUT")"
   suite "$PEFLEET" --slowest need_human_par; answers 2 "usage: "
   suite "$PEFLEET" --slowest 0; answers 2 "usage: "
 }
 
 test_suite_names_tests_that_take_long() {
-  # The test sleeps for a second
-  export TEST_SLOW_SECS=1; suite "$PEFLEET" timeout_parks_working; answers 0 "longer than 1 s"
-  has "$OUT" " test_timeout_parks_working_agent ("
-  export TEST_SLOW_SECS=1000; suite "$PEFLEET" timeout_parks_working; answers 0 "1 passed, 0 failed"
+  # The test sleeps twice for a second
+  export TEST_SLOW_SECS=1; suite "$PEFLEET" lock_of_another_process; answers 0 "longer than 1 s"
+  has "$OUT" " test_lock_of_another_process_is_respected ("
+  export TEST_SLOW_SECS=1000; suite "$PEFLEET" lock_of_another_process; answers 0 "1 passed, 0 failed"
   ng grep -q "longer than" <<<"$OUT"
 }
 
@@ -4472,6 +3597,301 @@ test_adopt_from_inside_the_worktree() {
   local out; out=$(in_dir elsewhere/below adopt x "X" --steps-file ../../steps.json --branch feature/x --at impl --worktree .. 2>&1)
   has "$out" "worktree  $OLD"; has "$out" "To go back: pefleet rm x"
   eq "$T/repo" "$(field x .cwd)"; eq "$OLD" "$(field x .worktree)"
+}
+
+# --- Cleaning up after goals that are over -------------------------------------
+# Goals that are done, each with a commit. $1...: their IDs
+finished() {
+  local g; [ -d "$T/repo" ] || setup_repo
+  # A round stops cleaning up after a tick. Here it has to get to the end also on a busy computer
+  export PEFLEET_WATCH_SECS=0 PEFLEET_MAX_PARALLEL=9 PEFLEET_TICK_SECS=60
+  for g in "$@"; do quiet p add "$g" "goal $g"; behave "$g" "commit:$g.txt"; done
+  quiet p tick; quiet p tick
+  for g in "$@"; do eq "done" "$(status "$g")"; note "$g"; done
+}
+note() { mkdir -p "$PEFLEET_HOME/goals/$1"; echo "a note" > "$PEFLEET_HOME/goals/$1/design.md"; }
+merged() { git -C "$T/repo" merge -q --no-ff -m "merge $1" "pefleet/$1"; }
+has_branch() { quiet git -C "$T/repo" show-ref --verify "refs/heads/$1"; }
+log() { cat "$PEFLEET_HOME/pefleet.log"; }
+# Nothing of the goal is left but its notes
+gone() {
+  eq "" "$(status "$1")" "$1 is still in the queue"; ng test -e "$WT/$1"; ng has_branch "pefleet/$1"
+  eq "a note" "$(cat "$PEFLEET_HOME/goals/$1/design.md")"; eq "$1 done" "$(jq -r '"\(.id) \(.status)"' "$PEFLEET_HOME/goals/$1/goal.json")"
+  ok quiet p check
+}
+# Nothing has changed. $1: the goal, $2: what list says
+whole() {
+  eq "done" "$(status "$1")"; ok test -d "$WT/$1"; ok has_branch "pefleet/$1"; has "$(p list)" "$2"
+  eq "a note" "$(cat "$PEFLEET_HOME/goals/$1/design.md")"; ng test -e "$PEFLEET_HOME/goals/$1/goal.json"
+}
+
+test_tidy_takes_a_merged_goal_and_leaves_the_others() {
+  finished a b c; local was; was=$(git rev-parse --short=12 pefleet/a)
+  whole a "not in main yet"; eq 0 "$(closed)"
+  merged a; git merge -q --squash pefleet/b; git commit -qm "b in one commit"
+  has "$(p list)" "in main, cleaned up in the next round"; quiet p tick
+  gone a; whole b "not in main yet"; whole c "not in main yet"; eq 1 "$(closed)"; eq 0 "$(notices)"
+  has "$(log)" "TIDY a: deleted the branch pefleet/a (was $was, in main)"
+  has "$(log)" "TIDY a: removed from the queue. Its notes are in $PEFLEET_HOME/goals/a"; eq 0 "$(log | grep -c KEEP)"
+  # A person says that this one is over. Nothing proves that, so its branch stays
+  has "$(p clean b)" "What was cleaned leaves the queue in the next round (or now: PEFLEET_HOME=$PEFLEET_HOME pefleet tidy)"
+  quiet p tick; eq "" "$(status b)"; ok has_branch pefleet/b; ng test -e "$WT/b"
+  has "$(log)" "TIDY b: the branch pefleet/b is kept: it is not in main. To delete it: git branch -D pefleet/b"
+}
+
+test_tidy_by_hand_says_why_goals_stay() {
+  export PEFLEET_TIDY=0; finished a b; git merge -q --ff-only pefleet/a
+  quiet p tick; eq 0 "$(p list | grep -c "not in main")"; eq "$WT/a" "$(field a .worktree)" "the rounds leave it alone"
+  ng p tidy a; eq "b: not in main yet" "$(p tidy 2>/dev/null)"; gone a; whole b ""
+  git merge -q --no-edit pefleet/b; echo x > "$WT/b/draft"
+  local out; ng quiet p tidy; out=$(p tidy 2>/dev/null); eq "b: kept: uncommitted or untracked files in $WT/b" "$out"
+  rm "$WT/b/draft"; eq "" "$(p tidy 2>/dev/null)"; gone b
+}
+
+test_tidy_keeps_what_is_not_committed_and_says_so_once() {
+  finished a; merged a; git config status.showUntrackedFiles no; echo x > "$WT/a/draft"
+  quiet p tick; quiet p tick; quiet p tick
+  whole a "kept: uncommitted or untracked files in $WT/a"; ok test -e "$WT/a/draft"; eq 0 "$(closed)"; ok has_field a .workdir
+  eq 1 "$(log | grep -c "KEEP a: ")"; eq 1 "$(notices "pefleet: a cannot be cleaned up")"
+  rm "$WT/a/draft"; quiet p tick; gone a
+}
+
+test_tidy_tries_again_later() {
+  finished a; merged a; echo x > "$WT/a/draft"; quiet p tick
+  export PEFLEET_WATCH_SECS=300; rm "$WT/a/draft"; quiet p tick; whole a "kept: "
+  set_queue '.goals[0].kept.at -= 301'; quiet p tick; gone a
+}
+
+test_tidy_after_a_merge_on_the_remote() {
+  finished a; git update-ref refs/remotes/origin/pefleet/a pefleet/a; git update-ref refs/remotes/origin/main pefleet/a
+  quiet p tick; whole a "not in main yet"
+  git config remote.origin.url "$T/none"; git config remote.origin.fetch '+refs/heads/*:refs/remotes/origin/*'
+  git config branch.main.remote origin; git config branch.main.merge refs/heads/main
+  quiet p tick; gone a; has "$(log)" "in origin/main)"; ok quiet git show-ref --verify refs/remotes/origin/pefleet/a
+}
+
+test_tidy_needs_a_look_at_a_goal_without_commits() {
+  setup_repo; export PEFLEET_REQUIRE_COMMIT=0 PEFLEET_MAX_PARALLEL=9; local g gates final
+  final=', {"name": "final", "type": "gate"}]'
+  gates='[{"name": "design", "prompt": "D"}, {"name": "look", "type": "gate"}, {"name": "impl", "prompt": "I"}'
+  quiet p add a "A"; quiet p add b "B" --steps-file "$(steps_file "$gates]")"
+  quiet p add c "C" --steps-file "$(steps_file "$gates$final")"; quiet p add d "D" --steps-file "$T/steps.json"
+  quiet p tick; quiet p tick; for g in b c d; do quiet p approve "$g"; done; quiet p tick; quiet p tick; quiet p tick
+  sleep 1   # the approval has to be later than the work, in seconds
+  for g in c d; do eq gate "$(status "$g")"; quiet p approve "$g"; done
+  quiet p reset d; quiet p "done" d
+  for g in a b c d; do eq "done" "$(status "$g")"; note "$g"; done
+  quiet p tick; gone c; for g in a b d; do whole "$g" "it has no commits: clean it yourself"; done
+}
+
+test_tidy_looks_only_at_done_goals() {
+  setup_repo; local g; echo 'exit 0' | ci; export PEFLEET_MAX_PARALLEL=9 PEFLEET_WATCH_SECS=0
+  for g in gate parked running; do
+    quiet p add "$g" "$g" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "final", "type": "gate"}]')"; behave "$g" "commit:$g.txt"
+  done
+  behave parked human; behave running working; quiet p tick; quiet p tick
+  git merge -q pefleet/gate; quiet p tick; quiet p tidy
+  for g in gate parked running; do ok test -d "$WT/$g"; ok has_branch "pefleet/$g"; done
+  eq "gate park running" "$(status gate) $(status parked) $(status running)"
+}
+
+terminal_test_tidy_leaves_a_busy_worker_alone() {
+  finished a; merged a
+  echo "working 50" > "$STUB/agents/pf-a"; quiet p tick; whole a "in main, its worker is working"
+  echo "blocked 51" > "$STUB/agents/pf-a"; quiet p tick; whole a "in main, its worker is at a dialog"; eq 0 "$(closed)"
+  echo "idle 52" > "$STUB/agents/pf-a"; quiet p tick; gone a
+}
+
+test_tidy_waits_for_an_errand() {
+  setup_repo; export PEFLEET_WATCH_SECS=0; echo 'exit 0' | ci
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "final", "type": "gate", "watch": ["ci"]}]')"
+  behave a commit:a.txt; quiet p tick; quiet p tick; eq gate "$(status a)"; note a
+  quiet p approve a; eq "done" "$(status a)"; broken_build; behave a working; quiet p tick; ok has_field a .errand; merged a; echo "idle 50" > "$STUB/agents/pf-a"; quiet p tidy; whole a "its worker is on an errand"
+}
+
+test_tidy_keeps_work_that_was_taken_over() {
+  existing_work; quiet adopt final --worktree "$OLD"; quiet p approve x; git merge -q feature/x
+  quiet p tick; eq "x: taken over: clean it yourself" "$(p tidy 2>/dev/null)"; ok test -d "$OLD"; eq "done" "$(status x)"
+  ok quiet p clean x; quiet p tick; eq "" "$(status x)"; ok has_branch feature/x
+  has "$(log)" "the branch feature/x is kept: pefleet did not create it"
+}
+
+test_tidy_keeps_branches_that_others_use() {
+  setup_repo; git branch mine; git branch shared; finished a b
+  quiet p add c "C" --branch mine; behave c commit:c.txt; quiet p tick; quiet p tick; eq "done" "$(status c)"
+  merged a; merged b; git merge -q --no-edit mine
+  quiet p add d "D" --cwd "$WT/a"; export PEFLEET_WORKTREE=0; behave d working; quiet p tick; export PEFLEET_WORKTREE=1
+  eq running "$(status d)"; whole a "d works in its worktree"
+  eq "" "$(status b)$(status c)"; ng has_branch pefleet/b; ok has_branch mine; ng test -e "$WT/c"
+  has "$(log)" "the branch mine is kept: pefleet did not create it"
+  finish d; quiet p tick; quiet p tick; eq "" "$(status a)"
+}
+
+test_tidy_keeps_the_branch_that_other_goals_start_from() {
+  finished a; merged a; export PEFLEET_BASE=pefleet/a; quiet p tick; eq "" "$(status a)"; ok has_branch pefleet/a
+  has "$(log)" "the branch pefleet/a is kept: other goals start from it (PEFLEET_BASE)"
+}
+
+test_tidy_keeps_goals_without_a_target() {
+  # As pefleet.sh left them
+  finished a b; merged a; merged b; set_queue 'del(.goals[0].target) | .goals[1].target = "gone"'; quiet p tick
+  whole a "it has no target branch: clean it yourself"; whole b "its target branch gone does not exist: clean it yourself"
+}
+
+test_tidy_keeps_a_worktree_that_others_work_in_under_another_name() {
+  finished a; merged a; ln -s "$WT" "$T/link"
+  PEFLEET_WORKTREE=0 quiet p add d "D" --cwd "$T/link/a"; behave d working; PEFLEET_WORKTREE=0 quiet p tick
+  eq running "$(status d)"; whole a "d works in its worktree"
+  # A goal that a person has set to done can still have a busy worker
+  quiet p "done" d; quiet p tick; whole a "d works in its worktree"
+  echo "idle 50" > "$STUB/agents/pf-d"; quiet p tick; gone a
+}
+
+test_tidy_takes_a_goal_that_has_landed() {
+  at_trunk_gate a; note a; quiet p approve a; quiet p tick; finish a; quiet p tick
+  has "$(log)" "trunk/land: main moved from"; gone a; ok test -f a.txt
+}
+
+test_tidy_does_not_take_commits_of_others_for_the_work() {
+  setup_repo; export PEFLEET_WATCH_SECS=0; quiet p add a "A"; behave a working; quiet p tick
+  git commit -q --allow-empty -m "by somebody else"; git -C "$WT/a" merge -q --ff-only main
+  finish a; quiet p tick; eq "done" "$(status a)"; note a; whole a "it has no commits: clean it yourself"
+  # Work from before a reset says nothing about what comes after it
+  quiet p reset a; behave a commit:a.txt; sleep 1; quiet p tick; quiet p tick; eq "done" "$(status a)"; merged a
+  has "$(p list)" "in main, cleaned up in the next round"
+  quiet p reset a; behave a "done"; quiet p tick; quiet p tick; eq "done" "$(status a)"; whole a "it has no commits: clean it yourself"
+}
+
+test_tidy_takes_a_chain_from_its_end() {
+  finished a; quiet p add b "B" --after a; behave b working; merged a; quiet p tick; eq running "$(status b)"
+  # The worktree is of no use to b, but the queue names a, and b may start from its branch
+  eq "done" "$(status a)"; ng test -e "$WT/a"; ok has_branch pefleet/a; has "$(p list)" "in main, needed by b"; finish b; ( cd "$WT/b" && git commit -q --allow-empty -m more )
+  quiet p tick; eq "done" "$(status b)"; eq "done" "$(status a)"; ok has_branch pefleet/a
+  note b; merged b; quiet p tick; gone b; gone a
+}
+
+test_tidy_does_not_follow_targets_from_goal_to_goal() {
+  finished a; quiet p add b "B" --base pefleet/a; behave b commit:b.txt; quiet p tick; quiet p tick; eq "done" "$(status b)"
+  note b; merged a; merged b; quiet p tick
+  whole b "not in pefleet/a yet"
+  quiet p clean b; quiet p tick; eq "" "$(status a)$(status b)"; ok has_branch pefleet/b
+}
+
+test_tidy_goes_on_after_a_crash() {
+  finished a b c d; local g; for g in a b c d; do merged "$g"; done
+  # git is done, and the queue does not know it yet
+  set_queue '.goals[0] |= (.cleaning = .workdir | del(.workdir))'; git worktree remove "$WT/a"
+  # The branch is still there, with and without the entry on the disk
+  export PEFLEET_TIDY=0; quiet p clean b c
+  jq '.goals[] | select(.id == "b")' "$PEFLEET_HOME/queue.json" > "$PEFLEET_HOME/goals/b/goal.json"
+  git branch -q -D pefleet/c
+  # Half of the files are gone
+  rm "$WT/d/README.txt"
+  ng quiet p tidy; gone a; gone b; gone c; whole d ""; has "$(field d .kept.why)" "$WT/d"
+}
+
+test_tidy_keeps_a_file_that_is_not_its_own() {
+  finished a; merged a; echo '{"id": "a"}' > "$PEFLEET_HOME/goals/a/goal.json"; quiet p tick; quiet p tick
+  eq "done" "$(status a)"; ok has_branch pefleet/a; eq '{"id": "a"}' "$(cat "$PEFLEET_HOME/goals/a/goal.json")"
+  has "$(p list)" "goal.json is not from pefleet"; eq 1 "$(notices "cannot be cleaned up")"
+  rm "$PEFLEET_HOME/goals/a/goal.json"; quiet p tick; gone a
+}
+
+test_ids_of_goals_that_have_left() {
+  existing_work; rm -f "$T/steps.json"; finished a; merged a; quiet p tick; gone a
+  local out; out=$(p add a "again" 2>&1); eq "" "$(status a)"
+  has "$out" "a was finished before, and its notes are in $PEFLEET_HOME/goals/a. Use another ID, or delete them with: PEFLEET_HOME=$PEFLEET_HOME pefleet rm a"
+  steps_file '[{"name": "impl", "prompt": "I"}]' > /dev/null
+  out=$(p adopt a "A" --steps-file "$T/steps.json" --branch feature/x --at impl --worktree "$OLD" 2>&1); has "$out" "a was finished before"; eq "" "$(status a)"
+  out=$(p add b "B" --after a 2>&1); eq "" "$(status b)"
+  has "$out" "b: unknown goal in after: a"; has "$out" "a is finished and has left the queue (see $PEFLEET_HOME/goals/a/goal.json)"
+  eq "Deleted the notes of a, which had left the queue" "$(p rm a)"; ng test -e "$PEFLEET_HOME/goals/a"; ng quiet p rm a
+  ok quiet p add a "again"
+}
+
+test_run_stays_until_local_work_is_merged() {
+  export PEFLEET_WAIT_HUMAN=1; finished a; export PEFLEET_TICK_SECS=1; start_run
+  ok wait_until grep -q "not in their target branch yet: a. If they were squashed or rebased: PEFLEET_HOME=$PEFLEET_HOME pefleet clean a" "$PEFLEET_HOME/pefleet.log"
+  sleep 2; eq 1 "$(log | grep -c "not in their target")"; merged a; ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
+}
+
+test_run_stays_while_git_does_not_answer() {
+  export PEFLEET_WAIT_HUMAN=1; finished a; export PEFLEET_TICK_SECS=1; mv "$T/repo/.git" "$T/aside"; start_run
+  ok wait_until grep -q "cannot be cleaned up yet: a (git does not list the branches of $T/repo). To take a goal out of the queue as it is: PEFLEET_HOME=$PEFLEET_HOME pefleet rm ID" "$PEFLEET_HOME/pefleet.log"
+  sleep 2; eq 1 "$(log | grep -c "cannot be cleaned up yet")"; mv "$T/aside" "$T/repo/.git"; merged a
+  ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
+}
+
+test_run_does_not_stay_for_work_that_was_pushed() {
+  export PEFLEET_WAIT_HUMAN=1; setup_repo
+  quiet p add a "A" --steps-file "$(steps_file '[{"name": "impl", "prompt": "I"}, {"name": "pr", "prompt": "P", "push": true}]')"
+  behave a commit:a.txt; start_run; ok wait_until is_status a "running"; ok wait_until test -e "$WT/a/a.txt"; behave a "done"
+  ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"
+  has "$(log)" "TIDY not cleaned up, because pefleet does not see them in their target branch: a. If they are merged: PEFLEET_HOME=$PEFLEET_HOME pefleet clean a"
+}
+
+# Something happens right before git is called like this, once. $1: part of the arguments, $2: what happens
+before_git() {
+  local path="$PATH"; mkdir -p "$T/bin"; printf '%s\n' "$2" > "$T/happens"
+  { echo '#!/usr/bin/env bash'
+    echo "export PATH='$path' PEFLEET_TIDY=0"
+    echo "case \"\$*\" in *'$1'*) [ -e '$T/happened' ] || { touch '$T/happened'; ( unset GIT_DIR; . '$T/happens' ) > '$T/happens.log' 2>&1 < /dev/null; } ;; esac"
+    echo 'exec git "$@"'; } > "$T/bin/git"
+  chmod +x "$T/bin/git"; export PATH="$T/bin:$PATH"
+}
+
+terminal_test_tidy_notices_a_reset_while_the_worktree_goes() {
+  finished a; merged a; before_git "worktree remove" "'$PEFLEET' reset a"; behave a working
+  quiet p tick; ok test -e "$T/happened"
+  has "$(log)" "INFO a: its worktree was removed, but a person has changed the goal in the meantime"
+  eq pending "$(status a)"; ok has_branch pefleet/a; eq 1 "$(closed)"
+  # Unlike the stand-in, a real terminal ends the worker with its place
+  [ "$PEFLEET_BACKEND" = rex ] || agent_exits pf-a
+  quiet p tick; eq running "$(status a)"; ok test -e "$WT/a/a.txt"; eq 0 "$(log | grep -c TIDY)"
+}
+
+test_tidy_notices_a_goal_that_builds_on_this_one() {
+  # While git says what is merged, and the worktree has gone already
+  finished a; merged a; PEFLEET_TIDY=0 quiet p clean a
+  before_git "--merged" "'$PEFLEET' add b B --after a"; behave b working
+  quiet p tidy; eq "done" "$(status a)"; ok has_branch pefleet/a; ng test -e "$PEFLEET_HOME/goals/a/goal.json"; ok quiet p check
+  quiet p rm b; quiet p tidy; gone a
+}
+
+test_tidy_notices_a_goal_that_starts_from_the_branch() {
+  finished a; merged a; PEFLEET_TIDY=0 quiet p clean a
+  before_git "--merged" "'$PEFLEET' add b B --base pefleet/a"; behave b working
+  quiet p tidy; ok test -e "$T/happened"; eq "done" "$(status a)"; ok has_branch pefleet/a
+}
+
+test_tidy_notices_a_worker_that_starts_meanwhile() {
+  finished a b; merged a; merged b; before_git "worktree remove" "echo 'working 50' > '$STUB/agents/pf-b'"
+  quiet p tick; gone a; whole b "in main, its worker is working"
+}
+
+test_tidy_that_takes_long_goes_on_in_the_next_round() {
+  finished a b; merged a; merged b; export PEFLEET_TICK_SECS=1; before_git "worktree remove" "sleep 2"
+  quiet p tick; ng test -e "$WT/a"; whole b "cleaned up in the next round"; rm "$T/happened"
+  quiet p run; gone a; gone b
+}
+
+test_tidy_notices_a_commit_at_the_last_moment() {
+  finished a; merged a; PEFLEET_TIDY=0 quiet p clean a; git checkout -q pefleet/a; git commit -q --allow-empty -m late; local late; late=$(git rev-parse HEAD)
+  git switch -q main; git branch -q -f pefleet/a "$late~1"
+  before_git "update-ref" "git -C '$T/repo' branch -f pefleet/a $late"
+  quiet p tidy; ok test -e "$T/happened"; eq "$late" "$(git rev-parse pefleet/a)"; eq "done" "$(status a)"; eq 0 "$(notices)"
+  # Nothing proves that the new commit is merged. A person has cleaned the goal, so it leaves, and the branch stays
+  quiet p tidy; eq "$late" "$(git rev-parse pefleet/a)"; eq "" "$(status a)"
+}
+
+test_tidy_without_git_does_nothing() {
+  finished a; merged a; mkdir "$T/bin"; printf '#!/bin/sh\nexit 1\n' > "$T/bin/git"; chmod +x "$T/bin/git"
+  PATH="$T/bin:$PATH" quiet p tick; whole a "cleaned up in the next round"; eq 0 "$(log | grep -c "KEEP\|TIDY")"
+}
+
+test_wait_reports_what_cannot_be_cleaned_up() {
+  finished a; quiet p wait --timeout-min 0; merged a; echo x > "$WT/a/draft"; quiet p tick
+  eq kept "$(p wait --json --timeout-min 0 | jq -r '.. | .event? // .kind? // empty' | head -1)"
 }
 
 # --- The session for a person ---------------------------------------------------

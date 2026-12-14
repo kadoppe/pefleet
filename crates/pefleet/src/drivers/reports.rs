@@ -150,6 +150,7 @@ impl Reports {
         let program = Program {
             path: agent.into(),
             env: self.env.clone(),
+            patience: None,
         };
         let answer = self.call(&program, &["--version"], &dir.join("version")).1;
         let answer = String::from_utf8_lossy(&answer);
@@ -271,6 +272,7 @@ impl Reports {
         let program = Program {
             path: program.into(),
             env,
+            patience: None,
         };
         let call = CALLS.fetch_add(1, Ordering::Relaxed);
         let out = launch.dir.join(format!("list.{}.{call}", process::id()));
@@ -299,7 +301,7 @@ impl Reports {
 }
 
 /// `2.1.346 (Claude Code)`
-fn version(answer: &str) -> Option<[u32; 3]> {
+pub(super) fn version(answer: &str) -> Option<[u32; 3]> {
     let mut parts = answer.split_whitespace().next()?.split('.');
     let mut next = || parts.next()?.parse().ok();
     Some([next()?, next()?, next()?])
@@ -487,7 +489,7 @@ impl Look {
     pub fn trouble(&self) -> String {
         match (&self.listed, self.has_started()) {
             (Listed::Missing | Listed::Unclear(_), false) => {
-                "nothing has reported it. Maybe it asks whether to trust the directory".into()
+                "nothing has reported it. Maybe it shows its first-run screen, wants a login, or asks whether to trust the directory".into()
             }
             (_, false) => "no hook has reported. Maybe hooks are switched off (disableAllHooks, --bare, managed settings)".into(),
             (Listed::Missing, true) => "claude agents --json does not list it".into(),

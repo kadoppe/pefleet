@@ -13,8 +13,8 @@ use super::git::{Listed, Repo};
 use super::include::{self, Include};
 use super::program::{End, Program, Run};
 use super::{
-    Fact, Foresight, Inspection, Level, Look, Made, Obstacle, Prepared, Probe, Tell, Workspace,
-    WorkspaceSpec, last_words, version_in,
+    Fact, Foresight, Inspection, Landed, Level, Look, Made, Obstacle, Predecessor, Prepared, Probe,
+    Proof, StartsFrom, Tell, Work, Workspace, WorkspaceSpec, last_words, merges, version_in,
 };
 
 pub struct Worktrees {
@@ -29,12 +29,17 @@ pub struct Worktrees {
     pub merge_after: bool,
     /// Where goals start from if nothing else says so.
     pub base: String,
+    /// A directory for short-lived files
+    pub scratch: PathBuf,
     pub fetch_log: PathBuf,
     /// The time limit for getting the latest state of a remote branch.
     pub fetch_limit: Duration,
     /// Set when pefleet is told to end, to end that as well. It does not get the signals of pefleet.
     pub stop: Option<&'static AtomicBool>,
 }
+
+/// Without this, the setting of a user can hide untracked files, and git would delete them with a worktree.
+const SHOW_ALL: [&str; 2] = ["-c", "status.showUntrackedFiles=normal"];
 
 /// A commit to start from, and what people call it.
 struct Start {
@@ -116,24 +121,10 @@ impl Worktrees {
     /// - Neither: the base of the setting.
     fn plan(&self, spec: &WorkspaceSpec, top: &Path, tell: Tell) -> Result<Vec<Start>, String> {
         let repo = self.repo(top);
-        let merging = spec.after.len() <= 1 || self.merge_after;
         let mut starts: Vec<Start> = Vec::new();
-        if own_base(spec).is_none() && merging {
-            for goal in &spec.after {
-                let reached = goal.reached.as_ref().and_then(|reached| {
-                    let commit = repo.commit(&reached.commit)?;
-                    let label = format!("{}@{}", goal.branch, reached.step);
-                    Some(Start { commit, label })
-                });
-                let start = reached.or_else(|| {
-                    let commit = repo.branch_tip(&goal.branch)?;
-                    let label = goal.branch.clone();
-                    Some(Start { commit, label })
-                });
-                let Some(start) = start else { continue };
-                if !starts.iter().any(|known| known.commit == start.commit) {
-                    starts.push(start);
-                }
+        for (_, start) in self.results(spec, &repo) {
+            if !starts.iter().any(|known| known.commit == start.commit) {
+                starts.push(start);
             }
         }
         if starts.is_empty() {
@@ -142,6 +133,48 @@ impl Worktrees {
             starts.extend(repo.commit(&label).map(|commit| Start { commit, label }));
         }
         Ok(starts)
+    }
+
+    /// The results that a goal builds on, each with its position in `after`. Those that are not there are left out.
+    fn results(&self, spec: &WorkspaceSpec, repo: &Repo) -> Vec<(usize, Start)> {
+        if own_base(spec).is_some() || self.merging_off(spec) {
+            return Vec::new();
+        }
+        let result = |goal: &Predecessor| {
+            let reached = goal.reached.as_ref().and_then(|reached| {
+                let commit = repo.commit(&reached.commit)?;
+                let label = format!("{}@{}", goal.branch, reached.step);
+                Some(Start { commit, label })
+            });
+            reached.or_else(|| {
+                let commit = repo.branch_tip(&goal.branch)?;
+                let label = goal.branch.clone();
+                Some(Start { commit, label })
+            })
+        };
+        let all = spec.after.iter().enumerate();
+        all.filter_map(|(at, goal)| Some((at, result(goal)?)))
+            .collect()
+    }
+
+    /// Would there be results to merge if that were not switched off?
+    fn merging_off(&self, spec: &WorkspaceSpec) -> bool {
+        spec.after.len() > 1 && !self.merge_after
+    }
+
+    /// What a goal without a branch starts from, as far as it is there now
+    fn starts_from(&self, spec: &WorkspaceSpec, top: &Path) -> StartsFrom {
+        let repo = self.repo(top);
+        let results = self.results(spec, &repo);
+        if !results.is_empty() {
+            return StartsFrom::Results(results.into_iter().map(|(at, _)| at).collect());
+        }
+        let base = match self.base_of(spec) {
+            "HEAD" => repo.current_branch().unwrap_or_else(|| "HEAD".into()),
+            base => base.into(),
+        };
+        let merging_off = own_base(spec).is_none() && self.merging_off(spec);
+        StartsFrom::Base { base, merging_off }
     }
 
     /// The branch that the work is meant for, unless the goal knows it already.
@@ -230,7 +263,7 @@ impl Worktrees {
                 let branch = &spec.branch;
                 let holds = |known: &&Listed| known.branch.as_ref() == Some(branch);
                 let holder = worktrees.iter().find(holds);
-                if holder.is_none() && !repo.rebasing().contains(branch) {
+                if holder.is_none() && !repo.rebasing().is_some_and(|all| all.contains(branch)) {
                     return (Look::Fine(START.into()), true);
                 }
                 let place = holder.map_or(top, |known| &known.path).display();
@@ -250,8 +283,7 @@ impl Worktrees {
     /// Is there something to make a new branch from? This follows `plan`.
     fn foresee_base(&self, spec: &WorkspaceSpec, top: &Path) -> Look {
         let repo = self.repo(top);
-        let merging = spec.after.len() <= 1 || self.merge_after;
-        if own_base(spec).is_none() && !spec.after.is_empty() && merging {
+        if own_base(spec).is_none() && !spec.after.is_empty() && !self.merging_off(spec) {
             return Look::Fine(START.into());
         }
         let base = self.base_of(spec);
@@ -624,6 +656,11 @@ impl Workspace for Worktrees {
             .into();
         };
         let (start, own) = self.foresee_start(spec, &top, &main);
+        let from = match &start {
+            Look::Obstacle(_) => None,
+            _ if own => Some(StartsFrom::Own),
+            _ => Some(self.starts_from(spec, &top)),
+        };
         let target = self
             .target_of(spec)
             .filter(|target| !target.is_empty())
@@ -650,6 +687,7 @@ impl Workspace for Worktrees {
             own,
             cannot_commit,
             merges: self.merges(spec),
+            from,
         }
     }
 
@@ -736,11 +774,12 @@ impl Workspace for Worktrees {
     }
 
     /// git does the removal, without --force: it refuses if there are uncommitted changes or untracked
-    /// files. It does not mind commits that only a detached HEAD holds, so look for those first.
+    /// files. What it does not mind is looked for first: commits that only a detached HEAD holds, changes that git
+    /// was told not to show, and other worktrees in an ignored directory of this one.
     ///
     /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
     /// died before it could write that down.
-    fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
+    fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String> {
         let asked = self.repo(repo);
         let listed = asked.worktrees();
         // It has at least the main checkout. Without an answer, nobody knows what would be lost.
@@ -750,6 +789,9 @@ impl Workspace for Worktrees {
         }
         let place = real(dir);
         match listed.iter().find(|listed| real(&listed.path) == place) {
+            Some(Listed { locked: true, .. }) => {
+                return Err("it is locked (git worktree lock)".into());
+            }
             Some(Listed {
                 branch: None, head, ..
             }) => {
@@ -762,13 +804,78 @@ impl Workspace for Worktrees {
                 }
             }
             None if is_gone(dir) => return Ok(()),
+            None => return Err(format!("{} is not a worktree", dir.display())),
             _ => {}
         }
-        let dir = dir.to_string_lossy();
-        match self.git_in(repo, &["worktree", "remove", &dir]) {
-            (true, _) => Ok(()),
+        let paths = listed.iter().map(|listed| real(&listed.path));
+        let mut inside = paths.filter(|path| *path != place && path.starts_with(&place));
+        if let Some(other) = inside.next() {
+            let other = other.display();
+            return Err(format!("there is another worktree inside: {other}"));
+        }
+        if is_gone(dir) {
+            return Ok(());
+        }
+        let (worktree, shown) = (self.repo(dir), dir.display());
+        let hidden = worktree.hidden_files();
+        let hidden = hidden.ok_or_else(|| format!("git does not list the files of {shown}"))?;
+        if let Some(file) = hidden.first() {
+            let file = file.display();
+            return Err(format!(
+                "git was told not to show changes in {file} (skip-worktree or assume-unchanged)"
+            ));
+        }
+        if worktree.has_submodules() {
+            return Err("git does not remove a worktree with initialised submodules".into());
+        }
+        let status = ["status", "--porcelain", "--ignore-submodules=none"];
+        match self.git_in(dir, &[&SHOW_ALL[..], &status].concat()) {
+            (true, changes) if changes.is_empty() => Ok(()),
+            (true, _) => Err(format!("uncommitted or untracked files in {shown}")),
             (false, out) => Err(last_line(&out)),
         }
+    }
+
+    fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
+        self.removable(repo, dir)?;
+        let place = real(dir);
+        let listed = self.repo(repo).worktrees();
+        // It may be gone already, see above.
+        if is_gone(dir) && !listed.iter().any(|listed| real(&listed.path) == place) {
+            return Ok(());
+        }
+        // git looks once more for uncommitted changes and untracked files.
+        let path = dir.to_string_lossy();
+        let remove = [&SHOW_ALL[..], &["worktree", "remove", &path]].concat();
+        match self.git_in(repo, &remove) {
+            (true, _) => Ok(()),
+            // git gives the advice to use --force here.
+            (false, out) => Err(self.removable(repo, dir).err().unwrap_or(last_line(&out))),
+        }
+    }
+
+    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Landed>, String> {
+        // Every round asks, so a disk that does not answer must not hold up the other goals for good.
+        let git = self.git.within(Duration::from_secs(30), &self.scratch);
+        merges::landed(
+            &Repo {
+                git: &git,
+                dir: repo,
+            },
+            works,
+        )
+    }
+
+    fn delete_branch(&self, repo: &Path, proof: &Proof, note: &str) -> Result<bool, String> {
+        let git = self.git.within(merges::LIMIT, &self.scratch);
+        merges::delete_branch(
+            &Repo {
+                git: &git,
+                dir: repo,
+            },
+            proof,
+            note,
+        )
     }
 }
 
@@ -836,7 +943,19 @@ impl Workspace for PlainDirectory {
         None
     }
 
+    fn removable(&self, _repo: &Path, _dir: &Path) -> Result<(), String> {
+        Ok(())
+    }
+
     fn remove(&self, _repo: &Path, _dir: &Path) -> Result<(), String> {
         Ok(())
+    }
+
+    fn landed(&self, _repo: &Path, _works: &[Work]) -> Result<Vec<Landed>, String> {
+        Err("there are no branches".into())
+    }
+
+    fn delete_branch(&self, _repo: &Path, _proof: &Proof, _note: &str) -> Result<bool, String> {
+        Ok(false)
     }
 }

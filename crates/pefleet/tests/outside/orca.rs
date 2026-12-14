@@ -14,7 +14,7 @@ fn quitting_orca_stops_no_goal_and_starts_no_second_agent() {
         s.run("tick");
         assert_eq!(s.status("a"), "running");
 
-        s.switch("orca-down", true);
+        s.terminal_answers(false);
         s.run("tick");
         s.run("tick");
         assert_eq!(s.status("a"), "running");
@@ -24,7 +24,7 @@ fn quitting_orca_stops_no_goal_and_starts_no_second_agent() {
         s.refused("continue a");
         assert_eq!(s.status("a"), "park");
 
-        s.switch("orca-down", false);
+        s.terminal_answers(true);
         s.run("continue a");
         s.finish("a");
         s.run("tick");
@@ -69,7 +69,7 @@ fn doctor_says_what_orca_lacks() {
     play_only_on("orca", |s| {
         s.repository();
         assert!(s.run("doctor").contains("Orca 1.4.0"));
-        s.switch("orca-down", true);
+        s.terminal_answers(false);
         let said = s.refused("doctor");
         assert!(said.contains("- Orca is not running\n"), "{said}");
     });

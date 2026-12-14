@@ -3,103 +3,21 @@
 mod common;
 
 use std::fs;
-use std::io::{Read, Write};
-use std::mem;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::panic;
-use std::process::{Child, Command, Stdio};
-use std::ptr;
+use std::process::{Child, Command};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::{Stage, executable, root, run, write};
+use common::pty::{Kind, Pty};
+use common::{Session, Stage, put, root, run, write};
 use pefleet::screen::{Depth, Grid, Screen};
+use serde_json::json;
 
 const BEGIN: &str = "\x1b[?1049h\x1b[?25l";
 const END: &str = "\x1b[?25h\x1b[?1049l";
-
-/// A terminal of 150 x 44, and what has been written to it so far
-struct Pty {
-    keys: fs::File,
-    inside: OwnedFd,
-    written: Arc<Mutex<Vec<u8>>>,
-}
-
-impl Pty {
-    fn new() -> Pty {
-        let pty = Pty::stuck();
-        let (mut reader, to) = (pty.keys.try_clone().unwrap(), pty.written.clone());
-        thread::spawn(move || {
-            let mut bytes = [0; 4096];
-            while let Ok(read @ 1..) = reader.read(&mut bytes) {
-                to.lock().unwrap().extend(&bytes[..read]);
-            }
-        });
-        pty
-    }
-
-    /// One that nobody reads, so that it soon takes nothing more
-    fn stuck() -> Pty {
-        let (mut outside, mut inside) = (0, 0);
-        let mut size = libc::winsize {
-            ws_row: 44,
-            ws_col: 150,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        // SAFETY: the pointers are valid for the time of the call, and it takes null for what it need not set.
-        let (outside, inside) = unsafe {
-            let name = ptr::null_mut();
-            let opened = libc::openpty(&mut outside, &mut inside, name, ptr::null_mut(), &mut size);
-            assert_eq!(opened, 0);
-            // Other tests start programs meanwhile, which must not keep this terminal open.
-            libc::fcntl(outside, libc::F_SETFD, libc::FD_CLOEXEC);
-            libc::fcntl(inside, libc::F_SETFD, libc::FD_CLOEXEC);
-            (fs::File::from_raw_fd(outside), OwnedFd::from_raw_fd(inside))
-        };
-        Pty {
-            keys: outside,
-            inside,
-            written: Arc::default(),
-        }
-    }
-
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.written.lock().unwrap()).into_owned()
-    }
-
-    fn wait_for(&self, what: &str) {
-        let end = Instant::now() + Duration::from_secs(20);
-        while !self.text().contains(what) {
-            assert!(Instant::now() < end, "no {what:?} in {:?}", self.text());
-            thread::sleep(Duration::from_millis(10));
-        }
-    }
-
-    /// The settings that a program can leave changed
-    fn settings(&self) -> impl PartialEq + std::fmt::Debug + use<> {
-        // SAFETY: termios is a plain C structure, and the pointer is valid for the time of the call.
-        let settings = unsafe {
-            let mut settings: libc::termios = mem::zeroed();
-            let got = libc::tcgetattr(self.inside.as_raw_fd(), &mut settings);
-            assert_eq!(got, 0);
-            settings
-        };
-        // While a terminal has something to read again, the system sets PENDIN itself.
-        let local = settings.c_lflag & !libc::PENDIN;
-        (settings.c_iflag, settings.c_oflag, local, settings.c_cc)
-    }
-
-    fn start(&self, stage: &Stage, words: &[&str]) -> Child {
-        let inside = || Stdio::from(self.inside.try_clone().unwrap());
-        let mut command: Command = stage.command(executable(), "herdr");
-        command.arg("top").args(words).env("COLORTERM", "truecolor");
-        command.env_remove("SSH_CONNECTION");
-        let command = command.stdin(inside()).stdout(inside());
-        command.stderr(Stdio::piped()).spawn().unwrap()
-    }
-}
 
 /// The object that `src/top/tests.rs` uses
 fn object(stage: &Stage) -> String {
@@ -203,8 +121,16 @@ fn it_refuses_what_it_cannot_show() {
     let file = object(&stage);
     write(&stage.dir.join("half.json"), "{\"as_of\": 1, ");
     for (words, why) in [
-        (&["top"][..], "usage: top --from FILE [--still]"),
+        (
+            &["top", "a"][..],
+            "usage: top [--all | --from FILE] [--no-text] [--still] [--ascii]",
+        ),
+        (&["top"], "no queue at DIR/home/queue.json"),
         (&["top", "--from"], "without a value: --from"),
+        (
+            &["top", "--all", "--from", &file],
+            "use either --all or --from",
+        ),
         (
             &["top", "--from", "DIR/none.json"],
             "cannot read DIR/none.json",
@@ -220,6 +146,158 @@ fn it_refuses_what_it_cannot_show() {
         assert!(outcome.err.contains(why), "{words:?}: {}", outcome.err);
         assert_eq!(outcome.out, "", "{words:?}");
     }
+    put(&stage, &json!([]));
+    let outcome = run(&stage, "herdr", &["top"], "");
+    let why = "pefleet: top needs a terminal to show something in. For programs, this prints the same as JSON: PEFLEET_HOME=DIR/home pefleet state\n";
+    assert_eq!((outcome.code, &*outcome.err), (Some(1), why));
+}
+
+#[test]
+fn what_the_workers_run_is_shown_unless_somebody_must_not_see_it() {
+    let stage = Stage::new();
+    let file = stage.dir.join("projects/s.jsonl");
+    let started = common::now() - 100;
+    let record = Session(Vec::new()).calls(1, "t", "Bash", json!({"command": "make SECRET"}));
+    let mut record = record.0[0].clone();
+    record["timestamp"] = json!(common::utc(started + 1));
+    write(&file, &format!("{record}\n"));
+    put(
+        &stage,
+        &json!([{"id": "a", "prompt": "x", "status": "running", "token": "0a1b", "started_at": started, "pane": "p",
+            "transcript": file, "transcript_token": "0a1b"}]),
+    );
+    let object = run(&stage, "herdr", &["state", "--work"], "").out;
+    assert!(object.contains("make SECRET"), "{object}");
+    let saved = stage.dir.join("state.json");
+    // `run` has put a word into the place of the present time.
+    write(
+        &saved,
+        &object.replace(":NOW", &format!(":{}", common::now())),
+    );
+    let from = ["--from", saved.to_str().unwrap()];
+    for source in [&[][..], &from] {
+        for (option, shown) in [("--still", true), ("--no-text", false)] {
+            let mut pty = Pty::new();
+            let mut top = pty.start(&stage, &[source, &[option]].concat());
+            let screen = pty.wait_until_it_shows("bash");
+            assert_eq!(
+                screen.contains("SECRET"),
+                shown,
+                "{source:?} {option}\n{screen}"
+            );
+            pty.keys.write_all(b"q").unwrap();
+            assert!(top.wait().unwrap().success());
+        }
+    }
+}
+
+#[test]
+fn it_shows_only_what_the_terminal_can() {
+    let stage = Stage::new();
+    let file = object(&stage);
+    let usual = Kind::default();
+    let wide = Kind {
+        wide: "●", ..usual
+    };
+    let silent = Kind {
+        answers: false,
+        ..usual
+    };
+    let (all, marks, ascii) = ("┏─┤ LINE", "┏─┤ LINE", "+-| LINE");
+    for (kind, words, more, edge, at_work) in [
+        (usual, &[][..], &[][..], all, "● at work"),
+        (wide, &[], &[], marks, "* at work"),
+        (silent, &[], &[], ascii, "* at work"),
+        (usual, &["--ascii"], &[], ascii, "* at work"),
+        (usual, &[], &[("LC_ALL", "C")], ascii, "* at work"),
+    ] {
+        let mut pty = Pty::like(kind);
+        let mut top = pty.start_with(&stage, &[&["--from", &file], words].concat(), more);
+        let screen = pty.wait_until_it_shows("QUEUE");
+        assert!(
+            screen.contains(edge) && screen.contains(at_work),
+            "{screen}"
+        );
+        pty.keys.write_all(b"q").unwrap();
+        assert!(top.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn without_colors_none_is_sent() {
+    let stage = Stage::new();
+    let file = object(&stage);
+    let colors = |more: &[(&str, &str)]| {
+        let mut pty = Pty::new();
+        let mut top = pty.start_with(&stage, &["--from", &file, "--still"], more);
+        pty.wait_until_it_shows("QUEUE");
+        pty.keys.write_all(b"q").unwrap();
+        assert!(top.wait().unwrap().success());
+        let text = pty.text();
+        (text.contains(";38;2;"), text.contains(";48;2;"))
+    };
+    assert_eq!(colors(&[]), (true, true));
+    assert_eq!(colors(&[("NO_COLOR", "1")]), (false, false));
+    assert_eq!(colors(&[("TERM", "linux")]), (false, false));
+}
+
+#[test]
+fn a_person_can_open_a_goal_and_go_back() {
+    let stage = Stage::new();
+    let file = object(&stage);
+    for (columns, lines, view) in [(80, 24, "WAITING 3"), (150, 44, "QUEUE")] {
+        let mut pty = Pty::like(Kind {
+            columns,
+            lines,
+            ..Kind::default()
+        });
+        let mut top = pty.start(&stage, &["--from", &file]);
+        pty.wait_until_it_shows(view);
+        for (key, shown) in [
+            (&b"\x1b[B\x1bOB"[..], view),
+            (b"\r", "impl, step 1 of 4"),
+            (b"\x1b", view),
+            (b"?", "draw everything again"),
+        ] {
+            pty.keys.write_all(key).unwrap();
+            pty.wait_until_it_shows(shown);
+        }
+        pty.keys.write_all(b"q").unwrap();
+        assert!(top.wait().unwrap().success());
+    }
+}
+
+/// What is read can be on a disk that does not answer.
+#[test]
+fn it_ends_also_while_a_look_gets_no_answer() {
+    let stage = Stage::new();
+    put(&stage, &json!([]));
+    let mut pty = Pty::new();
+    let mut top = pty.start(&stage, &[]);
+    pty.wait_until_it_shows("QUEUE");
+    let pipe = stage.dir.join("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::rename(&pipe, stage.queue()).unwrap();
+    // Nobody ever writes into it. Opened for both directions, it does not wait here for the other side.
+    let _other_side = fs::File::options()
+        .read(true)
+        .write(true)
+        .open(stage.queue())
+        .unwrap();
+    assert!(pty.screen().contains("QUEUE"));
+    pty.keys.write_all(b"q").unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while top.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "it goes on");
+        thread::sleep(Duration::from_millis(10));
+    }
+    pty.wait_for(END);
 }
 
 #[test]
@@ -240,9 +318,16 @@ fn it_waits_for_a_file_that_is_being_written() {
 #[test]
 fn a_signal_ends_it_also_when_the_terminal_takes_nothing() {
     let stage = Stage::new();
+    put(&stage, &json!([]));
+    for words in [&["--from", &object(&stage)][..], &[]] {
+        ends_with_a_stuck_terminal(&stage, words);
+    }
+}
+
+fn ends_with_a_stuck_terminal(stage: &Stage, words: &[&str]) {
     let pty = Pty::stuck();
     let before = pty.settings();
-    let mut top = pty.start(&stage, &["--from", &object(&stage)]);
+    let mut top = pty.start(stage, words);
     let end = Instant::now() + Duration::from_secs(20);
     while pty.settings() == before {
         assert!(Instant::now() < end);

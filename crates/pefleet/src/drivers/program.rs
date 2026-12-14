@@ -23,6 +23,8 @@ use super::Probe;
 pub struct Program {
     pub path: OsString,
     pub env: Vec<(OsString, Option<OsString>)>,
+    /// A time limit for short calls, with a directory for their output. One that takes longer counts as failed.
+    pub patience: Option<(PathBuf, Duration)>,
 }
 
 impl Program {
@@ -30,7 +32,25 @@ impl Program {
         Program {
             path: path.into(),
             env: Vec::new(),
+            patience: None,
         }
+    }
+
+    /// The same program for calls that others wait for
+    pub fn within(&self, limit: Duration, scratch: &Path) -> Self {
+        Program {
+            patience: Some((scratch.into(), limit)),
+            ..self.clone()
+        }
+    }
+
+    fn patience(&self) -> Option<Probe<'_>> {
+        let (scratch, limit) = self.patience.as_ref()?;
+        Some(Probe {
+            scratch,
+            limit: *limit,
+            stop: None,
+        })
     }
 
     /// Start the program with `go`. A script without a "#!" line is given to bash. Some systems refuse
@@ -86,6 +106,10 @@ impl Program {
 
     /// The same, with the line breaks at the end.
     pub(super) fn bytes<S: AsRef<OsStr>>(&self, args: &[S]) -> (bool, Vec<u8>) {
+        if let Some(probe) = self.patience() {
+            let said = self.outputs(args, &probe);
+            return (said.end == End::Exited(0), said.out);
+        }
         let run = |mut command: Command| apart(&mut command).stderr(Stdio::null()).output();
         match self.start(args, run) {
             Ok(output) => (output.status.success(), output.stdout),
@@ -113,6 +137,9 @@ impl Program {
     }
 
     pub fn succeeds<S: AsRef<OsStr>>(&self, args: &[S]) -> bool {
+        if let Some(probe) = self.patience() {
+            return self.finish(args, &probe) == End::Exited(0);
+        }
         self.status(args).is_ok_and(|status| status.success())
     }
 
@@ -151,12 +178,21 @@ impl Program {
         let Ok(out) = Scratch::new(probe.scratch) else {
             return (End::NoDirectory, NO_SCRATCH.into());
         };
-        let end = self.bounded(args, probe, None, Some((&out, &out)));
+        let end = self.bounded(None, args, probe, None, Some((&out, &out)));
         (end, text(&out.read()))
     }
 
     /// The same with the two outputs apart, as they are.
     pub fn outputs<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> Outputs {
+        self.apart_in(None, args, probe)
+    }
+
+    /// The same for a program that runs in this directory.
+    pub fn outputs_in<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S], probe: &Probe) -> Outputs {
+        self.apart_in(Some(dir), args, probe)
+    }
+
+    fn apart_in<S: AsRef<OsStr>>(&self, dir: Option<&Path>, args: &[S], probe: &Probe) -> Outputs {
         let files = (Scratch::new(probe.scratch), Scratch::new(probe.scratch));
         let (Ok(out), Ok(err)) = files else {
             return Outputs {
@@ -165,23 +201,24 @@ impl Program {
                 err: NO_SCRATCH.into(),
             };
         };
-        let end = self.bounded(args, probe, None, Some((&out, &err)));
+        let end = self.bounded(dir, args, probe, None, Some((&out, &err)));
         let (out, err) = (out.read(), err.read());
         Outputs { end, out, err }
     }
 
     /// The same for a program whose output does not matter.
     pub fn finish<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> End {
-        self.bounded(args, probe, None, None)
+        self.bounded(None, args, probe, None, None)
     }
 
     /// The same for one that gets a text on its standard input.
     pub fn feed<S: AsRef<OsStr>>(&self, args: &[S], input: &str, probe: &Probe) -> End {
-        self.bounded(args, probe, Some(input), None)
+        self.bounded(None, args, probe, Some(input), None)
     }
 
     fn bounded<S: AsRef<OsStr>>(
         &self,
+        dir: Option<&Path>,
         args: &[S],
         probe: &Probe,
         input: Option<&str>,
@@ -198,6 +235,7 @@ impl Program {
             }
         };
         Run {
+            dir,
             err,
             limit: probe.limit,
             grace: Duration::from_secs(1),

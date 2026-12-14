@@ -6,6 +6,7 @@ use crate::effect::{Need, Refusal, What};
 use crate::event::{Facts, Record, Screen, Transcript, Worker};
 use crate::json::{int, truthy};
 use crate::queue::{Goal, Stamp, minutes};
+use crate::sleeps::Sleeps;
 use crate::status::{CheckRun, ParkedBy, Phase, Status, Time};
 use crate::text::{self, fmt_secs, one_line};
 
@@ -15,6 +16,7 @@ pub(super) struct Look<'a> {
     pub goal: &'a Goal,
     pub facts: &'a Facts,
     pub config: &'a Config,
+    pub sleeps: Sleeps,
     pub now: Time,
 }
 
@@ -57,7 +59,10 @@ impl Look<'_> {
             .ok_or(Refusal::need(Need::Record))?
         {
             Record::None => Ok(None),
-            Record::Found(t) => Ok(Some((t, self.goal.silence(t.last, self.now)))),
+            Record::Found(t) => {
+                let quiet = self.goal.silence(t.last, self.now, &self.sleeps);
+                Ok(Some((t, quiet)))
+            }
         }
     }
 
@@ -184,6 +189,7 @@ impl Work<'_> {
             goal: &goal,
             facts,
             config: self.config,
+            sleeps: self.queue.sleeps(),
             now: self.now,
         };
         if goal.is_busy() {
@@ -191,6 +197,10 @@ impl Work<'_> {
                 Some(check) => self.watch_checked(id, &look, &check),
                 None => self.reap(id, &look, token),
             };
+        }
+        if goal.goes_back_at().is_some_and(|at| at <= self.now) {
+            self.back_to_gate(id);
+            return Ok(());
         }
         match goal.status() {
             Status::Park {
@@ -213,6 +223,7 @@ impl Work<'_> {
             let why = format!("the worker is gone ({})", text::agent_name(id));
             return give_up(self, &why);
         }
+        self.leave_dialog(id, worker);
 
         // Look at the evidence first. After finishing and declaring, an agent can end up blocked by a dialog
         // that has nothing to do with the work. Evidence outranks the status.
@@ -226,29 +237,27 @@ impl Work<'_> {
                     if unmet.is_empty() {
                         return self.begin_checks(id, look);
                     }
-                    let text = format!(
-                        "You declared completion, but these conditions are not met. Fix them, then declare completion again:\n{unmet}"
-                    );
-                    let why = format!(
-                        "declared completion without meeting the conditions: {}",
-                        one_line(&unmet)
-                    );
-                    return self.nudge(id, What::DeclareAgain, &text, &why, token);
+                    // Nothing can be typed at a dialog, so the worker hears of it after that.
+                    if *worker != Worker::Blocked {
+                        let text = format!(
+                            "You declared completion, but these conditions are not met. Fix them, then declare completion again:\n{unmet}"
+                        );
+                        let why = format!(
+                            "declared completion without meeting the conditions: {}",
+                            one_line(&unmet)
+                        );
+                        return self.nudge(id, What::DeclareAgain, &text, &why, token);
+                    }
                 }
                 Screen::Done | Screen::Nothing => {}
             }
-        }
-
-        // Never answer an approval or a question: code cannot decide whether answering is safe.
-        if *worker == Worker::Blocked {
-            return give_up(self, "the agent is waiting for an approval or an answer");
         }
 
         let limit = match &look.goal.duty().timeout_min {
             min if truthy(min) => (minutes(min).unwrap_or(0.0) * 60.0) as i64,
             _ => self.config.timeout_min * 60,
         };
-        if self.now - look.goal.int("started_at") > limit {
+        if self.awake_since(look.goal.int("started_at")) > limit {
             let status = match worker {
                 Worker::Gone => "gone",
                 Worker::NoAnswer => "no answer",
@@ -264,10 +273,62 @@ impl Work<'_> {
         if silent {
             return Ok(());
         }
+        if *worker == Worker::Blocked {
+            return self.wait_at_dialog(id, look);
+        }
 
         match look.silence()? {
             Some((transcript, quiet)) => self.check_silence(id, look, transcript, quiet, token),
             None => self.check_idleness(id, worker, token),
+        }
+    }
+
+    /// Never answer an approval or a question: code cannot decide whether answering is safe. But the agent may refuse
+    /// it by itself after a while and go on, or a person may answer it. So tell them at once, and give up only if it
+    /// lasts. The deadline goes on meanwhile.
+    fn wait_at_dialog(&mut self, id: &str, look: &Look) -> Done {
+        let limit = self.config.dialog_secs;
+        let now = self.now;
+        if limit > 0 {
+            let Some(since) = look.goal.at_dialog() else {
+                self.update(id, |g| {
+                    g.set("dialog_since", now);
+                    g.del(&["idle_since"]);
+                });
+                let what = match look.goal.has_errand() {
+                    true => "the errand fails",
+                    false => "parked",
+                };
+                let limit = fmt_secs(limit);
+                let text = format!(
+                    "{} ({what} if this lasts longer than {limit})",
+                    text::AT_DIALOG
+                );
+                self.log(format!("DIALOG {id}: {text}"));
+                self.notify(format!("pefleet: {id} is at a dialog"), text);
+                return Ok(());
+            };
+            if self.awake_since(since) <= limit {
+                return Ok(());
+            }
+            // If something was recorded since then, this can be another dialog, right after the one that was seen.
+            if look.silence()?.is_some_and(|(_, quiet)| quiet <= limit) {
+                return Ok(());
+            }
+        }
+        self.give_up(id, text::AT_DIALOG, false);
+        Ok(())
+    }
+
+    /// Note that a worker is no longer at a dialog, if the terminal says so.
+    fn leave_dialog(&mut self, id: &str, worker: &Worker) {
+        let Some(since) = self.goal(id).at_dialog() else {
+            return;
+        };
+        if matches!(worker, Worker::Idle | Worker::Done | Worker::Working) {
+            self.update(id, |g| g.del(&["dialog_since"]));
+            let lasted = fmt_secs((self.now - since).max(0));
+            self.log(format!("INFO {id}: the dialog is gone after {lasted}"));
         }
     }
 
@@ -364,7 +425,9 @@ impl Work<'_> {
             Worker::Idle | Worker::Done if since == 0 => {
                 self.update(id, |g| g.set("idle_since", now));
             }
-            Worker::Idle | Worker::Done if now - since > self.config.idle_grace_secs => {
+            Worker::Idle | Worker::Done
+                if self.awake_since(since) > self.config.idle_grace_secs =>
+            {
                 let why = "stalled: still idle without a declaration (no transcript)";
                 return self.nudge(id, What::Nudge, text::STALL_IDLE, why, token);
             }
@@ -409,6 +472,27 @@ impl Work<'_> {
             self.put_check(id, Phase::Queued, check);
         }
         Ok(())
+    }
+
+    /// Nobody has looked at what a check has asked about. A gate holds nothing, so there the goal can wait without
+    /// keeping others from going on. An approval is for the work as it is then.
+    fn back_to_gate(&mut self, id: &str) {
+        let goal = self.goal(id);
+        let held = goal.holds(self.config.park_holds).join(", ");
+        let step = goal.cur_step();
+        let waited = step.map_or(String::new(), |s| {
+            crate::json::text(s.get("gate_again_min"))
+        });
+        let gives_up = match held.is_empty() {
+            true => String::new(),
+            false => format!(" and gives up {held}"),
+        };
+        self.log(format!(
+            "INFO {id}: nobody has looked for {waited} min, so it goes back to its gate{gives_up}"
+        ));
+        let now = self.now;
+        self.queue.back_to_gate(id, now);
+        self.arrive_at_gate(id);
     }
 
     /// A parked goal belongs to a person, and the worker gets nothing. But when the worker meets the conditions

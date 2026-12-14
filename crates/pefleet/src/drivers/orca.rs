@@ -22,8 +22,8 @@ use super::program::{End, Program, text};
 use super::reports::{self, Launch, Listed, Reports};
 use super::terminals::{Kind, Needs};
 use super::{
-    LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer, StartError,
-    Status, Terminal, Worker, beginning, desktop, last_lines, not_found, too_late,
+    LaunchSpec, Limits, Look, NoAnswer, Obstacle, Opening, Place, Presence, Probe, SendAnswer,
+    StartError, Status, Terminal, Worker, beginning, desktop, last_lines, not_found, too_late,
     too_late_to_tell,
 };
 
@@ -728,6 +728,13 @@ impl Terminal for Orca {
         Some(self.launch(goal(worker), &address).with_messages(screen))
     }
 
+    /// Not with the messages of the agent: they are not why it ended.
+    fn last_words(&self, worker: &Worker) -> String {
+        let address = Address::of(worker.place);
+        let words = address.map(|address| self.last_lines_of(address.handle));
+        words.unwrap_or_default().trim_end().into()
+    }
+
     fn process_group(&self, worker: &Worker) -> Option<u32> {
         let address = Address::of(worker.place)?;
         let agent = self.agent(&self.launch(goal(worker), &address)).ok()??;
@@ -762,9 +769,13 @@ impl Terminal for Orca {
         closed
     }
 
-    fn notify(&self, title: &str, body: &str) {
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
         let probe = &self.limits.question();
-        desktop::show(&self.osascript, &self.notify_send, probe, title, body);
+        desktop::show(&self.osascript, &self.notify_send, probe, title, body)
+    }
+
+    fn cannot_notify(&self) -> Option<Obstacle> {
+        desktop::obstacle(&self.osascript, &self.notify_send)
     }
 
     fn how_to_look(&self, place: &Place) -> Option<String> {
