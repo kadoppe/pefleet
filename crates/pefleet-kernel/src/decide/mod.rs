@@ -169,7 +169,8 @@ pub fn decide(
             to,
             by,
             stop,
-        } => work.reject(goal, text, to.as_deref(), by, stop.as_ref())?,
+            commit,
+        } => work.reject(goal, text, to.as_deref(), by, stop.as_ref(), commit)?,
         Event::Continue {
             goal,
             text,

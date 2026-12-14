@@ -182,6 +182,7 @@ pub enum Event {
         /// The stop that a verdict from outside is for
         #[serde(default)]
         stop: Option<Stop>,
+        /// The commit of the branch now, or nothing
         #[serde(default)]
         commit: String,
     },
@@ -194,6 +195,9 @@ pub enum Event {
         by: Origin,
         #[serde(default)]
         stop: Option<Stop>,
+        /// The commit of the branch now, or nothing. Only a `stop` with a commit needs it.
+        #[serde(default)]
+        commit: String,
     },
     Continue {
         goal: String,
@@ -648,6 +652,10 @@ impl By<'_> {
 pub struct Stop {
     pub gate: String,
     pub since: Value,
+    /// The commit that was looked at. The answer does not count for any other. Without it, it counts for whatever is
+    /// there when it arrives.
+    #[serde(default)]
+    pub commit: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

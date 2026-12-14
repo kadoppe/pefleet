@@ -51,6 +51,25 @@ impl Work<'_> {
         Ok(())
     }
 
+    /// Is the branch still at the commit that was looked at, if the answer names one? If nobody knows where the branch
+    /// is, the answer does not count either.
+    fn at_commit(id: &str, stop: Option<&Stop>, now: &str) -> Done {
+        let Some(seen) = stop.and_then(|stop| stop.commit.as_deref()) else {
+            return Ok(());
+        };
+        if now.is_empty() {
+            return Err(Refusal::no(format!(
+                "nobody knows at which commit the branch of {id} is, and the verdict is for {seen}"
+            )));
+        }
+        if seen != now {
+            return Err(Refusal::no(format!(
+                "the work of {id} has changed since: the verdict is for commit {seen}, and the branch is at {now}"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn approve(&mut self, id: &str, by: &Origin, stop: Option<&Stop>, commit: &str) -> Done {
         match by.kind() {
             By::Person => {}
@@ -74,6 +93,8 @@ impl Work<'_> {
                 ),
             });
         }
+        // After the errand, which can still change the commit
+        Self::at_commit(id, stop, commit)?;
         let (label, gate) = (goal.step_label(), goal.step_name());
         let rejected = self.queue.rejected_base_note(goal);
         let now = self.now;
@@ -111,12 +132,14 @@ impl Work<'_> {
         to: Option<&str>,
         by: &Origin,
         stop: Option<&Stop>,
+        commit: &str,
     ) -> Done {
         match by.kind() {
             By::Person => {}
             By::Verdict(_) => self.at_stop(id, stop)?,
             By::Conditions => return Err(Refusal::no(NOT_SO)),
         }
+        Self::at_commit(id, stop, commit)?;
         let stopped = |g: &&Goal| matches!(g.status(), Status::Gate { .. } | Status::Park { .. });
         let Some(goal) = self.queue.goal(id).filter(stopped) else {
             let status = self.queue.goal(id).map_or("none".into(), Goal::status_text);

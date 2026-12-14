@@ -806,6 +806,7 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
             to: to.filter(|to| !to.is_empty()).map(String::from),
             by: by_cli(),
             stop: None,
+            commit: String::new(),
         },
     )
 }
