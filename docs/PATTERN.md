@@ -1615,6 +1615,24 @@ nothing from then on.
 A goal that is done is watched too, until it is cleaned up. Its pull requests can get conflicts
 until they are merged. This is also why the daemon keeps running for such a goal.
 
+**The worker can be gone by then.** Watching needs none, only the repair does. So a watcher may look at a goal at
+a gate without its worker, and a new one starts only once there is something to do. Four things keep that in bounds:
+
+- **It is switched off by default.** A repair can push. Nobody can tell a worker that a person has closed from one
+  that was lost, so the person has to say beforehand that they want this. They hear of each new worker.
+- **One failure is enough.** The key is no limit here, because every commit on the main branch makes a new one. So
+  after an errand with a new worker has failed, no other one starts at this stop, for whatever reason it failed, unless a worker has done one since.
+  That follows from the list of errands alone, and needs no counter.
+- **Not beside uncommitted changes.** The old worker knew whose they were. The new one could commit or remove
+  what a person is doing by hand.
+- **Not for a goal that is done.** There, closing the worker is how a person ends the watching, and the daemon
+  would otherwise never end.
+
+The errand is open before the worker starts, with its key, and the goal does not leave its gate meanwhile. So after a
+crash in the middle, the next daemon finds an errand that has failed, and not a goal in a state of its own. The new worker does not take up
+the old session, as it does not after `continue` either. "Gone" can be wrong, and two processes in one session would
+damage it. The session can also be the reason why the worker ended.
+
 ### Where the time goes
 
 Why did a goal take so long? Often it was not the work. Measured by hand for one day, goals waited at
