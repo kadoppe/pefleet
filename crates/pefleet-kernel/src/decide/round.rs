@@ -173,6 +173,9 @@ impl Look<'_> {
             return why("an agent of the worker is still running");
         }
         let unmet = self.unmet()?;
+        if self.facts.git_silent {
+            return why("git does not answer");
+        }
         if !unmet.is_empty() {
             return Ok(Err(one_line(&unmet.join("\n"))));
         }
@@ -228,7 +231,7 @@ impl Work<'_> {
         // Look at the evidence first. After finishing and declaring, an agent can end up blocked by a dialog
         // that has nothing to do with the work. Evidence outranks the status.
         // Without an answer there is no evidence either.
-        let silent = *worker == Worker::NoAnswer;
+        let silent = *worker == Worker::NoAnswer || look.facts.git_silent;
         if !silent && (*worker != Worker::Working || look.settled()?) {
             match look.screen()? {
                 Screen::Human { human, .. } => return give_up(self, &human_decision(human)),
@@ -267,7 +270,14 @@ impl Work<'_> {
                 Worker::Blocked => "blocked",
                 Worker::Other(status) => status,
             };
-            let why = format!("timed out ({} min, agent status: {status})", limit / 60);
+            let git = match look.facts.git_silent {
+                true => ", git does not answer",
+                false => "",
+            };
+            let why = format!(
+                "timed out ({} min, agent status: {status}{git})",
+                limit / 60
+            );
             return give_up(self, &why);
         }
         if silent {
@@ -499,7 +509,7 @@ impl Work<'_> {
     /// after all, that is recorded and announced. A person decides whether it counts.
     fn watch_parked(&mut self, id: &str, look: &Look, was_ready: bool) -> Done {
         let ready = look.park_ready()?.is_ok();
-        if look.facts.worker == Some(Worker::NoAnswer) {
+        if look.facts.worker == Some(Worker::NoAnswer) || look.facts.git_silent {
             // What was announced may still be true. Otherwise the same would be announced again later.
             return Ok(());
         }

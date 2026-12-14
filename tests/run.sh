@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=273-328240170
+GENERAL_TESTS=272-680500440
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -2793,28 +2793,6 @@ test_reset_and_rm_during_an_errand() {
   on_errand a; ng quiet p rm a; eq gate "$(status a)"
   quiet p reset a; eq pending "$(status a)"; eq null "$(field a .errand)"; eq null "$(field a .watched_at)"
   finish a; behave a silent; quiet p tick; quiet p tick; eq running "$(status a)"; has "$(cat "$STUB/out/pf-a")" "It no longer counts"
-}
-
-test_full_pr_gate_watches_the_pull_requests() {
-  setup_repo; export PEFLEET_WATCH_SECS=0 PEFLEET_GH="$ROOT/tests/fake-gh" PEFLEET_GITHUB_RETRY_SECS=0; S="$PEFLEET_HOME/goals/a"; mkdir -p "$S"
-  quiet p add a "A" --steps-file "$(steps_file "$(jq '[{name: "pr", prompt: "P", push: true, any_branch: true}, .[-1]]' "$ROOT/pipelines/full-pr.json")")"
-  behave a commit:one.txt; quiet p tick
-  segments "$(segment all pefleet/a main)"; pull pefleet/a 1; write_prs; quiet p tick; quiet p tick
-  eq gate "$(status a)"; eq null "$(field a .errands)" "there is nothing to fix"
-  touch "$STUB/gh-down"; quiet p tick; rm "$STUB/gh-down"; eq 1 "$(notices)" "only the gate itself was announced"
-
-  change_pull 1 '.mergeable = "CONFLICTING"'; behave a working; quiet p tick
-  has "$(field a .errand.key)" "conflict:1@"; has "$(last_request a)" "> - pefleet/a, merge main into it"; has "$(last_request a)" "You may push"
-  ( cd "$WT/a" && git commit -q --allow-empty -m merged ); finish a; quiet p tick
-  has "$(last_request a)" "are at different commits"; ok has_field a .errand
-  # The fix also has to be in the branch of the goal
-  ( cd "$WT/a" && git switch -q -c part && echo 2 > two.txt && git add two.txt && git commit -qm two ); segments "$(segment all part main)"; finish a; quiet p tick
-  has "$(last_request a)" "has to contain the same files as pefleet/a"; ( cd "$WT/a" && git switch -q pefleet/a && git merge -q part ); segments "$(segment all pefleet/a main)"
-  local head; head=$(git rev-parse pefleet/a); change_pull 1 ".headRefOid = \"$head\" | .mergeable = \"MERGEABLE\""; finish a; quiet p tick
-  eq "done" "$(field a '.errands[0].result')"; eq gate "$(status a)"; eq "$head" "$(jq -r '.[0].headRefOid' "$S/prs.json")"
-
-  set_checks 1 "$(check_run lint FAILURE)"; behave a human; quiet p tick; has "$(last_request a)" "> - lint: https://ci.invalid/lint"; quiet p tick
-  eq "failed ci:${head:0:12}" "$(field a '.errands[1] | "\(.result) \(.key)"')"; eq 1 "$(notices 'errand of a failed')"; quiet p tick; eq 5 "$(prompts a)"
 }
 
 # --- Landing on the trunk ---------------------------------------------------------

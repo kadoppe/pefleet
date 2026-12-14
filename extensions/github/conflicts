@@ -6,7 +6,8 @@ set -uo pipefail
 : "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_RETRY_SECS:=2}"
 prs="$PEFLEET_GOAL_STATE/prs.json"
 [ -e "$prs" ] || exit 0
-jq -e 'type == "array" and all(.[]; type == "object" and all(.url, .branch, .state; type == "string"))' "$prs" >/dev/null \
+# A blank file is a good one for jq -e before 1.7, but not with -s.
+jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and all(.url, .branch, .state; type == "string")))' "$prs" >/dev/null \
   || { echo "$prs is not what github/pr writes" >&2; exit 1; }
 err=$(mktemp) || exit 1; trap 'rm -f "$err"' EXIT
 later() { echo "cannot ask GitHub: ${1:-$(tail -1 "$err")}"; exit 30; }
@@ -17,8 +18,8 @@ query='query($url: URI!) { resource(url: $url) { ... on PullRequest {
   number state mergeable headRefOid baseRefName baseRef { target { oid } } } } }'
 # Set live to the entries of prs.json with what GitHub says now. A merged pull request stays merged.
 ask() {
-  local entry url host out
-  live="[]"
+  local entry entries url host out
+  live="[]"; entries=$(jq -c '.[] | {url, branch, state}' "$prs") || exit 1
   while IFS= read -r entry; do
     [ -n "$entry" ] || continue
     if [ "$(jq -r .state <<<"$entry")" != MERGED ]; then
@@ -33,17 +34,18 @@ ask() {
       [ -n "$entry" ] || later "unexpected answer about $url"
     fi
     live=$(jq -c --argjson e "$entry" '. + [$e]' <<<"$live") || exit 1
-  done <<<"$(jq -c '.[] | {url, branch, state}' "$prs")"
+  done <<<"$entries"
 }
 
 for try in 1 2 3; do
   [ "$try" -eq 1 ] || sleep "$PEFLEET_GITHUB_RETRY_SECS"
   ask
-  unknown=$(jq -r 'map(select(.state == "OPEN" and .mergeable == "UNKNOWN"))[0].url // empty' <<<"$live")
+  unknown=$(jq -r 'map(select(.state == "OPEN" and .mergeable == "UNKNOWN"))[0].url // empty' <<<"$live") || exit 1
   [ -n "$unknown" ] || break
 done
 [ -z "$unknown" ] || { echo "GitHub is still computing whether $unknown can be merged"; exit 30; }
-jq -e 'any(.[]; .state == "OPEN" and .mergeable == "CONFLICTING")' <<<"$live" >/dev/null || exit 0
+jq -e 'any(.[]; .state == "OPEN" and .mergeable == "CONFLICTING")' <<<"$live" >/dev/null
+case $? in 0) ;; 1) exit 0 ;; *) exit 1 ;; esac
 
 segments="$PEFLEET_GOAL_STATE/segments.json"; [ -s "$segments" ] || segments=""
 # An agent reads this, so nothing that strangers can write may be in it. The list starts at the first open

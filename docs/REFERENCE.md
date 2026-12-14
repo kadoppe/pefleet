@@ -27,13 +27,13 @@
 | `ask-person <id>... \| --all` | From now on, no gate of these goals [opens by itself](GATES.md#gates-that-open-by-themselves). There is no way back |
 | `opened [--since 12h\|2d\|"YYYY-MM-DD HH:MM"] [--json]` | Show [which gates opened](GATES.md#what-has-opened) without a person, the newest last |
 | `reject <id> <feedback> [--to STEP]` | Send a goal at a gate, or a parked one, back to a work step, and cancel its errand. The feedback can [come from a file](#a-text-from-a-file), and `-` reads it from standard input |
-| `continue <id> [text]` | Resume a parked goal. The text can [come from a file](#a-text-from-a-file) |
+| `continue <id> [text]` | Resume a parked goal. The text can [come from a file](#a-text-from-a-file), and is kept until a worker has it |
 | `accept <id>` | Accept a parked goal that now meets its conditions |
 | `urgent <id> [--off]` | Put a goal first, also if no slot is free, or no longer. Only for a person to decide. See [Putting a goal first](CONCEPTS.md#putting-a-goal-first) |
 | `change <id> [options]` | Change what a goal waits for, its prompt, its steps or its place in the queue. See [Changing a goal in the queue](OPERATING.md#changing-a-goal-in-the-queue) |
 | `done <id>` | Mark a goal as done, whatever its state. Cancels an errand and a check |
 | `reset <id>` | Set a goal back to pending at its first step. Cancels an errand and a check |
-| `rm <id>` | Remove a goal that is not running and has no errand, and whose check has ended. Its directory under `goals/` is deleted. Also deletes that of a goal that has left the queue |
+| `rm <id>` | Remove a goal that is not running and has no errand, whose check has ended, and that no other goal [names in `after`](OPERATING.md#changing-a-goal-in-the-queue). Its directory under `goals/` is deleted. Also deletes that of a goal that has left the queue |
 | `clean [id...]` | Remove the worktrees of finished goals, merged or not |
 | `tidy` | [Clean up](WORKTREES.md#cleaning-up) after all goals that are merged or cleaned, as each round does, and print why the others stay. The exit code is `1` if one could not be cleaned up |
 | `orchestrate [words...]` | Start or resume the session in which you [talk to an agent about the queue](OPERATING.md#talking-to-an-agent-about-the-queue). The words are arguments for Claude Code |
@@ -41,6 +41,8 @@
 | `extension run NAME\|./FILE [options]` | [Try a check or a watcher](EXTENSIONS.md#trying-one) and say what pefleet would do with its answer. `--watch` takes it for a watcher, `--goal ID` tries it on a goal, `--base REF` compares with another commit (not with `--goal`), and `--for-real` lets it change what it says it changes |
 | `help` | Show the usage |
 | `--version` | Print the version |
+
+`approve`, `accept`, `done`, `reset` and `rm` take one ID and nothing else. With more words, as in `pefleet approve search but rename it first`, they change nothing, and for a goal at a gate or a parked one, they say what to use instead. `ask-person` and `clean` take several IDs.
 
 Options of `add`:
 
@@ -84,7 +86,9 @@ git show HEAD:notes/import.md | pefleet add fix-import --prompt-file -
 | `continue` | `[text]` |
 
 - A relative path starts in the directory where you call pefleet. pefleet reads the file once, so you can change or delete it afterwards. This is not the `prompt_file` of a [step](PIPELINES.md#steps-and-gates), which is read when the step begins.
-- The text has to be in UTF-8. If the file is missing, empty, not text or longer than 100,000 bytes, the command says so and changes nothing. Empty lines at the end do not count.
+- The text has to be in UTF-8. If the file is missing, empty or not text, the command says so and changes nothing. Empty lines at the end do not count.
+- A text can have at most 100,000 bytes, also one in the command. [The whole request](TROUBLESHOOTING.md#a-request-that-is-too-long) has a limit too.
+- A text in the command has to be one argument, so put it in quotes. `pefleet continue search go on` is refused, and the answer has the right command.
 - A prompt that only begins with these words, such as `"--prompt-file is slow"`, is still a prompt. `-` alone is none: only `reject` takes it for standard input.
 - pefleet 0.8.0 and older do not have this option. There, `add` refuses it, but `continue` sends the word `--prompt-file` to the worker.
 
@@ -155,6 +159,7 @@ pefleet adds keys of its own while it works. These are the ones worth knowing wh
 | `errand`, `errands` | The errand the worker is on, and all errands with their keys and results |
 | `watching`, `watched_at` | What the watchers found at this stop, and when they last ran. `request` is the whole text of what an errand did not fix |
 | `feedback`, `approvals` | Rejections and approvals, with who decided. If it was [conditions](GATES.md#gates-that-open-by-themselves), also the commit and what they said |
+| `instructions` | What you have said with `continue`, with the step that it is for. Without `delivered_at`, no worker has it yet as far as pefleet knows, and the next request for this step has it |
 | `conditions` | Where the conditions of the gate are: `due`, `asking` or `person` |
 | `ask_person` | `true` if no gate of the goal opens by itself |
 | `look` | What a check has asked a person to look at, for which commit, and since when nobody has. It stays when the goal goes [back to its gate](PIPELINES.md#back-to-the-gate) |

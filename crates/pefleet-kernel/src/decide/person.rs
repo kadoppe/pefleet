@@ -213,11 +213,14 @@ impl Work<'_> {
         )))
     }
 
-    /// Resume a parked goal at the step where it stopped, with a new token.
+    /// Resume a parked goal at the step where it stopped, with a new token. The message is kept in the queue until a
+    /// worker has been given it: there may be none now, or the request may not arrive.
     pub fn resume(&mut self, id: &str, message: &str, alive: bool, token: &str) -> Done {
-        let goal = self.parked(id)?;
+        let goal = &self.parked(id)?.clone();
         self.not_checked(goal)?;
+        let now = self.now;
         if !alive {
+            self.update(id, |g| g.instruct(message, now));
             // The next round starts a new worker. At the first step, that equals a fresh start.
             if goal.step_idx() == 0 {
                 self.mark(id, "pending")?;
@@ -234,16 +237,27 @@ impl Work<'_> {
                     "{id}: the worker is gone. The next round starts a new one at step {step}"
                 ));
             }
+            if !self.goal(id).pending_instructions().is_empty() {
+                self.reply(format!("{id}: the new worker gets your text"));
+            }
             return Ok(());
         }
         self.resources_free(goal)?;
+        let earlier = goal.pending_instructions();
+        if earlier.iter().any(|it| it != message) {
+            self.reply(format!(
+                "{id}: the worker also gets what you said before, because it is not certain that it arrived"
+            ));
+        }
+        self.update(id, |g| g.instruct(message, now));
+        let goal = self.goal(id);
         // If the worker was never given this step (parked before that) or there is undelivered feedback, send
         // the whole request for the step. Otherwise send only the instruction to continue.
         let prompted = json::same(goal.get("prompted_step"), &goal.step_idx().into());
         let whole = !prompted || !goal.pending_feedback().is_empty();
         self.update(id, |g| g.set("status", "launching"));
         if whole {
-            return self.start_step(id, token, What::ResumedStep, message);
+            return self.start_step(id, token, What::ResumedStep);
         }
         self.use_token(id, token)?;
         self.update(id, |g| {
@@ -256,12 +270,11 @@ impl Work<'_> {
                 "look",
             ]);
         });
-        let message = if message.is_empty() {
-            text::CARRY_ON
-        } else {
-            message
+        let message = match &self.goal(id).pending_instructions()[..] {
+            [] => text::CARRY_ON.into(),
+            said => said.join("\n\n"),
         };
-        self.send(id, What::CarryOn, message);
+        self.send(id, What::CarryOn, &message);
         Ok(())
     }
 
@@ -330,6 +343,7 @@ impl Work<'_> {
         let kept = goal.holds(self.config.park_holds);
         let next = goal.step_idx() + 1;
         let taken = self.queue.taken_at(&goal, next, self.config);
+        self.update(id, |g| g.drop_instructions(Some(&goal.step_name())));
         self.queue.advance(id, self.config, now);
         self.update(id, |g| {
             g.mark_reached(commit, now);
@@ -496,6 +510,7 @@ impl Work<'_> {
             g.del_in("adopted", "note");
             if status == "done" {
                 g.del(&["urgent_at"]);
+                g.drop_instructions(None);
             }
             if status == "pending" {
                 g.leave_stop();

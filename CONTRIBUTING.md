@@ -20,7 +20,7 @@ You need Rust 1.88 or later, a C compiler as `cc`, bash, jq and git. The tests n
 # The parts of the program
 cargo test --workspace
 
-# The same, but four test programs side by side, in about a third of the time
+# The same, but eight test programs side by side, which takes much less time
 tests/cargo.sh
 
 # Only one crate, one file of tests, or tests with "lock" in their name
@@ -85,7 +85,7 @@ The tests in which the machine sleeps give pefleet another clock with a library,
 
 All of this uses stand-ins, so it says nothing about a new version of a terminal or of Claude Code. `tests/real-run.sh tmux`, or with `herdr`, `rex` or `orca`, lets the real agent do a tiny goal with two steps and a gate in the real terminal, and ends with yes or no, or says why there is no answer. It has a directory and a queue of its own, takes about a minute and should cost a few cents. If the server of Rex does not run, it starts for the run, and brings your old sessions back. The first time, it says what you have to do before, such as trusting its directory. If it says yes, it prints a row for the table in [docs/TERMINALS.md](docs/TERMINALS.md#what-has-been-tested). Put that in place of the row of the same terminal, so that the table keeps one row for each. For Herdr, start it in one of its panes. No CI runs it.
 
-GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
+GitHub Actions runs all of this except for `shellcheck`, with plain `cargo test`, on macOS and Linux, for every pull request and every push to `main`. On macOS, the tests run with bash 3.2 there. `tests/extensions.sh` also runs on Ubuntu 22.04, with jq 1.6. Only the release workflow runs every test of `tests/run.sh` on each terminal in its list, so if you change how pefleet talks to one, try `--all-on` with it yourself.
 
 ## What a change needs
 
@@ -259,5 +259,6 @@ tests/fake-gh                stand-in for the GitHub CLI
 tests/fake-ps                stand-in for ps
 tests/fake-clock.c           the clocks of a machine that has slept, as a library that a test puts before that of the system
 tests/fake-stty              stand-in for stty
+tests/fake-on-stage          starts one of these for a test that cannot tell it where its state is
 tests/fake-notify            stand-in for the notification program
 ```

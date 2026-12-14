@@ -4,6 +4,7 @@ use std::fs;
 
 use serde_json::{Value, json};
 
+use crate::common::{read, root};
 use crate::scene::{Scene, play_on_one_terminal};
 
 #[test]
@@ -197,18 +198,21 @@ fn a_change_of_documents_opens_a_gate_and_anything_else_waits() {
             s.behave(id, &format!("commit:{file}"));
         }
         let _daemon = s.daemon();
-        let waits = |id: &str| s.goal(id)["conditions"]["state"] == "person";
-        s.wait_until("all have arrived", || {
-            s.status("a") == "done" && waits("b") && waits("c")
+        // pefleet writes the queue first, and then the log.
+        s.wait_until("the log has all three answers", || {
+            let log = s.log();
+            [
+                " (gate/docs: 1 line in 1 document)",
+                "GATE b: waiting for a person at 2/2 look (gate/docs: src/b.rs is no document)",
+                "(gate/docs: rules/c.md is protected)",
+            ]
+            .iter()
+            .all(|answer| log.contains(answer))
         });
-        let log = s.log();
-        assert!(log.contains(" (gate/docs: 1 line in 1 document)"), "{log}");
-        let no = "GATE b: waiting for a person at 2/2 look (gate/docs: src/b.rs is no document)";
-        assert!(log.contains(no), "{log}");
-        assert!(
-            log.contains("(gate/docs: rules/c.md is protected)"),
-            "{log}"
-        );
+        assert_eq!(s.status("a"), "done");
+        for id in ["b", "c"] {
+            assert_eq!(s.goal(id)["conditions"]["state"], "person", "{id}");
+        }
     });
 }
 
@@ -273,5 +277,111 @@ fn a_verdict_that_names_a_commit_does_not_count_for_work_that_came_later() {
         s.git(&format!("-C {tree} {later}"));
         give("approve", &|answer| answer["commit"] = Value::Null);
         assert_eq!(s.status("a"), "done");
+    });
+}
+
+#[test]
+fn the_gate_of_full_pr_watches_the_pull_requests() {
+    play_on_one_terminal(|s| {
+        s.repository();
+        s.set("PEFLEET_WATCH_SECS", "0");
+        s.set("PEFLEET_GITHUB_RETRY_SECS", "0");
+        let gh = root().join("tests/fake-gh");
+        s.set("PEFLEET_GH", gh.to_str().unwrap());
+        let pipeline: Value =
+            serde_json::from_str(&read(&root().join("pipelines/full-pr.json"))).unwrap();
+        // `github/pr` writes the prs.json that the watchers read.
+        s.steps(&json!([
+            {"name": "pr", "prompt": "P", "push": true, "any_branch": true, "checks": ["github/pr"]},
+            pipeline.as_array().unwrap().last(),
+        ]));
+        let split_into = |branch: &str| {
+            let segment =
+                json!({"name": "all", "branch": branch, "base": "main", "releasable_why": "w"});
+            let file = s.goal_dir("a").join("segments.json");
+            fs::write(file, json!({"segments": [segment]}).to_string()).unwrap();
+        };
+        let place = s.worktree("a");
+        let work = format!("-C {} commit -q --allow-empty -m", place.display());
+
+        s.run("add a A --steps-file steps.json");
+        s.behave("a", "commit:one.txt");
+        s.run("tick");
+        fs::create_dir_all(s.goal_dir("a")).unwrap();
+        split_into("pefleet/a");
+        s.pull("pefleet/a", 1, "OPEN");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "gate", "{}", s.log());
+        assert!(s.goal("a")["errands"].is_null(), "there is nothing to fix");
+        s.github_is_down();
+        s.run("tick");
+        s.github_is_back();
+        assert_eq!(s.notices(), 1, "only the gate itself was announced");
+
+        s.change_pull(1, "mergeable", json!("CONFLICTING"));
+        s.behave("a", "working");
+        s.run("tick");
+        let key = s.goal("a")["errand"]["key"].clone();
+        assert!(key.as_str().unwrap().starts_with("conflict:1@"), "{key}");
+        let request = s.last_request("a");
+        assert!(request.contains("> - pefleet/a, merge main into it"));
+        assert!(request.contains("You may push"), "{request}");
+
+        // Both checks of the errand can send the worker back.
+        s.git(&format!("{work} merged"));
+        s.finish("a");
+        s.run("tick");
+        let request = s.last_request("a");
+        assert!(request.contains("are at different commits"), "{request}");
+        assert!(s.goal("a")["errand"].is_object());
+        s.git("branch part main");
+        s.git(&format!("-C {} switch -q part", place.display()));
+        s.git(&format!("{work} nothing"));
+        fs::write(place.join("two.txt"), "2\n").unwrap();
+        s.git(&format!("-C {} add two.txt", place.display()));
+        s.git(&format!("{work} two"));
+        split_into("part");
+        s.finish("a");
+        s.run("tick");
+        let request = s.last_request("a");
+        let missing = "has never had the same files as pefleet/a";
+        assert!(request.contains(missing), "{request}");
+
+        s.git(&format!("-C {} switch -q pefleet/a", place.display()));
+        split_into("pefleet/a");
+        let head = s.tip("pefleet/a").trim().to_string();
+        s.change_pull(1, "headRefOid", json!(head));
+        s.change_pull(1, "mergeable", json!("MERGEABLE"));
+        s.finish("a");
+        s.run("tick");
+        let goal = s.goal("a");
+        assert_eq!(goal["errands"][0]["result"], "done", "{}", s.log());
+        assert_eq!(goal["status"], "gate");
+        let known: Value = serde_json::from_str(&read(&s.goal_dir("a").join("prs.json"))).unwrap();
+        assert_eq!(known[0]["headRefOid"], *head);
+
+        s.change_pull(
+            1,
+            "checks",
+            json!([{
+                "__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE",
+                "startedAt": "2026-01-01T00:00:00Z", "detailsUrl": "https://ci.invalid/lint",
+                "checkSuite": {"workflowRun": {"event": "pull_request", "workflow": {"name": "w"}}},
+            }]),
+        );
+        s.behave("a", "human");
+        s.run("tick");
+        let request = s.last_request("a");
+        assert!(request.contains("> - lint: https://ci.invalid/lint"));
+        s.run("tick");
+        let errand = &s.goal("a")["errands"][1];
+        assert_eq!(errand["result"], "failed", "{}", s.log());
+        assert_eq!(errand["key"], format!("ci:{}", &head[..12]));
+        let notices = s.stage.calls("notify.log");
+        let failed = |notice: &&String| notice.contains("errand of a failed");
+        assert_eq!(notices.iter().filter(failed).count(), 1, "{notices:?}");
+        s.run("tick");
+        assert_eq!(s.prompts("a"), 5, "the same key gets no second errand");
     });
 }

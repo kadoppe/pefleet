@@ -10,8 +10,10 @@ use pefleet_kernel::{Kind, Queue, Refusal};
 use serde_json::Value;
 
 use crate::chain::{Chain, Halt};
+use crate::drivers::delivery::SHORTEN;
 use crate::drivers::terminals;
 use crate::engine::{Engine, Failure};
+use crate::place::quoted;
 use crate::settings::Settings;
 use crate::{files, stop, store};
 
@@ -118,6 +120,11 @@ impl<'a> Options<'a> {
         Self { words, given }
     }
 
+    /// How many words are left
+    pub fn left(&self) -> usize {
+        self.words.len()
+    }
+
     pub fn pop(&mut self) -> Option<&'a str> {
         self.words.pop_front()
     }
@@ -172,6 +179,66 @@ pub fn text_and_options<'a, 'b>(words: &'b [&'a str]) -> (Option<&'a str>, &'b [
     (Some(word), rest)
 }
 
+/// The words up to the first option, and those from there on
+pub fn until_option<'a, 'b>(words: &'b [&'a str]) -> (&'b [&'a str], &'b [&'a str]) {
+    let options = words.iter().position(|word| word.starts_with("--"));
+    words.split_at(options.unwrap_or(words.len()))
+}
+
+/// A longer text is not repeated in an answer. It comes from a file then, as in `$(cat FILE)`, and its line breaks are
+/// gone.
+const LONGEST_SHOWN: usize = 500;
+
+/// Refuse a text without quotes: it comes as several words, and only the first one would count. The answer has the
+/// command as it should be. `before` is what stands before the text, `options` what comes after it, and `what` says
+/// what the text is for.
+pub fn need_one_text(
+    settings: &Settings,
+    before: &[&str],
+    text: &[&str],
+    options: &[&str],
+    what: &str,
+) -> Done {
+    // With a file as well, the mistake is another one.
+    if text.iter().skip(1).all(|word| word.is_empty()) || options.contains(&PROMPT_FILE) {
+        return Ok(());
+    }
+    let joined = text.join(" ");
+    if joined.len() > LONGEST_SHOWN {
+        return told(format!(
+            "the {what} has to be one argument, so put it in quotes, as in \"$(cat FILE)\", or use {PROMPT_FILE} FILE"
+        ));
+    }
+    let shown = |word: &&str| quoted(Path::new(word));
+    let mut words: Vec<String> = before.iter().map(shown).collect();
+    words.push(quoted(Path::new(&joined)));
+    words.extend(options.iter().map(shown));
+    let command = settings.command(&words.join(" "));
+    // Nobody can tell from here whether such a word is an option or belongs to the text.
+    let options = match options.is_empty() {
+        true => "",
+        false => " (if the words from the first -- on belong to it, put them into the quotes too)",
+    };
+    told(format!(
+        "the {what} has to be one argument, so put it in quotes{options}: {command}"
+    ))
+}
+
+/// The command that gives these words as one text, for an answer. They are left out if they are too long to repeat, or
+/// if they look like an option.
+pub fn with_text(settings: &Settings, before: &[&str], text: &[&str]) -> String {
+    let joined = text.join(" ");
+    let shown = |word: &&str| quoted(Path::new(word));
+    let mut words: Vec<String> = before.iter().map(shown).collect();
+    words.push(
+        match joined.len() > LONGEST_SHOWN || joined.starts_with('-') {
+            true => "\"...\"".into(),
+            false => quoted(Path::new(&joined)),
+        },
+    );
+    settings.command(&words.join(" "))
+}
+
 /// The text in the command line, or the one from a file. `what` says what it is for. Call this when all options are
 /// read: the standard input can take long to end, and nobody should wait for it to hear of another mistake.
 pub fn text_from(
@@ -187,14 +254,22 @@ pub fn text_from(
         (Some("-"), None) => told(format!(
             "to read the {what} from standard input, use {PROMPT_FILE} -"
         )),
+        (Some(text), None) if text.len() > LONGEST => told(too_long(text, what, "")),
         (written, None) => Ok(written.map(String::from)),
         (None, Some(file)) => read_text(settings, file, what).map(Some),
     }
 }
 
-/// The most bytes of a text from a file. Some terminals get the request as an argument, and Linux allows 128 KiB for
-/// one. A longer text would park the goal later, without a word about the reason.
+/// The most bytes of a text. A terminal can get the request as an argument, and Linux allows less than 128 KiB for one.
+/// A longer text would park the goal later, when it is sent. The request also has the texts of the step and the rules,
+/// so a shorter one can still be too long then.
 const LONGEST: usize = 100_000;
+
+/// `place` says where the text is, if it is not in the command.
+fn too_long(text: &str, what: &str, place: &str) -> String {
+    let length = text.len();
+    format!("the {what} is too long{place} ({length} bytes, at most {LONGEST}). {SHORTEN}")
+}
 
 /// The text in a file, or with `-` the standard input. `what` says what it is for. As with `$(cat FILE)`, the ends of
 /// lines at its end do not count.
@@ -220,10 +295,7 @@ pub fn read_text(settings: &Settings, file: &str, what: &str) -> Result<String, 
     }
     let text = text.trim_end_matches(['\n', '\r']);
     if text.len() > LONGEST {
-        let length = text.len();
-        return told(format!(
-            "the {what} is too long: {shown} ({length} bytes, at most {LONGEST})"
-        ));
+        return told(too_long(text, what, &format!(": {shown}")));
     }
     Ok(text.into())
 }

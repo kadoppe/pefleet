@@ -423,9 +423,9 @@ impl Work<'_> {
         self.notify(format!("pefleet: {id} is parked"), reason.into());
     }
 
-    /// Give the current step to the worker. Every step and every attempt gets a new token. The goal is
-    /// `launching` until the prompt has arrived.
-    fn start_step(&mut self, id: &str, token: &str, what: What, extra: &str) -> Done {
+    /// Give the current step to the worker, with what a person has said about it. Every step and every attempt gets a
+    /// new token. The goal is `launching` until the prompt has arrived.
+    fn start_step(&mut self, id: &str, token: &str, what: What) -> Done {
         let goal = self.goal(id);
         let name = text::agent_name(id);
         // clean leaves an agent that was taken over running, but its worktree is gone.
@@ -455,7 +455,8 @@ impl Work<'_> {
                 "look",
             ]);
         });
-        self.send(id, what, extra);
+        let said = self.goal(id).pending_instructions().join("\n\n");
+        self.send(id, what, &said);
         Ok(())
     }
 

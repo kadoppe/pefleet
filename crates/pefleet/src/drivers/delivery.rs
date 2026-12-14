@@ -86,13 +86,38 @@ pub enum Delivery {
     },
     /// Nothing was typed, and the terminal says why.
     Refused(&'static str),
+    /// Nothing was typed, because the request is longer than what the terminal takes. Says how much that is.
+    TooLong(&'static str),
     /// The caller did not want another attempt.
     Overtaken,
 }
 
+/// What a person can do about a text that is too long
+pub const SHORTEN: &str = "Keep the long part in a file, and let the text only name that file";
+
+/// Some terminals have a limit and do not say that it was reached. The lowest that one of them promises is 64 KiB for a
+/// message, which also has to hold the marks for line breaks and what goes with the text. So a request up to this
+/// length should fit.
+const SHOULD_FIT: usize = 32 * 1024;
+
 impl Delivery {
-    /// The reason to give up, if it is one.
-    pub fn failure(&self) -> Option<String> {
+    /// The reason to give up, if it is one. `request` is the text that was to be sent.
+    pub fn failure(&self, request: &str) -> Option<String> {
+        let length = request.len();
+        let why = self.reason(length)?;
+        let is_open = matches!(
+            self,
+            Delivery::Unconfirmed | Delivery::NotRepeated | Delivery::NotSent
+        );
+        Some(match is_open && length > SHOULD_FIT {
+            true => format!(
+                "{why}. The request has {length} bytes, which may be too much for the terminal. {SHORTEN}"
+            ),
+            false => why,
+        })
+    }
+
+    fn reason(&self, length: usize) -> Option<String> {
         let why = match self {
             Delivery::Blocked => {
                 "the agent is waiting for an approval or an answer (prompt not sent)"
@@ -117,6 +142,11 @@ impl Delivery {
                 });
             }
             Delivery::Refused(why) => why,
+            Delivery::TooLong(limit) => {
+                return Some(format!(
+                    "the request has {length} bytes, but {limit} (prompt not sent). {SHORTEN}"
+                ));
+            }
             Delivery::Arrived { .. } | Delivery::Overtaken => return None,
         };
         Some(why.into())
@@ -154,6 +184,7 @@ pub fn deliver(
             Sent::Blocked => return Delivery::Blocked,
             Sent::Impossible => return Delivery::NotSent,
             Sent::Refused(why) => return Delivery::Refused(why),
+            Sent::TooLong(limit) => return Delivery::TooLong(limit),
             // Nobody is there for another attempt.
             Sent::NotInFront => {
                 let words = terminal.last_words(worker);
@@ -195,6 +226,7 @@ enum Sent {
     Impossible,
     NotInFront,
     Refused(&'static str),
+    TooLong(&'static str),
     /// The terminal did not answer before anything was typed.
     Silent,
 }
@@ -221,6 +253,7 @@ fn send_once(terminal: &dyn Terminal, worker: &Worker, text: &str, pace: &Pace) 
         SendAnswer::NotInFront => return Sent::NotInFront,
         SendAnswer::NoAnswer => return Sent::Silent,
         SendAnswer::Refused(why) => return Sent::Refused(why),
+        SendAnswer::TooLong(limit) => return Sent::TooLong(limit),
     };
     for _ in 0..pace.verify_secs {
         match terminal.state(worker) {

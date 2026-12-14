@@ -19,7 +19,7 @@ use std::time::Duration;
 use pefleet_kernel::Config;
 
 use crate::drivers::claude::ClaudeCode;
-use crate::drivers::git::{ABOUT_ANOTHER, Repo};
+use crate::drivers::git::{self, ABOUT_ANOTHER, Repo};
 use crate::drivers::github::Gh;
 use crate::drivers::include::Include;
 use crate::drivers::program::{Program, before_fork};
@@ -489,6 +489,8 @@ pub struct Settings {
     /// Zero means no limit, here and for extensions.
     pub setup_limit: Duration,
     pub extension_limit: Duration,
+    /// How long git may take for an answer that a round waits for. Only tests want another one.
+    pub git_limit: Duration,
     pub tick: Duration,
     pub wait_human: bool,
     /// Do rounds clean up after goals that are over?
@@ -603,6 +605,7 @@ impl Settings {
             require_commit: read.on("PEFLEET_REQUIRE_COMMIT"),
             setup_limit: Duration::from_secs(read.count("PEFLEET_SETUP_TIMEOUT_SECS")?),
             extension_limit: Duration::from_secs(read.count("PEFLEET_EXTENSION_TIMEOUT_SECS")?),
+            git_limit: git::LIMIT,
             tick: read.seconds("PEFLEET_TICK_SECS")?,
             wait_human: read.on("PEFLEET_WAIT_HUMAN"),
             tidy: read.on("PEFLEET_TIDY"),
@@ -789,6 +792,10 @@ impl Settings {
         let mut git = self.git_for_project();
         // Commands ask this every time, so it must not wait for a server if the clone is a partial one.
         git.env.push(("GIT_NO_LAZY_FETCH".into(), Some("1".into())));
+        // Rounds ask it too. Before there is a home, only commands do, and there is no place for the answers.
+        if self.home.is_dir() {
+            git = git.within(self.git_limit, &self.home);
+        }
         let repo = Repo {
             git: &git,
             dir: &self.cwd,
@@ -830,6 +837,11 @@ impl Settings {
 
     pub fn git(&self) -> Program {
         Program::new("git")
+    }
+
+    /// For questions that a round waits for
+    pub fn git_for_questions(&self) -> Program {
+        self.git().within(self.git_limit, &self.home)
     }
 
     pub fn ps(&self) -> Program {
@@ -919,6 +931,7 @@ impl Settings {
             scratch: self.home.clone(),
             fetch_log: self.home.join("fetch.log"),
             fetch_limit: Duration::from_secs(60),
+            limit: self.git_limit,
             stop: self.stop,
         }
     }

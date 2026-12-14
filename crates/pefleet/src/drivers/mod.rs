@@ -372,6 +372,9 @@ pub enum SendAnswer {
     NoAnswer,
     /// Nothing was typed for this reason, and it has been waited for long enough.
     Refused(&'static str),
+    /// Nothing was typed, because the text is longer than what this terminal takes. Says how much that is, to follow
+    /// the words "the request has ... bytes, but".
+    TooLong(&'static str),
 }
 
 impl SendAnswer {
@@ -757,8 +760,9 @@ pub trait Workspace: Send + Sync {
 
     fn prepare(&self, spec: &WorkspaceSpec, tell: Tell) -> Result<Prepared, String>;
 
-    /// `None` if there is nothing to say about branches and commits.
-    fn inspect(&self, dir: &Path) -> Option<Inspection>;
+    /// `None` if there is nothing to say about branches and commits. Fails if there is no answer, which must not look
+    /// like a worktree without changes.
+    fn inspect(&self, dir: &Path) -> Result<Option<Inspection>, String>;
 
     /// Would something be lost with the directory, or is there another reason not to remove it? This changes nothing,
     /// so that whoever has to end something else first can ask before that.
@@ -768,8 +772,9 @@ pub trait Workspace: Send + Sync {
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String>;
 
     /// Is the work of goals in the branch that it was meant for? One answer for each, in the same order, because
-    /// asking for all at once is much faster. Fails if nobody can tell.
-    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Landed>, String>;
+    /// asking for all at once is much faster. An answer is why nobody can tell now if that is so for this one, and all
+    /// of it fails if it is so for all.
+    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Result<Landed, String>>, String>;
 
     /// Delete a branch whose work has landed. False if something has moved since the proof. Then, and if this fails,
     /// the branch stays. `note` is for the record of the tool.
@@ -795,13 +800,14 @@ pub struct Work {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Landed {
     In(Proof),
-    /// Not merged, or in a way that cannot be proved
+    /// Not merged, or in a way that cannot be proved. Never because something did not answer, or because the branch
+    /// went away meanwhile
     NotYet {
         into: String,
     },
     /// The branch does not exist any more.
     NoBranch,
-    /// Nobody can tell, for this reason.
+    /// Nobody can tell, for this reason, and another look does not change that.
     Unknown(String),
 }
 

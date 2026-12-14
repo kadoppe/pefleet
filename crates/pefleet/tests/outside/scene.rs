@@ -273,6 +273,37 @@ impl Scene {
         fs::rename(new, self.stage.stub.join("slept")).unwrap();
     }
 
+    // --- git ---
+
+    /// From now on, when pefleet asks git the nth question with this text in it, this runs before git answers. It is for
+    /// what happens between two looks of one command. `$PEFLEET` is pefleet, with a git that does nothing else.
+    #[track_caller]
+    pub fn before_git(&mut self, question: &str, nth: u32, action: &str) {
+        let bin = self.stage.dir.join("busy-bin");
+        fs::create_dir_all(&bin).unwrap();
+        // Without the settings, so that a second call does not find the git of the first one.
+        let command = self.stage.command(under_test(), self.terminal);
+        let mut variables = command.get_envs();
+        let path = variables.find(|(name, _)| *name == "PATH").unwrap();
+        let path = path.1.unwrap().to_str().unwrap().to_string();
+        let asked = self.stage.stub.join("git-was-asked");
+        write(&asked, "");
+        let (asked, pefleet) = (asked.display(), under_test());
+        let text = format!(
+            "#!/bin/sh
+PATH='{path}'
+PEFLEET='{}'
+case \"$*\" in *\"{question}\"*)
+  echo >> '{asked}'
+  if [ \"$(wc -l < '{asked}')\" -eq {nth} ]; then {action}; fi ;;
+esac
+exec git \"$@\"",
+            pefleet.display()
+        );
+        script(&bin.join("git"), &text);
+        self.set("PATH", &format!("{}:{path}", bin.display()));
+    }
+
     // --- What is there ---
 
     /// Where commands run: the repository if there is one, or else an empty directory
@@ -625,9 +656,23 @@ impl Scene {
         }));
         write(&file, &json!(pulls).to_string());
     }
+    /// Change what GitHub says about a pull request, such as `mergeable` or `checks`.
+    #[track_caller]
+    pub fn change_pull(&self, number: u32, key: &str, value: Value) {
+        let file = self.stage.stub.join("gh.json");
+        let mut pulls: Vec<Value> = serde_json::from_str(&read(&file)).unwrap();
+        let url = format!("https://github.invalid/pull/{number}");
+        let pull = pulls.iter_mut().find(|pull| pull["url"] == *url);
+        pull.unwrap()[key] = value;
+        write(&file, &json!(pulls).to_string());
+    }
     /// From now on, every call of the GitHub CLI fails.
     pub fn github_is_down(&self) {
         write(&self.stage.stub.join("gh-down"), "");
+    }
+    /// It works again.
+    pub fn github_is_back(&self) {
+        fs::remove_file(self.stage.stub.join("gh-down")).unwrap();
     }
 }
 

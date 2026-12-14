@@ -21,9 +21,9 @@ use crate::drivers::git::Repo;
 use crate::drivers::{self, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_queue, no_queue,
-    read_pipeline, read_steps, separated, text_and_options, text_from, told, unused,
-    with_terminals,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text,
+    need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
+    until_option, unused, with_terminals, with_text,
 };
 use crate::settings::Settings;
 use crate::store::Store;
@@ -103,8 +103,8 @@ fn run_command(engine: &mut Engine, command: &str, rest: &[&str]) -> Done {
         "approve" => approve(engine, rest),
         "reject" => reject(engine, rest),
         "ask-person" => ask_person(engine, rest),
-        "done" => mark(engine, rest, |goal| Event::Finish { goal }),
-        "reset" => mark(engine, rest, |goal| Event::Reset { goal }),
+        "done" => mark(engine, command, rest, |goal| Event::Finish { goal }),
+        "reset" => mark(engine, command, rest, |goal| Event::Reset { goal }),
         "urgent" => urgent(engine, rest),
         "change" => change::run(engine, rest),
         "rm" => remove(engine, rest),
@@ -211,6 +211,31 @@ fn eyes_for_all(engine: Engine, texts: bool) -> Result<Vec<top::Eye>, Failure> {
     Ok(eyes)
 }
 
+/// The only argument, the ID of a goal. Whatever else a person says would be ignored, and it can be a condition. The
+/// answer names the command that takes such words, if the goal is where one does.
+fn only_id(engine: &Engine, command: &str, words: &[&str], usage: &str) -> Result<String, Failure> {
+    let id = first(words, usage)?;
+    let more = words[1..].iter().copied();
+    let more: Vec<&str> = more.filter(|word| !word.is_empty()).collect();
+    if more.is_empty() {
+        return Ok(id);
+    }
+    let queue = engine.store.read()?;
+    let instead = match queue.goal(&id).map(Goal::status) {
+        _ if command == "rm" => None,
+        Some(Status::Gate { .. }) => Some(("To have something changed first", "reject")),
+        Some(Status::Park { .. }) => Some(("To tell its worker something", "continue")),
+        _ => None,
+    };
+    let instead = instead.map_or(String::new(), |(purpose, other)| {
+        let right = with_text(&engine.settings, &[other, &id], &more);
+        format!(". {purpose}: {right}")
+    });
+    told(format!(
+        "{command} takes the ID of one goal and nothing else, so nothing was done. Several goals need a command each{instead}"
+    ))
+}
+
 /// The first argument, which must not be empty
 fn first(words: &[&str], why: &str) -> Result<String, Failure> {
     match words.first() {
@@ -275,6 +300,8 @@ fn new_goal(settings: &Settings, words: &[&str]) -> Result<NewGoal, Failure> {
     if written == Some("") {
         return told(with_terminals(ADD_USAGE));
     }
+    let (text, rest) = until_option(&words[1..]);
+    need_one_text(settings, &["add", id], text, rest, "prompt")?;
     let mut from_file = None;
     let (mut after, mut resources, mut timeout) = (Vec::new(), Vec::new(), "null");
     let (mut cwd, mut base, mut backend) = ("", "", "");
@@ -749,11 +776,11 @@ fn by_cli() -> Origin {
 
 fn approve(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let id = first(words, "usage: approve <id>")?;
+    let id = only_id(engine, "approve", words, "usage: approve <id>")?;
     let queue = engine.store.read()?;
     let commit = match queue.goal(&id) {
         Some(goal) if matches!(goal.status(), Status::Gate { .. }) => {
-            facts::branch_tip(&engine.settings, goal)
+            facts::hear_branch_tip(&engine.settings, goal)?
         }
         _ => String::new(),
     };
@@ -780,6 +807,8 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
         return told(REJECT_USAGE);
     }
     let settings = &engine.settings;
+    let (text, rest) = until_option(&words[1..]);
+    need_one_text(settings, &["reject", id], text, rest, "feedback")?;
     let (mut to, mut from_file) = (None, None);
     let mut options = Options::of(options);
     while let Some(option) = options.pop() {
@@ -811,9 +840,9 @@ fn reject(engine: &Engine, words: &[&str]) -> Done {
     )
 }
 
-fn mark(engine: &Engine, words: &[&str], event: impl Fn(String) -> Event) -> Done {
+fn mark(engine: &Engine, command: &str, words: &[&str], event: impl Fn(String) -> Event) -> Done {
     need_queue(engine)?;
-    let id = first(words, "an ID is required")?;
+    let id = only_id(engine, command, words, "an ID is required")?;
     change_and_warn(engine, &id, &event(id.clone()))
 }
 
@@ -940,7 +969,7 @@ fn remove_left_behind(engine: &Engine, id: &str) -> Result<bool, Failure> {
 
 fn remove(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let id = first(words, "usage: rm <id>")?;
+    let id = only_id(engine, "rm", words, "usage: rm <id>")?;
     if remove_left_behind(engine, &id)? {
         return Ok(());
     }
@@ -958,11 +987,15 @@ fn remove(engine: &Engine, words: &[&str]) -> Done {
 }
 
 /// The text for a goal that is resumed, or an empty one
-fn more_to_say(settings: &Settings, words: &[&str]) -> Result<String, Failure> {
+fn more_to_say(settings: &Settings, id: &str, words: &[&str]) -> Result<String, Failure> {
     let (written, options) = text_and_options(words);
-    // Other words after the text have never counted.
-    let counts = written.is_none() || options.contains(&PROMPT_FILE);
-    let (mut options, mut from_file) = (Options::of(if counts { options } else { &[] }), None);
+    // The only option is the one for a file. Without it, all words are meant for the worker.
+    let has_options = written.is_none() || options.contains(&PROMPT_FILE);
+    if !has_options {
+        need_one_text(settings, &["continue", id], words, &[], "text")?;
+    }
+    let mut options = Options::of(if has_options { options } else { &[] });
+    let mut from_file = None;
     while let Some(option) = options.pop() {
         match option {
             PROMPT_FILE => from_file = Some(options.value_of(option)?),
@@ -979,7 +1012,7 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
         words,
         "usage: continue <id> [extra instructions | --prompt-file FILE]",
     )?;
-    let text = more_to_say(&engine.settings, &words[1..])?;
+    let text = more_to_say(&engine.settings, &id, &words[1..])?;
     recover_check(engine, &id);
     let queue = engine.store.read()?;
     let parked = |goal: &&Goal| matches!(goal.status(), Status::Park { .. });
@@ -1022,7 +1055,7 @@ fn resume(engine: &Engine, words: &[&str]) -> Done {
 /// only if they hold. The command `done` ignores them.
 fn accept(engine: &Engine, words: &[&str]) -> Done {
     need_queue(engine)?;
-    let id = first(words, "usage: accept <id>")?;
+    let id = only_id(engine, "accept", words, "usage: accept <id>")?;
     recover_check(engine, &id);
     let seen = engine.store.read()?.stamp(&id);
     let asked = engine.ask(Some(&id), &|known| Event::Accept {
