@@ -277,7 +277,7 @@ fn a_daemon_ends_when_its_home_is_gone() {
 }
 
 /// The first of two launches that it recovers keeps it busy with a notification while the home goes. What it has to say
-/// about the second one must not create the home again, wherever the log is in there.
+/// after that must not create the home again, wherever the log is in there.
 #[test]
 fn a_home_that_goes_while_the_daemon_is_busy_is_not_created_again() {
     // The last one is relative to the directory of the project.
@@ -310,10 +310,41 @@ fn a_home_that_goes_while_the_daemon_is_busy_is_not_created_again() {
         s.wait_until("it says why it ends", || {
             read(&log).contains("has been removed, moved or replaced")
         });
-        assert!(read(&log).contains(" ERROR b: "), "{}", read(&log));
+        // There was an entry after that.
+        assert!(read(&log).contains("cannot write "), "{}", read(&log));
         assert_eq!(daemon::running(&moved.0), None);
         assert!(!home.exists(), "{set}");
     }
+}
+
+/// An answer waits for a queue that cannot be read, but not for this one. `pefleet stop` would not find the daemon.
+#[test]
+fn a_daemon_does_not_wait_for_a_queue_that_went_with_the_rest_of_the_home() {
+    let s = Scene::new();
+    let (home, runs) = (s.0.home(), s.0.dir.join("runs"));
+    let check = home.join("extensions/slow");
+    std::fs::create_dir_all(check.parent().unwrap()).unwrap();
+    script(
+        &check,
+        &format!("#!/bin/bash\ntouch '{}'\nsleep 1", runs.display()),
+    );
+    let steps = s.0.dir.join("steps.json");
+    write(
+        &steps,
+        r#"[{"name": "one", "prompt": "ONE", "checks": ["slow"]}]"#,
+    );
+    s.fine(&["add", "a", "A", "--steps-file", steps.to_str().unwrap()]);
+    s.fine(&["start"]);
+    let pid = daemon::running(&home).unwrap();
+    s.wait_until("the check runs", || runs.exists());
+    for entry in fs::read_dir(&home).unwrap() {
+        let path = entry.unwrap().path();
+        match path.is_dir() {
+            true => fs::remove_dir_all(path).unwrap(),
+            false => fs::remove_file(path).unwrap(),
+        }
+    }
+    s.wait_until("it ends", || !pefleet::store::is_alive(pid));
 }
 
 /// A terminal that does not answer keeps it from its end.

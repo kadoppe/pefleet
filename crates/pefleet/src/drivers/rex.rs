@@ -13,9 +13,9 @@ use super::processes::Processes;
 use super::program::{End, Program, text};
 use super::terminals::{Kind, Needs};
 use super::{
-    AT_A_DIALOG, LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer,
-    StartError, Status, Terminal, Worker, beginning, found, json, last_lines, last_words,
-    not_found, raw, too_late, too_late_to_tell, with_version,
+    AT_A_DIALOG, LaunchSpec, Limits, Look, NoAnswer, Obstacle, Opening, Place, Presence, Probe,
+    SendAnswer, StartError, Status, Terminal, Worker, beginning, found, json, last_lines,
+    last_words, not_found, raw, too_late, too_late_to_tell, with_version,
 };
 
 pub const KIND: Kind = Kind {
@@ -275,8 +275,12 @@ impl Terminal for Rex {
         })
     }
 
-    fn notify(&self, title: &str, body: &str) {
+    fn notify(&self, title: &str, body: &str) -> Result<(), String> {
         let probe = &self.limits.question();
-        desktop::show(&self.osascript, &self.notify_send, probe, title, body);
+        desktop::show(&self.osascript, &self.notify_send, probe, title, body)
+    }
+
+    fn cannot_notify(&self) -> Option<Obstacle> {
+        desktop::obstacle(&self.osascript, &self.notify_send)
     }
 }

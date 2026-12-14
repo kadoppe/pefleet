@@ -151,12 +151,21 @@ impl Program {
         let Ok(out) = Scratch::new(probe.scratch) else {
             return (End::NoDirectory, NO_SCRATCH.into());
         };
-        let end = self.bounded(args, probe, None, Some((&out, &out)));
+        let end = self.bounded(None, args, probe, None, Some((&out, &out)));
         (end, text(&out.read()))
     }
 
     /// The same with the two outputs apart, as they are.
     pub fn outputs<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> Outputs {
+        self.apart_in(None, args, probe)
+    }
+
+    /// The same for a program that runs in this directory.
+    pub fn outputs_in<S: AsRef<OsStr>>(&self, dir: &Path, args: &[S], probe: &Probe) -> Outputs {
+        self.apart_in(Some(dir), args, probe)
+    }
+
+    fn apart_in<S: AsRef<OsStr>>(&self, dir: Option<&Path>, args: &[S], probe: &Probe) -> Outputs {
         let files = (Scratch::new(probe.scratch), Scratch::new(probe.scratch));
         let (Ok(out), Ok(err)) = files else {
             return Outputs {
@@ -165,23 +174,24 @@ impl Program {
                 err: NO_SCRATCH.into(),
             };
         };
-        let end = self.bounded(args, probe, None, Some((&out, &err)));
+        let end = self.bounded(dir, args, probe, None, Some((&out, &err)));
         let (out, err) = (out.read(), err.read());
         Outputs { end, out, err }
     }
 
     /// The same for a program whose output does not matter.
     pub fn finish<S: AsRef<OsStr>>(&self, args: &[S], probe: &Probe) -> End {
-        self.bounded(args, probe, None, None)
+        self.bounded(None, args, probe, None, None)
     }
 
     /// The same for one that gets a text on its standard input.
     pub fn feed<S: AsRef<OsStr>>(&self, args: &[S], input: &str, probe: &Probe) -> End {
-        self.bounded(args, probe, Some(input), None)
+        self.bounded(None, args, probe, Some(input), None)
     }
 
     fn bounded<S: AsRef<OsStr>>(
         &self,
+        dir: Option<&Path>,
         args: &[S],
         probe: &Probe,
         input: Option<&str>,
@@ -198,6 +208,7 @@ impl Program {
             }
         };
         Run {
+            dir,
             err,
             limit: probe.limit,
             grace: Duration::from_secs(1),

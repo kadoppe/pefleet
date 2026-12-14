@@ -98,6 +98,44 @@
     "do": [{"launch": {"goal": "d"}}]
   },
   {
+    "name": "it no longer holds those of an earlier step",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "running",
+          "step": 1,
+          "steps": [{"name": "one", "prompt": "do one", "resources": ["db"]}, {"name": "two", "prompt": "do two"}]
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
+    "name": "a done goal holds nothing",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "resources": ["db"],
+          "steps": [{"name": "one", "prompt": "do one", "resources": ["port"]}]
+        },
+        {"id": "b", "prompt": "do b", "status": "pending", "resources": ["db", "port"]}
+      ]
+    },
+    "event": {"type": "start"},
+    "change": {"b": {"set": {"status": "launching", "claimed_at": 10000}}},
+    "do": [{"launch": {"goal": "b"}}]
+  },
+  {
     "name": "a step needs its own resources too",
     "now": 10000,
     "queue": {

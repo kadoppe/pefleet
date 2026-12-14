@@ -49,9 +49,10 @@ Usage: pefleet <command> [arguments]
   times [id] [--tokens] [--json]
                            show how long goals spent working and waiting, per step with an ID, or the tokens
                            that they used
-  top --from FILE [--still]
-                           show the state of a queue from FILE on the whole screen, and read FILE again each second.
-                           --still leaves out what moves only for decoration
+  top [--from FILE] [--no-text] [--still]
+                           show the queue on the whole screen, and keep up with it. Changes nothing. --no-text
+                           leaves out what the workers use their tools for, which can contain secrets. --still
+                           leaves out what moves only for decoration. --from shows what `state` has written to FILE
   wait [--json] [--timeout-min N]
                            end as soon as something needs attention, and print what is new since the last call.
                            The first call ends at once if goals wait already, later ones only for news

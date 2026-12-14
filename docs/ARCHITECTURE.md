@@ -76,12 +76,17 @@ This is what keeps it free of input and output:
 | `stop.rs` | Being told to end |
 | `scratch.rs` | A directory for short-lived files outside of the state |
 
-Three things hold for all of them:
+Four things hold for all of them:
 
 - **The queue is written only through the kernel's decisions**, in `Engine::settle_in`. Only `init`
-  writes the file directly, to create it.
+  writes the file directly, to create it, and `Engine::look_at_outage` writes it back unchanged, to find out
+  whether that works again.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.
+- **An answer waits until it can be written.** If the queue cannot be read or written, `Engine::ask` tries again
+  as long as it takes, without the lock, and finds the facts out anew. `Event::is_answer` says for which events.
+  The others fail, and the next round or the person asks again. So an event of that kind does not go to
+  `Engine::settle` directly.
 - **Nothing slow happens under the lock**, so a goal can change while something runs. Most answers carry
   the `Stamp` of the goal from before, and do not count if the goal has moved on. The answer of a check
   carries the name of its run instead. What a launch has made is recorded in any case.
@@ -96,7 +101,7 @@ Three things hold for all of them:
 | An agent | Perhaps nothing: `PEFLEET_AGENT_KIND` and `PEFLEET_AGENT_ARGS` start another one, which then works [without a transcript](PATTERN.md#without-a-transcript). To read its records, implement `Harness` in a file in `drivers/`. `Settings::harness` then has to choose between two |
 | A check, a watcher or a condition for a gate | An extension: a program of its own, not a change in Rust. Those that come with pefleet are in `extensions/`. The documentation says what one gets and answers, for [checks](EXTENSIONS.md#checks), for [watchers](EXTENSIONS.md#watching-goals-that-wait) and for [conditions](GATES.md#conditions-of-your-own) |
 | A command | `commands::run`, `usage.txt`, [REFERENCE.md](REFERENCE.md#commands) and the page about its subject. If it does more than read its arguments and make an event, give it a module, like `wait.rs`. What it changes in the queue is an event of the kernel. If it runs programs with a time limit, add it to `waits` in `commands::run`, so that a signal ends them |
-| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `screen.rs` is the terminal of the person, with its keys |
+| Something on the screen of `top` | A function in `top/` that gets the object with the state of the queue, and puts cells into a grid. It knows no other module of pefleet except `screen.rs`, so what it needs has to be in the object. `commands.rs` gives `top.rs` the `Watcher` of `state.rs` as a function that looks at the queue. `screen.rs` is the terminal of the person, with its keys |
 | Something that a program wants to show about the queue | A key in `state.rs`, with its meaning in [REPORTS.md](REPORTS.md#the-whole-queue-for-other-programs). What follows from the queue alone is worked out in the kernel, like who waits for whom in `waits.rs` |
 | A setting | `DEFAULTS` and `Settings` in `settings.rs`, or the `KIND` of the terminal if only that one has it. Also [REFERENCE.md](REFERENCE.md#settings), the page about its subject, and `crates/pefleet/tests/texts/environment.txt`. If a rule needs it, it also goes into the kernel's `Config` |
 | A pipeline or a request | `pipelines/` or `prompts/` |
