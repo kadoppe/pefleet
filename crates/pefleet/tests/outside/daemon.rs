@@ -244,3 +244,27 @@ fn a_daemon_that_is_stopped_right_after_sleep_tells_the_next_one() {
         assert_eq!((s.status("a").as_str(), s.prompts("a")), ("running", 1));
     });
 }
+
+/// Where macOS does not protect its own programs, they do not start with the library of the fake clock. Here, they may
+/// be protected, and then the variable does not reach them anyway. So the check is a program of our own.
+#[test]
+fn the_fake_clock_stays_in_pefleet() {
+    play_on_one_terminal(|s| {
+        s.fake_clock();
+        let look = r#"
+            #include <stdio.h>
+            #include <stdlib.h>
+            int main(void) {
+              const char *names[] = {"DYLD_INSERT_LIBRARIES", "LD_PRELOAD"};
+              for (int i = 0; i < 2; i++)
+                if (getenv(names[i])) return printf("%s is set\n", names[i]), 20;
+              return 0;
+            }"#;
+        s.extension_in_c("look", look);
+        s.steps(&json!([{"name": "one", "prompt": "ONE", "checks": ["look"]}]));
+        s.run("add a A --steps-file steps.json");
+        s.run("tick");
+        s.run("tick");
+        assert_eq!(s.status("a"), "done", "{}", s.goal("a")["park_reason"]);
+    });
+}

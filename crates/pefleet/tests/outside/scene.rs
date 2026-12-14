@@ -6,7 +6,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::{self, sleep};
@@ -191,20 +191,27 @@ impl Scene {
     // --- The clock ---
 
     /// From now on, pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move.
+    /// The programs that it starts see the real ones, and so does a daemon that `start` begins.
     #[track_caller]
     pub fn fake_clock(&mut self) {
         let library = self.stage.dir.join("fake-clock.so");
-        let mut cc = Command::new("cc");
         let (kind, variable) = match cfg!(target_vendor = "apple") {
             true => ("-dynamiclib", "DYLD_INSERT_LIBRARIES"),
             // For `syscall`
             false => ("-D_GNU_SOURCE", "LD_PRELOAD"),
         };
-        cc.args([kind, "-shared", "-fPIC", "-Wall", "-Werror", "-o"]);
-        cc.arg(&library).arg(root().join("tests/fake-clock.c"));
+        let options = [kind, "-shared", "-fPIC"];
+        self.compile(&root().join("tests/fake-clock.c"), &library, &options);
+        self.set(variable, library.to_str().unwrap());
+    }
+
+    #[track_caller]
+    fn compile(&self, source: &Path, result: &Path, options: &[&str]) {
+        let mut cc = Command::new("cc");
+        cc.args(options).args(["-Wall", "-Werror", "-o"]);
+        cc.arg(result).arg(source);
         let (code, said) = self.said(cc);
         assert_eq!(code, Some(0), "cc: {said}");
-        self.set(variable, library.to_str().unwrap());
     }
 
     /// The machine has been asleep for so long in total. Its clocks jump, and nothing else happens.
@@ -282,6 +289,16 @@ impl Scene {
         let path = self.stage.home().join("extensions").join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         script(&path, &format!("#!/usr/bin/env bash\n{text}"));
+    }
+
+    /// The same in C, for a test that cannot have a program of the system in between
+    #[track_caller]
+    pub fn extension_in_c(&self, name: &str, text: &str) {
+        let source = self.stage.dir.join(format!("{name}.c"));
+        write(&source, text);
+        let path = self.stage.home().join("extensions").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        self.compile(&source, &path, &[]);
     }
 
     /// The directory for the notes of a goal
