@@ -5,6 +5,7 @@
 //! proves that its work has landed. `clean` is the word of a person, so after that the entry goes in any case, but the
 //! branch still needs the proof.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -75,13 +76,46 @@ fn by_hand(why: &str) -> Verdict {
     stays(format!("{why}: clean it yourself"), Wait::Person)
 }
 
+/// Asks about workers for one look at all goals.
+struct Asking<'a> {
+    settings: &'a Settings,
+    queue: &'a Queue,
+    /// The terminals that did not answer. They are not asked again: each question could take as long as the first one,
+    /// and the next look comes soon.
+    silent: RefCell<BTreeSet<String>>,
+}
+
+impl<'a> Asking<'a> {
+    fn new(settings: &'a Settings, queue: &'a Queue) -> Self {
+        Asking {
+            settings,
+            queue,
+            silent: RefCell::default(),
+        }
+    }
+
+    fn presence(&self, goal: &Goal) -> Presence {
+        let terminal = facts::backend(self.settings, goal);
+        if self.silent.borrow().contains(terminal) {
+            return Presence::NoAnswer;
+        }
+        let presence = facts::presence(self.settings, goal);
+        if presence == Presence::NoAnswer {
+            self.silent.borrow_mut().insert(terminal.into());
+        }
+        presence
+    }
+}
+
 /// Is the worker in the middle of something, or does it ask something? One that is gone is not. But without an answer
 /// nobody knows that, so then it counts as busy.
-fn busy(settings: &Settings, goal: &Goal) -> Option<(String, Wait)> {
+fn busy(asking: &Asking, goal: &Goal) -> Option<(String, Wait)> {
     use drivers::Status::{Blocked, Done, Idle, Other, Working};
-    let status = match facts::presence(settings, goal) {
+    let status = match asking.presence(goal) {
         Presence::Gone => return None,
-        Presence::NoAnswer => return Some((facts::NO_ANSWER.into(), Wait::NoAnswer)),
+        Presence::NoAnswer => {
+            return Some((facts::why_silent(asking.settings, goal), Wait::NoAnswer));
+        }
         Presence::Alive { status, .. } => status,
     };
     let why = match status {
@@ -148,6 +182,7 @@ pub fn judge(
     let asked = goals.iter().filter(|(_, next)| open(next));
     let asked: Vec<&Goal> = asked.map(|(goal, _)| *goal).collect();
     let mut landed = ask(settings, &asked);
+    let asking = Asking::new(settings, queue);
     let verdict = |(goal, next): (&Goal, Next)| {
         let found = landed.remove(goal.id());
         let found = found.unwrap_or_else(|| Err("the queue has its ID twice".into()));
@@ -164,7 +199,7 @@ pub fn judge(
                 };
                 stays(why, Wait::Person)
             }
-            Next::Worktree => with_worktree(settings, queue, goal, found, too_early),
+            Next::Worktree => with_worktree(&asking, goal, found, too_early),
             Next::Entry => without_worktree(settings, queue, goal, found, too_early),
         };
         Some((goal.id().to_string(), verdict))
@@ -174,13 +209,14 @@ pub fn judge(
 
 /// Why another goal still needs the worktree of this one: it is not over, or its worker may be busy there. The kernel
 /// compares names, but a directory can have several.
-fn needed_inside(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<(String, Wait)> {
+fn needed_inside(asking: &Asking, goal: &Goal) -> Option<(String, Wait)> {
     let real = |path: &str| {
         let path = Path::new(path);
         path.canonicalize().unwrap_or_else(|_| path.into())
     };
     let worktree = real(goal.text("worktree")?);
-    let others = queue.goals().iter().filter(|other| other.id() != goal.id());
+    let others = asking.queue.goals().iter();
+    let others = others.filter(|other| other.id() != goal.id());
     let mut inside = others.filter(|other| {
         let mut places = other.places();
         places.any(|place| real(place).starts_with(&worktree))
@@ -188,12 +224,15 @@ fn needed_inside(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<(Str
     inside.find_map(|other| {
         let over = matches!(other.status(), Status::Done { .. }) && !other.has_errand();
         let wait = match over {
-            true => busy(settings, other)?.1,
+            true => busy(asking, other)?.1,
             false => Wait::Moment,
         };
         let id = other.id();
         let why = match wait {
-            Wait::NoAnswer => format!("{id} has its worktree too, and {}", facts::NO_ANSWER),
+            Wait::NoAnswer => format!(
+                "{id} has its worktree too, and {}",
+                facts::why_silent(asking.settings, other)
+            ),
             _ => format!("{id} works in its worktree"),
         };
         Some((why, wait))
@@ -201,8 +240,7 @@ fn needed_inside(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<(Str
 }
 
 fn with_worktree(
-    settings: &Settings,
-    queue: &Queue,
+    asking: &Asking,
     goal: &Goal,
     landed: Result<Landed, String>,
     too_early: bool,
@@ -225,8 +263,8 @@ fn with_worktree(
         return stays(format!("kept: {why}"), Wait::Kept);
     }
     let into = proof.into;
-    let inside = || needed_inside(settings, queue, goal);
-    match busy(settings, goal).or_else(inside) {
+    let inside = || needed_inside(asking, goal);
+    match busy(asking, goal).or_else(inside) {
         Some((why, wait)) => stays(format!("in {into}, {why}"), wait),
         None => {
             let seen = goal.stamp();
@@ -363,7 +401,7 @@ impl Engine {
                 if tried.contains(&id) || matches!(verdict, Verdict::Stays { .. }) {
                     continue;
                 }
-                if self.settings.stopped() {
+                if self.is_over() {
                     return Pass::Complete;
                 }
                 // Each pass does something, however short the limit is.
@@ -401,13 +439,12 @@ impl Engine {
     fn tidy_worktree(&self, queue: &Queue, id: &str, seen: Stamp) -> Chain<bool> {
         // Removing the worktrees of other goals may have taken long since the judgement.
         let goal = queue.goal(id);
-        let in_use = |goal| {
-            busy(&self.settings, goal).is_some()
-                || needed_inside(&self.settings, queue, goal).is_some()
-        };
+        let asking = Asking::new(&self.settings, queue);
+        let in_use = |goal| busy(&asking, goal).is_some() || needed_inside(&asking, goal).is_some();
         if goal.is_none_or(in_use) {
             return Ok(false);
         }
+        self.need_own_home()?;
         let event = Event::Clean {
             goal: id.into(),
             seen: Some(seen),
@@ -425,8 +462,10 @@ impl Engine {
     /// Delete the branch and take the goal out of the queue, all under one lock. Otherwise somebody could add a goal in
     /// between that builds on this one. True if it has left the queue.
     fn retire(&self, id: &str, seen: Stamp, branch: &Branch) -> Chain<bool> {
-        let lock = self.store.lock()?;
-        let queue = lock.read()?;
+        // Not under the lock: this can wait for git.
+        self.need_own_home()?;
+        let lock = self.store.lock().map_err(Halt::NoQueue)?;
+        let queue = lock.read().map_err(Halt::NoQueue)?;
         let Some(goal) = queue.goal(id) else {
             return Ok(false);
         };

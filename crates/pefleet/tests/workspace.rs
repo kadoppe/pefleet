@@ -810,6 +810,7 @@ fn questions_about_a_repository() {
     assert_eq!((linked.prefix(), main.prefix()), ("sub".into(), "".into()));
     assert_eq!(linked.main_checkout(), Some(f.repo.clone()));
     let listed = |path: &Path, branch: Option<&str>| Listed {
+        locked: false,
         path: path.into(),
         branch: branch.map(Into::into),
         head: Some(run_git(path, &["rev-parse", "HEAD"])),
@@ -906,6 +907,59 @@ fn removing_keeps_another_worktree_inside() {
     let error = f.worktrees.remove(&f.repo, &wt).unwrap_err();
     assert!(error.contains("another worktree inside"), "{error}");
     assert!(wt.join("inner/draft").exists());
+}
+
+/// The same answers come before anything is changed, so that a worker keeps its place if its worktree stays.
+#[test]
+fn what_git_would_refuse_is_known_before() {
+    let f = fixture();
+    f.prepare(&f.spec("a")).0.unwrap();
+    let wt = f.root.join("a");
+    let removable = || f.worktrees.removable(&f.repo, &wt);
+    assert_eq!(removable(), Ok(()));
+    assert!(wt.exists(), "asking changes nothing");
+
+    write(&wt.join("draft"), "");
+    let error = removable().unwrap_err();
+    assert!(error.contains("uncommitted or untracked"), "{error}");
+    fs::remove_file(wt.join("draft")).unwrap();
+
+    let shown = wt.to_str().unwrap();
+    for reason in [&["--reason", "on a disk"][..], &[]] {
+        let lock = [&["worktree", "lock"], reason, &[shown]].concat();
+        run_git(&f.repo, &lock);
+        let error = removable().unwrap_err();
+        assert!(error.contains("it is locked"), "{error}");
+        assert!(f.worktrees.remove(&f.repo, &wt).is_err() && wt.exists());
+        run_git(&f.repo, &["worktree", "unlock", shown]);
+    }
+
+    let error = f.worktrees.removable(&f.repo, &f.root).unwrap_err();
+    assert!(error.contains("is not a worktree"), "{error}");
+    f.worktrees.remove(&f.repo, &wt).unwrap();
+    assert_eq!(removable(), Ok(()), "it is gone already");
+}
+
+#[test]
+fn removing_keeps_submodules_that_somebody_works_in() {
+    let f = fixture();
+    let library = f.root.join("library");
+    run_git(&f.repo, &["clone", "-q", ".", library.to_str().unwrap()]);
+    let file = ["-c", "protocol.file.allow=always", "submodule", "-q"];
+    let add = ["add", library.to_str().unwrap(), "library"];
+    run_git(&f.repo, &[&file[..], &add].concat());
+    run_git(&f.repo, &["commit", "-q", "-m", "a library"]);
+    for (id, init) in [("a", false), ("b", true)] {
+        f.prepare(&f.spec(id)).0.unwrap();
+        let wt = f.root.join(id);
+        if init {
+            run_git(&wt, &[&file[..], &["update", "--init"]].concat());
+        }
+        let removed = f.worktrees.removable(&f.repo, &wt);
+        assert_eq!(removed.is_err(), init, "{removed:?}");
+        assert_eq!(f.worktrees.remove(&f.repo, &wt), removed);
+        assert_eq!(wt.exists(), init);
+    }
 }
 
 // --- Is it merged? ---

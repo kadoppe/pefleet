@@ -78,14 +78,18 @@ impl Engine {
         // in the same round.
         self.ask_conditions();
         self.start_goals();
+        self.count_done();
         // Before the watchers, so that they do not ask about a goal that goes.
         let cut = self.settings.tidy && self.tidy(false, Some(self.settings.tick)) == Pass::Cut;
         self.watch_goals();
-        // Last, because nobody waits for it. It is due once for each goal, when that is done.
+        cut
+    }
+
+    /// This is due once for each goal, when that is done. Cleaning up waits for it.
+    pub fn count_done(&self) {
         self.each(Goal::wants_count, "counting its tokens", |id| {
             self.count(id)
         });
-        cut
     }
 
     /// The queue, or nothing to do if it cannot be read. The next step of the round tries again.
@@ -469,8 +473,9 @@ impl Engine {
     /// Would a daemon stay with this queue?
     pub fn needs_daemon(&self, queue: &Queue) -> bool {
         let outlook = queue.outlook(&self.settings.kernel);
-        let staying = self.staying(queue, &outlook);
-        self.next(queue, &outlook, &staying) != Next::Finish
+        let stays = |staying: &Staying| self.next(queue, &outlook, staying) != Next::Finish;
+        // The second question needs git and the terminals, so it comes only if the queue alone does not say it.
+        stays(&Staying::default()) || stays(&self.staying(queue, &outlook))
     }
 
     /// Without a window to look at, only the log tells this from a daemon that was killed.

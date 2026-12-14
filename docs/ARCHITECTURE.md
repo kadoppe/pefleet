@@ -122,7 +122,7 @@ Do not take these as examples.
 - `adopt.rs` asks the terminal and git while it holds the lock. Only the terminal has a time limit there.
 - `Settings::harness` and `Settings::worktrees` return the drivers themselves and not the traits, and
   `launch.rs` names the workspace without a worktree.
-- Only preparing, inspecting and removing a worktree is behind the trait `Workspace`. For other questions,
-  several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
+- Only preparing, inspecting and removing a worktree, the proof that a branch is merged, and deleting it
+  are behind the trait `Workspace`. For other questions, several modules use `drivers/git.rs` directly, and `facts.rs` uses `drivers/processes.rs`.
 - `commands.rs` has more than reading commands: for example, it asks the terminal about a worker and
   writes the empty queue. `adopt.rs` uses its helpers.

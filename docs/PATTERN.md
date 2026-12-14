@@ -592,8 +592,8 @@ A merge shows that somebody has looked, or has left the decision to a pipeline t
 a goal is over when it is done and its last commit is in the branch that it was meant for. This is the
 only proof. A squash or a rebase makes other commits, and that their patch looks the same is not
 enough to delete a branch. Such a goal stays until a person says that it is over, with `clean`. An
-empty branch is in every target, and so is one that has only caught up with it. Its result may be only on the screen, so it counts only if an
-approval was the end of the goal. Whatever cannot be proved stays, and `list` says why.
+empty branch is in every target, and so is one that has only caught up with it. Its result may be only on
+the screen, so it counts only if an approval was the end of the goal. Whatever cannot be proved stays, and `list` says why.
 
 There are two steps. First the worktree goes, and then the branch together with the entry in the queue.
 The entry is last, because nothing else says what is left. Each pass looks at everything anew, so it
@@ -609,8 +609,10 @@ The removal of the worktree is left to git and never forced, for `clean` as well
 uncommitted changes or untracked files that are not ignored, git refuses and the worktree stays. Some
 things git does not refuse, so pefleet looks for them itself: a `HEAD` that is detached at a commit
 that no branch or tag contains, untracked files that a setting hides, and files whose changes git was
-told not to show. The worker's place in the
-terminal loses its working directory, so it is closed, but only if the worktree was removed. A worktree
+told not to show. All this is asked before anything is changed, because the worker's place in the terminal
+goes first: a worker whose terminal does not answer would otherwise go on in a directory that is gone. So
+without an answer, or if the place cannot be closed, the worktree stays. If the place is closed and git
+then refuses after all, because something has changed in that moment, the next pass goes on. A worktree
 that does not exist any more, and that git does not list either, counts as removed: pefleet may have
 died before it wrote that down, and the rest still has to be done.
 
@@ -698,7 +700,7 @@ server may be down, or the call may hang. Every call has a time limit, because o
 up all goals. If no answer counted as gone, the goal would be parked and resumed with a new agent, while
 the old one still writes in the same worktree. So only a terminal that says that there is no such worker
 makes it gone. Without an answer nothing is concluded: the goal stays as it is and only its timeout
-counts. No agent is started, and a person who resumes the goal is refused. A request whose sending was
+counts. No agent is started, nothing is cleaned up, and a person who resumes the goal is refused. A request whose sending was
 cut off may have arrived, so it is not sent again.
 
 The state does not have to come from the terminal. tmux knows which process runs in a pane, and

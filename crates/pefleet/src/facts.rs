@@ -67,6 +67,11 @@ pub fn without_terminal(settings: &Settings, goal: &Goal) -> Option<String> {
     missing.then(|| format!("there is no terminal called {name}"))
 }
 
+/// Why nobody knows what the worker does, after [`Presence::NoAnswer`]
+pub fn why_silent(settings: &Settings, goal: &Goal) -> String {
+    without_terminal(settings, goal).unwrap_or_else(|| NO_ANSWER.into())
+}
+
 /// The record of the session that got the current request
 pub fn session(harness: &dyn Harness, goal: &Goal) -> Option<PathBuf> {
     let token = goal.text("token")?;

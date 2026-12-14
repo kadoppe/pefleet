@@ -225,6 +225,12 @@ impl Scene {
         self.git(&format!("rev-parse --verify refs/heads/{branch}"))
     }
 
+    #[track_caller]
+    pub fn has_branch(&self, name: &str) -> bool {
+        let found = self.git(&format!("for-each-ref refs/heads/{name}"));
+        !found.is_empty()
+    }
+
     /// Write `steps.json`, for `add ... --steps-file steps.json`.
     #[track_caller]
     pub fn steps(&self, steps: &Value) {
@@ -323,6 +329,27 @@ impl Scene {
         self.stage.count("calls.log", &call)
     }
 
+    /// The program of the worker ends. Its place may still be there.
+    pub fn worker_exits(&self, id: &str) {
+        self.stage.end_agent(&format!("pf-{id}"));
+    }
+
+    /// From now on, the terminal answers every question with an error, or it answers again.
+    pub fn terminal_answers(&self, yes: bool) {
+        let silence = self.stage.stub.join("unreachable");
+        if yes {
+            fs::remove_file(silence).unwrap();
+        } else {
+            write(&silence, "");
+        }
+    }
+
+    /// A script that runs before the terminal closes a place, with `$STUB` for the files of the stand-ins. If it
+    /// fails, the place stays.
+    pub fn on_close(&self, script: &str) {
+        write(&self.stage.stub.join("on-close"), script);
+    }
+
     /// What the stand-in for Herdr was asked so far
     pub fn terminal_calls(&self) -> Vec<String> {
         self.stage.calls("calls.log")
@@ -362,6 +389,14 @@ impl Scene {
     #[track_caller]
     pub fn status(&self, id: &str) -> String {
         self.goal(id)["status"].as_str().unwrap().into()
+    }
+
+    /// Was the goal done and merged, so that pefleet has cleaned up after it?
+    pub fn has_left(&self, id: &str) -> bool {
+        let entry = read(&self.goal_dir(id).join("goal.json"));
+        let queue: Value = serde_json::from_str(&read(&self.stage.queue())).unwrap();
+        let mut goals = queue["goals"].as_array().unwrap().iter();
+        entry.contains("\"done\"") && goals.all(|goal| goal["id"] != id)
     }
 
     /// The step that a goal is at, as `list` shows it, such as `2/3 review`

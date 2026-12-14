@@ -707,6 +707,24 @@
     "tidy_next": {"a": {"needed": ["b", "c"]}, "b": "entry", "d": "worktree"}
   },
   {
+    "name": "a goal stays until it is known how many tokens it has used",
+    "config": {},
+    "now": 100,
+    "queue": {
+      "goals": [
+        {
+          "id": "a", "prompt": "do a", "status": "done", "cleaned_at": 1,
+          "usage": {"requests": [{"token": "t1", "step": "main", "dir": "/w"}]}
+        },
+        {
+          "id": "b", "prompt": "do b", "status": "done", "cleaned_at": 1,
+          "usage": {"requests": [{"token": "t2", "step": "main", "dir": "/w", "used": {}}]}
+        }
+      ]
+    },
+    "tidy_next": {"a": {"later": "its tokens are not counted yet"}, "b": "entry"}
+  },
+  {
     "name": "a branch that another goal works on, starts from or is meant for",
     "now": 10000,
     "queue": {

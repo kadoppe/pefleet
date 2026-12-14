@@ -23,7 +23,7 @@ use pefleet_kernel::{
 
 use crate::checks::{Held, Locks};
 use crate::drivers::delivery::{Delivery, Pace, deliver};
-use crate::drivers::{self, Level, Workspace};
+use crate::drivers::{self, Level, Presence, Workspace};
 use crate::engine::{Engine, Failure, Refused, Settled, now, say};
 use crate::extension::{self, Job};
 use crate::facts::{self, Handle};
@@ -578,8 +578,8 @@ impl Engine {
         })
     }
 
-    /// A worktree is not removed if something would be lost. Then everything stays as it is. That is a failure only if
-    /// somebody has asked for it.
+    /// A worktree is not removed if something would be lost, or if its worker may still be there. Then everything stays
+    /// as it is. That is a failure only if somebody has asked for it.
     fn remove_worktree(
         &self,
         queue: Queue,
@@ -590,24 +590,40 @@ impl Engine {
     ) -> Chain<Queue> {
         let goal = goal_in(&queue, id)?;
         let seen = goal.stamp();
-        let removed = self.settings.worktrees().remove(repo, worktree);
         let workspace = workspace.as_str().filter(|place| !place.is_empty());
-        if let (Ok(()), Some(workspace)) = (&removed, workspace) {
-            // The worker's place has lost its working directory, so close it too.
-            let backend = facts::backend(&self.settings, goal);
-            let terminal = self.settings.terminal(backend);
-            if !terminal.is_some_and(|terminal| terminal.close(workspace)) {
-                let text =
-                    format!("its place {workspace} was not closed. Maybe it was gone already");
-                self.note(id, Level::Info, &text);
-            }
-        }
-        let why = removed.as_ref().err().filter(|_| tidying);
-        let done = self.answer(queue, id, &|_| Event::Cleaned {
+        let not_removed = |why| Event::Cleaned {
             goal: id.into(),
             seen: seen.clone(),
-            removed: removed.is_ok(),
-            why: why.cloned(),
+            removed: false,
+            why,
+        };
+        let worktrees = self.settings.worktrees();
+        let removed = worktrees.removable(repo, worktree).and_then(|()| {
+            // The worker first: if the terminal does not answer, it would go on in a directory that is gone.
+            workspace.map_or(Ok(()), |place| self.close(goal, place))
+        });
+        let removed = match removed {
+            Ok(()) => {
+                // Closing may have taken a while. If a person has the goal back, the worktree is theirs.
+                let now = self.store.read().map_err(Halt::NoQueue)?;
+                if !now.stamp(id).is_some_and(|now| seen.matches(&now)) {
+                    self.answer(queue, id, &|_| not_removed(None))?;
+                    return Err(overtaken(id));
+                }
+                worktrees.remove(repo, worktree)
+            }
+            kept => kept,
+        };
+        // A terminal comes back by itself, so nobody is told to do something. The next round tries again.
+        let is_news = |why: &&String| tidying && **why != facts::why_silent(&self.settings, goal);
+        let done = self.answer(queue.clone(), id, &|_| match &removed {
+            Ok(()) => Event::Cleaned {
+                goal: id.into(),
+                seen: seen.clone(),
+                removed: true,
+                why: None,
+            },
+            Err(why) => not_removed(Some(why).filter(is_news).cloned()),
         })?;
         match removed {
             Ok(()) => Ok(done),
@@ -616,6 +632,23 @@ impl Engine {
                 kind: Kind::No,
                 text: format!("{id}: worktree kept ({why})"),
             })),
+        }
+    }
+
+    /// Close the place of a worker. Fails if the worker may still be there.
+    fn close(&self, goal: &Goal, place: &str) -> Result<(), String> {
+        let terminal = self.settings.terminal(facts::backend(&self.settings, goal));
+        if terminal.is_some_and(|terminal| terminal.close(place)) {
+            return Ok(());
+        }
+        match facts::presence(&self.settings, goal) {
+            Presence::Gone => {
+                let text = format!("its place {place} was not closed. Maybe it was gone already");
+                self.note(goal.id(), Level::Info, &text);
+                Ok(())
+            }
+            Presence::NoAnswer => Err(facts::why_silent(&self.settings, goal)),
+            Presence::Alive { .. } => Err(format!("the terminal does not close its place {place}")),
         }
     }
 

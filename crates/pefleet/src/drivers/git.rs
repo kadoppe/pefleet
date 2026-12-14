@@ -38,6 +38,8 @@ pub struct Listed {
     pub branch: Option<String>,
     /// The commit that is checked out. A bare repository has none.
     pub head: Option<String>,
+    /// Somebody has told git to leave it alone (`git worktree lock`).
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,6 +126,7 @@ impl Repo<'_> {
                     path: path.into(),
                     branch: None,
                     head: None,
+                    locked: false,
                 });
             } else if let Some(head) = line.strip_prefix("HEAD ")
                 && let Some(last) = worktrees.last_mut()
@@ -133,6 +136,10 @@ impl Repo<'_> {
                 && let Some(last) = worktrees.last_mut()
             {
                 last.branch = Some(branch.into());
+            } else if (line == "locked" || line.starts_with("locked "))
+                && let Some(last) = worktrees.last_mut()
+            {
+                last.locked = true;
             }
         }
         worktrees
@@ -314,6 +321,12 @@ impl Repo<'_> {
             (is_hidden && path.symlink_metadata().is_ok()).then_some(path)
         });
         known.then(|| hidden.collect())
+    }
+
+    /// Has somebody initialised submodules in this worktree?
+    pub fn has_submodules(&self) -> bool {
+        let modules = self.ask(&["rev-parse", "--git-path", "modules"]);
+        modules.is_some_and(|path| self.dir.join(path).is_dir())
     }
 
     /// Uncommitted changes and untracked files, one per line of `git status --porcelain`.

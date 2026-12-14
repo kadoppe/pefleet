@@ -1031,6 +1031,7 @@ fn clean_up(engine: &Engine, words: &[&str]) -> Done {
         return told("usage: tidy (for a single goal, use clean)");
     }
     need_sound_queue(engine)?;
+    engine.count_done();
     engine.tidy(true, None);
     if engine.settings.stopped() {
         return Err(Failure::Exit(stop::exit_code()));

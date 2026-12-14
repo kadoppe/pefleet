@@ -736,6 +736,10 @@ pub trait Workspace: Send + Sync {
     /// `None` if there is nothing to say about branches and commits.
     fn inspect(&self, dir: &Path) -> Option<Inspection>;
 
+    /// Would something be lost with the directory, or is there another reason not to remove it? This changes nothing,
+    /// so that whoever has to end something else first can ask before that.
+    fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String>;
+
     /// Remove the directory, but not what is committed. Fails if something would be lost.
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String>;
 

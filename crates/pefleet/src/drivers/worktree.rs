@@ -36,6 +36,9 @@ pub struct Worktrees {
     pub stop: Option<&'static AtomicBool>,
 }
 
+/// Without this, the setting of a user can hide untracked files, and git would delete them with a worktree.
+const SHOW_ALL: [&str; 2] = ["-c", "status.showUntrackedFiles=normal"];
+
 /// A commit to start from, and what people call it.
 struct Start {
     commit: String,
@@ -741,7 +744,7 @@ impl Workspace for Worktrees {
     ///
     /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
     /// died before it could write that down.
-    fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
+    fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String> {
         let asked = self.repo(repo);
         let listed = asked.worktrees();
         // It has at least the main checkout. Without an answer, nobody knows what would be lost.
@@ -751,6 +754,9 @@ impl Workspace for Worktrees {
         }
         let place = real(dir);
         match listed.iter().find(|listed| real(&listed.path) == place) {
+            Some(Listed { locked: true, .. }) => {
+                return Err("it is locked (git worktree lock)".into());
+            }
             Some(Listed {
                 branch: None, head, ..
             }) => {
@@ -763,6 +769,7 @@ impl Workspace for Worktrees {
                 }
             }
             None if is_gone(dir) => return Ok(()),
+            None => return Err(format!("{} is not a worktree", dir.display())),
             _ => {}
         }
         let paths = listed.iter().map(|listed| real(&listed.path));
@@ -771,32 +778,44 @@ impl Workspace for Worktrees {
             let other = other.display();
             return Err(format!("there is another worktree inside: {other}"));
         }
-        let shown = dir.display();
-        if !is_gone(dir) {
-            let hidden = self.repo(dir).hidden_files();
-            let hidden = hidden.ok_or_else(|| format!("git does not list the files of {shown}"))?;
-            if let Some(file) = hidden.first() {
-                let file = file.display();
-                return Err(format!(
-                    "git was told not to show changes in {file} (skip-worktree or assume-unchanged)"
-                ));
-            }
-        }
-        // Without this, the setting of a user can hide untracked files, and git would delete them.
-        let all = ["-c", "status.showUntrackedFiles=normal"];
-        let path = dir.to_string_lossy();
-        let remove = [&all[..], &["worktree", "remove", &path]].concat();
-        let (removed, out) = self.git_in(repo, &remove);
-        if removed {
+        if is_gone(dir) {
             return Ok(());
         }
-        // git gives the advice to use --force here.
-        let status = [&all[..], &["status", "--porcelain"]].concat();
-        match self.git.output(&self.repo(dir).args(&status)) {
-            (true, changes) if !changes.is_empty() => {
-                Err(format!("uncommitted or untracked files in {shown}"))
-            }
-            _ => Err(last_line(&out)),
+        let (worktree, shown) = (self.repo(dir), dir.display());
+        let hidden = worktree.hidden_files();
+        let hidden = hidden.ok_or_else(|| format!("git does not list the files of {shown}"))?;
+        if let Some(file) = hidden.first() {
+            let file = file.display();
+            return Err(format!(
+                "git was told not to show changes in {file} (skip-worktree or assume-unchanged)"
+            ));
+        }
+        if worktree.has_submodules() {
+            return Err("git does not remove a worktree with initialised submodules".into());
+        }
+        let status = ["status", "--porcelain", "--ignore-submodules=none"];
+        match self.git_in(dir, &[&SHOW_ALL[..], &status].concat()) {
+            (true, changes) if changes.is_empty() => Ok(()),
+            (true, _) => Err(format!("uncommitted or untracked files in {shown}")),
+            (false, out) => Err(last_line(&out)),
+        }
+    }
+
+    fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
+        self.removable(repo, dir)?;
+        let place = real(dir);
+        let listed = self.repo(repo).worktrees();
+        // It may be gone already, see above.
+        if is_gone(dir) && !listed.iter().any(|listed| real(&listed.path) == place) {
+            return Ok(());
+        }
+        // git looks once more for uncommitted changes and untracked files.
+        let path = dir.to_string_lossy();
+        let remove = [&SHOW_ALL[..], &["worktree", "remove", &path]].concat();
+        match self.git_in(repo, &remove) {
+            (true, _) => Ok(()),
+            // git gives the advice to use --force here.
+            (false, out) => Err(self.removable(repo, dir).err().unwrap_or(last_line(&out))),
         }
     }
 
@@ -871,6 +890,10 @@ impl Workspace for PlainDirectory {
 
     fn inspect(&self, _dir: &Path) -> Option<Inspection> {
         None
+    }
+
+    fn removable(&self, _repo: &Path, _dir: &Path) -> Result<(), String> {
+        Ok(())
     }
 
     fn remove(&self, _repo: &Path, _dir: &Path) -> Result<(), String> {

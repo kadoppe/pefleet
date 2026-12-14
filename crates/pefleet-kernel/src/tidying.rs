@@ -62,6 +62,10 @@ impl Queue {
         if let Some(check) = goal.running_check() {
             return Next::Later(format!("its check {} still runs", check.name));
         }
+        // The numbers are stored in the entry, and without its directory the agent may not find its records.
+        if goal.wants_count() {
+            return Next::Later("its tokens are not counted yet".into());
+        }
         let mut others = self.goals().iter().filter(|g| g.id() != goal.id());
         let Some(worktree) = worktree else {
             // Without this entry, the queue would be invalid, and such a goal may start from the branch.

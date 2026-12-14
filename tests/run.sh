@@ -48,7 +48,7 @@ GENERAL_ON=herdr
 # How many tests have a name that begins with test_, and a checksum of these names. A new one in this file changes it,
 # and then nothing runs: so nobody forgets to think about which terminals it needs. Two branches that both add one
 # get a conflict here.
-GENERAL_TESTS=245-2778595757
+GENERAL_TESTS=275-4201564146
 
 # --- The environment of each test ---------------------------------------------
 setup() {
@@ -2836,6 +2836,7 @@ test_approved_goals_land_one_after_the_other() {
 }
 
 test_landing_goes_beyond_the_limit() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a; export PEFLEET_MAX_PARALLEL=1
   quiet p add busy "B"; behave busy working; quiet p tick; quiet p add more "M"; behave more working; quiet p approve a
   has "$(p list | grep '^a ')" "(ready)"; has "$(p list | grep '^more ')" " slot "
@@ -2856,6 +2857,7 @@ test_one_urgent_goal_goes_beyond_the_limit() {
 }
 
 test_goal_under_way_lets_a_landing_pass() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a; quiet p add b "B" --pipeline quick-trunk; behave b "commit:b.txt"; quiet p tick; quiet p approve a
   # In one round, b would be the first to take suite, because the landing starts only at the end
   quiet p tick; eq "waiting 2/4 suite" "$(status b) $(step b)"; has "$(plog)" "WAIT b: step 2/4 suite waits for its resources (turn:a)"; eq running "$(status a)"
@@ -2863,6 +2865,7 @@ test_goal_under_way_lets_a_landing_pass() {
 }
 
 test_resource_with_two_places() {
+  export PEFLEET_TIDY=0
   at_trunk_gate a b; export PEFLEET_MAX_PARALLEL=3 PEFLEET_PLACES="suite=2"
   quiet p add c "C" --pipeline quick-trunk; behave c "commit:c.txt"; quiet p approve a; quiet p approve b; quiet p tick
   behave c working; quiet p tick; eq "running 4/4 land" "$(status a) $(step a)"; has "$(p list | grep '^b ')" "res:land" "only one goal lands"
@@ -3597,7 +3600,8 @@ test_adopt_from_inside_the_worktree() {
 # Goals that are done, each with a commit. $1...: their IDs
 finished() {
   local g; [ -d "$T/repo" ] || setup_repo
-  export PEFLEET_WATCH_SECS=0 PEFLEET_MAX_PARALLEL=9
+  # A round stops cleaning up after a tick. Here it has to get to the end also on a busy computer
+  export PEFLEET_WATCH_SECS=0 PEFLEET_MAX_PARALLEL=9 PEFLEET_TICK_SECS=60
   for g in "$@"; do quiet p add "$g" "goal $g"; behave "$g" "commit:$g.txt"; done
   quiet p tick; quiet p tick
   for g in "$@"; do eq "done" "$(status "$g")"; note "$g"; done
@@ -3687,7 +3691,7 @@ test_tidy_looks_only_at_done_goals() {
   eq "gate park running" "$(status gate) $(status parked) $(status running)"
 }
 
-test_tidy_leaves_a_busy_worker_alone() {
+terminal_test_tidy_leaves_a_busy_worker_alone() {
   finished a; merged a
   echo "working 50" > "$STUB/agents/pf-a"; quiet p tick; whole a "in main, its worker is working"
   echo "blocked 51" > "$STUB/agents/pf-a"; quiet p tick; whole a "in main, its worker is at a dialog"; eq 0 "$(closed)"
@@ -3802,13 +3806,13 @@ test_ids_of_goals_that_have_left() {
 }
 
 test_run_stays_until_local_work_is_merged() {
-  export PEFLEET_WAIT_HUMAN=1; finished a; start_run
+  export PEFLEET_WAIT_HUMAN=1; finished a; export PEFLEET_TICK_SECS=1; start_run
   ok wait_until grep -q "not in their target branch yet: a. If they were squashed or rebased: PEFLEET_HOME=$PEFLEET_HOME pefleet clean a" "$PEFLEET_HOME/pefleet.log"
   sleep 2; eq 1 "$(log | grep -c "not in their target")"; merged a; ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
 }
 
 test_run_stays_while_git_does_not_answer() {
-  export PEFLEET_WAIT_HUMAN=1; finished a; mv "$T/repo/.git" "$T/aside"; start_run
+  export PEFLEET_WAIT_HUMAN=1; finished a; export PEFLEET_TICK_SECS=1; mv "$T/repo/.git" "$T/aside"; start_run
   ok wait_until grep -q "cannot be cleaned up yet: a (git does not list the branches of $T/repo). To take a goal out of the queue as it is: PEFLEET_HOME=$PEFLEET_HOME pefleet rm ID" "$PEFLEET_HOME/pefleet.log"
   sleep 2; eq 1 "$(log | grep -c "cannot be cleaned up yet")"; mv "$T/aside" "$T/repo/.git"; merged a
   ok wait_until grep -q "RUN finished" "$PEFLEET_HOME/pefleet.log"; gone a
@@ -3832,7 +3836,7 @@ before_git() {
   chmod +x "$T/bin/git"; export PATH="$T/bin:$PATH"
 }
 
-test_tidy_notices_a_reset_while_the_worktree_goes() {
+terminal_test_tidy_notices_a_reset_while_the_worktree_goes() {
   finished a; merged a; before_git "worktree remove" "'$PEFLEET' reset a"; behave a working
   quiet p tick; ok test -e "$T/happened"
   has "$(log)" "INFO a: its worktree was removed, but a person has changed the goal in the meantime"
@@ -3862,7 +3866,7 @@ test_tidy_notices_a_worker_that_starts_meanwhile() {
 }
 
 test_tidy_that_takes_long_goes_on_in_the_next_round() {
-  finished a b; merged a; merged b; before_git "worktree remove" "sleep 2"
+  finished a b; merged a; merged b; export PEFLEET_TICK_SECS=1; before_git "worktree remove" "sleep 2"
   quiet p tick; ng test -e "$WT/a"; whole b "cleaned up in the next round"; rm "$T/happened"
   quiet p run; gone a; gone b
 }
