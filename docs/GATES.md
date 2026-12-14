@@ -208,14 +208,14 @@ cat path/to/crit-story.md >> .pefleet/rules/suite.md
 cat path/to/crit-story.md >> .pefleet/rules/await-review.md
 ```
 
-In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule counts from the next request on, also for goals that are in the queue already. The worker needs crit in its `PATH`, and the goal a branch that it is meant for. Then start the script as before. It gives the story to crit and opens the review.
+In `quick-pr` the last step is `pr`, and in `full-pr` it is `verify`. The rule counts from the next request on, also for goals that are in the queue already. The worker needs crit in its `PATH`, and the goal a branch that it is meant for. Without one, pefleet cannot fill in the rule, and does not send the request. Then start the script as before. It gives the story to crit and opens the review.
 
-- **A story is only shown with the commits that it is about.** The worker puts it into `crit-story/` in the directory of the goal, under the names of both commits. If the branch has another commit by then, or you compare with another one by `--base`, the script says that there is no story, and crit shows the changes without one. After a rejection or an errand, the worker writes a new one.
+- **A story is only shown with the commits that it is about.** The worker puts it into `crit-story/` in the directory of the goal, under the names of both commits. If the branch has another commit by then, or you compare with another one by `--base`, the script says that there is no story about these, and opens the review without it. After a rejection or an errand, the worker writes a new one.
 - If crit does not take the story, the script prints the reason, and the review opens without it.
-- **It is the worker that explains its own work here.** Read it as that, and not as a review. It cannot hide a change: what it leaves out is under "Support" in crit, and the script says how much that is.
+- **It is the worker that explains its own work here.** Read it as that, and not as a review. It can leave out changed lines, but crit then shows them under "Support", and the script says how many places that are. Changes without lines, such as binary files, new names and other modes, are in no story. The script lists them, and the files are in crit's view of the whole diff.
 - Comments and the approval work as without a story.
 
-`crit story` can also have one written when you ask for it, by the program in its setting `agent_cmd`. You wait for that, and pay another agent for reading the change, which knows only the diff and the commit messages. It is the better choice if you want to hear it from somebody who has not written the code.
+`crit story` can also have one written when you ask for it, by the program in its setting `agent_cmd`. You wait for that, and pay another agent for reading the change, which does not know what was decided on the way. It is the better choice if you want to hear it from somebody who has not written the code. The script would put the story of the worker in its place, so delete that file first.
 
 ### The keys of gates
 

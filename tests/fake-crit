@@ -38,12 +38,15 @@ case "$1" in
       --prep) printf '=== SCOPE ===\nbase_sha: %s\nhead_sha: %s\n' "${4%..*}" "${4#*..}" > "$6"; echo "$6" ;;
       --story-file)
         [ "$7 $8" = "--refresh --no-open" ] || { echo "unknown: $*" >&2; exit 1; }
-        # It looks at much more, but not at whether the story is about these commits.
-        if ! jq -e '.prologue.overview' "$6" >/dev/null 2>&1; then
+        # The real one asks gh about a pull request here, and waits for the answer without a limit.
+        [ "${GH_CONFIG_DIR:-}" = /dev/null ] || { echo "this would wait for GitHub" >&2; exit 1; }
+        # It also looks at the places in the story, but not at whether the story is about these commits.
+        if ! jq -e '.prologue | .title and .overview and .key_changes and .risks' "$6" >/dev/null 2>&1; then
           echo '{"ok":false,"indexed":3,"placed":0}'
           echo "story prologue must include title, overview, key_changes, and risks" >&2; exit 1
         fi
-        echo '{"ok":false,"indexed":3,"placed":2,"missing":["(b.txt, 1)"],"auto_repaired":true}'
+        if jq -e .support "$6" >/dev/null; then echo '{"ok":true,"indexed":3,"placed":3}'
+        else echo '{"ok":false,"indexed":3,"placed":2,"missing":["(b.txt, 1)"],"auto_repaired":true}'; fi
         mkdir -p "$STUB/crit-stories"; cp "$6" "$STUB/crit-stories/$4"
         echo "Story saved." >&2
         if runs; then echo "Updated the open review at http://localhost:50195" >&2; else start; fi ;;

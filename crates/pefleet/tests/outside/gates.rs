@@ -622,8 +622,9 @@ fn a_story_of_the_worker_is_shown_only_with_the_commits_it_is_about() {
         assert!(said.contains("pefleet approve a\nends with 1\n"), "{said}");
         assert_eq!(story, "");
 
+        let told = |overview: &str| json!({"prologue": {"title": "T", "overview": overview, "key_changes": ["k"], "risks": ["r"]}});
         // It leaves something out. An approval is still what crit says about the review, and not about the story.
-        let first = json!({"prologue": {"overview": "The first one"}}).to_string();
+        let first = told("The first one").to_string();
         write_story(&first);
         let (said, story) = review("echo finish");
         assert!(said.contains("leaves out 1 of the changed"), "{said}");
@@ -632,13 +633,17 @@ fn a_story_of_the_worker_is_shown_only_with_the_commits_it_is_about() {
 
         // The worker commits again, for example on an errand. crit itself would take the old story.
         let tree = s.worktree("a").display().to_string();
-        s.git(&format!("-C {tree} commit -q --allow-empty -m later"));
+        fs::write(s.worktree("a").join("empty.txt"), "").unwrap();
+        s.git(&format!("-C {tree} add empty.txt"));
+        s.git(&format!("-C {tree} commit -q -m later"));
         let (said, story) = review("echo stop");
         assert!(said.contains("no story about exactly these"), "{said}");
         assert_eq!(story, "");
 
         // With a new one, the comments arrive as they do without a story, and no server is left.
-        let second = json!({"prologue": {"overview": "The second one"}}).to_string();
+        let mut second = told("The second one");
+        second["support"] = json!([]);
+        let second = second.to_string();
         write_story(&second);
         let commit = s.tip("pefleet/a").trim().to_string();
         let comments = json!([{"scope": "line", "path": "work.txt", "start_line": 2, "end_line": 4,
@@ -651,6 +656,9 @@ fn a_story_of_the_worker_is_shown_only_with_the_commits_it_is_about() {
         let (said, story) = review("echo finish");
         assert!(said.ends_with("ends with 0\n"), "{said}");
         assert!(!said.contains("was left running"), "{said}");
+        assert!(!said.contains("leaves out"), "{said}");
+        // crit does not say that this file is in no chapter.
+        assert!(said.contains("whole diff:\nempty.txt\n"), "{said}");
         assert_eq!(story, second);
         s.behave("a", "working");
         s.run("tick");

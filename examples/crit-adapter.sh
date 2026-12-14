@@ -34,26 +34,36 @@ tool="crit"     # who has decided, for the queue and the log
 # also take an older one if the same places have changed. Nothing here decides anything, and without a story the review
 # goes on.
 add_story() {
-  local range="$1..$2" stories="$3/crit-story" said pid left tries=0
+  local range="$1..$2" stories="$3/crit-story" said pid left bare tries=0
   [ -d "$stories" ] || return 0
   if [ ! -f "$stories/$range.json" ]; then
-    say "The worker has written no story about exactly these commits, so crit shows the changes without one."; return 0
+    say "The worker has written no story about exactly these commits, so crit gets none."; return 0
   fi
   say "Giving crit the story of the worker ..."
   # crit looks at the story, and says in JSON what it leaves out. --refresh takes the place of an earlier one about the
-  # same commits, and keeps the comments.
-  if ! said=$("$CRIT" story --no-ignore --range "$range" --story-file "$stories/$range.json" --refresh --no-open 2>&1); then
-    say "crit did not take the story, so the review opens without it. It said:"; say "$said"; return 0
+  # same commits, and keeps the comments. crit would also ask gh for a pull request and wait for it without a limit, so
+  # gh gets no account here.
+  if ! said=$(env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN GH_CONFIG_DIR=/dev/null \
+    "$CRIT" story --no-ignore --range "$range" --story-file "$stories/$range.json" --refresh --no-open 2>&1); then
+    say "crit did not take the story of the worker. The review opens all the same. crit said:"; say "$said"; return 0
   fi
   grep '^note: ' <<<"$said" >&2
   left=$(sed -n '/^{/p' <<<"$said" | jq -r '.missing // [] | length')
   [ "${left:-0}" = 0 ] || say "The story leaves out $left of the changed places. crit shows them under \"Support\"."
+  # A story is made of changed lines, and crit does not miss a file that has none.
+  bare=$(git diff-tree -r -M --numstat "$1" "$2" | sed -n -e 's/^-.-.//p' -e 's/^0.0.//p'
+    git diff-tree -r -M --summary "$1" "$2" | sed -n 's/^ mode change/mode change/p')
+  if [ -n "$bare" ]; then
+    say "No story shows these changes, because they have no lines, such as a binary file, a new name or another mode."
+    say "Files are in crit's view of the whole diff:"; say "$bare"
+  fi
   # This has started a server, and opened nothing. crit keeps the story, so end that one, and let the review begin with
   # its own.
   pid=$(sed -n 's/^Started .*PID \([0-9]*\)).*/\1/p' <<<"$said")
   [ -n "$pid" ] || return 0
   kill "$pid"
   while [ "$tries" -lt 50 ] && kill -0 "$pid" 2>/dev/null; do sleep 0.1; tries=$((tries + 1)); done
+  [ "$tries" -lt 50 ] || say "The server $pid of crit does not end. If the review does not open, start this again."
 }
 
 # review <base> <commit> <file> <state>: let the person review what has changed between two commits, and wait until they
