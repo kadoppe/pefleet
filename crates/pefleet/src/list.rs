@@ -2,6 +2,7 @@
 
 use pefleet_kernel::json::{get, text, truthy};
 use pefleet_kernel::text::{fmt_secs, waiting_for};
+use pefleet_kernel::waits::in_words;
 use pefleet_kernel::{Goal, Queue, Status, Time};
 
 use crate::drivers::Presence;
@@ -40,9 +41,7 @@ fn row(
     let quiet = quiet(settings, goal, now);
     let status = goal.get("status");
     let waiting = if matches!(goal.status(), Status::Pending | Status::Waiting { .. }) {
-        let on = queue
-            .waits_for(goal, next_round, &settings.kernel)
-            .join(",");
+        let on = in_words(&queue.waits_for(goal, next_round, &settings.kernel));
         if on.is_empty() { "(ready)".into() } else { on }
     } else {
         "-".into()
@@ -103,21 +102,10 @@ fn note(
     long_quiet: bool,
     now: Time,
 ) -> Option<String> {
-    let reason = goal.get("park_reason");
-    let status = goal.status();
-    if matches!(status, Status::Park { .. })
-        && !goal.get("done_ready_at").is_null()
-        && !reason.is_null()
-    {
-        return Some(format!(
-            "meets its completion conditions (check, then accept or done). Parked because: {}",
-            text(reason)
-        ));
+    if let Some(why) = why_parked(goal) {
+        return Some(why);
     }
-    if truthy(reason) {
-        return Some(text(reason));
-    }
-    match status {
+    match goal.status() {
         Status::Gate { .. } if goal.asks_conditions() => Some("asking its conditions".into()),
         Status::Gate { since, .. } => {
             let step = goal.cur_step();
@@ -133,19 +121,14 @@ fn note(
                     false => " (without its resources: another goal had them)",
                 };
             }
-            if let Some(own) = step
-                .as_ref()
-                .map(|step| step.get("note"))
-                .filter(|n| truthy(n))
-            {
-                note += &format!(": {}", text(own));
+            if let Some(own) = own_note(goal) {
+                note += &format!(": {own}");
             }
             let warned = goal.warned();
             if !warned.is_empty() {
                 note += &format!(" ({warned})");
             }
-            let reason = goal.conditions().and_then(|conditions| conditions.reason());
-            if let Some(reason) = reason.filter(|reason| *reason != warned) {
+            if let Some(reason) = why_not_opened(goal) {
                 note += &format!(" ({reason})");
             }
             for watch in watch_notes(settings, queue, goal, now) {
@@ -176,6 +159,48 @@ fn dialog(goal: &Goal, now: Time) -> Option<String> {
     Some(format!("at a dialog for {lasts}"))
 }
 
+/// What a person has to know to decide about a goal at a gate, a parked one, or one whose watcher asks for them. It is
+/// NOTE without what the status of the goal says, and without the request to its worker. Asks no terminal.
+pub fn for_a_person(settings: &Settings, queue: &Queue, goal: &Goal) -> Option<String> {
+    let at_gate = matches!(goal.status(), Status::Gate { .. });
+    let mut notes: Vec<String> = match why_parked(goal) {
+        Some(why) => return Some(why),
+        None => own_note(goal).filter(|_| at_gate).into_iter().collect(),
+    };
+    notes.extend(Some(goal.warned()).filter(|warned| !warned.is_empty()));
+    notes.extend(why_not_opened(goal));
+    if !goal.watchers().is_empty() {
+        notes.extend(found_by_watchers(settings, queue, goal));
+    }
+    (!notes.is_empty()).then(|| notes.join("; "))
+}
+
+fn why_parked(goal: &Goal) -> Option<String> {
+    let reason = goal.get("park_reason");
+    if matches!(goal.status(), Status::Park { .. })
+        && !goal.get("done_ready_at").is_null()
+        && !reason.is_null()
+    {
+        return Some(format!(
+            "meets its completion conditions (check, then accept or done). Parked because: {}",
+            text(reason)
+        ));
+    }
+    truthy(reason).then(|| text(reason))
+}
+
+/// What the pipeline says about the current step
+fn own_note(goal: &Goal) -> Option<String> {
+    let step = goal.cur_step()?;
+    Some(step.get("note")).filter(|note| truthy(note)).map(text)
+}
+
+/// Why the conditions of a gate have left it to a person, unless the warnings say so already
+fn why_not_opened(goal: &Goal) -> Option<String> {
+    let reason = goal.conditions()?.reason()?.to_string();
+    (reason != goal.warned()).then_some(reason)
+}
+
 /// What there is to say about a goal that watchers look after
 fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Vec<String> {
     if goal.watchers().is_empty() {
@@ -191,14 +216,7 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Ve
         notes.push(format!("working on an errand from {watcher}: {line}"));
         notes.extend(dialog(goal, now));
     }
-    if *goal.get("errand_wait") == true {
-        let blockers = queue.errand_blockers(goal, &settings.kernel);
-        if !blockers.is_empty() {
-            notes.push(format!("an errand waits for {}", blockers.join(",")));
-        }
-    }
-    let watching = goal.get("watching").as_object().into_iter().flatten();
-    notes.extend(watching.map(|(name, about)| format!("{name}: {}", text(get(about, "note")))));
+    notes.extend(found_by_watchers(settings, queue, goal));
     if !goal.has_errand() {
         match facts::presence(settings, goal) {
             Presence::Alive { .. } => {}
@@ -208,6 +226,19 @@ fn watch_notes(settings: &Settings, queue: &Queue, goal: &Goal, now: Time) -> Ve
             }
         }
     }
+    notes
+}
+
+fn found_by_watchers(settings: &Settings, queue: &Queue, goal: &Goal) -> Vec<String> {
+    let mut notes = Vec::new();
+    if *goal.get("errand_wait") == true {
+        let blockers = queue.errand_blockers(goal, &settings.kernel);
+        if !blockers.is_empty() {
+            notes.push(format!("an errand waits for {}", blockers.join(",")));
+        }
+    }
+    let watching = goal.get("watching").as_object().into_iter().flatten();
+    notes.extend(watching.map(|(name, about)| format!("{name}: {}", text(get(about, "note")))));
     notes
 }
 

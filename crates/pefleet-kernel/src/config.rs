@@ -1,10 +1,14 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::num::NonZeroUsize;
 
 /// The settings that the rules depend on. Names, meaning and defaults are those of `PEFLEET_*`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub max_parallel: usize,
+    /// How many goals can hold a resource at the same time, by its name. One, if it is not here.
+    pub places: BTreeMap<String, NonZeroUsize>,
     /// Do parked goals keep their resources?
     pub park_holds: bool,
     pub timeout_min: i64,
@@ -29,6 +33,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             max_parallel: 2,
+            places: BTreeMap::new(),
             park_holds: true,
             timeout_min: 60,
             idle_grace_secs: 120,
@@ -44,6 +49,12 @@ impl Default for Config {
             verify_secs: 15,
             approve_if: true,
         }
+    }
+}
+
+impl Config {
+    pub(crate) fn places(&self, name: &str) -> usize {
+        self.places.get(name).map_or(1, |places| places.get())
     }
 }
 

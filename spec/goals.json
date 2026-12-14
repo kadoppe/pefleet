@@ -478,6 +478,54 @@
     "refuse": {"kind": "no", "text": "another goal holds resources that n would hold from now on: api, db"}
   },
   {
+    "name": "two other goals hold both places that the resource has",
+    "config": {"places": {"db": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["db"]},
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["db"]}
+      ]
+    },
+    "event": {
+      "type": "adopt",
+      "goal": {"id": "n", "prompt": "p", "cwd": "/r", "repo": "/r", "branch": "feature", "resources": ["db"]},
+      "at": 0,
+      "commit": "abc",
+      "park": "x"
+    },
+    "refuse": {"kind": "no", "text": "another goal holds resources that n would hold from now on: db"}
+  },
+  {
+    "name": "one of the two places is free, so the goal comes in with what it holds",
+    "config": {"places": {"db": 2}},
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "resources": ["db"]}]},
+    "event": {
+      "type": "adopt",
+      "goal": {"id": "n", "prompt": "p", "cwd": "/r", "repo": "/r", "branch": "feature", "resources": ["db"]},
+      "at": 0,
+      "commit": "abc",
+      "park": "x"
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "resources": ["db"],
+        "adopted": {"at": 10000},
+        "step": 0,
+        "status": "park",
+        "park_reason": "x",
+        "parked_at": 10000
+      }
+    ],
+    "do": [{"log": "ADOPT n: at - (park), branch feature"}]
+  },
+  {
     "name": "a goal that waits holds nothing, so it may come in",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "resources": ["api"]}]},

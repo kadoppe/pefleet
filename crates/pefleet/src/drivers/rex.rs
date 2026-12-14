@@ -11,11 +11,38 @@ use serde_json::Value;
 use super::desktop;
 use super::processes::Processes;
 use super::program::{End, Program, text};
+use super::terminals::{Kind, Needs};
 use super::{
     AT_A_DIALOG, LaunchSpec, Limits, Look, NoAnswer, Opening, Place, Presence, Probe, SendAnswer,
     StartError, Status, Terminal, Worker, beginning, found, json, last_lines, last_words,
     not_found, raw, too_late, too_late_to_tell, with_version,
 };
+
+pub const KIND: Kind = Kind {
+    name: "rex",
+    settings: &[
+        ("PEFLEET_REX", "rex"),
+        ("PEFLEET_REX_READY_SECS", "60"),
+        ("PEFLEET_REX_ENTER_DELAY", "1"),
+    ],
+    marks: &["REX_"],
+    build,
+};
+
+fn build(needs: &Needs) -> Result<Box<dyn Terminal>, String> {
+    let values = needs.values;
+    Ok(Box::new(Rex {
+        program: needs.program("PEFLEET_REX"),
+        ps: needs.program("PEFLEET_PS"),
+        limits: needs.limits(),
+        read_lines: values.count("PEFLEET_READ_LINES")?,
+        ready_secs: values.count("PEFLEET_REX_READY_SECS")?,
+        enter_delay: values.seconds("PEFLEET_REX_ENTER_DELAY")?,
+        second: Duration::from_secs(1),
+        osascript: Program::new("osascript"),
+        notify_send: Program::new("notify-send"),
+    }))
+}
 
 pub struct Rex {
     pub program: Program,

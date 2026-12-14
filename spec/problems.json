@@ -52,8 +52,10 @@
         {"id": "branch-3", "branch": 5},
         {"id": "args", "agent_args": ["--model", "opus"]},
         {"id": "copy", "copy": ["", "/etc/x", "..", "a/../b", ".git", ".git/config", "fine"]},
-        {"id": "backend-1", "backend": "zellij"},
+        {"id": "backend-1", "backend": "a terminal that the kernel need not know"},
         {"id": "backend-2", "backend": null},
+        {"id": "backend-3", "backend": ""},
+        {"id": "backend-4", "backend": 5},
         {"id": "setup", "setup": ["make"]}
       ]
     },
@@ -71,8 +73,9 @@
       "copy: copy accepts only relative paths inside the repository: a/../b",
       "copy: copy accepts only relative paths inside the repository: .git",
       "copy: copy accepts only relative paths inside the repository: .git/config",
-      "backend-1: invalid backend: zellij",
       "backend-2: invalid backend: null",
+      "backend-3: invalid backend: ",
+      "backend-4: invalid backend: 5",
       "setup: setup must be a string (a shell command)"
     ]
   },

@@ -36,6 +36,20 @@ fn a_worker_that_stays_at_a_dialog_parks_its_goal_and_gets_nothing_more() {
     });
 }
 
+/// What the agent has left unread goes to the shell of its pane, which takes each line for a command.
+#[test]
+fn a_request_is_never_typed_for_an_agent_that_ends_before_it_reads() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "start-late");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = s.goal("a")["park_reason"].to_string();
+        assert!(reason.contains("argument 'auto' is invalid"), "{reason}");
+        assert_eq!(s.prompts("a"), 0);
+    });
+}
+
 #[test]
 fn a_goal_goes_on_when_the_dialog_of_its_worker_is_gone() {
     play(|s| {
@@ -167,5 +181,63 @@ fn a_failed_check_sends_the_reason_and_passes_after_the_fix() {
         s.run("tick");
         assert_eq!(s.status("a"), "done");
         assert!(!s.log().contains("ERROR"));
+    });
+}
+
+#[test]
+fn a_terminal_that_does_not_exist_stops_only_its_own_goal() {
+    play_on_one_terminal(|s| {
+        let why = "a: there is no terminal called nosuch (use one of: herdr rex tmux)";
+        assert_eq!(s.refused("add a A --backend nosuch").trim_end(), why);
+        assert!(
+            s.refused("adopt x")
+                .contains(" [--backend herdr|rex|tmux] ")
+        );
+        s.run("add a A");
+        s.run("add b B");
+        s.edit("a", "backend", json!("nosuch"));
+        assert_eq!(s.refused("check").trim_end(), format!("pefleet: {why}"));
+
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let reason = &s.goal("a")["park_reason"];
+        assert_eq!(*reason, "there is no terminal called nosuch");
+        assert_eq!(s.status("b"), "running");
+        s.run("tick");
+        assert_eq!(s.status("b"), "done");
+        s.edit("b", "backend", json!("nosuch"));
+        let said = s.refused("check");
+        assert!(
+            said.contains("b: there is no terminal called nosuch"),
+            "{said}"
+        );
+    });
+}
+
+/// The worker is still in the terminal that the goal had before.
+#[test]
+fn a_goal_that_loses_its_terminal_does_not_lose_its_worker() {
+    play_on_one_terminal(|s| {
+        s.run("add a A");
+        s.behave("a", "working");
+        s.run("tick");
+        s.edit("a", "backend", json!("nosuch"));
+        s.run("tick");
+        assert_eq!(s.status("a"), "running");
+
+        s.edit("a", "started_at", json!(0));
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let said = s.refused("continue a");
+        assert!(
+            said.contains("there is no terminal called nosuch"),
+            "{said}"
+        );
+        assert_eq!(s.status("a"), "park");
+
+        s.edit("a", "backend", json!("herdr"));
+        s.run("continue a");
+        assert_eq!(s.status("a"), "running");
+        assert_eq!(s.opened(), 1, "it goes on with the same worker");
     });
 }

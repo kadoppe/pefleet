@@ -121,6 +121,60 @@
     ]
   },
   {
+    "name": "two goals have the two places of a resource, and one of them waits for a person",
+    "config": {"max_parallel": 9, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["suite"]},
+        {"id": "c", "prompt": "do c", "status": "running", "resources": ["suite"]},
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [
+      {"log": "URGENT a: marked by a person"},
+      {"reply": "a is urgent. It is next for: res:suite (held by b, which waits for a person, and by c)"}
+    ]
+  },
+  {
+    "name": "another urgent goal is ahead, but leaves a place for this one",
+    "config": {"max_parallel": 9, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running"},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"], "urgent_at": 5},
+        {"id": "a", "prompt": "do a", "status": "pending", "after": ["b"], "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [
+      {"log": "URGENT a: marked by a person"},
+      {"reply": "a is urgent. It starts as soon as these are done: after:b (not urgent)"}
+    ]
+  },
+  {
+    "name": "another urgent goal is ahead and needs the last place",
+    "config": {"max_parallel": 9, "places": {"suite": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "b", "prompt": "do b", "status": "running", "resources": ["suite"]},
+        {"id": "c", "prompt": "do c", "status": "pending", "resources": ["suite"], "urgent_at": 5},
+        {"id": "a", "prompt": "do a", "status": "pending", "resources": ["suite"]}
+      ]
+    },
+    "event": {"type": "urgent", "goal": "a", "on": true},
+    "change": {"a": {"set": {"urgent_at": 10000}}},
+    "do": [
+      {"log": "URGENT a: marked by a person"},
+      {"reply": "a is urgent. It waits for: turn:c (urgent too, and ahead of it)"}
+    ]
+  },
+  {
     "name": "the same if a person has to free it first, so that nobody is in line",
     "now": 10000,
     "queue": {
