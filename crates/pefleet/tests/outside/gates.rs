@@ -424,13 +424,52 @@ fn comments_in_a_review_tool_go_to_the_worker() {
         assert!(said.contains("pefleet approve a\nends with 1\n"), "{said}");
         assert_eq!(written(), 0);
 
+        // It is no advice to approve what came during the review.
+        let tree = s.worktree("a").display().to_string();
+        let later = format!("git -C '{tree}' commit -q --allow-empty -m later");
+        let said = review(&format!("{later}; echo finish"), &["a"]);
+        assert!(said.contains("has moved on during the review"), "{said}");
+        assert!(!said.contains("pefleet approve"), "{said}");
+
+        // pefleet with another answer about the gate: still asking the conditions, or at a later stop each time
+        for (change, why) in [
+            (
+                ".conditions = {state: \"asking\"}",
+                "still asking the conditions",
+            ),
+            (".since = '$$'", "has moved on during the review"),
+        ] {
+            let text = format!(
+                "#!/bin/bash\nif [ $1 = gates ]; then pefleet gates | jq -c '{change}'; else exec pefleet \"$@\"; fi"
+            );
+            let other = s.stage.stub.join("other-pefleet");
+            script(&other, &text);
+            let with_it = format!("export PEFLEET='{}'; {adapter}", other.display());
+            let said = s.run_script(&with_it, &["a", "--approve"]);
+            assert!(said.contains(why), "{said}");
+            assert_eq!(written(), 0);
+        }
+        // Without the line that names the session, comments could not be found.
+        let config = s.stage.stub.join("crit-config.json");
+        fs::write(&config, r#"{"quiet": true}"#).unwrap();
+        let said = review("echo finish", &["a", "--approve"]);
+        assert!(said.contains("has \"quiet\""), "{said}");
+        assert_eq!(written(), 0);
+        fs::remove_file(&config).unwrap();
+        // Compared with the work itself, nothing is left to see.
+        let said = review("echo finish", &["a", "--base", "pefleet/a"]);
+        assert!(
+            said.contains("a has no commits that are not in pefleet/a"),
+            "{said}"
+        );
+
         // With comments from the form of crit 0.25.1. A review that was cut off has them too.
         let file = s.stage.stub.join("crit-comments.json");
         let comment = || {
             let commit = s.tip("pefleet/a").trim().to_string();
             let comments = json!([
                 {"scope": "review", "start_line": 0, "end_line": 0, "body": "Mostly fine", "head_sha": commit},
-                {"scope": "file", "path": "my notes.txt", "start_line": 0, "end_line": 0, "body": "Needed?"},
+                {"scope": "file", "path": "my notes.txt", "start_line": 0, "end_line": 0, "body": "Needed?", "head_sha": commit},
                 {"scope": "line", "path": "work.txt", "start_line": 2, "end_line": 4, "head_sha": commit,
                  "body": "Too long.\r\nSplit it", "replies": [{"author": "b", "body": "I agree"}]},
                 {"scope": "line", "path": "work.txt", "start_line": 7, "end_line": 7, "side": "old",
@@ -451,10 +490,9 @@ fn comments_in_a_review_tool_go_to_the_worker() {
         }
 
         // Somebody works on the branch during the review, or after it and before the next round.
-        let tree = s.worktree("a").display().to_string();
-        let later = format!("git -C '{tree}' commit -q --allow-empty -m later");
         let said = review(&format!("{later}; echo finish"), &["a"]);
         assert!(said.contains("a has moved on during the review"), "{said}");
+        assert!(said.contains("- my notes.txt: Needed?"), "{said}");
         assert_eq!(written(), 0);
         let said = review("echo finish", &["a"]);
         assert!(said.ends_with("ends with 0\n"), "{said}");
@@ -480,7 +518,7 @@ fn comments_in_a_review_tool_go_to_the_worker() {
             s.run_script(&alive, &[]) == "no\n"
         });
         let range = format!(
-            "--range {}..{}",
+            "--no-ignore --range {}..{}",
             s.tip("main").trim(),
             s.tip("pefleet/a").trim()
         );

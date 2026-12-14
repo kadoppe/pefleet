@@ -189,11 +189,12 @@ Any program that can write to this directory can pass a gate, and its feedback g
 path/to/crit-adapter.sh search
 ```
 
-- It opens crit in the worktree, with what the goal has changed since its branch left the one that it is meant for. `--base REF` compares with another one, for example if the goal builds on work that is not on that branch yet.
+- It opens crit in the worktree, with what the goal has changed since its branch left the one that it is meant for. `--base REF` compares with another one, for example if the goal builds on work that is not on that branch yet, or `--base origin/main` if your local `main` is behind.
 - **When you finish the review with open comments, the goal is rejected,** and the worker gets them with their paths and lines. It goes back to the step before the gate.
 - **An approval in crit approves the gate only with `--approve`.** Without it, the script only says how to do that. crit takes every review without an open comment for an approval.
 - If you end it in another way, such as with Ctrl-C or `crit stop`, nothing is passed on, and the goal stays at the gate. crit keeps your comments, and shows them when you start the script again for the same commits. Closing the tab of the browser ends nothing.
-- The verdict names the commit that you have seen. If the branch has moved on since, it does not count.
+- crit shows all files that have changed, also those that your configuration of crit ignores, because the worker could have changed the one in the worktree.
+- The verdict names the commit that you have seen. If the branch has moved on since, it does not count. If that happens during the review, the script prints your comments instead of passing them on.
 
 It was written for crit 0.25.1 and needs `jq`. Everything about crit is in one function, `review`. To use another tool, replace that one, and keep the rest.
 

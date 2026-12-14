@@ -13,6 +13,7 @@
 #
 #   PEFLEET        path of the pefleet executable (default: the one in PATH)
 #   CRIT           path of crit (default: the one in PATH)
+#   PEFLEET_VERDICT_DIR   set it here too if your pefleet.conf does
 # Call it where you call pefleet. It ends with 0 only if it has passed on a verdict.
 set -uo pipefail
 
@@ -38,8 +39,9 @@ review() {
     say "Your configuration of crit has \"quiet\". This script needs it switched off."; return 2
   fi
   # crit ends with 0 whatever happens, and says on its standard error what it was. The standard output is a request for
-  # an agent. -i lets tee live until crit has ended, also after Ctrl-C.
-  "$CRIT" --range "$base..$commit" 2>&1 >/dev/null | tee -i "$said" >&2
+  # an agent. -i lets tee live until crit has ended, also after Ctrl-C. crit also reads a configuration in the worktree,
+  # and with --no-ignore, the worker cannot hide files from you there.
+  "$CRIT" --no-ignore --range "$base..$commit" 2>&1 >/dev/null | tee -i "$said" >&2
   case "$(sed -n 's/^approved: //p' "$said")" in
     true) return 0 ;;
     false) ;;
@@ -54,7 +56,7 @@ review() {
   fi
   # The next round is about other commits and gets a server of its own, so end this one if it was started here.
   local pid; pid=$(sed -n 's/^Started .*PID \([0-9]*\)).*/\1/p' "$said")
-  [ -z "$pid" ] || kill "$pid"
+  if [ -n "$pid" ]; then kill "$pid"; else say "The server of crit ran before, so it was left running."; fi
 
   # These are the comments that are not resolved. One can be about a single commit that was chosen in crit.
   jq -r --arg commit "$commit" '
@@ -64,7 +66,7 @@ review() {
         "\(.path):\(.start_line)" + (if .end_line > .start_line then "-\(.end_line)" else "" end)
         + (if .side == "old" then " (in the old version)" else "" end)
       else .path // "In general" end
-      + (if (.head_sha // $commit) != $commit then " (in commit \(.head_sha))" else "" end);
+      + (if .head_sha == $commit then "" elif .head_sha then " (in commit \(.head_sha))" else " (not about a commit)" end);
     .[] | "- \(place): "
       + (if (.quote // "") != "" then "about \"\(.quote | indented)\": " else "" end)
       + (.body | indented)
@@ -117,17 +119,21 @@ scratch=$(mktemp -d) || exit 1
 trap 'rm -rf "${scratch:?}"' EXIT
 (cd "$worktree" || exit 1; review "$base" "$commit" "$scratch/feedback")
 case $? in
-  0) verdict="approve"
-     [ -n "$approve" ] ||
-       fail "You have approved in $tool, but not asked for --approve, so $goal stays at its gate. To open it: pefleet approve $goal" ;;
+  0) verdict="approve" ;;
   10) verdict="reject" ;;
   *) fail "Nothing was passed on. $goal stays at its gate." ;;
 esac
 
 # A review can take long. pefleet looks at all of this again when it applies the verdict, but then only its log says so.
-now=$(waiting) || exit 1
-[ "$(jq -c '[.gate, .since]' <<<"$now")" = "$(jq -c '[.gate, .since]' <<<"$stop")" ] && [ "$(tip)" = "$commit" ] ||
-  fail "$goal has moved on during the review, so nothing was passed on. What you have reviewed is commit $commit."
+now=$(waiting)
+if [ "$(jq -c '[.gate, .since]' <<<"$now")" != "$(jq -c '[.gate, .since]' <<<"$stop")" ] || [ "$(tip)" != "$commit" ]; then
+  say "Nothing was passed on: $goal has moved on during the review, or pefleet does not answer. You have seen commit $commit."
+  [ "$verdict" = approve ] || { say "Your comments were:"; cat "$scratch/feedback" >&2; }
+  exit 1
+fi
+if [ "$verdict" = approve ] && [ -z "$approve" ]; then
+  fail "You have approved in $tool, but not asked for --approve, so $goal stays at its gate. To open it: pefleet approve $goal"
+fi
 
 # Copy goal, gate and since from gates, and name the commit that was shown. Write under another name first, then mv to *.json.
 mkdir -p "$verdicts" || exit 1
@@ -136,8 +142,8 @@ name="$verdicts/$tool.$(jq -r '"\(.goal).\(.gate).\(.since)"' <<<"$stop")"
 if jq --arg commit "$commit" --arg verdict "$verdict" --arg source "$tool" --rawfile feedback "$scratch/feedback" \
   '{goal, gate, since, $commit, $verdict, $source}
    + (if $verdict == "reject" then {feedback: "These are the comments of a review of commit \($commit), with the lines as they were there:\n\($feedback)"}
-      else {} end)' <<<"$stop" > "$name.tmp" &&
-  mv "$name.tmp" "$name.json"
+      else {} end)' <<<"$stop" > "$name.$$.tmp" &&
+  mv "$name.$$.tmp" "$name.json"
 then
   say "Passed on to pefleet: $verdict $goal. The next round applies it."
 else

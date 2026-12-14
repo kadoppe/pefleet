@@ -19,8 +19,9 @@ case "$1" in
     [ "$*" = "comments --json --session $session" ] || { echo "unknown: $*" >&2; exit 1; }
     runs || { echo "no active review session $session" >&2; exit 1; }
     cat "$comments" ;;
-  --range)
-    for commit in "${2%..*}" "${2#*..}"; do
+  --no-ignore)
+    [ "$2" = --range ] || { echo "unknown: $*" >&2; exit 1; }
+    for commit in "${3%..*}" "${3#*..}"; do
       git rev-parse --verify --quiet "$commit^{commit}" >/dev/null || { echo "SHA $commit not present locally" >&2; exit 1; }
     done
     sleep 60 >/dev/null 2>&1 &
