@@ -273,7 +273,8 @@ impl Scene {
     }
 
     /// Has the worker of a goal got its first request, and done with it what it does by itself? Then a test can go on
-    /// with [`Scene::finish`]. Later requests make no difference here.
+    /// with [`Scene::finish`]. Later requests make no difference here. On tmux, the hooks of the worker report the request
+    /// only after this, so a test that runs there has to wait for that too.
     pub fn has_request(&self, id: &str) -> bool {
         !read(&self.stage.stub.join(format!("token.pf-{id}"))).is_empty()
     }

@@ -13,7 +13,7 @@ fn set_up() -> Option<Vec<bool>> {
     // SAFETY: the name ends with a zero byte.
     let table = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_os_alloc_once_table".as_ptr()) };
     let table = ptr::NonNull::new(table.cast::<[usize; 2]>())?;
-    // SAFETY: the table has 100 entries of this form, and lives as long as the process.
+    // SAFETY: in the source of Apple's libplatform, the table has 100 entries of this form. It lives as long as the process.
     let entry = |i| unsafe { table.add(i).read_volatile() };
     Some((0..100).map(|i| entry(i)[0] != 0).collect())
 }

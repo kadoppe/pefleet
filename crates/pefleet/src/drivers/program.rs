@@ -260,7 +260,7 @@ impl Program {
 /// with a `pre_exec`, as in [`apart`], or with a name to look up in a PATH that is not our own.
 ///
 /// On macOS, the child of a `fork` looks at the library for notifications before it becomes the program. If another
-/// thread is just setting that library up, the child finds it half done, and the system ends the child with SIGTRAP. The
+/// thread is just setting that library up, the child finds it half done, and the system ends the child. The
 /// first look at the local time does set it up, because the C library wants to hear of a new time zone. This question
 /// does too, or waits until the other thread has finished, and it happens only once in a process.
 pub(crate) fn before_fork() {
