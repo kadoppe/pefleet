@@ -839,9 +839,13 @@ impl Workspace for Worktrees {
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String> {
         self.removable(repo, dir)?;
         let place = real(dir);
-        let listed = self.repo(repo).worktrees();
-        // It may be gone already, see above.
-        if is_gone(dir) && !listed.iter().any(|listed| real(&listed.path) == place) {
+        // It may be gone already, see above. Without an answer, nobody knows.
+        let has_gone = || {
+            let listed = self.repo(repo).worktrees();
+            let is_listed = listed.iter().any(|listed| real(&listed.path) == place);
+            is_gone(dir) && !listed.is_empty() && !is_listed
+        };
+        if has_gone() {
             return Ok(());
         }
         // git looks once more for uncommitted changes and untracked files.
@@ -849,12 +853,14 @@ impl Workspace for Worktrees {
         let remove = [&SHOW_ALL[..], &["worktree", "remove", &path]].concat();
         match self.git_in(repo, &remove) {
             (true, _) => Ok(()),
+            // A person was faster.
+            (false, _) if has_gone() => Ok(()),
             // git gives the advice to use --force here.
             (false, out) => Err(self.removable(repo, dir).err().unwrap_or(last_line(&out))),
         }
     }
 
-    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Landed>, String> {
+    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Result<Landed, String>>, String> {
         // Every round asks, so a disk that does not answer must not hold up the other goals for good.
         let git = self.git.within(Duration::from_secs(30), &self.scratch);
         merges::landed(
@@ -951,7 +957,7 @@ impl Workspace for PlainDirectory {
         Ok(())
     }
 
-    fn landed(&self, _repo: &Path, _works: &[Work]) -> Result<Vec<Landed>, String> {
+    fn landed(&self, _repo: &Path, _works: &[Work]) -> Result<Vec<Result<Landed, String>>, String> {
         Err("there are no branches".into())
     }
 

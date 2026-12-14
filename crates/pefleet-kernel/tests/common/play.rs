@@ -696,19 +696,34 @@ impl Player {
         Some(match goal.status() {
             Status::Gate { .. } if self.rng.chance(80) => match self.rng.below(5) {
                 0 => {
-                    let via = "verdict:x.json".into();
-                    let gate = goal.cur_step()?.name();
+                    let by = Origin {
+                        source: "tool".into(),
+                        via: "verdict:x.json".into(),
+                    };
                     let since = goal.get("gate_since").clone();
-                    let since = if self.rng.chance(80) { since } else { json!(5) };
+                    let seen = ["c0ffee", "0ld"][self.rng.below(2)].to_string();
+                    let stop = Some(Stop {
+                        gate: goal.cur_step()?.name(),
+                        since: if self.rng.chance(80) { since } else { json!(5) },
+                        commit: self.rng.chance(50).then_some(seen),
+                    });
+                    let commit = "c0ffee".into();
+                    if self.rng.chance(30) {
+                        return Some(Event::Reject {
+                            goal: id,
+                            text: "again".into(),
+                            to: None,
+                            by,
+                            stop,
+                            commit,
+                        });
+                    }
                     Event::Approve {
                         goal: id,
                         seen: None,
-                        by: Origin {
-                            source: "tool".into(),
-                            via,
-                        },
-                        stop: Some(Stop { gate, since }),
-                        commit: "c0ffee".into(),
+                        by,
+                        stop,
+                        commit,
                     }
                 }
                 1 => Event::Reject {
@@ -717,6 +732,7 @@ impl Player {
                     to: None,
                     by,
                     stop: None,
+                    commit: String::new(),
                 },
                 _ => Event::Approve {
                     goal: id,
@@ -741,6 +757,7 @@ impl Player {
                         to: Some(to),
                         by,
                         stop: None,
+                        commit: String::new(),
                     }
                 }
                 1..4 => Event::Accept {

@@ -75,6 +75,24 @@ const READS_NOTHING: &str = "the agent does not read its terminal (prompt not se
 const WHO_READS: &str = "cannot tell whether the agent reads its terminal, see whether `ps` and `stty` work (prompt not sent)";
 const SILENT: &str = "Herdr does not answer";
 
+/// Herdr has no other way to get a request than as an argument of its command. Linux allows 128 KiB for one. On macOS,
+/// all arguments and the environment share 1 MiB.
+const TOO_LONG: &str = if cfg!(target_os = "linux") {
+    "Herdr gets it as an argument, and Linux allows less than 128 KiB for one"
+} else {
+    "Herdr takes less than 1 MiB with what goes with it, and line breaks and quotes count twice"
+};
+/// The server of Herdr takes a line of JSON with at most this many bytes, and closes the connection at a longer one
+/// (`MAX_INITIAL_REQUEST_BYTES`, read in the source of 0.9.5).
+const LONGEST_LINE: usize = 1024 * 1024;
+/// More than enough for what stands in that line beside the text
+const AROUND_TEXT: usize = 1024;
+
+/// Is the text too long for the server? In JSON, a line break or a quote takes two bytes.
+fn is_too_long(text: &str) -> bool {
+    Value::from(text).to_string().len() + AROUND_TEXT > LONGEST_LINE
+}
+
 impl Herdr {
     /// What Herdr knows about the agent. `None` if it says that there is none.
     fn agent(&self, worker: &Worker) -> Result<Option<Value>, NoAnswer> {
@@ -370,6 +388,9 @@ impl Terminal for Herdr {
     /// Herdr looks once more at who is in the foreground, right before it types. So an agent that ends after the
     /// question here does not get the request typed into its shell, unless it ends within the moment that follows.
     fn send(&self, worker: &Worker, text: &str) -> SendAnswer {
+        if is_too_long(text) {
+            return SendAnswer::TooLong(TOO_LONG);
+        }
         // No waiting here, as in `start`: a person may act on the goal meanwhile, and a new status of the agent would
         // look like a sign of the request.
         match self.reader(worker) {
@@ -383,6 +404,7 @@ impl Terminal for Herdr {
         let said = self.program.outputs(&args, &self.limits.change());
         match (said.end, error_in(&said).as_deref()) {
             (End::Exited(0) | End::TimedOut, _) => SendAnswer::from_end(said.end),
+            (End::ArgumentsTooLong, _) => SendAnswer::TooLong(TOO_LONG),
             // It has typed nothing in these cases.
             (_, Some("agent_blocked")) => SendAnswer::AtDialog,
             (_, Some("agent_not_ready" | "agent_not_found")) => SendAnswer::NotInFront,

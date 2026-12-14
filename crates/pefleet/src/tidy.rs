@@ -19,6 +19,7 @@ use crate::engine::{Engine, Failure, Refused, now};
 use crate::facts;
 use crate::files;
 use crate::settings::Settings;
+use crate::store::Store;
 
 /// What cleaning up can do for a goal now
 pub enum Verdict {
@@ -50,7 +51,7 @@ pub enum Wait {
     Kept,
     /// The worker is not free, and that may last until a person has a look.
     Look,
-    /// Nobody can tell now, because the repository or the terminal does not answer.
+    /// Nobody can tell now, because the repository, the terminal or the queue does not answer.
     NoAnswer,
     /// Nothing that pefleet can wait for. A person or another goal decides.
     Person,
@@ -172,7 +173,6 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
             .collect();
         match settings.worktrees().landed(Path::new(repo), &works) {
             Ok(found) => {
-                let found = found.into_iter().map(Ok);
                 answers.extend(goals.iter().map(|goal| goal.id()).zip(found));
             }
             Err(why) => {
@@ -183,14 +183,42 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
     answers
 }
 
+/// The same as [`judge`], for whoever tells somebody about it or decides by it without another look. git and the
+/// terminals are asked after the queue was read, and meanwhile another pefleet can have cleaned up. Then their answers
+/// do not fit the queue, and a branch that was deleted as it should be looks as if it was lost. So all that is said about
+/// a goal that has changed since or has left the queue is just that. It is not left out, because the daemon ends if
+/// nothing is left in the queue that it has read, and there may be new goals by now.
+fn judge_if_unchanged(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, Verdict)> {
+    let mut verdicts = judge(settings, queue, now, false);
+    if verdicts.is_empty() {
+        return verdicts;
+    }
+    let store = Store {
+        path: settings.queue.clone(),
+    };
+    match store.read() {
+        Ok(later) => {
+            for (id, verdict) in &mut verdicts {
+                let why = match later.goal(id) {
+                    None => "has left the queue meanwhile",
+                    goal if goal != queue.goal(id) => "has changed meanwhile",
+                    Some(_) => continue,
+                };
+                *verdict = stays(why, Wait::Moment);
+            }
+        }
+        Err(why) => {
+            for (_, verdict) in &mut verdicts {
+                *verdict = stays(why.clone(), Wait::NoAnswer);
+            }
+        }
+    }
+    verdicts
+}
+
 /// Look at all done goals that cleaning up is for, in the order of the queue. This changes nothing. `at_once` does not
 /// wait before it tries again what did not work.
-pub fn judge(
-    settings: &Settings,
-    queue: &Queue,
-    now: Time,
-    at_once: bool,
-) -> Vec<(String, Verdict)> {
+fn judge(settings: &Settings, queue: &Queue, now: Time, at_once: bool) -> Vec<(String, Verdict)> {
     let goals = queue.goals().iter();
     let goals = goals.map(|goal| (goal, queue.tidy_next(goal)));
     let goals: Vec<(&Goal, Next)> = goals.filter(|(_, next)| *next != Next::Nothing).collect();
@@ -353,7 +381,7 @@ fn is_base(settings: &Settings, branch: &str) -> bool {
 /// Why each of the goals stays that cleaning up is for, and whether something has gone wrong. This is right after a
 /// pass, so what could go on now did not work.
 pub fn left(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, String, bool)> {
-    let verdicts = judge(settings, queue, now, false).into_iter();
+    let verdicts = judge_if_unchanged(settings, queue, now).into_iter();
     let why = |(id, verdict): (String, Verdict)| {
         let kept = queue.goal(&id).and_then(Goal::kept);
         let (text, failed) = match verdict {
@@ -370,7 +398,7 @@ pub fn left(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, Strin
 
 /// What `list` says about the goals that cleaning up is for
 pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, String> {
-    let verdicts = judge(settings, queue, now, false).into_iter();
+    let verdicts = judge_if_unchanged(settings, queue, now).into_iter();
     let note = |(id, verdict): (String, Verdict)| {
         let next = "cleaned up in the next round";
         let kept = queue.goal(&id).and_then(Goal::kept);
@@ -388,7 +416,7 @@ pub fn notes(settings: &Settings, queue: &Queue, now: Time) -> BTreeMap<String, 
 /// What the daemon has to know at the end of a round
 pub fn staying(settings: &Settings, queue: &Queue) -> Staying {
     let mut staying = Staying::default();
-    for (id, verdict) in judge(settings, queue, now(), false) {
+    for (id, verdict) in judge_if_unchanged(settings, queue, now()) {
         let (why, wait) = match verdict {
             Verdict::Stays { why, wait } => (why, wait),
             // Merged since the pass, for example. The next round does it.
@@ -440,6 +468,15 @@ impl Engine {
                 acted = true;
                 let done = contain(|| match verdict {
                     Verdict::Worktree { seen, .. } => self.tidy_worktree(&queue, &id, seen),
+                    // Removing the worktrees of other goals may have taken long, and the branch can be merged by now.
+                    // Nobody would look at it again. That it can go is checked when it goes.
+                    Verdict::Entry {
+                        branch: Branch::Keep(_),
+                        ..
+                    } => match self.judge_entry(&queue, &id, at_once) {
+                        Some(Verdict::Entry { seen, branch }) => self.retire(&id, seen, &branch),
+                        _ => Ok(false),
+                    },
                     Verdict::Entry { seen, branch } => self.retire(&id, seen, &branch),
                     Verdict::Stays { .. } => Ok(false),
                 });
@@ -491,6 +528,20 @@ impl Engine {
         let queue = self.follow(settled)?;
         let goal = queue.goal(id);
         Ok(goal.is_none_or(|goal| goal.text("worktree").is_none()))
+    }
+
+    /// Judge a goal without a worktree anew.
+    fn judge_entry(&self, queue: &Queue, id: &str, at_once: bool) -> Option<Verdict> {
+        let goal = queue.goal(id)?;
+        let landed = ask(&self.settings, &[goal]).remove(id)?;
+        let too_early = !at_once && goal.kept_for_now(&self.settings.kernel, now());
+        Some(without_worktree(
+            &self.settings,
+            queue,
+            goal,
+            landed,
+            too_early,
+        ))
     }
 
     /// Delete the branch and take the goal out of the queue, all under one lock. Otherwise somebody could add a goal in

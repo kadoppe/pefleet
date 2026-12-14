@@ -224,11 +224,11 @@ fn a_failed_check_sends_the_reason_and_passes_after_the_fix() {
 #[test]
 fn a_terminal_that_does_not_exist_stops_only_its_own_goal() {
     play_on_one_terminal(|s| {
-        let why = "a: there is no terminal called nosuch (use one of: herdr rex tmux)";
+        let why = "a: there is no terminal called nosuch (use one of: herdr rex tmux orca)";
         assert_eq!(s.refused("add a A --backend nosuch").trim_end(), why);
         assert!(
             s.refused("adopt x")
-                .contains(" [--backend herdr|rex|tmux] ")
+                .contains(" [--backend herdr|rex|tmux|orca] ")
         );
         s.run("add a A");
         s.run("add b B");
@@ -276,5 +276,32 @@ fn a_goal_that_loses_its_terminal_does_not_lose_its_worker() {
         s.run("continue a");
         assert_eq!(s.status("a"), "running");
         assert_eq!(s.opened(), 1, "it goes on with the same worker");
+    });
+}
+
+#[test]
+fn a_request_that_is_too_long_parks_its_goal_with_its_size() {
+    play(|s| {
+        // Longer than what any system takes in an argument. The stand-ins get nothing out of it either.
+        let rules = s.home().join("rules");
+        fs::create_dir_all(&rules).unwrap();
+        fs::write(rules.join("all.md"), "x".repeat(1_200_000)).unwrap();
+        s.run("add a A");
+        s.run("tick");
+        assert_eq!(s.status("a"), "park");
+        let why = s.goal("a")["park_reason"].as_str().unwrap().to_string();
+        assert!(why.contains("he request has 12"), "{why}");
+        assert!(
+            why.ends_with("Keep the long part in a file, and let the text only name that file"),
+            "{why}"
+        );
+        assert!(why.len() < 400, "{why}");
+        assert_eq!(s.prompts("a"), 0);
+
+        fs::write(rules.join("all.md"), "short").unwrap();
+        s.run("continue a");
+        assert_eq!(s.prompts("a"), 1);
+        s.run("tick");
+        assert_eq!(s.status("a"), "done");
     });
 }

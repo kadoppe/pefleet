@@ -16,8 +16,8 @@ use crate::engine::{Engine, Failure, now, say};
 use crate::files;
 use crate::launch;
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, failure, need_queue, read_pipeline, read_steps,
-    separated, text_and_options, text_from, told, unused, with_terminals,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, failure, need_one_text, need_queue, read_pipeline,
+    read_steps, separated, text_and_options, text_from, told, until_option, unused, with_terminals,
 };
 use crate::place::{is_same, logical};
 use crate::settings::Settings;
@@ -58,6 +58,8 @@ fn wish<'a>(settings: &'a Settings, words: &[&'a str]) -> Result<Wish<'a>, Failu
     if written == Some("") {
         return told(with_terminals(USAGE));
     }
+    let (text, rest) = until_option(&words[1..]);
+    need_one_text(settings, &["adopt", id], text, rest, "prompt")?;
     let mut from_file = None;
     let mut wish = Wish {
         id,

@@ -14,6 +14,7 @@ pub const KINDS: &[Kind] = &[
     super::herdr::KIND, // the default
     super::rex::KIND,
     super::tmux::KIND,
+    super::orca::KIND,
 ];
 
 /// What there is to know about a terminal before anybody uses it

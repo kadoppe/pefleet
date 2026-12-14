@@ -138,10 +138,6 @@ impl Repo<'_> {
         (known && !answer.is_empty()).then_some(answer)
     }
 
-    fn holds(&self, args: &[&str]) -> bool {
-        self.git.succeeds(&self.args(args))
-    }
-
     /// The top of the working tree, also if that is a linked one.
     pub fn toplevel(&self) -> Option<PathBuf> {
         self.ask(&["rev-parse", "--show-toplevel"])
@@ -234,17 +230,26 @@ impl Repo<'_> {
         known.then(|| refs.collect())
     }
 
-    /// Which of these refs, given by their full names, the commit contains. `None` if git does not answer.
-    pub fn merged_into(&self, commit: &str, names: &[&str]) -> Option<BTreeSet<String>> {
-        let merged = format!("--merged={commit}");
-        let args = [&["for-each-ref", &merged, "--format=%(refname)"], names].concat();
+    /// Which of these refs, given by their full names, the commit contains, or which it does not contain. Each with
+    /// the commit that it was at when git looked. `None` if git does not answer.
+    pub fn merged_into(
+        &self,
+        commit: &str,
+        names: &[&str],
+        contained: bool,
+    ) -> Option<BTreeSet<(String, String)>> {
+        let which = if contained { "merged" } else { "no-merged" };
+        let which = format!("--{which}={commit}");
+        let format = "--format=%(refname) %(objectname)";
+        let args = [&["for-each-ref", &which, format], names].concat();
         let (known, list) = self.git.output(&self.args(&args));
-        known.then(|| list.lines().map(String::from).collect())
+        let refs = list.lines().filter_map(|line| line.split_once(' '));
+        known.then(|| refs.map(|(name, at)| (name.into(), at.into())).collect())
     }
 
     /// Has somebody committed something on the branch after this time? git writes down what moves a branch, and for
-    /// how long and whether at all is a setting. So no means that nothing shows it.
-    pub fn has_commits_since(&self, branch: &str, time: i64) -> bool {
+    /// how long and whether at all is a setting. So no means that nothing shows it. `None` if git does not answer.
+    pub fn has_commits_since(&self, branch: &str, time: i64) -> Option<bool> {
         let branch = format!("refs/heads/{branch}");
         let show = [
             "reflog",
@@ -254,8 +259,8 @@ impl Repo<'_> {
             &branch,
             "--",
         ];
-        let log = self.ask(&show).unwrap_or_default();
-        log.lines().any(|line| {
+        let (known, log) = self.git.output(&self.args(&show));
+        let found = log.lines().any(|line| {
             // refs/heads/search@{1797170530} commit (amend): Find more
             let Some((at, what)) = line
                 .split_once("@{")
@@ -274,7 +279,8 @@ impl Repo<'_> {
             ];
             at.parse::<i64>().is_ok_and(|at| at > time)
                 && made.iter().any(|made| what.starts_with(made))
-        })
+        });
+        known.then_some(found)
     }
 
     pub fn commit(&self, reference: &str) -> Option<String> {
@@ -308,8 +314,19 @@ impl Repo<'_> {
         self.ask(&["rev-list", "--count", &range])?.parse().ok()
     }
 
+    /// False also if git does not answer.
     pub fn is_ancestor(&self, ancestor: &str, of: &str) -> bool {
-        self.holds(&["merge-base", "--is-ancestor", ancestor, of])
+        self.contains(of, ancestor) == Some(true)
+    }
+
+    /// Does the commit have the other one in its history? `None` if git does not answer.
+    pub fn contains(&self, commit: &str, other: &str) -> Option<bool> {
+        let ask = ["merge-base", "--is-ancestor", other, commit];
+        match self.git.code(&self.args(&ask)) {
+            Some(0) => Some(true),
+            Some(1) => Some(false),
+            _ => None,
+        }
     }
 
     /// Does a branch, a remote-tracking branch or a tag contain this commit? False if git does not know.
@@ -326,8 +343,13 @@ impl Repo<'_> {
     }
 
     pub fn remotes(&self) -> Vec<String> {
-        let remotes = self.git.stdout(&self.args(&["remote"]));
-        remotes.lines().map(String::from).collect()
+        self.known_remotes().unwrap_or_default()
+    }
+
+    /// The same, but `None` if git does not answer
+    pub fn known_remotes(&self) -> Option<Vec<String>> {
+        let (known, remotes) = self.git.output(&self.args(&["remote"]));
+        known.then(|| remotes.lines().map(String::from).collect())
     }
 
     /// The branch that work on top of this ref is meant for, without the name of the remote. `None` if

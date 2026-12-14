@@ -4,6 +4,60 @@ What users notice, newest version first. The version is that of the program. Bef
 
 ## Unreleased
 
+## 0.9.0 - 2026-12-14
+
+### What you have to do
+
+- **pefleet now cleans up after finished goals by itself, also after those that are done already.** When a goal is done and its commits are in the branch they were meant for, the next round deletes its worktree **with the files that git ignores, such as build output or a local `.env`**, closes the worker's place with everything that is open in it, deletes its branch and removes it from the queue. A goal that you have cleaned with `clean` leaves the queue too. Its notes in `goals/<id>/` stay, with its entry in `goal.json`. Never deleted: a branch that is not merged, a worktree with uncommitted or untracked files, work that you took over with `adopt`, and anything on a remote. As long as the terminal does not answer, everything stays. **To turn it off, put `PEFLEET_TIDY=0` into `pefleet.conf` before you start the daemon with the new version.**
+- **`run` goes on until local work is merged.** Before, it ended when all goals were done. If a script waits for its end, set `PEFLEET_WAIT_HUMAN=0`. Work that was squashed or rebased is not recognised: `pefleet clean ID` ends it. Worktrees with initialised submodules cannot be removed by git, so for those only `pefleet rm ID` does, as for goals whose repository is gone. Goals with a step that pushes do not keep it running.
+- **A finished goal disappears from `queue.json`, `list` and `times`.** Programs that wait for the status `done` there should use `pefleet wait` or look for `goals/<id>/goal.json`. `--after` cannot name such a goal any more, and its ID can be used again only after `pefleet rm ID`, which deletes its notes.
+
+### Added
+
+- `--prompt-file FILE` reads a text from a file, or with `-` from the standard input, so that a long one need not be in the command. `pefleet add` and `pefleet adopt` take it in place of the prompt, `change` in place of `--prompt`, `reject` in place of the feedback, and `continue` in place of its text. A file that is missing, empty, not in UTF-8 or longer than 100,000 bytes is refused, and nothing changes.
+- `pefleet change ID` changes a goal that is in the queue, without stopping the daemon: what it waits for (`--after`, `--not-after`), its prompt until it has started (`--prompt`), and its place (`--first`, `--ahead-of ID`). With `--pipeline NAME`, it gets the steps that it has not begun from a pipeline, for example after you have removed a step from that. The answer says whom it has passed, what it waits for now and what its branch will start from.
+- `pefleet add` has `--first` and `--ahead-of ID` too.
+- pefleet counts how often you have put other goals ahead of one that has not started. `pefleet list` shows it from the second time on, and `pefleet state` has it in `passed`.
+- `check` and `doctor` give a hint if a simple line in `pefleet.conf` lacks quotes, such as `PEFLEET_WORKTREE_SETUP=npm ci`. bash then runs `ci`, and the setting has no effect. They do not find every such line, and `check` still ends with 0.
+- `init` and `doctor` say if git does not ignore the queue and the logs, with the line for `.gitignore`. If you commit other files of that directory on purpose, they say nothing about those.
+- `pefleet extension new NAME` creates a check that works at once, for you to change. `--watch` makes a watcher, and `--python` uses Python instead of bash.
+- The page about checks and watchers, `docs/EXTENSIONS.md`, begins with a first check in three commands. New on it are the mistakes to avoid, how to use the extensions of somebody else, and what authors can rely on.
+- `pefleet add ID PROMPT --from URL` says which issue a goal is about. pefleet notes that the issue is taken, and refuses a second goal from it unless you add `--again`, also after `rm`, `clean` and cleaning up. It also refuses an issue whose text comes from somebody who is not in `PEFLEET_TRACKER_PEOPLE`, unless somebody who is has accepted it. The worker, `list`, `gates` and `state` get the address. See "Goals from issues" in the documentation.
+- `pefleet issues` shows the open issues that are accepted, and those that goals were made from.
+- Both need a tracker, a new kind of extension. `tracker/github` comes with pefleet and only reads. Without `PEFLEET_TRACKER`, nothing changes, except that the objects of `gates` and `state` have a new key `from`, which is `null` then.
+- `adopt --note TEXT` says what the person has to decide at the gate at which the goal is taken over. You get a notification, and `list`, `gates` and `pefleet state` show the text before the note of the gate until you approve or reject. `--park` is still only for work steps.
+- Extensions get `PEFLEET_GOAL_REJECTED_BASES`: the goals that were rejected after this one had started from their work, each with a commit.
+- The plugin for Claude Code has two more skills. Say "Set up pefleet here", and the agent looks at your repository and proposes a pipeline, a setup command, files to copy and rules, each with its reason. It writes only what you agree to. Say "Show me pefleet with a small goal", and it takes you from adding a goal to approving or rejecting it, and cleans up. Both need pefleet 0.7.0 or later. See "Skills for Claude Code" in `docs/OPERATING.md`.
+- `pefleet tidy` cleans up once, by hand, and says for each finished goal that stays why it does. `list` says it too.
+- `pefleet wait` reports the event `kept`: a goal whose work is merged cannot be cleaned up, for example because of an untracked file.
+- `pefleet top --all` shows all your queues in one view, and `tab` shows one of them alone. pefleet knows a queue from the first start of its daemon with this version, which leaves a note in `~/.local/state/pefleet/queues`. So restart your daemons once. `pefleet state --all` prints the same queues as JSON. See "Several queues" in the documentation.
+- `pefleet state` has `queue.call`, which says how to call pefleet for this queue.
+- In `pefleet top`, `d` shows what the selected or opened goal has changed, in the pager that you have set for git. The view comes back when you close the pager.
+- `pefleet top` also works in small terminals, from 40 columns and 8 lines on. Below 110 x 38, it shows words instead of curves.
+- In `pefleet top`, select a goal with the arrow keys and press enter to see why it needs you, how long each step took, what to type to let it go on, and how to see its worker and its changes. `?` shows all keys.
+- `pefleet top` respects `NO_COLOR`. It uses plain characters with `--ascii`, and by itself if the terminal cannot show the others in one column.
+- `pefleet state` says for each goal what you can type to let it go on (`commands`), the command that shows its worker (`look` in `worker`), and the one that shows its changes (`diff`).
+
+### Changed
+
+- `pefleet reject ID -` refuses feedback that is not text in UTF-8, has nothing but blanks, or is longer than 100,000 bytes. It used to replace what it could not read.
+- `-` alone is no prompt any more for `add`, `adopt` and `change`, and no text for `continue`. They name the option for the standard input instead. `--prompt-file=FILE` in one word is refused too, because an option and its value are two words.
+- The `note` of a gate can contain the placeholders of the prompt files, so `"note": "read {{state}}/design.md"` says where the file is. `list`, `gates`, `state`, `top` and notifications show the note with the values, and `queue.json` keeps it as you wrote it. A placeholder without a value, and braces that name none, are shown as they are.
+- The gates of the shipped pipelines say where the design is (`full-pr` and `full-trunk`), and on which branch an approval puts the work (`full-trunk` and `quick-trunk`). Goals that are in the queue already keep their old notes.
+- `pefleet wait` no longer ends because of a command of the same Claude Code session. What `approve`, `accept`, `continue`, `adopt` or another command has decided and printed is left out there. What happens later is told, and so is everything that a person or another agent does. `wait --json` still prints everything. So that nobody else passes for that session, checks, watchers, setup commands and `PEFLEET_NOTIFY` no longer get `CLAUDE_CODE_SESSION_ID`. See "Letting an agent look after the queue" in the documentation.
+- For a goal at a gate whose worker is at a dialog during an errand, the first call of `wait` and its event `timeout` say `dialog` and no longer `gate`, as `pefleet state` does. Nobody can approve that gate before the errand has ended.
+- `clean` takes a goal out of the queue with the next round, unless `PEFLEET_TIDY=0` is set. Its branch stays if it is not merged.
+- `clean` closes the place of the worker before it removes the worktree. If the terminal does not answer or does not close the place, or if another agent is in that place in Herdr, it fails and the worktree stays. Workers that were taken over keep running as before, so it does not ask the terminal about them.
+- `rm` also deletes the notes of a goal that has left the queue.
+
+### Fixed
+
+- A prompt of a goal or a text for `continue` that begins with `!` or `/` reaches the worker as text. Claude Code ran a request with `!` as a shell command, with the rules of pefleet in it, and the goal was parked. Every request now begins with the line `This is a request from pefleet.`
+- pefleet no longer offers `accept` without a warning where it would land rejected work. If a goal has started from another one with `--after ID@STEP` and that one is rejected later, `list` and the notification say so at each gate of the goal. If it gets to `land` all the same, the reason names the rejected commits and the `reject` command to use. This works for rejections from this version on.
+- The time that the machine was asleep no longer counts as silence of a worker, and neither for the timeout of a goal, the wait at a dialog, or the time limit of a check. After a laptop had slept, pefleet nudged workers with which nothing was wrong, and parked their goals the second time. The daemon notices the sleep and says in the log how long it was. One that was started after the sleep cannot know of it.
+- `clean` no longer deletes untracked files if `status.showUntrackedFiles` is `no`, nor changes in files that are marked `skip-worktree` or `assume-unchanged`, nor another worktree inside an ignored directory. It keeps such a worktree and says why.
+- `reset` while a worktree is being removed no longer makes the goal forget the worktree that it gets after that.
+
 ## 0.8.0 - 2026-12-14
 
 ### What you have to do
