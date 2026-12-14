@@ -11,8 +11,8 @@ use crate::drivers::program::Program;
 use crate::files::Flaw;
 use crate::settings::{Holds, Settings};
 
-/// After one of these, a word can stand for something that is not known here.
-const CHANGES_WORDS: [&str; 5] = [".", "source", "eval", "cd", "pushd"];
+/// With one of these in the file, a word can stand for something that is not known here, or bash may never get to it.
+const UNSURE: [&str; 7] = [".", "source", "eval", "cd", "pushd", "return", "exit"];
 
 /// What bash runs without a file. Those that are also words of its grammar are none after an assignment.
 const BUILTINS: &str = ". : [ alias bg bind break builtin caller cd command compgen complete compopt continue declare dirs disown echo enable eval exec exit export false fc fg getopts hash help history jobs kill let local logout mapfile popd printf pushd pwd read readarray readonly return set shift shopt source suspend test times trap true type typeset ulimit umask unalias unset wait";
@@ -72,7 +72,7 @@ impl Script {
             return None;
         }
         let exists = |word: &str| Program::new(word).find().is_some();
-        let is_sure = !CHANGES_WORDS.iter().any(|it| self.commands.contains(*it));
+        let is_sure = !UNSURE.iter().any(|it| self.commands.contains(*it));
         let is_builtin = BUILTINS.split(' ').any(|it| it == command);
         let is_lost = is_sure && is_plain(command) && !is_builtin && !exists(command);
         // A value that begins like a command line, where nobody would give a single word to another program
@@ -92,8 +92,9 @@ impl Script {
         let why = format!(
             "line {line} of pefleet.conf does not set {name}, so it has no effect: {name}={value} {command}. For bash, the value ends at the first space, and what follows is a command, which runs each time you call pefleet"
         );
-        // Whether the rest of the line belongs to the value is not always clear.
-        let is_clear = !rest.contains(['\'', '"', '\n', ';']) && !rest.contains("PEFLEET_");
+        // Not if something else may follow the value, or if it would mean another thing between quotes
+        let is_clear = !rest.contains(['\'', '"', '\n', ';', '$', '`', '~', '*'])
+            && !rest.contains("PEFLEET_");
         let mut repair = match holds {
             Holds::Word => {
                 "write nothing but the value, and quotes around it if it has a space".into()

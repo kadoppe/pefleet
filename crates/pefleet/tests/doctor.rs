@@ -1006,6 +1006,12 @@ fn a_setting_without_quotes_runs_a_command() {
                 "{quoted}: PEFLEET_WORKTREE_SETUP='npm ci'. If you want to run npm, write env before PEFLEET_WORKTREE_SETUP"
             ),
         ),
+        // Between single quotes, the variable would stay as it is.
+        (
+            "PEFLEET_AGENT_ARGS=--add-dir $HOME/x",
+            why(1, "PEFLEET_AGENT_ARGS", "--add-dir $HOME/x"),
+            format!("{quoted}. If you want to run $HOME/x, write env before PEFLEET_AGENT_ARGS"),
+        ),
         (
             "PEFLEET_STALL_SECS=90 no-seconds",
             why(1, "PEFLEET_STALL_SECS", "90 no-seconds"),
@@ -1035,6 +1041,7 @@ fn a_file_that_is_a_script_is_no_mistake() {
         "PEFLEET_TOKEN=secret helper\nPEFLEET_BACKEND=herdr helper\nPEFLEET_NOTIFY=npm helper\n",
         "PEFLEET_DEBUG=true helper\nPEFLEET_STAGE=test helper\n",
         "if command -v no-such; then PEFLEET_T=x no-such; fi\n[ -x ./no ] && PEFLEET_T=x ./no\n",
+        "command -v no-such || return 0\nPEFLEET_T=x no-such\n",
         "tell() { helper; }\nPEFLEET_TOOL=npm tell\n",
         // What the other file defines is not known.
         "echo 'tell() { helper; }' > \"$STUB/more\"\n. \"$STUB/more\"\nPEFLEET_TOKEN=x tell\n",
