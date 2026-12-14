@@ -507,7 +507,12 @@ test_follow_github_says_who_is_next_for_a_pull_request() {
   case_of ".reviewDecision = \"REVIEW_REQUIRED\" | $(asks 2 "null, $alice")" others "" "#12 waits for a review by alice and a team"
   # A repository that requires no review
   case_of "$(asks 1 "$bob")" others "" "#12 waits for a review by bob"
-  case_of "$(asks 1 "$bob") | .latestOpinionatedReviews.nodes = [$(review alice APPROVED 2)]" merge merge:12 "#12 can be merged"
+  case_of "$(asks 1 "$bob") | .latestOpinionatedReviews.nodes = [$(review alice APPROVED 2)]" merge merge:12 "#12 can be merged, but bob has not reviewed it yet"
+  # It is approved, and others who were asked have said nothing yet
+  local yes=".reviewDecision = \"APPROVED\""
+  case_of "$yes | $(asks 2 "$alice, $bob")" merge merge:12 "#12 can be merged, but alice and bob have not reviewed it yet"
+  case_of "$yes | $(asks 1 null)" merge merge:12 "#12 can be merged, but a team has not reviewed it yet"
+  case_of "$yes" merge merge:12 "#12 can be merged"
   case_of ".isInMergeQueue = true" others "" "#12 merges by itself"
   case_of ".autoMergeRequest = {enabledAt: \"x\"} | .mergeStateStatus = \"BLOCKED\"" others "" "#12 merges by itself"
   case_of ".mergeable = \"CONFLICTING\" | .mergeStateStatus = \"DIRTY\"" worker conflict:12 "#12 conflicts with its base"
@@ -521,6 +526,12 @@ test_follow_github_says_who_is_next_for_a_pull_request() {
   case_of ".isDraft = true | $needed | $(asks 1 "$bob")" you draft:12 "#12 is a draft"
   case_of "$needed | $(asks 1 "$bob") | .autoMergeRequest = {enabledAt: \"x\"} | $bad" others "" "#12 waits for a review by bob"
   case_of "$bad" worker conflict:12 "#12 conflicts with its base"
+  # It does not merge by itself with one of these. What is in the merge queue is left to that
+  local auto=".autoMergeRequest = {enabledAt: \"x\"}"
+  case_of "$auto | $bad" worker conflict:12 "#12 conflicts with its base"
+  case_of "$auto | $rollup = \"FAILURE\"" worker checks:12 "checks fail on #12"
+  case_of "$auto | $rollup = \"PENDING\"" others "" "#12 merges by itself"
+  case_of ".isInMergeQueue = true | $bad" others "" "#12 merges by itself"
   case_of ".reviewDecision = \"CHANGES_REQUESTED\"" you unasked:12 "#12 needs a review, and nobody is asked for one"
   case_of "$rollup = \"ERROR\"" worker checks:12 "checks fail on #12"; case_of "$rollup = \"EXPECTED\"" others "" "checks run on #12"
   case_of ".latestOpinionatedReviews.nodes = [$no | .author = null]" merge merge:12 "#12 can be merged"

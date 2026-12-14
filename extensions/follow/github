@@ -7,6 +7,8 @@
 # Called as `follow/github look`. Standard input, with paths that are absolute or start at the current directory:
 #   {"goals": [{"goal": "search", "gate": "await-review", "since": 1797170530, "branch": "pefleet/search",
 #     "target": "main", "repo": "/path/repo", "worktree": "/path/worktree", "state": "/path/goals/search"}]}
+# target is the branch that the pull requests go into, without the name of a remote: develop, and not origin/develop.
+# With a wrong one, the answers are wrong, and there is no error.
 # Standard output, on one line:
 #   {"goals": [{"goal": "search", "next": "you", "text": "alice wants changes on #12",
 #     "url": "https://github.com/o/r/pull/12", "news": ["changes:12@2026-12-14T09:12:00Z"], "commit": null}]}
@@ -217,14 +219,16 @@ def open_move($below; $target): "#\(.number)" as $n
       then {next: "you", news: "unasked:\(.number)", text: "\($n) needs a review, and nobody is asked for one"}
     elif (.reviewDecision | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED")) or (.reviewDecision == null and $total > 0 and ($approved | not))
       then {next: "others", text: "\($n) waits for a review by \($asked | who($total))"}
-    elif .isInMergeQueue or .autoMergeRequest != null then {next: "others", text: "\($n) merges by itself"}
+    elif .isInMergeQueue then {next: "others", text: "\($n) merges by itself"}
     elif .mergeable == "CONFLICTING" then {next: "worker", news: "conflict:\(.number)", text: "\($n) conflicts with its base"}
     elif $checks | IN("FAILURE", "ERROR") then {next: "worker", news: "checks:\(.number)", text: "checks fail on \($n)"}
+    elif .autoMergeRequest != null then {next: "others", text: "\($n) merges by itself"}
     elif $checks | IN("PENDING", "EXPECTED") then {next: "others", text: "checks run on \($n)"}
     elif .mergeStateStatus | IN("CLEAN", "HAS_HOOKS", "UNSTABLE") then
       if $below != null then {next: "others", text: "\($n) comes after #\($below)"}
       elif .baseRefName != $target then {next: "you", news: "base:\(.number)", text: "\($n) can be merged, but that would not bring it to \($target)"}
-      else {next: "merge", news: "merge:\(.number)", text: "\($n) can be merged"} end
+      else {next: "merge", news: "merge:\(.number)", text: "\($n) can be merged\(if $total == 0 then "" else
+        ", but \($asked | who($total)) \(if $total == 1 then "has" else "have" end) not reviewed it yet" end)"} end
     elif .mergeStateStatus == "UNKNOWN" then {next: "unknown"}
     else {next: "you", news: "blocked:\(.number)", text: "GitHub does not let \($n) be merged yet (\(.mergeStateStatus | ascii_downcase | gsub("[^a-z_]"; "")))"} end;
 def place: .url | split("/")[2:5] | join("/") | ascii_downcase;
