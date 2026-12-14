@@ -87,6 +87,7 @@ fn create(settings: &Settings, words: &[&str]) -> Done {
         (true, false) => include_str!("templates/watcher.sh"),
         (true, true) => include_str!("templates/watcher.py"),
     };
+    files::create_dir(path.parent().unwrap_or(&path))?;
     write_program(&path, template).map_err(|error| match error.kind() {
         ErrorKind::AlreadyExists => format!("already exists: {}", path.display()),
         _ => format!("cannot create {}: {error}", path.display()),
@@ -117,9 +118,11 @@ fn create(settings: &Settings, words: &[&str]) -> Done {
         dir: &settings.cwd,
     };
     if repo.is_ignored(&path) == Some(false) {
+        // As the file at the top of the repository has to say it, wherever the person is
+        let home = settings.home.strip_prefix(&settings.cwd);
         say(&format!(
-            "git does not ignore {} yet. Put it into .gitignore, so that it does not get into a commit by accident.",
-            shown(settings, &settings.home) + "/"
+            "git does not ignore {}/ yet. Put it into .gitignore, so that it does not get into a commit by accident.",
+            home.unwrap_or(&settings.home).display()
         ));
     }
     Ok(())
@@ -134,9 +137,6 @@ fn is_good_name(name: &str) -> bool {
 
 /// It becomes executable only once it is complete, because the beginning of a script can say that all is fine.
 fn write_program(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
     let written = file.write_all(text.as_bytes()).and_then(|()| {
         let mut permissions = file.metadata()?.permissions();

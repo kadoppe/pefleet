@@ -764,9 +764,11 @@ fn the_first_lines_of_the_page_work_as_they_stand_there() {
     commit_text(&stage.dir.join("repo"), "README.md", "Read me.\n");
     let first = &blocks("bash")[0];
     assert!(
-        first.starts_with("pefleet extension new no-todo "),
+        first.starts_with("pefleet extension new no-todo\n"),
         "{first}"
     );
+    // People paste them, and the shell of macOS takes no comments then.
+    assert!(!first.contains('#'), "{first}");
     let tried = outcome(&stage, as_a_person(&stage, "bash", &["-c", first]), "");
     assert_eq!((tried.code, &*tried.err), (Some(10), ""), "{}", tried.out);
     assert!(tried.out.starts_with(
@@ -829,6 +831,18 @@ fn a_new_check_answers_and_is_broken_by_an_error() {
             "{name}: {said}"
         );
         run_git(&repo, &["checkout", "-q", "."]);
+        // git calls this binary, and shows no line of it by itself.
+        write(&repo.join(".gitattributes"), "* -diff\n");
+        write(&repo.join(&file), "TODO: old\nmore\nTODO: new\n");
+        let (code, said) = base("HEAD");
+        assert_eq!(code, Some(10), "{name}");
+        assert!(said.ends_with(":\n+TODO: new\n"), "{name}: {said}");
+        fs::remove_file(repo.join(".gitattributes")).unwrap();
+        run_git(&repo, &["checkout", "-q", "."]);
+        // What was there before is not new under another name.
+        run_git(&repo, &["mv", &file, "moved.txt"]);
+        assert_eq!(base("HEAD"), (Some(0), String::new()), "{name}");
+        run_git(&repo, &["reset", "-q", "--hard"]);
 
         let no_answer = |(code, said): (Option<i32>, String)| {
             assert!(!matches!(code, Some(0 | 10 | 20 | 30)), "{name}: {code:?}");
@@ -862,7 +876,14 @@ fn a_new_watcher_answers_and_is_broken_by_an_error() {
         let try_it = format!("Try it:  pefleet extension run {name} --watch\n");
         let use_it = format!("Use it:  \"watch\": [\"{name}\"] in a gate\n");
         assert!(made.out.contains(&(try_it + &use_it)), "{}", made.out);
-        let target = |target| says(&stage, name, &[("PEFLEET_GOAL_TARGET", target)]);
+        let when = |status, target| {
+            let variables = [
+                ("PEFLEET_GOAL_STATUS", status),
+                ("PEFLEET_GOAL_TARGET", target),
+            ];
+            says(&stage, name, &variables)
+        };
+        let target = |target| when("gate", target);
 
         run_git(&repo, &["branch", "-f", "trunk", "HEAD~1"]);
         assert_eq!(target("trunk"), (Some(0), String::new()), "{name}");
@@ -873,8 +894,14 @@ fn a_new_watcher_answers_and_is_broken_by_an_error() {
             "behind:{commit}\nYour branch lacks the last commits of trunk (1). Merge trunk into it, and run the tests.\n"
         );
         assert_eq!(target("trunk"), (Some(10), plain(&stage, &text)), "{name}");
+        // Once the work of a goal is merged, the trunk is always ahead.
+        assert_eq!(when("done", "trunk"), (Some(0), String::new()), "{name}");
 
-        for (code, said) in [target(""), target("nothing"), says(&stage, name, &[])] {
+        for (code, said) in [
+            target(""),
+            target("nothing"),
+            says(&stage, name, &[("PEFLEET_GOAL_STATUS", "gate")]),
+        ] {
             assert!(!matches!(code, Some(0 | 10 | 20 | 30)), "{name}: {code:?}");
             assert_eq!(said, "", "{name}");
         }
@@ -909,6 +936,9 @@ fn a_new_one_takes_no_place_of_another() {
         let expected = format!("pefleet: {why}");
         assert!(tried.err.starts_with(&expected), "{words:?}: {}", tried.err);
     }
+    let below = create(&stage, &["mine/more"]);
+    let why = format!("pefleet: cannot create {home}/mine: ");
+    assert!(below.err.starts_with(&why), "{}", below.err);
     assert_eq!(read(&path), "my work");
     let all = content(&repo.join(".pefleet"));
     assert_eq!(all.len(), 2, "{:?}", all.keys());

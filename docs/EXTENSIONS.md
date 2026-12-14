@@ -3,10 +3,12 @@
 A check is a program that looks at the work of an agent before pefleet accepts it. In any repository with a `README.md` that is committed:
 
 ```bash
-pefleet extension new no-todo       # makes .pefleet/extensions/no-todo, which works at once
-echo "TODO: later" >> README.md     # something to find, in a file that git knows
-pefleet extension run no-todo       # runs it on your changes, and says what pefleet would do
+pefleet extension new no-todo
+echo "TODO: later" >> README.md
+pefleet extension run no-todo
 ```
+
+The first command makes the file `.pefleet/extensions/no-todo`, which works at once. The second gives it something to find, in a file that git knows. The third runs it on your changes, and says what pefleet would do.
 
 You need no queue, no goal and no agent for this. **The exit code is the answer:** 0 is fine, 10 is for the worker, 20 for a person, 30 for later. Anything else means that the check itself is broken. What it prints is the message.
 
@@ -32,7 +34,7 @@ If the next answer is 10 again: park the goal.
 Nothing in pefleet has changed. In a goal, everything would be committed before the check runs.
 ```
 
-Take the line out again (`git checkout README.md`), and the answer is `0`.
+Take the line out of `README.md` again, and the answer is `0`.
 
 **If you are on a branch with work that is committed,** say what to compare it with: `pefleet extension run no-todo --base main`. Otherwise it can happen that pefleet looks only at what is not committed. The line "This is the branch itself" in the output tells you so, and [Trying one](#trying-one) says why.
 
@@ -42,10 +44,11 @@ This is the file that `new` has made:
 #!/usr/bin/env bash
 # Check: the goal adds no TODO.
 set -euo pipefail   # an error ends this with a code that pefleet calls broken, never with "fine"
-export LC_ALL=C     # takes any file as text, whatever its encoding
+export LC_ALL=C     # awk reads bytes, so no encoding stops it
 
 # What has changed since the goal began. Unlike `git diff`, this does not depend on anybody's settings for git.
-todos=$(git diff-index -p "$PEFLEET_GOAL_BASE" -- | awk '/^\+.*TODO/ && !/^\+\+\+ /')
+# With -M, a file with a new name is no new file, and with -a, git shows what it would only call binary.
+todos=$(git diff-index -p -M -a "$PEFLEET_GOAL_BASE" -- | awk '/^\+.*TODO/ && !/^\+\+\+ /')
 if [ -n "$todos" ]; then
   echo "You added these lines. Do what they say, or take them out:"
   echo "$todos"
@@ -73,14 +76,14 @@ older=$(git rev-list --count "$merged..$base")
 if [ "$older" = 0 ]; then base=$merged; fi    # otherwise the goal began with work that is not on main yet
 ```
 
-`PEFLEET_GOAL_TARGET` is the branch that the goal is meant for, such as `main`. If a goal has none, this check counts as broken.
+`PEFLEET_GOAL_TARGET` is the branch that the goal is meant for, such as `main`. If a goal has none, this check counts as broken. It is the local branch, so keep that up to date if workers merge `origin/main`. And once the goal has landed on that branch, nothing is left to find, so use this only in steps before that.
 
 ### When a person has to decide
 
 With `20`, the text is for you and not for the worker. The goal is parked, and `pefleet accept` runs the check again. So the check has to notice that you have agreed, or it says `20` once more. A file is enough for that:
 
 ```bash
-deleted=$(git diff-index --name-only --diff-filter=D "$PEFLEET_GOAL_BASE" -- CHANGELOG.md)
+deleted=$(git diff-index --name-only --diff-filter=D "$PEFLEET_GOAL_BASE" -- :/CHANGELOG.md)
 agreed=$PEFLEET_GOAL_STATE/may-delete-changelog
 if [ -n "$deleted" ] && [ ! -e "$agreed" ]; then
   echo "The goal deletes CHANGELOG.md. If that is right: touch '$agreed', and then use accept."
@@ -115,13 +118,13 @@ pefleet extension run behind --watch
 
 ```python
 #!/usr/bin/env python3
-# Watcher: the branch has everything that is on the branch it is meant for, such as main.
+# Watcher: the branch has everything that is on the branch it is meant for, such as main. This does not fetch.
 # pefleet-needs: python3
 import os, subprocess, sys
-
 def git(*words):  # with check=True, an error of git ends this with 1. pefleet calls that broken, never "fine"
     return subprocess.run(["git", *words], check=True, stdout=subprocess.PIPE).stdout.decode().strip()
 
+if os.environ["PEFLEET_GOAL_STATUS"] == "done": sys.exit(0)  # its work may be merged already
 target = os.environ["PEFLEET_GOAL_TARGET"]
 commit = git("rev-parse", "--verify", "refs/heads/" + target)
 behind = git("rev-list", "--count", "HEAD.." + commit)
@@ -131,9 +134,9 @@ if behind != "0":
     sys.exit(10)  # the worker gets everything after the first line
 ```
 
-If you are on `main` yourself, there is nothing to find. On another one in the main checkout, name it, because [it is compared with itself otherwise](#trying-one): `pefleet extension run behind --watch --base main`.
+It looks at your local `main` and fetches nothing, so if you work with `origin/main`, look at that one after a `git fetch`. If you are on `main` yourself, there is nothing to find. On another one in the main checkout, name it, because [it is compared with itself otherwise](#trying-one): `pefleet extension run behind --watch --base main`.
 
-**The first line of the output is the key, and the rest is the request.** A watcher runs again and again, every 5 minutes by default, and finds the same problem each time. The key tells pefleet that it is the same one: a goal never gets an errand for a key twice. So put into it what makes the problem a new one. Here, this is the commit of `main`, and each new commit there leads to another errand. If that is too often for you, ask for `int(behind) > 20`.
+**The first line of the output is the key, and the rest is the request.** A watcher runs again and again, every 5 minutes by default, and finds the same problem each time. The key tells pefleet that it is the same one: a goal never gets an errand for a key twice. So put into it what makes the problem a new one. Here, this is the commit of `main`, and each new commit there leads to another errand. If that is too often for you, ask for `int(behind) > 20`. Watchers also run for a goal that is done, until `pefleet clean`. This one ends with `0` then, because a merge of its work would look like news on `main`.
 
 To use it, name it in a gate: `"watch": ["behind"]`.
 
@@ -147,13 +150,13 @@ An extension is only a program that reads variables, so you can also call it you
 check=$PWD/.pefleet/extensions/no-todo
 cd "$(mktemp -d)" && git init -q && git commit -q --allow-empty -m begin
 echo "TODO: later" > a.txt && git add a.txt
-PEFLEET_GOAL_BASE=HEAD "$check"; echo $?          # 10
+PEFLEET_GOAL_BASE=HEAD "$check"; echo $?
 git rm -q -f a.txt
-PEFLEET_GOAL_BASE=HEAD "$check"; echo $?          # 0
-PEFLEET_GOAL_BASE=nothing "$check"; echo $?       # neither of them: an error is not "fine"
+PEFLEET_GOAL_BASE=HEAD "$check"; echo $?
+PEFLEET_GOAL_BASE=nothing "$check"; echo $?
 ```
 
-Set every variable that your check reads. pefleet always sets all of them.
+This says `10`, then `0`, and at the end a number that is no answer, because an error must not look like "fine". Set every variable that your check reads. pefleet always sets all of them.
 
 ## Share it
 
@@ -169,13 +172,18 @@ What you have cloned never changes by itself. To update it, look first:
 
 ```bash
 git -C .pefleet/extensions/alice fetch
-git -C .pefleet/extensions/alice diff HEAD FETCH_HEAD          # what is new
-git -C .pefleet/extensions/alice merge --ff-only FETCH_HEAD    # use it
+git -C .pefleet/extensions/alice diff HEAD FETCH_HEAD
 ```
 
-A `git pull` would do this in one step, and a daemon that runs would use programs that nobody has looked at. If the merge is refused, the clone has commits of its own, or the author has rewritten theirs.
+This shows what is new, and the programs are still the old ones. If you agree, use it:
 
-For a whole team, copy the files into `.pefleet-project/extensions/`, also those that you have written yourself, and commit them. Then everybody sees each change with [`pefleet allow`](TEAM.md#sharing-with-a-team) before it counts. A submodule does not work there.
+```bash
+git -C .pefleet/extensions/alice merge --ff-only FETCH_HEAD
+```
+
+A `git pull` would do this in one step, and a daemon that runs would use programs that nobody has looked at. If the merge is refused, you have changed something in the clone, or the author has rewritten their commits.
+
+For a whole team, copy the files into `.pefleet-project/extensions/`, also those that you have written yourself, and commit them. Copy only the files: the `.git` of a clone would make a submodule out of it, and `allow` refuses that. Delete them from your own `.pefleet`, because [yours win](TEAM.md#what-wins). Then everybody sees each change with [`pefleet allow`](TEAM.md#sharing-with-a-team) before it counts.
 
 ## Examples to read
 
@@ -215,7 +223,7 @@ This one gives every failure to the worker, also if `make` is missing. That is f
 | `10` | The worker has something to fix | It gets the output, once. If the check fails again, pefleet parks the goal, or goes on with a warning if `on_fail` is `warn` | It gets an **errand**. The first line of the output is the key, the rest is the request |
 | `20` | A person has to decide | The goal is parked with the output as the reason | You are notified once |
 | `30` | Cannot tell yet | pefleet asks this check again in the next round, but not the ones before it. It parks the goal after 10 rounds | pefleet looks again at the next interval, however often |
-| Other, or `10` without a text | The program itself is broken | The goal is parked, and the worker gets nothing. If the program ran, the reason has the exit code, the file, and the last lines of the standard error, or of the standard output if there is no other | You are notified once. The same goes for `10` without a key or a request |
+| Other, or `10` without a text | The program itself is broken | The goal is parked, and the worker gets nothing. If it ended with another code, the reason has that code, the file, and the last lines of the standard error, or of the standard output if there is no other | You are notified once. The same goes for `10` without a key or a request |
 
 You are notified again about `20` or a broken watcher only after the watcher has answered `0` or sent an errand, or at another gate.
 
@@ -260,13 +268,15 @@ If it uses something that older versions of pefleet do not have, add the version
 ### Trying one
 
 ```bash
-pefleet extension run tests                  # one in extensions/, on your branch and its uncommitted changes
-pefleet extension run ./my-check             # any file
-pefleet extension run tests --goal search    # as a goal would see it now
-pefleet extension run behind --watch         # as a watcher
+pefleet extension run tests
+pefleet extension run ./my-check
+pefleet extension run tests --goal search
+pefleet extension run behind --watch
 ```
 
-This says how the program ended, what it wrote, and what pefleet would do then. It ends with the answer: `0`, `10`, `20` or `30`, or `1` if the program is broken. So a script can use it too. Nothing in the queue, the logs and the state directories changes. **But the program runs for real, with your permissions and without a sandbox**, so read one that somebody else wrote before you try it.
+The first one runs an extension by its name, on your branch and what is not committed there, and the second one any file. The third runs it as the goal `search` would see it now, and the last one as a watcher.
+
+The command says how the program ended, what it wrote, and what pefleet would do then. It ends with the answer: `0`, `10`, `20` or `30`, or `1` if the program is broken. So a script can use it too. Nothing in the queue, the logs and the state directories changes. **But the program runs for real, with your permissions and without a sandbox**, so read one that somebody else wrote before you try it.
 
 - **What it is compared with:** the place where your branch has left `PEFLEET_BASE`. By default, this is the branch of the main checkout. So if you have switched the main checkout to a branch of yours, that one is compared with itself, and only what is not committed is left. Name the other one then: `--base main`. `PEFLEET_GOAL_TARGET` is the branch that it is compared with.
 - **New files:** git does not show a file in a difference before you have used `git add`. The output names such files. In a goal, everything is committed.

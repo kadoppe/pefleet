@@ -4,7 +4,8 @@
 import os, subprocess, sys
 
 # What has changed since the goal began. Unlike `git diff`, this does not depend on anybody's settings for git.
-command = ["git", "diff-index", "-p", os.environ["PEFLEET_GOAL_BASE"], "--"]
+# With -M, a file with a new name is no new file, and with -a, git shows what it would only call binary.
+command = ["git", "diff-index", "-p", "-M", "-a", os.environ["PEFLEET_GOAL_BASE"], "--"]
 # With check=True, an error of git ends this with 1. pefleet calls that broken, never "fine".
 diff = subprocess.run(command, check=True, stdout=subprocess.PIPE).stdout.decode(errors="replace")
 new = [line for line in diff.split("\n") if line.startswith("+") and not line.startswith("+++ ")]
