@@ -1959,3 +1959,17 @@ fn what_git_does_not_say_in_time_nobody_can_foresee() {
         assert_eq!(found, Look::Unclear(why).into(), "{question}");
     }
 }
+
+/// Otherwise a person would be told to delete it, only because git is slow there.
+#[test]
+fn no_answer_about_an_unfinished_worktree_is_no_obstacle() {
+    let mut f = fixture();
+    let (wt, spec) = (f.root.join("a"), f.spec("a"));
+    let place = wt.to_str().unwrap();
+    f.on_main(&["worktree", "add", "-q", "-b", "pefleet/a", place]);
+    f.on_main(&["worktree", "lock", "--reason", UNFINISHED, place]);
+    assert!(matches!(f.foresee(&spec).start, Look::Fine(_)));
+    f.worktrees.git = busy_git(&f, "status --porcelain", "sleep 60");
+    let found = f.worktrees.foresee(&spec, &f.probe(1));
+    assert!(matches!(found.start, Look::Unclear(_)), "{found:?}");
+}

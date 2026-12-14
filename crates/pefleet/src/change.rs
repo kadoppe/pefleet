@@ -14,7 +14,6 @@ use crate::options::{
     pipeline_file, read_pipeline, separated, text_from, told, until_option,
 };
 use crate::place::logical;
-use crate::scratch::Scratch;
 use crate::settings::Settings;
 
 const USAGE: &str = "usage: change <id> [--after a,b@STEP]... [--not-after a,b]... [--first | --ahead-of ID] [--prompt TEXT | --prompt-file FILE] [--pipeline NAME]";
@@ -148,11 +147,8 @@ fn start(engine: &Engine, id: &str) -> Result<Option<String>, Failure> {
     let cwd = logical(&settings.cwd.join(goal.text("cwd").unwrap_or(".")));
     let spec = launch::spec(settings, &queue, goal, cwd);
     // This asks git, so nobody has to wait for it: the change is made, and the lock is gone.
-    let Ok(scratch) = Scratch::new("change") else {
-        return Ok(None);
-    };
     let probe = Probe {
-        scratch: scratch.path(),
+        scratch: &std::env::temp_dir(),
         limit: settings.git_limit,
         stop: None,
     };

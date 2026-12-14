@@ -17,6 +17,14 @@ type PerGoal<'a> = dyn Fn(&Value, &str, &mut Vec<String>) -> Result<(), String> 
 /// The problems of a queue, one per line. Fails on values that are too far from what is expected to say
 /// anything about them.
 pub fn problems(queue: &Value) -> Result<Vec<String>, String> {
+    // Names and other values can come from a pipeline that nobody has looked at.
+    match found(queue) {
+        Ok(lines) => Ok(lines.iter().map(|line| visible(line)).collect()),
+        Err(why) => Err(visible(&why)),
+    }
+}
+
+fn found(queue: &Value) -> Result<Vec<String>, String> {
     check_version(queue)?;
     let goals = each(field(queue, "goals")?)?;
     let ids = goals
@@ -126,8 +134,7 @@ pub fn problems(queue: &Value) -> Result<Vec<String>, String> {
     })?);
     out.extend(all(&step_problems)?);
     out.extend(cycle(&goals)?);
-    // Names and other values can come from a pipeline that nobody has looked at.
-    Ok(out.iter().map(|line| visible(line)).collect())
+    Ok(out)
 }
 
 fn step_problems(goal: &Value, id: &str, out: &mut Vec<String>) -> Result<(), String> {

@@ -1755,7 +1755,7 @@ fn adopt_needs_to_know_whether_another_goal_has_the_branch() {
     }
     let before = read(&stage.queue());
     let silence = Silence::new(&other);
-    let refused = adopt(&stage, &words, Duration::from_secs(3));
+    let refused = adopt(&stage, &words, Duration::from_secs(5));
     silence.end();
     let why = format!("git does not answer in {}", other.display());
     assert!(

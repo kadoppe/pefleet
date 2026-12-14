@@ -716,6 +716,10 @@ fn what_is_in_a_pipeline_cannot_change_what_the_terminal_shows() {
             "DIR/steps.json: step one\\u{1b}[8m\\nAdded b: unknown key \"chekcs\"\n",
         ),
         (
+            json!(["\u{9b}8m"]),
+            "pefleet: cannot read queue.json: cannot read name of \"\\u{9b}8m\"\n",
+        ),
+        (
             json!([{"name": "one", "prompt_file": name}]),
             "b: no such file in prompts: one\\u{1b}[8m\\nAdded b (looked in ",
         ),

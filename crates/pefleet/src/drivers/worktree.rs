@@ -85,8 +85,12 @@ impl Worktrees {
         }
     }
 
+    /// git with a time limit. In a [`Worktrees::patient`], that is its own, so that it also hears of a missing answer.
     fn for_questions(&self) -> Program {
-        self.git.within(self.limit, &self.scratch)
+        match self.git.patience {
+            Some(_) => self.git.clone(),
+            None => self.git.within(self.limit, &self.scratch),
+        }
     }
 
     /// Both outputs of git in a directory, and whether it succeeded.
@@ -1268,7 +1272,11 @@ impl Workspace for Worktrees {
     /// A worktree that is gone, and that git does not list any more, counts as removed: pefleet may have
     /// died before it could write that down.
     fn removable(&self, repo: &Path, dir: &Path) -> Result<(), String> {
-        let unfinished = match self.patient(self.limit).unfinished(repo, dir) {
+        let patient = Worktrees {
+            git: self.for_questions(),
+            ..self.clone()
+        };
+        let unfinished = match patient.unfinished(repo, dir) {
             Ok(unfinished) => unfinished,
             Err(why) => return Err(self.loses_nothing(repo, dir, false).err().unwrap_or(why)),
         };

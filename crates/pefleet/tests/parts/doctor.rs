@@ -1196,3 +1196,28 @@ fn a_repository_that_does_not_answer() {
         assert_eq!(some(&text), "", "{text}");
     }
 }
+
+#[test]
+fn the_repository_of_the_queue_does_not_answer() {
+    let stage = Stage::new();
+    repository(&stage.dir);
+    put(&stage, &json!([]));
+    let settings = [
+        ("PEFLEET_AGENT_KIND", "/no/such/claude"),
+        ("PEFLEET_WORKTREE", "1"),
+    ];
+    let mut engine = Engine::new(stage.settings_for_rounds(&settings));
+    engine.settings.git_limit = Duration::from_secs(1);
+    let silence = Silence::new(&stage.dir);
+    let probe = Probe {
+        scratch: &stage.home(),
+        limit: Duration::from_secs(1),
+        stop: None,
+    };
+    let text = doctor::examine(&engine, &probe).text();
+    silence.end();
+    assert!(
+        text.contains("- git did not answer within 1s in "),
+        "{text}"
+    );
+}

@@ -20,7 +20,6 @@ use crate::options::{
     read_steps, separated, text_and_options, text_from, told, until_option, unused, with_terminals,
 };
 use crate::place::{is_same, logical};
-use crate::scratch::Scratch;
 use crate::settings::Settings;
 use crate::stop::Deaf;
 
@@ -596,8 +595,8 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let at = position(&wish)?;
     let asked = asked(&wish)?;
     // What git is asked about the repositories has a limit. One of them can be on a disk that does not answer.
-    let scratch = Scratch::new("adopt")?;
-    let git = settings.git().within(settings.git_limit, scratch.path());
+    let git = settings.git();
+    let git = git.within(settings.git_limit, &std::env::temp_dir());
     let found = find(settings, &git, &wish, at);
     // What was made of a missing answer says nothing.
     need_answers(&git, &settings.goal_dir(wish.cwd)?)?;

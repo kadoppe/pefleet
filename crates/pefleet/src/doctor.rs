@@ -20,7 +20,8 @@ use crate::request::Requests;
 use crate::scratch::Scratch;
 use crate::{allow, conf, daemon, facts, files, launch, queue_check, stop, tracker};
 
-/// How long a terminal, an agent, git or another program may take to answer
+/// How long a terminal, an agent, git or another program may take to answer. What other commands ask git too, such as
+/// whether it ignores the state, has the limit of those.
 const LIMIT: Duration = Duration::from_secs(10);
 
 pub fn run(engine: &Engine) -> Done {
