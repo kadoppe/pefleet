@@ -448,10 +448,7 @@ const AFTER_SEND: Terminals = |settings, backend| full_after(settings, backend, 
 fn tick_in_outage(stage: &Stage, engine: &Engine, then: impl FnOnce()) {
     std::thread::scope(|scope| {
         let round = scope.spawn(|| engine.tick());
-        let start = Instant::now();
-        while notices(stage) == 0 && start.elapsed() < Duration::from_secs(20) {
-            sleep(Duration::from_millis(10));
-        }
+        wait_until_told(stage);
         sleep(Duration::from_millis(500));
         let waits = !round.is_finished();
         then();
@@ -570,7 +567,7 @@ fn a_launch_goes_on_when_the_queue_can_be_read_again() {
     assert_eq!(notices(&stage), 1);
 }
 
-/// A comma that is missing, the queue of a newer pefleet, and a value that no rule can read
+/// A comma that is missing, and the queue of a newer pefleet
 #[test]
 fn rounds_in_which_nothing_can_be_read_are_told_once() {
     let again = "The goals wait until that works again";
@@ -584,19 +581,14 @@ fn rounds_in_which_nothing_can_be_read_are_told_once() {
             "version 2 is of a newer pefleet, and this one knows only 1",
             update,
         ),
-        (
-            "\"status\": \"running\"",
-            "\"status\": \"running\", \"timeout_min\": \"1h\"",
-            "a: timeout_min: not a number",
-            again,
-        ),
     ] {
         let stage = Stage::new();
         add(&stage, "a", &two_steps());
         let engine = engine(&stage);
         engine.tick();
         let sound = read(&stage.queue());
-        let sound = sound.replacen("\"timeout_min\": null,", "", 1);
+        // pefleet would write it without the lines at the end.
+        let sound = sound + "\n\n";
         let broken = sound.replacen(from, to, 1);
         assert_ne!(broken, sound);
         write(&stage.queue(), &broken);
@@ -614,10 +606,72 @@ fn rounds_in_which_nothing_can_be_read_are_told_once() {
         assert_eq!(read(&stage.queue()), broken, "nobody writes to it");
 
         write(&stage.queue(), &sound);
+        engine.look_at_outage();
+        assert_eq!(read(&stage.queue()), sound, "nor right after the repair");
         engine.tick();
         assert_eq!(goal(&stage, "a")["step"], 1, "{}", log(&stage));
         assert!(log(&stage).contains("WARN the queue can be used again after "));
         assert_eq!(notices(&stage), 1);
+    }
+}
+
+/// A person hears of the second one after five minutes at the earliest, but the log has it at once.
+#[test]
+fn an_outage_that_turns_into_another_is_in_the_log() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    let engine = engine(&stage);
+    begin_outage(&stage.home());
+    engine.tick();
+    let sound = read(&stage.queue());
+    let newer = sound.replacen("\"version\": 1", "\"version\": 2", 1);
+    for broken in [sound.replacen(',', "", 1), newer] {
+        write(&stage.queue(), &broken);
+        engine.tick();
+        engine.tick();
+    }
+    end_outage(&stage.home());
+    let log = log(&stage);
+    let errors: Vec<&str> = log.lines().filter(|line| line.contains("ERROR")).collect();
+    assert_eq!(errors.len(), 3, "{log}");
+    for (line, why) in
+        errors
+            .iter()
+            .zip(["cannot write", "expected `,`", "version 2 is of a newer"])
+    {
+        assert!(line.contains(why), "{log}");
+    }
+}
+
+/// The queue breaks after the command has looked at it, and before the first round.
+#[test]
+fn a_daemon_that_begins_without_a_queue_recovers_the_launches_later() {
+    let stage = Stage::new();
+    add(&stage, "a", &two_steps());
+    edit(&stage, "a", json!({"status": "launching"}));
+    let sound = read(&stage.queue());
+    write(&stage.queue(), "{");
+    let (mut engine, stop) = impatient(&stage, |settings, backend| settings.real_terminal(backend));
+    std::thread::scope(|scope| {
+        let daemon = scope.spawn(|| engine.run());
+        wait_until_told(&stage);
+        write(&stage.queue(), &sound);
+        let start = Instant::now();
+        while goal(&stage, "a")["status"] == "launching"
+            && start.elapsed() < Duration::from_secs(10)
+        {
+            sleep(Duration::from_millis(50));
+        }
+        stop.store(true, Ordering::Relaxed);
+        let _ = daemon.join().unwrap();
+    });
+    assert_eq!(goal(&stage, "a")["status"], "park", "{}", log(&stage));
+}
+
+fn wait_until_told(stage: &Stage) {
+    let start = Instant::now();
+    while notices(stage) == 0 && start.elapsed() < Duration::from_secs(20) {
+        sleep(Duration::from_millis(10));
     }
 }
 

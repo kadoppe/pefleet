@@ -88,7 +88,7 @@ Five things hold for all of them:
   whether that works again.
 - **A decision and the change that follows from it happen in one write.** A person or another process may
   act on the same goal at any moment.
-- **In a round, the queue is read with `Engine::read`,** or with `Engine::look`, and not from the `Store`. If it cannot be
+- **In a round, the queue is read with `Engine::read`,** or with `Engine::look`, and not from the `Store`, wherever somebody would hear of a failure. If it cannot be
   read, they look again a moment later, because somebody may be saving it. Only after that does a person hear of it, once.
 - **An answer waits until it can be written.** If the queue cannot be read or written, `Engine::ask` tries again
   as long as it takes, without the lock, and finds the facts out anew. `Event::is_answer` says for which events.

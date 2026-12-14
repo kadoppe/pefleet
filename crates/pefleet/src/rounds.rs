@@ -14,7 +14,7 @@ use pefleet_kernel::{Effect, Event, Goal, Over, Queue, Status, What};
 use crate::chain::{Chain, contain, said};
 use crate::checks::Locks;
 use crate::drivers::Presence;
-use crate::engine::{Engine, Failure, now, write_entry};
+use crate::engine::{Engine, Failure, Refused, now, write_entry};
 use crate::project::{self, Standing};
 use crate::settings::Settings;
 use crate::tidy::{self, Pass, Staying};
@@ -99,13 +99,17 @@ impl Engine {
     /// The queue, or nothing to do if it cannot be read. A person hears of that once, and the next step of the round
     /// tries again.
     pub(crate) fn look(&self) -> Option<Queue> {
-        let queue = self.read_usable();
-        if let Err(why) = &queue
-            && !self.settings.stopped()
-        {
-            self.tell_outage(why);
+        match self.read() {
+            Ok(queue) => Some(queue),
+            Err(refused) => {
+                if let Refused::NoQueue(why) = refused
+                    && !self.settings.stopped()
+                {
+                    self.tell_outage(&why);
+                }
+                None
+            }
         }
-        queue.ok()
     }
 
     /// Handle every goal that is like this now. Tells whether there was one.
@@ -328,11 +332,20 @@ impl Engine {
         ended
     }
 
-    fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
-        // Nobody knows whether the last process has sent the prompt.
+    /// Nobody knows whether the last process has sent the prompt. False if the queue cannot be read yet: no other part
+    /// of a round looks at such a goal.
+    fn recover_launches(&self) -> bool {
+        if self.look().is_none() {
+            return false;
+        }
         self.each(is_launching, "recovering the launch", |id| {
             self.recover(id, is_launching)
         });
+        true
+    }
+
+    fn rounds(&self, post: &daemon::Post) -> Result<(), Failure> {
+        let mut recovered = self.recover_launches();
         let seconds = self.settings.values().get("PEFLEET_TICK_SECS");
         let seconds = seconds.map(|text| text.to_string_lossy());
         self.log(&format!(
@@ -359,6 +372,7 @@ impl Engine {
                 if post.is_lost() {
                     continue;
                 }
+                recovered = recovered || self.recover_launches();
                 cut = self.tick();
                 if post.is_lost() {
                     continue;

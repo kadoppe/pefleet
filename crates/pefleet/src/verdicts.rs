@@ -139,10 +139,12 @@ fn apply_one(engine: &Engine, dir: &Path, name: &str) -> Chain<()> {
         Err(Halt::Refused(refusal)) if refusal.kind == Kind::Wait && put_back() => {}
         Err(Halt::Refused(refusal)) => {
             // Was it the verdict, or is another goal damaged? Then it counts once that is repaired.
-            if let Err(why) = engine.read_usable()
+            let queue = engine.read().map_err(Halt::from);
+            let usable = queue.and_then(|queue| Ok(queue.check_usable()?));
+            if let Err(halt) = usable
                 && put_back()
             {
-                return Err(Halt::NoQueue(why));
+                return Err(halt);
             }
             ignore(engine, &claimed, name, &refusal.text);
         }

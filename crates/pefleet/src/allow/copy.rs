@@ -182,6 +182,7 @@ impl Copy {
             .map(|(_, name)| format!("{path}: a file outside of the directory: {}", shown(&name)));
         // `add` would refuse the pipeline, and then everybody would hear of it only after allowing it.
         let unknown = unknown_keys(steps).into_iter().map(|why| {
+            let why = shown(&why);
             format!("{path}: {why}. Such a key is misspelled, or needs a newer pefleet")
         });
         outside.chain(unknown).collect()
