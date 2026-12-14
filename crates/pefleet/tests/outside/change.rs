@@ -46,6 +46,8 @@ fn the_goal_that_is_put_first_starts_next() {
         }
         s.behave("a", "working");
         s.run("tick");
+        let history = || fs::read_to_string(s.home().join("history.jsonl")).unwrap();
+        let before = history();
         let said = s.run("change c --first");
         assert!(said.contains("c is now ahead of a, b"), "{said}");
         // Another one is added ahead of both, twice in a row for b.
@@ -55,6 +57,7 @@ fn the_goal_that_is_put_first_starts_next() {
             "{said}"
         );
         s.run("change c --ahead-of d");
+        assert_eq!(history(), before, "another place is no move");
 
         s.behave("c", "working");
         s.finish("a");
