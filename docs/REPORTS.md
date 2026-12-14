@@ -53,7 +53,111 @@ For other programs, `times --json` and `times <id> --json` print one JSON object
 
 `working`, `waiting`, `parked`, `gate` and `errand` add up to all the time that was recorded. These keys keep their meaning. Later versions can add keys, and values of `state`, so ignore what you do not know. Read this and not `times` in `queue.json`, whose form can change.
 
-`.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. [`pefleet state`](#the-whole-queue-for-other-programs) shows it. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
+`.pefleet/history.jsonl` keeps the past itself: a line whenever a goal comes to another step or state, a check asks for a fix, or a daemon starts or ends. It also knows goals that you have removed. [`pefleet state`](#the-whole-queue-for-other-programs) shows it, and [`pefleet insights`](#finding-the-bottleneck) says what follows from it. Later versions can add keys and events. There are no prompts or other texts in it. pefleet never shortens it. With about 300 moves a day, it grows by about 25 MB a year. You can delete it at any time, and lose only the past.
+
+## Finding the bottleneck
+
+`times` is about single goals. `insights` looks at a period and says what goals under way waited for, and who had it:
+
+```text
+$ pefleet insights --since "2026-12-13 20:28" --until "2026-12-13 21:57:46"
+1h29m, 9 goals done after `land`, 5 after `await-review`
+
+GOALS UNDER WAY WAITED FOR       TIME    GOALS
+suite, while step suite used it  53m51s  11
+suite, while step land used it   27m19s  8
+a slot                           21m50s  6
+other                            1m10s   -
+total                            1h44m   14     in line: 1 at the start, 3 at the end of this time
+
+SLOTS   all taken 98% of the time (limit 4, 5, 6): impl 49%, design 39%, suite 6%, land 6%
+PERSON  1h18m at gates, 49m09s parked. Goals under way waited 26s for what parked goals held
+
+TRY
+- Drop the step suite. land has all of its resources and checks, and suite has changed no commit in 10 of 10 runs.
+  Then an error shows only in land, after the steps in between. Look whether a later request needs what suite writes.
+- Set "past_limit": true for the step land. Goals waited 21m20s before it for nothing but a slot.
+  Then one more goal can work at a time.
+
+NOT NOW
+- A higher PEFLEET_MAX_PARALLEL: goals under way already wait, and more of them would join the line.
+```
+
+`--since` and `--until` take a time ago (`30m`, `3h`, `7d`) or a local time, with or without seconds. Without them, it is about the last 24 hours. Choose a period in which you worked as usual: at night, the answer is nearly always a person. It changes nothing, takes no lock and asks no terminal.
+
+- **The minutes of goals are added up.** If two goals wait for the same at once, they count twice.
+- **A goal under way has started and is not done.** Those that have not started do not count as waiting, because a long list of plans is no bottleneck. So this does not show whom a goal at a gate held up that others come `after`.
+- **A goal waits for the first of its resources that another goal had,** or that had no [place](CONCEPTS.md#several-places) left, and otherwise for a slot if all were taken. Causes that were too small for a line are in `other`, and so is the time until the next round, while a goal kept clear for one ahead of it, or while no daemon ran. A goal at a gate with `hold` counts as having no resources, so what waits for it is in `other` too. `--json` has all of them.
+- **SLOTS** says what the workers were used for, and not what others waited for. The step with the most work is often not the one that holds things up.
+- **PERSON** also says for how long nobody worked while goals were at gates or parked, if that was ten minutes or more. Gates that open by themselves with `approve_if` are in it. So is the time after a daemon was killed, until the next one starts.
+- **AGAIN** is there if a check often asked for a fix in the same step, or goals were often sent back from one.
+
+**These numbers say what happened, and not how much time a change would save.** Whoever no longer waits for one thing may wait for the next. There is no suggestion about people, parked goals and checks, because only you know the reasons. These are the suggestions, and the first two go away once no goal needs them any more:
+
+| Suggestion | When | What can be wrong with it |
+|---|---|---|
+| Drop a step | Others waited for it, it hardly ever changed the commit, and a later step has all of its resources and checks | A step can be there for something that no key shows |
+| `past_limit` for the last step | Goals waited before it although its resources were free | One more worker at a time |
+| A higher limit | All slots were taken for most of the time, others were ready, and goals under way hardly waited | Others count as ready if those that they come `after` are done, also if their resources are taken. And the numbers do not show what the limit protects: your tokens, the machine and your own time |
+| No higher limit now | All slots were taken, but goals under way waited a lot | If they waited only for slots, a higher limit does help them |
+
+If the limit was `0` for a while, there is no suggestion about slots. If it cannot tell, it says why: nothing is recorded for that time, too few goals moved, or lines are missing for too much of it, for example because an older pefleet ran. After a change, look at a later period with the same command. Change one thing at a time, and give it some days. [The design](PATTERN.md#what-holds-up-the-others) has more.
+
+**`insights` or `BOTTLENECK` in `top`?** `top`, and `bottleneck` in [`state`](#the-whole-queue-for-other-programs), answer "What holds up most of the goals in line at this moment?" There, goals that have not started count too, and pefleet goes on from holder to holder up to the last one. `insights` answers "What did goals under way wait for in this period?", with the goal that had it at that moment. It names no single bottleneck, because there can be several in a day.
+
+### For other programs
+
+`insights --json` prints one JSON object on one line, here spread out and shortened:
+
+```json
+{"from":1797161280,"to":1797166666,"complete":true,"why_not":null,"moved":24,"known_secs":40786,"unknown_secs":0,
+ "limits":[{"at":1797161280,"limit":4}],"done":[{"goal":"search","at":1797161913,"last_step":"land"}],
+ "waiting":[{"before":"land","kind":"resource","name":"suite","used_by":"suite","holder":"working","slots_full":true,"secs":1797,"goals":["tags"]}],
+ "in_line":{"start":1,"end":3},"slots":{"full_secs":5259,"ready_secs":null},"person":{"gate_secs":4736,"parked_secs":2949,"alone_secs":0},
+ "steps":[{"step":"suite","working":1610,"held":{"suite":1610},"passed":10,"same_commit":10,"fixes":[],"sent_back":0}],
+ "suggestions":[{"kind":"drop_step","step":"suite","repeated_by":"land"}]}
+```
+
+All times are in seconds since 1970, and durations in seconds. Those of several goals at once are added up.
+
+| Key | Meaning |
+|---|---|
+| `from`, `to` | The period. If the history begins later than you asked, `from` is its beginning |
+| `complete` | `false` if it is not known for every moment where the goals under way were, or if nothing is recorded. A goal that is gone from the queue without a line, for example because an older pefleet removed it, does not count from its last line on, and does not change this |
+| `why_not` | Why there are no suggestions, whatever the numbers are: `no_history`, `few_goals` (fewer than 5 moved) or `holes` (too much time is unknown). Otherwise `null` |
+| `moved` | How many goals came to another step or state |
+| `known_secs`, `unknown_secs` | The time of goals under way for which it is known where they were, and the one for which it is not |
+| `limits` | `limit` of goals at once when the period began, and each other one with the time `at` which a daemon began with it |
+| `done` | The goals that got done, with `goal`, `at` and `last_step`. Not those that a person has set to `done` before they started |
+| `waiting` | What goals under way waited for, the largest first. Each combination is there, also a short one |
+| `in_line` | How many goals under way waited at the `start` and at the `end` |
+| `slots` | `full_secs` is how long all slots were taken, and `ready_secs` the part of it in which other goals had not started although those that they come `after` were done. Their resources may have been taken. `null` if that is not known for all of it. A goal that you add counts only from the next move of any goal on |
+| `person` | `gate_secs` and `parked_secs` are the time of goals at gates and of parked ones. `alone_secs` is how long nobody worked although a daemon ran, while a goal was at a gate or parked. A daemon that was killed counts as running until the next one starts |
+| `steps` | The steps at which goals were, see below |
+| `suggestions` | `kind` is `drop_step` (`step`, and `repeated_by` is the later one), `past_limit` (`step`), `raise_limit` (`limit` is the one at the end of the period) or `keep_limit` (the same). The last one says what not to do |
+
+In `waiting`:
+
+| Key | Meaning |
+|---|---|
+| `before` | The step that the goals waited to begin |
+| `kind`, `name` | `resource` with its name, `slot` or `other`. `name` is `null` for the last two |
+| `used_by`, `holder` | The step of the goal that had the resource, and whether that was `working`, on an `errand` or `parked`. If several had it, the one that had been there longest. Otherwise `null` |
+| `slots_full` | Whether all slots were taken as well |
+| `secs`, `goals` | How long, and which goals |
+
+In `steps`:
+
+| Key | Meaning |
+|---|---|
+| `step` | The name. Steps with the same name in different pipelines count together |
+| `working` | As in [`times --json`](#where-the-time-goes) |
+| `held` | For each resource, how long goals at this step had it, also parked ones unless `PEFLEET_PARK_HOLDS` is `0` |
+| `passed`, `same_commit` | How many visits led on to the next step, and in how many of them the commit was the same before and after. Only those count for which both are recorded. That is never so for the first step and the last one, nor after a rejection |
+| `fixes` | Each `check` that asked for a fix here, and how many `times` |
+| `sent_back` | How often a goal was sent back from here |
+
+These keys keep their meaning, and all of them are always there. Later versions can add keys, and values of `why_not`, `kind` and `holder`, so ignore what you do not know. What is missing in the history stays unknown: whether a goal at a gate with `hold` kept its resources, whether parked goals held theirs (today's setting counts), and changes of prompts, checks and pipelines. The numbers from which on there is a line or a suggestion can change.
 
 ## The queue on the whole screen
 
@@ -136,7 +240,7 @@ A goal has these keys:
 | `worker` | `name` and `terminal` of the worker, whether or not it still runs. `null` if there has been none or the goal is done. `look` is always `null` in this version |
 | `commands`, `diff` | Always `[]` and `null` in this version |
 
-There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it.
+There is a `bottleneck` if at least three goals wait for the same in the end, these are more than half of those in line, and three of them have waited for five minutes. For this, pefleet goes from each goal to the one that holds what it needs, and on to what that one waits for. `kind` is `resource` (a goal at work has the one in `name`), `person` (the goal in `name` needs one, or its worker is at a dialog) or `slot`. `goals` are those that wait, and `since` is when the third of them began to. Goals that come after others do not count, because that is how you planned it. This is about the present. [`insights`](#finding-the-bottleneck) is about a period.
 
 These keys keep their meaning, and all of them are always there, also if there is nothing to say. Later versions can add keys, and values of `kind`, `why`, `state`, `event` and `busy_with`, so ignore what you do not know. The wording of texts and the order of `goals` can change.
 
