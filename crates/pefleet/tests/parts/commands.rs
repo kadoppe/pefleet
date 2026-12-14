@@ -660,3 +660,41 @@ fn opened_does_not_pass_over_what_it_cannot_read() {
         assert_eq!(ask(&stage, &["opened"]), (Some(1), said));
     }
 }
+
+/// Otherwise the goal would start from a base `--first`, and not be put first.
+#[test]
+fn an_option_is_no_value_of_the_one_before_it() {
+    let stage = Stage::new();
+    put(
+        &stage,
+        &json!([
+            {"id": "new", "prompt": "x", "status": "pending"},
+            {"id": "gate", "prompt": "x", "status": "gate"},
+        ]),
+    );
+    let before = read(&stage.queue());
+    for (words, option) in [
+        ("add b x --base --first", "--base"),
+        ("add b x --setup --ask-person", "--setup"),
+        ("add b x --after --base main", "--after"),
+        ("add b --prompt-file --first", "--prompt-file"),
+        ("add b x --ahead-of --ask-person", "--ahead-of"),
+        ("adopt b x --branch --at one", "--branch"),
+        ("change new --prompt --first", "--prompt"),
+        ("reject gate x --to --prompt-file", "--to"),
+        ("wait --timeout-min --json", "--timeout-min"),
+    ] {
+        let words: Vec<&str> = words.split(' ').collect();
+        let (code, said) = ask(&stage, &words);
+        let why = format!("pefleet: unknown option, or one without a value: {option}\n");
+        assert!(said.starts_with(&why), "{words:?}: {said}");
+        assert_eq!(code, Some(1), "{words:?}");
+    }
+    assert_eq!(read(&stage.queue()), before);
+
+    // These are for the agent, and begin like this.
+    let words = ["add", "b", "x", "--agent-args", "--verbose", "--first"];
+    assert_eq!(ask(&stage, &words).0, Some(0));
+    let queue: Value = serde_json::from_str(&read(&stage.queue())).unwrap();
+    assert_eq!(queue["goals"][0]["agent_args"], "--verbose");
+}

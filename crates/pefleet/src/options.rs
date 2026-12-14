@@ -108,6 +108,9 @@ const REPEATABLE: [&str; 6] = [
     "--asked",
 ];
 
+/// The options whose value is made of options itself. They are for another program, so they can look like any of ours.
+const WITH_OPTIONS: [&str; 1] = ["--agent-args"];
+
 /// The options of a command. Each has a value, except for those that are read with [`Options::flag`].
 pub struct Options<'a> {
     words: VecDeque<&'a str>,
@@ -151,7 +154,7 @@ impl<'a> Options<'a> {
         Ok(true)
     }
 
-    /// Refuse an option that nothing comes after.
+    /// Refuse an option that nothing comes after, or only another option.
     pub fn without_value<T>(&self, option: &str) -> Result<T, Failure> {
         let usage = with_terminals(self.usage);
         told(format!(
@@ -159,11 +162,14 @@ impl<'a> Options<'a> {
         ))
     }
 
-    /// The value after an option. A second one must not silently replace the first.
+    /// The value after an option. A second one must not silently replace the first, and the next option is none.
     pub fn value_of(&mut self, option: &'a str) -> Result<&'a str, Failure> {
         let Some(value) = self.pop() else {
             return self.without_value(option);
         };
+        if is_option(value) && !WITH_OPTIONS.contains(&option) {
+            return self.without_value(option);
+        }
         if self.given.contains(&option) && !REPEATABLE.contains(&option) {
             return told(format!("option given twice: {option}"));
         }
@@ -185,7 +191,7 @@ pub const PROMPT_FILE: &str = "--prompt-file";
 
 /// Is all of this an option, such as `-h`, `--force` or `--to=impl`? Not every language has blanks between its words, so
 /// a name has only the characters that names of options have.
-pub fn is_option(word: &str) -> bool {
+fn is_option(word: &str) -> bool {
     let name = word.strip_prefix("--").or_else(|| word.strip_prefix('-'));
     let (name, value) = name.map_or(("", ""), |it| it.split_once('=').unwrap_or((it, "")));
     name.starts_with(|c: char| c.is_ascii_alphabetic())
