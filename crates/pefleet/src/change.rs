@@ -30,8 +30,12 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         if pipeline.is_none() {
             return Ok(());
         }
-        let known = files::missing(settings, engine.store.read()?.goal(&id));
-        let mut missing = files::missing(settings, queue.goal(&id));
+        let missing = |queue: &Queue| -> Vec<String> {
+            let missing = files::missing(settings, queue.goal(&id)).into_iter();
+            missing.map(|flaw| flaw.to_string()).collect()
+        };
+        let known = missing(&engine.store.read()?);
+        let mut missing = missing(queue);
         missing.retain(|line| !known.contains(line));
         if missing.is_empty() {
             return Ok(());

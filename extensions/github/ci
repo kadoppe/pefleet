@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# pefleet-needs: jq gh
 # Watcher: did a check fail on an open pull request of the goal? Needs the prs.json of github/pr.
+# pefleet-needs: jq gh
 #   PEFLEET_GITHUB_CI_IGNORE   extended regular expression for the names of checks that do not matter.
 #                              Empty: all matter. Waits for a check that never finishes unless it is ignored
 set -uo pipefail

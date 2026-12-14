@@ -9,7 +9,7 @@ use std::time::Duration;
 use common::{DAY, Session, Temp, script, time, usage, write};
 use pefleet::drivers::claude::ClaudeCode;
 use pefleet::drivers::program::Program;
-use pefleet::drivers::{Background, Found, Harness, LaunchSpec, Request, Tokens};
+use pefleet::drivers::{Act, Background, Call, Found, Harness, LaunchSpec, Mark, Request, Tokens};
 use serde_json::json;
 
 fn claude(projects: &Path) -> ClaudeCode {
@@ -164,6 +164,80 @@ fn calls_without_a_result_are_open() {
 }
 
 #[test]
+fn a_request_without_an_answer_waits_for_the_model() {
+    let t = Temp::new();
+    let claude = claude(&t);
+    let file = t.join("s.jsonl");
+    let waits = |session: &Session| {
+        write(&file, &session.text());
+        claude.awaits_model(&file)
+    };
+    let before = || {
+        Session::new(1, "0a1b")
+            .calls(2, "t1", "Read", json!({}))
+            .answers(3, "t1", json!({}))
+    };
+    assert!(!waits(&before()), "a version that records no requests");
+    let asked = || before().asks(4);
+    assert!(waits(&asked()));
+
+    // What comes while the model works, also a nudge
+    let meanwhile = asked()
+        .has(json!({"type": "data-flow-records"}))
+        .has(json!({"type": "attachment", "timestamp": "2026-12-13T00:00:05.000Z"}))
+        .has(json!({"type": "pr-link", "timestamp": "2026-12-13T00:00:05.000Z"}))
+        .notifies(400, "b1");
+    assert!(waits(&meanwhile));
+    // The answer is written late, with the time at which it came.
+    assert!(!waits(&meanwhile.says(5, "done")));
+    // Bookkeeping after an answer has similar names.
+    let books = json!({"type": "api-request-blob"});
+    assert!(!waits(&asked().says(5, "done").has(books)));
+
+    let message = |time: &str, text: &str| {
+        json!({"type": "user", "timestamp": time, "message": {"role": "user", "content": [
+            {"type": "text", "text": text}]}})
+    };
+    let interrupted = message("2026-12-13T00:00:04.500Z", "[Request interrupted by user]");
+    assert!(!waits(&asked().has(interrupted.clone())));
+    // Older versions write the prompt after its request.
+    let prompt = message("2026-12-13T00:00:03.990Z", "go on");
+    assert!(waits(&asked().has(prompt.clone())));
+    assert!(!waits(&asked().has(interrupted).has(prompt)));
+    let without_a_time = json!({"type": "user", "message": {"role": "user", "content": "?"}});
+    assert!(!waits(&asked().has(without_a_time)));
+    let over = json!({"type": "system", "subtype": "turn_duration"});
+    assert!(!waits(&asked().has(over)));
+    assert!(!waits(&asked().keeps_books(10)), "only the end is read");
+    assert!(!claude.awaits_model(&t.join("gone.jsonl")));
+}
+
+#[test]
+fn a_request_of_a_subagent_is_not_one_of_the_worker() {
+    let t = Temp::new();
+    let claude = claude(&t);
+    let file = t.join("s.jsonl");
+    let session = || Session::new(1, "0a1b").says(2, "done");
+    write(&file, &session().text());
+    let subagent = Session::new(3, "0a1b").asks(4).text();
+    write(&t.join("s/subagents/agent-1.jsonl"), &subagent);
+    assert!(!claude.awaits_model(&file));
+
+    for mark in [json!({"isSidechain": true}), json!({"agentId": "g1"})] {
+        let of_subagent = |kind: &str| {
+            let mut record = mark.clone();
+            record["type"] = json!(kind);
+            record
+        };
+        write(&file, &session().has(of_subagent("api-request")).text());
+        assert!(!claude.awaits_model(&file), "{mark}");
+        let asked = session().asks(5).has(of_subagent("assistant"));
+        write(&file, &asked.text());
+        assert!(claude.awaits_model(&file), "{mark}");
+    }
+}
+
+#[test]
 fn last_lines_of_a_long_session() {
     let t = Temp::new();
     let claude = claude(&t);
@@ -177,6 +251,119 @@ fn last_lines_of_a_long_session() {
     let mut tools: Vec<String> = (1..=10).map(|n| format!("T{n}")).collect();
     tools.sort();
     assert_eq!(claude.open_calls(&file), tools);
+}
+
+fn said(at: i64) -> Act {
+    Act {
+        at: DAY + at,
+        ..Act::default()
+    }
+}
+
+fn called(at: i64, id: &str, tool: &str, text: Option<&str>) -> Act {
+    let call = Call {
+        id: id.into(),
+        tool: tool.into(),
+        text: text.map(String::from),
+    };
+    Act {
+        calls: vec![call],
+        ..said(at)
+    }
+}
+
+fn answered(at: i64, id: &str) -> Act {
+    Act {
+        results: vec![id.into()],
+        ..said(at)
+    }
+}
+
+#[test]
+fn activity_has_every_message_call_and_result_once() {
+    let t = Temp::new();
+    let claude = claude(&t);
+    let file = t.join("s.jsonl");
+    let session = Session::new(1, "0a1b")
+        .calls(2, "t1", "Bash", json!({"command": "make"}))
+        .answers(4, "t1", json!({}))
+        .notifies(5, "b1")
+        .keeps_books(1);
+    let next = Session(Vec::new()).says(6, "a → b").text();
+    // In the middle of a character
+    let half = next.find('→').unwrap() + 1;
+    let begun = [session.text().as_bytes(), &next.as_bytes()[..half]].concat();
+    fs::write(&file, begun).unwrap();
+    let subagent = t.join("s/subagents/agent-1.jsonl");
+    let of_subagent = Session::new(3, "0a1b");
+    write(&subagent, &of_subagent.text());
+
+    let (acts, mark) = claude.activity(&file, Mark::default(), false);
+    let expected = [
+        said(1),
+        called(2, "t1", "bash", None),
+        said(3),
+        answered(4, "t1"),
+    ];
+    assert_eq!(acts, expected);
+
+    // Nothing new until the line has its end
+    assert_eq!(
+        claude.activity(&file, mark.clone(), false),
+        (vec![], mark.clone())
+    );
+    write(&file, &(session.text() + &next));
+    write(&subagent, &of_subagent.says(7, "found").text());
+    let (acts, mark) = claude.activity(&file, mark, false);
+    assert_eq!(acts, [said(6), said(7)]);
+
+    // Another file with the same name
+    write(&file, &Session::new(8, "0a1b").text());
+    assert_eq!(claude.activity(&file, mark, false).0, [said(8)]);
+    let gone = claude.activity(&t.join("gone.jsonl"), Mark::default(), false);
+    assert_eq!(gone, (vec![], Mark::default()));
+}
+
+#[test]
+fn a_call_says_what_it_is_for_only_if_asked() {
+    let t = Temp::new();
+    let claude = claude(&t);
+    let file = t.join("s.jsonl");
+    let long = "é".repeat(300);
+    let inputs = [
+        (
+            json!({"command": "make test", "description": "Run the tests"}),
+            Some("Run the tests"),
+        ),
+        (
+            json!({"command": "make\n  test", "description": ""}),
+            Some("make test"),
+        ),
+        (
+            json!({"file_path": "/a/b", "content": "SECRET"}),
+            Some("/a/b"),
+        ),
+        (
+            json!({"pattern": "fn main", "path": "src"}),
+            Some("fn main"),
+        ),
+        (json!({"command": long}), Some(&long[..400])),
+        // Nobody knows what is in there.
+        (json!({"prompt": "SECRET"}), None),
+    ];
+    let mut session = Session(Vec::new());
+    for (input, _) in &inputs {
+        session = session.calls(1, "t", "Tool", input.clone());
+    }
+    write(&file, &session.text());
+    let texts = |wanted| {
+        let (acts, _) = claude.activity(&file, Mark::default(), wanted);
+        let calls = acts.into_iter().flat_map(|act| act.calls);
+        calls.map(|call| call.text).collect::<Vec<_>>()
+    };
+    let expected = inputs.iter().map(|(_, text)| text.map(String::from));
+    assert_eq!(texts(true), expected.collect::<Vec<_>>());
+    assert_eq!(texts(false), vec![None; inputs.len()]);
 }
 
 #[test]

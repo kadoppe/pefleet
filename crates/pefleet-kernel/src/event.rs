@@ -382,7 +382,10 @@ pub struct Facts {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Worker {
+    /// There is none, and the terminal says so.
     Gone,
+    /// The terminal did not say whether there is one. Nothing follows from that.
+    NoAnswer,
     Idle,
     Done,
     Working,
@@ -417,6 +420,9 @@ pub struct Transcript {
     /// Does an agent run in the background?
     #[serde(default)]
     pub agents: bool,
+    /// Has the worker asked its model for something, without an answer so far?
+    #[serde(default)]
+    pub model: bool,
 }
 
 /// What the worker has written in the agreed format, with the token of its current request. The last line counts.

@@ -66,11 +66,8 @@ pub fn problems(queue: &Value) -> Result<Vec<String>, String> {
     })?);
     out.extend(all(&|goal, id, out| {
         let backend = get(goal, "backend");
-        if has(goal, "backend")
-            && !["herdr", "rex", "tmux"]
-                .iter()
-                .any(|known| backend == *known)
-        {
+        // Whether there is such a terminal is for the caller to find out.
+        if has(goal, "backend") && backend.as_str().is_none_or(str::is_empty) {
             out.push(format!("{id}: invalid backend: {}", text(backend)));
         }
         Ok(())

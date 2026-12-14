@@ -478,6 +478,54 @@
     "refuse": {"kind": "no", "text": "another goal holds resources that n would hold from now on: api, db"}
   },
   {
+    "name": "two other goals hold both places that the resource has",
+    "config": {"places": {"db": 2}},
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "running", "resources": ["db"]},
+        {"id": "b", "prompt": "do b", "status": "park", "resources": ["db"]}
+      ]
+    },
+    "event": {
+      "type": "adopt",
+      "goal": {"id": "n", "prompt": "p", "cwd": "/r", "repo": "/r", "branch": "feature", "resources": ["db"]},
+      "at": 0,
+      "commit": "abc",
+      "park": "x"
+    },
+    "refuse": {"kind": "no", "text": "another goal holds resources that n would hold from now on: db"}
+  },
+  {
+    "name": "one of the two places is free, so the goal comes in with what it holds",
+    "config": {"places": {"db": 2}},
+    "now": 10000,
+    "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "resources": ["db"]}]},
+    "event": {
+      "type": "adopt",
+      "goal": {"id": "n", "prompt": "p", "cwd": "/r", "repo": "/r", "branch": "feature", "resources": ["db"]},
+      "at": 0,
+      "commit": "abc",
+      "park": "x"
+    },
+    "added": [
+      {
+        "id": "n",
+        "prompt": "p",
+        "cwd": "/r",
+        "repo": "/r",
+        "branch": "feature",
+        "resources": ["db"],
+        "adopted": {"at": 10000},
+        "step": 0,
+        "status": "park",
+        "park_reason": "x",
+        "parked_at": 10000
+      }
+    ],
+    "do": [{"log": "ADOPT n: at - (park), branch feature"}]
+  },
+  {
     "name": "a goal that waits holds nothing, so it may come in",
     "now": 10000,
     "queue": {"goals": [{"id": "a", "prompt": "do a", "status": "running", "resources": ["api"]}]},
@@ -535,6 +583,53 @@
     "event": {"type": "remove", "goal": "a"},
     "removed": ["a"],
     "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}, {"reply": "The worktree and its branch are kept: /w"}]
+  },
+  {
+    "name": "what has opened without a person stays on record when its goal is removed, and nothing else does",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {
+          "id": "a",
+          "prompt": "do a",
+          "status": "done",
+          "repo": "/r",
+          "approvals": [
+            {"gate": "one", "at": 10, "source": "gate/x", "via": "conditions", "commit": "abc", "base": "000", "said": "gate/x: small"},
+            {"gate": "two", "at": 20, "source": "conditions", "via": "cli"},
+            {"gate": "two", "at": 30, "source": "conditions", "via": "verdict:conditions"},
+            {"gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1]}
+          ]
+        },
+        {"id": "b", "prompt": "do b", "status": "done", "approvals": [{"gate": "one", "at": 5, "source": "gate/x", "via": "conditions"}]}
+      ],
+      "opened": [{"goal": "a", "gate": "one", "at": 1, "source": "gate/x", "via": "conditions"}]
+    },
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "top": {
+      "opened": [
+        {"goal": "a", "gate": "one", "at": 1, "source": "gate/x", "via": "conditions"},
+        {"goal": "a", "gate": "one", "at": 10, "source": "gate/x", "via": "conditions", "commit": "abc", "base": "000", "said": "gate/x: small", "repo": "/r"},
+        {"goal": "a", "gate": "two", "at": 40, "source": "gate/y", "via": "conditions", "later": [1], "repo": "/r"}
+      ]
+    },
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
+  },
+  {
+    "name": "damaged records do not keep a goal from being removed, and what can be read of them stays",
+    "now": 10000,
+    "queue": {
+      "goals": [
+        {"id": "a", "prompt": "do a", "status": "done", "approvals": "?"},
+        {"id": "a", "prompt": "do a", "status": "done", "approvals": [3, null, {"via": 4}, {"via": "conditions"}]}
+      ],
+      "opened": null
+    },
+    "event": {"type": "remove", "goal": "a"},
+    "removed": ["a"],
+    "top": {"opened": [{"goal": "a", "via": "conditions"}]},
+    "do": [{"remove_state": {"goal": "a"}}, {"reply": "Removed a"}]
   },
   {
     "name": "there is no such goal",

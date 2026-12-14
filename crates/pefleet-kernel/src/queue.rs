@@ -81,6 +81,38 @@ impl Queue {
         self.goals.iter().map(|goal| take(goal.id())).collect()
     }
 
+    /// The gates that had opened without a person in goals that have been removed since: entries of `approvals`, each
+    /// with the ID and the repository of its goal in `goal` and `repo`, the oldest removal first
+    pub(crate) fn opened_before(&self) -> &[Value] {
+        self.top.get("opened").map_or(&[], items)
+    }
+
+    /// Can every record of a gate that opened without a person be read?
+    pub(crate) fn check_openings(&self) -> Result<(), String> {
+        let goals = self.goals.iter();
+        let mut wrong = goals.filter_map(|goal| {
+            let wrong = wrong_type(&goal.0, APPROVALS)?;
+            Some(format!("{}: {wrong}", goal.id()))
+        });
+        let wrong = wrong.next().or_else(|| wrong_type(&self.top, OPENED));
+        wrong.map_or(Ok(()), |wrong| {
+            Err(format!("cannot read queue.json: {wrong}"))
+        })
+    }
+
+    /// Keep such entries beyond their goal. Without any, the queue gets no key for them.
+    pub(crate) fn keep_opened(&mut self, entries: Vec<Value>) {
+        if entries.is_empty() {
+            return;
+        }
+        match self.top.get_mut("opened") {
+            Some(Value::Array(kept)) => kept.extend(entries),
+            _ => {
+                self.top.insert("opened".into(), entries.into());
+            }
+        }
+    }
+
     /// Change a goal. If several have the id, this changes all of them.
     pub(crate) fn update(&mut self, id: &str, change: impl Fn(&mut Goal)) {
         self.goals
@@ -141,6 +173,11 @@ const CONDITIONS_KEYS: &[(&str, Type)] = &[
     ("name", Type::Text),
     ("why", Type::Text),
 ];
+const APPROVALS: &[(&str, Type)] = &[("approvals", Type::List(&[("at", Type::Number)]))];
+const OPENED: &[(&str, Type)] = &[(
+    "opened",
+    Type::List(&[("goal", Type::Text), ("at", Type::Number)]),
+)];
 const STEP_KEYS: &[(&str, Type)] = &[
     ("name", Type::Text),
     ("type", Type::Text),

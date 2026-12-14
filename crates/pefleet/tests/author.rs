@@ -166,9 +166,14 @@ fn every_answer_of_a_check() {
             1,
             vec![
                 "ended with 1 after ",
-                "the check itself is broken. An answer is 0, 10, 20 or 30.\ntests fail\n",
-                "  | cannot use the check mine: it is broken (exit code 1):\n",
+                "the check itself is broken. An answer is 0, 10, 20 or 30. If the worker has to fix this, end with 10.\ntests fail\n",
+                "  | cannot use the check mine: it is broken (exit code 1) [extensions/mine]: tests fail\n",
             ],
+        ),
+        (
+            "no-such-tool",
+            1,
+            vec!["ended with 127 after ", "An answer is 0, 10, 20 or 30.\n"],
         ),
         (
             "exit 10",
@@ -224,7 +229,11 @@ fn every_answer_of_a_watcher() {
             1,
             "it asked for a fix without a key and a request\n",
         ),
-        ("exit 1", 1, "  | mine: it is broken (exit code 1):\n"),
+        (
+            "exit 1",
+            1,
+            "  | mine: it is broken (exit code 1) [extensions/mine]: it has written nothing\n",
+        ),
     ] {
         extension(
             &stage,
@@ -380,6 +389,14 @@ fn what_cannot_be_run() {
             tried.err
         );
     }
+    extension(
+        &stage,
+        "mine",
+        "# pefleet-needs: no-such-tool\ntouch \"$STUB/ran\"",
+    );
+    let tried = run(&stage, &["mine"]);
+    let why = "pefleet: mine cannot run here: it needs no-such-tool, which is not in the PATH of pefleet\n";
+    assert_eq!((tried.code, &*tried.err), (Some(1), why));
     assert!(!stage.stub.join("ran").exists());
 }
 

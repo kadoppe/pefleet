@@ -8,6 +8,7 @@ use pefleet_kernel::{Kind, Queue, Refusal};
 use serde_json::Value;
 
 use crate::chain::{Chain, Halt};
+use crate::drivers::terminals;
 use crate::engine::{Engine, Failure};
 use crate::settings::Settings;
 use crate::{files, stop};
@@ -25,6 +26,11 @@ pub fn need_queue(engine: &Engine) -> Done {
     let path = engine.store.path.display();
     let init = engine.settings.command("init");
     told(format!("no queue at {path} (create it with: {init})"))
+}
+
+/// Put the names of the terminals into a text about the options.
+pub fn with_terminals(text: &str) -> String {
+    text.replace("{{terminals}}", &terminals::names("|"))
 }
 
 /// Why the event of the command itself led to nothing

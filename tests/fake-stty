@@ -1,0 +1,14 @@
+#!/bin/bash
+# A stand-in for stty. It says whether the agent in a pane of fake-herdr reads its terminal, in the words of macOS.
+#   unread   how many more times the answer is no. Without this file, the agent reads
+#   ends     the name of an agent that ends after the last of these times
+set -u
+STUB="${STUB:?STUB is not set}"
+[ "$*" = "-f /dev/ttyfake -a" ] || { echo "stty: unexpected: $*" >&2; exit 1; }
+echo "speed 9600 baud; 24 rows; 80 columns;"
+[ -f "$STUB/unread" ] || { echo "lflags: -icanon -isig -iexten -echo"; exit 0; }
+echo "lflags: icanon isig iexten echo"
+left=$(( $(cat "$STUB/unread") - 1 ))
+[ "$left" -le 0 ] || { echo "$left" > "$STUB/unread"; exit 0; }
+rm "$STUB/unread"
+[ ! -f "$STUB/ends" ] || { rm -f "$STUB/agents/$(cat "$STUB/ends")"; rm "$STUB/ends"; }

@@ -10,6 +10,7 @@ use crate::problems::CYCLE;
 use crate::queue::{Goal, Queue};
 use crate::rules::dependency;
 use crate::status::Status;
+use crate::waits::in_words;
 
 /// What a person wants to be different
 pub(super) struct Wish<'a> {
@@ -349,11 +350,11 @@ impl Work<'_> {
         if !matches!(goal.status(), Status::Park { .. }) || !park_holds {
             return Ok(());
         }
-        let taken = self
-            .queue
-            .taken_for(goal, &was.holds(park_holds), park_holds);
+        let kept = was.holds(park_holds);
+        let taken = self.queue.taken_for(goal, &kept, self.config);
+        // What it holds already is not taken from anybody, also if a person has lowered the number of places since.
         let mut needs = goal.needs();
-        needs.retain(|name| taken.contains(name));
+        needs.retain(|name| taken.contains(name) && !kept.contains(name));
         match needs.is_empty() {
             true => Ok(()),
             false => no(format!(
@@ -374,8 +375,8 @@ impl Work<'_> {
             return false;
         }
         let kept = was.holds(park_holds);
-        let held = self.queue.held_except(id, park_holds);
-        let taken = self.queue.taken_for(goal, &kept, park_holds);
+        let held = self.queue.held_from(was, self.config);
+        let taken = self.queue.taken_for(goal, &kept, self.config);
         let old = was.step_name();
         if goal.step_name() == old && !goal.is_gate() {
             self.update(id, |g| g.wait_turn(&kept, &taken));
@@ -454,8 +455,8 @@ impl Work<'_> {
         let counted: Vec<String> = counted.collect();
         self.reply(format!("{id} is now ahead of {}", counted.join(", ")));
 
-        let (queue, park_holds) = (&self.queue, self.config.park_holds);
-        let (urgent, further) = queue.first_all_the_same(self.goal(id), &passed, park_holds);
+        let (goal, config) = (self.goal(id), self.config);
+        let (urgent, further) = self.queue.first_all_the_same(goal, &passed, config);
         let lines: Vec<String> = [(urgent, "urgent"), (further, "further on")]
             .into_iter()
             .filter(|(who, _)| !who.is_empty())
@@ -480,7 +481,7 @@ impl Work<'_> {
                     true => {
                         "The next round starts it (use run or tick if no daemon is running)".into()
                     }
-                    false => format!("Waiting for: {}", on.join(", ")),
+                    false => format!("Waiting for: {}", in_words(&on).replace(',', ", ")),
                 }
             }
             Status::Park { .. } if goal.not_started() => {

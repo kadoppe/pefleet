@@ -446,9 +446,12 @@ impl Engine {
             Delivery::Blocked
             | Delivery::Unconfirmed
             | Delivery::NotRepeated
-            | Delivery::NotSent => {
+            | Delivery::NotSent
+            | Delivery::NoAnswer
+            | Delivery::NotInFront { .. }
+            | Delivery::Refused(_) => {
                 let why = delivery.failure().unwrap_or_default();
-                self.answer(queue, id, &|_| failed(why))
+                self.answer(queue, id, &|_| failed(&why))
             }
         }
     }

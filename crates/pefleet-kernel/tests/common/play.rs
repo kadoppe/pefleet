@@ -5,6 +5,7 @@ use super::{NOW, Rng, gated_queue, landing_queue, pending_queue};
 use pefleet_kernel::event::{Asked, CheckResult, Spot, Stop};
 use pefleet_kernel::*;
 use serde_json::{Value, json};
+use std::num::NonZeroUsize;
 
 pub struct Player {
     pub rng: Rng,
@@ -17,6 +18,8 @@ pub struct Player {
     /// Answers that were given, to give them once more later
     old: Vec<Event>,
     tokens: u32,
+    /// Does a person set numbers of places, and change them now and then?
+    places: bool,
     /// People and bad luck leave the goals alone for the most part, so that they get to their gates.
     calm: bool,
     /// Does everything work out from now on?
@@ -56,7 +59,8 @@ impl Player {
             ..Config::default()
         };
         let todo = Vec::new();
-        Player {
+        let places = rng.chance(50);
+        let mut player = Player {
             rng,
             queue,
             config,
@@ -65,8 +69,26 @@ impl Player {
             asking: Vec::new(),
             old: Vec::new(),
             tokens: 0,
+            places,
             calm,
             good: false,
+        };
+        player.set_places();
+        player
+    }
+
+    /// With a new number, more goals than that can hold a resource.
+    fn set_places(&mut self) {
+        if !self.places {
+            return;
+        }
+        self.config.places.clear();
+        for name in ["db", "port", "api", "suite", "land"] {
+            let places = *self.rng.pick(&[1, 1, 2, 2, 3]);
+            if places > 1 || self.rng.chance(50) {
+                let places = NonZeroUsize::new(places).unwrap();
+                self.config.places.insert(name.into(), places);
+            }
         }
     }
 
@@ -88,6 +110,11 @@ impl Player {
     }
 
     fn play(&mut self, mut event: Event) -> Turn {
+        if self.places && self.rng.chance(4) {
+            self.set_places();
+            // This can also leave more goals with a resource than it has places.
+            self.config.park_holds = self.rng.chance(60);
+        }
         let mut result = decide(&self.queue, &event, &self.config, self.now);
         for _ in 0..20 {
             let Err(Refusal {
@@ -945,7 +972,8 @@ impl Player {
                     0 => Worker::Gone,
                     1 => Worker::Blocked,
                     2 => Worker::Other("unknown".into()),
-                    3..8 => Worker::Working,
+                    3 => Worker::NoAnswer,
+                    4..8 => Worker::Working,
                     8..12 => Worker::Done,
                     _ => Worker::Idle,
                 })
@@ -959,6 +987,7 @@ impl Player {
                         tools: ["", "", "Bash"][self.rng.below(3)].into(),
                         background: self.rng.chance(15),
                         agents: self.rng.chance(15),
+                        model: self.rng.chance(15),
                     }),
                 })
             }

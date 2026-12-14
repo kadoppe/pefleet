@@ -9,6 +9,7 @@ mod scene;
 mod change;
 mod daemon;
 mod extensions;
+mod gates;
 mod goals;
 mod landing;
 mod worktrees;
