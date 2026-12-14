@@ -167,7 +167,7 @@ A review tool can approve or reject a gate by writing a file. pefleet does not k
 | Key | Meaning |
 |---|---|
 | `goal`, `gate`, `since` | Which stop the verdict is for. Copy them from `gates`. Required |
-| `commit` | The commit that was reviewed, with its full name as in `gates`. If the branch of the goal is at another one when the verdict is applied, or git cannot say where it is, the verdict changes nothing. Without it, or with `null`, the verdict counts for whatever is on the branch by then |
+| `commit` | The commit that was reviewed, with its full name as in `gates`. If the branch of the goal is at another one when the verdict is applied, or git cannot say where it is, the verdict changes nothing. If git does not answer at all within 60 seconds, the verdict waits for the next round. Without it, or with `null`, the verdict counts for whatever is on the branch by then |
 | `verdict` | `approve` or `reject`. Required |
 | `feedback` | What to fix. Required for `reject` |
 | `to` | The work step to go back to. Defaults to the one before the gate |
