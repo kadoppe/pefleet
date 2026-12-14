@@ -246,19 +246,23 @@ fn a_daemon_that_is_stopped_right_after_sleep_tells_the_next_one() {
 }
 
 /// Where macOS does not protect its own programs, they do not start with the library of the fake clock. Here, they may
-/// be protected, and then the variable does not reach them anyway. So the check is a program of our own.
+/// be protected, and then it does not reach them anyway. So the check is a program of our own. It looks at its clock and
+/// not for the variable, because the library would have taken that away from it too.
 #[test]
 fn the_fake_clock_stays_in_pefleet() {
     play_on_one_terminal(|s| {
         s.fake_clock();
+        s.sleep(25 * 60);
         let look = r#"
             #include <stdio.h>
-            #include <stdlib.h>
+            #include <time.h>
             int main(void) {
-              const char *names[] = {"DYLD_INSERT_LIBRARIES", "LD_PRELOAD"};
-              for (int i = 0; i < 2; i++)
-                if (getenv(names[i])) return printf("%s is set\n", names[i]), 20;
-              return 0;
+              struct timespec now;
+              clock_gettime(CLOCK_REALTIME, &now);
+              // The library does not replace `time`.
+              if (now.tv_sec - time(NULL) < 60) return 0;
+              puts("it has the fake clock");
+              return 20;
             }"#;
         s.extension_in_c("look", look);
         s.steps(&json!([{"name": "one", "prompt": "ONE", "checks": ["look"]}]));
