@@ -489,6 +489,8 @@ pub fn beside<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> J
 pub struct Screen {
     input: RawFd,
     output: RawFd,
+    /// How the terminal was before all of this
+    before: libc::termios,
     depth: Depth,
     shown: Option<Grid>,
     stop: &'static AtomicBool,
@@ -529,34 +531,83 @@ impl Screen {
         // Whoever ends this from outside must not find a changed terminal, so this comes first.
         let stop = stop::listen_all();
         give_back_on_panic();
-        *open() = Some(Open {
-            input,
-            output,
-            before,
-            thread: thread::current().id(),
-        });
         let screen = Screen {
             input,
             output,
+            before,
             depth,
             shown: None,
             stop,
             typed: Vec::new(),
         };
-        let mut raw = before;
+        screen.take_keys_at_once()?;
+        screen.begin()?;
+        Ok(screen)
+    }
+
+    /// From now on, the terminal has to be given back.
+    fn take_keys_at_once(&self) -> Result<(), String> {
+        *open() = Some(Open {
+            input: self.input,
+            output: self.output,
+            before: self.before,
+            thread: thread::current().id(),
+        });
+        let mut raw = self.before;
         // No echo, no waiting for the end of a line. Ctrl-C and the like come as keys.
         raw.c_lflag &= !(libc::ECHO | libc::ICANON | libc::ISIG | libc::IEXTEN);
         raw.c_iflag &= !(libc::IXON | libc::ICRNL);
         raw.c_cc[libc::VMIN] = 1;
         raw.c_cc[libc::VTIME] = 0;
         // SAFETY: the pointer is valid for the time of the call.
-        if unsafe { libc::tcsetattr(input, libc::TCSANOW, &raw) } != 0 {
-            return Err(cannot("set up"));
+        if unsafe { libc::tcsetattr(self.input, libc::TCSANOW, &raw) } != 0 {
+            let error = io::Error::last_os_error();
+            return Err(format!("cannot set up the terminal: {error}"));
         }
-        // The second screen, without a cursor and without a break at the end of a line
-        send(output, "\x1b[?1049h\x1b[?25l\x1b[?7l", Some(stop))
-            .map_err(|error| format!("cannot write to the terminal: {error}"))?;
-        Ok(screen)
+        Ok(())
+    }
+
+    /// The second screen, without a cursor and without a break at the end of a line
+    fn begin(&self) -> Result<(), String> {
+        self.write("\x1b[?1049h\x1b[?25l\x1b[?7l")
+    }
+
+    fn write(&self, text: &str) -> Result<(), String> {
+        send(self.output, text, Some(self.stop))
+            .map_err(|error| format!("cannot write to the terminal: {error}"))
+    }
+
+    /// Give the terminal back for as long as `work` takes, for a program that the person wants to see, and then take it
+    /// again. If `work` returns a text, it goes below what the program has left there, and the person presses a key when
+    /// they have read it. What was typed before that counts for nobody.
+    ///
+    /// The program may leave the terminal in any state. A signal to end is noticed when `work` is over.
+    pub fn lend(&mut self, work: impl FnOnce() -> Option<String>) -> Result<(), String> {
+        let deaf = stop::Deaf::to_keys();
+        give_back();
+        let text = work();
+        self.take_keys_at_once()?;
+        drop(deaf);
+        // SAFETY: this takes plain numbers.
+        unsafe { libc::tcflush(self.input, libc::TCIFLUSH) };
+        self.typed.clear();
+        self.shown = None;
+        // What a pager changes, in case it could not undo it: colors, the keys, the mouse, the cursor
+        self.write("\x1b[0m\x1b[?1l\x1b>\x1b[?1000l\x1b[?1006l\x1b[?7h\x1b[?25h")?;
+        if let Some(text) = text {
+            let between = if text.is_empty() { "" } else { "\r\n" };
+            self.write(&format!(
+                "\r\n{text}{between}\x1b[7mPress any key to go back\x1b[0m"
+            ))?;
+            while self.typed.is_empty() {
+                if self.is_told_to_end() || !self.read(1000) {
+                    return Err("the terminal is gone".into());
+                }
+            }
+            self.typed.clear();
+            self.write("\r\n")?;
+        }
+        self.begin()
     }
 
     /// Columns and lines, as they are now

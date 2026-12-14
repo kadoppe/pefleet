@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::pty::{Kind, Pty};
-use common::{Session, Stage, put, root, run, write};
+use common::{Session, Stage, put, root, run, script, write};
 use pefleet::screen::{Depth, Grid, Screen};
 use serde_json::json;
 
@@ -265,6 +265,164 @@ fn a_person_can_open_a_goal_and_go_back() {
         pty.keys.write_all(b"q").unwrap();
         assert!(top.wait().unwrap().success());
     }
+}
+
+/// A stand-in for git, with the name that a program looks for. It is only about showing a diff. The real one gets all else.
+/// `show` is what it does then, after `--quiet` has said with `changes` whether there is anything to see.
+fn fake_git(stage: &Stage, changes: i32, show: &str) {
+    let text = format!(
+        r#"#!/usr/bin/env bash
+case " $* " in
+  *" --no-ext-diff "*) ;;
+  *) PATH=${{PATH#*:}} exec git "$@" ;;
+esac
+echo "locks=${{GIT_OPTIONAL_LOCKS-}} dir=${{GIT_DIR-}} $*" >> "$STUB/git.log"
+case " $* " in *" --quiet "*) exit {changes} ;; esac
+echo $$ > "$STUB/git.pid"
+{show}"#
+    );
+    script(&stage.agents().join("git"), &text);
+}
+
+/// `top` with the details of a goal, whose diff is on its way
+fn with_a_diff(stage: &Stage, pty: &mut Pty, more: &[(&str, &str)]) -> Child {
+    let mut object: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(object(stage)).unwrap()).unwrap();
+    for goal in object["goals"].as_array_mut().unwrap() {
+        goal["diff"] = json!(["git", "-C", "/w", "diff", "main...b"]);
+    }
+    let file = stage.dir.join("diff.json");
+    write(&file, &object.to_string());
+    let top = pty.start_with(stage, &["--from", file.to_str().unwrap()], more);
+    pty.wait_until_it_shows("QUEUE");
+    pty.keys.write_all(b"\x1b[B\r").unwrap();
+    pty.wait_until_it_shows("esc back");
+    // The second key is from before the diff, so it must not end the view.
+    pty.keys.write_all(b"dq").unwrap();
+    top
+}
+
+/// The view is there again with what was open, and gives back the terminal as it was before all of this.
+fn comes_back(mut top: Child, pty: &mut Pty, before: &impl std::fmt::Debug) {
+    let before = format!("{before:?}");
+    pty.wait_for_times(BEGIN, 2);
+    pty.wait_until_it_shows("esc back");
+    assert_ne!(format!("{:?}", pty.settings()), before);
+    pty.keys.write_all(b"q").unwrap();
+    assert!(top.wait().unwrap().success());
+    pty.wait_for_times(END, 2);
+    assert_eq!(format!("{:?}", pty.settings()), before);
+}
+
+const ANY_KEY: &str = "Press any key to go back";
+
+#[test]
+fn a_diff_gets_the_terminal_until_the_person_closes_it() {
+    let stage = Stage::new();
+    fake_git(&stage, 1, "echo 'THE DIFF'; read -r; exit 0");
+    let mut pty = Pty::new();
+    let before = pty.settings();
+    let top = with_a_diff(&stage, &mut pty, &[("GIT_DIR", "/elsewhere")]);
+    pty.wait_for("THE DIFF");
+    assert_eq!(pty.settings(), before);
+    let text = pty.text();
+    assert!(text.rfind(END).unwrap() < text.find("THE DIFF").unwrap());
+    // Ctrl-C reaches `top` too, but is for the pager.
+    for signal in [libc::SIGINT, libc::SIGQUIT] {
+        // SAFETY: this is a process that this test has started and not waited for yet.
+        unsafe { libc::kill(top.id() as libc::pid_t, signal) };
+    }
+    // Nobody reads a diff faster than that.
+    thread::sleep(Duration::from_millis(2500));
+    assert_eq!(pty.text().matches(BEGIN).count(), 1);
+    pty.keys.write_all(b"\n").unwrap();
+    comes_back(top, &mut pty, &before);
+    assert!(!pty.text().contains(ANY_KEY));
+    assert_eq!(
+        stage.calls("git.log"),
+        [
+            "locks=0 dir= -C /w diff --no-ext-diff --quiet main...b --",
+            "locks=0 dir= -C /w diff --no-ext-diff main...b --"
+        ]
+    );
+}
+
+#[test]
+fn what_nobody_could_read_yet_stays_until_a_key() {
+    for (changes, show, shown) in [
+        (1, "echo 'THE DIFF'", "THE DIFF"),
+        (1, "echo 'fatal: no'; exit 128", "fatal: no"),
+        (0, "", "main...b has no changes"),
+    ] {
+        let stage = Stage::new();
+        fake_git(&stage, changes, show);
+        let mut pty = Pty::new();
+        let before = pty.settings();
+        let top = with_a_diff(&stage, &mut pty, &[]);
+        pty.wait_for(ANY_KEY);
+        assert!(pty.text().contains(shown), "{shown}");
+        thread::sleep(Duration::from_millis(300));
+        assert_eq!(pty.text().matches(BEGIN).count(), 1, "{shown}");
+        pty.keys.write_all(b"q").unwrap();
+        comes_back(top, &mut pty, &before);
+    }
+}
+
+#[test]
+fn the_terminal_is_right_after_a_pager_that_could_not_clean_up() {
+    let stage = Stage::new();
+    fake_git(
+        &stage,
+        1,
+        "stty raw -echo <&1; printf '\\033[?1049h\\033[?1hTHE DIFF'; exec sleep 60",
+    );
+    let mut pty = Pty::new();
+    let before = pty.settings();
+    let top = with_a_diff(&stage, &mut pty, &[]);
+    pty.wait_for("THE DIFF");
+    assert_ne!(pty.settings(), before);
+    let pid: libc::pid_t = common::read(&stage.stub.join("git.pid"))
+        .trim()
+        .parse()
+        .unwrap();
+    // SAFETY: `top` has started this process and waits for it, so the number still belongs to it.
+    unsafe { libc::kill(pid, libc::SIGKILL) };
+    pty.wait_for(ANY_KEY);
+    pty.wait_for("\x1b[?1l");
+    pty.keys.write_all(b" ").unwrap();
+    comes_back(top, &mut pty, &before);
+}
+
+#[test]
+fn without_git_the_view_says_so_and_comes_back() {
+    let stage = Stage::new();
+    let mut pty = Pty::new();
+    let before = pty.settings();
+    let none = stage.dir.join("none");
+    fs::create_dir(&none).unwrap();
+    let top = with_a_diff(&stage, &mut pty, &[("PATH", none.to_str().unwrap())]);
+    pty.wait_for("cannot run git: ");
+    pty.wait_for(ANY_KEY);
+    pty.keys.write_all(b" ").unwrap();
+    comes_back(top, &mut pty, &before);
+}
+
+#[test]
+fn a_signal_to_end_counts_once_the_pager_is_closed() {
+    let stage = Stage::new();
+    fake_git(&stage, 1, "echo 'THE DIFF'; read -r");
+    let mut pty = Pty::new();
+    let before = pty.settings();
+    let mut top = with_a_diff(&stage, &mut pty, &[]);
+    pty.wait_for("THE DIFF");
+    // SAFETY: this is a process that this test has started and not waited for yet.
+    unsafe { libc::kill(top.id() as libc::pid_t, libc::SIGTERM) };
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(top.try_wait().unwrap(), None);
+    pty.keys.write_all(b"\n").unwrap();
+    assert_eq!(top.wait().unwrap().code(), Some(143));
+    assert_eq!(pty.settings(), before);
+    assert_eq!(pty.text().matches(BEGIN).count(), 1);
 }
 
 /// What is read can be on a disk that does not answer.

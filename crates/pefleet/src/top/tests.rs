@@ -1068,6 +1068,64 @@ fn the_choice_goes_through_all_that_is_shown() {
 }
 
 #[test]
+fn a_diff_is_that_of_the_goal_that_is_open_or_chosen() {
+    let object = object();
+    let size = (80, 24);
+    let mut person = Person::default();
+    let mut goal = |keys: &[Key]| {
+        let choices = press(&object, size, &mut person, keys).choices;
+        let nothing = person.goal(&[]).map(String::from);
+        (person.goal(&choices).map(String::from), nothing)
+    };
+    let pager = Some("pager".to_string());
+    assert_eq!(goal(&[]), (None, None));
+    // One that has gone from the view is not meant.
+    assert_eq!(goal(&[Key::Down]), (pager.clone(), None));
+    assert_eq!(goal(&[Key::Enter]), (pager.clone(), pager));
+    assert_eq!(goal(&[Key::Char('?')]), (None, None));
+}
+
+#[test]
+fn nothing_but_a_diff_comes_out_of_the_object() {
+    let of = |words: Value| {
+        let goal = json!({ "diff": words });
+        super::object::diff(&goal).map(|(dir, between)| format!("{dir} {between}"))
+    };
+    let good = json!(["git", "-C", "/w", "diff", "main...b"]);
+    assert_eq!(of(good), Some("/w main...b".into()));
+    for other in [
+        json!(null),
+        json!(["sh", "-C", "/w", "diff", "main...b"]),
+        json!(["git", "-C", "/w", "push", "main...b"]),
+        json!(["git", "-C", "/w", "diff", "--output=/w/f"]),
+        json!(["git", "-C", "/w", "diff", "main...b", "x"]),
+    ] {
+        assert_eq!(of(other.clone()), None, "{other}");
+    }
+}
+
+#[test]
+fn the_last_line_has_room_for_all_of_its_keys() {
+    let object = object();
+    for (size, many, has_diff) in [
+        ((110, 38), true, true),
+        ((62, 24), true, true),
+        ((61, 24), true, false),
+        ((50, 24), false, true),
+        ((49, 24), false, false),
+    ] {
+        let look = Look {
+            many,
+            ..sized(&object, size)
+        };
+        let text = picture(&object, &look).text();
+        let last = text.lines().last().unwrap();
+        assert!(last.ends_with(" quit"), "{size:?}: {last}");
+        assert_eq!(last.contains("diff"), has_diff, "{size:?}: {last}");
+    }
+}
+
+#[test]
 fn a_choice_stays_with_its_goal() {
     let mut object = object();
     let size = (80, 24);

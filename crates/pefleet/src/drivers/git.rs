@@ -4,6 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use super::program::Program;
 
@@ -58,7 +59,52 @@ pub struct Lead {
     pub commit: Option<String>,
 }
 
+/// If the pager ends faster than this, the person has not read anything yet. Many pagers end by themselves if
+/// everything fits on the screen.
+const GLANCE: Duration = Duration::from_secs(2);
+
 impl Repo<'_> {
+    /// Show a person on the terminal what has changed between two commits, such as `main...branch`, in the pager that
+    /// they have set for git. This returns once they have closed it. If there is something left to read on the terminal,
+    /// it returns a text to put below that, which can be empty.
+    pub fn show_diff(&self, between: &str) -> Option<String> {
+        let mut git = self.git.clone();
+        let gone = ABOUT_ANOTHER.iter().map(|name| (name.into(), None));
+        git.env.extend(gone);
+        // A worker may be using git there at this moment.
+        git.env
+            .push(("GIT_OPTIONAL_LOCKS".into(), Some("0".into())));
+        let run = |options: &[&str]| {
+            let args = [&["diff", "--no-ext-diff"], options, &[between, "--"]].concat();
+            git.on_terminal(&self.args(&args))
+        };
+        // A pager with nothing in it would not say why.
+        match run(&["--quiet"]).map(|status| status.code()) {
+            Ok(Some(0)) => {
+                return Some(format!(
+                    "{between} has no changes. What is not committed yet is not in there."
+                ));
+            }
+            Ok(Some(1)) => {}
+            // git has said why.
+            Ok(Some(_)) => return Some(String::new()),
+            // Somebody did not want to wait any longer.
+            Ok(None) => return None,
+            Err(why) => return Some(why),
+        }
+        let begun = Instant::now();
+        match run(&[]) {
+            // Without a code, a signal has ended it: Ctrl-C, or the end of the pager before it had read everything.
+            Ok(status)
+                if begun.elapsed() > GLANCE && status.code().is_none_or(|code| code == 0) =>
+            {
+                None
+            }
+            Ok(_) => Some(String::new()),
+            Err(why) => Some(why),
+        }
+    }
+
     pub(super) fn args(&self, args: &[&str]) -> Vec<OsString> {
         let mut all = vec!["-C".into(), self.dir.into()];
         all.extend(args.iter().map(OsString::from));

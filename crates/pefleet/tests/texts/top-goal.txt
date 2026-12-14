@@ -21,4 +21,4 @@
 
 
 
- esc back   ? help   q quit
+ esc back   d diff   ? help   q quit

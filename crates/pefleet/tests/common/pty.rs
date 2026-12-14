@@ -112,8 +112,12 @@ impl Pty {
     }
 
     pub fn wait_for(&self, what: &str) {
+        self.wait_for_times(what, 1);
+    }
+
+    pub fn wait_for_times(&self, what: &str, times: usize) {
         let end = Instant::now() + Duration::from_secs(20);
-        while !self.text().contains(what) {
+        while self.text().matches(what).count() < times {
             assert!(Instant::now() < end, "no {what:?} in {:?}", self.text());
             thread::sleep(Duration::from_millis(10));
         }
