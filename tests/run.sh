@@ -11,7 +11,7 @@
 #   --all-on TERMINAL    every test there is, on one of these terminals, for a release. Only a test that needs another
 #                        terminal still uses that. TEST_BACKEND=TERMINAL in the environment means the same
 #   --slowest N          list the N slowest ones at the end
-#   PEFLEET_UNDER_TEST   path of the executable to test (default: target/release/pefleet of this repository)
+#   PEFLEET_UNDER_TEST   path of the executable to test (default: target/debug/pefleet of this repository)
 #   TEST_JOBS            how many tests run at the same time (default: the number of cores)
 #   TEST_SLOW_SECS       name the tests that took longer at the end, which is no failure (default: 15)
 # Requires bash, jq and git
@@ -38,8 +38,8 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 # pefleet passes every variable that starts with PEFLEET_ on to checks, so this one must not stay in the environment
-PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/target/release/pefleet}"   # an empty path is an error, not the default
-[ -n "${PEFLEET_UNDER_TEST+x}" ] || [ -e "$PEFLEET" ] || { echo "there is no $PEFLEET (build it with: cargo build --release)" >&2; exit 2; }
+PEFLEET="${PEFLEET_UNDER_TEST-$ROOT/target/debug/pefleet}"   # an empty path is an error, not the default
+[ -n "${PEFLEET_UNDER_TEST+x}" ] || [ -e "$PEFLEET" ] || { echo "there is no $PEFLEET (build it with: cargo build)" >&2; exit 2; }
 [ -f "$PEFLEET" ] && [ -x "$PEFLEET" ] || { echo "PEFLEET_UNDER_TEST is not an executable file: $PEFLEET" >&2; exit 2; }
 PEFLEET="$(cd "$(dirname "$PEFLEET")" && pwd)/$(basename "$PEFLEET")"
 unset PEFLEET_UNDER_TEST
@@ -3423,13 +3423,16 @@ test_suite_runs_against_another_executable() {
   echo '#!/bin/sh' > nothing; chmod +x another-name nothing
   suite ./another-name stale_lock_is; answers 0 "1 passed, 0 failed"; ng test -e "$T/leaked"
   suite nothing stale_lock_is; answers 1 "0 passed, 1 failed"
+  # shellcheck disable=SC2016  # expanded by the wrapper
+  printf '#!/bin/sh\necho "#" >> "$0"\nexec "%s" "$@"\n' "$PEFLEET" > changes; chmod +x changes
+  suite ./changes stale_lock_is; answers 1 "1 passed, 0 failed"; has "$OUT" "changes was built again meanwhile"
   suite ./absent stale_lock_is; answers 2 "not an executable file: ./absent"
   suite "" stale_lock_is; answers 2 "not an executable file"
 }
 
 test_suite_says_how_to_build_what_it_tests() {
   mkdir "$T/tests"; cp "$ROOT/tests/run.sh" "$ROOT/tests/lib.sh" "$T/tests/"
-  OUT=$("$BASH" "$T/tests/run.sh" 2>&1); RC=$?; answers 2 "there is no $T/target/release/pefleet (build it with: cargo build --release)"
+  OUT=$("$BASH" "$T/tests/run.sh" 2>&1); RC=$?; answers 2 "there is no $T/target/debug/pefleet (build it with: cargo build)"
 }
 
 test_suite_takes_several_parts() {
@@ -3914,4 +3917,8 @@ for group in ${all_on:-$groups}; do
 done > "$TMPDIR/runs"
 choose_tests "$@"
 [ -z "$all_on" ] || groups="all tests on $all_on"
-PEFLEET_UNDER_TEST="$PEFLEET" run_tests "$groups" "$slowest"
+# Every cargo build and cargo test replaces the debug build, also while it is tested here
+before=$(cksum < "$PEFLEET"); code=0
+PEFLEET_UNDER_TEST="$PEFLEET" run_tests "$groups" "$slowest" || code=1
+[ "$(cksum < "$PEFLEET")" = "$before" ] || { echo "$PEFLEET was built again meanwhile, so this says nothing about either version. Run the tests again" >&2; code=1; }
+exit "$code"

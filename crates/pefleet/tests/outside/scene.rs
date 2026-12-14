@@ -4,8 +4,10 @@
 //! that can fail have `track_caller`, so that a failure names the line of the test.
 #![allow(dead_code)] // tests that are still to come need some of it
 
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -27,17 +29,17 @@ const LIMIT: Duration = Duration::from_secs(30);
 
 /// Play a story on every terminal, on each with a queue of its own.
 pub fn play(story: impl Fn(&mut Scene) + Sync) {
-    play_on(&TERMINALS, &story);
+    play_on(&TERMINALS, &under_test(), &story);
 }
 
 /// Play a story that has nothing to do with the terminal. It is only there so that the goals get on.
 pub fn play_on_one_terminal(story: impl Fn(&mut Scene) + Sync) {
-    play_on(&TERMINALS[..1], &story);
+    play_on(&TERMINALS[..1], &under_test(), &story);
 }
 
 /// Play a story that only this terminal has.
 pub fn play_only_on(terminal: &'static str, story: impl Fn(&mut Scene) + Sync) {
-    play_on(&[terminal], &story);
+    play_on(&[terminal], &under_test(), &story);
 }
 
 /// The same, and pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move. The programs that it
@@ -58,14 +60,47 @@ pub fn play_with_fake_clock(story: impl Fn(&mut Scene) + Sync) {
     });
 }
 
-fn play_on(terminals: &[&'static str], story: &(impl Fn(&mut Scene) + Sync)) {
+/// Play a story that the pefleet in `PEFLEET_BEFORE` begins, which is that of an older release. [`Scene::update`] puts the
+/// one under test in its place. The story is played on every terminal that the older one knows.
+///
+/// Without the variable, the test passes without testing anything.
+pub fn play_with_update(story: impl Fn(&mut Scene) + Sync) {
+    let Some(before) = named("PEFLEET_BEFORE") else {
+        eprintln!("not tested, because PEFLEET_BEFORE does not name an older pefleet");
+        return;
+    };
+    let mut terminals = TERMINALS.to_vec();
+    terminals.retain(|terminal| {
+        let known = knows(&before, terminal);
+        if !known {
+            eprintln!("not tested on {terminal}, which the older pefleet does not know");
+        }
+        known
+    });
+    assert!(!terminals.is_empty(), "the older pefleet knows no terminal");
+    play_on(&terminals, &before, &story);
+}
+
+/// Can this pefleet use the terminal? Any other trouble is a failure, so that it does not pass for an unknown terminal.
+#[track_caller]
+fn knows(program: &Path, terminal: &str) -> bool {
+    let stage = Stage::new();
+    let output = stage.command(program, terminal).arg("init").output();
+    let output = output.unwrap();
+    let said = String::from_utf8_lossy(&output.stderr);
+    let unknown = said.contains(&format!("invalid PEFLEET_BACKEND: {terminal} "));
+    assert!(output.status.success() || unknown, "pefleet init: {said}");
+    !unknown
+}
+
+fn play_on(terminals: &[&'static str], program: &Path, story: &(impl Fn(&mut Scene) + Sync)) {
     let test = thread::current().name().unwrap_or("a test").to_string();
     let failed = thread::scope(|scope| {
         let start = |terminal: &&'static str| {
             let terminal = *terminal;
             // A panic says the name of its thread.
             let thread = thread::Builder::new().name(format!("{test} on {terminal}"));
-            let play = move || play_once(terminal, story);
+            let play = move || play_once(terminal, program, story);
             thread.spawn_scoped(scope, play).unwrap()
         };
         let playing: Vec<_> = terminals.iter().map(start).collect();
@@ -76,8 +111,8 @@ fn play_on(terminals: &[&'static str], story: &(impl Fn(&mut Scene) + Sync)) {
     assert!(failed == 0, "failed on {failed} of {all} terminals");
 }
 
-fn play_once(terminal: &'static str, story: &impl Fn(&mut Scene)) {
-    let mut scene = Scene::new(terminal);
+fn play_once(terminal: &'static str, program: &Path, story: &impl Fn(&mut Scene)) {
+    let mut scene = Scene::new(terminal, program);
     story(&mut scene);
     // A round survives a crash while it handles one goal, and only the log tells.
     assert!(!scene.log().contains("crashed"), "pefleet crashed");
@@ -91,14 +126,17 @@ fn play_once(terminal: &'static str, story: &impl Fn(&mut Scene)) {
 pub struct Scene {
     pub stage: Stage,
     terminal: &'static str,
+    /// The pefleet that commands run
+    program: PathBuf,
     settings: Vec<(String, String)>,
 }
 
 impl Scene {
-    fn new(terminal: &'static str) -> Self {
+    fn new(terminal: &'static str, program: &Path) -> Self {
         let mut scene = Scene {
             stage: Stage::new(),
             terminal,
+            program: program.to_path_buf(),
             settings: vec![],
         };
         for (name, value) in [
@@ -126,6 +164,12 @@ impl Scene {
     /// A setting for the commands that follow
     pub fn set(&mut self, name: &str, value: &str) {
         self.settings.push((name.into(), value.into()));
+    }
+
+    /// From now on, commands run the pefleet under test. What already runs goes on as it is, and the
+    /// older program stays where it was, also for the hooks of its workers. See [`play_with_update`].
+    pub fn update(&mut self) {
+        self.program = under_test();
     }
 
     /// Run a command that has to succeed, such as `reject a 'go with plan B'`, and give back what it says.
@@ -182,6 +226,11 @@ impl Scene {
     /// Run a program to its end. Gives the exit code and all that it has said.
     #[track_caller]
     fn said(&self, command: Command) -> (Option<i32>, String) {
+        self.said_within(LIMIT, command)
+    }
+
+    #[track_caller]
+    fn said_within(&self, limit: Duration, command: Command) -> (Option<i32>, String) {
         static COUNT: AtomicU32 = AtomicU32::new(0);
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
         // Not a pipe: something that outlives the program could keep that open.
@@ -189,7 +238,7 @@ impl Scene {
         let words: Vec<_> = command.get_args().collect();
         let what = format!("{:?} {words:?}", command.get_program());
         let mut running = Daemon(start(command, &File::create(&path).unwrap()));
-        let ended = within(LIMIT, || !running.is_running());
+        let ended = within(limit, || !running.is_running());
         let said = read(&path);
         assert!(ended, "it does not end: {what}\n{said}");
         (running.0.wait().unwrap().code(), said)
@@ -217,8 +266,31 @@ impl Scene {
         command
     }
 
+    /// Run a script of somebody who has `pefleet` in their `PATH`. It has to succeed.
+    #[track_caller]
+    pub fn run_script(&self, text: &str, words: &[&str]) -> String {
+        let bin = self.stage.dir.join("script-bin");
+        if fs::create_dir(&bin).is_ok() {
+            symlink(&self.program, bin.join("pefleet")).unwrap();
+        }
+        let file = bin.join("script.sh");
+        write(&file, text);
+        let mut command = self.command("bash".into());
+        command.arg(file).args(words);
+        let mut variables = command.get_envs();
+        let path = variables.find(|(name, _)| *name == "PATH").unwrap();
+        let mut all = OsString::from(bin);
+        all.push(":");
+        all.push(path.1.unwrap());
+        command.env("PATH", all);
+        // It calls many commands, one after the other.
+        let (code, said) = self.said_within(4 * LIMIT, command);
+        assert_eq!(code, Some(0), "{said}");
+        said
+    }
+
     fn pefleet(&self, line: &str) -> Command {
-        let mut command = self.command(under_test());
+        let mut command = self.command(self.program.clone());
         command.args(words(line));
         command
     }
@@ -282,13 +354,13 @@ impl Scene {
         let bin = self.stage.dir.join("busy-bin");
         fs::create_dir_all(&bin).unwrap();
         // Without the settings, so that a second call does not find the git of the first one.
-        let command = self.stage.command(under_test(), self.terminal);
+        let command = self.stage.command(&self.program, self.terminal);
         let mut variables = command.get_envs();
         let path = variables.find(|(name, _)| *name == "PATH").unwrap();
         let path = path.1.unwrap().to_str().unwrap().to_string();
         let asked = self.stage.stub.join("git-was-asked");
         write(&asked, "");
-        let (asked, pefleet) = (asked.display(), under_test());
+        let (asked, pefleet) = (asked.display(), &self.program);
         let text = format!(
             "#!/bin/sh
 PATH='{path}'
@@ -373,6 +445,14 @@ exec git \"$@\"",
         script(&path, &format!("#!/usr/bin/env bash\n{text}"));
     }
 
+    /// The same with the whole text, as somebody has written it
+    #[track_caller]
+    pub fn extension_as_it_is(&self, name: &str, text: &str) {
+        let path = self.stage.home().join("extensions").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        script(&path, text);
+    }
+
     /// The same in C, for a test that cannot have a program of the system in between
     #[track_caller]
     pub fn extension_in_c(&self, name: &str, text: &str) {
@@ -454,7 +534,7 @@ exec git \"$@\"",
             if events.exists() {
                 let input = self.stage.stub.join("event");
                 write(&input, &event.to_string());
-                let mut command = self.command(under_test());
+                let mut command = self.command(self.program.clone());
                 command.arg("worker-event").arg(&events);
                 command.stdin(File::open(&input).unwrap());
                 let (code, said) = self.said(command);
@@ -505,7 +585,7 @@ exec git \"$@\"",
     /// A script that runs before the terminal closes a place, with `$STUB` for the files of the stand-ins, `$PEFLEET`
     /// for pefleet and the directory of the queue as its environment. If it fails, the place stays.
     pub fn on_close(&self, script: &str) {
-        let (pefleet, home) = (under_test(), self.home());
+        let (pefleet, home) = (&self.program, self.home());
         let known = format!(
             "PEFLEET='{}'; export PEFLEET_HOME='{}'\n",
             pefleet.display(),
@@ -741,17 +821,19 @@ fn within(limit: Duration, mut holds: impl FnMut() -> bool) -> bool {
 
 /// The executable that cargo has built for these tests, or the one that a person names, as for `tests/run.sh`
 fn under_test() -> PathBuf {
-    let Some(named) = std::env::var_os("PEFLEET_UNDER_TEST") else {
-        return executable();
-    };
-    let path = PathBuf::from(named);
+    named("PEFLEET_UNDER_TEST").unwrap_or_else(executable)
+}
+
+/// The executable that this variable names, if it is set
+fn named(variable: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(std::env::var_os(variable)?);
     // cargo does not run the tests where it was started.
     let fine = path.is_absolute() && path.is_file();
     assert!(
         fine,
-        "PEFLEET_UNDER_TEST is not the absolute path of a file: {path:?}"
+        "{variable} is not the absolute path of a file: {path:?}"
     );
-    path
+    Some(path)
 }
 
 /// Only if that is certain, which it is not for a script that starts pefleet. Then the tests run, and most of them fail

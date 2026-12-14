@@ -54,7 +54,7 @@ impl Wait {
     }
 }
 
-/// This is in what `pefleet state` prints, so the keys have to keep their meaning.
+/// This is in what `pefleet state` prints, so docs/STABILITY.md promises the keys.
 impl Serialize for Wait {
     fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
         let (kind, resource, step) = match self {

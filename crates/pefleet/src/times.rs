@@ -11,7 +11,7 @@ use crate::list::{align, escape};
 use crate::tokens::fmt_tokens;
 
 /// One goal for outside programs, with its tokens if they are given. docs/REPORTS.md says what the keys mean, and
-/// promises that this stays so.
+/// docs/STABILITY.md promises that this stays so, except for the tokens.
 pub fn json(goal: &Goal, usage: Option<&GoalUsage>, now: Time) -> Value {
     let mut line = json!({"goal": goal.id(), "status": goal.get("status"), "as_of": now});
     let mut times = goal.times(now);
