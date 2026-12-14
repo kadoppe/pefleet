@@ -141,20 +141,25 @@ pub fn flow(text: &str, width: usize) -> Vec<String> {
         // With hardly any room, the text needs it more.
         let indent = " ".repeat(indent.min(width / 3));
         let room = width.saturating_sub(indent.len()).max(2);
-        let mut line = String::new();
+        // With its width, because a line can be very long
+        let (mut line, mut wide) = (String::new(), 0);
         for (blanks, unit) in units(words) {
-            if !line.is_empty() && columns(&line) + blanks + columns(&unit) > room {
+            if !line.is_empty() && wide + blanks + columns(&unit) > room {
                 lines.push(format!("{indent}{}", std::mem::take(&mut line)));
+                wide = 0;
             }
             if !line.is_empty() {
                 line.push_str(&" ".repeat(blanks));
+                wide += blanks;
             }
             // Only what is longer than a line is taken apart, such as an address.
             for ch in unit.chars() {
-                if columns(&line) + crate::screen::width(ch) > room {
+                if wide + crate::screen::width(ch) > room {
                     lines.push(format!("{indent}{}", std::mem::take(&mut line)));
+                    wide = 0;
                 }
                 line.push(ch);
+                wide += crate::screen::width(ch);
             }
         }
         lines.push(match line.is_empty() {

@@ -7,6 +7,7 @@ use crate::json::Map;
 use crate::problems::is_id;
 use crate::queue::Goal;
 use crate::status::{Status, Time};
+use crate::text::visible;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -79,7 +80,7 @@ impl Text {
             required.any(|(name, _)| name == key) || ["blocks", "more"].contains(&key.as_str())
         };
         let unknown = written.keys().filter(|key| !known(key));
-        wrong.extend(unknown.map(|key| format!("a card has no key {key}")));
+        wrong.extend(unknown.map(|key| format!("a card has no key {}", visible(key))));
         if !wrong.is_empty() {
             return Err(wrong.join("\n"));
         }
@@ -92,9 +93,9 @@ impl Text {
     fn fits(&self) -> Result<(), String> {
         let length = |text: &str| text.chars().count();
         let title = length(&self.title);
-        if title > TITLE || self.title.trim().contains(['\n', '\r']) {
+        if title > TITLE || self.title.trim().contains(char::is_control) {
             return Err(format!(
-                "title has to be one line of at most {TITLE} characters. It has {title}"
+                "title has to be one line of at most {TITLE} characters, without control characters. It has {title}"
             ));
         }
         let texts = [&self.about, &self.decide, &self.recommend, &self.unsure];

@@ -330,10 +330,12 @@ pub fn artifacts(settings: &Settings, goal: &Goal) -> String {
     let all = items(get(step.get("done_when"), "artifacts")).iter();
     let all: Vec<String> = all
         .map(|path| {
-            let path = text(path)
+            let named = text(path);
+            let path = named
                 .replace("{{state}}", &state.to_string_lossy())
                 .replace("{{id}}", goal.id());
-            format!("{path}\n{}", content(&dir.join(&path)).unwrap_or_default())
+            // Not the whole path, because several can lead to the same directory.
+            format!("{named}\n{}", content(&dir.join(path)).unwrap_or_default())
         })
         .collect();
     match all.is_empty() {

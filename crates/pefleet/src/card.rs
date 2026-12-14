@@ -7,11 +7,13 @@ use pefleet_kernel::json::text;
 use pefleet_kernel::{Goal, Queue};
 use serde_json::Value;
 
-use crate::cards::Cards;
+use crate::cards::{Cards, Locked, place_is_gone};
 use crate::engine::{Engine, Failure, now, say};
 use crate::facts;
 use crate::options::{Done, Options, need_queue, read_text, told};
 use crate::queues;
+use crate::screen::harmless;
+use crate::stop;
 
 const USAGE: &str = "usage: card --goal ID [--commit SHA] [--from TEXT] FILE | card NAME [--from TEXT] FILE | card --close NAME | card --close --goal ID";
 
@@ -42,7 +44,7 @@ fn wish<'a>(words: &[&'a str]) -> Result<Wish<'a>, Failure> {
     Ok(wish)
 }
 
-pub fn run(engine: &Engine, words: &[&str]) -> Done {
+pub fn run(engine: &mut Engine, words: &[&str]) -> Done {
     let wish = wish(words)?;
     let cards = Cards::of(engine.settings.given.as_ref())?;
     let (name, file) = match (wish.goal, &wish.words[..]) {
@@ -65,9 +67,13 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     }
     let place = Place::of(engine)?;
     let Some(file) = file else {
+        engine.settings.stop.get_or_insert_with(stop::listen);
         return close(engine, &cards, &place, &wish, name);
     };
     let written = read_text(&engine.settings, file, "card")?;
+    // Not before the text is there: a signal would not end what waits for a person at the standard input. From here on,
+    // git is asked, which does not get the signals for pefleet.
+    engine.settings.stop.get_or_insert_with(stop::listen);
     let written = serde_json::from_str::<Value>(&written);
     let written = written.map_err(|error| format!("the card is not JSON: {error}"))?;
     let text = Text::read(&written, wish.goal.is_some()).map_err(Failure::Lines)?;
@@ -75,6 +81,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         Some(goal) => about_goal(engine, goal, wish.commit)?,
         None => About::default(),
     };
+    let engine = &*engine;
     let from = wish.from.map(str::trim).filter(|from| !from.is_empty());
     let mut card = Card {
         from: from.unwrap_or(&place.called).into(),
@@ -86,7 +93,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
         ..place.card(name, wish.goal.is_some())
     };
 
-    let locked = cards.lock()?;
+    let locked = lock(engine, &cards)?;
     // Read again, so that nobody closes a newer card because of what was true before.
     let queue = queue(engine);
     if place.is_over(&card, queue.as_ref()) {
@@ -105,7 +112,7 @@ pub fn run(engine: &Engine, words: &[&str]) -> Done {
     let cards = if count == 1 { "card is" } else { "cards are" };
     say(&format!(
         "card \"{}\" ({count} {cards} open {})",
-        card.text.title.trim(),
+        title(&card),
         place.in_words()
     ));
     Ok(())
@@ -115,13 +122,17 @@ fn close(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str)
     if wish.from.is_some() {
         return told(USAGE);
     }
-    let locked = cards.lock()?;
+    let locked = lock(engine, cards)?;
     let queue = queue(engine);
-    let Some(card) = locked.same(&place.card(name, wish.goal.is_some())) else {
+    let same = |other: &Card| other.name == name && other.goal.as_deref() == wish.goal;
+    let others = || cards.all().into_iter().filter(same);
+    // A question can be from before there was a queue here, or from a place to which nobody can go any more.
+    let is_here = |other: &Card| other.dir.is_some() && other.dir == place.here;
+    let card = locked.same(&place.card(name, wish.goal.is_some()));
+    let card = card.or_else(|| others().find(|other| is_here(other) || place_is_gone(other)));
+    let Some(card) = card else {
         let what = if wish.goal.is_some() { "about " } else { "" };
-        let mut others = cards.all().into_iter();
-        let other = others.find(|other| other.name == name && other.goal.as_deref() == wish.goal);
-        let other = other.and_then(|other| other.home.or(other.dir));
+        let other = others().next().and_then(|other| other.home.or(other.dir));
         let other = other.map(|place| format!(". There is one in {place}"));
         return told(format!(
             "there is no open card {what}{name} {}{}",
@@ -131,8 +142,23 @@ fn close(engine: &Engine, cards: &Cards, place: &Place, wish: &Wish, name: &str)
     };
     locked.close(&card, now())?;
     locked.tidy(|card| place.is_over(card, queue.as_ref()), now());
-    say(&format!("closed \"{}\"", card.text.title.trim()));
+    say(&format!("closed \"{}\"", title(&card)));
     Ok(())
+}
+
+/// Whoever was told to end writes nothing any more.
+fn lock<'a>(engine: &Engine, cards: &'a Cards) -> Result<Locked<'a>, Failure> {
+    let stopped = || engine.settings.stopped();
+    let locked = cards.lock(stopped);
+    match stopped() {
+        true => Err(Failure::Exit(stop::exit_code())),
+        false => Ok(locked?),
+    }
+}
+
+/// As it can be printed. The file may be from somebody else.
+fn title(card: &Card) -> String {
+    harmless(card.text.title.trim()).collect()
 }
 
 /// `None` if there is none here, or if it cannot be read. Then its cards count as open.
@@ -144,6 +170,8 @@ fn queue(engine: &Engine) -> Option<Queue> {
 struct Place {
     home: Option<String>,
     dir: Option<String>,
+    /// This directory, whether or not there is a queue
+    here: Option<String>,
     called: String,
 }
 
@@ -154,6 +182,7 @@ impl Place {
             let text = path.to_str().map(String::from);
             text.ok_or_else(|| format!("{} is not UTF-8", path.display()))
         };
+        let here = settings.here.canonicalize();
         if engine.store.path.is_file() {
             let home = queues::home_of(settings);
             let home =
@@ -161,16 +190,18 @@ impl Place {
             return Ok(Place {
                 home: Some(utf8(&home)?),
                 dir: None,
+                here: here.ok().and_then(|here| utf8(&here).ok()),
                 called: settings.project_name().into(),
             });
         }
-        let here = settings.here.canonicalize();
         let here = here.map_err(|error| format!("cannot find the current directory: {error}"))?;
         let called = here.file_name().unwrap_or(here.as_os_str());
+        let dir = Some(utf8(&here)?);
         Ok(Place {
             home: None,
             called: called.to_string_lossy().into_owned(),
-            dir: Some(utf8(&here)?),
+            here: dir.clone(),
+            dir,
         })
     }
 

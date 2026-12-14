@@ -22,7 +22,9 @@
     { "name": "another type", "text": { "decide": ["one", "two"], "blocks": 3, "more": "plan.md" }, "refuse": ["decide has to be a text", "blocks has to be a text", "more has to be a list of texts"] },
     { "name": "a misspelled key, and one that pefleet sets", "text": { "recomend": "Yes.", "stop": {} }, "refuse": ["a card has no key recomend", "a card has no key stop"] },
     { "name": "what waits for a goal is not up to the author", "goal": true, "text": { "blocks": "b" }, "refuse": ["leave out blocks"] },
-    { "name": "a title of two lines", "text": { "title": "one\ntwo" }, "refuse": ["title has to be one line"] }
+    { "name": "a title of two lines", "text": { "title": "one\ntwo" }, "refuse": ["title has to be one line"] },
+    { "name": "what could steer a terminal", "text": { "title": "red \u001b[31m", "\u001b[31m": 1 }, "refuse": ["a card has no key \\u{1b}[31m"] },
+    { "name": "a title that could steer a terminal", "text": { "title": "red \u001b[31m" }, "refuse": ["title has to be one line"] }
   ],
   "fits": [
     { "name": "the same gate, commit and files", "goal": { "id": "a", "status": "gate", "steps": [{ "name": "review", "type": "gate" }], "gate_since": 900 }, "tip": "c1", "files": "f1", "fit": "now" },

@@ -1561,6 +1561,8 @@ the work is different, the card stays, with a warning. The work is the commit of
 that the last step had to write: a design often is on no branch, so a commit proves nothing about it. The author
 has to name the commit that they have read, and the command does not offer it to them. Otherwise it would
 only say where the branch was when the card was written, and not that somebody has looked at that.
+The files have no such protection: their fingerprint is from the moment when the card is written, so a change between
+reading and writing goes unnoticed.
 
 Cards of other queues are left alone. To find out whether one of them is over, pefleet would have to run the
 settings of that queue, only because somebody wrote a card elsewhere. The view has loaded them anyway, so it

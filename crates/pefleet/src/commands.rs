@@ -108,7 +108,6 @@ pub fn run(mut settings: Settings, words: &[String]) -> Done {
         "extension",
         "tidy",
         "issues",
-        "card",
         "inbox",
     ];
     let asks_tracker = |word: &str| word == "add" && words.iter().any(|word| word == "--from");

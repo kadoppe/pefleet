@@ -65,7 +65,18 @@ Run `pefleet wait` as a background command, and only one at a time. It ends when
 5. **Approve only after a yes.** It counts for this goal as it is now, not for the next one and not after a change. A worker can push a fix while the goal waits. So compare with your notes right before you approve. If something is different, or `errand` is true, look at what has changed and ask again. If `approve` is refused, do not work around it. If the person has told you in advance what you may approve, keep to exactly that, and report it.
 6. **"Yes, but ..." is one of two things.** If the person wants to see the change before the goal goes on, use `reject`. If the worker can do it in its next step, use `pefleet approve ID --tell "the text"`: the gate opens at once, and the next step that has a worker gets the text. Look at which step that is. If it lands the work, as `land` in the shipped pipelines does, a change of the code belongs into `reject --to impl`: with `--tell`, the check `trunk/land` parks the goal for another look, and no other goal lands meanwhile. If it publishes the work in another way, perhaps nobody looks in between. Say so, and ask which of the two they mean. Pass on what the person said and add no wishes of your own. The command refuses a text if no step with a worker follows, and then approves nothing. If `pefleet help` does not list `--tell`, your version does not have it: ask whether to approve without the text or to `reject` with it.
 
-### Cards
+### Reading a design
+
+Read also how it wants to prove that it works, at a gate or while the goal goes on. Compare the effort with what a mistake would cost. Take these out before anybody does them:
+
+- measurements that are repeated, or of numbers that nobody will decide on
+- proving again what a test, a later step or CI covers
+
+**At a gate that comes before the implementation,** `reject` it to the step that wrote the design, and say what is enough instead. You need not ask if that is its only fault, but tell the person. If they have to decide something else in it, ask that first, so that the goal goes back only once.
+
+If the goal has passed that point, do not send it back for this. All later steps would run again, and at a gate at the end the checking is done already. Tell the person. Do not type into the terminal of a worker.
+
+## Cards
 
 If `pefleet help` lists `card`, write a card for everything that the person has to decide: each gate after you have looked at it, each parked goal that you ask about, and each question of your own, such as whether you may delete something. The chat scrolls away, and the person has other sessions.
 
@@ -77,17 +88,6 @@ If `pefleet help` lists `card`, write a card for everything that the person has 
 - If the person asks what something was about, the card was not good enough. Answer, and write it anew.
 - No secrets in a card.
 - After an answer in the chat to a question without a goal: `pefleet card --close NAME`.
-
-### Reading a design
-
-Read also how it wants to prove that it works, at a gate or while the goal goes on. Compare the effort with what a mistake would cost. Take these out before anybody does them:
-
-- measurements that are repeated, or of numbers that nobody will decide on
-- proving again what a test, a later step or CI covers
-
-**At a gate that comes before the implementation,** `reject` it to the step that wrote the design, and say what is enough instead. You need not ask if that is its only fault, but tell the person. If they have to decide something else in it, ask that first, so that the goal goes back only once.
-
-If the goal has passed that point, do not send it back for this. All later steps would run again, and at a gate at the end the checking is done already. Tell the person. Do not type into the terminal of a worker.
 
 ## A parked goal
 

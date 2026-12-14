@@ -8,6 +8,8 @@ use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use pefleet_kernel::Time;
 use pefleet_kernel::cards::Card;
@@ -18,6 +20,8 @@ use crate::settings::Given;
 
 /// How long a card stays that is over, in seconds
 const KEPT: i64 = 30 * 86400;
+/// How long another command may keep the lock
+const PATIENCE: Duration = Duration::from_secs(10);
 
 pub struct Cards {
     dir: PathBuf,
@@ -55,7 +59,8 @@ impl Cards {
 
     /// For whoever changes something. Two sessions can do that at the same moment, and tidying moves the cards of others.
     /// Whoever only looks does not wait for this, because each file is there as a whole.
-    pub fn lock(&self) -> Result<Locked<'_>, String> {
+    /// Nobody keeps it for long, so waiting ends after a while, or once `stopped` says so.
+    pub fn lock(&self, stopped: impl Fn() -> bool) -> Result<Locked<'_>, String> {
         let failed = |error| format!("cannot write into {}: {error}", self.dir.display());
         let mut private = DirBuilder::new();
         private.recursive(true).mode(0o700);
@@ -65,12 +70,27 @@ impl Cards {
         let mut file = OpenOptions::new();
         let file = file.create(true).append(true).mode(0o600);
         let file = file.open(self.dir.join(".lock")).map_err(failed)?;
-        flock(&file, libc::LOCK_EX).map_err(failed)?;
+        let begun = Instant::now();
+        while let Err(error) = flock(&file, libc::LOCK_EX | libc::LOCK_NB) {
+            if error.kind() != ErrorKind::WouldBlock || stopped() || begun.elapsed() > PATIENCE {
+                return Err(failed(error));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
         Ok(Locked {
             cards: self,
             _lock: file,
         })
     }
+}
+
+/// Does the queue or the directory of a card not exist any more? Then nobody can go there to close it.
+pub fn place_is_gone(card: &Card) -> bool {
+    let place = card.home.as_ref().or(card.dir.as_ref());
+    place.is_some_and(|place| {
+        let found = fs::metadata(place);
+        found.is_err_and(|error| error.kind() == ErrorKind::NotFound)
+    })
 }
 
 /// `None` if this is no card, or cannot be read
@@ -121,16 +141,12 @@ impl Locked<'_> {
     }
 
     /// Close what is over, and forget what has been closed for long. `is_over` is asked about every open card. One whose
-    /// queue does not exist any more goes when it is as old as that. This is only tidying, so nothing depends on
+    /// queue or directory does not exist any more goes when it is as old as that. This is only tidying, so nothing depends on
     /// whether it works.
     pub fn tidy(&self, is_over: impl Fn(&Card) -> bool, now: Time) {
         for card in self.cards.all() {
-            let is_gone = |home: &String| {
-                let found = fs::metadata(home);
-                found.is_err_and(|error| error.kind() == ErrorKind::NotFound)
-            };
             let is_old = now - card.asked_at > KEPT;
-            if is_over(&card) || (is_old && card.home.as_ref().is_some_and(is_gone)) {
+            if is_over(&card) || (is_old && place_is_gone(&card)) {
                 let _ = self.close(&card, now);
             }
         }

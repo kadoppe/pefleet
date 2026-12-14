@@ -5,6 +5,10 @@
 //! The objects are only for the view in `top/`. No command prints them, so none of their keys are promised.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use pefleet_kernel::cards::{self, Card, Fit, Stop};
 use pefleet_kernel::json::text;
@@ -15,10 +19,16 @@ use crate::cards::Cards;
 use crate::engine::now;
 use crate::settings::Settings;
 use crate::state::{QueueFile, commands, diff, needs_person};
-use crate::{daemon, facts};
+use crate::{daemon, facts, stop};
 
 /// How long the answer of git about a branch is good enough, in seconds. The view is open all day.
 const LOOK_AGAIN: i64 = 30;
+/// How long a look waits for that answer. Without it, the list says that nobody knows.
+const PATIENCE: Duration = Duration::from_secs(1);
+/// The same for the first look, which is the only one without a terminal. It has to be over before the view gives up on it.
+const FIRST_PATIENCE: Duration = Duration::from_millis(2500);
+/// The most characters of the first line of a prompt. Some prompts are a single line.
+const FIRST_LINE: usize = 200;
 
 /// How the work of a goal is, as far as anybody can tell
 struct Work {
@@ -27,25 +37,92 @@ struct Work {
     files: String,
 }
 
+/// What is known about the work of the goals with a card. Another thread finds it out, because git can take long, and the
+/// list must not wait for that: a goal needs the person whether or not its card is still right.
+#[derive(Default)]
+struct Works {
+    /// For each goal, the card for which somebody has looked, and what was found
+    known: BTreeMap<String, (Card, Work)>,
+    /// As long as a thread is at it
+    answers: Option<Receiver<(Card, Work)>>,
+    has_asked: bool,
+}
+
+impl Works {
+    /// Bring this up to date for these goals, as far as it goes within a moment.
+    fn learn(&mut self, settings: &Arc<Settings>, wanted: &[(&Goal, &Card)], now: Time) {
+        let is_wanted = |card: &Card| wanted.iter().any(|(_, other)| *other == card);
+        self.known.retain(|_, (card, _)| is_wanted(card));
+        let mut patience = Duration::ZERO;
+        if self.answers.is_none() {
+            let is_old = |goal: &Goal| {
+                let known = self.known.get(goal.id());
+                known.is_none_or(|(_, work)| !(work.at..work.at + LOOK_AGAIN).contains(&now))
+            };
+            let due = wanted.iter().filter(|(goal, _)| is_old(goal));
+            let due: Vec<(Goal, Card)> = due
+                .map(|(goal, card)| ((*goal).clone(), (*card).clone()))
+                .collect();
+            if !due.is_empty() {
+                self.answers = Some(ask(settings.clone(), due));
+                patience = match self.has_asked {
+                    true => PATIENCE,
+                    false => FIRST_PATIENCE,
+                };
+                self.has_asked = true;
+            }
+        }
+        let begun = Instant::now();
+        while let Some(answers) = &self.answers {
+            match answers.recv_timeout(patience.saturating_sub(begun.elapsed())) {
+                Ok((card, work)) if is_wanted(&card) => {
+                    self.known.insert(card.name.clone(), (card, work));
+                }
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => self.answers = None,
+            }
+        }
+    }
+}
+
+fn ask(settings: Arc<Settings>, due: Vec<(Goal, Card)>) -> Receiver<(Card, Work)> {
+    let (to, answers) = mpsc::channel();
+    let work = move || {
+        for (goal, card) in due {
+            let work = Work {
+                tip: facts::hear_branch_tip(&settings, &goal).ok(),
+                files: facts::artifacts(&settings, &goal),
+                at: now(),
+            };
+            if to.send((card, work)).is_err() {
+                return;
+            }
+        }
+    };
+    // Signals are for the thread that has the terminal.
+    stop::without_signals(|| thread::spawn(work));
+    answers
+}
+
 /// Looks at one queue again and again. The settings are those from the start, as for a daemon.
 pub struct Watcher {
-    settings: Settings,
+    settings: Arc<Settings>,
     /// The directory with its state, as the cards have it
     home: String,
     cards: Cards,
     queue: QueueFile,
-    /// For each goal with a card, the card for which somebody has looked, and what was found
-    work: BTreeMap<String, (Card, Work)>,
+    works: Works,
 }
 
 impl Watcher {
     pub fn new(settings: Settings, home: String, cards: Cards) -> Watcher {
         Watcher {
             queue: QueueFile::of(&settings),
-            settings,
+            settings: Arc::new(settings),
             home,
             cards,
-            work: BTreeMap::new(),
+            works: Works::default(),
         }
     }
 
@@ -65,7 +142,7 @@ impl Watcher {
                     Some((goal, card))
                 });
                 let cards: BTreeMap<&str, &Card> = cards.collect();
-                let entries = of_queue(settings, queue, &cards, &mut self.work, now);
+                let entries = of_queue(settings, queue, &cards, &mut self.works, now);
                 let done = |goal: &Goal| matches!(goal.status(), Status::Done { .. });
                 let is_open = !queue.goals().iter().all(done);
                 (queue.check_usable().err(), is_open, entries)
@@ -85,51 +162,43 @@ impl Watcher {
 
 /// The goals of a queue that need a person, with their cards
 fn of_queue(
-    settings: &Settings,
+    settings: &Arc<Settings>,
     queue: &Queue,
     cards: &BTreeMap<&str, &Card>,
-    known: &mut BTreeMap<String, (Card, Work)>,
+    works: &mut Works,
     now: Time,
 ) -> Vec<Value> {
     let waits = queue.waits(&settings.kernel);
-    let mut before = std::mem::take(known);
+    // A card for an earlier stop says nothing about this one, and then nobody has to ask git.
+    let wanted = queue.goals().iter().filter_map(|goal| {
+        let card = cards.get(goal.id()).copied()?;
+        (card.fit(Some(goal), None, None) != Fit::Over).then_some((goal, card))
+    });
+    let wanted: Vec<(&Goal, &Card)> = wanted.collect();
+    works.learn(settings, &wanted, now);
     let mut entries = Vec::new();
     for goal in queue.goals() {
         let id = goal.id();
-        // A card for an earlier stop says nothing about this one, and then nobody has to ask git.
-        let card = cards.get(id).copied();
-        let card = card.filter(|card| card.fit(Some(goal), None, None) != Fit::Over);
-        let fit = card.map(|card| {
-            let recent = before.remove(id).filter(|(then, work)| {
-                then == card && (work.at..work.at + LOOK_AGAIN).contains(&now)
-            });
-            let work = recent.map_or_else(
-                || Work {
-                    at: now,
-                    tip: facts::hear_branch_tip(settings, goal).ok(),
-                    files: facts::artifacts(settings, goal),
-                },
-                |(_, work)| work,
-            );
-            let fit = card.fit(Some(goal), work.tip.as_deref(), Some(&work.files));
-            known.insert(id.into(), (card.clone(), work));
-            fit
-        });
         let Some(needs) = needs_person(settings, queue, goal) else {
             continue;
         };
         // The worker asks something itself then, and gets its answer where it asks.
+        let card = wanted.iter().find(|(other, _)| other.id() == id);
+        let card = card.map(|(_, card)| *card);
         let card = card.filter(|_| needs["why"] != "dialog");
+        let work = works.known.get(id).map(|(_, work)| work);
         let holds_up = waits.holds_up(id);
         let prompt = text(goal.get("prompt"));
         let mut lines = prompt
             .lines()
             .map(|line| line.trim_start_matches('#').trim());
+        let first_line = lines.find(|line| !line.is_empty()).unwrap_or_default();
+        let first_line: String = first_line.chars().take(FIRST_LINE).collect();
         let has_place = goal.text("pane").is_some() || goal.text("workspace").is_some();
         entries.push(json!({
             "name": id,
             "goal": id,
-            "first_line": lines.find(|line| !line.is_empty()),
+            "first_line": first_line,
             "can_have_card": Stop::of(goal).is_some() && needs["why"] != "dialog",
             "rank": cards::rank(goal, !holds_up.is_empty()),
             "since": needs["since"],
@@ -139,7 +208,12 @@ fn of_queue(
             "look": if has_place { facts::how_to_look(settings, goal) } else { None },
             "diff": diff(goal),
             "card": card,
-            "fit": fit,
+            "fit": card.map(|card| {
+                let tip = work.and_then(|work| work.tip.as_deref());
+                card.fit(Some(goal), tip, work.map(|work| work.files.as_str()))
+            }),
+            // Has git said nothing about it?
+            "unchecked": card.is_some() && work.is_none_or(|work| work.tip.is_none()),
         }));
     }
     entries

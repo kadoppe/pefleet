@@ -163,6 +163,9 @@ fn pages(entry: &Entry, width: usize, now: i64) -> Vec<Row> {
     let is_goal = entry.why() != "card";
     if card.is_object() && is_goal {
         let doubt = match text_of(value, "fit") {
+            "now" if value["unchecked"] == true => {
+                "git has not answered, so nobody knows whether the work has changed since."
+            }
             "now" => "",
             "changed" => "The work has changed since this was written.",
             _ => "Nobody can see here how this goal is now. It may have moved on.",
@@ -257,12 +260,16 @@ fn problems(objects: &[&Value], names: &[String], now: i64) -> Vec<(String, bool
             None => None,
         }
     });
-    problems.collect()
+    let mut problems: Vec<_> = problems.collect();
+    // There is not room for all of them, and behind these are goals that nobody sees.
+    problems.sort_by_key(|(_, is_bad)| !is_bad);
+    problems
 }
 
-fn how_many(entries: &[Entry]) -> String {
+fn how_many(entries: &[Entry], problems: &[(String, bool)]) -> String {
     let first = entries.iter().filter(|entry| entry.rank == 1).count();
     match (entries.len(), first) {
+        (0, _) if problems.iter().any(|(_, is_bad)| *is_bad) => "not all is known".into(),
         (0, _) => "nothing needs you".into(),
         (1, 0) => "1 needs you".into(),
         (all, 0) => format!("{all} need you"),
@@ -314,6 +321,8 @@ impl Reader {
     }
 
     fn press(&mut self, key: Key, entries: &[Entry]) {
+        // The last picture can be of other entries, or of none if the terminal was too small.
+        self.settle(entries);
         let to = match key {
             Key::Up => self.at.saturating_sub(1),
             Key::Down => (self.at + 1).min(entries.len().saturating_sub(1)),
@@ -368,7 +377,7 @@ fn picture(
     let x = grid.put(1, 0, "pefleet inbox", Style::bold(GREEN)) + 3;
     let room = width - columns(look.clock) - 1;
     grid.put(room, 0, look.clock, Style::bold(INK));
-    let count = cut(&how_many(entries), room.saturating_sub(x + 1));
+    let count = cut(&how_many(entries, problems), room.saturating_sub(x + 1));
     grid.put(x, 0, &count, if entries.is_empty() { MID } else { INK });
     let mut y = 1;
     if !problems.is_empty() {
@@ -440,6 +449,15 @@ fn picture(
     let mut lines = None;
     if let Some(place) = text {
         lines = put_text(&mut grid, entries, place, look.now, reader);
+        if entries.is_empty() {
+            let text = match problems.iter().any(|(_, is_bad)| *is_bad) {
+                true => "Not every queue can be read, so something may need you all the same.",
+                false => "Nothing needs you.",
+            };
+            for (line, y) in flow(text, place.width).iter().zip(place.y..height - 1) {
+                grid.put(place.x, y, line, MID);
+            }
+        }
     }
     let chosen = entries.get(reader.at);
     let is_list = !both && !reader.open;
@@ -581,10 +599,7 @@ fn put_text(
     now: i64,
     reader: &mut Reader,
 ) -> Option<String> {
-    let Some(entry) = entries.get(reader.at) else {
-        grid.put(place.x, place.y, "Nothing needs you.", MID);
-        return None;
-    };
+    let entry = entries.get(reader.at)?;
     let rows = pages(entry, place.width, now);
     reader.last_top = rows.len().saturating_sub(place.height);
     // Two lines stay, so that the eye finds where it was.
@@ -676,12 +691,9 @@ pub fn text(eyes: Vec<Eye>) -> Result<String, String> {
 fn in_words(objects: &[&Value], now: i64) -> String {
     let names = queue_names(objects);
     let entries = entries(objects, &names);
-    let mut lines = vec![how_many(&entries)];
-    lines.extend(
-        problems(objects, &names, now)
-            .into_iter()
-            .map(|(text, _)| text),
-    );
+    let problems = problems(objects, &names, now);
+    let mut lines = vec![how_many(&entries, &problems)];
+    lines.extend(problems.into_iter().map(|(text, _)| text));
     for entry in &entries {
         lines.extend([String::new(), "-".repeat(40)]);
         // Whoever reads this breaks the lines, and an address stays in one piece.

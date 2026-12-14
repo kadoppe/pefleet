@@ -260,3 +260,35 @@ fn as_text_it_has_everything_and_steers_no_terminal() {
     let odd = |ch: char| ch.is_control() && ch != '\n' || ch == '\u{202e}';
     assert!(!text.contains(odd), "{text:?}");
 }
+
+#[test]
+fn a_key_after_the_list_got_shorter_in_a_tiny_terminal_is_no_problem() {
+    for key in [Key::Up, Key::Down] {
+        let mut view = View::new((140, 40));
+        for _ in 0..4 {
+            view.press(Key::Down);
+        }
+        view.size = (30, 6);
+        for object in &mut view.objects {
+            object["entries"] = json!([]);
+        }
+        view.draw();
+        view.press(key);
+    }
+}
+
+#[test]
+fn a_queue_that_cannot_be_read_comes_first_and_nobody_says_that_nothing_is_there() {
+    let mut view = View::new((100, 30));
+    for object in &mut view.objects {
+        object["entries"] = json!([]);
+        object["no_daemon"] = true.into();
+    }
+    view.objects[0]["queue"]["name"] = "a-project-with-a-long-name".into();
+    assert!(view.text().contains("Nothing needs you."));
+    view.objects[1]["queue"]["problem"] = "no answer yet".into();
+    let text = view.text();
+    assert!(text.contains("\n api: no answer yet"), "{text}");
+    assert!(text.contains("not all is known"), "{text}");
+    assert!(!text.to_lowercase().contains("nothing needs you"), "{text}");
+}

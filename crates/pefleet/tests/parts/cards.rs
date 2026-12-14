@@ -6,8 +6,13 @@ use crate::common;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 
-use common::{Outcome, Stage, executable, outcome, read, repository, write};
+use common::{
+    Outcome, Silence, Stage, executable, outcome, read, repository, run_git, within, write,
+};
+use pefleet::flock::flock;
 use serde_json::{Value, json};
 
 const MONTH: i64 = 31 * 86400;
@@ -48,13 +53,17 @@ impl Scene {
     }
 
     fn run(&self, place: &str, words: &[&str]) -> Outcome {
+        outcome(&self.0, self.command(place, words), "")
+    }
+
+    fn command(&self, place: &str, words: &[&str]) -> Command {
         let dir = self.dir(place);
         fs::create_dir_all(&dir).unwrap();
         let mut command = self.0.command(executable(), "herdr");
         command.env_remove("PEFLEET_HOME");
         command.env("CLAUDE_CONFIG_DIR", self.dir("claude"));
         command.current_dir(&dir).env("PWD", &dir).args(words);
-        outcome(&self.0, command, "")
+        command
     }
 
     #[track_caller]
@@ -235,4 +244,113 @@ fn a_card_of_a_queue_that_is_not_known_here_is_shown_with_a_doubt() {
         shown.contains("Nobody can see here how this goal is now."),
         "{shown}"
     );
+}
+
+#[test]
+fn the_list_does_not_wait_for_git() {
+    let scene = Scene::new();
+    let web = scene.dir("web");
+    run_git(&web, &["branch", "work"]);
+    let queue = web.join(".pefleet/queue.json");
+    let mut goals: Value = serde_json::from_str(&read(&queue)).unwrap();
+    goals["goals"][0]["repo"] = json!(web);
+    goals["goals"][0]["branch"] = json!("work");
+    write(&queue, &goals.to_string());
+    let tip = run_git(&web, &["rev-parse", "work"]);
+    let words = [
+        "card",
+        "--goal",
+        "a",
+        "--commit",
+        tip.trim(),
+        "../card.json",
+    ];
+    scene.says("web", &words);
+    let inbox = || {
+        let mut command = scene.command("elsewhere", &["inbox"]);
+        command.env("PEFLEET_HOME", web.join(".pefleet"));
+        outcome(&scene.0, command, "").out
+    };
+    let shown = inbox();
+    assert!(shown.contains("Old or new?"), "{shown}");
+    assert!(!shown.contains("git has not answered"), "{shown}");
+    let silence = Silence::new(&web);
+    let shown = inbox();
+    silence.end();
+    assert!(shown.starts_with("1 needs you\n"), "{shown}");
+    assert!(shown.contains("Old or new?"), "{shown}");
+    assert!(shown.contains("git has not answered"), "{shown}");
+}
+
+#[test]
+fn another_way_to_the_same_directory_changes_nothing() {
+    let scene = Scene::new();
+    let queue = scene.dir("web/.pefleet/queue.json");
+    write(
+        &queue,
+        &read(&queue).replace("plan.md", "{{state}}/plan.md"),
+    );
+    write(&scene.dir("web/.pefleet/goals/a/plan.md"), "one\n");
+    std::os::unix::fs::symlink(scene.dir("web"), scene.dir("link")).unwrap();
+    let run = |home: &str, words: &[&str]| {
+        let mut command = scene.command("elsewhere", words);
+        command.env("PEFLEET_HOME", scene.dir(home));
+        let said = outcome(&scene.0, command, "");
+        assert_eq!(said.code, Some(0), "{}", said.err);
+        said.out
+    };
+    run("link/.pefleet", &ABOUT_GOAL);
+    let shown = run("web/.pefleet", &["inbox"]);
+    assert!(shown.contains("Old or new?"), "{shown}");
+    assert!(!shown.contains("has changed"), "{shown}");
+}
+
+#[test]
+fn a_question_can_be_closed_also_when_its_place_is_another_one_by_now() {
+    let scene = Scene::new();
+    let ask = ["card", "ask", "../card.json"];
+    let close = ["card", "--close", "ask"];
+    scene.says("later", &ask);
+    write(
+        &scene.dir("later/.pefleet/queue.json"),
+        "{\"version\": 1, \"goals\": []}",
+    );
+    repository(&scene.dir("later"));
+    scene.says("later", &close);
+    assert!(scene.open().is_empty());
+
+    scene.says("gone", &ask);
+    // As long as the directory is there, the question belongs to it.
+    assert_eq!(scene.run("web", &close).code, Some(1));
+    fs::remove_dir(scene.dir("gone")).unwrap();
+    scene.says("web", &close);
+    assert!(scene.open().is_empty());
+
+    // If nobody closes it, it goes too.
+    scene.says("gone", &ask);
+    fs::remove_dir(scene.dir("gone")).unwrap();
+    scene.edit("asked_at", json!(common::now() - MONTH));
+    scene.says("web", &ABOUT_GOAL);
+    assert_eq!(scene.open().len(), 1);
+}
+
+#[test]
+fn a_card_that_waits_for_another_command_ends_when_it_is_told_to() {
+    let scene = Scene::new();
+    scene.says("web", &["card", "one", "../card.json"]);
+    let lock = fs::File::open(scene.cards().join(".lock")).unwrap();
+    flock(&lock, libc::LOCK_EX).unwrap();
+    let mut command = scene.command("web", &["card", "two", "../card.json"]);
+    let mut card = common::start_with_usual_signals(&mut command);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(card.0.try_wait().unwrap().is_none(), "it does not wait");
+    // SAFETY: kill touches no memory.
+    unsafe { libc::kill(card.0.id() as i32, libc::SIGTERM) };
+    assert!(within(Duration::from_secs(5), || card
+        .0
+        .try_wait()
+        .unwrap()
+        .is_some()));
+    assert_eq!(card.wait().unwrap().code(), Some(143));
+    assert_eq!(scene.open().len(), 1);
 }
