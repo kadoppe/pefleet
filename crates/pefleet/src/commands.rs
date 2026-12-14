@@ -21,7 +21,7 @@ use crate::drivers::git::Repo;
 use crate::drivers::{self, Obstacle, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
-    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, is_option, need_one_text,
+    CANNOT_PARSE, Done, Options, PROMPT_FILE, explained, failure, finish, need_one_text,
     need_queue, no_queue, read_pipeline, read_steps, separated, text_and_options, text_from, told,
     until_option, unused, with_terminals, with_text,
 };
@@ -877,9 +877,6 @@ fn more_to_tell<'a>(
         match option {
             TELL => {
                 let text = options.value_of(option)?;
-                if is_option(text) {
-                    return options.without_value(option);
-                }
                 // As from `"$REMARK"`: there was something to say, and it is missing.
                 if text.trim().is_empty() {
                     return told("the text is empty, so nothing was approved");
