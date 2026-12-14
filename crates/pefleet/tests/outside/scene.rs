@@ -35,6 +35,24 @@ pub fn play_on_one_terminal(story: impl Fn(&mut Scene) + Sync) {
     play_on(&TERMINALS[..1], &story);
 }
 
+/// The same, and pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move. The programs that it
+/// starts see the real ones, and so does a daemon that `start` begins.
+///
+/// A static program, like the one for Linux in a release, loads no library. With that, the test passes without testing
+/// anything. `FAKE_CLOCK=required` makes this a failure, and CI sets it, so that the tests run there in any case.
+pub fn play_with_fake_clock(story: impl Fn(&mut Scene) + Sync) {
+    if is_static(&under_test()) {
+        let required = std::env::var_os("FAKE_CLOCK").is_some_and(|value| value == "required");
+        assert!(!required, "a static pefleet cannot have the fake clock");
+        eprintln!("not tested, because a static pefleet cannot have the fake clock");
+        return;
+    }
+    play_on_one_terminal(|s| {
+        s.fake_clock();
+        story(s);
+    });
+}
+
 fn play_on(terminals: &[&'static str], story: &(impl Fn(&mut Scene) + Sync)) {
     let test = thread::current().name().unwrap_or("a test").to_string();
     let failed = thread::scope(|scope| {
@@ -190,10 +208,9 @@ impl Scene {
 
     // --- The clock ---
 
-    /// From now on, pefleet sees the clocks of `tests/fake-clock.c`, which [`Scene::sleep`] can move.
-    /// The programs that it starts see the real ones, and so does a daemon that `start` begins.
+    /// For [`play_with_fake_clock`]
     #[track_caller]
-    pub fn fake_clock(&mut self) {
+    fn fake_clock(&mut self) {
         let library = self.stage.dir.join("fake-clock.so");
         let (kind, variable) = match cfg!(target_vendor = "apple") {
             true => ("-dynamiclib", "DYLD_INSERT_LIBRARIES"),
@@ -651,6 +668,18 @@ fn under_test() -> PathBuf {
         "PEFLEET_UNDER_TEST is not the absolute path of a file: {path:?}"
     );
     path
+}
+
+/// Only if that is certain. A script that starts pefleet is not, and without its library a test of the clock fails.
+fn is_static(program: &Path) -> bool {
+    if !cfg!(target_os = "linux") {
+        return false;
+    }
+    let mut readelf = Command::new("readelf");
+    readelf.arg("--dynamic").arg(program);
+    let output = readelf.output().expect("readelf, which comes with cc");
+    // It fails if this is no executable for Linux.
+    output.status.success() && !String::from_utf8_lossy(&output.stdout).contains("(NEEDED)")
 }
 
 fn start(mut command: Command, said: &File) -> Child {

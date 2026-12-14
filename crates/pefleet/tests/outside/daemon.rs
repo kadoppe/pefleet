@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::common::{commit, read, root, script};
-use crate::scene::{Scene, play_on_one_terminal};
+use crate::scene::{Scene, play_on_one_terminal, play_with_fake_clock};
 
 #[test]
 fn run_stays_while_a_goal_is_parked_until_it_is_stopped() {
@@ -166,8 +166,7 @@ fn a_terminal_that_cannot_show_notifications_is_in_the_log_once() {
 /// stands still then, and a test cannot see that.
 #[test]
 fn the_time_that_the_machine_slept_counts_for_no_worker() {
-    play_on_one_terminal(|s| {
-        s.fake_clock();
+    play_with_fake_clock(|s| {
         s.set("PEFLEET_MAX_PARALLEL", "3");
         s.set("PEFLEET_IDLE_GRACE_SECS", "120");
         s.run("add silent A");
@@ -207,8 +206,7 @@ fn the_time_that_the_machine_slept_counts_for_no_worker() {
 /// The daemon looks at the clocks before each decision, and not only once in a round.
 #[test]
 fn sleep_during_a_check_is_known_when_its_answer_counts() {
-    play_on_one_terminal(|s| {
-        s.fake_clock();
+    play_with_fake_clock(|s| {
         let wait =
             r#"touch "$PEFLEET_HOME/begun"; until [ -e "$PEFLEET_HOME/go" ]; do sleep 0.1; done"#;
         s.extension("slow", wait);
@@ -227,8 +225,7 @@ fn sleep_during_a_check_is_known_when_its_answer_counts() {
 
 #[test]
 fn a_daemon_that_is_stopped_right_after_sleep_tells_the_next_one() {
-    play_on_one_terminal(|s| {
-        s.fake_clock();
+    play_with_fake_clock(|s| {
         // So that no round comes between the sleep and the end
         s.set("PEFLEET_TICK_SECS", "600");
         s.run("add a A");
@@ -250,8 +247,7 @@ fn a_daemon_that_is_stopped_right_after_sleep_tells_the_next_one() {
 /// not for the variable, because the library would have taken that away from it too.
 #[test]
 fn the_fake_clock_stays_in_pefleet() {
-    play_on_one_terminal(|s| {
-        s.fake_clock();
+    play_with_fake_clock(|s| {
         s.sleep(25 * 60);
         let look = r#"
             #include <stdio.h>
