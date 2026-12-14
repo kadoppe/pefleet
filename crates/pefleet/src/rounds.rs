@@ -492,7 +492,7 @@ pub fn note_panics(home: PathBuf, log: PathBuf) {
         if trace.status() == BacktraceStatus::Captured {
             text += &format!("\n{trace}");
         }
-        write_entry(&home, &log, &text);
+        write_entry(&home, &log, &text, None);
     }));
 }
 

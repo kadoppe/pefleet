@@ -61,7 +61,7 @@ setup() {
   export PEFLEET_TMUX="$ROOT/tests/fake-tmux" PEFLEET_TMUX_ENTER_DELAY=0 PEFLEET_TMUX_READY_SECS=3
   # Under tmux, pefleet also asks Claude Code itself. That must never be the real one
   mkdir "$T/agents"; ln -s "$ROOT/tests/fake-claude" "$T/agents/claude"; export PATH="$T/agents:$PATH"
-  unset CLAUDECODE CLAUDE_CONFIG_DIR
+  unset CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR
   # Every backend reports through the stub, so that no test raises a real desktop notification
   export PEFLEET_NOTIFY="$ROOT/tests/fake-notify"
   export PEFLEET_VERIFY_SECS=1 PEFLEET_IDLE_GRACE_SECS=0 PEFLEET_TICK_SECS=1

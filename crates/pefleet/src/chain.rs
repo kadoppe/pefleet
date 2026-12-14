@@ -313,11 +313,14 @@ impl Engine {
     /// Do what follows from a decision, in its order. An effect that has an answer leads to the next decision,
     /// which is followed before the next effect. Returns the queue as the last decision left it.
     pub fn follow(&self, settled: Settled) -> Chain<Queue> {
-        let mut queue = settled.queue;
+        let (mut queue, own) = (settled.queue, settled.own);
         for effect in settled.effects {
             queue = match effect {
                 Effect::Log(text) => {
-                    self.log(&text);
+                    match own {
+                        true => self.log_own(&text),
+                        false => self.log(&text),
+                    }
                     queue
                 }
                 Effect::Reply(text) => {

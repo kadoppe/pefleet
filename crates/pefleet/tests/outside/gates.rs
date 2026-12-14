@@ -4,7 +4,7 @@ use std::fs;
 
 use serde_json::{Value, json};
 
-use crate::scene::play_on_one_terminal;
+use crate::scene::{Scene, play_on_one_terminal};
 
 #[test]
 fn what_opened_without_a_person_can_be_looked_at_later_also_when_the_goal_is_gone() {
@@ -42,6 +42,56 @@ fn what_opened_without_a_person_can_be_looked_at_later_also_when_the_goal_is_gon
         s.run("add a again");
         assert!(s.run("opened").contains("  a (removed)\n"));
         s.run("check");
+    });
+}
+
+#[test]
+fn wait_leaves_out_what_the_same_agent_has_just_decided_and_nothing_else() {
+    const SESSION: &str = "CLAUDE_CODE_SESSION_ID";
+    play_on_one_terminal(|s| {
+        s.steps(&json!([
+            {"name": "design", "prompt": "D"},
+            {"name": "one", "type": "gate"},
+            {"name": "two", "type": "gate"},
+            {"name": "impl", "prompt": "I"},
+            {"name": "three", "type": "gate"},
+        ]));
+        s.set("PEFLEET_TICK_SECS", "60"); // Nobody misses a daemon here.
+        s.set(SESSION, "");
+        s.run("add a A --steps-file steps.json");
+        s.run("wait --timeout-min 0");
+        s.run("tick");
+        s.run("tick");
+        s.set(SESSION, "me");
+        let said = s.run("wait --timeout-min 0");
+        assert!(said.contains(" gate a: "), "a round is no command: {said}");
+
+        let memory = s.home().join("wait.json");
+        let before = fs::read(&memory).unwrap();
+        let said = s.run("approve a");
+        assert_eq!(s.step("a"), "3/5 two");
+        assert!(!said.contains("COMMAND"), "{said}");
+        let told = |s: &mut Scene, session: &str, more: &str| {
+            fs::write(&memory, &before).unwrap();
+            s.set(SESSION, session);
+            s.run(&format!("wait --timeout-min 0{more}"))
+        };
+        for (session, more) in [("another", ""), ("", ""), ("me", " --json")] {
+            let said = told(s, session, more);
+            assert!(said.contains("3/5 two"), "{session}{more}: {said}");
+            assert!(!said.contains("timeout"), "{session}{more}: {said}");
+        }
+        let said = told(s, "me", "");
+        assert!(said.contains(" timeout: nothing new"), "{said}");
+        assert_eq!(said.lines().count(), 1, "{said}");
+
+        // What comes of it later is news.
+        s.run("approve a");
+        s.run("tick");
+        s.run("tick");
+        let said = s.run("wait --timeout-min 0");
+        assert!(said.contains(" gate a: waiting for a person at 5/5 three"));
+        assert_eq!(said.lines().count(), 1, "{said}");
     });
 }
 

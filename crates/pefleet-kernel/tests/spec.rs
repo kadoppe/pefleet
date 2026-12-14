@@ -35,6 +35,7 @@ struct Expected {
     effects: Vec<Value>,
     refuse: Option<Value>,
     moves: Option<Value>,
+    own: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -84,6 +85,8 @@ struct View {
     claimable: Option<Vec<String>>,
     #[serde(default)]
     waits_for: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    for_person: BTreeMap<String, Value>,
     #[serde(default)]
     waits: BTreeMap<String, Value>,
     #[serde(default)]
@@ -229,6 +232,10 @@ fn wrong_views(case: &View) -> Vec<String> {
             json!(reasons.join(",")),
             json!(answer),
         ));
+    }
+    for (id, expected) in &case.for_person {
+        let answer = json!(goal(id).for_person());
+        answers.push((format!("for_person of {id}"), expected.clone(), answer));
     }
     let waits = queue.waits(&case.config);
     for (id, expected) in &case.waits {
@@ -397,6 +404,14 @@ fn run(case: &Case, file: &str) -> Result<(), String> {
     let wanted = Value::from(expected.effects.clone());
     if !same(&effects, &wanted) {
         return Err(format!("expected: {wanted}\nactual:   {effects}"));
+    }
+    if let Some(own) = expected.own
+        && own != decision.own
+    {
+        return Err(format!(
+            "expected own: {own}\nactual:       {}",
+            decision.own
+        ));
     }
     if let Some(wanted) = &expected.moves {
         let moves = json!(times::moves(&queue, &decision.queue, &event, case.now));

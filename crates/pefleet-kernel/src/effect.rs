@@ -9,6 +9,8 @@ use serde_json::Value;
 pub struct Decision {
     pub queue: Queue,
     pub effects: Vec<Effect>,
+    /// This answers a command. Whoever gave it gets to read what goes into the log.
+    pub own: bool,
 }
 
 /// In JSON, an effect is an object with its name as the only key.

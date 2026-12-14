@@ -604,6 +604,7 @@
       "goal": "a",
       "facts": {"worker": "idle", "record": "none", "screen": "done", "unmet": [], "commit": ""}
     },
+    "own": true,
     "change": {
       "a": {
         "set": {"status": "gate", "gate_since": 10000, "step": 1, "accepted_by_human_at": 10000},

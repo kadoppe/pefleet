@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Outcome, Stage, put, run};
-use serde_json::json;
+use serde_json::{Value, json};
 
 const FIRST: &str = "This was the first call, so it shows what waits already. From now on, wait ends only when something new happens.\n";
 
@@ -42,6 +42,35 @@ fn a_first_call_that_shows_no_goals_says_nothing_about_it() {
     let first = wait(&stage, &[]);
     assert!(first.out.contains("timeout"), "{}", first.out);
     assert_eq!(first.err, "");
+}
+
+#[test]
+fn a_gate_cannot_be_approved_before_its_errand_is_over() {
+    let stage = Stage::new();
+    let goal = |id: &str, more: Value| {
+        let mut goal = json!({"id": id, "prompt": "x", "status": "gate", "step": 1, "gate_since": 3,
+            "steps": [{"name": "impl", "prompt": "x"}, {"name": "look", "type": "gate", "watch": ["ci"]}],
+            "errand": {"key": "k", "watcher": "ci", "text": "fix", "at": 3, "sent_at": 4}});
+        let more = more.as_object().unwrap().clone();
+        goal.as_object_mut().unwrap().extend(more);
+        goal
+    };
+    put(
+        &stage,
+        &json!([
+            goal("asks", json!({"dialog_since": 5})),
+            goal("works", json!({}))
+        ]),
+    );
+    let first = wait(&stage, &["--json"]);
+    let asks = "the agent is waiting for an approval or an answer. After its errand, the goal still waits for a person at 2/2 look";
+    let works = "waiting for a person at 2/2 look";
+    let event = |event: &str, id: &str, at: i64, text: &str| json!({"event": event, "goal": id, "at": at, "text": text});
+    let expected = [
+        event("dialog", "asks", 5, asks),
+        event("gate", "works", 3, works),
+    ];
+    assert_eq!(first.out, format!("{}\n{}\n", expected[0], expected[1]));
 }
 
 #[test]

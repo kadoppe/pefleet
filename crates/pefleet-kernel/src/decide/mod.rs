@@ -217,6 +217,7 @@ pub fn decide(
     Ok(Decision {
         queue: work.queue,
         effects: work.effects,
+        own: event.is_command(),
     })
 }
 

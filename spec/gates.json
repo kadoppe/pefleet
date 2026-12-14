@@ -382,6 +382,7 @@
       ]
     },
     "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}},
+    "own": true,
     "change": {
       "a": {
         "set": {
@@ -612,6 +613,7 @@
       ]
     },
     "event": {"type": "approve", "goal": "a", "by": {"source": "human", "via": "cli"}, "commit": "abc"},
+    "own": true,
     "change": {
       "a": {
         "set": {

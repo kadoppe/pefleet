@@ -273,6 +273,44 @@ pub enum Event {
     },
 }
 
+impl Event {
+    /// Does somebody who gave a command get the answer? Not if a file or a program has decided. Each new event has to be
+    /// named here, because nobody hears again of what follows from a command of their own.
+    pub(crate) fn is_command(&self) -> bool {
+        match self {
+            Event::Approve { by, .. } | Event::Reject { by, .. } => by.kind() == By::Person,
+            Event::Continue { .. }
+            | Event::Accept { .. }
+            | Event::AskPerson { .. }
+            | Event::Finish { .. }
+            | Event::Reset { .. }
+            | Event::Urgent { .. }
+            | Event::Add { .. }
+            | Event::Adopt { .. }
+            | Event::Remove { .. }
+            | Event::Clean { .. } => true,
+            Event::Start {}
+            | Event::Learned { .. }
+            | Event::Launched { .. }
+            | Event::LaunchFailed { .. }
+            | Event::LaunchPutOff { .. }
+            | Event::Delivered { .. }
+            | Event::NotDelivered { .. }
+            | Event::Recovered { .. }
+            | Event::Observed { .. }
+            | Event::StartCheck { .. }
+            | Event::CheckAnswered { .. }
+            | Event::CheckOver { .. }
+            | Event::Look { .. }
+            | Event::WatchAnswered { .. }
+            | Event::AskConditions { .. }
+            | Event::ConditionsAnswered { .. }
+            | Event::Cleaned { .. }
+            | Event::Counted { .. } => false,
+        }
+    }
+}
+
 /// What has become of the program of a check
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -316,7 +316,7 @@ impl Goal {
     pub fn int(&self, key: &str) -> i64 {
         int(self.get(key))
     }
-    fn time(&self, key: &str) -> Option<Time> {
+    pub(crate) fn time(&self, key: &str) -> Option<Time> {
         Some(self.get(key)).filter(|v| v.is_number()).map(int)
     }
 
