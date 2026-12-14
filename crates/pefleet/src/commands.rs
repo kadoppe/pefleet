@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::chain::Halt;
 use crate::daemon::{Started, Stopped};
+use crate::drivers::git::Repo;
 use crate::drivers::{self, Presence};
 use crate::engine::{Engine, Failure, Refused, complain, local_time, now, say};
 use crate::options::{
@@ -130,6 +131,8 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
             _ => return told(USAGE),
         }
     }
+    let git = engine.settings.git();
+    let show_diff = |dir: &Path, between: &str| Repo { git: &git, dir }.show_diff(between);
     let from = match from {
         Some(_) if all => return told("use either --all or --from"),
         Some(file) => top::From::File {
@@ -158,7 +161,7 @@ fn show_top(engine: Engine, rest: &[&str]) -> Done {
             }
         }
     };
-    match top::run(from, &wishes, local_time) {
+    match top::run(from, &wishes, local_time, &show_diff) {
         Ok(top::End::Left) => Ok(()),
         Ok(top::End::Signal) => Err(Failure::Exit(stop::exit_code())),
         Err(why) => told(why),

@@ -41,4 +41,4 @@
 │                                                                                     │ │ 14:29:51 import           starts impl                      │
 │                  ━━ design  ━━ impl  ━━ suite  ▒▒ review  ━━ land  ·· waiting  now  │ │ 14:29:56 search          bash     Run all ✅ tests         │
 ┗─────────────────────────────────────────────────────────────────────────────────────┛ ┗────────────────────────────────────────────────────────────┛
- [↑↓] select  [enter] open  [t] longer  [T] shorter  [m] move  [?] help  [q] quit
+ [↑↓] select  [enter] open  [d] diff  [t] longer  [T] shorter  [m] move  [?] help  [q] quit

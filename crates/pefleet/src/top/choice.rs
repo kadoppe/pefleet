@@ -86,6 +86,16 @@ impl Person {
         }
     }
 
+    /// The goal that the person means: the one that is open, or else the one that is chosen
+    pub fn goal(&self, choices: &[Choice]) -> Option<&str> {
+        match (self.pages.last(), &self.chosen) {
+            (Some(Page::Goal(goal)), _) => Some(goal),
+            (Some(Page::Help), _) => None,
+            (_, Some(chosen @ Choice::Goal(goal))) if choices.contains(chosen) => Some(goal),
+            _ => None,
+        }
+    }
+
     fn step(&mut self, down: bool, choices: &[Choice]) {
         let Some(last) = choices.len().checked_sub(1) else {
             return;
