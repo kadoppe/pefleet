@@ -68,10 +68,14 @@ suite, while step suite used it  53m51s  11
 suite, while step land used it   27m19s  8
 a slot                           21m50s  6
 other                            1m10s   -
-total                            1h44m   14     in line: 1 at the start, 3 at the end of this time
+total                            1h44m   14     under way in line: 1 at the start, 3 at the end
 
 SLOTS   all taken 98% of the time (limit 4, 5, 6): impl 49%, design 39%, suite 6%, land 6%
+READY   Not started at the end of this time: 2 goals. Such goals waited at least 1h21m with all slots taken
 PERSON  1h18m at gates, 49m09s parked. Goals under way waited 26s for what parked goals held
+        48m19s  search parked at impl
+        18m58s  tags at the gate await-review, still there
+        17m15s  export at the gate await-review
 
 TRY
 - Drop the step suite. land has all of its resources and checks, and suite has changed no commit in 10 of 10 runs.
@@ -86,9 +90,11 @@ NOT NOW
 `--since` and `--until` take a time ago (`30m`, `3h`, `7d`) or a local time, with or without seconds. Without them, it is about the last 24 hours. Choose a period in which you worked as usual: at night, the answer is nearly always a person. It changes nothing, takes no lock and asks no terminal.
 
 - **The minutes of goals are added up.** If two goals wait for the same at once, they count twice.
-- **A goal under way has started and is not done.** Those that have not started do not count as waiting, because a long list of plans is no bottleneck. So this does not show whom a goal at a gate held up that others come `after`.
+- **A goal under way has started and is not done.** Those that have not started do not count in the table, nor in the numbers "in line" below it, because a long list of plans is no bottleneck. They have the line READY. So this does not show whom a goal at a gate held up that others come `after`.
 - **A goal waits for the first of its resources that another goal had,** or that had no [place](CONCEPTS.md#several-places) left, and otherwise for a slot if all were taken. Causes that were too small for a line are in `other`, and so is the time until the next round, while a goal kept clear for one ahead of it, or while no daemon ran. A goal at a gate with `hold` counts as having no resources, so what waits for it is in `other` too. `--json` has all of them.
 - **SLOTS** says what the workers were used for, and not what others waited for. The step with the most work is often not the one that holds things up.
+- **READY** is about goals that had not started although those that they come `after` were done. Their waiting counts while all slots were taken, also if a resource was missing as well. The history does not know their names, and a goal that you add counts only from the next move of any goal on. So it can have been longer. The line is missing if there was no such goal.
+- **PERSON** names the three places where a goal waited for a person longest, below the sums. If it came to the same gate again, that is added. `still there` means now, also if the period ended earlier. A goal on an errand does not wait for a person in that time.
 - **PERSON** also says for how long nobody worked while goals were at gates or parked, if that was ten minutes or more. Gates that open by themselves with `approve_if` are in it. So is the time after a daemon was killed, until the next one starts.
 - **AGAIN** is there if a check often asked for a fix in the same step, or goals were often sent back from one.
 
@@ -101,7 +107,7 @@ NOT NOW
 | A higher limit | All slots were taken for most of the time, others were ready, and goals under way hardly waited | Others count as ready if those that they come `after` are done, also if their resources are taken. And the numbers do not show what the limit protects: your tokens, the machine and your own time |
 | No higher limit now | All slots were taken, but goals under way waited a lot | If they waited only for slots, a higher limit does help them |
 
-If the limit was `0` for a while, there is no suggestion about slots. If it cannot tell, it says why: nothing is recorded for that time, too few goals moved, or lines are missing for too much of it, for example because an older pefleet ran. After a change, look at a later period with the same command. Change one thing at a time, and give it some days. [The design](PATTERN.md#what-holds-up-the-others) has more.
+If the limit was `0` for a while, there is no suggestion about slots. If it cannot tell what to change, it says why: too few goals moved, or lines are missing for too much of the time, for example because an older pefleet ran. It still shows what it measured. Only if nothing is recorded for that time, there is nothing to show. After a change, look at a later period with the same command. Change one thing at a time, and give it some days. [The design](PATTERN.md#what-holds-up-the-others) has more.
 
 **`insights` or `BOTTLENECK` in `top`?** `top`, and `bottleneck` in [`state`](#the-whole-queue-for-other-programs), answer "What holds up most of the goals in line at this moment?" There, goals that have not started count too, and pefleet goes on from holder to holder up to the last one. `insights` answers "What did goals under way wait for in this period?", with the goal that had it at that moment. It names no single bottleneck, because there can be several in a day.
 
@@ -113,7 +119,8 @@ If the limit was `0` for a while, there is no suggestion about slots. If it cann
 {"from":1797161280,"to":1797166666,"complete":true,"why_not":null,"moved":24,"known_secs":40786,"unknown_secs":0,
  "limits":[{"at":1797161280,"limit":4}],"done":[{"goal":"search","at":1797161913,"last_step":"land"}],
  "waiting":[{"before":"land","kind":"resource","name":"suite","used_by":"suite","holder":"working","slots_full":true,"secs":1797,"goals":["tags"]}],
- "in_line":{"start":1,"end":3},"slots":{"full_secs":5259,"ready_secs":null},"person":{"gate_secs":4736,"parked_secs":2949,"alone_secs":0},
+ "in_line":{"start":1,"end":3},"slots":{"full_secs":5259,"ready_secs":3120},"not_started":{"waited_secs":4860,"end":2},
+ "person":{"gate_secs":4736,"parked_secs":2949,"alone_secs":0,"waits":[{"goal":"search","step":"impl","state":"parked","secs":2899,"still":false}]},
  "steps":[{"step":"suite","working":1610,"held":{"suite":1610},"passed":10,"same_commit":10,"fixes":[],"sent_back":0}],
  "suggestions":[{"kind":"drop_step","step":"suite","repeated_by":"land"}]}
 ```
@@ -130,9 +137,10 @@ All times are in seconds since 1970, and durations in seconds. Those of several 
 | `limits` | `limit` of goals at once when the period began, and each other one with the time `at` which a daemon began with it |
 | `done` | The goals that got done, with `goal`, `at` and `last_step`. Not those that a person has set to `done` before they started |
 | `waiting` | What goals under way waited for, the largest first. Each combination is there, also a short one |
-| `in_line` | How many goals under way waited at the `start` and at the `end` |
+| `in_line` | How many goals under way waited at the `start` and at the `end`. Those that had not started are in `not_started` |
 | `slots` | `full_secs` is how long all slots were taken, and `ready_secs` the part of it in which other goals had not started although those that they come `after` were done. Their resources may have been taken. `null` if that is not known for all of it. A goal that you add counts only from the next move of any goal on |
-| `person` | `gate_secs` and `parked_secs` are the time of goals at gates and of parked ones. `alone_secs` is how long nobody worked although a daemon ran, while a goal was at a gate or parked. A daemon that was killed counts as running until the next one starts |
+| `not_started` | The goals that `ready_secs` is about. `waited_secs` is how long they waited while all slots were taken. Here, the time of several goals is added up, and in `ready_secs` it is not. `null` if `ready_secs` is. `end` is how many there were at the end of the period, also with free slots, or `null` if that is not known |
+| `person` | `gate_secs` and `parked_secs` are the time of goals at gates and of parked ones. `alone_secs` is how long nobody worked although a daemon ran, while a goal was at a gate or parked. A daemon that was killed counts as running until the next one starts. `waits` says where goals waited for a person, the longest first: `goal`, `step`, `state` (`gate` or `parked`), `secs` in the period, with all visits together, and whether it is `still` there now, without having left since the period. It adds up to the first two |
 | `steps` | The steps at which goals were, see below |
 | `suggestions` | `kind` is `drop_step` (`step`, and `repeated_by` is the later one), `past_limit` (`step`), `raise_limit` (`limit` is the one at the end of the period) or `keep_limit` (the same). The last one says what not to do |
 

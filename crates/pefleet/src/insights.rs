@@ -7,6 +7,7 @@ use pefleet_kernel::insights::{
     CAUSE_SECS, Cause, GOALS_MIN, Holder, Insights, Kind, Period, Suggestion, WhyNot,
 };
 use pefleet_kernel::text::fmt_secs;
+use pefleet_kernel::times::State;
 
 use crate::engine::{local_time, seconds};
 use crate::list::{align, escape};
@@ -14,6 +15,9 @@ use crate::state::span;
 
 /// So many rejections, or fixes that the same check asked for, are worth a word.
 const AGAIN: usize = 3;
+
+/// So many of the places where a person was waited for have a line.
+const LONGEST: usize = 3;
 
 /// The period that a person means. It ends now at the latest. None if a time cannot be read
 pub fn period(since: &str, until: Option<&str>, now: Time) -> Option<Period> {
@@ -40,39 +44,38 @@ fn moment(typed: &str, now: Time) -> Option<Time> {
 /// `asked` is the period as it was typed. The history can begin later.
 pub fn in_words(found: &Insights, asked: Period, history: &Path) -> String {
     let length = fmt_secs(found.to - found.from);
-    let cannot = match found.why_not {
-        Some(WhyNot::NoHistory) => Some(format!(
-            "Cannot tell: nothing is recorded for this time. What goals do is written to {}",
+    if found.why_not == Some(WhyNot::NoHistory) {
+        return format!(
+            "Cannot tell: nothing is recorded for this time. What goals do is written to {}\n",
             history.display()
-        )),
-        Some(WhyNot::FewGoals) => Some(format!(
-            "Cannot tell: {} of at least {GOALS_MIN} goals came to another step or state in {length}. Try a longer time with --since",
-            found.moved
-        )),
-        Some(WhyNot::Holes) | None => None,
-    };
-    if let Some(why) = cannot {
-        return why + "\n";
+        );
     }
     let mut lines = Vec::new();
     let unknown = percent(found.unknown_secs, found.known_secs + found.unknown_secs);
     let gap = format!("for {unknown} of the time of goals under way, nobody knows where they were");
-    if found.why_not == Some(WhyNot::Holes) {
-        lines.push(format!("Cannot tell what to change: {gap}"));
+    match found.why_not {
+        Some(WhyNot::FewGoals) => lines.push(format!(
+            "Cannot tell what to change: {} of at least {GOALS_MIN} goals came to another step or state. Try a longer time with --since",
+            found.moved
+        )),
+        Some(WhyNot::Holes) => lines.push(format!("Cannot tell what to change: {gap}")),
+        Some(WhyNot::NoHistory) | None => {}
     }
     lines.push(format!("{length}, {}", done(found)));
     if found.from > asked.from {
         let begin = local_time(found.from);
         lines.push(format!("The history begins at {begin}"));
     }
-    if found.why_not.is_none() && found.unknown_secs > 0 {
+    if found.why_not != Some(WhyNot::Holes) && found.unknown_secs > 0 {
         lines.push(format!("Incomplete: {gap}"));
     }
     lines.push(String::new());
     lines.extend(waiting(found));
     lines.push(String::new());
     lines.push(slots(found));
+    lines.extend(not_started(found));
     lines.push(person(found));
+    lines.extend(longest(found));
     lines.extend(again(found));
     let (not_now, to_try): (Vec<&Suggestion>, Vec<&Suggestion>) = found
         .suggestions
@@ -144,7 +147,7 @@ fn waiting(found: &Insights) -> Vec<String> {
     let mut total = row("total", found.waited(), goals.len().to_string());
     let (start, end) = (found.in_line.start, found.in_line.end);
     total.push(format!(
-        "in line: {start} at the start, {end} at the end of this time"
+        "under way in line: {start} at the start, {end} at the end"
     ));
     rows.push(total);
     align(&rows).lines().map(String::from).collect()
@@ -187,15 +190,32 @@ fn slots(found: &Insights) -> String {
         [] => "nobody worked".into(),
         _ => steps.join(", "),
     };
-    let mut line = format!(
+    format!(
         "SLOTS   all taken {} of the time (limit {}): {steps}",
         percent(found.slots.full_secs, found.to - found.from),
         limits.join(", ")
-    );
-    if found.slots.ready_secs.is_none() {
-        line += ". Whether more goals were ready is not recorded";
+    )
+}
+
+/// Goals that had not started although nothing that they come after was left. The table above is not about them.
+fn not_started(found: &Insights) -> Option<String> {
+    let (waited, end) = (found.not_started.waited_secs, found.not_started.end);
+    if waited == Some(0) && end.unwrap_or(0) == 0 {
+        return None;
     }
-    line
+    let count = end.map_or("unknown".into(), |end| plural(end, "goal"));
+    let waited = match waited {
+        // One that was added counts only from the next line of the history on.
+        Some(0) => "No wait of such goals for a slot is recorded".into(),
+        Some(secs) => format!(
+            "Such goals waited at least {} with all slots taken",
+            fmt_secs(secs)
+        ),
+        None => "How long such goals waited is not recorded".into(),
+    };
+    Some(format!(
+        "READY   Not started at the end of this time: {count}. {waited}"
+    ))
 }
 
 fn person(found: &Insights) -> String {
@@ -222,6 +242,27 @@ fn person(found: &Insights) -> String {
         );
     }
     line
+}
+
+/// Where a person was waited for longest
+fn longest(found: &Insights) -> Vec<String> {
+    let waits = found.person.waits.iter().take(LONGEST);
+    let rows: Vec<Vec<String>> = waits
+        .map(|wait| {
+            let place = match wait.state {
+                State::Parked => "parked at",
+                _ => "at the gate",
+            };
+            let still = if wait.still { ", still there" } else { "" };
+            let place = format!("{} {place} {}{still}", wait.goal, wait.step);
+            vec![fmt_secs(wait.secs), place]
+        })
+        .collect();
+    let lines = align(&rows);
+    lines
+        .lines()
+        .map(|line| format!("        {line}"))
+        .collect()
 }
 
 /// What was done more than once

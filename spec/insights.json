@@ -1686,5 +1686,117 @@
         "expect": {"steps": [{"step": "two"}, {"step": "one"}]}
       }
     ]
+  },
+  {
+    "name": "where a person was waited for, the longest first: all visits of a goal to a gate count together, without its errands. It is still there only if it has not left until now, also after the period",
+    "steps": [
+      {"name": "work"},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      [0, "a", "launch", "work", "starting"],
+      [50, "b", "park", "work", "parked"],
+      [100, "a", "arrive", "look", "gate"],
+      [200, "c", "arrive", "look", "gate"],
+      [300, "a", "errand", "look", "errand"],
+      [350, "a", "return", "look", "gate"],
+      [400, "a", "reject", "work", "waiting"],
+      [500, "a", "arrive", "look", "gate"],
+      [600, "b", "continue", "work", "working"],
+      [700, "c", "done", "look", null]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 1000,
+        "expect": {
+          "why_not": "few_goals",
+          "person": {
+            "gate_secs": 1250,
+            "parked_secs": 550,
+            "waits": [
+              {"goal": "a", "step": "look", "state": "gate", "secs": 750, "still": true},
+              {"goal": "b", "step": "work", "state": "parked", "secs": 550, "still": false},
+              {"goal": "c", "step": "look", "state": "gate", "secs": 500, "still": false}
+            ]
+          }
+        }
+      },
+      {
+        "from": 0,
+        "to": 550,
+        "expect": {
+          "person": {
+            "waits": [
+              {"goal": "b", "secs": 500, "still": false},
+              {"goal": "c", "secs": 350, "still": false},
+              {"goal": "a", "secs": 300, "still": true}
+            ]
+          }
+        }
+      },
+      {
+        "from": 0,
+        "to": 450,
+        "expect": {
+          "person": {
+            "waits": [
+              {"goal": "b", "secs": 400, "still": false},
+              {"goal": "a", "secs": 250, "still": false},
+              {"goal": "c", "secs": 250, "still": false}
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "goals that had not started are not in line, but have numbers of their own. Their time adds up, unlike ready_secs. At the present end, the queue knows how many there are",
+    "steps": [
+      {"name": "work"},
+      {"name": "look", "type": "gate"}
+    ],
+    "lines": [
+      {"at": 0, "event": "run", "pid": 1, "version": "0.7.0", "limit": 1},
+      [0, "a", "launch", "work", "starting", {"ready": 3}],
+      [750, "a", "arrive", "look", "gate", {"ready": 3}],
+      [1000, "b", "launch", "work", "starting"]
+    ],
+    "looks": [
+      {
+        "from": 0,
+        "to": 750,
+        "expect": {
+          "in_line": {"start": 0, "end": 0},
+          "waiting": [],
+          "slots": {"full_secs": 750, "ready_secs": 750},
+          "not_started": {"waited_secs": 2250, "end": 3}
+        }
+      },
+      {
+        "from": 0,
+        "to": 900,
+        "as_of": 900,
+        "goals": [
+          {"id": "a", "status": "gate", "step": 1, "gate_since": 750},
+          {"id": "p", "status": "pending"},
+          {"id": "q", "status": "pending"},
+          {"id": "r", "status": "pending", "after": ["p"]}
+        ],
+        "expect": {"not_started": {"waited_secs": 2250, "end": 2}}
+      },
+      {
+        "from": 0,
+        "to": 750,
+        "as_of": 900,
+        "goals": [{"id": "a", "status": "gate", "step": 1, "gate_since": 750}],
+        "expect": {"not_started": {"waited_secs": 2250, "end": 3}}
+      },
+      {
+        "from": 0,
+        "to": 1100,
+        "expect": {"slots": {"ready_secs": null}, "not_started": {"waited_secs": null, "end": null}}
+      }
+    ]
   }
 ]
