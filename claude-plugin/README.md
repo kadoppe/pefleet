@@ -20,7 +20,7 @@ They need pefleet, which is installed separately: `setup` and `learn` 0.7.0 or l
 - Use only what the latest release of pefleet has, because people get the skills from `main` and pefleet from a release. For anything newer, write "if `pefleet help` lists it".
 - Do not repeat options, defaults or formats. Name the section of the documentation that has them.
 - "Before you begin" is the same in all skills, and a test compares them. Change it everywhere. What only some skills need stands below it, under "For this skill".
-- What a worker may do is explained in `setup` and in `learn`, in the same words. Change both.
+- What a worker may do is explained in `setup` and in `learn`, in the same words, and a test compares them. Change both.
 - A worker that pefleet starts sees the skills too. Each description says that they are not for workers.
 - `plugin.json` has no version on purpose. Claude Code then goes by the commit, so nobody stays on an old text because a number was not raised.
 - Check both files with `claude plugin validate .` and `claude plugin validate claude-plugin`. Warnings about the missing version and the missing icon are expected.

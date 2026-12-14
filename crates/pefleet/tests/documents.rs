@@ -218,6 +218,19 @@ fn the_skills_begin_in_the_same_way() {
     assert!(groups.len() == 1, "not the same in all skills: {groups:?}");
 }
 
+/// Two skills say it before the first worker starts.
+#[test]
+fn the_skills_say_the_same_about_what_a_worker_may_do() {
+    let said = ["setup", "learn"].map(|name| {
+        let text = read(&root().join(format!("claude-plugin/skills/{name}/SKILL.md")));
+        let mut lines = text.lines();
+        let line = lines.find(|line| line.starts_with("> **A worker is"));
+        line.map(String::from)
+            .unwrap_or_else(|| panic!("{name} does not say it"))
+    });
+    assert_eq!(said[0], said[1]);
+}
+
 /// The table in the README is the only list of the pages.
 #[test]
 fn the_readme_leads_to_every_page_in_docs() {

@@ -27,11 +27,11 @@ You find out what can be found out, and the person decides. Write and install no
 
 Run `pefleet doctor`. It changes nothing, and works without a queue. Look also for `STATE/pefleet.conf`, and for `.pefleet-project/` and `.worktreeinclude` at the top of the repository.
 
-- **The project brings files for pefleet:** somebody has decided for everybody. Propose nothing that these files answer already. What is left belongs to this machine: the terminal, the queue, and that git ignores it. The person has to allow the files first:
+- **The project brings files for pefleet:** somebody has decided for everybody. Propose nothing that these files answer already. What is left belongs to this machine: the terminal, the queue, and that git ignores it. The person has to allow the files first. `allow` already writes to `.pefleet/`, so see that git ignores that directory before you run it. If it does not, propose that first, see "The queue" in section 4.
   1. Run `pefleet allow`. Without a terminal it only shows them.
   2. Sum them up: programs that will run on this machine, instructions for agents, ignored files that are copied, and any `approve_if`, with which a gate opens without a person.
   3. Ask. A yes counts for this version only.
-  4. Run exactly the command that it has printed. If it does not mention a `.worktreeinclude` that is there, this pefleet is older than 0.8.0 and ignores that file. Say so, and offer the update.
+  4. Run exactly the command that it has printed. A `.worktreeinclude` counts only as it is committed, and only with pefleet 0.8.0 or later. If `allow` does not mention one that is there, say which of the two it is, and offer the update if it is the version.
 - **There is a `pefleet.conf`:** show what it sets, and propose only what is missing.
 
 ## 2. The machine
@@ -64,7 +64,7 @@ Show one table: what, the value, the reason **from this repository**, and the fi
 - **Files to copy:** only small local settings without which the build or the tests fail. Packages and caches are for the setup command. Say that the worker can read each of them, and point out those that look like secrets. "Copying untracked files" in the documentation.
 - **Rules,** three at most: what a worker would do wrong here, and what the instructions for agents do not say. The worker reads those anyway. "Prompt files and rules" in the documentation.
 - **Limits:** only for a reason that you have found, such as an installation that takes longer than a setup may. "Settings" in the documentation. If two goals must not use the same port or database at once, that is no limit. Each goal names it as a resource.
-- **The queue,** with `pefleet init`, and the line `.pefleet/` in `.gitignore`. If the person does not want to change the repository, the line can go into `.git/info/exclude` of this clone. Claude Code asks before it changes a file in `.git`. If that is refused, give them the line to add themselves, and go on when it is there.
+- **The queue,** with `pefleet init`, and the line `.pefleet/` in `.gitignore`. If the person does not want to change the repository, the line can go into `.git/info/exclude` of this clone (`git rev-parse --git-path info/exclude` has the path, also in a worktree). Claude Code asks before it changes a file in `.git`. If that is refused, give them the line to add themselves, and go on when it is there.
 
 **For whom?** By default for this person alone: everything goes into STATE and touches nobody else. If others work here too, say that it can also be shared, and what that means: the files go into `.pefleet-project/` and `.worktreeinclude`, are committed, and everybody has to allow them. "Sharing with a team" in the documentation.
 
@@ -74,21 +74,21 @@ Say that the setup command and the list of files are untried until the first goa
 
 > **A worker is Claude Code, started on your machine, as you.** It may do what your settings for Claude Code let it do without asking, and it has your files, your credentials and your network. Its worktree keeps its changes apart from yours, but it is no fence: pefleet adds no sandbox. What your settings do not allow, the worker asks for in its own terminal, and only you answer that. pefleet never does. `/permissions` shows what is allowed, and in which mode sessions start.
 
-If `PEFLEET_AGENT_ARGS` is set in `STATE/pefleet.conf`, name its value, because it can change this. Say that you change no permission unless they ask for it.
+Look for `PEFLEET_AGENT_ARGS` and `PEFLEET_AGENT_KIND` in `STATE/pefleet.conf` and, with `printenv`, in the environment. Name what is set, because the first can switch off what the text says about asking, and with the second a worker may be another agent. A daemon that runs already may have been started with other values. Say that you change no permission unless they ask for it.
 
-Name what the chosen pipeline needs beyond editing and committing, such as running the tests, merging, pushing, or writing to `STATE/goals`. Leave it at that. Only if the person asks for fewer questions, show the exact lines, the file and what each line allows, and write them after a yes. Never suggest switching the permission checks off.
+Name what the chosen pipeline needs beyond editing and committing, such as running the tests, merging, pushing, or writing to `STATE/goals`. Settings that are not committed may not reach a worker, and `doctor` says what to look at. Leave it at that. Only if the person asks for fewer questions, show the exact lines, the file and what each line allows, and write them after a yes. Never suggest switching the permission checks off.
 
 ## 5. Write
 
 Write what the yes covers. "Yes, but without the rule" is a yes to the rest.
 
 1. Make git ignore `.pefleet/` before you create the queue.
-2. Add to files that exist, and never replace them. `pefleet.conf` is a bash script with one `NAME=value` in each line.
+2. Add to files that exist, and never replace them. `pefleet.conf` is a bash script, so **put every value into single quotes**, as in `PEFLEET_WORKTREE_SETUP='npm ci'`. Without them, bash runs the second word as a command each time pefleet is called, and `check` does not notice. If the value has a single quote itself, put the commands into a script. `settings.conf` in `.pefleet-project/` is the opposite: no quotes there.
 3. Commit only if the person wants that, and only these files, by name. Files for everybody count once they are committed on the base branch. Then the person allows them as in section 1.
 4. Run `pefleet check` and `pefleet doctor`. Repair what comes from you, and report the rest.
 
 ## 6. At the end
 
 - Say what is set now, and what is still open.
-- `doctor` looks at what the goals in the queue need. So it can say nothing yet about a program that only the pipeline needs, such as jq or the GitHub CLI. Say that it should run again after the first goal with that pipeline is added, and before the daemon starts.
+- `doctor` looks at what the goals in the queue need. So it can say nothing yet about a program that only a shipped pipeline needs, such as jq or the GitHub CLI. Say that it should run again after the first goal with that pipeline is added, and before the daemon starts.
 - Start no daemon and add no goal. Offer the next step: one small goal, with the skill `learn`, which also tries the setup.

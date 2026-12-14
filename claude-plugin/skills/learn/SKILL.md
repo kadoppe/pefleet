@@ -24,13 +24,14 @@ Explain each step when it happens, in one or two sentences, and not everything a
 
 ## 1. Is everything ready?
 
-1. Run `pefleet doctor`. What would stop a goal comes first.
+1. **Git has to ignore the queue,** before you run `pefleet init` or `pefleet allow`, which write to it. `git check-ignore -q .pefleet/queue.json` fails if it does not. Then propose the line `.pefleet/` in `.git/info/exclude` (`git rev-parse --git-path info/exclude` has the path, also in a worktree), which changes no file of the repository. Claude Code asks before it changes a file in `.git`. If that is refused, give them the line to add themselves, and go on when it is there.
+2. Run `pefleet doctor`. What would stop a goal comes first.
    - **No terminal for the workers, or another one than the person uses:** do what "The machine" in the skill `setup` says, and come back here.
    - **The project has files that are not allowed yet.** This is usual for somebody who joins a team. Run `pefleet allow`, which only shows them if there is no terminal. Sum them up: programs that will run on this machine, instructions for agents, ignored files that are copied, and any `approve_if`, with which a gate opens without a person. Ask. After a yes, which counts for this version only, run exactly the command that it has printed.
    - For anything else, use the repair that it names.
-2. `git check-ignore -q .pefleet/queue.json` fails if git would not ignore the queue. Then propose the line `.pefleet/` in `.git/info/exclude`, which changes no file of the repository. Claude Code asks before it changes a file in `.git`. If that is refused, give them the line to add themselves, and go on when it is there.
-3. Run `pefleet list`. **If there are other goals, the daemon would start them too.** Say which, and ask. If a daemon is running already, which `doctor` says at its end, a goal starts as soon as it is added.
-4. Keep what `git status --short`, `git worktree list` and `git branch` say now, to compare at the end.
+3. Look for `PEFLEET_WORKTREE=0` in `STATE/pefleet.conf` and, with `printenv`, in the environment. Workers would then change the files of the person directly, and nothing below would be true. Do not go on here, and offer the throwaway repository of "Quick start" in the README.
+4. Run `pefleet list`. **If there are other goals, the daemon would start them too.** Say which, and ask whether that is all right, and whether another session looks after this queue. If they do not want these goals to start, offer the throwaway repository. If a daemon is running already, which `doctor` says at its end, a goal starts as soon as it is added.
+5. Keep what `git status --short`, `git worktree list` and `git branch` say now, to compare at the end.
 
 ## 2. Say what a worker may do
 
@@ -38,7 +39,7 @@ Do this before you add anything, in the language of the person and not only as a
 
 > **A worker is Claude Code, started on your machine, as you.** It may do what your settings for Claude Code let it do without asking, and it has your files, your credentials and your network. Its worktree keeps its changes apart from yours, but it is no fence: pefleet adds no sandbox. What your settings do not allow, the worker asks for in its own terminal, and only you answer that. pefleet never does. `/permissions` shows what is allowed, and in which mode sessions start.
 
-If `PEFLEET_AGENT_ARGS` is set in `STATE/pefleet.conf`, name its value, because it can change this. Say that you change no permission unless they ask for it.
+Look for `PEFLEET_AGENT_ARGS` and `PEFLEET_AGENT_KIND` in `STATE/pefleet.conf` and, with `printenv`, in the environment. Name what is set, because the first can switch off what the text says about asking, and with the second a worker may be another agent. A daemon that runs already may have been started with other values. Say that you change no permission unless they ask for it.
 
 ## 3. Choose the goal
 
@@ -68,9 +69,9 @@ Ask once for adding the goal and starting the daemon. After the yes, write the s
 
 ## 5. Start and watch
 
-1. Run `pefleet start`. If `doctor` says that it has to be started inside a pane of Herdr, and this session is in none, ask the person to run it there.
+1. Run `pefleet next`. If it names another goal that the person does not know about, ask again. Then run `pefleet start`. If `doctor` says that it has to be started inside a pane of Herdr, and this session is in none, ask the person to run it there.
 2. Run `pefleet list` once, and explain the line of the goal. Say where the worker can be watched, and suggest a look. It depends on the terminal, see "Terminals and agents" and "Workers in tmux" in the documentation.
-3. Wait as the skill `operate` says, with one `pefleet wait` in the background. If another session looks after this queue, leave `wait` to that one, and ask the person to tell you when the notification comes.
+3. Wait as the skill `operate` says, with one `pefleet wait` in the background. If another session looks after this queue, as the person has said, leave `wait` to that one, and ask the person to tell you when the notification comes.
 
 What can happen on the way:
 
@@ -79,12 +80,12 @@ What can happen on the way:
 
 ## 6. At the gate
 
-1. Show the difference. `pefleet gates` has the branch, and `base_commit` of the goal in `STATE/queue.json` is where it began: `git diff <base_commit> <branch>`. Say in two sentences what has changed, and whether you would take it.
+1. Show the difference. `pefleet gates` has the branch, and `base_commit` of the goal in `STATE/queue.json` is where it began. Keep the commit that `git rev-parse <branch>` prints, and show `git diff <base_commit> <that commit>`. Say in two sentences what has changed, and whether you would take it.
 2. Explain the three answers, and ask for one:
    - **Approve:** here this only ends the goal, and no branch of theirs moves. Say what it does in the pipeline for real work in this repository.
    - **Reject with a sentence:** the same worker goes on with that, and the goal comes back to this gate. Recommend it if something can be better, and not for practice.
    - **Throw it away.**
-3. Do what they say: `pefleet approve ID`, or `pefleet reject ID "the sentence"`, after which you wait again and come back to 1.
+3. **Their answer is about the commit that you have shown.** If the branch is at another one by now, show what is new and ask again. Otherwise do what they say: `pefleet approve ID`, or `pefleet reject ID "the sentence"`, after which you wait again and come back to 1.
 
 ## 7. Keep it or not, and clean up
 
@@ -94,10 +95,11 @@ Show what you are going to do, and ask once. **Keep this order.** After `rm`, pe
 |---|---|---|
 | 1. End the goal | It is approved | `pefleet done ID`, if it is not approved |
 | 2. Remove the worktree, and close the worker | `pefleet clean ID` | `pefleet clean ID` |
-| 3. The branch | Merge it into the branch that is checked out, and delete it with `git branch -d`. Or leave it, if work goes through pull requests here: pushing it is up to the person | `git branch -D BRANCH` |
+| 3. The branch | Merge the commit that they have seen into the branch that is checked out, and delete the branch with `git branch -d`. Or leave it, if work goes through pull requests here: pushing it is up to the person | `git branch -D BRANCH` |
 | 4. Remove the goal from the queue | `pefleet rm ID` | `pefleet rm ID` |
 
-- Before a merge, look at `git log --oneline HEAD..BRANCH`. If it has more than the commits of this goal, leave the branch and say why.
+- **Before a merge:** name the branch that is checked out when you ask. If it is not the one from which the goal started, or `git log --oneline HEAD..BRANCH` has commits that they have not seen, do not merge. Leave the branch and say why.
+- **If the merge stops at a conflict,** use `git merge --abort`, leave the branch, and say so. Do not resolve it here.
 - If `clean` keeps the worktree, say why, and do not go on before that is settled.
 - Then remove `STATE/learn-steps.json`, and the directory `<repository>.worktrees` with `rmdir`, which refuses if anything is in it. Both can need an approval in this session. If it is refused, give them the command.
 - The daemon ends by itself when nothing is left to do. If other goals are there, leave it running.
