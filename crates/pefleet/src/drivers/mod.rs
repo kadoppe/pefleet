@@ -658,6 +658,14 @@ pub struct Call {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Mark(BTreeMap<PathBuf, u64>);
 
+impl Mark {
+    /// Is every file at least as far as it was then? If not, it is another file by now, and was read from its beginning.
+    pub fn is_after(&self, before: &Mark) -> bool {
+        let mut files = before.0.iter();
+        files.all(|(file, end)| self.0.get(file) >= Some(end))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Running {
     pub id: String,

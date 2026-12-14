@@ -32,7 +32,7 @@ fn apply_all(engine: &Engine) -> Chain<()> {
         .collect();
     names.sort();
     for name in names {
-        if engine.settings.stopped() {
+        if engine.is_over() {
             return Err(Halt::Stopped);
         }
         apply_one(engine, dir, &name)?;

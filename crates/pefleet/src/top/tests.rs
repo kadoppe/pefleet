@@ -1,10 +1,12 @@
 use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+use std::{mem, ptr, thread};
 
 use serde_json::{Value, json};
 
 use super::full::{self, AMBER, BG, BLUE, CYAN, EMBER, GREEN, INK, Look, PINK, RED, SPANS};
 use super::object::Steps;
-use super::{parse, turn};
+use super::{Beside, is_for_a_moment, parse, turn};
 use crate::screen::{Color, Grid};
 
 /// An object of a made-up project
@@ -475,11 +477,11 @@ fn a_spinner_turns_only_when_its_worker_writes() {
 
 #[test]
 fn half_an_object_is_none() {
-    assert!(parse(&OBJECT.as_bytes()[..OBJECT.len() / 2]).is_err());
-    assert!(parse(b"").is_err());
-    assert!(parse(b"[1]").is_err());
-    assert!(parse(b"{\"a\": 1}").is_err());
-    let two = parse(b"{\"as_of\": 1}\n{\"as_of\": 2}\n").unwrap();
+    assert!(parse(&OBJECT.as_bytes()[..OBJECT.len() / 2], true).is_err());
+    assert!(parse(b"", true).is_err());
+    assert!(parse(b"[1]", true).is_err());
+    assert!(parse(b"{\"a\": 1}", true).is_err());
+    let two = parse(b"{\"as_of\": 1}\n{\"as_of\": 2}\n", true).unwrap();
     assert_eq!(two["as_of"], 1);
 }
 
@@ -539,4 +541,66 @@ fn a_long_chain_stays_in_its_column() {
     let text = draw(&json!({"as_of": 1797172200, "goals": goals})).text();
     assert!(text.contains("└─goal-14"), "{text}");
     assert_eq!(text.matches('┛').count(), 6, "{text}");
+}
+
+#[test]
+fn a_thread_looks_again_and_again_and_gets_no_signal() {
+    // SAFETY: the pointers are valid for the time of the calls. Without a new set, nothing changes.
+    let blocked = || unsafe {
+        let mut set: libc::sigset_t = mem::zeroed();
+        libc::pthread_sigmask(libc::SIG_BLOCK, ptr::null(), &mut set);
+        let all = [libc::SIGHUP, libc::SIGINT, libc::SIGTERM, libc::SIGQUIT];
+        all.map(|signal| libc::sigismember(&set, signal) == 1)
+    };
+    let mut looks = 0;
+    let look = move |span| {
+        looks += 1;
+        assert!(span < 100, "no such span");
+        json!({"span": span, "looks": looks, "blocked": blocked()})
+    };
+    let mut beside = Beside::start(Box::new(look), 10);
+    let wait = |beside: &Beside, fits: &dyn Fn(&Value) -> bool| -> Value {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            assert!(Instant::now() < end, "no such object comes");
+            let next = beside.latest.lock().unwrap().take();
+            if let Some(next) = next.filter(fits) {
+                return next;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let third = wait(&beside, &|object| object["looks"].as_i64() >= Some(3));
+    assert_eq!(third["blocked"], json!([true, true, true, true]));
+    assert_eq!(blocked(), [false; 4], "this thread still gets them");
+    beside.spans.send(20).unwrap();
+    wait(&beside, &|object| object["span"] == 20);
+    assert_eq!(beside.end(), None);
+
+    // Nobody has to wait for it to know that it is broken.
+    beside.spans.send(100).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    let why = loop {
+        assert!(Instant::now() < end, "it goes on");
+        if let Some(why) = beside.end() {
+            break why;
+        }
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(why, "no such span");
+}
+
+#[test]
+fn a_queue_that_cannot_be_read_for_a_moment_stays_on_the_screen() {
+    let at =
+        |time: i64, problem: Option<&str>| json!({"as_of": time, "queue": {"problem": problem}});
+    let shown = at(100, None);
+    assert!(is_for_a_moment(&shown, &at(102, Some("half"))));
+    assert!(!is_for_a_moment(&shown, &at(103, Some("half"))));
+    assert!(!is_for_a_moment(&shown, &at(101, None)));
+    // It was wrong before.
+    assert!(!is_for_a_moment(
+        &at(100, Some("half")),
+        &at(101, Some("other"))
+    ));
 }

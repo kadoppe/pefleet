@@ -57,7 +57,7 @@ Restart Claude Code after that. A version older than 2.1.292 needs two commands:
 
 - The agent uses them when they fit what you say. You can also type their names. They work in every session, also in one that you did not start with `orchestrate`.
 - **Approving stays your decision,** unless you tell the agent what it may approve. But it deals with parked goals by itself where no decision of yours is needed: it answers a worker from the text of the goal, lets it go on, sends it back to repair a mistake, or accepts a step that was finished late. It also sends back a design that only plans too much checking. It tells you about all of this. These are instructions to an agent and no lock: what it can do is up to your settings for Claude Code.
-- Claude Code does not update the plugin by itself. To get the latest version, run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and restart it.
+- **Updates:** auto-update is off by default for marketplaces that are not from Anthropic. To turn it on, run `/plugin` in Claude Code, go to the **Marketplaces** tab, select `pefleet` and turn auto-update on. Claude Code then updates the plugin after a session starts, and loads the new version at the next start at the latest. To update by hand, run `claude plugin marketplace update pefleet` and `claude plugin update pefleet@pefleet`, and restart Claude Code. The skills come from the branch `main` of this repository and not from a release, so updating pefleet itself does not update them.
 
 ## Changing a goal in the queue
 
@@ -120,13 +120,25 @@ It waits for a person at 2/3 await-review
 
 - **What it does** is in `$PEFLEET_HOME/pefleet.log`, also if it crashes: look for `CRASH` and `ERROR`. `tail -f` shows it as `run` would.
 - **Whether it runs:** `list` says so if no daemon runs although there is something to do. [`wait`](#letting-an-agent-look-after-the-queue) reports it too. If none runs, and the log has neither `RUN finished`, `RUN stopped` nor `the daemon has stopped` after the last `RUN started`, it was killed. After a restart of the computer, start it again.
+- **When it cannot write the queue,** for example because the disk is full, you are notified once, and the log says why. The goals wait where they are. When writing works again, they go on by themselves. If it fails again within five minutes, you are notified only if it still fails after them. If you stop the daemon before that, a goal that was being launched is parked at the next start.
 - **When it ends by itself:** when nothing is left to do without a person, and no goal waits for one. If you add a goal after that, start it again.
 - **Its environment** is that of the shell in which you typed `start`. This includes `PATH`, with which it finds your terminal's command, git and `gh`, and all `PEFLEET_*` variables. After a restart from another shell they can be different. Put what it needs into [`pefleet.conf`](REFERENCE.md#settings), which can also set `PATH` with `export`.
 - **A named session of Herdr:** in its panes, Herdr says which session pefleet has to use. If you start the daemon elsewhere, set `HERDR_SESSION` to the name. The default session needs nothing.
 - **Started by an agent:** if the shell of the agent has a sandbox, the daemon stays in it and may not reach the terminal of the workers. Let the agent run `pefleet start` outside of it.
 - **Directory:** with `PEFLEET_HOME`, the daemon works in the directory in which you start it. Do not use a worktree that will be removed. If you remove or move `.pefleet` itself, the daemon ends before its next round.
 - **On macOS**, access to folders such as Documents and Desktop belongs to the app in which you started the daemon. We do not know what happens to it when you quit that app. If git or a check then fails with `Operation not permitted`, start the daemon again.
-- **On Linux**, systemd can be set to end all your processes when you log out (`KillUserProcesses=yes`). This includes the daemon. `loginctl enable-linger` and `systemd-run --user pefleet run` should help, but we have not tried it.
+- **On Linux**, the daemon and the workers in tmux go on after you log out, with the defaults of Ubuntu 24.04. `pefleet start` is all you need. Only if systemd is set to end your processes then (`KillUserProcesses=yes`), start the daemon like this, in your repository:
+
+  ```bash
+  sudo loginctl enable-linger "$USER"    # once
+  systemd-run --user --same-dir -p KillMode=process pefleet run
+  ```
+
+  - It takes both commands. Without the first one, systemd ends the daemon soon after your last logout. With the first one alone, it still ends what `pefleet start` has started.
+  - Whenever you start the daemon again, use the second command in place of `pefleet start`. An agent that looks after the queue has to do the same, so tell it.
+  - `systemd-run` does not say whether the daemon stays up. If `pefleet list` says that none is running, `journalctl --user -u <unit>` has the reason. `systemd-run` has printed the name of the unit.
+  - `KillMode=process` keeps the workers. The tmux server in which they run can belong to the same unit as the daemon, and without this setting systemd ends it together with the daemon, also at `pefleet stop`. A server that `pefleet start` has started before goes at your next logout, so change over when no worker is busy. A unit file of your own needs the setting too.
+  - A unit does not get the environment of your shell. So its `PATH` lacks `~/.local/bin`, where the installer of Claude Code puts `claude`. Put what the daemon needs into `pefleet.conf`, such as `export PATH="$HOME/.local/bin:$PATH"`. If you use `PEFLEET_HOME`, pass it on with `--setenv=PEFLEET_HOME`.
 
 ## When a goal waits for a person
 
