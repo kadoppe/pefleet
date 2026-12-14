@@ -606,8 +606,9 @@ back. So the goal remembers in `tidied` that no person has said that it is over,
 
 Whoever only looks, as `list` does, takes no lock, so another pefleet can clean up in the middle of the look. A branch that
 has just been deleted as it should be must not look like lost work. So a branch counts as not merged only if git
-says that about the commit that the branch was seen at. If git says neither, the look begins again. The queue is
-read once more at the end, and nothing is said about a goal that has left it meanwhile.
+says that about the commit that the branch was seen at. If git says neither, or does not answer, the look begins again,
+and in the end nobody can tell. The queue is read once more after that, and all that is said about a goal that
+has changed or left meanwhile is just that.
 
 If a worktree cannot be removed, a person hears of it once, and not in every round. For this, the goal
 remembers the reason in `kept`.

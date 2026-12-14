@@ -123,22 +123,23 @@ fn candidates(known: &Known, remotes: &[String], work: &Work, target: &str) -> V
 }
 
 /// See [`super::Workspace::landed`].
-pub fn landed(repo: &Repo, works: &[Work]) -> Result<Vec<Landed>, String> {
-    for _ in 0..LOOKS {
-        if let Some(answers) = look(repo, works)? {
-            return Ok(answers);
+pub fn landed(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>, String> {
+    let mut answers = look(repo, works)?;
+    for _ in 1..LOOKS {
+        if answers.iter().all(Result::is_ok) {
+            break;
         }
+        answers = look(repo, works)?;
     }
-    let dir = repo.dir.display();
-    Err(format!("the branches of {dir} keep changing"))
+    Ok(answers)
 }
 
-/// One look, which takes several calls of git. `None` if one of the branches has moved or gone in between, as when
-/// another pefleet cleans up: then the answers are about different moments, and say nothing together.
-fn look(repo: &Repo, works: &[Work]) -> Result<Option<Vec<Landed>>, String> {
+/// One look, which takes several calls of git. If a branch has moved or gone in between, as when another pefleet cleans
+/// up, the answers about it are from different moments and say nothing together. Then nobody can tell about this one.
+fn look(repo: &Repo, works: &[Work]) -> Result<Vec<Result<Landed, String>>, String> {
     let known = Known::ask(repo)?;
     let failed = || format!("git does not answer about {}", repo.dir.display());
-    let remotes = repo.remotes();
+    let remotes = repo.known_remotes().ok_or_else(failed)?;
     let target_of = |work: &Work| work.target.clone().filter(|target| !target.is_empty());
     let wanted: Vec<Vec<String>> = works
         .iter()
@@ -171,17 +172,17 @@ fn look(repo: &Repo, works: &[Work]) -> Result<Option<Vec<Landed>>, String> {
         let own = match known.own(&work.branch) {
             Ok(own) => own,
             Err(why) => {
-                answers.push(why.map_or(Landed::NoBranch, Landed::Unknown));
+                answers.push(Ok(why.map_or(Landed::NoBranch, Landed::Unknown)));
                 continue;
             }
         };
         let Some(target) = target_of(work) else {
-            answers.push(Landed::Unknown("it has no target branch".into()));
+            answers.push(Ok(Landed::Unknown("it has no target branch".into())));
             continue;
         };
         if target.eq_ignore_ascii_case(&work.branch) {
             let why = format!("it works on its target branch {target} itself");
-            answers.push(Landed::Unknown(why));
+            answers.push(Ok(Landed::Unknown(why)));
             continue;
         }
         // One that only stands for another branch can be moved to anything, also to the work itself.
@@ -192,10 +193,11 @@ fn look(repo: &Repo, works: &[Work]) -> Result<Option<Vec<Landed>>, String> {
         let targets: Vec<&Ref> = targets.collect();
         if targets.is_empty() {
             let why = format!("its target branch {target} does not exist");
-            answers.push(Landed::Unknown(why));
+            answers.push(Ok(Landed::Unknown(why)));
             continue;
         }
-        let mut answer = Landed::NotYet { into: target };
+        let mut answer = Ok(Landed::NotYet { into: target });
+        let unclear = |what| Err(format!("git does not say whether {what}"));
         for found in targets {
             if !merged.contains_key(&found.commit) {
                 let ask = |contained| repo.merged_into(&found.commit, &names, contained);
@@ -208,32 +210,44 @@ fn look(repo: &Repo, works: &[Work]) -> Result<Option<Vec<Landed>>, String> {
             let is_inside = inside.contains(&seen);
             // That it is not among the merged ones is no proof: it may not be there any more.
             if !is_inside && !outside.contains(&seen) {
-                return Ok(None);
+                answer = unclear("its branch is merged");
+                continue;
             }
             // The worktree can have another branch, with work that nobody has merged.
             let head = known.head_of(work.worktree.as_ref());
-            let head_too =
-                head.is_none_or(|head| head == own.commit || repo.is_ancestor(head, &found.commit));
+            let head = head.filter(|head| *head != own.commit);
+            let head_too = head.map_or(Some(true), |head| repo.contains(&found.commit, head));
+            let Some(head_too) = head_too.or((!is_inside).then_some(false)) else {
+                answer = unclear("what its worktree has checked out is merged");
+                continue;
+            };
             if is_inside && head_too {
-                answer = Landed::In(Proof {
+                let start = work.started.as_ref();
+                let has_moved =
+                    start.is_some_and(|start| !start.is_empty() && *start != own.commit);
+                let has_commits = match has_moved {
+                    true => repo.has_commits_since(&work.branch, work.since),
+                    false => Some(false),
+                };
+                let Some(has_commits) = has_commits else {
+                    answer = unclear("it has commits");
+                    break;
+                };
+                answer = Ok(Landed::In(Proof {
                     branch: work.branch.clone(),
                     commit: own.commit.clone(),
                     target: found.name.clone(),
                     target_commit: found.commit.clone(),
                     into: short(&found.name).into(),
-                    has_commits: work
-                        .started
-                        .as_ref()
-                        .is_some_and(|start| !start.is_empty() && *start != own.commit)
-                        && repo.has_commits_since(&work.branch, work.since),
+                    has_commits,
                     in_use: known.in_use(&work.branch),
-                });
+                }));
                 break;
             }
         }
         answers.push(answer);
     }
-    Ok(Some(answers))
+    Ok(answers)
 }
 
 /// See [`super::Workspace::delete_branch`].

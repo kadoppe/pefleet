@@ -247,10 +247,10 @@ impl Scene {
 
     // --- git ---
 
-    /// From now on, this runs before pefleet asks git something with this text in it, and only once. It is for what
-    /// happens between two looks of one command. `$PEFLEET` is pefleet, with a git that does nothing else.
+    /// From now on, when pefleet asks git the nth question with this text in it, this runs before git answers. It is for
+    /// what happens between two looks of one command. `$PEFLEET` is pefleet, with a git that does nothing else.
     #[track_caller]
-    pub fn before_git(&mut self, question: &str, action: &str) {
+    pub fn before_git(&mut self, question: &str, nth: u32, action: &str) {
         let bin = self.stage.dir.join("busy-bin");
         fs::create_dir_all(&bin).unwrap();
         // Without the settings, so that a second call does not find the git of the first one.
@@ -258,17 +258,21 @@ impl Scene {
         let mut variables = command.get_envs();
         let path = variables.find(|(name, _)| *name == "PATH").unwrap();
         let path = path.1.unwrap().to_str().unwrap().to_string();
-        let once = self.stage.stub.join("git-was-asked");
-        let _ = fs::remove_dir(&once);
-        script(
-            &bin.join("git"),
-            &format!(
-                "#!/bin/sh\nPATH='{path}'\ncase \"$*\" in *\"{question}\"*)\n\
-                 if mkdir '{}' 2>/dev/null; then PEFLEET='{}'; {action}; fi ;;\nesac\nexec git \"$@\"",
-                once.display(),
-                under_test().display()
-            ),
+        let asked = self.stage.stub.join("git-was-asked");
+        write(&asked, "");
+        let (asked, pefleet) = (asked.display(), under_test());
+        let text = format!(
+            "#!/bin/sh
+PATH='{path}'
+PEFLEET='{}'
+case \"$*\" in *\"{question}\"*)
+  echo >> '{asked}'
+  if [ \"$(wc -l < '{asked}')\" -eq {nth} ]; then {action}; fi ;;
+esac
+exec git \"$@\"",
+            pefleet.display()
         );
+        script(&bin.join("git"), &text);
         self.set("PATH", &format!("{}:{path}", bin.display()));
     }
 

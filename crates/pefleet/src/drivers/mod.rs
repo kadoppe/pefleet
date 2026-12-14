@@ -767,8 +767,9 @@ pub trait Workspace: Send + Sync {
     fn remove(&self, repo: &Path, dir: &Path) -> Result<(), String>;
 
     /// Is the work of goals in the branch that it was meant for? One answer for each, in the same order, because
-    /// asking for all at once is much faster. Fails if nobody can tell.
-    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Landed>, String>;
+    /// asking for all at once is much faster. An answer is why nobody can tell now if that is so for this one, and all
+    /// of it fails if it is so for all.
+    fn landed(&self, repo: &Path, works: &[Work]) -> Result<Vec<Result<Landed, String>>, String>;
 
     /// Delete a branch whose work has landed. False if something has moved since the proof. Then, and if this fails,
     /// the branch stays. `note` is for the record of the tool.
@@ -794,13 +795,14 @@ pub struct Work {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Landed {
     In(Proof),
-    /// Not merged, or in a way that cannot be proved
+    /// Not merged, or in a way that cannot be proved. Never because something did not answer, or because the branch
+    /// went away meanwhile
     NotYet {
         into: String,
     },
     /// The branch does not exist any more.
     NoBranch,
-    /// Nobody can tell, for this reason.
+    /// Nobody can tell, for this reason, and another look does not change that.
     Unknown(String),
 }
 

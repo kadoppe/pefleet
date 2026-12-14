@@ -173,7 +173,6 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
             .collect();
         match settings.worktrees().landed(Path::new(repo), &works) {
             Ok(found) => {
-                let found = found.into_iter().map(Ok);
                 answers.extend(goals.iter().map(|goal| goal.id()).zip(found));
             }
             Err(why) => {
@@ -186,8 +185,9 @@ fn ask<'a>(settings: &Settings, goals: &[&'a Goal]) -> BTreeMap<&'a str, Result<
 
 /// The same as [`judge`], for whoever tells somebody about it or decides by it without another look. git and the
 /// terminals are asked after the queue was read, and meanwhile another pefleet can have cleaned up. Then their answers
-/// do not fit the queue, and a branch that was deleted as it should be looks as if it was lost. So nothing is said about
-/// a goal that has left the queue since, and not much about one that has changed.
+/// do not fit the queue, and a branch that was deleted as it should be looks as if it was lost. So all that is said about
+/// a goal that has changed since or has left the queue is just that. It is not left out, because the daemon ends if
+/// nothing is left in the queue that it has read, and there may be new goals by now.
 fn judge_if_unchanged(settings: &Settings, queue: &Queue, now: Time) -> Vec<(String, Verdict)> {
     let mut verdicts = judge(settings, queue, now, false);
     if verdicts.is_empty() {
@@ -198,11 +198,13 @@ fn judge_if_unchanged(settings: &Settings, queue: &Queue, now: Time) -> Vec<(Str
     };
     match store.read() {
         Ok(later) => {
-            verdicts.retain(|(id, _)| later.goal(id).is_some());
             for (id, verdict) in &mut verdicts {
-                if later.goal(id) != queue.goal(id) {
-                    *verdict = stays("has changed meanwhile", Wait::Moment);
-                }
+                let why = match later.goal(id) {
+                    None => "has left the queue meanwhile",
+                    goal if goal != queue.goal(id) => "has changed meanwhile",
+                    Some(_) => continue,
+                };
+                *verdict = stays(why, Wait::Moment);
             }
         }
         Err(why) => {
@@ -466,6 +468,15 @@ impl Engine {
                 acted = true;
                 let done = contain(|| match verdict {
                     Verdict::Worktree { seen, .. } => self.tidy_worktree(&queue, &id, seen),
+                    // Removing the worktrees of other goals may have taken long, and the branch can be merged by now.
+                    // Nobody would look at it again. That it can go is checked when it goes.
+                    Verdict::Entry {
+                        branch: Branch::Keep(_),
+                        ..
+                    } => match self.judge_entry(&queue, &id, at_once) {
+                        Some(Verdict::Entry { seen, branch }) => self.retire(&id, seen, &branch),
+                        _ => Ok(false),
+                    },
                     Verdict::Entry { seen, branch } => self.retire(&id, seen, &branch),
                     Verdict::Stays { .. } => Ok(false),
                 });
@@ -517,6 +528,20 @@ impl Engine {
         let queue = self.follow(settled)?;
         let goal = queue.goal(id);
         Ok(goal.is_none_or(|goal| goal.text("worktree").is_none()))
+    }
+
+    /// Judge a goal without a worktree anew.
+    fn judge_entry(&self, queue: &Queue, id: &str, at_once: bool) -> Option<Verdict> {
+        let goal = queue.goal(id)?;
+        let landed = ask(&self.settings, &[goal]).remove(id)?;
+        let too_early = !at_once && goal.kept_for_now(&self.settings.kernel, now());
+        Some(without_worktree(
+            &self.settings,
+            queue,
+            goal,
+            landed,
+            too_early,
+        ))
     }
 
     /// Delete the branch and take the goal out of the queue, all under one lock. Otherwise somebody could add a goal in
