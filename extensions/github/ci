@@ -7,7 +7,8 @@ set -uo pipefail
 : "${PEFLEET_GH:=gh}" "${PEFLEET_GITHUB_CI_IGNORE:=}"
 prs="$PEFLEET_GOAL_STATE/prs.json"
 [ -e "$prs" ] || exit 0
-jq -e 'type == "array" and all(.[]; type == "object" and all(.url, .branch, .state; type == "string"))' "$prs" >/dev/null \
+# A blank file is a good one for jq -e before 1.7, but not with -s.
+jq -s -e 'length == 1 and (.[0] | type == "array" and all(.[]; type == "object" and all(.url, .branch, .state; type == "string")))' "$prs" >/dev/null \
   || { echo "$prs is not what github/pr writes" >&2; exit 1; }
 # grep fails with 1 if nothing matches, and with more if the expression is wrong.
 if [ -n "$PEFLEET_GITHUB_CI_IGNORE" ]; then
